@@ -5881,6 +5881,101 @@ let defaultRaceTests = raceTests defaultRaceWriter
 // a commit is left landed and unsettled by failing the fact tier's writes
 // while its head lands.
 
+/// The default writer's names, and a table rewritten as a release before
+/// the period layout kept it.
+module private DefaultLayout =
+    let headName (tableId: string) = $"_fact-tables/head/{tableId}.json"
+
+    let snapshotName (tableId: string) (sequence: int64) =
+        sprintf "_fact-tables/snapshots/%s/%020d.json" tableId sequence
+
+    let periodsPrefix (tableId: string) = $"_fact-tables/periods/{tableId}/"
+
+    let storedHead (storage: IBlobStorage) (scope: string) (tableId: string) =
+        match
+            FactTableBlobIo.tryGet<FactTableStoredHead> storage scope (headName tableId)
+            |> Async.RunSynchronously
+        with
+        | Ok(Some head) -> head
+        | Ok None -> failtestf "table %s has no head" tableId
+        | Error e -> failtestf "head: %s" (FactTableWriteError.describe e)
+
+    let listed (storage: IBlobStorage) (scope: string) (prefix: string) =
+        storage.List(scope, prefix) |> Async.RunSynchronously |> List.sort
+
+    let exists (storage: IBlobStorage) (scope: string) (name: string) =
+        storage.Exists(scope, name) |> Async.RunSynchronously
+
+    let indexPrefix (tableId: string) = $"_fact-tables/index/{tableId}/"
+
+    /// The table's committed periods, from the period index its head names.
+    let periodsOf (storage: IBlobStorage) (scope: string) (tableId: string) =
+        let head = storedHead storage scope tableId
+
+        let index =
+            match head.Index with
+            | Some index -> index
+            | None -> failtestf "the head of %s names no period index" tableId
+
+        let read = async {
+            match! FactTablePeriodIndex.readRoot storage scope tableId index head.Commit.Watermark.ContentDigest with
+            | Error e -> return Error e
+            | Ok root ->
+                return!
+                    FactTablePeriodIndex.readParts
+                        (FactTablePeriodIndex.readPart storage scope (indexPrefix tableId))
+                        root.Ranges
+        }
+
+        match Async.RunSynchronously read with
+        | Ok periods -> periods
+        | Error e -> failtestf "the period index: %s" (FactTableWriteError.describe e)
+
+    /// Rewrite a table's committed rows as a release before the period layout
+    /// kept them: the public head, naming one whole-table snapshot.
+    let toWholeTable (storage: IBlobStorage) (scope: string) (tableId: string) =
+        let head = storedHead storage scope tableId
+
+        let rows =
+            match
+                FactTablePeriodLayout.read
+                    storage
+                    scope
+                    (fun chunk -> $"{periodsPrefix tableId}{chunk}.json")
+                    (fun (r: FactTableSnapshotRow) -> r.From, r.To)
+                    (periodsOf storage scope tableId)
+                |> Async.RunSynchronously
+            with
+            | Ok rows -> rows |> List.sortBy (fun r -> r.Subject, r.From, r.To)
+            | Error e -> failtestf "chunks: %s" (FactTableWriteError.describe e)
+
+        let put name value =
+            match FactTableBlobIo.put storage scope name value |> Async.RunSynchronously with
+            | Ok() -> ()
+            | Error e -> failtestf "put %s: %s" name (FactTableWriteError.describe e)
+
+        put
+            (snapshotName tableId head.Sequence)
+            ({
+                TableId = tableId
+                Sequence = head.Sequence
+                Rows = rows
+            }
+            : FactTableSnapshot)
+
+        put (headName tableId) {
+            FactTableHead.Sequence = head.Sequence
+            RunId = head.RunId
+            Commit = head.Commit
+        }
+
+        for blob in
+            listed storage scope (periodsPrefix tableId)
+            @ listed storage scope (indexPrefix tableId) do
+            storage.Delete(scope, blob) |> Async.RunSynchronously |> ignore
+
+open DefaultLayout
+
 /// The trace warnings a case raises, while it runs.
 type private TraceWarnings() =
     inherit Diagnostics.TraceListener()
@@ -5946,6 +6041,9 @@ let defaultCommitPathTests =
             ok "stage" (host.Writer.WriteRows(scope, run.RunId, rows)) |> ignore
             run
 
+        let sliceOf (n: int) =
+            FactTableRunOptions.none |> FactTableRunOptions.forSlice (day n)
+
         let stagedDay host scope table (n: int) (revenue: decimal) =
             staged host scope table [ dayRow n "acme" "a1" revenue ] n
 
@@ -5979,6 +6077,27 @@ let defaultCommitPathTests =
         let revenueAt (host: FactTableWriterFixture) (scope: ResolvedScope) (sku: string) (n: int) =
             cellAt host.Facts scope.ScopeId "revenue" [ "acme"; sku ] (day n)
             |> List.map (fun f -> f.Value)
+
+        // Every fact of the cells named, each a line, with the scope's run
+        // ids (`runs`) named by their place.
+        let factsIn (host: FactTableWriterFixture) (s: ResolvedScope) (runs: string list) (cells: (string * int) list) = [
+            for sku, n in cells do
+                for f in cellAt host.Facts s.ScopeId "revenue" [ "acme"; sku ] (day n) do
+                    runs
+                    |> List.indexed
+                    |> List.fold
+                        (fun (text: string) (i, id) -> text.Replace(id, $"run{i}"))
+                        (sprintf
+                            "%s day %d: %A %A %A %A %A %A"
+                            sku
+                            n
+                            f.Value
+                            f.Method
+                            f.Disclosure
+                            f.Evidence.ResultRef
+                            f.Evidence.TriggerRef
+                            f.Evidence.InputHashes)
+        ]
 
         // The run's commit lands, and its facts are not written: the call
         // answers a failure to run again, and the run's record stays open.
@@ -6246,46 +6365,393 @@ let defaultCommitPathTests =
                     cleanup ()
             }
 
-            test "a commit settled by another call asserts what the commit itself would have, a removed row included" {
-                // The same two commits in two scopes: in one the second is
-                // settled by its own call, in the other by the next commit.
-                let storage, cleanup, blocked, now, table, hostOn, host, scope =
+            // The same commits in two scopes: in the control the replacing
+            // commit is settled by its own call, in the other by the next
+            // commit. The base holds two days; the replacing run's slice is
+            // the first, and it removes one of the day's rows.
+            for variant, provenance, options, earlierBase, earlierRecord in
+                [
+                    "over an indexed base", None, sliceOf 1, false, false
+                    "over a base an earlier release wrote whole", None, sliceOf 1, true, false
+                    "of an imported run",
+                    Some(
+                        ImportedRun [
+                            {
+                                importOrigin "acme" None [] with
+                                    Cells = [
+                                        {
+                                            importedCell "acme" "a1" "revenue" Disclosure.Internal with
+                                                From = Instant.toDateTime (day 1).From
+                                                To = Instant.toDateTime (day 1).To
+                                        }
+                                    ]
+                            }
+                        ]
+                    ),
+                    sliceOf 1,
+                    false,
+                    false
+                    "with inputs and a method",
+                    None,
+                    sliceOf 1
+                    |> FactTableRunOptions.withInputs [ inputHash 'a'; inputHash 'b' ]
+                    |> FactTableRunOptions.withMethod (DeclaredMethod.create "sales.derive" "v1"),
+                    false,
+                    false
+                    "of a run an earlier release opened",
+                    None,
+                    sliceOf 1 |> FactTableRunOptions.withInputs [ inputHash 'a' ],
+                    false,
+                    true
+                ] do
+                test $"a commit settled by another call asserts what the commit itself would have: {variant}" {
+                    let storage, cleanup, blocked, now, table, hostOn, host, scope =
+                        world FactTableHistoryMode.Replace
+
+                    let control = TestScope.resolved host.ScopeB
+
+                    // The replacing run, opened as the variant says.
+                    let replacing (s: ResolvedScope) =
+                        let run =
+                            ok "open" (host.Writer.OpenRun(s, table.Id, ?provenance = provenance, options = options))
+
+                        if earlierRecord then
+                            ok
+                                "an earlier release's record"
+                                (FactTableBlobIo.put storage s.ScopeId (layout.RecordName run.RunId) {
+                                    run with
+                                        RecordVersion = 0
+                                        Options = RunOptions.empty
+                                })
+
+                            ok
+                                "its staged options"
+                                (FactTableBlobIo.put
+                                    storage
+                                    s.ScopeId
+                                    (layout.StagedPrefix run.RunId + "options.json")
+                                    options)
+
+                        ok "stage" (host.Writer.WriteRows(s, run.RunId, [ dayRow 1 "acme" "a1" 12m ]))
+                        |> ignore
+
+                        run
+
+                    try
+                        let runs =
+                            [ scope; control ]
+                            |> List.map (fun s ->
+                                let first =
+                                    staged host s table [ dayRow 1 "acme" "a1" 10m; dayRow 1 "acme" "a2" 11m ] 1
+
+                                ok "day 1" (host.Writer.Commit(s, first.RunId)) |> ignore
+                                let second = staged host s table [ dayRow 2 "acme" "a1" 5m ] 2
+                                ok "day 2" (host.Writer.Commit(s, second.RunId)) |> ignore
+
+                                if earlierBase then
+                                    toWholeTable storage s.ScopeId table.Id
+
+                                s, [ first.RunId; second.RunId ])
+                            |> Map.ofList
+
+                        now.Value <- t0.AddDays 2.0
+                        let settledHere = replacing control
+                        ok "the control" (host.Writer.Commit(control, settledHere.RunId)) |> ignore
+                        let landed = replacing scope
+                        landUnsettled host scope blocked landed.RunId
+
+                        now.Value <- t0.AddDays 4.0
+                        let other = hostOn storage [ table ]
+                        let next = stagedDay other scope table 3 30m
+                        ok "the next commit" (other.Writer.Commit(scope, next.RunId)) |> ignore
+
+                        let cells = [
+                            for sku in [ "a1"; "a2" ] do
+                                for n in [ 1; 2 ] -> sku, n
+                        ]
+
+                        let factsOf (s: ResolvedScope) (replaced: string) =
+                            factsIn host s (runs[s] @ [ replaced ]) cells
+
+                        let settled = factsOf scope landed.RunId
+
+                        Expect.equal
+                            settled
+                            (factsOf control settledHere.RunId)
+                            $"{binding}: the facts the control holds"
+
+                        Expect.notEqual
+                            (revenueAt host scope "a2" 1)
+                            [ KernelFixtures.scalar 11m ]
+                            "the removed row no longer reads as the base wrote it"
+
+                        Expect.equal
+                            (revenueAt host scope "a1" 2)
+                            [ KernelFixtures.scalar 5m ]
+                            "the day outside the slice is carried"
+
+                        Expect.equal
+                            (FactTableRunOptions.ofRun (
+                                recordOf storage scope landed.RunId
+                                |> function
+                                    | Ok(Some r) -> r.Options
+                                    | other -> failtestf "the record: %A" other
+                            ))
+                            (FactTableRunOptions.normalise options
+                             |> function
+                                 | Ok o -> o
+                                 | Error e -> failtestf "the options: %A" e)
+                            "its record keeps the options the commit honoured"
+                    finally
+                        cleanup ()
+                }
+
+            test
+                "a fact store refusal after the swap is named by every call that meets it, and the commit is settled once the store is repaired" {
+                let storage, cleanup, _, now, table, hostOn, host, scope =
                     world FactTableHistoryMode.Replace
 
-                let control = TestScope.resolved host.ScopeB
-
                 try
-                    let baseRows = [ dayRow 1 "acme" "a1" 10m; dayRow 1 "acme" "a2" 11m ]
+                    let first = stagedDay host scope table 1 10m
+                    ok "the base" (host.Writer.Commit(scope, first.RunId)) |> ignore
 
-                    for s in [ scope; control ] do
-                        let run = staged host s table baseRows 1
-                        ok "the base" (host.Writer.Commit(s, run.RunId)) |> ignore
+                    // Every stored fact damaged. The commit below changes the
+                    // cell, so the store reads the fact it supersedes.
+                    let stored =
+                        listed storage scope "_facts/"
+                        |> List.map (fun name ->
+                            match storage.Download(scope.ScopeId, name) |> Async.RunSynchronously with
+                            | Ok bytes -> name, bytes
+                            | Error e -> failtestf "%s: %s" name e)
+
+                    Expect.isNonEmpty stored "the base's facts are stored"
+
+                    let putAll (bytesOf: byte[] -> byte[]) =
+                        for name, bytes in stored do
+                            storage.Upload(scope.ScopeId, name, bytesOf bytes)
+                            |> Async.RunSynchronously
+                            |> ignore
+
+                    putAll (fun _ -> Text.Encoding.UTF8.GetBytes "{ damaged")
+
+                    // A host whose fact store has read nothing yet, for each
+                    // call: none holds the facts in hand.
+                    let fresh () = hostOn storage [ table ]
+
+                    let named (call: string) (answered: Result<'T, FactTableWriteError>) =
+                        match answered with
+                        | Error e ->
+                            Expect.stringContains
+                                (FactTableWriteError.describe e)
+                                "the fact store refuses its facts"
+                                $"{binding}: {call} names the refusal"
+                        | Ok value -> failtestf "%s: %s answered %A" binding call value
 
                     now.Value <- t0.AddDays 2.0
-                    let replaced = [ dayRow 1 "acme" "a1" 12m ]
-                    let settledHere = staged host control table replaced 1
-                    ok "the control" (host.Writer.Commit(control, settledHere.RunId)) |> ignore
-                    let landed = staged host scope table replaced 1
-                    landUnsettled host scope blocked landed.RunId
+                    let landed = stagedDay host scope table 1 12m
+
+                    named
+                        "the committing call"
+                        ((fresh ()).Writer.Commit(scope, landed.RunId) |> Async.RunSynchronously)
+
+                    Expect.equal (snd (headOf storage scope table)).RunId landed.RunId "its head landed"
+                    named "a retry" ((fresh ()).Writer.Commit(scope, landed.RunId) |> Async.RunSynchronously)
+
+                    named
+                        "an abandon"
+                        ((fresh ()).Writer.Abandon(scope, landed.RunId, "gone") |> Async.RunSynchronously)
 
                     now.Value <- t0.AddDays 4.0
-                    let other = hostOn storage [ table ]
-                    let next = stagedDay other scope table 2 20m
-                    ok "the next commit" (other.Writer.Commit(scope, next.RunId)) |> ignore
+                    let next = stagedDay host scope table 2 20m
+                    named "the next commit" ((fresh ()).Writer.Commit(scope, next.RunId) |> Async.RunSynchronously)
+                    isOpen storage scope landed.RunId
 
-                    for sku in [ "a1"; "a2" ] do
-                        Expect.equal
-                            (revenueAt host scope sku 1)
-                            (revenueAt host control sku 1)
-                            $"{binding}: {sku} reads as the control reads it"
+                    // Repaired: the next call settles the commit, and the
+                    // table carries on.
+                    putAll id
 
-                    Expect.notEqual
-                        (revenueAt host scope "a2" 1)
-                        [ KernelFixtures.scalar 11m ]
-                        "the removed row no longer reads as the base wrote it"
+                    ok "the next commit, once repaired" ((fresh ()).Writer.Commit(scope, next.RunId))
+                    |> ignore
+
+                    committedOf storage scope landed.RunId |> ignore
+                    Expect.equal (revenueAt host scope "a1" 2) [ KernelFixtures.scalar 20m ] "the next run's facts"
+                    now.Value <- t0.AddDays 6.0
+                    let later = stagedDay host scope table 3 30m
+                    ok "a later run" (host.Writer.Commit(scope, later.RunId)) |> ignore
                 finally
                     cleanup ()
             }
+
+            for late in [ false; true ] do
+                let named =
+                    if late then
+                        "and a blob written under its sequence after it returned is reclaimed by the mover"
+                    else
+                        "the head and its base untouched"
+
+                test
+                    $"a loser proved dead while the head that beat it is unsettled deletes only what its own attempt wrote: {named}" {
+                    let storage, cleanup, blocked, now, table, hostOn, host, scope =
+                        world FactTableHistoryMode.Replace
+
+                    let control = TestScope.resolved host.ScopeB
+                    let pausing = PausingStorage(storage, (fun name -> name = layout.HeadName table.Id))
+                    let paused = hostOn (pausing :> IBlobStorage) [ table ]
+
+                    let headName = layout.HeadName table.Id
+
+                    let inAreas (name: string) =
+                        layout.Areas
+                        |> List.exists (fun area -> name.StartsWith(root + area + "/", StringComparison.Ordinal))
+
+                    let underTwo (name: string) =
+                        name.Contains "/2-" || name.Contains "/00000000000000000002"
+
+                    // Everything the writer keeps of the table and its runs.
+                    let kept (s: ResolvedScope) =
+                        [ "periods"; "index"; "rows"; "provenance" ]
+                        |> List.collect (fun area -> listed storage s (root + area + "/"))
+                        |> Set.ofList
+
+                    // The winner: an imported run, so it keeps provenance.
+                    let winnerIn (s: ResolvedScope) =
+                        let run =
+                            ok
+                                "open the winner"
+                                (host.Writer.OpenRun(
+                                    s,
+                                    table.Id,
+                                    provenance =
+                                        ImportedRun [
+                                            {
+                                                importOrigin "acme" None [] with
+                                                    Cells = [
+                                                        {
+                                                            importedCell "acme" "a1" "revenue" Disclosure.Internal with
+                                                                From = Instant.toDateTime (day 3).From
+                                                                To = Instant.toDateTime (day 3).To
+                                                        }
+                                                    ]
+                                            }
+                                        ],
+                                    options = sliceOf 3
+                                ))
+
+                        ok "stage the winner" (host.Writer.WriteRows(s, run.RunId, [ dayRow 3 "acme" "a1" 30m ]))
+                        |> ignore
+
+                        run
+
+                    try
+                        let bases =
+                            [ scope; control ]
+                            |> List.map (fun s ->
+                                let first = stagedDay host s table 1 10m
+                                ok "the base" (host.Writer.Commit(s, first.RunId)) |> ignore
+                                s, first.RunId)
+                            |> Map.ofList
+
+                        // The control: an attempt at 2 fails before its head
+                        // write lands, and the winner commits whole at 3.
+                        let headless =
+                            hostOn
+                                (ScriptedStorage(
+                                    storage,
+                                    fun call name -> if call = "write" && name = headName then Fail else Pass
+                                )
+                                :> IBlobStorage)
+                                [ table ]
+
+                        let failed = stagedDay host control table 2 20m
+
+                        Expect.isError
+                            (headless.Writer.Commit(control, failed.RunId) |> Async.RunSynchronously)
+                            "it fails"
+
+                        // The loser takes sequence 2 and waits at its head
+                        // write; the winner, opened past the loser's cadence,
+                        // passes it over and lands at 3, unsettled.
+                        let loser = stagedDay paused scope table 2 20m
+                        now.Value <- t0.AddDays 2.0
+                        let controlWinner = winnerIn control
+
+                        ok "the control's winner" (host.Writer.Commit(control, controlWinner.RunId))
+                        |> ignore
+
+                        let winner = winnerIn scope
+                        let pending = Async.StartAsTask(paused.Writer.Commit(scope, loser.RunId))
+
+                        if not (pausing.Reached.Wait(TimeSpan.FromSeconds 30.0)) then
+                            failtest "the loser never reached its head write"
+
+                        landUnsettled host scope blocked winner.RunId
+                        let _, landed = headOf storage scope table
+                        Expect.equal (landed.RunId, landed.Sequence) (winner.RunId, 3L) "the winner landed at 3"
+                        let before = kept scope
+                        pausing.Release()
+
+                        if not (pending.Wait(TimeSpan.FromSeconds 30.0)) then
+                            failtest "the loser did not finish"
+
+                        Expect.isError pending.Result "the loser does not land"
+                        isOpen storage scope winner.RunId
+                        let after = kept scope
+                        let deleted = Set.difference before after
+
+                        Expect.isNonEmpty deleted "the loser deleted what its attempt wrote"
+
+                        // The loser's run ends rejected, so the sweep also
+                        // reclaims its own staged rows.
+                        let ownRun (name: string) =
+                            name.StartsWith(layout.StagedPrefix loser.RunId, StringComparison.Ordinal)
+
+                        Expect.isTrue
+                            (deleted
+                             |> Set.forall (fun name -> (inAreas name && underTwo name) || ownRun name))
+                            $"{binding}: every name the loser deleted is under its own sequence or its own run: %A{deleted}"
+
+                        Expect.isTrue
+                            (before
+                             |> Set.filter (fun name -> not (underTwo name || ownRun name))
+                             |> Set.forall after.Contains)
+                            "the head's blobs, its base's, and the winner's staged rows and provenance are all there"
+
+                        Expect.isNonEmpty
+                            (listed storage scope (layout.StagedPrefix winner.RunId))
+                            "the winner's staged rows"
+
+                        Expect.isNonEmpty
+                            (listed storage scope (sprintf "%sprovenance/%s" root winner.RunId))
+                            "the winner's provenance"
+
+                        // A write of the loser's attempt that lands late.
+                        let lateName = sprintf "%speriods/%s/2-9.json" root table.Id
+
+                        if late then
+                            storage.Upload(scope.ScopeId, lateName, Text.Encoding.UTF8.GetBytes "[]")
+                            |> Async.RunSynchronously
+                            |> ignore
+
+                        // Another call settles the winner's commit.
+                        now.Value <- t0.AddDays 4.0
+                        let other = hostOn storage [ table ]
+                        let next = stagedDay other scope table 4 40m
+                        ok "the next commit" (other.Writer.Commit(scope, next.RunId)) |> ignore
+                        committedOf storage scope winner.RunId |> ignore
+
+                        let cells = [ "a1", 1; "a1", 2; "a1", 3 ]
+
+                        Expect.equal
+                            (factsIn host scope [ bases[scope]; winner.RunId ] cells)
+                            (factsIn host control [ bases[control]; controlWinner.RunId ] cells)
+                            $"{binding}: the settled commit's facts are the control's"
+
+                        Expect.isFalse
+                            (kept scope |> Set.exists (fun name -> inAreas name && underTwo name))
+                            "nothing is left under the loser's sequence"
+                    finally
+                        cleanup ()
+                }
 
             test "a settle whose rebuilt facts differ from the digest its commit kept is refused by name" {
                 let storage, cleanup, blocked, now, table, hostOn, host, scope =
@@ -6463,10 +6929,76 @@ let defaultCommitPathTests =
             }
         ]
 
+    // The digest of the drafts this release derives from one fixed input,
+    // by derivation version. A change to the derivation changes it, and is
+    // refused here until the version is raised and its digest pinned.
+    let pinned =
+        Map [ 1, "e745f323076dbfae0da38cfb33931661bf2586e9a8c4bf990aa320aa52056a4f" ]
+
+    let derivation = test "the drafts derived from fixed rows are pinned to the derivation version" {
+        let table = dailyTable "sku-daily" FactTableHistoryMode.Replace
+        let first = day 1
+
+        let watermark: FactTableWatermark = {
+            TableId = table.Id
+            Sequence = 3L
+            CommittedAt = t0
+            ContentDigest = String('c', 64)
+        }
+
+        let provenance =
+            ImportedRun [
+                {
+                    importOrigin "acme" None [] with
+                        Cells = [
+                            {
+                                importedCell "acme" "a1" "revenue" Disclosure.Internal with
+                                    From = Instant.toDateTime first.From
+                                    To = Instant.toDateTime first.To
+                            }
+                        ]
+                }
+            ]
+
+        let options =
+            FactTableRunOptions.none
+            |> FactTableRunOptions.forSlice first
+            |> FactTableRunOptions.withInputs [ inputHash 'a' ]
+            |> FactTableRunOptions.withMethod (DeclaredMethod.create "sales.derive" "v1")
+
+        let removed: FactTableSnapshotRow = {
+            Subject = [ "acme"; "a2" ]
+            From = Instant.toDateTime first.From
+            To = Instant.toDateTime first.To
+            Label = first.Label
+            Cells = []
+        }
+
+        let digest =
+            FactTableDerivation.drafts table "run-pinned" provenance options watermark [
+                dayRow 1 "acme" "a1" 10m
+                dayRow 1 "acme" "a3" 12m
+            ] [ removed ]
+            |> FactTableSettlement.draftsDigest
+
+        match pinned.TryFind FactTableSettlement.DerivationVersion with
+        | Some expected ->
+            Expect.equal
+                digest
+                expected
+                "the drafts for these rows changed: raise FactTableSettlement.DerivationVersion and pin the new digest under it"
+        | None ->
+            failtestf
+                "derivation version %d has no pinned digest: pin %s under it"
+                FactTableSettlement.DerivationVersion
+                digest
+    }
+
     testList
         "DefaultFactTableWriter — a commit that lands is settled by whichever call meets it"
-        (conditionalBindings
-         |> List.map (fun (binding, storageOf) -> cases binding storageOf))
+        (derivation
+         :: (conditionalBindings
+             |> List.map (fun (binding, storageOf) -> cases binding storageOf)))
 
 // ─── A decorator carries every capability of the writer it decorates ──
 //
@@ -7935,96 +8467,6 @@ type private CreatedBetween(inner: IBlobStorage, name: string, misses: int) =
             inner.Erase(container, erasePrefix, policy, dryRun)
 
 let defaultWriterPeriodLayoutTests =
-    let headName (tableId: string) = $"_fact-tables/head/{tableId}.json"
-
-    let snapshotName (tableId: string) (sequence: int64) =
-        sprintf "_fact-tables/snapshots/%s/%020d.json" tableId sequence
-
-    let periodsPrefix (tableId: string) = $"_fact-tables/periods/{tableId}/"
-
-    let storedHead (storage: IBlobStorage) (scope: string) (tableId: string) =
-        match
-            FactTableBlobIo.tryGet<FactTableStoredHead> storage scope (headName tableId)
-            |> Async.RunSynchronously
-        with
-        | Ok(Some head) -> head
-        | Ok None -> failtestf "table %s has no head" tableId
-        | Error e -> failtestf "head: %s" (FactTableWriteError.describe e)
-
-    let listed (storage: IBlobStorage) (scope: string) (prefix: string) =
-        storage.List(scope, prefix) |> Async.RunSynchronously |> List.sort
-
-    let exists (storage: IBlobStorage) (scope: string) (name: string) =
-        storage.Exists(scope, name) |> Async.RunSynchronously
-
-    let indexPrefix (tableId: string) = $"_fact-tables/index/{tableId}/"
-
-    /// The table's committed periods, from the period index its head names.
-    let periodsOf (storage: IBlobStorage) (scope: string) (tableId: string) =
-        let head = storedHead storage scope tableId
-
-        let index =
-            match head.Index with
-            | Some index -> index
-            | None -> failtestf "the head of %s names no period index" tableId
-
-        let read = async {
-            match! FactTablePeriodIndex.readRoot storage scope tableId index head.Commit.Watermark.ContentDigest with
-            | Error e -> return Error e
-            | Ok root ->
-                return!
-                    FactTablePeriodIndex.readParts
-                        (FactTablePeriodIndex.readPart storage scope (indexPrefix tableId))
-                        root.Ranges
-        }
-
-        match Async.RunSynchronously read with
-        | Ok periods -> periods
-        | Error e -> failtestf "the period index: %s" (FactTableWriteError.describe e)
-
-    /// Rewrite a table's committed rows as a release before the period layout
-    /// kept them: the public head, naming one whole-table snapshot.
-    let toWholeTable (storage: IBlobStorage) (scope: string) (tableId: string) =
-        let head = storedHead storage scope tableId
-
-        let rows =
-            match
-                FactTablePeriodLayout.read
-                    storage
-                    scope
-                    (fun chunk -> $"{periodsPrefix tableId}{chunk}.json")
-                    (fun (r: FactTableSnapshotRow) -> r.From, r.To)
-                    (periodsOf storage scope tableId)
-                |> Async.RunSynchronously
-            with
-            | Ok rows -> rows |> List.sortBy (fun r -> r.Subject, r.From, r.To)
-            | Error e -> failtestf "chunks: %s" (FactTableWriteError.describe e)
-
-        let put name value =
-            match FactTableBlobIo.put storage scope name value |> Async.RunSynchronously with
-            | Ok() -> ()
-            | Error e -> failtestf "put %s: %s" name (FactTableWriteError.describe e)
-
-        put
-            (snapshotName tableId head.Sequence)
-            ({
-                TableId = tableId
-                Sequence = head.Sequence
-                Rows = rows
-            }
-            : FactTableSnapshot)
-
-        put (headName tableId) {
-            FactTableHead.Sequence = head.Sequence
-            RunId = head.RunId
-            Commit = head.Commit
-        }
-
-        for blob in
-            listed storage scope (periodsPrefix tableId)
-            @ listed storage scope (indexPrefix tableId) do
-            storage.Delete(scope, blob) |> Async.RunSynchronously |> ignore
-
     let world (storage: IBlobStorage) (table: FactTableDefinition) =
         (defaultWorldOver storage (fun () -> t0) [ table ] registry bindAll).Fixture
 
@@ -8263,7 +8705,16 @@ let defaultWriterPeriodLayoutTests =
             with
             | Ok(Some head) ->
                 Expect.equal head.Sequence commit.Watermark.Sequence "the earlier release reads the sequence"
-                Expect.equal head.Commit commit "and the commit, so its standing reads answer"
+                // The head carries the commit without its receipt, which the
+                // run's record keeps.
+                Expect.equal
+                    head.Commit
+                    {
+                        commit with
+                            FactsWritten = 0
+                            BatchDigest = ""
+                    }
+                    "and the commit, so its standing reads answer"
             | other -> failtestf "the public head did not read: %A" other
 
             Expect.isFalse

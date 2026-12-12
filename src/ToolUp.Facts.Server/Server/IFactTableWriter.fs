@@ -2619,6 +2619,86 @@ module FactTableRunProvenance =
                         }
                 | [] -> draft
 
+/// How a commit of the default writer derives its facts from its rows. A
+/// commit left unsettled is settled by another call from the same inputs,
+/// so the derivation is one function both calls make.
+module internal FactTableDerivation =
+
+    let private disclosureOf (d: FactTableDisclosure) : Disclosure =
+        match d with
+        | FactTableDisclosure.Surfaceable -> Disclosure.Surfaceable
+        | FactTableDisclosure.Internal -> Disclosure.Internal
+        | FactTableDisclosure.Restricted policy -> Disclosure.Restricted policy
+
+    /// The drafts a commit of `rows` asserts, under `watermark`: a fact for
+    /// each column of each row, and an absence for each column of each row
+    /// the commit removes. Raise `FactTableSettlement.DerivationVersion` with
+    /// any change to what this answers for given inputs.
+    let drafts
+        (table: FactTableDefinition)
+        (runId: string)
+        (provenance: FactTableRunProvenance)
+        (options: FactTableRunOptions)
+        (watermark: FactTableWatermark)
+        (rows: FactTableRow list)
+        (removed: FactTableSnapshotRow list)
+        : FactDraft list =
+        let token = FactTableWatermark.render watermark
+
+        let method =
+            Computed(table.ProducingOperation, sprintf "v%d" table.SchemaVersion, table.Id)
+
+        let inputHashes (value: FactValue) =
+            match table.HistoryMode with
+            | FactTableHistoryMode.AppendByRun -> [ Fact.valueHash value; token ]
+            | FactTableHistoryMode.Replace -> [ Fact.valueHash value ]
+
+        let draft
+            (subject: string list)
+            (period: TemporalExtent)
+            (column: FactTableColumn)
+            (value: FactValue)
+            : FactDraft =
+            {
+                Subject = {
+                    SubjectRef.Hierarchy = table.Hierarchy
+                    Path = subject
+                }
+                Metric = MetricRef column.Metric
+                Value = value
+                Period = period
+                Method = method
+                Evidence = {
+                    ResultRef = Some token
+                    InputHashes = inputHashes value
+                    TriggerRef = Some(sprintf "fact-table-run:%s/%s" table.Id runId)
+                }
+                Confidence = None
+                Disclosure = disclosureOf (FactTableDefinition.columnDisclosure table column)
+            }
+
+        let present =
+            rows
+            |> List.collect (fun row ->
+                table.Columns
+                |> List.map (fun column -> draft row.Subject row.Period column (row.Values |> Map.find column.Metric)))
+
+        let absences =
+            removed
+            |> List.collect (fun row ->
+                let period: TemporalExtent = {
+                    From = Instant.ofDateTime row.From
+                    To = Instant.ofDateTime row.To
+                    Label = row.Label
+                }
+
+                table.Columns
+                |> List.map (fun column ->
+                    draft row.Subject period column (Absent(sprintf "removed by fact-table run %s" token))))
+
+        present @ absences
+        |> List.map (FactTableRunOptions.rewrite options >> FactTableRunProvenance.rewrite provenance)
+
 /// What one orphan sweep reclaimed: the leftovers of runs the
 /// run ledger records as ended — staged rows, and kept provenance the
 /// writer does not keep past the run's end.
@@ -4204,77 +4284,6 @@ type DefaultFactTableWriter
         return! load (names |> List.filter (fun n -> n <> optionsName runId) |> List.sort) []
     }
 
-    let disclosureOf (d: FactTableDisclosure) : Disclosure =
-        match d with
-        | FactTableDisclosure.Surfaceable -> Disclosure.Surfaceable
-        | FactTableDisclosure.Internal -> Disclosure.Internal
-        | FactTableDisclosure.Restricted policy -> Disclosure.Restricted policy
-
-    let draftsFor
-        (table: FactTableDefinition)
-        (runId: string)
-        (provenance: FactTableRunProvenance)
-        (options: FactTableRunOptions)
-        (watermark: FactTableWatermark)
-        (rows: FactTableRow list)
-        (removed: FactTableSnapshotRow list)
-        : FactDraft list =
-        let token = FactTableWatermark.render watermark
-
-        let method =
-            Computed(table.ProducingOperation, sprintf "v%d" table.SchemaVersion, table.Id)
-
-        let inputHashes (value: FactValue) =
-            match table.HistoryMode with
-            | FactTableHistoryMode.AppendByRun -> [ Fact.valueHash value; token ]
-            | FactTableHistoryMode.Replace -> [ Fact.valueHash value ]
-
-        let draft
-            (subject: string list)
-            (period: TemporalExtent)
-            (column: FactTableColumn)
-            (value: FactValue)
-            : FactDraft =
-            {
-                Subject = {
-                    SubjectRef.Hierarchy = table.Hierarchy
-                    Path = subject
-                }
-                Metric = MetricRef column.Metric
-                Value = value
-                Period = period
-                Method = method
-                Evidence = {
-                    ResultRef = Some token
-                    InputHashes = inputHashes value
-                    TriggerRef = Some(sprintf "fact-table-run:%s/%s" table.Id runId)
-                }
-                Confidence = None
-                Disclosure = disclosureOf (FactTableDefinition.columnDisclosure table column)
-            }
-
-        let present =
-            rows
-            |> List.collect (fun row ->
-                table.Columns
-                |> List.map (fun column -> draft row.Subject row.Period column (row.Values |> Map.find column.Metric)))
-
-        let absences =
-            removed
-            |> List.collect (fun row ->
-                let period: TemporalExtent = {
-                    From = Instant.ofDateTime row.From
-                    To = Instant.ofDateTime row.To
-                    Label = row.Label
-                }
-
-                table.Columns
-                |> List.map (fun column ->
-                    draft row.Subject period column (Absent(sprintf "removed by fact-table run %s" token))))
-
-        present @ absences
-        |> List.map (FactTableRunOptions.rewrite options >> FactTableRunProvenance.rewrite provenance)
-
     // Where a commit holds its table's next sequence, and where a run's
     // fence says which call of it may write the head.
     let intentName (tableId: string) =
@@ -4548,7 +4557,7 @@ type DefaultFactTableWriter
                             Index = index
                             Watermark = watermark
                             Change = FactTableSnapshot.changes table.Hierarchy replaced written
-                            Drafts = draftsFor table runId provenance options watermark rows removed
+                            Drafts = FactTableDerivation.drafts table runId provenance options watermark rows removed
                             Gone =
                                 match legacy, head with
                                 | Some _, Some h -> snapshotName table.Id h.Sequence :: retired
