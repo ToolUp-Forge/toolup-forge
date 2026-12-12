@@ -6,15 +6,22 @@ open System.Security.Cryptography
 open System.Text
 open System.Threading
 open Expecto
+open Microsoft.AspNetCore.Http
 open Microsoft.Extensions.DependencyInjection
 open Microsoft.Extensions.Hosting
 open ToolUp.Platform
 open ToolUp.Platform.BlobStorage
+open ToolUp.Platform.Compose
+open ToolUp.Platform.Config
+open ToolUp.Platform.Infra.IEmbeddingProvider
 open ToolUp.Platform.VectorKnowledgeTypes
 open ToolUp.Platform.Infra.IRetrievalPipeline
 open ToolUp.RAG.IngestionTypes
+open ToolUp.RAG.RAGCompose
 open ToolUp.RAG.RetrievalAdmission
 open ToolUp.KnowledgeBase.Server.KnowledgeCollections
+open ToolUp.PublicRendering
+open ToolUp.PublicRendering.SemanticSearch
 open SharedTypes
 open KnowledgeBase.ServerIndexStorage
 open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
@@ -602,5 +609,372 @@ let tests =
             Expect.isTrue
                 (KnowledgeCollection.admitsUploads [] anonymous)
                 "the assistant tools read the caller's own documents"
+        }
+
+        test "a substituted pipeline goes through collection admission for every container reader" {
+            let unitVec = Array.init 8 (fun i -> if i = 0 then 1.0f else 0.0f)
+
+            let embedder =
+                { new IEmbeddingProvider with
+                    member _.GenerateEmbedding _ = async.Return unitVec
+
+                    member _.GenerateEmbeddings texts =
+                        async.Return(texts |> Seq.map (fun _ -> unitVec) |> Seq.toArray)
+
+                    member _.ProviderId = "stub"
+                    member _.ModelId = "constant"
+                    member _.Dimensions = 8
+                }
+
+            let aiFactory =
+                { new ToolUp.AI.IAIProviderFactory with
+                    member _.Available = []
+                    member _.PlatformDescriptors = []
+                    member _.PlatformDescriptor = None
+
+                    member _.Resolve _ =
+                        async.Return(Error ToolUp.AI.NoProviderConfigured)
+
+                    member _.TryResolveByLabel(_, _) =
+                        async.Return(Error ToolUp.AI.NoProviderConfigured)
+
+                    member _.BuildPlatform(_, _, _) = None
+                }
+
+            let profile =
+                { new ToolUp.Platform.Providers.IProviderProfile with
+                    member _.Get _ = async.Return None
+                    member _.Set(_, _) = async.Return(Ok())
+                    member _.Clear _ = async.Return()
+                    member _.ResolveEntry(_, _, _) = async.Return None
+                    member _.SetEntryHealth(_, _, _) = async.Return(Ok())
+                }
+
+            let policyHash = hashOf (Encoding.UTF8.GetBytes policyText)
+            let faqHash = hashOf (Encoding.UTF8.GetBytes faqMarkdown)
+
+            let publicFaq: KnowledgeCollection = {
+                Id = "public-faq"
+                DisplayName = "Product FAQ"
+                Description = "Public answers."
+                Sources = [
+                    KnowledgeCollectionSource.Files [
+                        {
+                            Source = "knowledge/faq.md"
+                            ContentHash = faqHash
+                        }
+                    ]
+                ]
+                Audience = KnowledgeCollectionAudience.Public
+            }
+
+            let restrictedPolicies = policies policyHash
+
+            let collectionSet: KnowledgeCollectionSet = {
+                Collections = [ restrictedPolicies; publicFaq ]
+                Files = [
+                    {
+                        CollectionId = "policies"
+                        File = {
+                            Source = "knowledge/trading.md"
+                            ContentHash = policyHash
+                        }
+                        Path = "knowledge/trading.md"
+                    }
+                    {
+                        CollectionId = "public-faq"
+                        File = {
+                            Source = "knowledge/faq.md"
+                            ContentHash = faqHash
+                        }
+                        Path = "knowledge/faq.md"
+                    }
+                ]
+            }
+
+            // The substituted pipeline returns both a restricted policy match
+            // and a public FAQ match regardless of metadata filters, so any
+            // reader that bypasses `IRetrievalAdmission` surfaces the policy.
+            let substitutedMatches = [
+                {
+                    chunk "doc-policy:chunk:0" Deployment [
+                        KnowledgeTags.metadataKey (KnowledgeCollection.tagOf "policies"), "true"
+                    ] with
+                        Content = "CONFIDENTIAL_POLICY_LIMIT"
+                        Score = 0.9
+                }
+                {
+                    chunk "doc-faq:chunk:0" Deployment [
+                        KnowledgeTags.metadataKey (KnowledgeCollection.tagOf "public-faq"), "true"
+                    ] with
+                        Content = "PUBLIC_FAQ_SHIPPING"
+                        Score = 0.8
+                }
+            ]
+
+            let storage = InMemoryBlobStorage() :> IBlobStorage
+
+            let makeDoc id fileName contentHash collectionId : KnowledgeDocument = {
+                Id = id
+                FileName = fileName
+                FileType = "md"
+                SizeBytes = 100L
+                UploadedBy = "system"
+                UploadedAt = DateTimeOffset.UtcNow
+                Status = Complete 1
+                ChunkCount = 1
+                Source = UploadedFile
+                ContentHash = Some contentHash
+                Version = 1
+                Tags = [ KnowledgeCollection.tagOf collectionId ]
+            }
+
+            saveIndex storage VectorScope.DeploymentContainer [
+                makeDoc "doc-policy" "trading.md" (policyHash.Substring("sha256:".Length)) "policies"
+                makeDoc "doc-faq" "faq.md" (faqHash.Substring("sha256:".Length)) "public-faq"
+            ]
+            |> Async.RunSynchronously
+
+            let rag =
+                RagOptions.create aiFactory profile embedder
+                |> RagOptions.withRetrievalPipeline (fixedPipeline substitutedMatches)
+
+            let app =
+                ServerApp.empty
+                |> ServerApp.withStorage storage
+                |> withRAG rag
+                |> ToolUp.KnowledgeBase.Server.AICompose.withKnowledgeReads "daily" [ "public-faq"; "policies" ]
+                |> ServerApp.resolve
+
+            let services = ServiceCollection() :> IServiceCollection
+
+            let services =
+                ToolUp.Platform.Tests.Support.TestSubstrate.applyServiceConfig app services
+
+            services.AddSingleton<IBlobStorage>(storage) |> ignore
+            register collectionSet services |> ignore
+            use sp = services.BuildServiceProvider()
+
+            // 1. Direct container resolution of `IRetrievalPipeline`.
+            let pipeline = sp.GetRequiredService<IRetrievalPipeline>()
+
+            let forAnonymous =
+                pipeline.Retrieve request anonymous |> Async.RunSynchronously |> ids
+
+            Expect.equal
+                forAnonymous
+                [ "doc-faq:chunk:0" ]
+                "an excluded caller gets no match from the restricted collection via DI IRetrievalPipeline"
+
+            let forAnalyst =
+                pipeline.Retrieve request (caller [ "analyst" ])
+                |> Async.RunSynchronously
+                |> ids
+
+            Expect.contains forAnalyst "doc-policy:chunk:0" "an admitted analyst still reads the restricted collection"
+
+            // 2. Public semantic search (`PublicRenderingCompose` resolves `IRetrievalPipeline` from DI).
+            let runSearch (access: AccessContext) =
+                let reqServices = ServiceCollection()
+                reqServices.AddSingleton<AccessContext>(access) |> ignore
+                use reqProvider = reqServices.BuildServiceProvider()
+
+                let ctx = DefaultHttpContext()
+                ctx.Request.Path <- PathString "/search"
+                ctx.Request.QueryString <- QueryString "?q=limit"
+                ctx.RequestServices <- reqProvider
+                use body = new MemoryStream()
+                ctx.Response.Body <- body
+
+                let cfg = SemanticSearchConfig.create [ Deployment ]
+
+                let layouts =
+                    Map.ofList [
+                        PublicLayouts.unnamed,
+                        fun (page: PublicPage) ->
+                            let text =
+                                match page.Body with
+                                | ContentBody.Narrative doc ->
+                                    doc.Sections
+                                    |> List.collect _.Elements
+                                    |> List.map (sprintf "%A")
+                                    |> String.concat " "
+                                | _ -> ""
+
+                            Giraffe.ViewEngine.HtmlElements.div [] [ Giraffe.ViewEngine.HtmlElements.rawText text ]
+                    ]
+
+                SemanticSearchHandler.handle cfg pipeline layouts (fun _ -> Threading.Tasks.Task.FromResult None) ctx
+                |> Async.AwaitTask
+                |> Async.RunSynchronously
+                |> ignore
+
+                body.Position <- 0L
+                use reader = new StreamReader(body)
+                reader.ReadToEnd()
+
+            let anonymousHtml = runSearch anonymous
+
+            Expect.isFalse
+                (anonymousHtml.Contains "CONFIDENTIAL_POLICY_LIMIT")
+                "public semantic search excludes the restricted collection for an excluded caller"
+
+            Expect.stringContains
+                anonymousHtml
+                "PUBLIC_FAQ_SHIPPING"
+                "public semantic search still returns the public collection"
+
+            let analystHtml = runSearch (caller [ "analyst" ])
+
+            Expect.stringContains
+                analystHtml
+                "CONFIDENTIAL_POLICY_LIMIT"
+                "public semantic search returns the restricted collection for an admitted analyst"
+
+            // 3. Grounded narrative knowledge reads (`KnowledgeCitableReference` resolves `IRetrievalPipeline` from DI).
+            let toolSource =
+                sp.GetRequiredService<ToolUp.AI.GroundedNarrativeRun.IGroundedNarrativeToolSource>()
+
+            let narrative =
+                GroundedNarrativeDefinition.create
+                    "daily"
+                    "Daily insights"
+                    "trade"
+                    "narrator"
+                    "Daily insights"
+                    "Summarise yesterday's orders."
+                    [
+                        {
+                            Id = "summary"
+                            Heading = "Summary"
+                            Guidance = "Summarise."
+                        }
+                    ]
+
+            let _, executeTool =
+                toolSource.ToolsFor narrative
+                |> List.find (fun (def, _) -> def.Name = ToolUp.AI.GroundedNarrativeRun.KnowledgeToolName)
+
+            let toolCtx = DefaultHttpContext()
+
+            let toolOutput =
+                executeTool toolCtx """{"query":"limit"}""" |> Async.RunSynchronously
+
+            Expect.isFalse
+                (toolOutput.Contains "CONFIDENTIAL_POLICY_LIMIT")
+                "grounded narrative knowledge reads exclude the restricted collection for an excluded caller"
+
+            Expect.stringContains
+                toolOutput
+                "PUBLIC_FAQ_SHIPPING"
+                "grounded narrative knowledge reads still return the admitted public collection"
+        }
+
+        test "a substituted pipeline stays owned by its caller and is disposed once at shutdown" {
+            let unitVec = Array.init 8 (fun i -> if i = 0 then 1.0f else 0.0f)
+
+            let embedder =
+                { new IEmbeddingProvider with
+                    member _.GenerateEmbedding _ = async.Return unitVec
+
+                    member _.GenerateEmbeddings texts =
+                        async.Return(texts |> Seq.map (fun _ -> unitVec) |> Seq.toArray)
+
+                    member _.ProviderId = "stub"
+                    member _.ModelId = "constant"
+                    member _.Dimensions = 8
+                }
+
+            let aiFactory =
+                { new ToolUp.AI.IAIProviderFactory with
+                    member _.Available = []
+                    member _.PlatformDescriptors = []
+                    member _.PlatformDescriptor = None
+
+                    member _.Resolve _ =
+                        async.Return(Error ToolUp.AI.NoProviderConfigured)
+
+                    member _.TryResolveByLabel(_, _) =
+                        async.Return(Error ToolUp.AI.NoProviderConfigured)
+
+                    member _.BuildPlatform(_, _, _) = None
+                }
+
+            let profile =
+                { new ToolUp.Platform.Providers.IProviderProfile with
+                    member _.Get _ = async.Return None
+                    member _.Set(_, _) = async.Return(Ok())
+                    member _.Clear _ = async.Return()
+                    member _.ResolveEntry(_, _, _) = async.Return None
+                    member _.SetEntryHealth(_, _, _) = async.Return(Ok())
+                }
+
+            for withAdmission in [ true; false ] do
+                let mutable disposeCount = 0
+
+                let disposablePipeline =
+                    { new IRetrievalPipeline with
+                        member _.Retrieve _ _ = async.Return allMatches
+                        member _.Index _ _ _ = async.Return()
+                        member _.DeleteByScope _ = async.Return()
+                      interface IScoredRetrievalPipeline with
+                          member _.RetrieveScored _ _ =
+                              async.Return(ScoredPool.ofMatches RetrievalScoreSpace.Cosine allMatches)
+                      interface IDisposable with
+                          member _.Dispose() =
+                              Interlocked.Increment(&disposeCount) |> ignore
+                    }
+
+                let rag =
+                    RagOptions.create aiFactory profile embedder
+                    |> RagOptions.withRetrievalPipeline disposablePipeline
+
+                let app =
+                    ServerApp.empty
+                    |> ServerApp.withStorage (InMemoryBlobStorage() :> IBlobStorage)
+                    |> withRAG rag
+                    |> ServerApp.resolve
+
+                let services = ServiceCollection() :> IServiceCollection
+
+                let services =
+                    ToolUp.Platform.Tests.Support.TestSubstrate.applyServiceConfig app services
+
+                if withAdmission then
+                    register
+                        {
+                            Collections = [ policies "" ]
+                            Files = []
+                        }
+                        services
+                    |> ignore
+
+                let sp = services.BuildServiceProvider()
+                let resolved = sp.GetRequiredService<IRetrievalPipeline>()
+
+                let pool =
+                    ScoredPool.retrieve RetrievalScoreSpace.Fused resolved request (caller [])
+                    |> Async.RunSynchronously
+
+                Expect.equal
+                    pool.Space
+                    RetrievalScoreSpace.Cosine
+                    (sprintf "IScoredRetrievalPipeline survives (withAdmission=%b)" withAdmission)
+
+                sp.Dispose()
+
+                Expect.equal
+                    disposeCount
+                    0
+                    (sprintf
+                        "container shutdown never disposes the caller-supplied pipeline (withAdmission=%b)"
+                        withAdmission)
+
+                (disposablePipeline :?> IDisposable).Dispose()
+
+                Expect.equal
+                    disposeCount
+                    1
+                    (sprintf "caller disposes the substituted pipeline exactly once (withAdmission=%b)" withAdmission)
         }
     ]

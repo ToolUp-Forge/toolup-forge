@@ -15,10 +15,11 @@ open ToolUp.Platform.Infra.IRetrievalPipeline
 // returned, before any reader sees them.
 //
 // Composed by registering an `IRetrievalAdmission` in the container: the
-// RAG composition then wraps the pipeline it builds with `admitting`, so
-// the prompt builder, the retrieval tools and every container reader of
-// the default pipeline read through it. A deployment that registers none
-// retrieves exactly as before (GP 11 / GP 13).
+// RAG composition then wraps the pipeline with `admitting`, so the prompt
+// builder, the retrieval tools and every container reader — whether the
+// pipeline is the default or supplied via `withRetrievalPipeline` — read
+// through it. A deployment that registers none retrieves exactly as before
+// (GP 11 / GP 13).
 
 /// Decides which retrieved matches a caller may read.
 type IRetrievalAdmission =

@@ -441,10 +441,13 @@ type RagOptions = {
     /// Substitute the entire `IRetrievalPipeline`. `None`
     /// (default) builds the standard dense/hybrid `RetrievalPipeline` over
     /// the composed `IVectorStore` / `ISparseIndex` / `IEmbeddingProvider`.
-    /// `Some p` registers `p` as the `IRetrievalPipeline` verbatim and skips
-    /// the default pipeline construction — the seam a build-time-precomputed
-    /// static-corpus pipeline (or any custom retrieval implementation) slots
-    /// into. When set AND no `VectorisationHandler` is registered, the
+    /// `Some p` substitutes `p` and skips the default pipeline construction —
+    /// the seam a build-time-precomputed static-corpus pipeline (or any custom
+    /// retrieval implementation) slots into. When an `IRetrievalAdmission` is
+    /// registered (such as declared knowledge collections), `p` is wrapped by
+    /// it for every reader, including the container's `IRetrievalPipeline`.
+    /// The caller keeps owning `p`'s disposal: the DI container never disposes
+    /// `p`. When set AND no `VectorisationHandler` is registered, the
     /// ingestion + reembedding background services are also suppressed (no
     /// producers ⇒ no consumers needed) so a static-doc deployment carries
     /// no live-ingestion overhead (GP 13). Query embedding still resolves the
@@ -783,6 +786,28 @@ type internal RagRuntime = {
 
 [<RequireQualifiedAccess>]
 module internal RagRuntime =
+
+    /// A non-disposable forwarding view over a caller-supplied
+    /// `IRetrievalPipeline` (preserving `IScoredRetrievalPipeline`), so the
+    /// DI container's factory registration never claims disposal ownership of
+    /// an instance the deployment constructed and passed to
+    /// `RagOptions.withRetrievalPipeline`.
+    let nonOwning (pipeline: IRetrievalPipeline) : IRetrievalPipeline =
+        match pipeline with
+        | :? IScoredRetrievalPipeline as scored ->
+            { new IRetrievalPipeline with
+                member _.Retrieve request context = pipeline.Retrieve request context
+                member _.Index chunkId chunk scope = pipeline.Index chunkId chunk scope
+                member _.DeleteByScope scope = pipeline.DeleteByScope scope
+              interface IScoredRetrievalPipeline with
+                  member _.RetrieveScored request context = scored.RetrieveScored request context
+            }
+        | _ ->
+            { new IRetrievalPipeline with
+                member _.Retrieve request context = pipeline.Retrieve request context
+                member _.Index chunkId chunk scope = pipeline.Index chunkId chunk scope
+                member _.DeleteByScope scope = pipeline.DeleteByScope scope
+            }
 
     /// The runtime the container built, building it on first use.
     let resolve (sp: System.IServiceProvider) : RagRuntime = sp.GetRequiredService<RagRuntime>()
@@ -1252,10 +1277,17 @@ let composeRAG (options: RagOptions) (app: ServerApp) : ServerApp =
 
             // A registered admission narrows what every reader of the
             // composed pipeline receives; none composes it unchanged.
+            // A caller-supplied pipeline stays owned by the caller: when no
+            // admission wraps it, `RagRuntime.nonOwning` keeps it out of the
+            // DI container's disposal tracking so disposal ownership does not
+            // change depending on whether an admission is registered.
             let pipeline =
                 match ServiceComposition.tryService<RetrievalAdmission.IRetrievalAdmission> sp with
                 | Some admission -> RetrievalAdmission.admitting admission pipeline
-                | None -> pipeline
+                | None ->
+                    match options.RetrievalPipelineOverride with
+                    | Some overridePipeline -> RagRuntime.nonOwning overridePipeline
+                    | None -> pipeline
 
             // The Data Manager observer is appended to the app's own
             // observers (e.g. KB's); each fires independently.
@@ -1370,15 +1402,15 @@ let composeRAG (options: RagOptions) (app: ServerApp) : ServerApp =
                 .AddSingleton<IEmbeddingProvider>(cachedEmbedder)
                 .AddSingleton<IEmbeddingCache>(embeddingCache)
 
-        // A supplied pipeline stays an instance registration (its owner
-        // keeps owning it); the default is the one the container built.
+        // Every container reader resolves the runtime's pipeline, so a
+        // registered `IRetrievalAdmission` wraps both the default pipeline
+        // and a substituted one. A caller-supplied pipeline is wrapped without
+        // `IDisposable`, so the caller keeps owning its disposal and the
+        // container never disposes it.
         let s =
-            match options.RetrievalPipelineOverride with
-            | Some overridePipeline -> s.AddSingleton<IRetrievalPipeline>(overridePipeline)
-            | None ->
-                s.AddSingleton<IRetrievalPipeline>(
-                    System.Func<System.IServiceProvider, IRetrievalPipeline>(fun sp -> (RagRuntime.resolve sp).Pipeline)
-                )
+            s.AddSingleton<IRetrievalPipeline>(
+                System.Func<System.IServiceProvider, IRetrievalPipeline>(fun sp -> (RagRuntime.resolve sp).Pipeline)
+            )
 
         let s =
             s
@@ -2057,10 +2089,13 @@ module RagOptions =
             SparseAnalyzer = Some analyzer
     }
 
-    /// Substitute the entire retrieval pipeline. `p` is
-    /// registered as the `IRetrievalPipeline` verbatim; the default
+    /// Substitute the entire retrieval pipeline. `p` replaces the default
     /// `RetrievalPipeline` (and, when no `VectorisationHandler` is present,
-    /// the ingestion + reembedding background services) are skipped. Slots a
+    /// the ingestion + reembedding background services are skipped). Any
+    /// registered `IRetrievalAdmission` (such as declared knowledge
+    /// collections) still wraps `p` for every reader, including the
+    /// container's `IRetrievalPipeline`, and the caller keeps owning `p`'s
+    /// disposal (the container never disposes it). Slots a
     /// build-time-precomputed static-corpus pipeline — or any custom
     /// `IRetrievalPipeline` — into the standard `RagOptions` fluent shape so
     /// static-doc-Q&A consumers and live-KB consumers share one composition
