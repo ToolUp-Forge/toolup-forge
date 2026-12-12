@@ -100,6 +100,54 @@ let private linkedRevenue (path: string) =
     }
     |> ReportProducer.withReadAt path
 
+/// The template a published narrative fills, at its one placeholder.
+let private briefTemplate: ReportTemplate = {
+    Id = "brief"
+    DisplayName = "Brief"
+    Format = Markdown
+    Body = Encoding.UTF8.GetBytes "# Brief\n\n{{body}}\n"
+    Placeholders = [
+        {
+            Key = "body"
+            DisplayName = "Body"
+            Kind = Text
+            Required = true
+        }
+    ]
+    Version = 1
+}
+
+/// A narrative titled `title`, one plain section.
+let private briefNarrative (title: string) : Narrative.NarrativeDocument = {
+    Title = title
+    Subtitle = None
+    Provenance = None
+    Lang = None
+    CanonicalUrl = None
+    Sections = [
+        {
+            Id = "summary"
+            Heading = "Summary"
+            Subheading = None
+            Elements = [ Narrative.NarrativeElement.Paragraph [ Narrative.InlineSpan.Text title ] ]
+        }
+    ]
+}
+
+/// The tag the briefs below are published under.
+let private briefTag = "grounded-run:brief"
+
+/// Publish `title` as the newest brief at scope A, answering its stored id.
+let private publishBrief (narratives: INarrativeStore) (title: string) : NarrativeId =
+    narratives.PublishTagged(scopeA, "trade", None, briefNarrative title, [ briefTag ])
+    |> Async.RunSynchronously
+
+/// The producer delivering the brief a run last published, linked by
+/// permalink at `insights/by-id/{id}`.
+let private permalinkedBrief (narratives: INarrativeStore) =
+    GroundedNarrativeProducer.fromLatest "test.brief" "Brief" narratives briefTag "brief" "body"
+    |> ReportProducer.withPermalink "insights/by-id/{id}" "id"
+
 /// The text of an inline email.
 let private emailBody (email: EmailEnvelope) =
     match email.Content with
@@ -413,6 +461,25 @@ let private emailSubject (email: EmailEnvelope) =
 /// Run subscription `created` once at scope A.
 let private tickOnce (world: World) (created: ReportSubscription) =
     world.Handler.Execute(jobContext scopeA 1 (ReportSubscriptionJobHandler.encodePayload created.Id))
+    |> run
+
+/// A dispatch of `created` at scope A, under scope A resolved as a
+/// subscription's principal resolves it: a published-narrative producer
+/// refuses the anonymous scope.
+let private resolvedTick (world: World) (created: ReportSubscription) =
+    let scope =
+        ToolUp.Platform.Scope.StorageScopeResolver.ScopeResolution.ofStorageScope {
+            ScopeId = scopeA
+            Container = scopeA
+            Persist = true
+        }
+
+    world.Handler.Execute(
+        {
+            jobContext scopeA 1 (ReportSubscriptionJobHandler.encodePayload created.Id) with
+                Scope = scope
+        }
+    )
     |> run
 // ─── An audience, read from the directory at each send ───────────────
 
@@ -1419,6 +1486,105 @@ let tests =
 
                 let body = world.Sink.Emails |> List.exactlyOne |> snd |> emailBody
                 Expect.isFalse (body.Contains "elsewhere") "and the mail does not carry the URL"
+            }
+
+            test "a permalink links each delivery to the narrative it announces, by its stored id" {
+                let world = World(publicBaseUrl = "https://reports.example.test")
+                world.Templates.Seed(scopeA, briefTemplate)
+                let narratives = InMemoryNarrativeStore() :> INarrativeStore
+                world.Producers.Register(permalinkedBrief narratives) |> expectOk
+
+                let created =
+                    (world.Api scopeA).CreateSubscription(subscriptionTo "test.brief")
+                    |> run
+                    |> expectOk
+
+                let monday = publishBrief narratives "Monday"
+                Expect.equal (resolvedTick world created) Success "Monday's brief delivered"
+                let tuesday = publishBrief narratives "Tuesday"
+                Expect.equal (resolvedTick world created) Success "Tuesday's brief delivered"
+
+                let bodies = world.Sink.Emails |> List.map (snd >> emailBody)
+                Expect.equal bodies.Length 2 "one email per publication"
+
+                Expect.stringContains
+                    bodies[0]
+                    $"Read it at https://reports.example.test/insights/by-id/{monday:D}"
+                    "the first email links to Monday's brief by the id it is stored under"
+
+                Expect.stringContains
+                    bodies[1]
+                    $"Read it at https://reports.example.test/insights/by-id/{tuesday:D}"
+                    "the second to Tuesday's"
+
+                // What the permalink page reads: the narrative stored under
+                // the id the link carries, whatever was published after it.
+                let opened = narratives.Get(scopeA, monday) |> run |> Option.map _.Document.Title
+                Expect.equal opened (Some "Monday") "Monday's link still opens Monday's brief after Tuesday's"
+                Expect.isFalse (bodies[0].Contains(string tuesday)) "and never names the newer one"
+            }
+
+            test "with no public base URL a permalink delivery carries no link, and the run row names the setting" {
+                let world = World()
+                world.Templates.Seed(scopeA, briefTemplate)
+                let narratives = InMemoryNarrativeStore() :> INarrativeStore
+                world.Producers.Register(permalinkedBrief narratives) |> expectOk
+
+                let created =
+                    (world.Api scopeA).CreateSubscription(subscriptionTo "test.brief")
+                    |> run
+                    |> expectOk
+
+                publishBrief narratives "Monday" |> ignore
+
+                match resolvedTick world created with
+                | SuccessWithWarning warning ->
+                    Expect.stringContains warning "PublicBaseUrl" "the warning names the missing setting"
+                | other -> failtestf "expected a success with a warning, got %A" other
+
+                let body = world.Sink.Emails |> List.exactlyOne |> snd |> emailBody
+                Expect.isFalse (body.Contains "Read it at") "the email carries no link"
+                Expect.isFalse (body.Contains "insights/by-id") "and no host-less path either"
+            }
+
+            test "a permalink over a run that names no stored narrative links nowhere, and says so" {
+                let world = World(publicBaseUrl = "https://reports.example.test")
+
+                world.Producers.Register(
+                    linkedRevenue "/unused"
+                    |> ReportProducer.withPermalink "insights/by-id/{id}" "id"
+                )
+                |> expectOk
+
+                let created =
+                    (world.Api scopeA).CreateSubscription(subscriptionTo "test.linked")
+                    |> run
+                    |> expectOk
+
+                match tickOnce world created with
+                | SuccessWithWarning warning ->
+                    Expect.stringContains warning "no stored narrative" "the warning says what is missing"
+                | other -> failtestf "expected a success with a warning, got %A" other
+
+                let body = world.Sink.Emails |> List.exactlyOne |> snd |> emailBody
+                Expect.isFalse (body.Contains "Read it at") "the email carries no link"
+            }
+
+            test "a permalink route without its capture is refused where the producer is built" {
+                Expect.throws
+                    (fun () ->
+                        permalinkedBrief (InMemoryNarrativeStore()) |> ignore
+
+                        GroundedNarrativeProducer.fromLatest
+                            "test.brief"
+                            "Brief"
+                            (InMemoryNarrativeStore())
+                            briefTag
+                            "brief"
+                            "body"
+                        |> ReportProducer.withPermalink "insights/latest" "id"
+                        |> ignore)
+                    "a route that does not carry {id} could name no stored narrative"
             }
         ]
 

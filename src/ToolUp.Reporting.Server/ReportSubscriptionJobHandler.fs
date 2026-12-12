@@ -120,7 +120,8 @@ type ReportSubscriptionJobDeps = {
     /// The deployment's public base URL (`ServerConfig.PublicBaseUrl`). The
     /// delivered email links to the page a producer names
     /// (`ReportProducerRun.readAt`) under it; `None` leaves the email
-    /// without a link.
+    /// without a link, and a run whose producer names a page says so on
+    /// its row.
     PublicBaseUrl: string option
     /// How a subscription addressed to an audience reads its members at
     /// each send — the SAME value the management API is given. `None`: a
@@ -508,19 +509,25 @@ module ReportSubscriptionJobHandler =
         InlineEmail($"{name} — scheduled report", body, None)
 
     /// The address of the page a report is read at: the deployment's public
-    /// base URL and the path the producer named. `Ok None` when either is
-    /// absent, so the mail is unchanged; `Error` naming the value when the
-    /// producer named a whole URL rather than a path under the base.
+    /// base URL and the path the producer named. `Ok None` when no path is
+    /// named, so the mail is unchanged; `Error` naming the value when the
+    /// producer named a whole URL rather than a path under the base, and
+    /// naming the setting when a path is named and the deployment has no
+    /// base URL. Either way the mail carries no link: a host name is never
+    /// invented.
     let internal readAtLink (publicBaseUrl: string option) (path: string option) : Result<string option, string> =
         match
             publicBaseUrl |> Option.filter (String.IsNullOrWhiteSpace >> not),
             path |> Option.filter (String.IsNullOrWhiteSpace >> not)
         with
-        | Some _, Some path when path.Contains "://" || path.StartsWith "//" ->
+        | _, Some path when path.Contains "://" || path.StartsWith "//" ->
             Error
                 $"the producer named '{path}' as the page its report is read at, which is not a path under the deployment's public base URL; the email carries no link"
         | Some baseUrl, Some path -> Ok(Some(baseUrl.Trim().TrimEnd '/' + "/" + path.TrimStart '/'))
-        | _ -> Ok None
+        | None, Some path ->
+            Error
+                $"the producer named '{path}' as the page its report is read at, and the deployment sets no public base URL (ServerConfig.PublicBaseUrl, TOOLUP_PUBLIC_BASE_URL); the email carries no link"
+        | _, None -> Ok None
 
     /// The artefact metadata key a run's edition (`ReportProducerRun.edition`)
     /// is recorded under: what the next run compares its own edition with.

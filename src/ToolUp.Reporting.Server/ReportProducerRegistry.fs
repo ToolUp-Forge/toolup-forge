@@ -63,6 +63,51 @@ type ReportProducer = {
     Resolve: string -> Map<string, string> -> Async<Result<ReportRenderRequest, string>>
 }
 
+/// A warning a report producer reports beside its render
+/// request: the producer did its work, and something about the result is
+/// worth an admin's attention (a grounded narrative published with claims
+/// withheld). The subscription job collects it around `Resolve` and returns
+/// `JobResult.SuccessWithWarning`, so the run row reads `Succeeded` with the
+/// warning beside it, exactly as a grounded narrative's own job does.
+///
+/// **A companion seam, not a field.** `ReportRenderRequest` and
+/// `ReportProducer` are records consumers construct in full, and a new field
+/// on either would break every one of those literals. Like
+/// `ReportProducerScope`, the collector rides the async chain (GP 7): the job
+/// places it for the duration of the resolve, and a producer that has nothing
+/// to say never touches it — so every existing producer is unchanged.
+module ReportProducerWarning =
+    let private current = System.Threading.AsyncLocal<ConcurrentQueue<string> option>()
+
+    /// Report a warning for the run this resolve belongs to. Outside a
+    /// collecting run (a direct `Resolve` call, an interactive render) it is
+    /// dropped: there is no job row to carry it.
+    let report (warning: string) : unit =
+        match current.Value with
+        | Some warnings when not (System.String.IsNullOrWhiteSpace warning) -> warnings.Enqueue warning
+        | _ -> ()
+
+    /// Run `work` collecting the warnings producers report inside it. `None`
+    /// when none was reported; several are joined in the order reported.
+    let collect (work: Async<'T>) : Async<'T * string option> = async {
+        let previous = current.Value
+        let warnings = ConcurrentQueue<string>()
+        current.Value <- Some warnings
+
+        try
+            let! result = work
+
+            let warning =
+                if warnings.IsEmpty then
+                    None
+                else
+                    Some(String.concat "; " warnings)
+
+            return result, warning
+        finally
+            current.Value <- previous
+    }
+
 /// What a report producer says about a run beside its render request: the
 /// edition of what it resolved, the page its report is read at, or that there
 /// is nothing to deliver. The subscription job collects these around
@@ -79,6 +124,7 @@ module ReportProducerRun =
         mutable ReadAt: string option
         mutable Skipped: string option
         mutable Narrative: ToolUp.Platform.Narrative.NarrativeDocument option
+        mutable NarrativeId: NarrativeId option
     }
 
     let private current = System.Threading.AsyncLocal<Notes option>()
@@ -122,6 +168,24 @@ module ReportProducerRun =
         | Some notes -> notes.Narrative <- Some document
         | None -> ()
 
+    /// The id the narrative this run delivers is stored under: what a
+    /// permalink to it names (`ReportProducer.withPermalink`). Both grounded
+    /// producers note it beside the narrative. The last id noted wins.
+    let narrativeId (id: NarrativeId) : unit =
+        match current.Value with
+        | Some notes -> notes.NarrativeId <- Some id
+        | None -> ()
+
+    /// The stored id noted so far in the current collecting run.
+    let internal notedNarrativeId () : NarrativeId option =
+        current.Value |> Option.bind _.NarrativeId
+
+    /// Withdraw any page noted so far in the current collecting run.
+    let internal clearReadAt () : unit =
+        match current.Value with
+        | Some notes -> notes.ReadAt <- None
+        | None -> ()
+
     /// Run `work` collecting what producers note inside it.
     let internal collect (work: Async<'T>) : Async<'T * Notes> = async {
         let previous = current.Value
@@ -131,6 +195,7 @@ module ReportProducerRun =
             ReadAt = None
             Skipped = None
             Narrative = None
+            NarrativeId = None
         }
 
         current.Value <- Some notes
@@ -209,6 +274,54 @@ module ReportProducer =
                     fun scopeId parameters -> async {
                         let! resolved = resolve scopeId parameters
                         ReportProducerRun.readAt path
+                        return resolved
+                    }
+        }
+
+    /// Name the page this producer's report is read at as a permalink: a
+    /// path under the deployment's public base URL whose `{capture}` segment
+    /// is filled, on every resolve, with the id the delivered narrative is
+    /// stored under (`ReportProducerRun.narrativeId`, which both grounded
+    /// producers note). Each delivery then links to the narrative it
+    /// announces, never to whatever is newest when the link is opened. A run
+    /// that notes no stored id carries no link, and its row says so.
+    /// **Sets** the path, as `withReadAt` does. Raises `ArgumentException`
+    /// when `route` has no `{capture}` segment: such a route could name no
+    /// stored narrative.
+    let withPermalink (route: string) (capture: string) (producer: ReportProducer) =
+        let segment = "{" + capture + "}"
+
+        if
+            System.String.IsNullOrWhiteSpace capture
+            || not (route.Split('/') |> Array.contains segment)
+        then
+            invalidArg
+                (nameof route)
+                $"the permalink route '{route}' has no '{segment}' segment to name the stored narrative by"
+
+        let resolve = producer.Resolve
+
+        {
+            producer with
+                Resolve =
+                    fun scopeId parameters -> async {
+                        let! resolved = resolve scopeId parameters
+                        ReportProducerRun.clearReadAt ()
+
+                        match ReportProducerRun.notedNarrativeId () with
+                        | Some id ->
+                            route.Split('/')
+                            |> Array.map (fun part ->
+                                if part = segment then
+                                    System.Uri.EscapeDataString(id.ToString "D")
+                                else
+                                    part)
+                            |> String.concat "/"
+                            |> ReportProducerRun.readAt
+                        | None ->
+                            ReportProducerWarning.report
+                                $"the report is linked by permalink at '{route}', and the run noted no stored narrative to name, so the email carries no link"
+
                         return resolved
                     }
         }
@@ -303,51 +416,6 @@ module ReportProducerScope =
             current.Value <- previous
     }
 
-/// A warning a report producer reports beside its render
-/// request: the producer did its work, and something about the result is
-/// worth an admin's attention (a grounded narrative published with claims
-/// withheld). The subscription job collects it around `Resolve` and returns
-/// `JobResult.SuccessWithWarning`, so the run row reads `Succeeded` with the
-/// warning beside it, exactly as a grounded narrative's own job does.
-///
-/// **A companion seam, not a field.** `ReportRenderRequest` and
-/// `ReportProducer` are records consumers construct in full, and a new field
-/// on either would break every one of those literals. Like
-/// `ReportProducerScope`, the collector rides the async chain (GP 7): the job
-/// places it for the duration of the resolve, and a producer that has nothing
-/// to say never touches it — so every existing producer is unchanged.
-module ReportProducerWarning =
-    let private current = System.Threading.AsyncLocal<ConcurrentQueue<string> option>()
-
-    /// Report a warning for the run this resolve belongs to. Outside a
-    /// collecting run (a direct `Resolve` call, an interactive render) it is
-    /// dropped: there is no job row to carry it.
-    let report (warning: string) : unit =
-        match current.Value with
-        | Some warnings when not (System.String.IsNullOrWhiteSpace warning) -> warnings.Enqueue warning
-        | _ -> ()
-
-    /// Run `work` collecting the warnings producers report inside it. `None`
-    /// when none was reported; several are joined in the order reported.
-    let collect (work: Async<'T>) : Async<'T * string option> = async {
-        let previous = current.Value
-        let warnings = ConcurrentQueue<string>()
-        current.Value <- Some warnings
-
-        try
-            let! result = work
-
-            let warning =
-                if warnings.IsEmpty then
-                    None
-                else
-                    Some(String.concat "; " warnings)
-
-            return result, warning
-        finally
-            current.Value <- previous
-    }
-
 module GroundedNarrativeProducer =
     open ToolUp.Platform
 
@@ -383,7 +451,7 @@ module GroundedNarrativeProducer =
                     }
 
                 match outcome with
-                | GroundedNarrativePublished(document = document) ->
+                | GroundedNarrativePublished(narrativeId = narrativeId; document = document) ->
                     // Published with claims withheld: the narrative job's own
                     // warning, carried to the subscription's job.
                     match GroundedNarrativeOutcome.toJobResult outcome with
@@ -391,6 +459,7 @@ module GroundedNarrativeProducer =
                     | _ -> ()
 
                     ReportProducerRun.narrative document
+                    ReportProducerRun.narrativeId narrativeId
 
                     return
                         Ok {
@@ -469,6 +538,7 @@ module GroundedNarrativeProducer =
                     | Some entry ->
                         ReportProducerRun.edition (string entry.Id)
                         ReportProducerRun.narrative entry.Document
+                        ReportProducerRun.narrativeId entry.Id
                         withheldWarning entry.Document |> Option.iter ReportProducerWarning.report
 
                         return

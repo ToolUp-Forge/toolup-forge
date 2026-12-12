@@ -109,6 +109,7 @@ ToolUp.Reporting.ReportProducerModule (class)
 ToolUp.Reporting.ReportProducerModule.create(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Reporting.ReportParameterSchema], Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Reporting.ReportRenderRequest, System.String]]]]) : ToolUp.Reporting.ReportProducer
 ToolUp.Reporting.ReportProducerModule.withDescription(System.String, ToolUp.Reporting.ReportProducer) : ToolUp.Reporting.ReportProducer
 ToolUp.Reporting.ReportProducerModule.withFormats(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Reporting.TemplateFormat], ToolUp.Reporting.ReportProducer) : ToolUp.Reporting.ReportProducer
+ToolUp.Reporting.ReportProducerModule.withPermalink(System.String, System.String, ToolUp.Reporting.ReportProducer) : ToolUp.Reporting.ReportProducer
 ToolUp.Reporting.ReportProducerModule.withReadAt(System.String, ToolUp.Reporting.ReportProducer) : ToolUp.Reporting.ReportProducer
 ToolUp.Reporting.ReportProducerModule.withSections(Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Reporting.ReportProducer) : ToolUp.Reporting.ReportProducer
 ToolUp.Reporting.ReportProducerRegistry (class)
@@ -120,6 +121,7 @@ ToolUp.Reporting.ReportProducerRegistry.TryResolve(System.String) : Microsoft.FS
 ToolUp.Reporting.ReportProducerRun (class)
 ToolUp.Reporting.ReportProducerRun.edition(System.String) : System.Void
 ToolUp.Reporting.ReportProducerRun.narrative(ToolUp.Platform.Narrative.NarrativeDocument) : System.Void
+ToolUp.Reporting.ReportProducerRun.narrativeId(System.Guid) : System.Void
 ToolUp.Reporting.ReportProducerRun.readAt(System.String) : System.Void
 ToolUp.Reporting.ReportProducerRun.skip(System.String) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Reporting.ReportRenderRequest, System.String]
 ToolUp.Reporting.ReportProducerScope (class)

@@ -1,6 +1,6 @@
 {
   "profile": "server-app-host",
-  "profileVersion": "8.12",
+  "profileVersion": "8.13",
   "note": "forge's binding of the profile's registered tokens to its own composable surface. Not part of the wire format and not normative for any other evaluator: a token is a wire spelling, and this file says which forge type, field or builder each one reduces to. It also names the parts of forge's reflected surface the profile deliberately does not register, each with its reason, so a forge release that grows its surface fails the surface check until the profile either registers the addition or says here why it does not.",
   "bases": {
     "serverApp": { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.ServerApp" },
@@ -642,6 +642,12 @@
       "assembly": "ToolUp.Reporting.Core",
       "type": "ToolUp.Reporting.SubscriptionAudience",
       "member": "OperationalRecipientUserIds"
+    },
+    "page": {
+      "reducesTo": "The page the producer the subscription runs names as the one its report is read at, joined under ServerConfig.PublicBaseUrl into the delivered email's link. A permalink page is withPermalink over the page's route and its capture: on every run its capture segment is filled with the id the narrative the delivery announces is stored under, which both grounded producers note (ReportProducerRun.narrativeId), so the link reduces to the permalink page's by-id read of that narrative (NarrativeCapture.ById) whatever is published after it. A latest page is withReadAt over its route. The link rides the producer, so the reduction gives a subscription naming a page a producer registration of its own. With no public base URL the email carries no link and the run's row names the setting (profile sections P3.14 and P4.123). A subscription's page is not a ServerConfig setting, so the member is bound here and not under settings.",
+      "assembly": "ToolUp.Reporting.Server",
+      "type": "ToolUp.Reporting.ReportProducerModule",
+      "member": "withPermalink"
     }
   },
   "dataDelivery": {

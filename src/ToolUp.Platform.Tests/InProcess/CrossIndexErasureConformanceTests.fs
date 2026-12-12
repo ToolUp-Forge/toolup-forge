@@ -1395,10 +1395,127 @@ let tests =
                 third.Shutdown()
         }
 
-        // Phase 861 — the vector-store restart laws, bound to the in-process
-        // dense store: every mutation hydrates a lazily loaded scope first
-        // (Phase 726 covered the two deletes; this holds all of them), and
-        // an unreadable snapshot refuses it.
+        testAsync
+            "dense and sparse restore parity after DeleteChunk + RestoreChunk; Erase prevents restore on both legs" {
+            let storage = InMemoryBlobStorage() :> IBlobStorage
+            let cache = InMemoryEmbeddingCache() :> IEmbeddingCache
+            let scope = Team "restore-parity-team"
+            let subject = "subject-restore-parity"
+            let h = boot storage cache
+
+            try
+                let chunkId = chunkIdFor "doc-restore" 0
+
+                let c: TextChunk = {
+                    Content = sprintf "%s %s quarterly disclosure" universalTerm subject
+                    Metadata = Map.ofList [ "author", subject ]
+                }
+
+                do! h.VectorStore.Upsert scope chunkId unitVec c
+                do! h.Sparse.Upsert scope chunkId c
+
+                // Soft-delete through the unified lifecycle.
+                let! delReport = h.Lifecycle.DeleteChunk scope chunkId
+                Expect.isTrue (IndexLifecycleReport.isClean delReport) "DeleteChunk succeeds cleanly"
+
+                let! denseDeleted = h.VectorStore.Search [ scope ] unitVec sweepK
+                let! sparseDeleted = h.Sparse.Search [ scope ] "disclosure" sweepK
+                Expect.isEmpty denseDeleted "chunk is hidden from dense search after DeleteChunk"
+                Expect.isEmpty sparseDeleted "chunk is hidden from sparse search after DeleteChunk"
+
+                // Restore on both legs — dense and lexical search stay in parity.
+                do! h.VectorStore.RestoreChunk scope chunkId
+                do! SparseIndexLifecycle.restoreChunk h.Sparse scope chunkId
+
+                let! denseRestored = h.VectorStore.Search [ scope ] unitVec sweepK
+                let! sparseRestored = h.Sparse.Search [ scope ] "disclosure" sweepK
+                Expect.hasLength denseRestored 1 "chunk restored in dense search"
+                Expect.hasLength sparseRestored 1 "chunk restored in sparse search"
+
+                // GDPR Erase permanently removes the chunk from both legs so RestoreChunk cannot resurrect it.
+                let! eraseResult = h.Lifecycle.Erase(scope, UserId subject, ErasurePolicy.HardDelete, false)
+                Expect.isOk eraseResult "Erase succeeds"
+
+                do! h.VectorStore.RestoreChunk scope chunkId
+                do! SparseIndexLifecycle.restoreChunk h.Sparse scope chunkId
+
+                let! denseAfterErase = h.VectorStore.Search [ scope ] unitVec sweepK
+                let! sparseAfterErase = h.Sparse.Search [ scope ] "disclosure" sweepK
+                Expect.isEmpty denseAfterErase "erased chunk cannot be restored in dense leg"
+                Expect.isEmpty sparseAfterErase "erased chunk cannot be restored in sparse leg"
+            finally
+                h.Shutdown()
+        }
+
+        testAsync
+            "DefaultIndexLifecycle.DeleteDocument uses ISparseIndexBatch.DeleteBatch and falls back for ISparseIndex-only" {
+            let storage = InMemoryBlobStorage() :> IBlobStorage
+
+            use vs =
+                new InMemoryVectorStore(storage, logger = Logger.silent, flushIntervalMs = 60000)
+
+            let scope = Team "batch-delete-team"
+
+            let mutable batchDeleteCalls = 0
+            let mutable singleDeleteCalls = 0
+
+            let batchSpy =
+                { new ISparseIndex with
+                    member _.Upsert _ _ _ = async.Return()
+                    member _.Search _ _ _ = async.Return []
+                    member _.DeleteByScope _ = async.Return()
+                    member _.DeleteChunk _ _ = async { singleDeleteCalls <- singleDeleteCalls + 1 }
+
+                    member _.Erase(_, _, _, _) =
+                        async.Return(
+                            Ok {
+                                HandlerName = "spy"
+                                RecordsAffected = 0
+                                Note = None
+                            }
+                        )
+                  interface ISparseIndexBatch with
+                      member _.UpsertBatch _ _ = async.Return()
+                      member _.DeleteBatch _ _ = async { batchDeleteCalls <- batchDeleteCalls + 1 }
+                }
+
+            let lifecycle = DefaultIndexLifecycle(vs, Some batchSpy, None) :> IIndexLifecycle
+            let! report = lifecycle.DeleteDocument scope "doc-batch" 3
+            Expect.isTrue (IndexLifecycleReport.isClean report) "batched DeleteDocument succeeds cleanly"
+            Expect.equal batchDeleteCalls 1 "three chunks deleted through one DeleteBatch call"
+            Expect.equal singleDeleteCalls 0 "no per-chunk DeleteChunk calls issued"
+
+            // Custom ISparseIndex-only fallback.
+            let mutable fallbackCalls = 0
+
+            let customOnly =
+                { new ISparseIndex with
+                    member _.Upsert _ _ _ = async.Return()
+                    member _.Search _ _ _ = async.Return []
+                    member _.DeleteByScope _ = async.Return()
+                    member _.DeleteChunk _ _ = async { fallbackCalls <- fallbackCalls + 1 }
+
+                    member _.Erase(_, _, _, _) =
+                        async.Return(
+                            Ok {
+                                HandlerName = "custom"
+                                RecordsAffected = 0
+                                Note = None
+                            }
+                        )
+                }
+
+            let fallbackLifecycle =
+                DefaultIndexLifecycle(vs, Some customOnly, None) :> IIndexLifecycle
+
+            let! fallbackReport = fallbackLifecycle.DeleteDocument scope "doc-fallback" 3
+            Expect.isTrue (IndexLifecycleReport.isClean fallbackReport) "fallback DeleteDocument succeeds cleanly"
+            Expect.equal fallbackCalls 3 "ISparseIndex-only falls back to three DeleteChunk calls"
+        }
+
+        // The vector-store restart laws, bound to the in-process dense store:
+        // every mutation hydrates a lazily loaded scope first, and an
+        // unreadable snapshot refuses it.
         ToolUp.Platform.Tests.Contracts.IVectorStoreContract.tests "InMemoryVectorStore" (fun storage ->
             new InMemoryVectorStore(storage, logger = Logger.silent, flushIntervalMs = 60000) :> IVectorStore)
 

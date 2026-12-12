@@ -143,7 +143,7 @@ ToolUp.Platform.Core 8440/17461
 ToolUp.Platform.Server 3190/5702
 ToolUp.Platform.Server.Audit 403/727
 ToolUp.Platform.Server.Config 414/706
-ToolUp.Platform.Server.Infra 2399/4200
+ToolUp.Platform.Server.Infra 2413/4214
 ToolUp.Platform.Server.Jobs 999/1835
 ToolUp.Platform.Server.Remoting 360/1027
 ToolUp.Platform.Server.Scope 467/837
@@ -152,7 +152,7 @@ ToolUp.Platform.Transport 48/96
 ToolUp.Platform.UI 156/326
 ToolUp.PublicRendering 692/1183
 ToolUp.RAG.Core 80/130
-ToolUp.RAG.Server 349/621
+ToolUp.RAG.Server 351/623
 ToolUp.RAG.StaticCorpus.Build 23/40
 ToolUp.RAG.StaticCorpus.Core 5/19
 ToolUp.RAG.StaticCorpus.Server 7/9
@@ -162,7 +162,7 @@ ToolUp.Remoting.Generator 110/163
 ToolUp.Reporting.Core 172/431
 ToolUp.Reporting.Docx 12/31
 ToolUp.Reporting.HtmlPdf 20/38
-ToolUp.Reporting.Server 206/352
+ToolUp.Reporting.Server 208/354
 ToolUp.Reporting.Xlsx 6/11
 ToolUp.Rerankers.Local 9/19
 ToolUp.Scheduling.Core 120/355
@@ -174,7 +174,7 @@ ToolUp.Secrets.GcpSecretManager 5/10
 ToolUp.Secrets.HashiCorpVault 10/18
 ToolUp.ShareTokenStoreDecorators.RevokeOnIssuerRemoved 2/5
 ToolUp.SparseIndices.Cjk 10/15
-ToolUp.SparseIndices.Postgres 47/60
+ToolUp.SparseIndices.Postgres 51/64
 ToolUp.SparseIndices.Snowball 23/63
 ToolUp.Storage.AwsS3 8/19
 ToolUp.Storage.AzureBlob 9/19

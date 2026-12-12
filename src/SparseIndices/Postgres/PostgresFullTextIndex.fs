@@ -16,7 +16,7 @@ open ToolUp.Platform.Infra
 open ToolUp.Platform.Config
 open ToolUp.Platform.Compose
 
-// ─── Phase 893 — PostgreSQL full-text ISparseIndex ───────────────────
+// ─── PostgreSQL full-text ISparseIndex ───────────────────────────────
 //
 // The keyword leg of hybrid retrieval, held in the database rather than in
 // one process. The in-process `InMemoryBM25Index` keeps its postings in
@@ -35,10 +35,8 @@ open ToolUp.Platform.Compose
 // common term weigh the same here. Reciprocal Rank Fusion reads ranks, not
 // scores, so the scale difference is invisible to fusion — the order
 // difference is not. The companion README records what that does to the
-// fused rank and the retrieval-evaluation numbers side by side. Phase 943
-// measured a BM25 score computed here in SQL: it closes the evaluation gap
-// but costs three to six times the latency, so ts_rank was kept. The
-// companion README's Phase 943 section has the numbers.
+// fused rank and the retrieval-evaluation numbers side by side, including
+// why a SQL-computed BM25 score was rejected on latency in favour of ts_rank.
 //
 // **Query semantics match the in-process index: any term matches.** The
 // query is analysed with the same text-search configuration as the rows
@@ -263,9 +261,10 @@ module PostgresFullTextOptions =
 /// one place so the scope-binding property can be read (and tested) from a
 /// single list.
 module Sql =
-    /// The table, the GIN index over the text-search column, and nothing
-    /// else. `ts_config` records the configuration each row was analysed
-    /// with, so a configuration change is detected rather than served.
+    /// The table, the idempotent `deleted_at` migration, and the GIN index
+    /// over the text-search column. `ts_config` records the configuration each
+    /// row was analysed with, so a configuration change is detected rather than
+    /// served. `deleted_at` holds tombstone timestamps for soft-deleted rows.
     let createSchema (o: PostgresFullTextOptions) =
         $"""CREATE TABLE IF NOT EXISTS {o.Table} (
     scope text NOT NULL,
@@ -274,8 +273,10 @@ module Sql =
     metadata jsonb NOT NULL DEFAULT '{{}}'::jsonb,
     ts_config text NOT NULL,
     tsv tsvector NOT NULL,
+    deleted_at timestamptz NULL,
     PRIMARY KEY (scope, chunk_id)
 );
+ALTER TABLE {o.Table} ADD COLUMN IF NOT EXISTS deleted_at timestamptz NULL;
 CREATE INDEX IF NOT EXISTS {o.Table}_tsv_gin ON {o.Table} USING gin (tsv);"""
 
     /// Serialises concurrent migrations from several processes: `CREATE …
@@ -298,12 +299,22 @@ CREATE INDEX IF NOT EXISTS {o.Table}_tsv_gin ON {o.Table} USING gin (tsv);"""
         $"UPDATE {o.Table} SET tsv = to_tsvector(@cfg::regconfig, content), ts_config = @cfg WHERE ts_config <> @cfg;"
 
     /// Insert or replace one chunk. Scope is bound by the row identity and
-    /// the conflict target.
+    /// the conflict target. Re-upserting a tombstoned chunk clears `deleted_at`.
     let upsert (o: PostgresFullTextOptions) =
-        $"""INSERT INTO {o.Table} (scope, chunk_id, content, metadata, ts_config, tsv)
-VALUES (@scope, @chunk_id, @content, @metadata::jsonb, @cfg, to_tsvector(@cfg::regconfig, @content))
+        $"""INSERT INTO {o.Table} (scope, chunk_id, content, metadata, ts_config, tsv, deleted_at)
+VALUES (@scope, @chunk_id, @content, @metadata::jsonb, @cfg, to_tsvector(@cfg::regconfig, @content), NULL)
 ON CONFLICT (scope, chunk_id) DO UPDATE
-SET content = EXCLUDED.content, metadata = EXCLUDED.metadata, ts_config = EXCLUDED.ts_config, tsv = EXCLUDED.tsv;"""
+SET content = EXCLUDED.content, metadata = EXCLUDED.metadata, ts_config = EXCLUDED.ts_config, tsv = EXCLUDED.tsv, deleted_at = NULL;"""
+
+    /// Insert or replace many chunks in one scope in a single round-trip.
+    /// Callers de-duplicate `chunk_id`s before binding so `ON CONFLICT` never
+    /// targets the same row twice in one statement.
+    let upsertBatch (o: PostgresFullTextOptions) =
+        $"""INSERT INTO {o.Table} (scope, chunk_id, content, metadata, ts_config, tsv, deleted_at)
+SELECT @scope, b.chunk_id, b.content, b.metadata::jsonb, @cfg, to_tsvector(@cfg::regconfig, b.content), NULL
+FROM unnest(@chunk_ids::text[], @contents::text[], @metadata::text[]) AS b(chunk_id, content, metadata)
+ON CONFLICT (scope, chunk_id) DO UPDATE
+SET content = EXCLUDED.content, metadata = EXCLUDED.metadata, ts_config = EXCLUDED.ts_config, tsv = EXCLUDED.tsv, deleted_at = NULL;"""
 
     /// The query's lexemes OR-ed into one `tsquery` — any term matches, as
     /// in the in-process index. Each lexeme is quoted for the `tsquery`
@@ -313,22 +324,42 @@ SET content = EXCLUDED.content, metadata = EXCLUDED.metadata, ts_config = EXCLUD
         "(SELECT coalesce(string_agg('''' || replace(replace(lex, '\\', '\\\\'), '''', '''''') || '''', ' | '), '')::tsquery "
         + "FROM unnest(tsvector_to_array(to_tsvector(@cfg::regconfig, @query))) AS lex)"
 
-    /// Search one scope. Equal scores order by chunk id, byte order — the
-    /// in-process index's tie-break within a scope.
+    /// Search one scope, excluding tombstoned rows. Equal scores order by
+    /// chunk id, byte order — the in-process index's tie-break within a scope.
     let search (o: PostgresFullTextOptions) =
         $"""SELECT chunk_id, content, metadata::text, ts_rank(tsv, q.query, 1)::float8 AS score
 FROM {o.Table}, {orQuery} AS q(query)
-WHERE scope = @scope AND tsv @@ q.query
+WHERE scope = @scope AND deleted_at IS NULL AND tsv @@ q.query
 ORDER BY score DESC, chunk_id COLLATE "C"
 LIMIT @top_k;"""
 
-    /// Delete every chunk in one scope.
+    /// Hard-delete every chunk (live and tombstoned) in one scope.
     let deleteByScope (o: PostgresFullTextOptions) =
         $"DELETE FROM {o.Table} WHERE scope = @scope;"
 
-    /// Delete one chunk.
+    /// Tombstone-delete one chunk. Already-tombstoned rows keep their original
+    /// timestamp so repeated deletes do not extend the retention window.
     let deleteChunk (o: PostgresFullTextOptions) =
-        $"DELETE FROM {o.Table} WHERE scope = @scope AND chunk_id = @chunk_id;"
+        $"""UPDATE {o.Table}
+SET deleted_at = @deleted_at
+WHERE scope = @scope AND chunk_id = @chunk_id AND deleted_at IS NULL;"""
+
+    /// Tombstone-delete a batch of chunks in one scope in a single round-trip.
+    let deleteBatch (o: PostgresFullTextOptions) =
+        $"""UPDATE {o.Table}
+SET deleted_at = @deleted_at
+WHERE scope = @scope AND chunk_id IN (SELECT unnest(@chunk_ids::text[])) AND deleted_at IS NULL;"""
+
+    /// Restore a tombstoned chunk so it is visible to `Search` again.
+    let restoreChunk (o: PostgresFullTextOptions) =
+        $"""UPDATE {o.Table}
+SET deleted_at = NULL
+WHERE scope = @scope AND chunk_id = @chunk_id AND deleted_at IS NOT NULL;"""
+
+    /// Hard-delete every tombstoned chunk in one scope older than `@older_than`.
+    let vacuum (o: PostgresFullTextOptions) =
+        $"""DELETE FROM {o.Table}
+WHERE scope = @scope AND deleted_at IS NOT NULL AND deleted_at < @older_than;"""
 
     /// The subject-match predicate `IVectorStore.eraseSubject` uses: the
     /// subject id appears in the content or in any metadata value.
@@ -353,9 +384,13 @@ LIMIT @top_k;"""
     /// the insert, the scope in its row identity and conflict target).
     let scopeBoundStatements (o: PostgresFullTextOptions) : (string * string) list = [
         "Upsert", upsert o
+        "UpsertBatch", upsertBatch o
         "Search", search o
         "DeleteByScope", deleteByScope o
         "DeleteChunk", deleteChunk o
+        "DeleteBatch", deleteBatch o
+        "RestoreChunk", restoreChunk o
+        "Vacuum", vacuum o
         "Erase (count)", countSubject o
         "Erase (delete)", eraseSubject o
     ]
@@ -381,12 +416,45 @@ type PostgresFullTextIndex
         |> Option.defaultWith (fun () -> ConsoleLogger.ConsoleLogger() :> ILogger)
 
     let sqlUpsert = Sql.upsert options
+    let sqlUpsertBatch = Sql.upsertBatch options
     let sqlSearch = Sql.search options
     let sqlDeleteByScope = Sql.deleteByScope options
     let sqlDeleteChunk = Sql.deleteChunk options
+    let sqlDeleteBatch = Sql.deleteBatch options
+    let sqlRestoreChunk = Sql.restoreChunk options
+    let sqlVacuum = Sql.vacuum options
     let sqlCountSubject = Sql.countSubject options
     let sqlEraseSubject = Sql.eraseSubject options
     let sqlProbe = Sql.probe options
+
+    /// De-duplicate a batch on `chunkId` keeping the last entry (matching
+    /// sequential upserts) so `INSERT ... ON CONFLICT DO UPDATE` never targets
+    /// the same `(scope, chunk_id)` twice in one statement.
+    let prepareUpsertBatch (chunks: (string * TextChunk) list) =
+        let lastIndex = Dictionary<string, int>(StringComparer.Ordinal)
+        let arr = List.toArray chunks
+
+        for i = 0 to arr.Length - 1 do
+            lastIndex[fst arr[i]] <- i
+
+        let kept = ResizeArray<string * TextChunk>(lastIndex.Count)
+
+        for i = 0 to arr.Length - 1 do
+            if lastIndex[fst arr[i]] = i then
+                kept.Add arr[i]
+
+        let n = kept.Count
+        let chunkIds = Array.zeroCreate<string> n
+        let contents = Array.zeroCreate<string> n
+        let metadata = Array.zeroCreate<string> n
+
+        for i = 0 to n - 1 do
+            let id, chunk = kept[i]
+            chunkIds[i] <- id
+            contents[i] <- chunk.Content
+            metadata[i] <- Metadata.toJson chunk.Metadata
+
+        chunkIds, contents, metadata
 
     let newCommand (sql: string) =
         let cmd = dataSource.CreateCommand sql
@@ -516,13 +584,18 @@ type PostgresFullTextIndex
             use cmd = newCommand sqlDeleteChunk
             cmd.Parameters.AddWithValue("scope", Scope.toKey scope) |> ignore
             cmd.Parameters.AddWithValue("chunk_id", chunkId) |> ignore
+
+            cmd.Parameters.AddWithValue("deleted_at", DateTimeOffset.UtcNow.UtcDateTime)
+            |> ignore
+
             let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
             return ()
         }
 
         member _.Erase(scope, subjectUserId, policy, dryRun) = async {
-            // Same matching contract as the in-process index. A lexical
-            // index has no tombstone tier, so every policy is a hard delete.
+            // Same matching contract as the in-process index. Erasure always
+            // hard-deletes across both live and tombstoned rows so erased
+            // records can never be restored.
             ignore policy
 
             if Erasure.isBlankSubject subjectUserId.Value then
@@ -556,13 +629,57 @@ type PostgresFullTextIndex
                             Result.Ok {
                                 HandlerName = "sparse-index"
                                 RecordsAffected = deleted
-                                Note =
-                                    Some(
-                                        sprintf "%d chunk(s) hard-deleted (lexical index has no tombstone tier)" deleted
-                                    )
+                                Note = Some(sprintf "%d chunk(s) hard-deleted from lexical index" deleted)
                             }
                 with ex ->
                     return Result.Error(StoreUnreachable("sparse-index", ex.Message))
+        }
+
+    interface ISparseIndexBatch with
+        member _.UpsertBatch scope chunks = async {
+            let chunkIds, contents, metadata = prepareUpsertBatch chunks
+
+            if chunkIds.Length > 0 then
+                use cmd = newCommand sqlUpsertBatch
+                cmd.Parameters.AddWithValue("scope", Scope.toKey scope) |> ignore
+                cmd.Parameters.AddWithValue("chunk_ids", chunkIds) |> ignore
+                cmd.Parameters.AddWithValue("contents", contents) |> ignore
+                cmd.Parameters.AddWithValue("metadata", metadata) |> ignore
+                cmd.Parameters.AddWithValue("cfg", configuration) |> ignore
+                let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+                ()
+        }
+
+        member _.DeleteBatch scope chunkIds = async {
+            let distinctIds = chunkIds |> List.distinct |> List.toArray
+
+            if distinctIds.Length > 0 then
+                use cmd = newCommand sqlDeleteBatch
+                cmd.Parameters.AddWithValue("scope", Scope.toKey scope) |> ignore
+                cmd.Parameters.AddWithValue("chunk_ids", distinctIds) |> ignore
+
+                cmd.Parameters.AddWithValue("deleted_at", DateTimeOffset.UtcNow.UtcDateTime)
+                |> ignore
+
+                let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+                ()
+        }
+
+    interface ISparseIndexLifecycle with
+        member _.RestoreChunk scope chunkId = async {
+            use cmd = newCommand sqlRestoreChunk
+            cmd.Parameters.AddWithValue("scope", Scope.toKey scope) |> ignore
+            cmd.Parameters.AddWithValue("chunk_id", chunkId) |> ignore
+            let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+            return ()
+        }
+
+        member _.Vacuum scope olderThan = async {
+            use cmd = newCommand sqlVacuum
+            cmd.Parameters.AddWithValue("scope", Scope.toKey scope) |> ignore
+            cmd.Parameters.AddWithValue("older_than", olderThan.UtcDateTime) |> ignore
+            let! purged = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+            return purged
         }
 
     interface IDisposable with

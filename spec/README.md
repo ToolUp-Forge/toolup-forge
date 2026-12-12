@@ -1,6 +1,6 @@
 # forge composition profile
 
-This folder publishes **forge's composition profile**, `server-app-host` 8.12: the vocabulary a composition carries when
+This folder publishes **forge's composition profile**, `server-app-host` 8.13: the vocabulary a composition carries when
 forge is the evaluator it reduces to. It is a profile of the
 [App-composition wire specification](https://github.com/Fuaran-Build/fuaran-app-composition-specification), format
 version 1, which registers it in its §8.5 and names this folder as its home. forge is the evaluator Fuaran app
@@ -84,6 +84,8 @@ requiredness, the shared cache, two new slot demands, the settings a composition
 and the start refusal, as data. No composition changes.
 8.12 lets one grounded narrative run be served on several pages (`pages`), each in its own form: its latest narrative,
 the narrative published under an address, and one narrative by its stored id. Every 8.11 composition is unchanged.
+8.13 lets a standing subscription name the page its report is read at (`page`): its narrative's latest page, or its
+permalink page, linked by the stored id of the narrative each delivery announces. Every 8.12 composition is unchanged.
 
 ## Licence
 
