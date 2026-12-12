@@ -4447,7 +4447,7 @@ type DefaultFactTableWriter
     let endedUnderHead (tableId: string) (runId: string) (sequence: int64) (status: FactTableRunStatus) =
         failed (
             sprintf
-                "fact table '%s': its head names the commit of run %s at sequence %d, whose record reads %s; a host of an earlier release or a hand edit ended it after the commit landed. Repair: %s, skipping the abandon step"
+                "fact table '%s': its head names the commit of run %s at sequence %d, whose record reads %s; a host of an earlier release or a hand edit ended it after the commit landed. Repair, if its facts were not asserted: %s, without the fence step and without the abandon step"
                 tableId
                 runId
                 sequence

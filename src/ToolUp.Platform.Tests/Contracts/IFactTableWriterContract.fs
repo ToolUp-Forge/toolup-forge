@@ -6788,7 +6788,8 @@ let defaultCommitPathTests =
 
             // The hand undo the fact-table documentation gives, performed on
             // the storage step by step: the head written back to the base
-            // its root keeps, the run's fence removed, the run abandoned.
+            // its root keeps, the run's fence removed, the run abandoned,
+            // and the runs opened on it abandoned.
             for first in [ false; true ] do
                 let named =
                     if first then
@@ -6918,6 +6919,29 @@ let defaultCommitPathTests =
                              }) -> ()
                         | other -> failtestf "%s: the abandon: %A" binding other
 
+                        // Step 7: the run opened on the commit undone. The
+                        // head is below its base, so its commit fails,
+                        // retryably, and the run stays open; its abandon ends
+                        // it.
+                        match (fresh ()).Writer.Commit(scope, during.RunId) |> Async.RunSynchronously with
+                        | Error e ->
+                            Expect.stringContains
+                                (FactTableWriteError.describe e)
+                                (sprintf "before run %s's base %d" during.RunId sequence)
+                                $"{binding}: the run opened on the commit undone fails its commit"
+                        | Ok c -> failtestf "%s: the run opened on the commit undone committed: %A" binding c
+
+                        isOpen storage scope during.RunId
+
+                        match
+                            (fresh ()).Writer.Abandon(scope, during.RunId, "opened on the commit undone")
+                            |> Async.RunSynchronously
+                        with
+                        | Ok({
+                                 Status = FactTableRunStatus.Abandoned _
+                             }) -> ()
+                        | other -> failtestf "%s: the abandon of the run opened on the commit undone: %A" binding other
+
                         // Afterwards.
                         match (fresh ()).Writer.Commit(scope, landed.RunId) |> Async.RunSynchronously with
                         | Error(FactTableRunClosed _) -> ()
@@ -6958,14 +6982,23 @@ let defaultCommitPathTests =
                             (storage.Exists(scope.ScopeId, rootName) |> Async.RunSynchronously)
                             "the root of the commit undone is reclaimed"
 
-                        match (fresh ()).Writer.Commit(scope, during.RunId) |> Async.RunSynchronously with
-                        | Error(FactTableCommitConflict _) ->
-                            match recordOf storage scope during.RunId with
-                            | Ok(Some({
-                                          Status = FactTableRunStatus.Rejected _
-                                      })) -> ()
-                            | other -> failtestf "%s: the run opened on the commit undone: %A" binding other
-                        | other -> failtestf "%s: the run opened on the commit undone: %A" binding other
+                        // A run opened once the runs on the commit undone are
+                        // ended commits.
+                        now.Value <- t0.AddDays 6.0
+                        let after = stagedDay host scope table 2 25m
+
+                        let next =
+                            ok "a run opened after the undo" ((fresh ()).Writer.Commit(scope, after.RunId))
+
+                        Expect.equal
+                            next.Watermark.Sequence
+                            (sequence + 2L)
+                            "it commits after the run opened on the base"
+
+                        Expect.equal
+                            (revenueAt host scope "a1" 2)
+                            [ KernelFixtures.scalar 25m ]
+                            $"{binding}: the facts of the run opened after the undo"
 
                         // The facts read as the base and the run opened on it
                         // left them.
@@ -9408,18 +9441,19 @@ let sliceCostTests (name: string) (root: string) (writerOn: IBlobStorage -> Fact
                     let _, (_, _, requests) = commitDay counting f table.Id 4
                     // What one commit of the fourth day cost at the release
                     // before a commit was settled by whichever call meets it,
-                    // on this store. The default writer adds four: the
-                    // record of the run the head names, the intent read and
-                    // written, and the fence; the delegated writer had them.
-                    let before =
+                    // on this store, and what it may add. The default writer
+                    // adds four: the record of the run the head names, the
+                    // intent read and written, and the fence; the delegated
+                    // writer had them, and adds nothing.
+                    let before, added =
                         match name with
-                        | "DefaultFactTableWriter" -> 24
-                        | "DelegateTableWriter" -> 29
+                        | "DefaultFactTableWriter" -> 24, 4
+                        | "DelegateTableWriter" -> 29, 0
                         | other -> failtestf "no figure for %s" other
 
                     Expect.isLessThanOrEqual
                         requests
-                        (before + 4)
+                        (before + added)
                         $"{name} {binding}: {requests} requests, {before} before"
                 finally
                     cleanup ()
