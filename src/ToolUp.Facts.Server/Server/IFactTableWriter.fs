@@ -2155,14 +2155,21 @@ module internal FactTableRunIndex =
 /// layout root.
 module internal FactTableRunRecordWrite =
 
-    /// Write a record that opens or ends a run, with the table's latest-run
-    /// pointer moved to it when it is the newest (`FactTableLatestRun`), the
-    /// run's key recorded (`FactTableRunIndex`) and a committed, sliced run's
-    /// period taken into the table's standing (`FactTableStanding`). The record
-    /// is the run and all three follow it: failing an open or a commit whose
-    /// record is already durable would misreport it, so a pointer write that
-    /// fails leaves the pointer on an earlier run until the table's next record
-    /// write moves it.
+    /// What follows a durable record: the table's latest-run pointer moved to
+    /// it when it is the newest (`FactTableLatestRun`), the run's key recorded
+    /// (`FactTableRunIndex`) and a committed, sliced run's period taken into
+    /// the table's standing (`FactTableStanding`). Failing an open or a commit
+    /// whose record is already durable would misreport it, so a pointer write
+    /// that fails leaves the pointer on an earlier run until the table's next
+    /// record write moves it.
+    let follow (storage: IBlobStorage) (scopeId: string) (root: string) (run: FactTableRunRecord) : Async<unit> = async {
+        let! _ = FactTableLatestRun.record storage scopeId root run // best-effort-write: the record is durable; a missed pointer write is made good by the table's next record write
+        let! _ = FactTableRunIndex.record storage scopeId root run // best-effort-write: the record is durable; a run's key missed here is written by its next record write
+        do! FactTableStanding.record storage scopeId root run
+    }
+
+    /// Write a record that opens or ends a run, then what follows it
+    /// (`follow`).
     let put
         (storage: IBlobStorage)
         (scopeId: string)
@@ -2174,9 +2181,7 @@ module internal FactTableRunRecordWrite =
             match! FactTableBlobIo.put storage scopeId (recordName run.RunId) run with
             | Error e -> return Error e
             | Ok() ->
-                let! _ = FactTableLatestRun.record storage scopeId root run // best-effort-write: the record is durable; a missed pointer write is made good by the table's next record write
-                let! _ = FactTableRunIndex.record storage scopeId root run // best-effort-write: the record is durable; a run's key missed here is written by its next record write
-                do! FactTableStanding.record storage scopeId root run
+                do! follow storage scopeId root run
                 return Ok()
         }
 
