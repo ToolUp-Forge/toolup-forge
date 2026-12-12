@@ -1819,6 +1819,7 @@ let private lastDays (days: int) (points: int) : FactSeriesQuery = {
     PeriodTo = dailyStart.AddDays(float days)
     MaxPoints = FactBrowseApi.MaxSeriesPoints
     View = None
+    Grain = None
 }
 
 /// The browse dependencies over `store`, with the platform's gate.
@@ -3696,6 +3697,181 @@ let private liveTests (conn: string) =
                 Expect.equal rowsDecoded 0L "the row form decodes nothing"
                 Expect.equal factsDecoded 30L "the fact form decodes every point"
                 Expect.equal gate.RowChecks 1 "the row gate was asked once, over the rows"
+            }
+
+            testCaseAsync
+                "a weekly series reads the same points from PostgreSQL and from a delegated table, and decodes no stored fact"
+            <| async {
+                // Sales are declared additive, so their days sum into weeks;
+                // the table is written once to each store, read at the week
+                // through the browse, and the two series compared whole.
+                let registry =
+                    MetricRegistry.build
+                        [
+                            {
+                                MetricRegistration.Module = "prices"
+                                Definition = {
+                                    KernelFixtures.metric "sales" "sales" "count" "count" "" with
+                                        RollUp = Some(Additive(DecimalText.ofDecimal 0.01m))
+                                }
+                            }
+                        ]
+                        (dailyRegistry.Subjects
+                         |> List.map (fun s -> {
+                             SubjectRegistration.Module = "prices"
+                             Definition = s
+                         }))
+
+                let table = {
+                    dailyTable with
+                        Id = "daily-sales"
+                        Columns = [ FactTableDefinition.column "sales" FactTableValueShape.Scalar ]
+                }
+
+                let tablesTo (destination: string) =
+                    FactTableRegistry.build [
+                        {
+                            FactTableRegistration.Module = "prices"
+                            Definition = table
+                        }
+                    ] [ BindFactTable(table.Id, destination) ]
+
+                // Monday 1 January 2024 to Monday 22 January: three ISO weeks.
+                let rows = [
+                    for sku in [ "a1"; "a2" ] do
+                        for i in 0..20 ->
+                            {
+                                Subject = [ "acme"; sku ]
+                                Period = day i
+                                Values =
+                                    Map.ofList [
+                                        "sales",
+                                        KernelFixtures.scalar (
+                                            decimal ((i % 7 + 1) * (if sku = "a1" then 3 else 5)) + 0.25m
+                                        )
+                                    ]
+                            }
+                ]
+
+                let clock () = dailyStart.AddDays 60.0
+                let scope = TestScope.resolved (newScope ())
+
+                let deps
+                    (store: IFactStore)
+                    (events: IEventStore)
+                    (tables: IFactTableRegistry)
+                    (writer: IFactTableWriter)
+                    =
+                    ({
+                        Tables = tables
+                        Writer = Some writer
+                        Store = store
+                        Gate = FactDisclosureGate(store, events)
+                        Registry = Some registry
+                        Clock = clock
+                        Views = None
+                    }
+                    : FactBrowseHandler.FactBrowseDeps)
+
+                let weekly: FactSeriesQuery = {
+                    TableId = table.Id
+                    Metric = "sales"
+                    SubjectPrefix = []
+                    SubjectLevel = None
+                    PeriodFrom = dailyStart
+                    PeriodTo = dailyStart.AddDays 21.0
+                    MaxPoints = FactBrowseApi.MaxSeriesPoints
+                    View = None
+                    Grain = Some FactPeriodGrain.IsoWeek
+                }
+
+                let write (writer: IFactTableWriter) = async {
+                    match! writer.OpenRun(scope, table.Id) with
+                    | Error e -> failtestf "open: %s" (FactTableWriteError.describe e)
+                    | Ok opened ->
+                        match! writer.WriteRows(scope, opened.RunId, rows) with
+                        | Error e -> failtestf "write: %s" (FactTableWriteError.describe e)
+                        | Ok _ ->
+                            match! writer.Commit(scope, opened.RunId) with
+                            | Error e -> failtestf "commit: %s" (FactTableWriteError.describe e)
+                            | Ok _ -> ()
+                }
+
+                let read (deps: FactBrowseHandler.FactBrowseDeps) =
+                    match FactBrowseHandler.querySeries deps scope "u" weekly |> Async.RunSynchronously with
+                    | Ok s -> s
+                    | Error e -> failtestf "weekly series: %s" e
+
+                let pgEvents = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+                let pg =
+                    PostgresFactStore.createWithDataSource dataSource liveOptions pgEvents (Some registry) clock
+
+                let pgTables = tablesTo DefaultFactTableWriter.Destination
+
+                let pgWriter =
+                    DefaultFactTableWriter.createWithClock
+                        (pg :> IFactStore)
+                        (InMemoryBlobStorage.InMemoryBlobStorage())
+                        pgEvents
+                        pgTables
+                        (Some registry)
+                        clock
+
+                do! write pgWriter
+
+                let blobs = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
+                let delegateEvents = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+                let delegateTables = tablesTo DelegateFact.Destination
+
+                let delegates =
+                    match DelegateFacts.resolve delegateTables (Some registry) [ table.Id ] with
+                    | Ok ds -> ds
+                    | Error e -> failtestf "resolve: %s" e
+
+                let delegated =
+                    DelegatedFactStore.create
+                        (BlobFactStore.createWithRegistryAndClock blobs delegateEvents (Some registry) clock)
+                        blobs
+                        delegates
+                        (Some registry)
+                        clock
+                    :> IFactStore
+
+                let delegateWriter =
+                    DelegatedFactStore.writer
+                        None
+                        blobs
+                        delegateEvents
+                        delegateTables
+                        (Some registry)
+                        delegates
+                        (fun () -> Some delegated)
+                        clock
+
+                do! write delegateWriter
+
+                let before = pg.FactsDecoded
+                let fromPostgres = read (deps (pg :> IFactStore) pgEvents pgTables pgWriter)
+                let decoded = pg.FactsDecoded - before
+
+                let fromDelegate =
+                    read (deps delegated delegateEvents delegateTables delegateWriter)
+
+                Expect.equal fromPostgres.Points.Length 6 "two skus over three weeks"
+
+                Expect.equal
+                    (fromPostgres.Points
+                     |> List.map (fun p -> List.last p.SubjectPath, p.PeriodLabel, p.Value))
+                    [
+                        for sku, step in [ "a1", 3; "a2", 5 ] do
+                            for week in 1..3 ->
+                                sku, Some(sprintf "2024-W0%d" week), Some(decimal (28 * step) + 7m * 0.25m)
+                    ]
+                    "each week the sum of its seven days"
+
+                Expect.equal fromDelegate fromPostgres "the delegated table answers the same series, point for point"
+                Expect.equal decoded 0L "and PostgreSQL decodes no stored fact to answer it"
             }
         ]
     ]

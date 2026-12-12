@@ -315,6 +315,7 @@ module RenderFixtures =
                     PeriodTo = day1.AddDays 3.0
                     MaxPoints = FactBrowseApi.MaxSeriesPoints
                     View = None
+                    Grain = None
                 })
 
         series.Points

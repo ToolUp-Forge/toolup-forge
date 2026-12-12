@@ -91,6 +91,15 @@ ToolUp.Facts.FactMoverView.Metric : System.String { get }
 ToolUp.Facts.FactMoverView.Period : System.String { get }
 ToolUp.Facts.FactMoverView.Previous : System.String { get }
 ToolUp.Facts.FactMoverView.Subject : System.String { get }
+ToolUp.Facts.FactPeriodGrain (class)
+ToolUp.Facts.FactPeriodGrain.CalendarMonth : System.String (literal)
+ToolUp.Facts.FactPeriodGrain.IsoWeek : System.String (literal)
+ToolUp.Facts.FactPeriodGrain.Native : System.String (literal)
+ToolUp.Facts.FactPeriodGrain.all : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Facts.FactPeriodGrain.bucketOf(System.String, System.DateTime) : Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[System.DateTime, System.DateTime]]
+ToolUp.Facts.FactPeriodGrain.check(Microsoft.FSharp.Core.FSharpOption`1[System.String], System.DateTime, System.DateTime) : Microsoft.FSharp.Core.FSharpResult`2[System.String, System.String]
+ToolUp.Facts.FactPeriodGrain.label(System.String, System.DateTime) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
+ToolUp.Facts.FactPeriodGrain.ofRequest(Microsoft.FSharp.Core.FSharpOption`1[System.String]) : System.String
 ToolUp.Facts.FactPopulationView (class)
 ToolUp.Facts.FactPopulationView..ctor(System.Int32, System.Int32, System.Int32, System.Int32, Microsoft.FSharp.Core.FSharpOption`1[System.DateTime], Microsoft.FSharp.Core.FSharpOption`1[System.DateTime], System.Int32, System.Int32, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactMethodCount], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], System.Boolean)
 ToolUp.Facts.FactPopulationView.ComparableCount : System.Int32 { get }
@@ -180,8 +189,9 @@ ToolUp.Facts.FactRunPage.Runs : Microsoft.FSharp.Collections.FSharpList`1[ToolUp
 ToolUp.Facts.FactRunPage.TableId : System.String { get }
 ToolUp.Facts.FactRunPage.TotalRuns : System.Int32 { get }
 ToolUp.Facts.FactSeries (class)
-ToolUp.Facts.FactSeries..ctor(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String, System.DateTime, System.DateTime, System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSeriesPoint], System.Int32, System.Int32, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactWithheldCount], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactSeriesViewIdentity])
+ToolUp.Facts.FactSeries..ctor(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String, System.DateTime, System.DateTime, System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSeriesPoint], System.Int32, System.Int32, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactWithheldCount], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactSeriesViewIdentity], System.String)
 ToolUp.Facts.FactSeries.DisplayFormat : System.String { get }
+ToolUp.Facts.FactSeries.Grain : System.String { get }
 ToolUp.Facts.FactSeries.MaxPoints : System.Int32 { get }
 ToolUp.Facts.FactSeries.Metric : System.String { get }
 ToolUp.Facts.FactSeries.PeriodFrom : System.DateTime { get }
@@ -208,7 +218,8 @@ ToolUp.Facts.FactSeriesPoint.SubjectPath : Microsoft.FSharp.Collections.FSharpLi
 ToolUp.Facts.FactSeriesPoint.Value : Microsoft.FSharp.Core.FSharpOption`1[System.Decimal] { get }
 ToolUp.Facts.FactSeriesPoint.Withheld : System.Boolean { get }
 ToolUp.Facts.FactSeriesQuery (class)
-ToolUp.Facts.FactSeriesQuery..ctor(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], System.DateTime, System.DateTime, System.Int32, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactSeriesViewSource])
+ToolUp.Facts.FactSeriesQuery..ctor(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], System.DateTime, System.DateTime, System.Int32, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactSeriesViewSource], Microsoft.FSharp.Core.FSharpOption`1[System.String])
+ToolUp.Facts.FactSeriesQuery.Grain : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Facts.FactSeriesQuery.MaxPoints : System.Int32 { get }
 ToolUp.Facts.FactSeriesQuery.Metric : System.String { get }
 ToolUp.Facts.FactSeriesQuery.PeriodFrom : System.DateTime { get }

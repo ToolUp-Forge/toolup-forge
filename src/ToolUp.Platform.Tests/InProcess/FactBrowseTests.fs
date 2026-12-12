@@ -300,6 +300,7 @@ let private series (metric: string) (from: DateTime) (``to``: DateTime) : FactSe
     PeriodTo = ``to``
     MaxPoints = FactBrowseApi.MaxSeriesPoints
     View = None
+    Grain = None
 }
 
 let private jsonOptions = ToolUp.Remoting.Json.SystemTextJson.PlatformJson.options
@@ -2984,6 +2985,7 @@ module private ViewSeries =
         PeriodTo = Rf.day1.AddDays 3.0
         MaxPoints = FactBrowseApi.MaxSeriesPoints
         View = view
+        Grain = None
     }
 
     let atZero = Some(source [ "min", FactViewArgument.Integer 0 ])
@@ -3947,6 +3949,7 @@ module private ViewInputs =
         PeriodTo = day0.AddDays(float days)
         MaxPoints = FactBrowseApi.MaxSeriesPoints
         View = Some(source view)
+        Grain = None
     }
 
     /// `reference` without its kind, as a re-check takes it.
@@ -4419,10 +4422,22 @@ let private viewInputParityTests =
                 ViewInputs.sliceOk "browser" (FactBrowseHandler.querySlice deps w.Scope "u" query)
 
             let unranked =
-                ViewInputs.sliceOk "unranked" (inputs.Read { Slice = query; Ranked = [] })
+                ViewInputs.sliceOk
+                    "unranked"
+                    (inputs.Read {
+                        Slice = query
+                        Ranked = []
+                        Grain = FactPeriodGrain.Native
+                    })
 
             let ranked =
-                ViewInputs.sliceOk "ranked" (inputs.Read { Slice = query; Ranked = [ "units" ] })
+                ViewInputs.sliceOk
+                    "ranked"
+                    (inputs.Read {
+                        Slice = query
+                        Ranked = [ "units" ]
+                        Grain = FactPeriodGrain.Native
+                    })
 
             let rankings = [
                 for m in [ "units"; "revenue" ] do
@@ -4490,6 +4505,7 @@ let private viewInputParityTests =
                         Metrics = metrics
                     }
                     Ranked = []
+                    Grain = FactPeriodGrain.Native
                 }
                 |> Async.RunSynchronously
 
@@ -4546,6 +4562,571 @@ let private viewInputParityTests =
         }
     ]
 
+// ─── A series at a coarser period grain ─────────────────────────────
+//
+// What this list pins: a weekly or monthly series sums each subject's heads
+// into whole buckets BEFORE a view is evaluated, so a view dividing two summed
+// measures divides the bucket sums, never averages the daily ratios; a metric
+// whose registry declaration does not say it adds up is refused by name, on a
+// table read and on a view's input; a bucket holding one withheld head is
+// withheld under that head's policy; a range off the bucket boundaries, an
+// unknown grain and a period straddling a bucket are refused by name; a
+// request with no grain member is the native read byte for byte; and nothing
+// that answers only native periods (a client slice, a citation, a reader
+// through the browser slice) answers a bucketed request.
+
+module private Grain =
+    open Fuaran.Core
+    open Fuaran.Compute
+
+    let private additive (id: string) : MetricDefinition = {
+        KernelFixtures.metric id id "count" "count" "" with
+            Direction = HigherIsBetter
+            RollUp = Some(Additive(DecimalText.ofDecimal 0.01m))
+    }
+
+    let registry: IMetricRegistry =
+        MetricRegistry.build [
+            for definition in
+                [
+                    additive "revenue"
+                    additive "orders"
+                    {
+                        additive "stock" with
+                            RollUp = Some NonAdditive
+                    }
+                    { additive "visits" with RollUp = None }
+                ] do
+                {
+                    MetricRegistration.Module = "shop"
+                    Definition = definition
+                }
+        ] [
+            {
+                SubjectRegistration.Module = "shop"
+                Definition = {
+                    Id = "sites"
+                    Name = "Sites"
+                    Levels = [ "region"; "site" ]
+                    Calendar = None
+                }
+            }
+        ]
+
+    let private tableOf (id: string) (grain: FactTablePeriodGrain) (metrics: string list) : FactTableDefinition = {
+        Id = id
+        SchemaVersion = 1
+        Hierarchy = "sites"
+        Level = "site"
+        Columns =
+            metrics
+            |> List.map (fun m -> FactTableDefinition.column m FactTableValueShape.Scalar)
+        PeriodGrain = grain
+        ProducingOperation = "shop-load"
+        RefreshCadence = TimeSpan.FromDays 1.0
+        HistoryMode = FactTableHistoryMode.Replace
+        Disclosure = FactTableDisclosure.Surfaceable
+        Requirement = FactTableRequirement.Optional
+    }
+
+    /// Daily revenue, orders, a stock level and visits per site.
+    let daily =
+        tableOf "daily-orders" FactTablePeriodGrain.Day [ "revenue"; "orders"; "stock"; "visits" ]
+
+    /// Weekly revenue per site, in weeks running Wednesday to Wednesday.
+    let weekly = tableOf "weekly-orders" FactTablePeriodGrain.Week [ "revenue" ]
+
+    /// Monday 5 October 2026, the first day of ISO week 41.
+    let monday = DateTime(2026, 10, 5, 0, 0, 0, DateTimeKind.Utc)
+
+    /// The weeks written, from `monday`.
+    [<Literal>]
+    let Weeks = 3
+
+    let sites = [ "s1"; "s2" ]
+
+    /// Orders on day `i` at `site`: few early in the week, many late, and
+    /// three times as many at s2.
+    let ordersOn (i: int) (site: string) : decimal =
+        decimal (1 + (i % 7) * (if site = "s1" then 1 else 3))
+
+    /// The price on day `i`: it rises through the week.
+    let priceOn (i: int) : decimal = decimal (10 + i % 7)
+
+    let revenueOn (i: int) (site: string) : decimal = ordersOn i site * priceOn i
+
+    let private dayExtent (i: int) : TemporalExtent =
+        KernelFixtures.period (monday.AddDays(float i)) (monday.AddDays(float (i + 1))) None
+
+    let private dailyRows: FactTableRow list = [
+        for i in 0 .. 7 * Weeks - 1 do
+            for site in sites ->
+                {
+                    Subject = [ "north"; site ]
+                    Period = dayExtent i
+                    Values =
+                        Map.ofList [
+                            "revenue", KernelFixtures.scalar (revenueOn i site)
+                            "orders", KernelFixtures.scalar (ordersOn i site)
+                            "stock", KernelFixtures.scalar (decimal (500 - i))
+                            "visits", KernelFixtures.scalar (decimal (40 + i))
+                        ]
+                }
+    ]
+
+    /// One week, Wednesday 30 September to Wednesday 7 October: across a
+    /// month's end and an ISO week's start.
+    let private weeklyRows: FactTableRow list = [
+        for site in sites ->
+            {
+                Subject = [ "north"; site ]
+                Period = KernelFixtures.period (monday.AddDays -5.0) (monday.AddDays 2.0) None
+                Values = Map.ofList [ "revenue", KernelFixtures.scalar 700m ]
+            }
+    ]
+
+    let private rounding: Rounding = {
+        Scale = Slot.Lit 6
+        Mode = RoundingMode.HalfEven
+    }
+
+    let private seriesColumns = [
+        FactBrowseSlice.SubjectColumn
+        FactBrowseSlice.PathColumn
+        FactBrowseSlice.FromColumn
+        FactBrowseSlice.ToColumn
+    ]
+
+    let private viewOf (id: string) (columns: string list) (pipeline: Transform list) : FactViewDefinition = {
+        Id = id
+        Version = "1.0.0"
+        Description = "A figure per site and period."
+        Table = daily.Id
+        Parameters = []
+        Columns =
+            seriesColumns @ columns
+            |> List.map (fun name -> {
+                Name = name
+                Description = sprintf "The view's %s." name
+            })
+        Pipeline = DataFrameCodec.encodePipeline pipeline
+    }
+
+    let private project (columns: string list) =
+        Project((seriesColumns @ columns) |> List.map (fun c -> c, c))
+
+    /// Revenue per order: the quotient of the two summed measures.
+    let unitValue =
+        viewOf "unit_value" [ "revenue"; "orders"; "unit_value" ] [
+            project [ "revenue"; "orders" ]
+            Derive("unit_value", Quotient(Col "revenue", Col "orders", rounding))
+        ]
+
+    /// The stock level, as a view.
+    let stockLevel = viewOf "stock_level" [ "stock" ] [ project [ "stock" ] ]
+
+    let private composition: FactTableComposition = {
+        Tables = [
+            for t in [ daily; weekly ] do
+                {
+                    FactTableRegistration.Module = "shop"
+                    Definition = t
+                }
+        ]
+        Metrics =
+            registry.Metrics
+            |> List.map (fun d -> {
+                MetricRegistration.Module = "shop"
+                Definition = d
+            })
+        Subjects = []
+        Bindings = []
+        Descriptions = [
+            {
+                Module = "shop"
+                Description = {
+                    TableId = daily.Id
+                    Description = "What a site sold each day."
+                    Columns =
+                        FactTableDefinition.metrics daily
+                        |> List.map (fun m -> m, sprintf "The %s of a site on a day." m)
+                }
+            }
+        ]
+        DatasetModels = [
+            {
+                Module = "shop"
+                Model = {
+                    Tables = [ daily.Id ]
+                    Relations = []
+                    Measures = []
+                }
+            }
+        ]
+        Views =
+            [ unitValue; stockLevel ]
+            |> List.map (fun v -> {
+                FactViewRegistration.Module = "shop"
+                View = v
+            })
+    }
+
+    let views () : RegisteredView list = Dm.viewsOf composition
+
+    let private tables: IFactTableRegistry =
+        FactTableRegistry.build composition.Tables [ BindAllFactTables DefaultFactTableWriter.Destination ]
+
+    let private ok label (r: Async<Result<'T, 'E>>) : 'T =
+        match Async.RunSynchronously r with
+        | Ok v -> v
+        | Error e -> failtestf "%s: %A" label e
+
+    let private write (writer: IFactTableWriter) (scope: ResolvedScope) (table: string) (rows: FactTableRow list) =
+        let opened = ok "open" (writer.OpenRun(scope, table))
+        ok "write" (writer.WriteRows(scope, opened.RunId, rows)) |> ignore
+        ok "commit" (writer.Commit(scope, opened.RunId)) |> ignore
+
+    /// A world with both tables written, the views registered and a gate
+    /// that withholds what a test tells it to.
+    let world () : Rf.World =
+        let storage = InMemoryBlobStorage()
+        let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+        let ticks = ref 0
+
+        let clock () =
+            ticks.Value <- ticks.Value + 1
+            monday.AddDays(30.0).AddSeconds(float ticks.Value)
+
+        let store =
+            BlobFactStore.createWithRegistryAndClock storage events (Some registry) clock
+
+        let writer =
+            DefaultFactTableWriter.createWithClock store storage events tables (Some registry) clock
+
+        let gate = Rf.OverlayGate(FactDisclosureGate(store, events))
+        let scopeId = newScope ()
+
+        let w: Rf.World = {
+            Deps = {
+                Tables = tables
+                Writer = Some writer
+                Store = store
+                Gate = gate
+                Registry = Some registry
+                Clock = clock
+                Views = Some(ViewRegistry.seriesReader (views ()))
+            }
+            Gate = gate
+            Scope =
+                ScopeResolution.ofStorageScope {
+                    ScopeId = scopeId
+                    Container = "container-" + scopeId
+                    Persist = true
+                }
+        }
+
+        write writer w.Scope daily.Id dailyRows
+        write writer w.Scope weekly.Id weeklyRows
+        w
+
+    /// The view a request reads, with no arguments.
+    let source (view: string) : FactSeriesViewSource option =
+        Some { ViewId = view; Arguments = Map.empty }
+
+    /// A series of `metric` over the weeks written, at `grain`.
+    let query (metric: string) (grain: string option) (view: FactSeriesViewSource option) : FactSeriesQuery = {
+        TableId = daily.Id
+        Metric = metric
+        SubjectPrefix = []
+        SubjectLevel = None
+        PeriodFrom = monday
+        PeriodTo = monday.AddDays(7.0 * float Weeks)
+        MaxPoints = FactBrowseApi.MaxSeriesPoints
+        View = view
+        Grain = grain
+    }
+
+    let weeks = Some FactPeriodGrain.IsoWeek
+
+    let read (w: Rf.World) (q: FactSeriesQuery) =
+        FactBrowseHandler.querySeries w.Deps w.Scope "u" q |> Async.RunSynchronously
+
+    let served (w: Rf.World) (q: FactSeriesQuery) : FactSeries =
+        match read w q with
+        | Ok s -> s
+        | Error e -> failtestf "the series was refused: %s" e
+
+    let refusal (w: Rf.World) (q: FactSeriesQuery) : string =
+        match read w q with
+        | Ok s -> failtestf "the series was served (%d points), and should have been refused" s.Points.Length
+        | Error reason -> reason
+
+    /// The days of week `week` (0-based) the fixture wrote.
+    let daysOf (week: int) = [ 7 * week .. 7 * week + 6 ]
+
+    let round6 (d: decimal) =
+        Math.Round(d, 6, MidpointRounding.ToEven)
+
+let private grainTests =
+    testList "a series at a coarser period grain sums its buckets before a view divides them" [
+
+        test "a weekly table series sums each site's days into Monday-aligned weeks" {
+            let w = Grain.world ()
+            let s = Grain.served w (Grain.query "revenue" Grain.weeks None)
+
+            Expect.equal s.Grain FactPeriodGrain.IsoWeek "the series says the grain it was read at"
+            Expect.equal s.Points.Length (2 * Grain.Weeks) "one point per site and week"
+
+            for p in s.Points do
+                let site = List.last p.SubjectPath
+                let week = int ((p.PeriodFrom - Grain.monday).TotalDays) / 7
+
+                Expect.equal p.PeriodFrom (Grain.monday.AddDays(7.0 * float week)) "a week starts on its Monday"
+                Expect.equal p.PeriodTo (p.PeriodFrom.AddDays 7.0) "and ends on the next"
+                Expect.equal p.PeriodLabel (Some(sprintf "2026-W%d" (41 + week))) "labelled with its ISO week"
+
+                Expect.equal
+                    p.Value
+                    (Some(Grain.daysOf week |> List.sumBy (fun i -> Grain.revenueOn i site)))
+                    "the week's revenue is the sum of its days"
+
+                Expect.equal p.FactId "" "a bucket is no one fact"
+                Expect.isFalse p.Withheld "nothing is withheld"
+        }
+
+        test "a monthly series sums every day of the month into one bucket" {
+            let w = Grain.world ()
+
+            let s =
+                Grain.served w {
+                    Grain.query "orders" (Some FactPeriodGrain.CalendarMonth) None with
+                        PeriodFrom = DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc)
+                        PeriodTo = DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc)
+                }
+
+            Expect.equal
+                (s.Points |> List.map (fun p -> List.last p.SubjectPath, p.PeriodLabel, p.Value))
+                [
+                    for site in Grain.sites ->
+                        site,
+                        Some "2026-10",
+                        Some([ 0 .. 7 * Grain.Weeks - 1 ] |> List.sumBy (fun i -> Grain.ordersOn i site))
+                ]
+                "one October bucket per site, holding every day written"
+        }
+
+        test "a weekly ratio view divides the week's sums, not the mean of its daily ratios" {
+            let w = Grain.world ()
+
+            let s =
+                Grain.served w (Grain.query "unit_value" Grain.weeks (Grain.source "unit_value"))
+
+            let daily =
+                Grain.served w (Grain.query "unit_value" None (Grain.source "unit_value"))
+
+            Expect.equal daily.Points.Length (2 * 7 * Grain.Weeks) "the native read is one point per site and day"
+            Expect.equal s.Points.Length (2 * Grain.Weeks) "the weekly read is one point per site and week"
+            Expect.equal s.Grain FactPeriodGrain.IsoWeek "read at the week"
+
+            for p in s.Points do
+                let site = List.last p.SubjectPath
+                let week = int ((p.PeriodFrom - Grain.monday).TotalDays) / 7
+                let days = Grain.daysOf week
+                let revenue = days |> List.sumBy (fun i -> Grain.revenueOn i site)
+                let orders = days |> List.sumBy (fun i -> Grain.ordersOn i site)
+                let meanOfRatios = (days |> List.sumBy Grain.priceOn) / 7m
+
+                Expect.equal p.Value (Some(Grain.round6 (revenue / orders))) "the quotient of the week's sums"
+
+                Expect.notEqual
+                    p.Value
+                    (Some(Grain.round6 meanOfRatios))
+                    "which is not the unweighted mean of the daily ratios"
+        }
+
+        test "a metric that does not add up is refused by name, on a table read and on a view's input" {
+            let w = Grain.world ()
+            let stock = Grain.refusal w (Grain.query "stock" Grain.weeks None)
+            Expect.stringContains stock "'stock'" "the stock level is named"
+            Expect.stringContains stock "nonAdditive" "with the declaration that refuses it"
+
+            let visits = Grain.refusal w (Grain.query "visits" Grain.weeks None)
+            Expect.stringContains visits "'visits'" "an undeclared metric is named"
+            Expect.stringContains visits "undeclared" "and refused for saying nothing"
+
+            let viewed =
+                Grain.refusal w (Grain.query "stock" Grain.weeks (Grain.source "stock_level"))
+
+            Expect.stringContains viewed "'stock'" "a view reading the stock level is refused naming it"
+
+            Expect.equal
+                (Grain.served w (Grain.query "stock" None None)).Points.Length
+                (2 * 7 * Grain.Weeks)
+                "and the stock level still reads at its own days"
+        }
+
+        test "a bucket holding one withheld day is withheld under that day's policy" {
+            let w = Grain.world ()
+            let native = Grain.served w (Grain.query "revenue" None None)
+
+            let denied =
+                native.Points
+                |> List.find (fun p -> List.last p.SubjectPath = "s1" && p.PeriodFrom = Grain.monday.AddDays 2.0)
+
+            w.Gate.Deny [ denied.FactId ]
+            let s = Grain.served w (Grain.query "revenue" Grain.weeks None)
+
+            let withheld, shown = s.Points |> List.partition _.Withheld
+
+            Expect.equal
+                (withheld |> List.map (fun p -> List.last p.SubjectPath, p.PeriodFrom))
+                [ "s1", Grain.monday ]
+                "only s1's first week is withheld"
+
+            let bucket = List.exactlyOne withheld
+            Expect.isNone bucket.Value "with no value"
+            Expect.isNone bucket.Rendering "and no rendering"
+            Expect.equal s.WithheldCount 1 "one bucket withheld"
+
+            Expect.equal
+                s.Withheld
+                [
+                    {
+                        PolicyRef = "trade-figures"
+                        Count = 1
+                    }
+                ]
+                "under the withheld day's policy"
+
+            Expect.isTrue (shown |> List.forall _.Value.IsSome) "every other week holds its sum"
+
+            let viewed =
+                Grain.served w (Grain.query "unit_value" Grain.weeks (Grain.source "unit_value"))
+
+            Expect.isTrue (viewed.Points |> List.forall _.Withheld) "the view's drawn column reads the withheld bucket"
+        }
+
+        test "a request with no grain member is the native read, byte for byte" {
+            let w = Grain.world ()
+            let native = Grain.query "revenue" (Some FactPeriodGrain.Native) None
+            let absent = Grain.query "revenue" None None
+
+            let wire =
+                Nodes.JsonNode.Parse(JsonSerializer.Serialize(native, jsonOptions)).AsObject()
+
+            Expect.isTrue (wire.Remove "Grain") "the request's grain member, removed"
+
+            Expect.equal
+                (JsonSerializer.Deserialize<FactSeriesQuery>(wire.ToJsonString(), jsonOptions))
+                absent
+                "a request with no grain member names none"
+
+            let bytes q =
+                JsonSerializer.Serialize(Grain.served w q, jsonOptions)
+
+            Expect.equal (bytes absent) (bytes native) "and reads exactly what the native grain reads"
+            Expect.equal (Grain.served w absent).Grain FactPeriodGrain.Native "which says it is native"
+
+            // A view's points carry the instant its slices were read, which the
+            // clock moves between two reads; every other byte is the same.
+            let readAtCleared q =
+                let s = Grain.served w q
+
+                JsonSerializer.Serialize(
+                    {
+                        s with
+                            Points = s.Points |> List.map (fun p -> { p with AsOf = DateTime.MinValue })
+                    },
+                    jsonOptions
+                )
+
+            let viewNative =
+                Grain.query "unit_value" (Some FactPeriodGrain.Native) (Grain.source "unit_value")
+
+            Expect.equal
+                (readAtCleared { viewNative with Grain = None })
+                (readAtCleared viewNative)
+                "a view read with no grain member is its native read too"
+        }
+
+        test "a range off the bucket boundaries, an unknown grain and a straddling period are refused by name" {
+            let w = Grain.world ()
+
+            let offset =
+                Grain.refusal w {
+                    Grain.query "revenue" Grain.weeks None with
+                        PeriodFrom = Grain.monday.AddDays 1.0
+                }
+
+            Expect.stringContains offset "whole buckets" "a range starting mid-week is refused"
+            Expect.stringContains offset (Grain.monday.ToString "o") "naming the aligned start to ask for"
+
+            let unknown = Grain.refusal w (Grain.query "revenue" (Some "fortnight") None)
+            Expect.stringContains unknown "'fortnight'" "an unknown grain is named"
+            Expect.stringContains unknown "'isoWeek'" "beside the grains offered"
+
+            let straddling =
+                Grain.refusal w {
+                    Grain.query "revenue" (Some FactPeriodGrain.CalendarMonth) None with
+                        TableId = Grain.weekly.Id
+                        PeriodFrom = DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc)
+                        PeriodTo = DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc)
+                }
+
+            Expect.stringContains straddling "straddles" "a week across a month's end is never split between months"
+        }
+
+        test "nothing that answers only native periods answers a bucketed request" {
+            let w = Grain.world ()
+
+            let slice =
+                match
+                    FactBrowseHandler.querySlice w.Deps w.Scope "u" {
+                        TableId = Grain.daily.Id
+                        PeriodFrom = Grain.monday
+                        PeriodTo = Grain.monday.AddDays(7.0 * float Grain.Weeks)
+                        SubjectPrefix = []
+                        Metrics = []
+                    }
+                    |> Async.RunSynchronously
+                with
+                | Ok slice -> slice
+                | Error e -> failtestf "slice: %s" e
+
+            let weekly = Grain.query "revenue" Grain.weeks None
+            Expect.isTrue (FactBrowseSlice.coversSeries slice { weekly with Grain = None }) "the slice answers the days"
+            Expect.isFalse (FactBrowseSlice.coversSeries slice weekly) "and never the weeks"
+
+            match
+                FactBrowseSlice.hold slice
+                |> Result.bind (fun held -> FactBrowseSlice.series held weekly)
+            with
+            | Ok _ -> failtest "a slice of days answered a weekly series"
+            | Error e -> Expect.stringContains e "isoWeek" "refused naming the grain"
+
+            let viewed =
+                Grain.served w (Grain.query "unit_value" Grain.weeks (Grain.source "unit_value"))
+
+            match ViewRegistry.citationOf viewed (Grain.source "unit_value").Value viewed.Points.Head with
+            | Ok reference -> failtestf "a bucket was cited as %s" reference
+            | Error e -> Expect.stringContains e "isoWeek" "a bucketed view figure is not citable, by name"
+
+            let throughSlice =
+                ViewRegistry.series
+                    (Grain.views ())
+                    (FactBrowseHandler.querySlice w.Deps w.Scope "u")
+                    DateTime.UtcNow
+                    (Grain.query "unit_value" Grain.weeks None)
+                    (Grain.source "unit_value").Value
+                |> Async.RunSynchronously
+
+            match throughSlice with
+            | Ok _ -> failtest "a reader through the browser slice answered a weekly view"
+            | Error e -> Expect.stringContains e "isoWeek" "refused naming the grain"
+        }
+    ]
+
+
 let tests =
     testList "Phase 895 — fact browse surface" [
         boundedTests
@@ -4569,4 +5150,5 @@ let tests =
         rollUpTests
         viewInputScaleTests
         viewInputParityTests
+        grainTests
     ]
