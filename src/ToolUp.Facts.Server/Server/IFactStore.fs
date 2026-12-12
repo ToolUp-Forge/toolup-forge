@@ -362,6 +362,96 @@ type IFactSliceRowRead =
         scope: ResolvedScope * query: FactQuery * metrics: MetricRef list ->
             Async<(MetricRef * FactSurfaceRow list) list option>
 
+/// How a bucketed row read groups a metric's heads: into the buckets of a
+/// period grain, and to a subject level.
+type FactBucketGrouping = {
+    /// The period grain (`FactPeriodGrain`): `Native` keeps each head's own
+    /// period as its bucket; `IsoWeek` and `CalendarMonth` group a head into
+    /// the bucket its period starts in.
+    Grain: string
+    /// The subject depth to group to: a head's path truncated to this many
+    /// members. `None` keeps each head's own subject.
+    SubjectDepth: int option
+}
+
+/// Construction for `FactBucketGrouping`.
+module FactBucketGrouping =
+
+    /// Each head its own group: what a bucketed read at the defaults returns.
+    let none: FactBucketGrouping = {
+        Grain = FactPeriodGrain.Native
+        SubjectDepth = None
+    }
+
+    /// Whether `grouping` sums any heads together: a coarser grain, or a
+    /// subject level.
+    let sums (grouping: FactBucketGrouping) : bool =
+        grouping.Grain <> FactPeriodGrain.Native || grouping.SubjectDepth.IsSome
+
+/// One head a bucket was summed from, as the disclosure gate judges it.
+type FactBucketContributor = {
+    /// The head's content-addressed id.
+    FactId: string
+    /// `Disclosure.toString` of the head's classification.
+    Disclosure: string
+}
+
+/// One bucket of a bucketed row read: a metric's heads whose subjects share
+/// the grouping's subject and whose periods fall in one bucket, summed by
+/// the store.
+type FactBucketRow = {
+    /// The heads' subject, truncated to the grouping's depth.
+    Subject: SubjectRef
+    /// The bucket's start (inclusive): at the `Native` grain, the heads' own
+    /// period start.
+    PeriodFrom: DateTime
+    /// The bucket's end (exclusive).
+    PeriodTo: DateTime
+    /// The bucket's label: `FactPeriodGrain.label` at a coarser grain, the
+    /// heads' own period label at the `Native` grain.
+    Label: string option
+    /// The exact sum of the heads' values; `None` when one of them holds no
+    /// number (`PopulationValue.comparable` is `None`).
+    Sum: decimal option
+    /// The oldest of the heads' `AsOf`.
+    AsOf: DateTime
+    /// Every head summed into the bucket, which the caller judges at the
+    /// disclosure gate as it would judge the heads themselves.
+    Contributors: FactBucketContributor list
+}
+
+/// A row read of a metric's heads summed by the store into the buckets of a
+/// grouping: the browse's coarse-grain series and view-input reads take this
+/// form when the store offers it and the disclosure gate can judge rows
+/// (`IHeldFactRowDisclosureGate`), and sum the heads of the row read
+/// themselves otherwise. A decorator over a store that offers it does not,
+/// unless it says so itself.
+///
+/// **The contract.** `Some groups` holds one group per entry of `metrics`, in
+/// that order, each the metric paired with its buckets: exactly the heads
+/// `IFactSliceRowRead.QuerySliceRows` would return for that metric under
+/// `query`, each placed in the bucket of `grouping.Grain` its period starts
+/// in and under its path truncated to `grouping.SubjectDepth`, one row per
+/// non-empty bucket and subject, ordered by subject path, then bucket start.
+/// Each row's sum is exact, and its contributors are every head placed in it.
+/// `query.Metric` is not read.
+///
+/// `None` is "this store cannot answer every one of these reads exactly",
+/// and the caller reads rows: a store may decline any call, and declines
+/// where the answer could differ from summing the row read's heads — a head
+/// whose period straddles a bucket boundary, two heads of one subject whose
+/// periods overlap within a bucket, a head whose classification the store
+/// holds no column for, a sum a `decimal` cannot hold without rounding, and
+/// a grouping that sums heads of a metric its registry does not declare
+/// additive. A store may answer a fault met while reading with `None`.
+type IFactBucketRowRead =
+    /// The buckets of `grouping` each of `metrics`' heads under `query` are
+    /// summed into, grouped by metric in the order named; `None` when the
+    /// store cannot answer them all exactly.
+    abstract QueryBucketRows:
+        scope: ResolvedScope * query: FactQuery * metrics: MetricRef list * grouping: FactBucketGrouping ->
+            Async<(MetricRef * FactBucketRow list) list option>
+
 /// A fact-store `Error` raised by a caller whose own signature has no
 /// failure channel to carry it in. Raised, never swallowed: a fault the
 /// caller cannot report is still not an absence.

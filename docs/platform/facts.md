@@ -1007,7 +1007,8 @@ differences.
   `m/rank_asc`) is computed only for a metric whose ranking columns the view reads; every
   other ranking cell is null.
 - **The server's ceiling, not the browser's.** One table's read is bounded by
-  `FactBrowseHandler.MaxViewInputCells` (1,000,000 heads across the metrics it names),
+  `FactBrowseHandler.MaxViewInputCells` (1,000,000 heads across the metrics it names, or at a
+  coarser grain the buckets a store that sums them returned),
   independent of `FactBrowseApi.MaxSliceCells` (25,000), which still bounds the browser
   slice exactly as before. A roll-up whose input is 120,000 cells and whose output is a
   chart is served; the point cap (`MaxSeriesPoints`) still bounds what is answered. A read
@@ -1069,8 +1070,17 @@ it was read at (`FactSeries.Grain`).
   after the gate judges every head. A table series answers one point per bucket. A view-sourced
   series sums every table the view reads into the buckets first and then evaluates the view once,
   so a view that divides (a unit value, revenue over orders) divides the weekly totals, not the
-  daily ratios. The store is read as before, so the blob store, PostgreSQL and a delegated table
-  answer the same buckets.
+  daily ratios. The blob store, PostgreSQL and a delegated table answer the same buckets.
+- **Summed in the database where the store can.** A store that offers `IFactBucketRowRead` sums
+  the buckets itself: PostgreSQL groups the heads by subject and bucket and sums them exactly in
+  `numeric`, decoding no fact, and returns each bucket with the id and classification of every
+  head summed into it. The browse judges those heads at the gate (`IHeldFactRowDisclosureGate`)
+  exactly as it judges the heads it reads, so the verdicts, the withheld buckets, their policies
+  and the audit rows are the engine's under every gate configuration. Where an answer could
+  differ (a straddling or overlapping head, a row with no classification column, a sum a
+  `decimal` would round, a gate that cannot judge rows) the store declines or is not asked, and
+  the engine sums the heads as before. The seam also groups to a coarser subject level, for an
+  additive metric only. See `docs/migrations/1649-bucketed-row-read.md`.
 - **Only what adds up.** A metric is summed only when its registry declaration says it adds up
   (`RollUp = Some(Additive _)`, served as `FactSeries.RollUp = "additive"`). A non-additive metric,
   an undeclared one and an unregistered one are refused by name, for a table series and for every
@@ -1081,8 +1091,9 @@ it was read at (`FactSeries.Grain`).
   policy. A bucket carries no fact id, its `AsOf` is its oldest head's, and a point of a bucketed
   series is not citable (`ViewRegistry.citationOf` refuses it).
 - **Server only.** `FactBrowseSlice.coversSeries` is false and `FactBrowseSlice.series` refuses a
-  coarser grain, as `ViewRegistry.series` does; the heads one table sums are bounded by
-  `FactBrowseHandler.MaxViewInputCells`. See `docs/migrations/1582-engine-period-read-grain.md`.
+  coarser grain, as `ViewRegistry.series` does; what the server holds for one table's read is
+  bounded by `FactBrowseHandler.MaxViewInputCells`: the heads it sums, or the buckets a store that
+  sums them returned. See `docs/migrations/1582-engine-period-read-grain.md`.
 
 ### A presentation request names a view: a stored page draws a view's series (Phase 1353)
 
