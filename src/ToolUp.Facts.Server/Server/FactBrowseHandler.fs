@@ -132,6 +132,38 @@ type IFactViewSeriesReader =
         source: FactSeriesViewSource ->
             Async<Result<FactSeries, string>>
 
+/// One table as a view's evaluation reads it on the server: the slice query,
+/// naming the metric columns the view reads, and the metrics whose ranking
+/// columns it reads, which alone are ranked.
+type internal FactViewTableRead = {
+    /// The slice to read. Its `Metrics` names the columns the view reads.
+    Slice: FactSliceQuery
+    /// The metrics whose ranking columns the view reads.
+    Ranked: string list
+}
+
+/// The reads a view's evaluation makes on the server, for one caller.
+/// `Shape` answers a table's declared metrics (with their display formats
+/// and roll-ups) and the subject levels its slice carries, from the
+/// declarations alone; `Read` reads one table's slice under the caller's
+/// gate, ranking only `Ranked`, bounded by
+/// `FactBrowseHandler.MaxViewInputCells` rather than the browser's
+/// `FactBrowseApi.MaxSliceCells`. Never served to a client.
+type internal FactViewInputs = {
+    Shape: string -> Result<FactSliceMetric list * string list, string>
+    Read: FactViewTableRead -> Async<Result<FactSlice, string>>
+}
+
+/// A view series reader that reads its tables through `FactViewInputs`: the
+/// browse asks a reader offering it, and reads any other through
+/// `IFactViewSeriesReader.ReadSeries` and the browser slice.
+/// `ViewRegistry.seriesReader` offers it; a decorator over one does not,
+/// unless it says so itself.
+type internal IFactViewInputSeriesReader =
+    abstract ReadSeriesFrom:
+        inputs: FactViewInputs * readAt: DateTime * request: FactSeriesQuery * source: FactSeriesViewSource ->
+            Async<Result<FactSeries, string>>
+
 /// The fact browse read surface over explicit dependencies, and its
 /// composition.
 module FactBrowseHandler =
@@ -1343,39 +1375,40 @@ module FactBrowseHandler =
                             }
         }
 
-    /// One view slice. See the `FactBrowseApi` header for the
-    /// contract; what the handler decides is recorded here:
-    ///
-    /// - **The read is the series read, for every metric at once.** Each
-    ///   metric's heads are the answer to the same head query `QuerySeries`
-    ///   asks (`headQuery`): the table's lineage, the branch at the table's
-    ///   level, the period overlap. With the row-form gate and a store that
-    ///   reads several metrics at once (`IFactSliceRowRead`) the slice is one
-    ///   call — one statement on PostgreSQL, one census and a surface download
-    ///   per metric on the blob store — and no fact. A store that offers only
-    ///   the series row read is asked a metric at a time, and without the row
-    ///   form the heads are read as facts, exactly as the series read falls
-    ///   back.
-    /// - **The run stamp is read first**, before any head, so a run that
-    ///   commits during the read leaves a stamp OLDER than the data: the next
-    ///   check sees it move and the slice is read again. The other order
-    ///   could hand a client a stamp newer than its data, which nothing
-    ///   would ever correct.
-    /// - **The cap is checked before the gate**, over every metric's heads,
-    ///   so a refusal reveals only a count. It is judged on the heads the
-    ///   read returned: no store counts a slice before reading it, since the
-    ///   count would be a second read of the same rows.
-    /// - **The ranking positions are the drill-down's.** Each metric's
-    ///   comparable heads are ranked over the whole slice by
-    ///   `PopulationRanking.rankBy` — the population read's own order, value
-    ///   then fact id — in both directions, withheld heads included. A
-    ///   drill-down's ranking under any prefix inside the slice is that order
-    ///   restricted to the prefix, so a client numbers it without a value it
-    ///   was not shown.
-    let querySlice
+    /// The depth of `table`'s level in its hierarchy, and the subject levels
+    /// its slice carries as columns (`FactBrowseSlice.tableLevels`): none,
+    /// when the hierarchy is not registered.
+    let private levelsOf (deps: FactBrowseDeps) (table: FactTableDefinition) : int option * string list =
+        let subject =
+            deps.Registry |> Option.bind (fun r -> r.TryGetSubject table.Hierarchy)
+
+        let depth =
+            subject
+            |> Option.bind (fun subject -> FactTableDefinition.levelDepth subject table.Level)
+
+        let levels =
+            subject
+            |> Option.map (fun subject -> FactBrowseSlice.tableLevels subject.Levels table.Level)
+            |> Option.defaultValue []
+
+        depth, levels
+
+    let private sliceMetricOf (deps: FactBrowseDeps) (metric: string) : FactSliceMetric = {
+        Metric = metric
+        DisplayFormat = displayFormatOf deps metric
+        RollUp = rollUpOf deps metric
+    }
+
+    /// One slice of a table: the heads `request` names, judged, ranked where
+    /// `ranked` says, encoded. `overCap` refuses a head count, before the
+    /// gate; `cap` is the bound the slice reports.
+    let private readSlice
         (deps: FactBrowseDeps)
         (scope: ResolvedScope)
         (principal: string)
+        (overCap: int -> string option)
+        (cap: int)
+        (ranked: string -> bool)
         (request: FactSliceQuery)
         : Async<Result<FactSlice, string>> =
         async {
@@ -1395,18 +1428,7 @@ module FactBrowseHandler =
                 | None when request.PeriodFrom >= request.PeriodTo ->
                     return Error(FactBrowseApi.periodRangeRefusal request.PeriodFrom request.PeriodTo)
                 | None ->
-                    let subject =
-                        deps.Registry |> Option.bind (fun r -> r.TryGetSubject table.Hierarchy)
-
-                    let depth =
-                        subject
-                        |> Option.bind (fun subject -> FactTableDefinition.levelDepth subject table.Level)
-
-                    let levels =
-                        subject
-                        |> Option.map (fun subject -> FactBrowseSlice.tableLevels subject.Levels table.Level)
-                        |> Option.defaultValue []
-
+                    let depth, levels = levelsOf deps table
                     let! listingRow = listing deps scope table
 
                     let! perMetric =
@@ -1419,15 +1441,9 @@ module FactBrowseHandler =
 
                     let cellCount = perMetric |> List.sumBy (snd >> List.length)
 
-                    if cellCount > FactBrowseApi.MaxSliceCells then
-                        return
-                            Error(
-                                sprintf
-                                    "The slice would hold %d cells, over the cap of %d (FactBrowseApi.MaxSliceCells). Narrow the period range, the subject prefix or the metric set."
-                                    cellCount
-                                    FactBrowseApi.MaxSliceCells
-                            )
-                    else
+                    match overCap cellCount with
+                    | Some refusal -> return Error refusal
+                    | None ->
                         let! verdictFor = judgeHeads deps scope principal (perMetric |> Seq.collect snd |> List.ofSeq)
 
                         let now = deps.Clock().ToUniversalTime()
@@ -1445,8 +1461,11 @@ module FactBrowseHandler =
                                 |> List.mapi (fun i h -> h.FactId, i + 1)
                                 |> Map.ofList
 
-                            let descending = positions HighestFirst
-                            let ascending = positions LowestFirst
+                            let descending, ascending =
+                                if ranked metric then
+                                    positions HighestFirst, positions LowestFirst
+                                else
+                                    Map.empty, Map.empty
 
                             heads
                             |> List.map (fun h ->
@@ -1497,29 +1516,126 @@ module FactBrowseHandler =
                                     PeriodFrom = request.PeriodFrom
                                     PeriodTo = request.PeriodTo
                                     SubjectPrefix = request.SubjectPrefix
-                                    Metrics =
-                                        metrics
-                                        |> List.map (fun m -> {
-                                            Metric = m
-                                            DisplayFormat = displayFormatOf deps m
-                                            RollUp = rollUpOf deps m
-                                        })
+                                    Metrics = metrics |> List.map (sliceMetricOf deps)
                                     Table = encoded
                                     RunStamp = listingRow.RunStamp
                                     CellCount = cellCount
-                                    MaxCells = FactBrowseApi.MaxSliceCells
+                                    MaxCells = cap
                                     RankCeiling = PopulationQuery.MaxTopK
                                     WithheldCount = List.length withheld
                                     Withheld = withheldCounts withheld
                                 }
         }
 
-    /// The API record over explicit dependencies, for one caller.
+
+    /// One view slice. See the `FactBrowseApi` header for the
+    /// contract; what the handler decides is recorded here:
+    ///
+    /// - **The read is the series read, for every metric at once.** Each
+    ///   metric's heads are the answer to the same head query `QuerySeries`
+    ///   asks (`headQuery`): the table's lineage, the branch at the table's
+    ///   level, the period overlap. With the row-form gate and a store that
+    ///   reads several metrics at once (`IFactSliceRowRead`) the slice is one
+    ///   call — one statement on PostgreSQL, one census and a surface download
+    ///   per metric on the blob store — and no fact. A store that offers only
+    ///   the series row read is asked a metric at a time, and without the row
+    ///   form the heads are read as facts, exactly as the series read falls
+    ///   back.
+    /// - **The run stamp is read first**, before any head, so a run that
+    ///   commits during the read leaves a stamp OLDER than the data: the next
+    ///   check sees it move and the slice is read again. The other order
+    ///   could hand a client a stamp newer than its data, which nothing
+    ///   would ever correct.
+    /// - **The cap is checked before the gate**, over every metric's heads,
+    ///   so a refusal reveals only a count. It is judged on the heads the
+    ///   read returned: no store counts a slice before reading it, since the
+    ///   count would be a second read of the same rows.
+    /// - **The ranking positions are the drill-down's.** Each metric's
+    ///   comparable heads are ranked over the whole slice by
+    ///   `PopulationRanking.rankBy` — the population read's own order, value
+    ///   then fact id — in both directions, withheld heads included. A
+    ///   drill-down's ranking under any prefix inside the slice is that order
+    ///   restricted to the prefix, so a client numbers it without a value it
+    ///   was not shown.
+    let querySlice
+        (deps: FactBrowseDeps)
+        (scope: ResolvedScope)
+        (principal: string)
+        (request: FactSliceQuery)
+        : Async<Result<FactSlice, string>> =
+        let overCap cells =
+            if cells > FactBrowseApi.MaxSliceCells then
+                Some(
+                    sprintf
+                        "The slice would hold %d cells, over the cap of %d (FactBrowseApi.MaxSliceCells). Narrow the period range, the subject prefix or the metric set."
+                        cells
+                        FactBrowseApi.MaxSliceCells
+                )
+            else
+                None
+
+        readSlice deps scope principal overCap FactBrowseApi.MaxSliceCells (fun _ -> true) request
+
+    /// The most heads one table's read for a view's evaluation on the server
+    /// may hold: the server's own safety ceiling, which the browser's
+    /// `FactBrowseApi.MaxSliceCells` does not set. The evaluation's output is
+    /// bounded where it is served (`FactBrowseApi.MaxSeriesPoints`).
+    let internal MaxViewInputCells = 1_000_000
+
+    /// The reads a view's evaluation makes on the server for `principal`
+    /// (`FactViewInputs`): a table's shape from its declarations, and its
+    /// slice read as `querySlice` reads it — the same heads, the same gate at
+    /// the same door, the same cells — except that only the metrics a view
+    /// reads are named, only those whose ranking columns it reads are ranked,
+    /// and one table's read is bounded by `ceiling` heads.
+    let internal viewInputsWithin
+        (ceiling: int)
+        (deps: FactBrowseDeps)
+        (scope: ResolvedScope)
+        (principal: string)
+        : FactViewInputs =
+        let overCap (tableId: string) cells =
+            if cells > ceiling then
+                Some(
+                    sprintf
+                        "The view's read of table '%s' would hold %d cells, over the server's view-evaluation ceiling of %d. Narrow the period range or the subject prefix."
+                        tableId
+                        cells
+                        ceiling
+                )
+            else
+                None
+
+        {
+            Shape =
+                fun tableId ->
+                    declared deps tableId
+                    |> Result.map (fun table ->
+                        FactTableDefinition.metrics table |> List.map (sliceMetricOf deps), snd (levelsOf deps table))
+            Read =
+                fun read ->
+                    readSlice
+                        deps
+                        scope
+                        principal
+                        (overCap read.Slice.TableId)
+                        ceiling
+                        (fun metric -> List.contains metric read.Ranked)
+                        read.Slice
+        }
+
+    /// `viewInputsWithin MaxViewInputCells`: the reads every view-sourced
+    /// series and `view:` citation re-check make.
+    let internal viewInputs (deps: FactBrowseDeps) (scope: ResolvedScope) (principal: string) : FactViewInputs =
+        viewInputsWithin MaxViewInputCells deps scope principal
+
     /// One series. A table-sourced request is the table read above, unchanged.
-    /// A view-sourced one (`FactSeriesQuery.View`) is resolved by
-    /// the deployment's registered views (`FactBrowseDeps.Views`), every slice
-    /// read through `querySlice` for the same caller, so it passes the same
-    /// gate at the same door; with no views registered it is refused by name.
+    /// A view-sourced one (`FactSeriesQuery.View`) is resolved by the
+    /// deployment's registered views (`FactBrowseDeps.Views`), every table read
+    /// for the same caller, so it passes the same gate at the same door: by the
+    /// view-input read (`viewInputs`) when the reader offers it
+    /// (`IFactViewInputSeriesReader`), otherwise by `querySlice`. With no views
+    /// registered it is refused by name.
     let querySeries
         (deps: FactBrowseDeps)
         (scope: ResolvedScope)
@@ -1536,8 +1652,11 @@ module FactBrowseHandler =
                         source.ViewId
                 )
             )
+        | Some source, Some(:? IFactViewInputSeriesReader as views) ->
+            views.ReadSeriesFrom(viewInputs deps scope principal, deps.Clock(), request, source)
         | Some source, Some views -> views.ReadSeries(querySlice deps scope principal, deps.Clock(), request, source)
 
+    /// The API record over explicit dependencies, for one caller.
     let api (deps: FactBrowseDeps) (scope: ResolvedScope) (principal: string) : IFactBrowseApi = {
         ListTables = fun () -> listTables deps scope
         GetTable = getTable deps scope
