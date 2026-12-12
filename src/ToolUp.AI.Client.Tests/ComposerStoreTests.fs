@@ -547,6 +547,7 @@ let private factSource: VectorKnowledgeTypes.RetrievedSource = {
     ChunkId = None
     FactId = Some "fact-931"
     FactRendering = Some "UK elasticity is -1.4"
+    FactMetric = None
     FactFreshness = None
     FactSupersededBy = None
     Span = None

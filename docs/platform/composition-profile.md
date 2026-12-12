@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 8.8**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 8.9**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -317,6 +317,25 @@ each validator with `name`, `status` (`ok`, `warning` or `error`), `message` (nu
 name; under `--json` the run logs no line per validator. `--verify-deployment` already had a structured form,
 `--describe --describe-section verification-report`, which the profile names as its own check.
 
+8.9 adds `TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY` to the environment profile: the key id of the `IArtefactSigner` a
+host signs its grounding certificates with, as the signer's `KeyId` reports it (an `ISecretStore` key id for the
+in-process signer, the key name or id of a key-management signer). Its rule is the first that names a check rather
+than a token set, `{"check":"validate-config"}`, because whether it must be set depends on where the host runs. The fact
+tier registers the validator, `grounding-certificate-signer`, so the boot preflight and `--validate-config` both run it:
+
+| The host | Its fact tier signs with a composed signer, and the key is | Answer |
+|---|---|---|
+| a local loopback run | unset | ok: the development signer its composition provides stands |
+| not a local loopback run | unset or blank | error, naming why and the remedy |
+| any | set, and the composed signer reports another key | error, naming both keys |
+| any | set to the key the signer reports, or no signer is composed | ok |
+
+A host is not a local loopback run when it runs in a container (`DOTNET_RUNNING_IN_CONTAINER=true`) or a Kubernetes pod
+(`KUBERNETES_SERVICE_HOST` set), declares more than one replica, binds its listener off loopback (`SERVER_BIND_ADDRESS`)
+or has a public base URL. A signer registered by a factory is judged by its presence alone, since its key id is read
+only from an instance. The composition root reads the setting through `ConfigResolution.tryValue` and builds its
+signer over it; see [the migration page](../migrations/1585-grounding-certificate-signing-key.md).
+
 ## How the check works
 
 `CompositionProfileSurfaceTests`, in the Platform test pack that `verify.ps1` runs, is the profile's §P7 gate. It is a
@@ -344,7 +363,7 @@ set of checks, each a pure function that returns the disagreements it finds:
 | Schedule zones | A vector §P4.103, or the zone clauses of §P4.24 and §P4.57, would refuse that does not say so, a `schedule-zone-unknown` vector naming only known zones or whose zone also stands beside no schedule, a vector refused under a zone clause whose zone also fails §P4.103, any of the three kinds with no accepted vector naming a known zone or no vector refused for an unknown one, either clause with no vector placing a zone where it fails, or the class not listed by the registry. Forge executes the rule with its own resolver, `CronExpression.tryScheduleZone`, so a vector's zone is judged as a forge host would judge it at startup. |
 | Facet declaration | A §P8 value no pinned specification vector for this profile demonstrates, or a pinned vector demonstrating a value §P8 does not honour (core §11.3), or a declaration missing an axis or a note (core §11.4). The vectors are the specification's own facet-family vectors, copied to `spec/fixtures/core/` and held to the digests the specification's manifest records at the pinned commit. Whether each vector's content exhibits what it claims is checked by the specification's own suite, where the vectors live. |
 | Root bases | A duplicated `appRoot.base` token, or a pinned `vocabulary-unresolved` vector whose root names a base this profile registers (it would then resolve, and falsify nothing). The specification checks base ownership only where a vocabulary registry is published, which is here. |
-| Environment profile | §P9's settings, dependency, check or posture table disagreeing with `spec/environment-profile.json`; the data's profile, format or version wrong; a configuration key the host reads that the data omits, or an entry naming one it does not read, or whose form or secret differs from the registry's; a rule missing where the host refuses a value outside a token set, or stated where it does not; a token a rule refuses that the host accepts, or a value it admits that the host refuses, judged by the host's own readers (`ServerConfig.fromEnv`, and `AuthProvider.fromEnv` in an authenticated deployment); a check argument that is no flag `StartupModes` declares or selects no start-up mode; or a selector of no §P9.1 form, or one the `environment-every-demand` vector does not select or the `environment-no-demand` vector does. |
+| Environment profile | §P9's settings, dependency, check or posture table disagreeing with `spec/environment-profile.json`; the data's profile, format or version wrong; a configuration key the host reads that the data omits, or an entry naming one it does not read, or whose form or secret differs from the registry's; a rule missing where the host refuses a value outside a token set, or stated where it does not; a token a rule refuses that the host accepts, or a value it admits that the host refuses, judged by the host's own readers (`ServerConfig.fromEnv`, and `AuthProvider.fromEnv` in an authenticated deployment); a check argument that is no flag `StartupModes` declares or selects no start-up mode; a setting whose rule names a check that is not `--validate-config` alone, or stated required, or the set of such settings differing from `ConfigKeys.judgedByPosture`; the signer guard answering a host otherwise than §P9.2's rule states, or the fact tier not registering it exactly once; or a selector of no §P9.1 form, or one the `environment-every-demand` vector does not select or the `environment-no-demand` vector does. |
 | Composable surface | See below. |
 
 ### The surface check

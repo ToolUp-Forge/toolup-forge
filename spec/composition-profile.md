@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.8.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.9.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P9 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.8 |
+| Profile version | 8.9 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -706,6 +706,18 @@ each prints and exits with; the postures; and the states that are not faults. Th
 `--validate-config` gain a `--json` form, so that the checks can say what they print; their text forms are unchanged.
 No token, node kind, member or refusal class changes. It is additive: every 8.7 composition encodes byte for byte as
 before and is valid at 8.8 with the same verdict and the same meaning.
+
+**8.8 → 8.9 states the key a host signs its grounding certificates with, additively.** Until 8.9 a host that signed its
+grounding certificates did so with whatever signer its application's root composed, and nothing a deployment was given
+said which key that was, so a host could start outside development with no stated key and a verifier could not be told
+which public key to trust. 8.9 adds the setting `TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY` to §P9.2, the key id of the
+signer, and the first rule of the environment profile that names a check rather than a token set: whether the setting
+is required depends on where the host runs, so the `validate-config` check judges it (§P9.2, §P9.6). A local loopback
+run may leave it unset and keeps the development signer its composition provides; outside one, a host whose fact tier
+signs with a composed signer refuses to start without it, and in any run one whose named key is not its signer's. No
+token, node kind, member or refusal class changes, and the environment profile's data gains one setting. It is
+additive: every 8.8 composition encodes byte for byte as before and is valid at 8.9 with the same verdict and the same
+meaning; a deployment whose fact tier signs outside a local loopback run supplies the setting.
 
 ## §P2. Token vocabularies
 
@@ -4103,14 +4115,19 @@ selector the data names and one that selects none of them.
 
 ### §P9.2 Settings
 
-Every setting below is read by the host at start (`takesEffect` absent, environment §E4.6) and is optional: unset, the
-host takes the default the setting's `whenUnset` states, which is the default the host's configuration reference
-documents. Each is supplied by the `operator` (`provenance` and `actor`, environment §E4.2, §E4.4). A secret is named
+Every setting below is read by the host at start (`takesEffect` absent, environment §E4.6) and is optional as the data
+states it: unset, the host takes the default the setting's `whenUnset` states, which is the default the host's
+configuration reference documents. One setting is optional in a local loopback run only, and its rule says so (below). Each is supplied by the `operator` (`provenance` and `actor`, environment §E4.2, §E4.4). A secret is named
 by its slot, never by a value.
 
 A setting has a `rule` when its value is one of a closed set of tokens and the host **refuses to start** on any other:
 the rule is a `pattern` (environment §E5) admitting those tokens in any letter case, which is how the host compares
-them. No other setting has one. A token setting whose unrecognised value the host warns about and replaces by its
+them. One setting has a rule of the other form the format offers, the id of a check that judges the value (environment
+§E5): `TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY`, whose rule is the `validate-config` check (§P9.4), shown in the table
+as *judged by* that check. Whether it must be set is not a fact of the setting alone: a host whose fact tier signs its
+grounding certificates with a composed signer refuses to start without it outside a local loopback run (§P9.6), and in
+any run with a key that is not the one its signer reports, and the validator that refuses is the one that check runs.
+No other setting has a rule. A token setting whose unrecognised value the host warns about and replaces by its
 default has none, because the host accepts every value of it; and a setting the host refuses on a grammar that is not
 a token set (a port, an address, a URL) has none here, because that grammar is judged by the host's validators, which
 the `validate-config` check runs (§P9.4).
@@ -4188,7 +4205,7 @@ and test tooling read, and a running host does not, are not settings of a host a
 | `TOOLUP_DEFAULT_STORAGE_QUOTA_BYTES` | none | none | Default per-team storage quota in bytes. Unset means unlimited. |
 | `TOOLUP_DEPLOYMENT_READINESS` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the deployment-readiness report surface. |
 | `TOOLUP_DEPLOYMENT_VERIFICATION` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the one-command post-deployment verification report. |
-| `TOOLUP_DISTRIBUTED_LOCK` | none | none | Phase 9i — selects the IDistributedLock backend (the SDK-wide cross-instance lease primitive). 'redis' requires TOOLUP_REDIS_CONNECTION; unset uses InProcessDistributedLock, which is correct for a single instance and excludes nothing across replicas. Read by DistributedLockSelection.fromEnv, which the composition root threads its companion resolvers into. |
+| `TOOLUP_DISTRIBUTED_LOCK` | none | none | Selects the IDistributedLock backend (the SDK-wide cross-instance lease primitive). 'redis' requires TOOLUP_REDIS_CONNECTION; unset uses InProcessDistributedLock, which is correct for a single instance and excludes nothing across replicas. Read by DistributedLockSelection.fromEnv, which the composition root threads its companion resolvers into. |
 | `TOOLUP_EMBEDDING_BATCH_SIZE` | none | none | Maximum inputs per batched embedding call for the API-backed embedding companion. |
 | `TOOLUP_EMBEDDING_DIMENSIONS` | none | none | Output dimensionality declared for the selected embedding model. Needed only for a model the companion has no native size for; a wrong value silently corrupts the vector store, so a mismatch against a known model is refused. |
 | `TOOLUP_EMBEDDING_MODEL` | none | none | Embedding model id passed to the selected embedding-provider companion. |
@@ -4215,6 +4232,7 @@ and test tooling read, and a running host does not, are not settings of a host a
 | `TOOLUP_GITHUB_CLIENT_ID` | none | none | Client id of the GitHub OAuth app this deployment signs users in through; required when TOOLUP_GITHUB_AUTH is enabled. The client secret is read from the secret store, never from the environment. |
 | `TOOLUP_GITHUB_FETCH_PRIMARY_EMAIL` | none | none | Additionally fetches the primary email address, which requires the user:email scope. |
 | `TOOLUP_GITHUB_USER_AGENT` | none | none | User-Agent sent on GitHub API calls. |
+| `TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY` | none | judged by `validate-config` | Key id of the IArtefactSigner that signs grounding certificates, as its KeyId reports it: an ISecretStore key id for the in-process signer, or the key name or id a key-management signer is built over. Unset, a local loopback run keeps the development signer its composition provides; outside one, a host with a fact tier and a composed signer refuses to start. |
 | `TOOLUP_HEALTH_STATE_TRACKING` | none | `1`, `on`, `true`, `yes`, `0`, `false`, `no`, `off` | Tracks health-check state transitions, so a probe can report how long a component has been unhealthy. |
 | `TOOLUP_INCLUDE_PLATFORM_DEFAULTS` | none | `1`, `on`, `true`, `yes`, `0`, `false`, `no`, `off` | Merges the SDK platform default config schema into the composed surface. |
 | `TOOLUP_INITIAL_PLATFORM_ADMIN` | none | none | User id (OIDC sub/oid) granted Platform Admin on first boot when no admin exists yet. |
@@ -4350,7 +4368,11 @@ The other slots of §P2.3 demand nothing the format has a kind for. `aiProvider`
 of vectors, which no dependency kind of format 0.1 names; `jobScheduler` runs in the process. A deployment that runs
 several instances needs a shared cache and lock as well (`TOOLUP_DISTRIBUTED_LOCK` with `TOOLUP_REDIS_CONNECTION`), but
 that is chosen by a setting's value, not by a selection, so it is no demand of the data: §P9.6 states where it is
-required.
+required. The key `TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY` names is no demand either. It is held where the signer the
+application's root composes holds it: a `keyStore` for a key-management signer, whose key never leaves it, and the
+composed secret store for the in-process signer. No selector of §P9.1 selects a signer, which is the root's composition
+and no companion slot, and the fact tier that signs is composed with the in-process signer in a local run, so a demand
+selected by the fact tier would state a key store that run does not need.
 
 ### §P9.4 The host's checks
 
@@ -4406,7 +4428,14 @@ with a required one unset is refused as each section says.
 ### §P9.6 Postures
 
 The format's postures (environment §E4.5) are `local`, `demo` and `production`. **The host reads no posture**: it
-does not know which one it is in, and the data states nothing by posture. What it distinguishes are the three
+does not know which one it is in, and the data states nothing by posture. It tells one thing apart, a **local loopback
+run** from any other, and only where a check needs it: a host is not one when it runs in a container
+(`DOTNET_RUNNING_IN_CONTAINER=true`) or a Kubernetes pod (`KUBERNETES_SERVICE_HOST` set), declares more than one replica,
+binds its listener off loopback (`SERVER_BIND_ADDRESS`), or has a public base URL. The signing key of §P9.2 is judged
+on that line, by the `validate-config` check its rule names, so a `local` deployment may leave it unset and a `demo` or
+`production` one supplies it wherever its fact tier signs. A hosted deployment that shows none of those signals (one
+instance behind a proxy on its own machine, say) is not told apart from a local run, so the check cannot refuse it; it
+states its public base URL, as it does for the links it sends, or sets the key. What it distinguishes are the three
 configuration profiles it ships, each a named bundle of settings a deployment imports with `TOOLUP_PROFILE`, resolved
 below the environment and the configuration manifest so that an explicit setting still wins. A deployment takes the
 posture it serves by importing one, or none:

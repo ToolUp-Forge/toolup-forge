@@ -58,6 +58,7 @@ let private factSource (factId: string) (rendering: string) : RetrievedSource = 
     ChunkId = None
     FactId = Some factId
     FactRendering = Some rendering
+    FactMetric = None
     FactFreshness = Some FactFresh
     FactSupersededBy = None
     Span = None
@@ -75,13 +76,14 @@ let private docSource (snippet: string) : RetrievedSource = {
     ChunkId = Some "c1"
     FactId = None
     FactRendering = None
+    FactMetric = None
     FactFreshness = None
     FactSupersededBy = None
     Span = None
 }
 
-/// Build a `ScopedFact` directly (metric id supplied so the registry path
-/// is exercised — the runtime projection leaves `Metric = ""`).
+/// Build a `ScopedFact` directly, with the metric id a retrieved or a tool
+/// result's Fact carries (empty for one that carries none).
 let private scoped (factId: string) (rendering: string) (metric: string) : ScopedFact = {
     FactId = factId
     Rendering = rendering
@@ -189,6 +191,12 @@ module private Corpus =
         """{"ranked":[{"rank":1,"factId":"r1","subject":"site/north","metric":"revenue","rendering":"£12,400"},{"rank":2,"factId":"r2","subject":"site/south","metric":"revenue","rendering":"£9,800"},{"rank":3,"factId":"r3","subject":"site/east","metric":"revenue","rendering":"£7,700"},{"rank":4,"factId":"r4","subject":"site/west","metric":"revenue","rendering":"£6,100"}]}"""
 
     let priceList = "pricelist:autumn/sku-12", [ "£4.50" ], Some 4.50m
+
+    let ordersWeek46 = "o46", "site/north", "orders", "522"
+
+    /// A drawing tool's result: counts, a period and a title, never a value.
+    let chartSummary =
+        "Drew a line chart of revenue from fact table 'sales' over 2026-W40 to 2026-W46, titled \"Weekly revenue\": 7 point(s) read, none withheld. The user sees the block; this result carries none of its values, so state none."
 
     /// Answers a grounded assistant gives: every segment should survive.
     let ordinary: CorpusCase list = [
@@ -343,6 +351,33 @@ module private Corpus =
                 "The list was last reviewed on 3 March 2026.", [ "not-a-quantity"; "not-a-quantity" ]
             ]
         }
+        {
+            Name = "a tool result's own count"
+            Question = "Chart weekly revenue at North."
+            ToolResults = [ chartSummary ]
+            References = []
+            Segments = [ "The chart shows 7 points of weekly revenue.", [ "tool-result-count" ] ]
+        }
+        {
+            Name = "fiscal labels"
+            Question = "How did the fiscal year start?"
+            ToolResults = [ factsResult [ northWeek46 ] ]
+            References = []
+            Segments = [
+                "In fiscal period 3 of FY2027 North took £12,400. ", [ "not-a-quantity"; "not-a-quantity"; "grounded" ]
+                "Q3 FY27 closed on that figure.", [ "not-a-quantity"; "not-a-quantity" ]
+            ]
+        }
+        {
+            Name = "a ratio of two metrics"
+            Question = "What was North's average order value?"
+            ToolResults = [ factsResult [ northWeek46; ordersWeek46 ] ]
+            References = []
+            Segments = [
+                "North took £12,400 from 522 orders, an average order value of £23.75.",
+                [ "grounded"; "grounded"; "comparison" ]
+            ]
+        }
     ]
 
     /// Figures that must never pass: every segment holding one is withheld.
@@ -459,6 +494,51 @@ module private Corpus =
             References = []
             Segments = [ "The ratio was 3:2.", [ "unverified"; "unverified" ] ]
         }
+        {
+            Name = "a count no tool returned"
+            Question = "Chart weekly revenue at North."
+            ToolResults = [ chartSummary ]
+            References = []
+            Segments = [ "The chart shows 9 points.", [ "unverified" ] ]
+        }
+        {
+            Name = "a tool's count, counting a different noun"
+            Question = "Chart weekly revenue at North."
+            ToolResults = [ chartSummary ]
+            References = []
+            Segments = [ "North has 7 stores.", [ "unverified" ] ]
+        }
+        {
+            Name = "a change whose base figure is unrecorded"
+            Question = "How did North do week on week?"
+            ToolResults = [ factsResult [ northWeek46 ] ]
+            References = []
+            Segments = [ "North revenue rose 24%.", [ "unverified" ] ]
+        }
+        {
+            Name = "a number dressed as a fiscal label"
+            Question = "How did the fiscal year go?"
+            ToolResults = [ factsResult [ northWeek46 ] ]
+            References = []
+            Segments = [
+                "Sales fell in fiscal period 47. ", [ "unverified" ]
+                "Revenue reached FY 4,500.", [ "unverified" ]
+            ]
+        }
+        {
+            Name = "a ratio of one recorded and one unrecorded figure"
+            Question = "What was North's average order value?"
+            ToolResults = [ factsResult [ northWeek46 ] ]
+            References = []
+            Segments = [ "The average order value was £23.75.", [ "unverified" ] ]
+        }
+        {
+            Name = "a ratio of two metrics the Facts do not bear out"
+            Question = "What was North's average order value?"
+            ToolResults = [ factsResult [ northWeek46; ordersWeek46 ] ]
+            References = []
+            Segments = [ "The average order value was £25.10.", [ "unverified" ] ]
+        }
     ]
 
     let answerOf (case: CorpusCase) =
@@ -478,6 +558,7 @@ module private Corpus =
             })
         Question = case.Question
         ResultCounts = case.ToolResults |> List.collect toolResultCounts
+        StatedCounts = case.ToolResults |> List.collect toolResultStatedCounts
     }
 
     /// A verdict's class, as the corpus labels it.
@@ -489,6 +570,7 @@ module private Corpus =
         | Some(CitableReference _) -> "citable-reference"
         | Some(DeclaredComparison _) -> "comparison"
         | Some InstructionEcho -> "instruction-echo"
+        | Some ToolResultCount -> "tool-result-count"
         | Some StructuralCount -> "structural-count"
         | Some(NotAQuantity _) -> "not-a-quantity"
 
@@ -965,19 +1047,23 @@ let tests =
             }
 
             test "each token in the corpus is admitted by the class its label names" {
-                for case in Corpus.ordinary @ Corpus.adversarial do
-                    let expected = case.Segments |> List.collect snd
+                let wrong =
+                    Corpus.ordinary @ Corpus.adversarial
+                    |> List.choose (fun case ->
+                        let expected = case.Segments |> List.collect snd
 
-                    let actual =
-                        (NumericFidelity.verifyTurn
-                            (Corpus.answerOf case)
-                            (Corpus.turnOf case)
-                            (Some derivedRegistry)
-                            "Strict")
-                            .Numbers
-                        |> List.map (fun n -> Corpus.labelOf n.AdmittedBy)
+                        let actual =
+                            (NumericFidelity.verifyTurn
+                                (Corpus.answerOf case)
+                                (Corpus.turnOf case)
+                                (Some derivedRegistry)
+                                "Strict")
+                                .Numbers
+                            |> List.map (fun n -> Corpus.labelOf n.AdmittedBy)
 
-                    Expect.equal actual expected (sprintf "'%s'" case.Name)
+                        if actual = expected then None else Some(case.Name, actual))
+
+                Expect.equal wrong [] "every case's tokens, by the class each label names"
             }
 
             test "a figure no class admits is NumberUnmatched with Facts in scope, NoFactsInScope with none" {
@@ -1197,8 +1283,7 @@ let tests =
                     "only the current reference of a registered kind; a passage, a superseded, an unregistered or a failing kind resolve nothing"
             }
 
-            test
-                "Phase 1558 a kind read only under a resolved scope is asked in the turn's scope at the tool-result surface" {
+            test "a kind read only under a resolved scope is asked in the turn's scope at the tool-result surface" {
                 let asked = System.Collections.Concurrent.ConcurrentQueue<string>()
                 let scope = ToolUp.Platform.TestScope.resolved "team-a"
 
@@ -1316,6 +1401,164 @@ let tests =
                     ] do
                     Expect.equal (narrative sentence) expected (sprintf "the narrative gate on '%s'" sentence)
                     Expect.equal (answer sentence) expected (sprintf "the answer gate on '%s'" sentence)
+            }
+        ]
+
+        testList "a tool's count, a change over retrieved figures, fiscal labels and a ratio of two metrics" [
+            test "a retrieved Fact reaches the gate with its metric, and a change over two is admitted" {
+                let retrieved (factId: string) (rendering: string) =
+                    let stamped: VectorMatch = {
+                        ChunkId = "fact:" + factId
+                        Content = rendering
+                        Score = 1.0
+                        Scope = Deployment
+                        Metadata =
+                            Map.ofList [
+                                ChunkMetadata.OriginKey, ChunkOrigin.toMetadataValue Fact
+                                ChunkMetadata.FactIdKey, factId
+                                ChunkMetadata.FactRenderingKey, rendering
+                                ChunkMetadata.FactFreshnessKey, "Fresh"
+                                ChunkMetadata.FactMetricKey, "revenue"
+                            ]
+                    }
+
+                    ToolUp.RAG.RAGPromptBuilder.toRetrievedSource 400 stamped
+
+                let facts = scopedFacts [ retrieved "n46" "£12,400"; retrieved "n45" "£10,000" ]
+
+                Expect.equal (facts |> List.map _.Metric) [ "revenue"; "revenue" ] "each carries its metric"
+
+                let v =
+                    NumericFidelity.verifyTurn "North rose 24% on the week." (AnswerTurn.ofFacts facts) None "Strict"
+
+                Expect.equal
+                    (v.Numbers |> List.map _.AdmittedBy)
+                    [ Some(DeclaredComparison ComparisonKind.PercentageChange) ]
+                    "re-derived from the two retrieved Facts"
+
+                let alone =
+                    NumericFidelity.verifyTurn
+                        "North rose 24% on the week."
+                        (AnswerTurn.ofFacts [ List.head facts ])
+                        None
+                        "Strict"
+
+                Expect.equal alone.Unmatched 1 "with the base figure unrecorded the change is withheld"
+            }
+
+            test "a tool result's own count is admitted as that result's count, and only counting its noun" {
+                let classOf answer =
+                    let case = {
+                        Name = answer
+                        Question = "Chart weekly revenue at North."
+                        ToolResults = [ Corpus.chartSummary ]
+                        References = []
+                        Segments = [ answer, [] ]
+                    }
+
+                    (NumericFidelity.verifyTurn answer (Corpus.turnOf case) None "Strict").Numbers
+                    |> List.map (fun n -> n.AdmittedBy |> Option.map AdmissionClass.label)
+
+                Expect.equal (classOf "It read 7 points.") [ Some "tool-result-count" ] "the tool's own count"
+                Expect.equal (classOf "It read seven points.") [] "a word is no token"
+                Expect.equal (classOf "It read 8 points.") [ None ] "a count no tool returned"
+                Expect.equal (classOf "It covers 7 sites.") [ None ] "the same number counting another noun"
+                Expect.equal (classOf "It read 7% of points.") [ None ] "a percentage is a figure"
+            }
+
+            test "a retrieved source persisted before it carried a metric reads back with none" {
+                let legacy = {|
+                    DocumentId = ""
+                    DocumentName = ""
+                    Snippet = "£12,400"
+                    Score = 1.0
+                    Origin = Fact
+                    LocationHint = (None: string option)
+                    OriginalRef = (None: OriginalDocumentRef option)
+                    Scope = (None: VectorScope option)
+                    ChunkId = (None: string option)
+                    FactId = Some "n46"
+                    FactRendering = Some "£12,400"
+                    FactFreshness = Some FactFresh
+                    FactSupersededBy = (None: string option)
+                |}
+
+                let back =
+                    System.Text.Json.JsonSerializer.Deserialize<RetrievedSource>(
+                        System.Text.Json.JsonSerializer.Serialize(
+                            legacy,
+                            ToolUp.Remoting.Json.SystemTextJson.PlatformJson.options
+                        ),
+                        ToolUp.Remoting.Json.SystemTextJson.PlatformJson.options
+                    )
+
+                Expect.isNone back.FactMetric "the absent field reads as None"
+
+                Expect.equal
+                    (scopedFacts [ back ] |> List.map (fun f -> f.FactId, f.Metric))
+                    [ "n46", "" ]
+                    "and the Fact still verifies its own value, comparing with nothing"
+            }
+
+            test "a fiscal period or year label is not a quantity claim; a number dressed as one is" {
+                let facts = AnswerTurn.ofFacts [ scoped "n46" "£12,400" "revenue" ]
+
+                let classOf answer =
+                    (NumericFidelity.verifyTurn answer facts None "Strict").Numbers
+                    |> List.map (fun n -> n.AdmittedBy |> Option.map AdmissionClass.label)
+
+                let label = Some "not-a-quantity:period"
+
+                let table = [
+                    "Sales held in FY2027.", [ label ]
+                    "Sales held in FY27.", [ label ]
+                    "Sales held in FY 2027.", [ label ]
+                    "It closed FY2026/27 strongly.", [ label; label ]
+                    "Sales held in fiscal year 2027.", [ label ]
+                    "Sales held in fiscal period 3.", [ label ]
+                    "Sales held in financial period 13.", [ label ]
+                    "Sales held in fiscal week 12.", [ label ]
+                    "Sales held in fiscal month 4.", [ label ]
+                    "Sales held in fiscal quarter 2.", [ label ]
+                    "Sales held in Q3 FY27.", [ label; label ]
+                    "Sales held in FY2027 P3.", [ label; label ]
+                    "Sales held in H1 FY2027.", [ label; label ]
+                    "Sales fell in fiscal period 47.", [ None ]
+                    "Sales fell in fiscal month 13.", [ None ]
+                    "Sales fell in period 3.", [ None ]
+                    "Revenue reached FY 4,500.", [ None ]
+                    "North sold 27 units in FY2027.", [ None; label ]
+                ]
+
+                let wrong =
+                    table
+                    |> List.filter (fun (answer, expected) -> classOf answer <> expected)
+                    |> List.map (fun (answer, _) -> answer, classOf answer)
+
+                Expect.equal wrong [] "each answer's tokens read as their form says"
+            }
+
+            test "a ratio of two metrics names both Facts, and is held to the comparison tolerance" {
+                let facts = [ scoped "n46" "£12,400" "revenue"; scoped "o46" "522" "orders" ]
+
+                let verdict answer =
+                    NumericFidelity.verifyTurn answer (AnswerTurn.ofFacts facts) None "Strict"
+
+                let aov = verdict "The average order value was £23.75."
+
+                Expect.equal
+                    (aov.Numbers |> List.map _.AdmittedBy)
+                    [ Some(DeclaredComparison ComparisonKind.Ratio) ]
+                    "a ratio"
+
+                Expect.equal (aov.Numbers |> List.map _.DerivedFrom) [ Some [ "n46"; "o46" ] ] "of revenue over orders"
+                Expect.equal (verdict "The average order value was £23.76.").Unmatched 1 "a hundredth out"
+                Expect.equal (verdict "The average order value was £24.").Verified 1 "to the pound"
+
+                Expect.equal
+                    (verdict "Revenue per order was 2375%.").Unmatched
+                    1
+                    "a ratio of two metrics is stated as a plain number"
             }
         ]
 

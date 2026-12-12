@@ -733,8 +733,43 @@ let private narrativeTests =
         }
     ]
 
+/// The `mfact:` kind the answer gate asks, over one fixture: a published record
+/// is current at the tool-result surface, a restricted one withheld, and a
+/// record published in another scope, like an id nobody published, does not
+/// resolve here.
+let private scopedKindHarness () : IScopedCitableReferenceKindContract.ScopedCitableReferenceKindHarness =
+    let f = fixture ()
+
+    let current =
+        publish f [ modelled "s1" "revenue" 0 1_248_300m shopModel ] |> List.exactlyOne
+
+    let withheld =
+        publish f [
+            {
+                modelled "s2" "revenue" 0 990_000m shopModel with
+                    Disclosure = Restricted "board-only"
+            }
+        ]
+        |> List.exactlyOne
+
+    let elsewhere =
+        publishIn f (TestScope.resolved (newScope ())) [ modelled "s3" "revenue" 0 1_000m shopModel ]
+        |> List.exactlyOne
+
+    {
+        Kind = ModelledFactCitation.composed (Some f.Modelled) (Some f.Disclosure) None
+        Scope = f.Scope
+        OtherScope = TestScope.resolved (newScope ())
+        Principal = "reader"
+        Surface = FactToolResult
+        Current = [ current.ModelledFactId ]
+        Withheld = [ withheld.ModelledFactId ]
+        Unresolved = [ elsewhere.ModelledFactId; "no-such-record" ]
+    }
+
 let tests =
     testList "Phase 1527 modelled-fact tools" [
+        IScopedCitableReferenceKindContract.tests "ModelledFactCitation.composed" scopedKindHarness
         narrativeTests
         declarationTests
         isolationTests

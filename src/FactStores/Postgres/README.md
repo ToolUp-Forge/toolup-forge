@@ -88,7 +88,37 @@ CREATE INDEX IF NOT EXISTS toolup_facts_succ_idx ON toolup_facts (scope, superse
 CREATE INDEX IF NOT EXISTS toolup_facts_txtime_idx ON toolup_facts (scope, as_of_ticks);
 CREATE INDEX CONCURRENTLY IF NOT EXISTS toolup_facts_span_idx ON toolup_facts (scope, metric, (period_to_ticks - period_from_ticks));
 CREATE TABLE IF NOT EXISTS toolup_facts_taint (scope text NOT NULL, fact_id text NOT NULL, node text NOT NULL, PRIMARY KEY (scope, fact_id));
+ALTER TABLE toolup_facts ADD COLUMN IF NOT EXISTS disclosure text NULL;
+ALTER TABLE toolup_facts ADD COLUMN IF NOT EXISTS period_label text NULL;
 ```
+
+**The row read's columns.** `disclosure` (`Disclosure.toString` of the
+fact's classification) and `period_label` (its `Period.Label`) let the fact
+browse's series read answer from the row: with the member columns and the
+`magnitude` (a scalar head's value) they are everything a chart point needs, so
+the store implements `IFactSeriesRowRead` and decodes no stored fact for such a
+row. Every write fills both from the same read-back of the payload as every other
+column.
+
+- **Adding them rewrites no row.** They are nullable with no default, so
+  PostgreSQL records them in the catalogue only. `AutoMigrate` adds them at
+  start-up when its probe finds them absent, and only then, since the
+  statement takes the table's exclusive lock for that moment even when they
+  are present.
+- **A row stored before them is read from its payload.** It keeps both columns
+  null, and the row read decodes its payload, as it does a head with no
+  magnitude (an `Absent` gap, a category). Nothing converts a stored row; a
+  row answers from its columns once a later write supersedes it.
+- **`VerifyOnly` adds them out of band** with the two statements above. Until
+  it does, the store writes the original columns, reports the missing columns
+  through `Trace` at start-up, and the browse reads facts. Restart after
+  adding them.
+- **A migration from `BlobFactStore` leaves them null** (it stages the original
+  columns), so a migrated row reads from its payload like any row stored before.
+- **What they cost.** See the measurement in
+  `docs/migrations/1579-the-fact-browse-reads-rows-on-postgresql.md`.
+  `PostgresFactStore.FactsDecoded` counts the stored facts a store has decoded,
+  which is how a deployment sees which reads decode.
 
 **The disclosure-taint index.** `toolup_facts_taint` holds one row
 per stored fact, inserted in the fact's own transaction: what the disclosure

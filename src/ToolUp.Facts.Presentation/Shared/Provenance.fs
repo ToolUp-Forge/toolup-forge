@@ -15,7 +15,7 @@ type SeriesAnswer =
     /// The read refused this metric; the reason is the read's own text.
     | Refused of metric: string * reason: string
 
-/// The `BlockProvenance` (Phase 1128) a built block carries: the request a
+/// The `BlockProvenance` a built block carries: the request a
 /// model wrote and the read that answered it. A builder fills it; nothing
 /// here decides what is drawn.
 [<RequireQualifiedAccess>]
@@ -25,7 +25,9 @@ module Provenance =
     ///
     /// `FactIds` lists every point's fact id in the order the reads returned
     /// them — a withheld point's id included, since the read served it (it is
-    /// existence-level, never a value). `Withheld` sums the reads' withheld
+    /// existence-level, never a value). A point read through a view has no
+    /// fact of its own, and no id: its provenance is the series' view identity.
+    /// `Withheld` sums the reads' withheld
     /// counts by disclosure policy, in the order the policies first appear.
     /// A refused read contributes nothing.
     let ofAnswers (request: PresentationRequest) (answers: SeriesAnswer list) : BlockProvenance =
@@ -51,7 +53,10 @@ module Provenance =
         {
             Kind = PresentationRequest.kindName request.Kind
             Request = PresentationRequest.toJson request
-            FactIds = served |> List.collect (fun s -> s.Points |> List.map _.FactId)
+            FactIds =
+                served
+                |> List.collect (fun s -> s.Points |> List.map _.FactId)
+                |> List.filter (fun id -> id <> "")
             Withheld = withheld
             TableId = request.TableId
             Metric = String.concat "," request.Metrics
