@@ -545,6 +545,139 @@ let private firingTests =
         }
     ]
 
+// ─── A delivery's identity ────────────────────────────────────────────
+
+/// One period of a declared delivery: its own slice and its own input, under
+/// the delivery's identity.
+let private named (delivery: string) (n: int) (input: char) =
+    delivered n input |> FactTableRunOptions.withDelivery delivery
+
+/// The delivery entries a firing was enqueued over.
+let private deliveries (registration: JobRegistration) =
+    invalidated registration
+    |> List.filter (fun (entry: string) -> entry.StartsWith "delivery:")
+
+let private identityTests =
+    testList "a delivery's identity" [
+
+        testCaseAsync
+            "three periods of one declared delivery, each under its own input, fire the run once over the newest period"
+        <| async {
+            let world = DeliveryTriggerWorld()
+
+            do!
+                onRequest world scopeId (fun scope -> async {
+                    for n, input in [ 1, 'a'; 2, 'b'; 3, 'c' ] do
+                        let! _ = world.Publish(scope, Orders, Some(named "daily" n input), [ row n "a1" (decimal n) ])
+                        ()
+                })
+
+            match world.Fired with
+            | [ _, registration ] ->
+                Expect.contains (invalidated registration) (periodOf 3) "over the newest period"
+                Expect.equal (deliveries registration) [ "delivery:@daily" ] "named by the delivery it declared"
+            | fired -> failtestf "expected one firing, got %d" fired.Length
+
+            do!
+                onRequest world scopeId (fun scope -> async {
+                    for n, input in [ 1, 'd'; 2, 'e'; 3, 'f' ] do
+                        let! _ = world.Publish(scope, Orders, Some(named "daily" n input), [ row n "a1" (decimal n) ])
+                        ()
+                })
+
+            Expect.hasLength world.Fired 1 "re-delivered under new inputs with nothing moved, it fires nothing"
+        }
+
+        testCaseAsync "a unit of work holding two declared deliveries fires each once"
+        <| async {
+            let world = DeliveryTriggerWorld()
+
+            do!
+                onRequest world scopeId (fun scope -> async {
+                    for n, input in [ 1, 'a'; 2, 'b' ] do
+                        let! _ = world.Publish(scope, Orders, Some(named "north" n input), [ row n "a1" (decimal n) ])
+                        ()
+
+                    for n, input in [ 1, 'c'; 2, 'd' ] do
+                        let! _ = world.Publish(scope, Lines, Some(named "south" n input), [ row n "a1" (decimal n) ])
+                        ()
+                })
+
+            Expect.hasLength world.Fired 2 "one per delivery"
+
+            Expect.equal
+                (world.Fired |> List.collect (snd >> deliveries) |> List.sort)
+                [ "delivery:@north"; "delivery:@south" ]
+                "each under its own identity"
+
+            for _, registration in world.Fired do
+                Expect.contains (invalidated registration) (periodOf 2) "each over its newest period"
+        }
+
+        testCaseAsync
+            "runs that declare a delivery and runs that declare none stay apart, even when the delivery spells the inputs"
+        <| async {
+            let world = DeliveryTriggerWorld()
+            let spelled = "sha256:" + String('a', 64)
+
+            do!
+                onRequest world scopeId (fun scope -> async {
+                    let! _ = world.Publish(scope, Orders, Some(named spelled 1 'b'), [ row 1 "a1" 10m ])
+                    let! _ = world.Publish(scope, Lines, Some(delivered 1 'a'), [ row 1 "a1" 3m ])
+                    return ()
+                })
+
+            Expect.hasLength world.Fired 2 "two deliveries"
+
+            Expect.equal
+                (world.Fired |> List.collect (snd >> deliveries) |> List.sort)
+                [ "delivery:@" + spelled; "delivery:" + spelled ]
+                "one named by its identity, one by its inputs"
+        }
+
+        testCaseAsync "a correction of a declared delivery's newest period fires again, never coalesced away"
+        <| async {
+            let world = DeliveryTriggerWorld()
+
+            for input, revenue in [ 'a', 10m; 'b', 11m ] do
+                do!
+                    onRequest world scopeId (fun scope -> async {
+                        let! _ = world.Publish(scope, Orders, Some(named "daily" 1 input), [ row 1 "a1" revenue ])
+                        return ()
+                    })
+
+            match world.Fired with
+            | [ _; _, correction ] ->
+                Expect.contains
+                    (invalidated correction)
+                    ("input:sha256:" + String('b', 64))
+                    "told from the delivery it corrects by its input"
+            | fired -> failtestf "expected two firings, got %d" fired.Length
+        }
+
+        testCaseAsync "a run that declares only its delivery joins the unit of work, not the per-commit trigger"
+        <| async {
+            let world = DeliveryTriggerWorld()
+            let only = FactTableRunOptions.none |> FactTableRunOptions.withDelivery "daily"
+
+            do!
+                onRequest world scopeId (fun scope -> async {
+                    let! _ = world.Publish(scope, Orders, Some only, [ row 1 "a1" 10m ])
+                    Expect.isEmpty world.Fired "nothing fires until the request completes"
+                })
+
+            match world.Fired with
+            | [ _, registration ] ->
+                Expect.equal (deliveries registration) [ "delivery:@daily" ] "under its delivery"
+
+                Expect.exists
+                    (invalidated registration)
+                    (fun entry -> entry.StartsWith "content:")
+                    "told apart by its content, as a delivery without inputs is"
+            | fired -> failtestf "expected one firing, got %d" fired.Length
+        }
+    ]
+
 // ─── A history load ───────────────────────────────────────────────────
 
 let private loaded (n: int) (input: char) =
@@ -1114,6 +1247,7 @@ let private publicationTests =
 let tests =
     testList "Phase 1253 the delivery trigger and the publication principal as combinators" [
         firingTests
+        identityTests
         historyTests
         refusalTests
         unitTests
