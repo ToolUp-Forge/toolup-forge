@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "8.9",
+  "profileVersion": "8.10",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -3116,6 +3116,43 @@
       "reject": "subscription-operational-recipients-unfit",
       "detect": "profile",
       "description": "A subscription to named recipients carrying operationalRecipients, which stands only beside an audience (section P4.105). Its recipients are non-empty and it names no audience, so section P4.48 is met."
+    },
+    {
+      "id": "profile-server-app-host/audience-subscription-operational-setting",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/audience-subscription-operational-setting.json",
+      "sha256": "ec86922fcc7230cc736e54c9da996207d73de5e99d64c91541683d8971495442",
+      "environment": {
+        "BOARD_BRIEF_OPERATORS": "u-ops, u-ops-deputy"
+      },
+      "description": "The audience-subscription vector naming its operational recipients by the setting BOARD_BRIEF_OPERATORS (8.10, section P3.14) instead of listing them, which the environment supplies as two identities separated by a comma. The member order is section P3.14's, operationalRecipientsSetting after operationalRecipients, and the absent list is omitted. Synthetic: no application's composition is copied. An emitter that drops the member, writes it as a list or under another name fails it."
+    },
+    {
+      "id": "profile-server-app-host/reject-subscription-operational-recipients-twice",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-subscription-operational-recipients-twice.json",
+      "sha256": "92cae3004b54bec65cbd820661231b6bda53b1bf42e3beb763c6c80618b63cac",
+      "reject": "subscription-operational-recipients-twice",
+      "detect": "profile",
+      "description": "The audience-subscription vector giving its operational recipients both ways, the list and the setting (section P4.122): two answers to who is told, of which a host would have to pick one. Each member stands beside the audience, so section P4.105 is met."
+    },
+    {
+      "id": "profile-server-app-host/reject-subscription-operational-recipients-unfit-setting",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-subscription-operational-recipients-unfit-setting.json",
+      "sha256": "3a83a4c6221eb2c721e26569462e35a7904b26a1433ff8f9c63098c8426b1892",
+      "reject": "subscription-operational-recipients-unfit",
+      "detect": "profile",
+      "description": "A subscription to named recipients naming its operational recipients by a setting, which stands only beside an audience as the list does (section P4.105, widened at 8.10). Its recipients are non-empty and it names no audience, so section P4.48 is met."
     },
     {
       "id": "profile-server-app-host/forecasts",

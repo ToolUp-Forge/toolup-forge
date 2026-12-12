@@ -371,6 +371,14 @@ The addresses the directory returns are lent to the address book for that send o
 and its audit record carry the audience and the number reached. A failure notice goes to the operational recipients,
 never to the audience; with none, the failure is on the job and the audit trail only.
 
+**Operational recipients from a setting.** A composition may name the setting a deployment lists its operational
+recipients in, rather than list them (`operationalRecipientsSetting`, server-app-host 8.10). The host reading the
+composition resolves it when it starts, splitting the value at commas and dropping blanks, and stores the result in
+`OperationalRecipientUserIds` exactly as a literal list is stored, so nothing in the reporting packages reads the
+setting or changes for it. An absent setting, or one naming nobody, is a start-up finding naming the subscription and
+the setting, not a refused start: the list is then empty, and a failure is on the job and the audit trail only, as
+above. A change to the setting takes effect at the next start.
+
 **Nothing new, nothing sent.** A producer may report the **edition** of what it resolved
 (`ReportProducerRun.edition`): a value that is the same whenever the content is the same. The job records
 each delivered run's edition in the artefact's metadata, and a run whose edition is the one the
