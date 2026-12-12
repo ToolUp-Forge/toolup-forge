@@ -422,6 +422,26 @@ let toolResultSubjects (content: string) : (string * string) list =
         | Some factId, Some subject when factId <> "" && subject <> "" -> [ factId, subject ]
         | _ -> [])
 
+/// The start of the period each fact a tool result carries is about, as the
+/// tool printed it: an object carrying a string `factId` and a string
+/// `periodFrom` holding an ISO-8601 instant, read as UTC. An instant that
+/// does not parse contributes nothing.
+let toolResultPeriodStarts (content: string) : (string * DateTime) list =
+    content
+    |> readToolResult (fun element ->
+        match stringProperty element "factId", stringProperty element "periodFrom" with
+        | Some factId, Some from when factId <> "" ->
+            match
+                DateTime.TryParse(
+                    from,
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal ||| DateTimeStyles.AdjustToUniversal
+                )
+            with
+            | true, start -> [ factId, start ]
+            | _ -> []
+        | _ -> [])
+
 /// The references a tool result names: each string `reference` property
 /// written `<kind>:<id>`, the form a grounded narrative cites a registered
 /// citable reference by. Whether the kind is registered, and what the
@@ -551,6 +571,9 @@ type AnswerTurn = {
     /// The subject each Fact in scope is about, by fact id, where a tool
     /// printed one.
     Subjects: Map<string, string>
+    /// The start of the period each Fact in scope is about, by fact id, where
+    /// a tool printed one: what orders two Facts of one subject in time.
+    PeriodStarts: Map<string, DateTime>
     /// The registered citable references the turn's tools returned that
     /// resolved current.
     References: ScopedReference list
@@ -570,6 +593,7 @@ module AnswerTurn =
     let ofFacts (facts: ScopedFact list) : AnswerTurn = {
         Facts = facts
         Subjects = Map.empty
+        PeriodStarts = Map.empty
         References = []
         Question = ""
         ResultCounts = []
@@ -927,7 +951,10 @@ module NumericFidelity =
     ///     ratio or a share the gate re-derives from two Facts in scope of
     ///     the same metric (or a Fact and an additive total it is an input
     ///     of), or a ratio of two Facts of different metrics stated as a
-    ///     plain number, within `comparisonTolerance`.
+    ///     plain number, within `comparisonTolerance`. A difference is stated
+    ///     as a plain number; a percentage change of one subject over two
+    ///     periods the turn orders (`AnswerTurn.PeriodStarts`) is over the
+    ///     earlier period.
     ///  6. **The instruction echo** — a whole number the user's message
     ///     states, counting the same noun (`GroundingGrammar.echoes`).
     ///  7. **A tool result's count** — a whole number a fact tool's result in
@@ -988,30 +1015,52 @@ module NumericFidelity =
 
         // The closed set of comparisons, each re-derived from the Facts in
         // scope: two Facts are comparable when they carry the same metric (so
-        // the same unit), whatever subject or period each is about. Two Facts
-        // of different metrics have a ratio only, a quantity in a unit of its
-        // own (revenue per order), so it is stated as a plain number. `Some
-        // true` marks a comparison a percentage states, `Some false` one a
-        // plain number states.
-        let comparisons: (ComparisonKind * decimal * string list * bool option) list =
+        // the same unit). Two Facts of different metrics have a ratio only, a
+        // quantity in a unit of its own (revenue per order), so it is stated
+        // as a plain number. Each comparison says whether a percentage states
+        // it (`true`) or a plain number does (`false`); a difference is in the
+        // metric's own unit, so never a percentage.
+        //
+        // A percentage change of one subject over two periods the turn orders
+        // is over the earlier period alone, by its magnitude, so a change from
+        // a negative base keeps its direction. Between two subjects, or where
+        // the turn does not order the two periods, it is re-derived both ways.
+        let comparisons: (ComparisonKind * decimal * string list * bool) list =
             let metricFacts =
                 parsedFacts
                 |> List.filter (fun (f, _) -> f.FactId <> "" && f.Metric <> "")
                 |> List.distinctBy (fun (f, _) -> f.FactId)
+
+            // Whether `a` is the later of two Facts of one subject over two
+            // ordered periods (`Some true`), the earlier (`Some false`), or
+            // neither (`None`).
+            let isLater (a: ScopedFact) (b: ScopedFact) =
+                match
+                    turn.Subjects.TryFind a.FactId,
+                    turn.Subjects.TryFind b.FactId,
+                    turn.PeriodStarts.TryFind a.FactId,
+                    turn.PeriodStarts.TryFind b.FactId
+                with
+                | Some sa, Some sb, Some pa, Some pb when sa = sb && pa <> pb -> Some(pa > pb)
+                | _ -> None
 
             let pairs = [
                 for a, av in metricFacts do
                     for b, bv in metricFacts do
                         if a.FactId <> b.FactId && a.Metric = b.Metric then
                             let inputs = [ a.FactId; b.FactId ]
-                            ComparisonKind.Difference, av - bv, inputs, None
+                            ComparisonKind.Difference, av - bv, inputs, false
 
                             if bv <> 0m then
-                                ComparisonKind.PercentageChange, (av - bv) / bv, inputs, Some true
-                                ComparisonKind.Share, av / bv, inputs, Some true
-                                ComparisonKind.Ratio, av / bv, inputs, Some false
+                                match isLater a b with
+                                | None -> ComparisonKind.PercentageChange, (av - bv) / bv, inputs, true
+                                | Some true -> ComparisonKind.PercentageChange, (av - bv) / abs bv, inputs, true
+                                | Some false -> ()
+
+                                ComparisonKind.Share, av / bv, inputs, true
+                                ComparisonKind.Ratio, av / bv, inputs, false
                         elif a.Metric <> b.Metric && bv <> 0m then
-                            ComparisonKind.Ratio, av / bv, [ a.FactId; b.FactId ], Some false
+                            ComparisonKind.Ratio, av / bv, [ a.FactId; b.FactId ], false
             ]
 
             let sharesOfTotals = [
@@ -1019,16 +1068,34 @@ module NumericFidelity =
                     if total <> 0m then
                         for a, av in metricFacts do
                             if a.Metric = d.Metric && List.contains a.FactId d.Inputs then
-                                ComparisonKind.Share, av / total, a.FactId :: d.Inputs |> List.distinct, Some true
+                                ComparisonKind.Share, av / total, a.FactId :: d.Inputs |> List.distinct, true
             ]
 
             pairs @ sharesOfTotals
 
-        let comparisonMatch (tokenPrecision: int) (tokenValue: decimal) (isPercent: bool) =
+        // A token states its sign when it leads with a minus or follows a
+        // plus. An unsigned percentage states a change's magnitude ("fell
+        // 20%"), so it agrees with a fall as with a rise; a signed one agrees
+        // only with a change in its own direction.
+        let comparisonMatch (token: NumericToken) (tokenPrecision: int) (tokenValue: decimal) =
+            let isPercent = token.Text.Contains "%"
+
+            let unsigned =
+                not (
+                    token.Text.StartsWith "-"
+                    || token.Text.StartsWith "−"
+                    || token.Text.StartsWith "–"
+                )
+                && not (token.Index > 0 && answer.[token.Index - 1] = '+')
+
+            let within value =
+                abs (tokenValue - value) <= comparisonTolerance tokenPrecision
+
             comparisons
-            |> List.tryFind (fun (_, value, _, statedAs) ->
-                statedAs |> Option.forall ((=) isPercent)
-                && abs (tokenValue - value) <= comparisonTolerance tokenPrecision)
+            |> List.tryFind (fun (kind, value, _, statedAsPercent) ->
+                statedAsPercent = isPercent
+                && (within value
+                    || unsigned && kind = ComparisonKind.PercentageChange && within (abs value)))
 
         let hasFacts = not (List.isEmpty facts)
         let reading = NonQuantity.read answer
@@ -1086,7 +1153,7 @@ module NumericFidelity =
                                 match referenceMatch tp tv with
                                 | Some r -> admitted unverified (CitableReference r.Reference)
                                 | None ->
-                                    match comparisonMatch tp tv (tok.Text.Contains "%") with
+                                    match comparisonMatch tok tp tv with
                                     | Some(kind, _, inputs, _) -> {
                                         admitted unverified (DeclaredComparison kind) with
                                             DerivedFrom = Some inputs

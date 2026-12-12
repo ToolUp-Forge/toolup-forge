@@ -13,6 +13,7 @@ open ToolUp.Platform.Narrative
 open ToolUp.Platform.VectorKnowledgeTypes
 open ToolUp.Platform.Infra.IRetrievalPipeline
 open ToolUp.Platform.Compose
+open ToolUp.Platform.Scope.StorageScopeResolver
 open ToolUp.Facts
 open ToolUp.AI.GroundedNarrativeRun
 open ToolUp.KnowledgeBase.Server.KnowledgeCollections
@@ -21,6 +22,8 @@ open SharedTypes
 open KnowledgeBase.ServerIndexStorage
 open ToolUp.Platform.Tests.Contracts
 open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
+
+module Doors = ToolUp.Platform.Tests.InProcess.CitationDoorFixtures
 
 // ─── Knowledge cited for context ─────────────────────────────────────
 //
@@ -328,8 +331,124 @@ let private kindHarness () : ICitableReferenceKindContract.CitableReferenceKindH
         NotHeldIn = [ "team-2", calendar ]
     }
 
+/// The fact tier's citation gate with the `knowledge` kind over the
+/// deployment's collections registered, and the scope its doors judge in.
+let private doorGate () =
+    Doors.factTierGate (Doors.presetFacts Map.empty) [
+        KnowledgeCitableReferenceKind(set, Some(storageWith documents)) :> ICitableReferenceKind
+    ]
+
+let private doorScope =
+    ScopeResolution.ofStorageScope {
+        ScopeId = teamId
+        Container = "team-" + teamId
+        Persist = true
+    }
+
+/// A passage the narrator may read, and one withheld from it.
+let private readable = "policies/doc-trading@1#1"
+let private withheld = "board/doc-minutes@1#0"
+
+/// The `_factRefs` metadata of the chunks a commit enqueued.
+let private stamped (committed: Result<string option list, string>) =
+    match committed with
+    | Ok chunks -> chunks |> List.choose id |> List.distinct
+    | Error reason -> failtestf "the commit was refused: %s" reason
+
+/// The citation gate's laws over the fact tier's gate: a readable passage
+/// and a disclosable Fact admit, the board's minutes and a denied Fact are
+/// withheld, and the kinds this gate composes no resolver for are not judged.
+let private gateHarness () : ICitationDisclosureGateContract.CitationDisclosureGateHarness = {
+    Gate =
+        Doors.factTierGate
+            (Doors.presetFacts (Map.ofList [ "f-ok", FactDisclosable; "f-secret", FactNotDisclosable "Internal" ]))
+            [
+                KnowledgeCitableReferenceKind(set, Some(storageWith documents)) :> ICitableReferenceKind
+            ]
+    Scope = doorScope
+    Principal = "narrator"
+    Surface = FactRetrieval
+    Disclosable = [
+        NarrativeFacts.CitationRef.Fact "f-ok"
+        NarrativeFacts.CitationRef.Knowledge readable
+    ]
+    Withheld = [
+        NarrativeFacts.CitationRef.Fact "f-secret"
+        NarrativeFacts.CitationRef.Knowledge withheld
+    ]
+    Unjudged = [
+        NarrativeFacts.CitationRef.Calc "margin"
+        NarrativeFacts.CitationRef.Forecast "weekly"
+        NarrativeFacts.CitationRef.ModelledFact "mf-1"
+        NarrativeFacts.CitationRef.View "trading/revenue"
+        NarrativeFacts.CitationRef.Session("sess-1", "c0ffee")
+    ]
+}
+
 let tests =
     testList "Knowledge citations" [
+
+        ICitationDisclosureGateContract.tests "FactNarrativeGroundingGate" gateHarness
+
+        testList "the doors past publication" [
+            testCaseAsync "a passage the narrator may read commits, and its chunk is retrieved"
+            <| async {
+                let gate = doorGate ()
+
+                let! committed =
+                    Doors.commit
+                        (Doors.kbDeps (Some gate) doorScope "narrator")
+                        (Doors.stating "trading.md" (kref readable))
+
+                let refs = stamped committed
+
+                Expect.equal
+                    (refs |> List.collect NarrativeFacts.CitationRef.decodeMetadata)
+                    [ Ok(NarrativeFacts.CitationRef.Knowledge readable) ]
+                    "the chunk carries the citation"
+
+                let! retrieved =
+                    Doors.retrieve None (Some gate) doorScope "narrator" [ "narrative", Some refs.Head; "plain", None ]
+
+                Expect.equal retrieved [ "narrative"; "plain" ] "the chunk citing a readable passage is retrieved"
+            }
+
+            testCaseAsync "a passage withheld from the narrator is refused commit, and its chunk is not retrieved"
+            <| async {
+                let gate = doorGate ()
+
+                let! committed =
+                    Doors.commit
+                        (Doors.kbDeps (Some gate) doorScope "narrator")
+                        (Doors.stating "minutes.md" (kref withheld))
+
+                match committed with
+                | Error reason -> Expect.stringContains reason (kref withheld) "the refusal names the passage"
+                | Ok _ -> failtest "a withheld passage was committed"
+
+                let metadata =
+                    NarrativeFacts.CitationRef.encodeMetadata [ NarrativeFacts.CitationRef.Knowledge withheld ]
+
+                let! retrieved =
+                    Doors.retrieve None (Some gate) doorScope "narrator" [ "narrative", Some metadata; "plain", None ]
+
+                Expect.equal retrieved [ "plain" ] "the chunk citing it is dropped"
+            }
+
+            testCaseAsync "with no citation gate composed, a passage fails closed at both doors"
+            <| async {
+                let! committed =
+                    Doors.commit (Doors.kbDeps None doorScope "narrator") (Doors.stating "trading.md" (kref readable))
+
+                Expect.isError committed "no resolver for the kind is composed"
+
+                let metadata =
+                    NarrativeFacts.CitationRef.encodeMetadata [ NarrativeFacts.CitationRef.Knowledge readable ]
+
+                let! retrieved = Doors.retrieve None None doorScope "narrator" [ "narrative", Some metadata ]
+                Expect.isEmpty retrieved "the chunk is dropped"
+            }
+        ]
         ICitableReferenceKindContract.tests "KnowledgeCitableReferenceKind" kindHarness
 
         testList "a reference resolves" [

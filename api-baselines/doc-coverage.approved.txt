@@ -14,7 +14,7 @@ ToolUp.AI.McpHost 142/245
 ToolUp.AI.SampleClientTool.Client 1/2
 ToolUp.AI.SampleClientTool.Core 4/12
 ToolUp.AI.SampleClientTool.Server 3/4
-ToolUp.AI.Server 1172/1938
+ToolUp.AI.Server 1174/1940
 ToolUp.AI.UiAwareness.Client 6/8
 ToolUp.AI.UiAwareness.Core 6/7
 ToolUp.AI.UiAwareness.Server 6/9
@@ -94,7 +94,7 @@ ToolUp.ExternalCompute.Http 100/144
 ToolUp.FactStores.Postgres 159/253
 ToolUp.Facts.Client 53/123
 ToolUp.Facts.Core 713/1330
-ToolUp.Facts.Presentation 176/277
+ToolUp.Facts.Presentation 177/278
 ToolUp.Facts.Presentation.Server 207/372
 ToolUp.Facts.Server 2322/4011
 ToolUp.Facts.Shared 315/375
@@ -139,8 +139,8 @@ ToolUp.OpenXml.Spreadsheet 45/141
 ToolUp.OpenXml.SvgRasterizer.Skia 3/3
 ToolUp.Platform.Build 596/1076
 ToolUp.Platform.Client 2219/5556
-ToolUp.Platform.Core 8413/17410
-ToolUp.Platform.Server 3171/5667
+ToolUp.Platform.Core 8438/17459
+ToolUp.Platform.Server 3190/5702
 ToolUp.Platform.Server.Audit 403/727
 ToolUp.Platform.Server.Config 414/706
 ToolUp.Platform.Server.Infra 2399/4200
@@ -150,7 +150,7 @@ ToolUp.Platform.Server.Scope 467/837
 ToolUp.Platform.Testing 185/377
 ToolUp.Platform.Transport 48/96
 ToolUp.Platform.UI 156/326
-ToolUp.PublicRendering 685/1167
+ToolUp.PublicRendering 686/1168
 ToolUp.RAG.Core 80/130
 ToolUp.RAG.Server 349/621
 ToolUp.RAG.StaticCorpus.Build 23/40

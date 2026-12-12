@@ -15,6 +15,7 @@ open ToolUp.Platform.Infra.IRagTelemetry
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
+open ToolUp.Platform.Narrative
 
 // ─── Query-size guard ─────────────────────────────────
 
@@ -301,7 +302,7 @@ type RetrievalStage =
     | MetadataFilter
     /// The request's origin filter was applied.
     | OriginFilter
-    /// The derived-disclosure check ended without its result; every chunk citing facts is dropped.
+    /// The derived-disclosure check ended without its result; every chunk carrying citations is dropped.
     | DerivedDisclosureDegraded of
         /// How it ended.
         fault: BoundedFault
@@ -673,7 +674,7 @@ type RetrievalBudgets = {
     /// construction: a fact whose disclosure check did not complete is
     /// absent, never admitted. The same bound applies, separately, to the
     /// derived-disclosure check: on overrun or fault every
-    /// chunk citing facts is dropped and the trace carries
+    /// chunk carrying citations is dropped and the trace carries
     /// `DerivedDisclosureDegraded:<TimedOut|Failed>`.
     FactStage: System.TimeSpan
 }
@@ -804,33 +805,34 @@ let private factScopeFor (scopes: VectorScope list) : VectorScope =
 
 // ─── Derived-corpus disclosure ────────────────────────
 
-/// The fact ids a chunk cites through its `_factRefs` metadata — the
-/// comma-separated list narrative-commit stamps. Empty for a
-/// chunk with no refs. Read by the derived-disclosure stage (which re-gates
-/// the cited facts) and the fact→narrative join boost (which prefers the
-/// chunks citing a fact resolved this turn).
-let private factRefsOf (m: VectorMatch) : string list =
+/// The citations a chunk carries in its `_factRefs` metadata — what
+/// narrative-commit stamps (`CitationRef.encodeMetadata`), and the bare
+/// comma-separated Fact ids a chunk indexed before it carried other kinds.
+/// An entry that reads as no citation is an `Error`. Empty for a chunk with
+/// no refs.
+let private citationsOf (m: VectorMatch) : Result<NarrativeFacts.CitationRef, string> list =
     match m.Metadata.TryFind ChunkMetadata.FactRefsKey with
-    | Some csv ->
-        csv.Split(
-            ',',
-            System.StringSplitOptions.RemoveEmptyEntries
-            ||| System.StringSplitOptions.TrimEntries
-        )
-        |> List.ofArray
+    | Some value -> NarrativeFacts.CitationRef.decodeMetadata value
     | None -> []
 
+/// The fact ids among a chunk's citations, read by the fact→narrative join
+/// boost (which prefers the chunks citing a fact resolved this turn).
+let private factRefsOf (m: VectorMatch) : string list =
+    citationsOf m
+    |> List.choose (function
+        | Ok(NarrativeFacts.CitationRef.Fact id) -> Some id
+        | _ -> None)
+
 /// Whether a chunk survives the derived-disclosure stage: a chunk with no
-/// refs always does; a chunk with refs does only when EVERY cited fact has
-/// an affirmative `FactDisclosable` verdict. A denied ref, or one missing
-/// from the verdict map, drops the chunk (default-deny).
-let private derivedChunkDisclosed (verdicts: Map<string, FactDisclosureVerdict>) (m: VectorMatch) : bool =
-    factRefsOf m
-    |> List.forall (fun factId ->
-        match verdicts.TryFind factId with
-        | Some FactDisclosable -> true
-        | Some(FactNotDisclosable _)
-        | None -> false)
+/// citations always does; a chunk with citations does only when EVERY one
+/// has an affirmative `Disclosable` verdict. A withheld citation, one
+/// missing from the verdict map, or an entry that reads as no citation drops
+/// the chunk (default-deny).
+let private derivedChunkDisclosed (verdicts: Map<NarrativeFacts.CitationRef, CitationVerdict>) (m: VectorMatch) : bool =
+    citationsOf m
+    |> List.forall (function
+        | Ok citation -> CitationDisclosure.verdictFor verdicts citation = CitationVerdict.Disclosable
+        | Error _ -> false)
 
 // ─── The stages' working value ────────────────────────────────────
 
@@ -942,11 +944,24 @@ type RetrievalPipeline
         // The per-turn budgets (query embed, fact stage). `None`
         // ⇒ every stage unbounded (GP 11); `RagOptions` passes `RetrievalBudgets.defaults` unless
         // configured otherwise.
-        ?budgets: RetrievalBudgets
+        ?budgets: RetrievalBudgets,
+        // The derived-corpus door for every citation kind: the fact tier's
+        // `ICitationDisclosureGate`, which judges each citation a narrative
+        // chunk carries by its own authority. `None` ⇒ the disclosure gate
+        // above judges the Facts a chunk cites and every other kind fails
+        // closed; with neither, a chunk citing only Facts passes (GP 11) and
+        // one citing any other kind is dropped.
+        ?citationDisclosure: ICitationDisclosureGate
     ) =
 
     let sparse = sparseIndex
     let opts = defaultArg options RetrievalPipelineOptions.defaults
+
+    // The derived-corpus door: the citation gate composed, else the
+    // disclosure gate judging Facts alone.
+    let citationGate =
+        citationDisclosure
+        |> Option.orElse (disclosureGate |> Option.map CitationDisclosure.ofFactGate)
     // Read the toggle via a thunk so runtime mutation
     //
     // takes effect immediately on the next request without rebuilding
@@ -1302,10 +1317,11 @@ type RetrievalPipeline
     /// metadata filter is strict equality on every requested pair (a chunk
     /// missing a key does not pass — GP 4, and the static-corpus semantics);
     /// the origin filter keeps a chunk with no `_origin` stamp. Then the
-    /// derived-corpus disclosure: a chunk whose `_factRefs` cite a fact
+    /// derived-corpus disclosure: a chunk whose `_factRefs` carry a citation
     /// without an affirmative verdict is dropped, one gate call for every
-    /// distinct cited fact, bounded by the fact budget and fail-closed (an
-    /// overrun drops every chunk carrying refs). Facts merge separately and
+    /// distinct citation, each kind judged by its own authority, bounded by
+    /// the fact budget and fail-closed (an overrun drops every chunk carrying
+    /// refs). Facts merge separately and
     /// carry no chunk metadata, so none of these reads them.
     let filters: Stage =
         fun turn -> async {
@@ -1329,36 +1345,51 @@ type RetrievalPipeline
                     [ RetrievalStage.OriginFilter ]
 
             let! admitted, disclosureMarks, timings =
-                match disclosureGate with
-                | None -> async.Return(originFiltered, [], [])
-                | Some gate ->
-                    match originFiltered |> List.collect factRefsOf |> List.distinct with
-                    | [] -> async.Return(originFiltered, [], [])
-                    | cited -> async {
-                        let check = gate.Check(request.FactScope, turn.Access.UserId, FactRetrieval, cited)
-                        let! verdicts, timing = timed "DerivedDisclosure" (Bounded.run factBudgetMs check)
+                let carrying = originFiltered |> List.filter (citationsOf >> List.isEmpty >> not)
 
-                        let admitted, degraded =
-                            match verdicts with
-                            | Ok v -> originFiltered |> List.filter (derivedChunkDisclosed v), []
-                            | Error fault ->
-                                originFiltered |> List.filter (fun m -> List.isEmpty (factRefsOf m)),
-                                [ RetrievalStage.DerivedDisclosureDegraded fault ]
+                let cited =
+                    carrying
+                    |> List.collect (citationsOf >> List.choose Result.toOption)
+                    |> List.distinct
 
-                        let dropped =
-                            if admitted.Length < originFiltered.Length then
-                                [
-                                    RetrievalStage.DerivedDisclosure
-                                    RetrievalStage.DerivedDisclosureDropped(
-                                        originFiltered.Length - admitted.Length,
-                                        originFiltered.Length
-                                    )
-                                ]
-                            else
-                                []
+                let judged (verdicts: Map<NarrativeFacts.CitationRef, CitationVerdict>) =
+                    let admitted = originFiltered |> List.filter (derivedChunkDisclosed verdicts)
 
-                        return admitted, degraded @ dropped, [ timing ]
-                      }
+                    admitted,
+                    if admitted.Length < originFiltered.Length then
+                        [
+                            RetrievalStage.DerivedDisclosure
+                            RetrievalStage.DerivedDisclosureDropped(
+                                originFiltered.Length - admitted.Length,
+                                originFiltered.Length
+                            )
+                        ]
+                    else
+                        []
+
+                match carrying, citationGate with
+                | [], _ -> async.Return(originFiltered, [], [])
+                | _, None -> async {
+                    let! verdicts = CitationDisclosure.judge None turn.Access.UserId FactRetrieval cited
+                    let admitted, dropped = judged verdicts
+                    return admitted, dropped, []
+                  }
+                | _, Some gate -> async {
+                    let check =
+                        CitationDisclosure.judge (Some(gate, request.FactScope)) turn.Access.UserId FactRetrieval cited
+
+                    let! verdicts, timing = timed "DerivedDisclosure" (Bounded.run factBudgetMs check)
+
+                    match verdicts with
+                    | Ok v ->
+                        let admitted, dropped = judged v
+                        return admitted, dropped, [ timing ]
+                    | Error fault ->
+                        // Nothing judged: every chunk carrying a citation
+                        // is dropped (default-deny).
+                        let admitted, dropped = judged Map.empty
+                        return admitted, RetrievalStage.DerivedDisclosureDegraded fault :: dropped, [ timing ]
+                  }
 
             return
                 {

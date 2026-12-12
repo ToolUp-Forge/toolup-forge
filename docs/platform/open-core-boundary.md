@@ -197,10 +197,14 @@ from a public repository, so a released ToolUp package that carries it restores 
   Its provider, session record and SQL dialects are not referenced: nothing here lowers a
   pipeline to a statement or opens a connection.
 - **One pin for the producing repository**, `FuaranDbVersion`, beside the Core, Compute and
-  UI pins. The pinned release (`Fuaran.DB` 0.6.0) is built on the pins above: every
+  UI pins. The pinned release (`Fuaran.DB` 0.7.0) is built on the pins above: every
   `Fuaran.Core` package it depends on floors at 0.46.0, including those no pin here names
   (`AiSurface`, `Conformance`, `Idl`, `Observer`, `OpStream.Dag`, `Projection`, `Query`), and
   `Fuaran.Compute.DataFrame` at 0.50.1, so its graph holds one Core and one Compute version.
+- **The policy is the library's; forge does not run it.** From 0.7.0 `Policy.admit` refuses a
+  derivation that branches on an aggregate-only or key-only column; forge registers models,
+  checks views and projects under row-level grants, and calls neither the policy nor the
+  provider. See [the migration](../migrations/1626-fuaran-db-0-7-0-and-fuaran-facts-0-4-1.md).
 - **A verb forge does not yet offer is refused by forge.** From 0.6.0 the pipeline check no
   longer refuses a `kmeans` or `bootstrap` step by name; the model's own rules decide it. forge
   still offers neither, so a view carrying one is refused at registration by its wire spelling
@@ -243,7 +247,7 @@ carries it restores anonymously.
   Compute, UI, DB, Facts and MVU pins.
 - **The pin agrees with the Core and Facts pins.** `Fuaran.MethodCards` 0.1.0 floors
   `Fuaran.Core.Wire` and `Fuaran.Core.ContentAddress` at 0.46.0, the Core pin, `Fuaran.Facts`
-  at 0.3.0, the Facts pin, and `FSharp.Core` at 10.1.300, so taking it moved no other pin and
+  at 0.3.0, which the Facts pin (0.4.1) satisfies, and `FSharp.Core` at 10.1.300, so taking it moved no other pin and
   every graph it is in holds one Core version.
 - **The specification decides a card's validity; forge decides what it serves.** Registration
   runs the package's rules and refuses a card they refuse, by the path of each rule it breaks.

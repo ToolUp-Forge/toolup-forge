@@ -353,6 +353,15 @@ ON CONFLICT (scope) DO UPDATE SET source = EXCLUDED.source, source_digest = EXCL
     let internal relineage (table: string) =
         $"UPDATE {table} SET lineage_hash = @to WHERE scope = @scope AND lineage_hash = @from"
 
+    /// Drop the scope's disclosure-taint nodes held under `@ids`.
+    let internal deleteTaintNodes (table: string) =
+        $"DELETE FROM {table}_taint WHERE scope = @scope AND fact_id = ANY(@ids)"
+
+    /// Write the scope's disclosure-taint nodes `@nodes` under `@ids`,
+    /// replacing a node already held under one.
+    let internal upsertTaintNodes (table: string) =
+        $"INSERT INTO {table}_taint (scope, fact_id, node) SELECT @scope, t.f, t.n FROM unnest(@ids, @nodes) AS t(f, n) ON CONFLICT (scope, fact_id) DO UPDATE SET node = EXCLUDED.node"
+
     /// The statements that name a scope's rows, for the scope-binding check.
     let scopeBoundStatements (table: string) : string list = [
         readProgress table
@@ -361,6 +370,9 @@ ON CONFLICT (scope) DO UPDATE SET source = EXCLUDED.source, source_digest = EXCL
         rekeyRow table
         deleteRow table
         relineage table
+        Sql.taintNodes table
+        deleteTaintNodes table
+        upsertTaintNodes table
     ]
 
 /// What one lineage re-key over one scope did, or on a dry run would do.
@@ -1270,6 +1282,127 @@ module FactStoreMigration =
             return { Scopes = List.ofSeq results }
         }
 
+    // The scope's disclosure-taint nodes on an open connection, inside `tx`;
+    // `None` when the store's schema has no taint table.
+    let private readTaintNodesOn
+        (target: PostgresFactStore)
+        (scope: string)
+        (conn: NpgsqlConnection)
+        (tx: NpgsqlTransaction)
+        : Async<(string * DisclosureTaintNode) list option> =
+        async {
+            let table = target.Options.Table
+
+            let! present = async {
+                use probe = command target Sql.tableRegclass conn tx
+                add probe "table" NpgsqlDbType.Text (table + "_taint")
+                let! found = probe.ExecuteScalarAsync() |> Async.AwaitTask
+                return not (isNull found || found = box DBNull.Value)
+            }
+
+            if not present then
+                return None
+            else
+                use cmd = command target (Sql.taintNodes table) conn tx
+                add cmd "scope" NpgsqlDbType.Text scope
+                use! reader = cmd.ExecuteReaderAsync() |> Async.AwaitTask
+                let nodes = ResizeArray<string * DisclosureTaintNode>()
+
+                let rec loop () = async {
+                    let! more = reader.ReadAsync() |> Async.AwaitTask
+
+                    if more then
+                        nodes.Add(
+                            (reader.GetString 0,
+                             JsonSerializer.Deserialize<DisclosureTaintNode>(reader.GetString 1, jsonOptions))
+                        )
+
+                        return! loop ()
+                }
+
+                do! loop ()
+                return Some(List.ofSeq nodes)
+        }
+
+    // The scope's disclosure-taint nodes once the ids in `moves` have moved:
+    // each node under its fact's new id, each `fact:` input naming a moved
+    // fact following it, and two nodes landing on one id (a dropped copy and
+    // the row kept under that id) joined, as the index joins them.
+    let private rekeyTaint
+        (moves: IReadOnlyDictionary<string, string>)
+        (nodes: (string * DisclosureTaintNode) list)
+        : Map<string, DisclosureTaintNode> =
+        let moved (factId: string) =
+            match moves.TryGetValue factId with
+            | true, now -> now
+            | _ -> factId
+
+        let follow (input: string) =
+            match FactInput.tryFactId input with
+            | Some named -> FactInput.ofFactId (moved named)
+            | None -> input
+
+        let rekeyed =
+            nodes
+            |> List.map (fun (factId, node) ->
+                moved factId,
+                {
+                    node with
+                        Inputs = node.Inputs |> List.map follow
+                })
+
+        (DisclosureTaintIndex.ofEntries rekeyed).Nodes
+
+    // Move the scope's disclosure-taint nodes with its rows, inside the
+    // re-key's transaction: drop every node no longer held under its id and
+    // write every node that moved or whose inputs did. A schema with no taint
+    // table has nothing to move.
+    let private moveTaintNodes
+        (target: PostgresFactStore)
+        (scope: string)
+        (moves: IReadOnlyDictionary<string, string>)
+        (conn: NpgsqlConnection)
+        (tx: NpgsqlTransaction)
+        : Async<unit> =
+        async {
+            match! readTaintNodesOn target scope conn tx with
+            | None -> ()
+            | Some stored ->
+                let table = target.Options.Table
+                let held = (DisclosureTaintIndex.ofEntries stored).Nodes
+                let rekeyed = rekeyTaint moves stored
+
+                let gone =
+                    held |> Map.keys |> Seq.filter (rekeyed.ContainsKey >> not) |> Array.ofSeq
+
+                let written =
+                    rekeyed
+                    |> Map.toArray
+                    |> Array.filter (fun (factId, node) -> held.TryFind factId <> Some node)
+
+                if gone.Length > 0 then
+                    use drop = command target (MigrationSql.deleteTaintNodes table) conn tx
+                    add drop "scope" NpgsqlDbType.Text scope
+                    add drop "ids" (NpgsqlDbType.Array ||| NpgsqlDbType.Text) gone
+                    let! _ = exec drop
+                    ()
+
+                if written.Length > 0 then
+                    use write = command target (MigrationSql.upsertTaintNodes table) conn tx
+                    add write "scope" NpgsqlDbType.Text scope
+                    add write "ids" (NpgsqlDbType.Array ||| NpgsqlDbType.Text) (Array.map fst written)
+
+                    add
+                        write
+                        "nodes"
+                        (NpgsqlDbType.Array ||| NpgsqlDbType.Text)
+                        (written
+                         |> Array.map (fun (_, node) -> JsonSerializer.Serialize(node, jsonOptions)))
+
+                    let! _ = exec write
+                    ()
+        }
+
     /// Move one scope's persisted fact ids onto the canonical
     /// frame, once: the Postgres half of `BlobFactStore.MigrateIds`, over
     /// the same plan (`FactIdMigration.plan`). Each fact whose stored id is
@@ -1280,6 +1413,11 @@ module FactStoreMigration =
     /// predecessor moved has its link rewritten. Every other column is a
     /// projection of fields the migration does not change (the lineage
     /// hash, the head flag, the transaction time), so it stays as it is.
+    /// The scope's disclosure-taint nodes move with the rows: each under its
+    /// fact's new id, each `fact:` input a node names following the fact it
+    /// names, and the node of a dropped duplicate row joined into the node
+    /// kept under its id, so no node is left under an id the table no longer
+    /// holds and the taint walk answers every fact as it did before.
     /// One transaction under the scope's exclusive write lock: the scope
     /// moves whole or not at all, and a second run plans nothing.
     ///
@@ -1363,6 +1501,15 @@ module FactStoreMigration =
                             add rekey "payload" NpgsqlDbType.Text (FactRow.serialise after)
                             let! _ = exec rekey
                             ()
+
+                    let moves = Dictionary<string, string>(ordinal)
+
+                    for before, after in changes do
+                        if before.FactId <> after.FactId then
+                            moves[before.FactId] <- after.FactId
+
+                    if moves.Count > 0 then
+                        do! moveTaintNodes target scope moves conn tx
 
                     do! tx.CommitAsync() |> Async.AwaitTask
                     return Ok report
