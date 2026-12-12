@@ -734,15 +734,15 @@ it would land a change summary the producer never saw. The refusal is data the p
 default writer's stale-commit refusal is: open a run on the new head and deliver again.
 
 **Cost.** Measured in the composed history-load pack over the in-memory store, where a read with its
-etag is one request as it is on Azure Blob Storage and Amazon S3, a commit makes five more requests than
+etag is one request as it is on Azure Blob Storage and Amazon S3, a commit makes four more requests than
 one of the release before: a read and a write of the intent, a write of the fence, a read of the record
-of the run its head names, a second read of its own run's record before writing it, and a read of the
-head after the refresh, less the refresh mark's existence check, now carried in the intent. A run with
-imported certificates makes five more too. A commit whose deliveries read the run it landed makes two
+of the run its head names, and a read of the head after the refresh, less the refresh mark's existence
+check, now carried in the intent. Its own run's record is read once, with its etag, and written over
+that read. A run with imported certificates makes four more too. A commit whose deliveries read the run it landed makes two
 more again when the run imports nothing: a provenance that is absent is never cached, since a download
 that failed reads as absent too, so each read that mints the run's rows pays a miss and its existence
 check, as a cold read does. On Google Cloud Storage, where a read with its etag is two requests, a
-commit makes about eight more, and `WriteRows` one more. `Abandon` and a refusal each write the fence
+commit makes about seven more, and `WriteRows` one more. `Abandon` and a refusal each write the fence
 once more. The intent is about 135 bytes and the fence about 100, and the head grows by about 60. A
 failed or refused commit pays for its re-reads, and a call that finds a run already ended reads the
 audit log's events of that kind once. The fence directory grows by one blob per run, as the run

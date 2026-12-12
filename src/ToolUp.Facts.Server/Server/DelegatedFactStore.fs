@@ -4057,6 +4057,7 @@ type DelegateTableWriter
         (refreshed: bool -> Async<unit>)
         (afterwards: Async<unit>)
         (retired: string list option)
+        (known: DelegateTagged.Read<FactTableRunRecord> option)
         =
         async {
             let scopeId = scope.ScopeId
@@ -4130,9 +4131,16 @@ type DelegateTableWriter
 
                     // The record, as this call left it or found it ended;
                     // whether this call's write moved it; the base to tidy
-                    // from, when it is known; whether it was recreated.
-                    let rec transition (remaining: int) = async {
-                        match! recordOver scopeId runId with
+                    // from, when it is known; whether it was recreated. The
+                    // first write is made over the record the caller read,
+                    // when it read it; a write refused over it reads again.
+                    let rec transition (known: DelegateTagged.Read<FactTableRunRecord> option) (remaining: int) = async {
+                        let! read =
+                            match known with
+                            | Some read -> async.Return(Ok read)
+                            | None -> recordOver scopeId runId
+
+                        match read with
                         | Error e -> return Error e
                         | Ok read ->
                             match read.Value with
@@ -4173,7 +4181,7 @@ type DelegateTableWriter
                                     match! moveRecord scopeId read committed with
                                     | Error e -> return Error e
                                     | Ok true -> return Ok(committed, true, Some record.BaseSequence, false)
-                                    | Ok false when remaining > 1 -> return! transition (remaining - 1)
+                                    | Ok false when remaining > 1 -> return! transition None (remaining - 1)
                                     | Ok false ->
                                         return
                                             Error(
@@ -4183,7 +4191,7 @@ type DelegateTableWriter
                                             )
                     }
 
-                    match! transition DelegateTagged.Attempts with
+                    match! transition known DelegateTagged.Attempts with
                     | Error e -> return Error e
                     | Ok(record, moved, baseSequence, recreated) ->
                         if moved then
@@ -4329,6 +4337,7 @@ type DelegateTableWriter
                                                     if still then async.Return() else markMissed scopeId table)
                                                 (async.Return())
                                                 None
+                                                None
 
                                         return settled |> Result.map DelegateEnd.Committed
                                     | Some head ->
@@ -4408,7 +4417,7 @@ type DelegateTableWriter
             | Ok _ -> return Error error
         }
 
-    let commit (scope: ResolvedScope) (opened: OpenFactTableRun) (table: FactTableDefinition) = async {
+    let commit (scope: ResolvedScope) (opened: OpenFactTableRun) known (table: FactTableDefinition) = async {
         let scopeId = scope.ScopeId
         let run = opened.Record
         let options = FactTableRunOptions.ofRun run.Options
@@ -4457,6 +4466,7 @@ type DelegateTableWriter
                             (fun still -> if still then async.Return() else markMissed scopeId table)
                             (async.Return())
                             None
+                            None
                 | Ok _ -> return! reject scope table opened stale
             // A head read before the run's base was read wrong (a read that
             // failed and answered nothing), or removed by a host: it proves
@@ -4501,6 +4511,7 @@ type DelegateTableWriter
                                         DelegateSettleRefresh.Everything
                                         (fun still -> if still then async.Return() else markMissed scopeId table)
                                         (async.Return())
+                                        None
                                         None
 
                                 return settled |> Result.map ignore
@@ -4936,6 +4947,7 @@ type DelegateTableWriter
                                                             |> Option.map (fun (_, root) -> root.Retired)
                                                             |> Option.defaultValue []
                                                         ))
+                                                        (Some known)
 
                                                 // Another attempt of the run landed, at another sequence.
                                                 let settleOther (other: DelegateTableCommit) =
@@ -4947,6 +4959,7 @@ type DelegateTableWriter
                                                         (fun still ->
                                                             if still then async.Return() else markMissed scopeId table)
                                                         (async.Return())
+                                                        None
                                                         None
 
                                                 let rec issue (count: int) (fence: ETagCondition option) = async {
@@ -5308,13 +5321,15 @@ type DelegateTableWriter
         member _.Commit(scope: ResolvedScope, runId) = async {
             let scopeId = scope.ScopeId
 
-            match! loadRun scopeId runId with
+            // Read with its etag: the landing call's record write is made
+            // over this read.
+            match! recordOver scopeId runId with
             | Error e -> return Error e
-            | Ok None ->
+            | Ok({ Value = None }) ->
                 match inner with
                 | Some w -> return! w.Commit(scope, runId)
                 | None -> return Error(FactTableRunUnknown runId)
-            | Ok(Some run) ->
+            | Ok({ Value = Some run } as known) ->
                 match FactTableRun.tryOpen run, registrations.TryGetTable run.TableId with
                 // Ended: completed, and a committed run answers its commit.
                 | Error refused, Some table when isDelegated table.Id ->
@@ -5329,7 +5344,7 @@ type DelegateTableWriter
                     if not (isDelegated table.Id) then
                         return passOn table.Id
                     else
-                        return! commit scope opened table
+                        return! commit scope opened known table
         }
 
         member _.Abandon(scope: ResolvedScope, runId, reason) = async {
