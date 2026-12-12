@@ -16,9 +16,9 @@ open ToolUp.Platform
 open ToolUp.Platform.BlobStorage
 open ToolUp.Platform.Infra.Metrics
 
-// ─── The metric surface (Phase 702) ──────────────────────────────────
+// ─── The metric surface ──────────────────────────────────────────────
 //
-// Phase 701's population read is one enumeration over the scope's heads:
+// Without it, the population read is one enumeration over the scope's heads:
 // correct at any size, and — because `BlobFactStore` is blob-per-fact —
 // one network round trip and one JSON deserialisation *per subject*. It
 // was measured at 0.200 ms/head, which is 60 seconds for the 300,000
@@ -56,8 +56,8 @@ open ToolUp.Platform.Infra.Metrics
 // census that missed a write would hide a fact — the one failure this
 // design exists to rule out.
 //
-// **What a snapshot records of that census (Phase 891).** Not the ids.
-// Until Phase 891 a snapshot carried the id of every fact it had folded
+// **What a snapshot records of that census.** Not the ids.
+// A snapshot once carried the id of every fact it had folded
 // that was not one of its rows — every superseded head, and every fact of
 // every other metric in the scope — so it grew with the scope's history
 // rather than with its own population (measured at 100,000 heads: a
@@ -83,7 +83,7 @@ open ToolUp.Platform.Infra.Metrics
 //   when an addition restores the count, and is rebuilt from the log.
 //   `FactSurface.drop` stays the operator's cache flush.
 //
-// **The parsed snapshot is cached in-process (Phase 891)**, keyed by
+// **The parsed snapshot is cached in-process**, keyed by
 // scope, metric and the census value the reconcile computes anyway, so a
 // population question against an unchanged log parses nothing. A cache
 // entry is only served when the log's census EQUALS the census the cached
@@ -95,7 +95,7 @@ open ToolUp.Platform.Infra.Metrics
 // The cache is bounded in entries and in bytes, evicts oldest first, and
 // does not exist when the surface is disabled.
 //
-// **Historical reads bypass it (task 702.D).** A surface holds current
+// **Historical reads bypass it.** A surface holds current
 // heads, so it can answer "what is true now" and structurally cannot
 // answer "what did we believe on the 3rd" — reconstructing a past head
 // needs the superseded facts the surface does not carry. An `AsOf`
@@ -103,8 +103,8 @@ open ToolUp.Platform.Infra.Metrics
 //
 // **Small deployments pay nothing (GP 13).** Below
 // `FactSurfaceOptions.MinimumHeads` no surface is built or consulted and
-// the read is byte-for-byte Phase 701's. `FactSurfaceOptions.disabled`
-// restores the pre-702 behaviour exactly, including the blob layout.
+// the read is the enumeration's, byte for byte. `FactSurfaceOptions.disabled`
+// restores the behaviour without a surface exactly, including the blob layout.
 //
 // **Six portability rules (GP 12)**, audited for the seam below:
 //  1. Identity by value — scope / metric / fact ids are strings, rows are
@@ -114,7 +114,7 @@ open ToolUp.Platform.Infra.Metrics
 //     no `OnFailure` callback, and no exception escapes into `Assert`.
 //  4. Stateless between calls — the snapshot's truth is the backing
 //     store, read from and written to it exactly as before; the one thing
-//     the implementation holds between calls is the Phase 891 parse cache,
+//     the implementation holds between calls is the parse cache,
 //     and it holds nothing a call DEPENDS on. A hit requires the log's
 //     census, taken on that very call, to equal the census the cached
 //     snapshot was converged against, so a second replica, a restart or a
@@ -127,7 +127,7 @@ open ToolUp.Platform.Infra.Metrics
 //  6. Precision at the lower bound — `AsOf` is carried at the tick
 //     precision the fact was stamped with, and never re-derived.
 //
-// **A row is also a series point (Phase 1126).** The browse's chart read
+// **A row is also a series point.** The browse's chart read
 // answers from the rows, so a chart is one snapshot download rather than
 // one fact download per point. The row was widened by deciding each
 // `FactSeriesPoint` field against what the row already held:
@@ -138,7 +138,7 @@ open ToolUp.Platform.Infra.Metrics
 //     policy, exactly as the fact path derives it; nothing to carry.
 //   - `Withheld` — the gate's verdict, judged over the row's `Disclosure`
 //     (already carried, for exactly this purpose) and its fact id.
-//   - `PeriodLabel` — NOT held: 702 dropped it because no ranking step
+//   - `PeriodLabel` — once not held, because no ranking step
 //     reads it. Now carried as `Label`.
 //   - `Value` and `Rendering` — `Value` is `Some d` only for a `Scalar d`
 //     head, which `Member.Magnitude` already is. But `Rendering` renders
@@ -153,31 +153,13 @@ open ToolUp.Platform.Infra.Metrics
 // snapshot in the older shape decodes to nothing, so it is rebuilt through
 // the census path — never read as a row with no label.
 
-/// One current head, projected into the surface. `Member` is the decidable
-/// projection every population step reads; `Disclosure` is carried because
-/// a fact's classification travels with it from birth (plan D14) and a
-/// projection that dropped it could not be the basis of a disclosure-gated
-/// read later — nothing in the ranking consults it, and the series read's
-/// row-form gate (Phase 1126) does. `Label` and `Value` are what a series
-/// point needs beyond the member (see the header).
-type internal FactSurfaceRow = {
-    Member: PopulationMember
-    /// `Disclosure.toString` of the head's classification.
-    Disclosure: string
-    /// The head's `Period.Label`.
-    Label: string option
-    /// The head's value. `Member.Magnitude` is `PopulationValue.comparable`
-    /// of it.
-    Value: FactValue
-}
-
 /// The value a census reduces to for equality: how many fact ids, and the
 /// sum of their keys. Two censuses with equal values hold the same ids —
 /// the one assumption the reconcile rests on (see the header).
 [<Struct>]
 type internal FactCensusValue = { Count: int; Digest: uint64 }
 
-/// A fixed-size census of a set of fact ids (Phase 891): the count, the
+/// A fixed-size census of a set of fact ids: the count, the
 /// digest, and an invertible Bloom lookup table of `3 * Width` cells over
 /// the same 64-bit keys. Adding an id touches one cell in each of three
 /// sub-tables; subtracting one table from another cell by cell leaves a
@@ -415,7 +397,7 @@ type internal FactSurfaceSnapshot = {
     Rows: FactSurfaceRow list
     /// Every fact id this snapshot has folded in — its rows, the heads
     /// they superseded, and every fact of every other metric in the scope
-    /// — as a fixed-size census rather than a list (Phase 891). The
+    /// — as a fixed-size census rather than a list. The
     /// reconcile compares it with the log's census to tell "converged"
     /// from "behind", and decodes the difference to learn which facts to
     /// fold.
@@ -425,7 +407,7 @@ type internal FactSurfaceSnapshot = {
 /// How a store maintains and consults its metric surfaces.
 type FactSurfaceOptions = {
     /// Whether surfaces are maintained and consulted at all. `false`
-    /// reproduces the Phase 701 read path byte-for-byte and writes no
+    /// reproduces the enumerating read path byte-for-byte and writes no
     /// surface blob.
     Enabled: bool
     /// The current-head count at or above which a population read builds
@@ -437,7 +419,7 @@ type FactSurfaceOptions = {
     /// existing snapshot before giving up and rebuilding from the log.
     /// Folding costs one fact read each; past this many, one enumeration
     /// is cheaper than many point reads. It also sizes the census table a
-    /// snapshot carries (Phase 891) — wide enough to decode a difference
+    /// snapshot carries — wide enough to decode a difference
     /// of this many ids — so it bounds the snapshot's census, not history.
     MaxIncrementalFold: int
 }
@@ -445,7 +427,7 @@ type FactSurfaceOptions = {
 /// Standard surface policies.
 module FactSurfaceOptions =
 
-    /// No surface: the Phase 701 enumeration, byte-for-byte, with no
+    /// No surface: the enumeration, byte-for-byte, with no
     /// surface blob written and no probe on the assert path.
     let disabled: FactSurfaceOptions = {
         Enabled = false
@@ -455,7 +437,7 @@ module FactSurfaceOptions =
 
     /// The default policy. Enabled, with a threshold generous enough that
     /// an ordinary deployment's blob layout and read path are unchanged:
-    /// at Phase 701's measured 0.200 ms/head, 512 heads is an enumeration
+    /// at the enumeration's measured 0.200 ms/head, 512 heads is an enumeration
     /// of about a tenth of a second, which is already interactive.
     ///
     /// **On GP 11.** A new feature defaults to prior behaviour, and this
@@ -532,7 +514,7 @@ module FactSurface =
 // ─── Wire format ─────────────────────────────────────────────────────
 //
 // A flat, line-oriented table rather than JSON, and that is the whole
-// point of the phase: the cost Phase 701 measured *is* per-fact JSON
+// point of it: the cost the enumeration measured *is* per-fact JSON
 // deserialisation, so a projection that reads back through the same
 // serialiser would inherit the problem it exists to solve. The format is
 // versioned in its header and the decoder refuses anything it does not
@@ -544,8 +526,8 @@ module internal FactSurfaceCodec =
     [<Literal>]
     let Magic = "toolup.factsurface"
 
-    /// Version 2 (Phase 891) replaced the absorbed-id lines with the fixed
-    /// census. Version 3 (Phase 1126) added each row's period label and,
+    /// Version 2 replaced the absorbed-id lines with the fixed
+    /// census. Version 3 added each row's period label and,
     /// for a non-scalar head, its value. An older snapshot is refused like
     /// any other unreadable one — it reads as no surface and the next read
     /// rebuilds it.
@@ -909,15 +891,8 @@ module internal FactSurfaceCodec =
 /// about what absorbing a fact means.
 module internal FactSurfaceFold =
 
-    let rowOf (f: Fact) : FactSurfaceRow = {
-        Member = PopulationMember.ofFact f
-        Disclosure = Disclosure.toString f.Disclosure
-        Label = f.Period.Label
-        Value = f.Value
-    }
-
     /// Absorb `facts`, in order, into `snapshot`, which projects `metric`,
-    /// and report how many rows the fold visited (Phase 891).
+    /// and report how many rows the fold visited.
     ///
     /// Exactly one fact id joins the census per fact, whichever branch
     /// runs — that is the invariant the census reconcile depends on. A
@@ -935,7 +910,7 @@ module internal FactSurfaceFold =
     /// retired id is recorded, and the snapshot's own rows are walked ONCE
     /// at the end — where folding fact by fact walked every row for every
     /// supersession: measured at 8.2 ms per superseding fact over 100,000
-    /// rows before Phase 891, so a refresh restating 100,000 subjects was
+    /// rows when it did, so a refresh restating 100,000 subjects was
     /// some fourteen minutes of list filtering. The result is exactly the
     /// fact-by-fact fold's, row order included, which the test pack holds.
     ///
@@ -973,7 +948,7 @@ module internal FactSurfaceFold =
             | None -> ()
 
             if fact.Metric.Value = metric then
-                let row = rowOf fact
+                let row = FactSurfaceRow.ofFact fact
 
                 match addedAt.TryGetValue row.Member.FactId with
                 | true, positions -> positions.Add added.Count
@@ -1117,7 +1092,7 @@ type internal BlobFactSurface(storage: IBlobStorage, censusWidth: int) =
                 let snapshot = {
                     Metric = metric
                     Stale = false
-                    Rows = heads |> List.map FactSurfaceFold.rowOf
+                    Rows = heads |> List.map FactSurfaceRow.ofFact
                     Census = FactCensus.ofIds censusWidth foldedIds
                 }
 
@@ -1168,7 +1143,7 @@ module internal FactSurfaceRead =
 
             if admits then Some m else None)
 
-// ─── The parse cache (Phase 891) ─────────────────────────────────────
+// ─── The parse cache ─────────────────────────────────────────────────
 //
 // A population question used to download and parse the whole snapshot —
 // tens of megabytes at the population tier's cardinality — every time,

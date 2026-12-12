@@ -290,6 +290,54 @@ type IFactStore =
     abstract QueryPopulation:
         scope: ResolvedScope * query: PopulationQuery -> Async<Result<PopulationResult, FactStoreError>>
 
+/// One current head as a row: what a fact store can say about a head without
+/// reading the whole fact. `Member` is the decidable projection a population
+/// step reads; `Disclosure` is carried because a fact's classification travels
+/// with it from birth, and the browse's row-form gate judges the row by it;
+/// `Label` and `Value` are what a series point needs beyond the member.
+type FactSurfaceRow = {
+    /// The head's member: its identity, subject, period, instant, method and
+    /// magnitude, as `PopulationMember.ofFact` projects them.
+    Member: PopulationMember
+    /// `Disclosure.toString` of the head's classification.
+    Disclosure: string
+    /// The head's `Period.Label`.
+    Label: string option
+    /// The head's value. `Member.Magnitude` is `PopulationValue.comparable`
+    /// of it.
+    Value: FactValue
+}
+
+/// Construction for `FactSurfaceRow`.
+module FactSurfaceRow =
+
+    /// The row a fact is: the row a store answers for that fact as a head.
+    let ofFact (f: Fact) : FactSurfaceRow = {
+        Member = PopulationMember.ofFact f
+        Disclosure = Disclosure.toString f.Disclosure
+        Label = f.Period.Label
+        Value = f.Value
+    }
+
+/// A fact store that can answer a fact query as rows, without reading the
+/// facts: the browse's series and slice reads take this form when the store
+/// offers it and the disclosure gate can judge rows
+/// (`IHeldFactRowDisclosureGate`), and read through `IFactStore.Query`
+/// otherwise. A decorator over a store that offers it does not, unless it
+/// says so itself.
+///
+/// **The contract.** `Some rows` is exactly `Query`'s answer to the same
+/// scope and query, a row for each fact (`FactSurfaceRow.ofFact`), in the same
+/// order. `None` is "this store cannot answer this query identically from its
+/// rows", and the caller reads facts: a store may decline any query, and the
+/// browse asks only for one metric under one method, with no subject and no
+/// superseded facts. A store may answer a fault met while reading rows with
+/// `None`, so the fault is reported by the `Query` the caller falls back to.
+type IFactSeriesRowRead =
+    /// The rows `Query` would return as facts for `query`, in the same order;
+    /// `None` when the store cannot answer it identically.
+    abstract QuerySeriesRows: scope: ResolvedScope * query: FactQuery -> Async<FactSurfaceRow list option>
+
 /// A fact-store `Error` raised by a caller whose own signature has no
 /// failure channel to carry it in. Raised, never swallowed: a fault the
 /// caller cannot report is still not an absence.

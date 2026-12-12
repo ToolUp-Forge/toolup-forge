@@ -1463,6 +1463,14 @@ ToolUp.Facts.FactSurfaceOptionsModule (class)
 ToolUp.Facts.FactSurfaceOptionsModule.always : ToolUp.Facts.FactSurfaceOptions { get }
 ToolUp.Facts.FactSurfaceOptionsModule.defaults : ToolUp.Facts.FactSurfaceOptions { get }
 ToolUp.Facts.FactSurfaceOptionsModule.disabled : ToolUp.Facts.FactSurfaceOptions { get }
+ToolUp.Facts.FactSurfaceRow (class)
+ToolUp.Facts.FactSurfaceRow..ctor(ToolUp.Facts.PopulationMember, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Fuaran.Facts.FactValue)
+ToolUp.Facts.FactSurfaceRow.Disclosure : System.String { get }
+ToolUp.Facts.FactSurfaceRow.Label : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Facts.FactSurfaceRow.Member : ToolUp.Facts.PopulationMember { get }
+ToolUp.Facts.FactSurfaceRow.Value : Fuaran.Facts.FactValue { get }
+ToolUp.Facts.FactSurfaceRowModule (class)
+ToolUp.Facts.FactSurfaceRowModule.ofFact(Fuaran.Facts.Fact) : ToolUp.Facts.FactSurfaceRow
 ToolUp.Facts.FactTableChangeDemand (class)
 ToolUp.Facts.FactTableChangeDemand..ctor()
 ToolUp.Facts.FactTableChangeNotice (class)
@@ -2515,6 +2523,8 @@ ToolUp.Facts.IFactPublication.Refresh(ToolUp.Platform.ResolvedScope, System.Stri
 ToolUp.Facts.IFactPublication.Revoke(ToolUp.Platform.ResolvedScope, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.PublicationGrant, ToolUp.Facts.PublicationRefusal]]
 ToolUp.Facts.IFactRecomputer (interface)
 ToolUp.Facts.IFactRecomputer.Recompute(System.String, Fuaran.Facts.Fact) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactDraft], System.String]]
+ToolUp.Facts.IFactSeriesRowRead (interface)
+ToolUp.Facts.IFactSeriesRowRead.QuerySeriesRows(ToolUp.Platform.ResolvedScope, ToolUp.Facts.FactQuery) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSurfaceRow]]]
 ToolUp.Facts.IFactStore (interface)
 ToolUp.Facts.IFactStore.Assert(ToolUp.Platform.ResolvedScope, ToolUp.Facts.FactDraft) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Fuaran.Facts.Fact, ToolUp.Facts.FactStoreError]]
 ToolUp.Facts.IFactStore.AssertBatch(ToolUp.Platform.ResolvedScope, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactDraft]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.BatchAssertReceipt, ToolUp.Facts.FactStoreError]]
