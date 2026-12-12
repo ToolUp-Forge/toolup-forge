@@ -258,7 +258,7 @@ module Sql =
     /// reckons a row or so where it holds thousands. A probe by key binds the
     /// scope this way, so the index on (scope, key) answers it at one row and
     /// an index that leads with the scope alone costs it the scope's share.
-    let private scopeOnce = "(SELECT @scope)"
+    let internal scopeOnce = "(SELECT @scope)"
 
     /// The name of the index the period bound reads.
     let internal spanIndex (table: string) = table + "_span_idx"
@@ -463,7 +463,12 @@ module Sql =
     /// nested loop re-scanning every successor per superseded row (91 ms of
     /// a 94 ms summary at 12,000 facts; a 3.4 s population read at four
     /// callers), a walk of every successor, and a walk of every superseded
-    /// row of the metric. A fresh `ANALYZE` hid all three.
+    /// row of the metric. A fresh `ANALYZE` hid all three. The fetch by id
+    /// and the check for a successor by `@t` bind the scope once
+    /// (`scopeOnce`): bound as `@scope`, a scope written since the last
+    /// `ANALYZE` was costed at a row or so, and the check compared every
+    /// superseded row with every row of the scope (200M comparisons, 4.7 s,
+    /// at 10,000 supersessions in a scope of 30,000 rows).
     let internal visibleAt (table: string) (columns: string) (filter: RowFilter) : string =
         let clauses = filterClauses table "f" filter
 
@@ -473,7 +478,7 @@ UNION ALL
 SELECT {columns} FROM unnest(array_remove(ARRAY(SELECT DISTINCT s.supersedes FROM {table} s WHERE s.scope = @scope AND s.as_of_ticks > @t), NULL)) AS p(id)
 CROSS JOIN LATERAL (SELECT * FROM {table} x WHERE x.scope = {scopeOnce} AND x.fact_id = p.id OFFSET 0) f
 WHERE NOT f.is_head AND f.as_of_ticks <= @t{clauses}
-  AND NOT EXISTS (SELECT 1 FROM {table} s2 WHERE s2.scope = @scope AND s2.supersedes = f.fact_id AND s2.as_of_ticks <= @t)"""
+  AND NOT EXISTS (SELECT 1 FROM {table} s2 WHERE s2.scope = {scopeOnce} AND s2.supersedes = f.fact_id AND s2.as_of_ticks <= @t)"""
 
     // ─── Population aggregates ───────────────────────────────────────
     //
@@ -621,9 +626,13 @@ LIMIT @k"""
         $"INSERT INTO {table}_taint (scope, fact_id, node) SELECT @scope, t.f, t.n FROM unnest(@ids, @nodes) AS t(f, n) ON CONFLICT (scope, fact_id) DO NOTHING"
 
     /// The stored facts of the scope with no node: none once the index is
-    /// current, every fact before its first read.
+    /// current, every fact before its first read. Each fact's check probes
+    /// the node index by (scope, fact) whatever the statistics say
+    /// (`scopeOnce`): bound as `@scope`, a scope written since the last
+    /// `ANALYZE` was costed at a row or so, and the check read the scope's
+    /// every node once per fact (148M index rows, 31 s, at 20,000 facts).
     let internal factsWithoutTaintNode (table: string) =
-        $"SELECT f.payload, f.fact_id FROM {table} f WHERE f.scope = @scope AND NOT EXISTS (SELECT 1 FROM {table}_taint t WHERE t.scope = @scope AND t.fact_id = f.fact_id)"
+        $"SELECT f.payload, f.fact_id FROM {table} f WHERE f.scope = @scope AND NOT EXISTS (SELECT 1 FROM {table}_taint t WHERE t.scope = {scopeOnce} AND t.fact_id = f.fact_id)"
 
     /// Every node of the scope.
     let internal taintNodes (table: string) =

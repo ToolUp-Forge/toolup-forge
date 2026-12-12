@@ -238,6 +238,14 @@ and the test pack asserts each one binds it.
   PostgreSQL 17 either single read of a scope written after the last
   `ANALYZE` examined the scope's 20,000 rows (590 buffers) through the span
   index, where the primary key or the lineage index examines one.
+  A check made once per row binds it the same way, so the row's key is part
+  of each probe: the as-of read's check for a successor by `t` (bound as a
+  parameter, it compared 10,000 superseded facts with the scope's 20,000 rows,
+  200M comparisons and 4.7 s on PostgreSQL 17; bound once, one pass of the
+  supersession index, 76 ms), the read of the facts with no taint node (148M
+  index rows and 31 s at 20,000 facts; bound once, one probe of the node index
+  per fact, 65 ms), and the migration's re-key, drop and re-lineage of a row
+  (the scope's 20,000 rows per statement; bound once, one).
 - **Batches are all-or-nothing.** A malformed batch is refused before any
   write, naming offenders by position (the `BlobFactStore` message); a
   storage failure rolls the whole batch back.
