@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "8.9",
+  "profileVersion": "8.10",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -3494,8 +3494,8 @@
       "home": "server-app-host",
       "kind": "round-trip",
       "file": "profile-server-app-host/environment-every-demand.json",
-      "sha256": "620c8f3d2ef5805f5464c5c1834c0bd0c06ac9638a5ac77c5edacc0e0d7e9da5",
-      "description": "A composition that selects every selector the environment profile's demands name (section P9.1): a blob storage, a notification channel, a secret store and a data source companion, and the fact tier on its relational backend. A contract resolved for it from environment-profile.json carries all five demands."
+      "sha256": "67bfedb332fda4d09bee0631f5ef71681dba7b6a338ed76a9c59a34d27e25134",
+      "description": "A composition that selects every selector the environment profile's demands name (section P9.1): a blob storage, a notification channel, a secret store, a data source, an AI provider and a transactional sink companion, and the fact tier on its relational backend. A contract resolved for it from environment-profile.json carries the seven demands a selector decides, and the cache demand whose condition is a setting's value."
     },
     {
       "id": "profile-server-app-host/environment-no-demand",
@@ -3505,7 +3505,7 @@
       "kind": "round-trip",
       "file": "profile-server-app-host/environment-no-demand.json",
       "sha256": "91b984480ac9009e65d985aac00fee870392b553c1c0e4323fd8efd5c5eb744a",
-      "description": "A composition that selects companions and a fact tier and none of the environment profile's selectors (section P9.1): a job scheduler, an audit sink, and the fact tier on its default blob backend. A contract resolved for it from environment-profile.json carries no demand, and still carries every setting, since no setting is selected."
+      "description": "A composition that selects companions and a fact tier and none of the environment profile's selectors (section P9.1): a job scheduler, an audit sink, and the fact tier on its default blob backend. A contract resolved for it from environment-profile.json carries no demand a selector decides, only the cache demand whose condition is a setting's value, and still carries every setting, since no setting is selected."
     }
   ]
 }

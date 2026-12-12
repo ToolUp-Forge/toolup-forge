@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.9.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.10.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P9 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.9 |
+| Profile version | 8.10 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -718,6 +718,21 @@ signs with a composed signer refuses to start without it, and in any run one who
 token, node kind, member or refusal class changes, and the environment profile's data gains one setting. It is
 additive: every 8.8 composition encodes byte for byte as before and is valid at 8.9 with the same verdict and the same
 meaning; a deployment whose fact tier signs outside a local loopback run supplies the setting.
+
+**8.9 → 8.10 restates the environment profile in format 0.2, additively.** Until 8.10 §P9 was written in format 0.1 of
+the environment contract, which had no member for much of what §P9 said, so the prose said it and a reader of the data
+could not. 8.10 moves the data to format 0.2 and states those facts as members: the settings that carry each demand
+(`carriedBy`, replacing §P9.3's "Carried by" column); the issuer a host requires under the OIDC auth mode
+(`requiredWhen`, §P9.2), the one requirement on another setting's value the host enforces; the shared cache a
+deployment needs when it sets the distributed lock to its shared backend (`appliesWhen`, §P9.3); the dependencies of
+the `aiProvider` and `transactionalSink` slots, in the format's new kinds `inferenceService` and `sink`; the three
+settings a composition names (`namedBy`, §P9.5); where each JSON check's document starts (§P9.4); and the exit code with
+which a refused start ends (`startRefusals`, §P9.4). Three facts the format still cannot carry stay in the prose, said as
+such: a JSON check's document at the default log level (§P9.4), a configuration profile as a posture's value (§P9.6),
+and a dependency that depends on the implementation a slot composes (§P9.3). No token, node kind, member or refusal
+class changes, and no host behaviour. It is additive: every 8.9 composition encodes byte for byte as before and is valid
+at 8.10 with the same verdict and the same meaning. A reader of format 0.2 refuses 0.1 data, so a tool that read the
+8.9 data moves to format 0.2 with it.
 
 ## §P2. Token vocabularies
 
@@ -4085,7 +4100,7 @@ after the engine it measures is an instrument shaped by that engine.
 ## §P9. Environment profile
 
 This part is the profile's **environment profile**: what a deployment of a host of this profile must be given, and
-how the host is asked whether it has it. It is written in the **environment-contract format, version 0.1**, which the
+how the host is asked whether it has it. It is written in the **environment-contract format, version 0.2**, which the
 core specification publishes beside the core (`ENVIRONMENT_CONTRACT_WIRE.md` in the core's repository, cited here as
 *environment* §E1 to §E10), and it states only what environment §E10.1 lets a profile state. It adds no member and no
 token to that format, carries no secret's value, and changes neither its encoding nor its refusals (environment
@@ -4108,10 +4123,11 @@ composition selects a selector when it carries what the selector names anywhere 
 | `slot:<token>` | a `companionSelection` whose `slot` is `<token>`, a token of §P2.3 |
 | `knob:<Key>=<Value>` | a `configKnob` whose `key` is `<Key>`, a key §P2.5 registers, and whose `value` is `<Value>` |
 
-No setting carries a selector. A host of this profile reads every setting below on every start, whatever the
+No setting carries a selector. A host of this profile reads every setting of §P9.2 on every start, whatever the
 composition selects, so a contract resolved for any composition carries all of them; the selectors decide the demands
-alone (§P9.3). The vectors `environment-every-demand` and `environment-no-demand` are a composition that selects every
-selector the data names and one that selects none of them.
+alone (§P9.3), and the settings of §P9.5 are declared by the composition's own members, not by a selector. The vectors
+`environment-every-demand` and `environment-no-demand` are a composition that selects every selector the data names and
+one that selects none of them.
 
 ### §P9.2 Settings
 
@@ -4132,7 +4148,19 @@ default has none, because the host accepts every value of it; and a setting the 
 a token set (a port, an address, a URL) has none here, because that grammar is judged by the host's validators, which
 the `validate-config` check runs (§P9.4).
 
-The table is the settings array of the data, in its order. forge's registry of configuration keys is the source of
+One setting is required under a condition on another's value, which the data states as its `requiredWhen` (environment
+§E4.8): `TOOLUP_OIDC_ISSUER`, whenever `TOOLUP_AUTH_MODE` is `oidc`. The host compares the mode in any letter case and a
+condition compares code point for code point, so the condition lists every spelling. Both the auth provider and the
+`oidc-config-completeness` validator refuse a start that leaves the issuer unset under that mode. The host enforces no
+other condition of this kind: `TOOLUP_NOTIFICATION_CHANNEL` or `TOOLUP_DISTRIBUTED_LOCK` set to `redis` without
+`TOOLUP_REDIS_CONNECTION` falls back to the in-process backend with a warning; and the GitHub sign-in companion takes a
+client id from the composition root first and reads `TOOLUP_GITHUB_CLIENT_ID` only when that is blank, so whether the
+setting is needed is the composition's, not a value's.
+The gate sets each token of every setting that has a rule, alone, reads what the start refuses, and fails when a refusal
+names a setting whose own value clears it and the data states no condition for it, or when a condition the data states
+is not one the host refuses on.
+
+The table is the settings array of the data, in its order, without the settings of §P9.5. forge's registry of configuration keys is the source of
 both, and the gate fails when a key the host reads is missing here, when an entry names a key the host does not read,
 when a form or a secret differs from the registry's, or when a rule and the host disagree: the gate runs the host's
 own readers over every token a rule admits and over a value it refuses: the server configuration, and the auth
@@ -4350,25 +4378,38 @@ and test tooling read, and a running host does not, are not settings of a host a
 
 ### §P9.3 Dependencies
 
-What a selection needs outside the process, by the format's dependency kind (environment §E6.2). Each row is one
-`demands` entry of the data. "Carried by" names the host's settings that reach the dependency when the host's own
-backend serves the slot; a companion composed in their place takes its connection through the composition's secret
-store, as every companion does, and no setting of the host carries it.
+What a composition needs outside the process, by the format's dependency kind (environment §E6.2). Each row is one
+`demands` entry of the data: the selectors that demand it, the condition on a setting's value under which it applies
+(`appliesWhen`, environment §E4.8), and its kind. **The settings that carry each are the demand's `carriedBy` in the
+data**, which lists every setting of every alternative the host offers; a deployment sets the ones its choice needs. A
+companion composed in place of the host's own backend takes its connection through the composition's secret store, as
+every companion does, and a demand reached that way alone has no `carriedBy`.
 
-| Selector | Kind | Carried by |
+| Selector | Applies when | Kind |
 |---|---|---|
-| `slot:blobStorage` | `blobStore` | `TOOLUP_BLOB_STORAGE`, with `TOOLUP_AZURE_STORAGE_CONNECTION_STRING`; `TOOLUP_GCS_BUCKET` and `TOOLUP_GCS_CREDENTIALS_JSON`; or `TOOLUP_AWS_S3_BUCKET`, `TOOLUP_AWS_S3_REGION` and `TOOLUP_AWS_S3_ENDPOINT` |
-| `slot:secretStore` | `secretStore` | `TOOLUP_SECRET_STORE`, with `TOOLUP_SECRETS_PATH` and `TOOLUP_SECRETS_MASTER_KEY`; `TOOLUP_AZURE_KEY_VAULT_URL`; or `TOOLUP_AWS_SECRETS_REGION` |
-| `slot:notificationChannel` | `messageQueue` | `TOOLUP_NOTIFICATION_CHANNEL`, with `TOOLUP_REDIS_CONNECTION` |
-| `slot:dataSource` | `externalSource` | no setting: the data source's own configuration, through the secret store |
-| `knob:FactStoreBackend=Postgres` | `relationalStore` | no setting: the fact-store companion's connection, from the composition root |
+| `slot:blobStorage` | always | `blobStore` |
+| `slot:secretStore` | always | `secretStore` |
+| `slot:notificationChannel` | always | `messageQueue` |
+| `slot:dataSource` | always | `externalSource` |
+| `knob:FactStoreBackend=Postgres` | always | `relationalStore` |
+| `slot:aiProvider` | always | `inferenceService` |
+| `slot:transactionalSink` | always | `sink` |
+| every composition | `TOOLUP_DISTRIBUTED_LOCK` is `redis`, in any letter case | `cache` |
 
-The other slots of §P2.3 demand nothing the format has a kind for. `aiProvider`, `embeddingProvider`, `vectorStore`,
-`authProvider`, `auditSink`, `metricsSink` and `transactionalSink` each reach a service a third party runs, or a store
-of vectors, which no dependency kind of format 0.1 names; `jobScheduler` runs in the process. A deployment that runs
-several instances needs a shared cache and lock as well (`TOOLUP_DISTRIBUTED_LOCK` with `TOOLUP_REDIS_CONNECTION`), but
-that is chosen by a setting's value, not by a selection, so it is no demand of the data: §P9.6 states where it is
-required. The key `TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY` names is no demand either. It is held where the signer the
+A selector names a slot, never the implementation composed in it (§P2.3 registers nothing for `impl`), so a slot
+demands a dependency only when every implementation the host ships for it reaches one. `aiProvider` and
+`transactionalSink` do: each provider calls a model a third party runs, and each sink hands a message to a delivery
+service. The other slots demand nothing. `jobScheduler` runs in the process. `embeddingProvider`, `vectorStore`,
+`auditSink` and `metricsSink` each have an implementation that runs in the process (the local embedder, the in-memory
+and graph vector stores, the audit sinks that write to the host's own stores, the in-process meters) beside ones that reach a
+service, and a slot selector cannot tell them apart. `authProvider` reaches an identity provider when the composition
+signs users in through one, and no dependency kind of format 0.2 names an identity provider.
+
+The shared cache is chosen by a setting's value, not by a selection: a deployment that sets `TOOLUP_DISTRIBUTED_LOCK` to
+the backend the shipped `production-multi-instance` configuration profile selects needs one, reached through
+`TOOLUP_REDIS_CONNECTION`. A condition reads the setting's own value, so a deployment that takes the lock from that
+configuration profile (§P9.6) and does not set it itself is not seen by the condition. The key
+`TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY` names is no demand either. It is held where the signer the
 application's root composes holds it: a `keyStore` for a key-management signer, whose key never leaves it, and the
 composed secret store for the in-process signer. No selector of §P9.1 selects a signer, which is the root's composition
 and no companion slot, and the fact tier that signs is composed with the in-process signer in a local run, so a demand
@@ -4383,11 +4424,11 @@ listener. Each is one `checks` entry of the data.
 | Check | Arguments | Prints | Exit codes |
 |---|---|---|---|
 | `print-config` | `--print-config` | `text` | 0 pass |
-| `print-config-json` | `--print-config` `--json` | `json` | 0 pass |
+| `print-config-json` | `--print-config` `--json` | `json` from `fromOpeningLine` | 0 pass |
 | `validate-config` | `--validate-config` | `text` | 0 pass, 1 fail |
-| `validate-config-json` | `--validate-config` `--json` | `json` | 0 pass, 1 fail |
+| `validate-config-json` | `--validate-config` `--json` | `json` from `fromOpeningLine` | 0 pass, 1 fail |
 | `verify-deployment` | `--verify-deployment` | `text` | 0 pass, 1 fail |
-| `verification-report-json` | `--describe` `--describe-section` `verification-report` | `json` | 0 pass, 1 fail, 2 inconclusive |
+| `verification-report-json` | `--describe` `--describe-section` `verification-report` | `json` from `fromOpeningLine` | 0 pass, 1 fail, 2 inconclusive |
 
 - **`print-config`** reads every setting the host reads, through the same resolution the host starts with (the
   environment, then a configuration manifest, then a configuration profile, then the default), and prints each with its
@@ -4407,28 +4448,58 @@ listener. Each is one `checks` entry of the data.
   could not be built, and 0 otherwise. `verification-report-json` prints the same report as one JSON document, with the
   same exit codes, and 2 when its arguments name no document the host describes.
 
+**Where a JSON document starts.** The entry point writes what it logs as it starts to its standard output before it
+answers, so the three JSON forms print those lines first and the document after them, indented over many lines. At the
+default log level the first two lines are log lines, and each begins with `[`. The data states `fromOpeningLine`
+(environment §E7.1), the one start the format offers that skips lines before the document; but its opening line may
+begin with `[` as well as `{`, so at the default log level a reader takes the first log line for the document and reports
+the check `inconclusive`. At log level `warning` or quieter (`TOOLUP_LOG_LEVEL`) no log line comes first and the reader
+finds the document. Format 0.2 offers no start that names the document's own first line (`{`), and this profile does not
+bend the data to hide that: the start is what the host does, measured.
+
 **`print-config` prints no secret's value.** Its text form prints a secret that is set as `<redacted>`, and its JSON
 form gives a secret no `value` member at all, set or not. The JSON form of `validate-config` prints each validator's
 message exactly as the text form does, and adds no value of its own.
 
-A setting outside its rule (§P9.2) is refused while the host resolves its configuration, before any check answers: the
-process ends with the runtime's code for an unhandled error and names the setting on its error stream. No check names
-that code, so a reader reports it `inconclusive` (environment §E7.1); a reader that holds the data checks the rule
-itself before it runs a check.
+A setting outside its rule (§P9.2), an unrecognised configuration profile, or a refused combination (§P9.2's issuer) is
+refused while the host resolves its configuration, before any check answers: the process ends with the runtime's code
+for an unhandled error and names the setting on its error stream. The data states that code once, as its one start
+refusal (environment §E7.4): `134`, the code a shell reports for the abort signal the runtime ends the process with on
+Linux. A reader therefore reports such an exit `fail`, with the refusal's prose, where it once reported it
+`inconclusive`. On Windows the runtime ends the process with code `0xE0434352`, outside the 1 to 255 the format admits,
+so a reader there still reports it `inconclusive`; a reader that holds the data checks the rule itself before it runs a
+check.
 
 ### §P9.5 Settings a composition names
 
 Three members of this profile name a setting rather than carry a value: `keyEnv` (§P3.5), `userIdSetting` (§P3.13)
-and `signingKeySetting` (§P3.20). The setting's name is the composition's, so the data cannot list it; a contract
-resolved for a composition that carries one of these members declares the named setting itself, `required`, supplied by
-the `operator`, and, for `keyEnv` and `signingKeySetting`, as a secret whose slot is the setting's name. This is the
-entry the sections above mean by the deployment's environment contract. The host reads it once, at start, and a start
-with a required one unset is refused as each section says.
+and `signingKeySetting` (§P3.20). The setting's name is the composition's, so the data cannot give it; it declares each
+as a setting a composition names (environment §E10.5), under an id of its own, with `namedBy` naming the member as
+`<kind>.<member>`: a node of that kind in the composition carrying that member, whose value is the setting's name. A
+contract resolved for a composition declares the setting once for each distinct name those members give, and not at all
+when they give none, `required` (the data states no `required`, which the format reads as true), supplied by the
+`operator`, and, where the table says so, as a secret whose slot is the given name. A `subscriptionPrincipal` gives a
+name only where something names the principal (§P3.13). This is the entry the sections above mean by the deployment's
+environment contract. The host reads it once, at start, and a start with a required one unset is refused as each
+section says.
+
+| Member | Id in the data | Secret |
+|---|---|---|
+| `aiFunding.keyEnv` | `KEY_ENV_SETTING` | yes, slot `KEY_ENV_SETTING` |
+| `subscriptionPrincipal.userIdSetting` | `USER_ID_SETTING` | no |
+| `storedPage.signingKeySetting` | `SIGNING_KEY_SETTING` | yes, slot `SIGNING_KEY_SETTING` |
+
+No condition names one of these settings, since a condition needs one value and a composition may give several names
+(environment §E3.3).
 
 ### §P9.6 Postures
 
 The format's postures (environment §E4.5) are `local`, `demo` and `production`. **The host reads no posture**: it
-does not know which one it is in, and the data states nothing by posture. It tells one thing apart, a **local loopback
+does not know which one it is in, and the data states nothing by posture. Format 0.2 lets a setting state the value
+that serves a posture (a variant's `value`), and a reader holds a set value to it as to a rule; but `TOOLUP_PROFILE` has
+no one such value in any posture. Two shipped profiles below serve `production`, and a consumer may register a profile
+of its own for any posture (forge's own samples import one for a local run), so stating `dev-single-instance` for
+`local` would refuse a local deployment the host serves. It tells one thing apart, a **local loopback
 run** from any other, and only where a check needs it: a host is not one when it runs in a container
 (`DOTNET_RUNNING_IN_CONTAINER=true`) or a Kubernetes pod (`KUBERNETES_SERVICE_HOST` set), declares more than one replica,
 binds its listener off loopback (`SERVER_BIND_ADDRESS`), or has a public base URL. The signing key of §P9.2 is judged

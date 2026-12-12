@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 8.9**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 8.10**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -336,6 +336,16 @@ or has a public base URL. A signer registered by a factory is judged by its pres
 only from an instance. The composition root reads the setting through `ConfigResolution.tryValue` and builds its
 signer over it; see [the migration page](../migrations/1585-grounding-certificate-signing-key.md).
 
+8.10 restates the environment profile in format 0.2 of the environment contract. The data now says, as members, what
+8.9 said only in prose: the settings that carry each dependency (`carriedBy`); the issuer `TOOLUP_AUTH_MODE=oidc`
+requires (`requiredWhen`, listing each letter case); a shared cache whenever `TOOLUP_DISTRIBUTED_LOCK` is `redis`
+(`appliesWhen`); a model service for `aiProvider` and a delivery service for `transactionalSink`; the three settings a
+composition names (`namedBy`); where each JSON check's document starts (`fromOpeningLine`); and exit code 134 as the
+start the host refuses. No host behaviour changes. A reader of format 0.2 refuses the 0.1 data, so a tool that read 8.9
+moves to 0.2 with it. Three things 0.2 still cannot say are stated in §P9 instead: a JSON check's document at the
+default log level, which log lines precede; a configuration profile as a posture's value; and a slot whose dependency
+depends on the implementation composed.
+
 ## How the check works
 
 `CompositionProfileSurfaceTests`, in the Platform test pack that `verify.ps1` runs, is the profile's §P7 gate. It is a
@@ -363,7 +373,7 @@ set of checks, each a pure function that returns the disagreements it finds:
 | Schedule zones | A vector §P4.103, or the zone clauses of §P4.24 and §P4.57, would refuse that does not say so, a `schedule-zone-unknown` vector naming only known zones or whose zone also stands beside no schedule, a vector refused under a zone clause whose zone also fails §P4.103, any of the three kinds with no accepted vector naming a known zone or no vector refused for an unknown one, either clause with no vector placing a zone where it fails, or the class not listed by the registry. Forge executes the rule with its own resolver, `CronExpression.tryScheduleZone`, so a vector's zone is judged as a forge host would judge it at startup. |
 | Facet declaration | A §P8 value no pinned specification vector for this profile demonstrates, or a pinned vector demonstrating a value §P8 does not honour (core §11.3), or a declaration missing an axis or a note (core §11.4). The vectors are the specification's own facet-family vectors, copied to `spec/fixtures/core/` and held to the digests the specification's manifest records at the pinned commit. Whether each vector's content exhibits what it claims is checked by the specification's own suite, where the vectors live. |
 | Root bases | A duplicated `appRoot.base` token, or a pinned `vocabulary-unresolved` vector whose root names a base this profile registers (it would then resolve, and falsify nothing). The specification checks base ownership only where a vocabulary registry is published, which is here. |
-| Environment profile | §P9's settings, dependency, check or posture table disagreeing with `spec/environment-profile.json`; the data's profile, format or version wrong; a configuration key the host reads that the data omits, or an entry naming one it does not read, or whose form or secret differs from the registry's; a rule missing where the host refuses a value outside a token set, or stated where it does not; a token a rule refuses that the host accepts, or a value it admits that the host refuses, judged by the host's own readers (`ServerConfig.fromEnv`, and `AuthProvider.fromEnv` in an authenticated deployment); a check argument that is no flag `StartupModes` declares or selects no start-up mode; a setting whose rule names a check that is not `--validate-config` alone, or stated required, or the set of such settings differing from `ConfigKeys.judgedByPosture`; the signer guard answering a host otherwise than §P9.2's rule states, or the fact tier not registering it exactly once; or a selector of no §P9.1 form, or one the `environment-every-demand` vector does not select or the `environment-no-demand` vector does. |
+| Environment profile | §P9's settings, dependency, check or posture table disagreeing with `spec/environment-profile.json`; the data's profile, format or version wrong; a configuration key the host reads that the data omits, or an entry naming one it does not read, or whose form or secret differs from the registry's; a rule missing where the host refuses a value outside a token set, or stated where it does not; a token a rule refuses that the host accepts, or a value it admits that the host refuses, judged by the host's own readers (`ServerConfig.fromEnv`, and `AuthProvider.fromEnv` in an authenticated deployment); a check argument that is no flag `StartupModes` declares or selects no start-up mode; a setting whose rule names a check that is not `--validate-config` alone, or stated required, or the set of such settings differing from `ConfigKeys.judgedByPosture`; the signer guard answering a host otherwise than §P9.2's rule states, or the fact tier not registering it exactly once; a condition (`requiredWhen`) the host does not refuse on, or a requirement on another setting's value the host enforces (found by setting each token of each ruled setting alone, through those readers and the `oidc-config-completeness` validator) that the data does not state; the shared lock's backend a shipped configuration profile selects without a `cache` demand under that value carried by the lock and what the profile requires, or a demand condition no shipped profile selects; §P9.5's table and the data's `namedBy` settings apart, or a registry member naming a setting (`keyEnv`, or a name ending in `Setting`) the data omits; a start refusal §P9.4 does not state or a check names; a setting stated by posture; or a selector of no §P9.1 form, or one the `environment-every-demand` vector does not select or the `environment-no-demand` vector does. |
 | Composable surface | See below. |
 
 ### The surface check
