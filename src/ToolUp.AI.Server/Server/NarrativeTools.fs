@@ -27,45 +27,57 @@ open ToolUp.Platform.Compose
 //
 // A narrative carries citations of seven kinds (a Fact, a calculation, a
 // forecast, a modelled fact, a view point, a knowledge passage, a session
-// commitment), and handing it to the model discloses every one. Each tool
-// here passes a narrative only when every citation it carries is cleared by
-// the composed `ICitationDisclosureGate` (else the composed
-// `IFactDisclosureGate`, which judges Facts alone), each kind judged by its
-// own authority. A citation the gate gives no verdict for, a kind no resolver
-// is composed for and a reference of no citable kind are not cleared. With no
-// gate composed nothing can clear a citation, so only a narrative citing
-// nothing passes. A narrative that is not cleared reads exactly as one that
-// does not exist: the answer names no citation and no policy.
+// commitment), and handing it to the model discloses every one. The reading
+// tools judge every citation at the `FactToolResult` surface through the
+// composed `ICitationDisclosureGate` (else the composed
+// `IFactDisclosureGate`, which judges Facts alone), each kind by its own
+// authority, and serve the narrative with each citation not cleared withheld
+// and named, as the report doors do: its value is replaced by a marker naming
+// the policy, the "Withheld values" note lists it, and the answer carries a
+// typed entry for it (`CitationDisclosure.withhold`). A citation the gate
+// gives no verdict for, a kind no resolver is composed for and a reference of
+// no citable kind are withheld. With no gate composed nothing can clear a
+// citation, so every one is withheld under
+// `FactDisclosureVerdict.NoDisclosureGateRef` and the narrative is still
+// served. Publication is a wider door: `publish_narrative` refuses a
+// narrative any of whose citations is not cleared, naming none of them.
 
-/// Whether each of `documents` is cleared for the caller at `surface`: the
-/// door's gate withholds none of the references it cites
-/// (`CitationDisclosure.withheldIn`). One gate call judges every document.
-let private clearedAt
+/// Each reference `document` cites that the door's gate withholds from the
+/// caller at `surface`, with the policy its marker names
+/// (`CitationDisclosure.withheldIn`).
+let private withheldAt
     (context: ToolContext)
     (surface: FactEgressSurface)
-    (documents: NarrativeDocument list)
-    : Async<bool list> =
+    (document: NarrativeDocument)
+    : Async<(string * string) list> =
     async {
-        let cited = documents |> List.map NarrativeFacts.factRefs
-
         let gate =
             CitationDisclosure.composedIn context.Request.RequestServices
             |> Option.map (fun gate -> gate, Some(StorageScopeResolver.ScopeResolution.forRequest context.Request))
 
-        let! withheld = CitationDisclosure.withheldIn gate context.Access.UserId surface (Set.unionMany cited)
-
-        let refused =
-            withheld |> List.map (fun (reference, _, _) -> reference) |> Set.ofList
+        let! withheld =
+            CitationDisclosure.withheldIn gate context.Access.UserId surface (NarrativeFacts.factRefs document)
 
         return
-            cited
-            |> List.map (fun references -> Set.isEmpty (Set.intersect references refused))
+            withheld
+            |> List.map (fun (reference, verdict, _) -> reference, CitationDisclosure.markerRef verdict)
     }
 
-/// Whether `document` is cleared for the caller at `surface`.
-let private cleared (context: ToolContext) (surface: FactEgressSurface) (document: NarrativeDocument) : Async<bool> = async {
-    let! verdicts = clearedAt context surface [ document ]
-    return List.forall id verdicts
+/// `document` as the model may read it, with each citation not cleared at the
+/// tool-result surface withheld and named, and the entry for each: the
+/// reference as the narrative writes it, the policy its marker names and the
+/// canonical refusal wording, never the value.
+let private servedToModel (context: ToolContext) (document: NarrativeDocument) = async {
+    let! withheld = withheldAt context FactToolResult document
+
+    return
+        CitationDisclosure.withhold withheld document,
+        withheld
+        |> List.map (fun (reference, policyRef) -> {|
+            reference = reference
+            policyRef = policyRef
+            status = FactDisclosureVerdict.refusalText policyRef
+        |})
 }
 
 // ─── Arguments ───────────────────────────────────────────────────
@@ -110,7 +122,7 @@ let private notVisible (idText: string) =
 let private listDefinition: AIToolDefinition = {
     Name = "list_narratives"
     Description =
-        "List narrative outputs the user has generated on other pages in this session (or earlier sessions for persistent deployments). Returns an id, module, page, title, optional subtitle, publication timestamp and tags for each entry. Use this before `get_narrative` to discover what is available. Pass `tag` to surface only entries carrying that classification label (case-sensitive whole-string match). Results are scoped to the current user/team — the assistant cannot see other users' narratives."
+        "List narrative outputs the user has generated on other pages in this session (or earlier sessions for persistent deployments). Returns an id, module, page, title, optional subtitle, publication timestamp and tags for each entry. Use this before `get_narrative` to discover what is available. Pass `tag` to surface only entries carrying that classification label (case-sensitive whole-string match). Results are scoped to the current user/team — the assistant cannot see other users' narratives. A listed narrative may cite values the user may not see; `get_narrative` serves it with each such value withheld and named."
     Parameters = [
         ToolSchema.parameter
             "limit"
@@ -138,21 +150,7 @@ let private executeList (context: ToolContext) (args: ToolArgs) : Async<ToolOutc
     | _, Error refusal -> return invalid listDefinition.Name refusal
     | Ok limit, Ok tagFilter ->
         let! entries = NarrativePublisher.listByTag context.Request (Option.defaultValue 20 limit) tagFilter
-
-        let! stored =
-            entries
-            |> List.map (fun info -> NarrativePublisher.get context.Request info.Id)
-            |> Async.Sequential
-
-        let stored = stored |> Array.toList |> List.choose id
-        let! verdicts = clearedAt context FactToolResult (stored |> List.map _.Document)
-
-        let visible =
-            List.zip stored verdicts
-            |> List.choose (fun (entry, isCleared) -> if isCleared then Some entry.Id else None)
-            |> Set.ofList
-
-        return ToolOutcome.Produced(fableSerialize (entries |> List.filter (fun info -> visible.Contains info.Id)))
+        return ToolOutcome.Produced(fableSerialize entries)
 }
 
 // ─── Get_narrative ───────────────────────────────────────────────
@@ -160,7 +158,7 @@ let private executeList (context: ToolContext) (args: ToolArgs) : Async<ToolOutc
 let private getDefinition: AIToolDefinition = {
     Name = "get_narrative"
     Description =
-        "Fetch the full body of a single narrative entry by id (discovered via `list_narratives`). Returns the narrative rendered as Markdown — section headings, prose, lists, callouts and metrics — ready to quote or summarise. Returns an error object if the id is unknown or not visible to the current scope."
+        "Fetch the full body of a single narrative entry by id (discovered via `list_narratives`). Returns the narrative rendered as Markdown — section headings, prose, lists, callouts and metrics — ready to quote or summarise. Returns an error object if the id is unknown or not visible to the current scope. A value shown as `[not disclosable under policy P]` is one the user may not see: it exists, but it is withheld under policy P, never shown to you, and must not be guessed or reconstructed. The `withheld` list names each withheld reference with its policy (`reference`, `policyRef`, `status`), and the body ends with a \"Withheld values\" section saying the same."
     Parameters = [
         ToolSchema.parameter "id" "NarrativeId (GUID string) returned by `list_narratives`." true ToolSchema.text
     ]
@@ -173,23 +171,15 @@ let private getDefinition: AIToolDefinition = {
     Effects = ToolEffectDeclaration.readContent
 }
 
-/// The narrative `id` names in the caller's scope, when it is cleared for the
-/// caller at the tool-result surface.
-let private visibleEntry (context: ToolContext) (id: Guid) : Async<NarrativeEntry option> = async {
-    match! NarrativePublisher.get context.Request id with
-    | None -> return None
-    | Some entry ->
-        let! isCleared = cleared context FactToolResult entry.Document
-        return if isCleared then Some entry else None
-}
-
 let private executeGet (context: ToolContext) (args: ToolArgs) : Async<ToolOutcome> = async {
     match narrativeId getDefinition.Name args with
     | Error fault -> return fault
     | Ok(id, idText) ->
-        match! visibleEntry context id with
+        match! NarrativePublisher.get context.Request id with
         | None -> return notVisible idText
         | Some e ->
+            let! served, withheld = servedToModel context e.Document
+
             return
                 ToolOutcome.Produced(
                     fableSerialize {|
@@ -199,7 +189,8 @@ let private executeGet (context: ToolContext) (args: ToolArgs) : Async<ToolOutco
                         title = e.Title
                         subtitle = e.Subtitle
                         publishedAt = e.PublishedAt
-                        markdown = NarrativeMarkdown.render e.Document
+                        markdown = NarrativeMarkdown.render served
+                        withheld = withheld
                     |}
                 )
 }
@@ -209,7 +200,7 @@ let private executeGet (context: ToolContext) (args: ToolArgs) : Async<ToolOutco
 let private getSectionDefinition: AIToolDefinition = {
     Name = "get_narrative_section"
     Description =
-        "Fetch a single section from a narrative by section id, returning its markdown body. Use this when `list_narratives` and the section index from a prior `get_narrative` call show that one section answers the question — avoids returning a multi-kilobyte full body when one section is enough. Section ids are stable anchors visible in the `id` field of each section."
+        "Fetch a single section from a narrative by section id, returning its markdown body. Use this when `list_narratives` and the section index from a prior `get_narrative` call show that one section answers the question — avoids returning a multi-kilobyte full body when one section is enough. Section ids are stable anchors visible in the `id` field of each section. A value shown as `[not disclosable under policy P]` is one the user may not see: it exists, but it is withheld under policy P, never shown to you, and must not be guessed or reconstructed. The `withheld` list names only what this section withholds, each with its policy."
     Parameters = [
         ToolSchema.parameter "id" "NarrativeId (GUID string) returned by `list_narratives`." true ToolSchema.text
         ToolSchema.parameter
@@ -234,7 +225,7 @@ let private executeGetSection (context: ToolContext) (args: ToolArgs) : Async<To
     | Error fault, _ -> return fault
     | _, Error refusal -> return invalid getSectionDefinition.Name refusal
     | Ok(id, idText), Ok sectionId ->
-        match! visibleEntry context id with
+        match! NarrativePublisher.get context.Request id with
         | None -> return notVisible idText
         | Some e ->
             match e.Document.Sections |> List.tryFind (fun s -> s.Id = sectionId) with
@@ -249,6 +240,13 @@ let private executeGetSection (context: ToolContext) (args: ToolArgs) : Async<To
                         |}
                     )
             | Some section ->
+                // The section alone is judged, so it names only what it withholds.
+                let! served, withheld =
+                    servedToModel context {
+                        e.Document with
+                            Sections = [ section ]
+                    }
+
                 return
                     ToolOutcome.Produced(
                         fableSerialize {|
@@ -260,11 +258,8 @@ let private executeGetSection (context: ToolContext) (args: ToolArgs) : Async<To
                             publishedAt = e.PublishedAt
                             sectionId = section.Id
                             sectionHeading = section.Heading
-                            markdown =
-                                NarrativeMarkdown.render {
-                                    e.Document with
-                                        Sections = [ section ]
-                                }
+                            markdown = NarrativeMarkdown.render served
+                            withheld = withheld
                         |}
                     )
 }
@@ -406,13 +401,16 @@ let private executePublish (context: ToolContext) (args: ToolArgs) : Async<ToolO
                     slug = a.Slug
                 |}
         else
-            match! visibleEntry context a.Id with
+            match! NarrativePublisher.get ctx a.Id with
             | None -> return notVisible a.IdText
             | Some entry ->
                 // A public page is a wider door than a tool result: every
-                // citation must also clear at publication, and a refusal names
-                // none of them.
-                match! cleared context FactNarrativePublication entry.Document with
+                // citation must clear for the caller at the tool-result surface
+                // and at publication, and a refusal names none of them.
+                let! atResult = withheldAt context FactToolResult entry.Document
+                let! atPublication = withheldAt context FactNarrativePublication entry.Document
+
+                match List.isEmpty atResult && List.isEmpty atPublication with
                 | false ->
                     return
                         refused {|
