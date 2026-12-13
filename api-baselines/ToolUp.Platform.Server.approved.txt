@@ -3526,6 +3526,8 @@ ToolUp.Platform.Compose.IEgressEvidence (interface)
 ToolUp.Platform.Compose.IEgressEvidence.Egress : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Compose.EgressIntegrity] { get }
 ToolUp.Platform.Compose.IEvidenceChainEvidence (interface)
 ToolUp.Platform.Compose.IEvidenceChainEvidence.EvidenceChain : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.EvidenceChain, ToolUp.Platform.EvidenceChainError]]]] { get }
+ToolUp.Platform.Compose.IFactLineageHeads (interface)
+ToolUp.Platform.Compose.IFactLineageHeads.Superseded(ToolUp.Platform.ResolvedScope, Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String]]]
 ToolUp.Platform.Compose.IGroundedNarrativeRun (interface)
 ToolUp.Platform.Compose.IGroundedNarrativeRun.Run(ToolUp.Platform.Compose.GroundedNarrativeRequest) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.Compose.GroundedNarrativeOutcome]
 ToolUp.Platform.Compose.IGroundedNarrativeStart (interface)
@@ -4086,7 +4088,10 @@ ToolUp.Platform.Compose.NarrativeSettingsModule.create(Microsoft.FSharp.Collecti
 ToolUp.Platform.Compose.NarrativeSettingsModule.key(Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, System.String]]) : System.String
 ToolUp.Platform.Compose.NarrativeSettingsModule.ofPairs(Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, System.String]]) : ToolUp.Platform.Compose.NarrativeSettings
 ToolUp.Platform.Compose.NarrativeSupersession (class)
+ToolUp.Platform.Compose.NarrativeSupersession.StaleMarker : System.String (literal)
 ToolUp.Platform.Compose.NarrativeSupersession.findStaleNarratives(ToolUp.Platform.Compose.INarrativeStore, System.String, System.Int32, Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String]]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.Compose.NarrativeEntryInfo, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+StaleNarrativeFlag]]]]
+ToolUp.Platform.Compose.NarrativeSupersession.flag(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+StaleNarrativeFlag], ToolUp.Platform.Narrative.NarrativeDocument) : ToolUp.Platform.Narrative.NarrativeDocument
+ToolUp.Platform.Compose.NarrativeSupersession.staleIn(ToolUp.Platform.Compose.IFactLineageHeads, ToolUp.Platform.ResolvedScope, Microsoft.FSharp.Collections.FSharpSet`1[System.String], ToolUp.Platform.Narrative.NarrativeDocument) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+StaleNarrativeFlag]]
 ToolUp.Platform.Compose.NoOpHostedTreeUsageExport (class)
 ToolUp.Platform.Compose.NoOpHostedTreeUsageExport..ctor()
 ToolUp.Platform.Compose.NoPrivacyBudgetLedger (class)

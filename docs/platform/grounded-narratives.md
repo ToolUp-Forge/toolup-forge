@@ -888,6 +888,22 @@ row tells the two reads apart:
 reason, never a value. The migrations are `docs/migrations/1644-published-pages-judge-every-citation-kind.md` and
 `docs/migrations/1674-published-pages-withhold-and-name.md`.
 
+### A served narrative citing a restated figure (Phase 1677)
+
+A narrative is served long after the run that wrote it, and a Fact it cites may have been restated since. Both
+lookups flag each such citation stale, after the disclosure judgement above and without rewriting the stored narrative
+(plan D4). The fact tier registers `IFactLineageHeads` with its store: of the Facts a served narrative cites, it names
+each that is no longer the head of its lineage in the publishing scope, and the head that superseded it, read through
+the store's existing supersession chain. `PublicationRead.flagStale` asks it about every Fact citation the read served,
+and `NarrativeSupersession.flag` marks each superseded one: the span keeps its stated value with `(restated)` appended,
+and a "Restated figures" note names the fact and, by id, the fact that now states the figure. The other citations are
+untouched and the narrative is still served. `flagStale` returns the flags beside the narrative
+(`NarrativeFacts.StaleNarrativeFlag`, one per superseded citation), and the `…In` reads a declared page uses apply it
+whenever `IFactLineageHeads` is composed and the publishing scope resolved; with no fact tier composed nothing is known
+superseded and nothing is flagged. A withheld citation is never asked about and never flagged, because no figure of it
+was served. The walk is `NarrativeSupersession.staleIn`, a pure application of `NarrativeFacts.staleFlags`, the same
+flagging `NarrativeSupersession.findStaleNarratives` applies across a scope's stored narratives.
+
 ### The grounding certificate
 
 A published narrative's certificate is a `grounding-certificate/v2`: a canonical JSON body sealed by
