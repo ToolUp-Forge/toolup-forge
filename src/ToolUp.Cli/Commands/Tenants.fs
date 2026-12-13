@@ -212,10 +212,23 @@ let stringField (el: JsonElement) (name: string) : string =
         | JsonValueKind.Null -> ""
         | _ -> v.ToString()
 
+/// A numeric field. An `int64` field reaches the wire as a signed decimal
+/// string (`"+12"`), the form the client-side reader expects, so a string
+/// holding an integer reads as that integer.
 let intField (el: JsonElement) (name: string) : int =
     match field el name with
     | Some v when v.ValueKind = JsonValueKind.Number ->
         match v.TryGetInt64() with
+        | true, n -> int n
+        | _ -> 0
+    | Some v when v.ValueKind = JsonValueKind.String ->
+        match
+            Int64.TryParse(
+                v.GetString(),
+                Globalization.NumberStyles.AllowLeadingSign,
+                Globalization.CultureInfo.InvariantCulture
+            )
+        with
         | true, n -> int n
         | _ -> 0
     | _ -> 0
@@ -256,6 +269,10 @@ let renderTable (headers: string list) (rows: string list list) : string list =
 let private jsonArgs (values: string list) =
     let encoded = values |> List.map JsonSerializer.Serialize
     "[" + String.concat "," encoded + "]"
+
+/// The body of a method whose one parameter is a tuple: a single argument,
+/// which is the tuple, written as a JSON array of its elements.
+let private tupleArg (values: string list) = "[" + jsonArgs values + "]"
 
 /// Invoke `route` and hand the `Ok` payload to `render`, which returns the
 /// lines to print and the exit code. A transport failure or a server
@@ -476,16 +493,16 @@ let runOffboard
         call
             transport
             (tenantRoute "ExportThenDeprovision")
-            (jsonArgs [ scopeId; WireActor; reason ])
+            (tupleArg [ scopeId; WireActor; reason ])
             renderExportThenSummary
     | false, Some t ->
         call
             transport
             (tenantRoute "DeprovisionTenantConfirmed")
-            (jsonArgs [ scopeId; WireActor; reason; t ])
+            (tupleArg [ scopeId; WireActor; reason; t ])
             renderSummary
     | false, None ->
-        call transport (tenantRoute "DeprovisionTenant") (jsonArgs [ scopeId; WireActor; reason ]) renderSummary
+        call transport (tenantRoute "DeprovisionTenant") (tupleArg [ scopeId; WireActor; reason ]) renderSummary
 
 // ── Argument parsing ────────────────────────────────────────────────
 

@@ -24,11 +24,14 @@ open Expecto
 open System
 open System.IO
 open System.Text.Json
+open FSharp.Reflection
 open ToolUp.Cli.Dispatch
 open ToolUp.Cli.Commands
+open ToolUp.Platform
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Testing
+open ToolUp.Remoting.Json.SystemTextJson
 
 // ── Recording mock transport ────────────────────────────────────────
 
@@ -51,6 +54,12 @@ type private Recorder() =
 let private argsOf (body: string) =
     use doc = JsonDocument.Parse body
     doc.RootElement.EnumerateArray() |> Seq.map _.ToString() |> List.ofSeq
+
+/// The elements of the single tuple argument of the recorded call.
+let private tupleArgOf (body: string) =
+    match argsOf body with
+    | [ tuple ] -> argsOf tuple
+    | other -> failtestf "expected one tuple argument, got %A" other
 
 // ── Canned responses (the admin API's documented wire shape) ────────
 
@@ -93,6 +102,81 @@ let private renderedPrincipals teamLessOnly =
     | Error e -> failtestf "expected Ok, got %s" e
 
 let private joined (lines: string list) = String.concat "\n" lines
+
+// ── Wire parity with the admin API ──────────────────────────────────
+//
+// The CLI stays pure BCL, so its request bodies and response reads are
+// hand-written against the admin API's wire shape and cannot fail to
+// compile when that shape moves. These helpers read the shape from the
+// server's own contract instead: the API record a route names, the
+// argument types of the method it calls, and the server's JSON options.
+
+/// The API record method a CLI route calls, found through the route
+/// builder the server mounts that record with.
+let private apiMethod (route: string) : Reflection.PropertyInfo =
+    let tenantPrefix = PlatformTenantApi.routeBuilder "" ""
+    let teamPrefix = sprintf "/api/%s/" typeof<TeamApi>.Name
+
+    let recordType, methodName =
+        if route.StartsWith tenantPrefix then
+            typeof<IPlatformTenantApi>, route.Substring tenantPrefix.Length
+        elif route.StartsWith teamPrefix then
+            typeof<TeamApi>, route.Substring teamPrefix.Length
+        else
+            failtestf "%s is under no admin API route the server mounts" route
+
+    match
+        FSharpType.GetRecordFields recordType
+        |> Array.tryFind (fun p -> p.Name = methodName)
+    with
+    | Some p -> p
+    | None -> failtestf "%s has no method %s" recordType.Name methodName
+
+/// The arguments the server reads for a method: each domain of its
+/// curried type, a lone `unit` being no argument at all.
+let private argumentTypes (method: Reflection.PropertyInfo) : Type list =
+    let rec domains (t: Type) =
+        if FSharpType.IsFunction t then
+            let domain, range = FSharpType.GetFunctionElements t
+            domain :: domains range
+        else
+            []
+
+    match domains method.PropertyType with
+    | [ t ] when t = typeof<unit> -> []
+    | ts -> ts
+
+/// Assert a recorded call is one the server can decode: the route names a
+/// real method, the body holds one element per argument, and each element
+/// reads as that argument's type under the server's JSON options.
+let private expectServerDecodes (route: string, body: string) =
+    let method = apiMethod route
+    let expected = argumentTypes method
+    use doc = JsonDocument.Parse body
+    let elements = doc.RootElement.EnumerateArray() |> List.ofSeq
+
+    Expect.equal
+        elements.Length
+        expected.Length
+        (sprintf "%s: the body carries one element per argument of %s" route method.Name)
+
+    for element, t in List.zip elements expected do
+        try
+            JsonSerializer.Deserialize(element.GetRawText(), t, PlatformJson.options)
+            |> ignore
+        with ex ->
+            failtestf "%s: %s does not read as %s (%s)" route (element.GetRawText()) t.Name ex.Message
+
+/// A value the server returns, rendered by the CLI from the server's own
+/// serialisation of it.
+let private renderServerValue (value: Result<'T, string>) (render: JsonElement -> string list * int) =
+    use doc = JsonDocument.Parse(JsonSerializer.Serialize(value, PlatformJson.options))
+
+    match Tenants.resultPayload doc.RootElement with
+    | Ok payload ->
+        let lines, code = render payload
+        joined lines, code
+    | Error e -> failtestf "the server's Ok envelope read as an error: %s" e
 
 let tests =
     testList "TenantUserVerbs" [
@@ -246,7 +330,7 @@ let tests =
                 match rec'.Calls with
                 | [ (route, body) ] ->
                     Expect.equal route "/api/_platform/tenants/DeprovisionTenant" "the token-less method"
-                    Expect.equal (argsOf body) [ "team-a"; Tenants.WireActor; "leaving" ] "scope, actor, reason"
+                    Expect.equal (tupleArgOf body) [ "team-a"; Tenants.WireActor; "leaving" ] "scope, actor, reason"
                 | other -> failtestf "expected one call, got %A" other
             }
 
@@ -263,7 +347,7 @@ let tests =
                     Expect.equal route "/api/_platform/tenants/DeprovisionTenantConfirmed" "the confirmed method"
 
                     Expect.equal
-                        (argsOf body)
+                        (tupleArgOf body)
                         [ "team-a"; Tenants.WireActor; "leaving"; "tok-9" ]
                         "the operator's token is replayed unchanged"
                 | other -> failtestf "expected one call, got %A" other
@@ -405,7 +489,7 @@ let tests =
                     Expect.equal route "/api/_platform/tenants/DeprovisionTenant" "the same method as a scope offboard"
 
                     Expect.equal
-                        (argsOf body)
+                        (tupleArgOf body)
                         [ "user-u2"; Tenants.WireActor; "stray account" ]
                         "the user id becomes the user-<id> scope"
                 | other -> failtestf "expected one call, got %A" other
@@ -553,6 +637,145 @@ let tests =
             test "routes carry the reserved admin prefixes" {
                 Expect.equal (Tenants.tenantRoute "X") "/api/_platform/tenants/X" "tenant admin prefix"
                 Expect.equal (Tenants.teamRoute "X") "/api/TeamApi/X" "team api prefix"
+            }
+        ]
+
+        // ── Wire parity with the admin API ──────────────────────────
+
+        testList "wire parity with the admin API" [
+            test "every request a verb sends is one the server's contract decodes" {
+                let rec' = Recorder()
+                let t = rec'.Transport cleanSummary
+
+                Tenants.runList t |> ignore
+                Tenants.runPreview t "team-a" |> ignore
+                Tenants.runOffboard t "team-a" "r" false None |> ignore
+                Tenants.runOffboard t "team-a" "r" true None |> ignore
+                Tenants.runOffboard t "team-a" "r" false (Some "tok") |> ignore
+                Users.runList t false |> ignore
+                Users.runOffboardUser t "u2" "r" false None |> ignore
+
+                Expect.equal (List.length rec'.Calls) 7 "one call per verb"
+                rec'.Calls |> List.iter expectServerDecodes
+            }
+
+            test "the team list renders from the server's serialisation" {
+                let team: TeamSummary = {
+                    TeamId = "team-a"
+                    Name = "Alpha"
+                    CreatedAt = DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+                    Archived = true
+                    MemberCount = 3
+                    Owners = [ "u1"; "u9" ]
+                    Admins = []
+                }
+
+                let body, code = renderServerValue (Ok [ team ]) Tenants.renderTeams
+                Expect.equal code ExitOk "a read exits 0"
+                Expect.stringContains body "Alpha" "the name"
+                Expect.stringContains body "u1,u9" "the owners"
+                Expect.isTrue (body.Contains "  3  ") "the member count"
+                Expect.stringContains body "yes" "the archived flag"
+            }
+
+            test "the preview renders from the server's serialisation" {
+                let preview: LifecyclePreview = {
+                    ScopeId = "team-a"
+                    Items = [
+                        LifecyclePreviewItem.affecting "KeyHook" 4 "the key would be destroyed"
+                        LifecyclePreviewItem.noPreview "WidgetStore"
+                    ]
+                    TotalWouldAffect = 4
+                }
+
+                let body, _ = renderServerValue (Ok preview) Tenants.renderPreview
+                Expect.stringContains body "offboard preview for team-a" "the scope"
+                Expect.stringContains body "the key would be destroyed" "the detail"
+                Expect.stringContains body "4 record(s) would be affected across 2 hook(s)" "the totals"
+                Expect.stringContains body "1 hook(s) offered no preview" "the opted-out hook"
+            }
+
+            test "an offboard summary renders from the server's serialisation" {
+                let summary: LifecycleSummary = {
+                    ScopeId = "team-a"
+                    Phase = TenantLifecyclePhase.Deprovisioning
+                    Outcomes = [
+                        {
+                            HookName = "KeyHook"
+                            Result = LifecycleHookResult.Completed
+                            ElapsedMs = 5L
+                        }
+                        {
+                            HookName = "WidgetStore"
+                            Result = LifecycleHookResult.Failed "store unreachable"
+                            ElapsedMs = 7L
+                        }
+                    ]
+                    TotalElapsedMs = 12L
+                }
+
+                let body, code = renderServerValue (Ok summary) Tenants.renderSummary
+                Expect.equal code ExitRuntimeError "a failed hook exits non-zero"
+                Expect.stringContains body "store unreachable" "the failure detail"
+                Expect.stringContains body "team-a in 12ms" "the scope and total"
+                Expect.stringContains body "1 completed, 1 failed" "the per-status counts"
+
+                let archived: ExportThenDeprovisionResult = {
+                    Summary = summary
+                    Archive = {
+                        Container = "_platform"
+                        BlobPath = "exports/team-a.zip"
+                        ContentHash = "deadbeef"
+                        SegmentCount = 2
+                    }
+                }
+
+                let body, _ = renderServerValue (Ok archived) Tenants.renderExportThenSummary
+
+                Expect.stringContains
+                    body
+                    "export archive: _platform/exports/team-a.zip (2 segment(s), sha256 deadbeef)"
+                    "the archive reference"
+            }
+
+            test "the principal list renders from the server's serialisation" {
+                let principals: PrincipalSummary list = [
+                    {
+                        UserId = "u1"
+                        Memberships = [ "team-a", TeamRole.Owner; "team-b", TeamRole.Member ]
+                        LastSeenAt = Some(DateTime(2026, 8, 1, 10, 0, 0, DateTimeKind.Utc))
+                        HasUserScopeData = true
+                    }
+                    {
+                        UserId = "u2"
+                        Memberships = []
+                        LastSeenAt = None
+                        HasUserScopeData = false
+                    }
+                ]
+
+                let body, _ = renderServerValue (Ok principals) (Users.renderPrincipals false)
+                Expect.stringContains body "team-a,team-b" "the team ids out of the membership tuples"
+                Expect.stringContains body "2026-08-01" "the last sign-in"
+                Expect.isFalse (body.Contains "null") "an absent sign-in is a placeholder"
+
+                let teamLess, _ = renderServerValue (Ok principals) (Users.renderPrincipals true)
+                Expect.stringContains teamLess "1 team-less principal(s) of 2" "team-less derived from the memberships"
+            }
+
+            test "a server refusal reads verbatim from the server's serialisation" {
+                use doc =
+                    JsonDocument.Parse(
+                        JsonSerializer.Serialize(
+                            (Error "offboard confirmation required": Result<LifecycleSummary, string>),
+                            PlatformJson.options
+                        )
+                    )
+
+                Expect.equal
+                    (Tenants.resultPayload doc.RootElement)
+                    (Error "offboard confirmation required")
+                    "the banner is the server's wording"
             }
         ]
     ]
