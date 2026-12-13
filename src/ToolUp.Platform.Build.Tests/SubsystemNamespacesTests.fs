@@ -806,6 +806,32 @@ let tests =
                     [ "1198-likely-dead-open", 3 ]
                     "the open that now reaches nothing is reported, and stays"
 
+            testCase "a project reaching the tier through a project outside the walked tree is in scope"
+            <| fun () ->
+                use scratch = TempDir.create "codemod-outside"
+                let app = Path.Combine(scratch.Path, "src", "App")
+                let tests = Path.Combine(scratch.Path, "tests", "App.Tests")
+                Directory.CreateDirectory app |> ignore
+                Directory.CreateDirectory tests |> ignore
+
+                File.WriteAllText(
+                    Path.Combine(app, "App.fsproj"),
+                    "<Project><ItemGroup><PackageReference Include=\"ToolUp.Sdk\" /></ItemGroup></Project>"
+                )
+
+                File.WriteAllText(
+                    Path.Combine(tests, "App.Tests.fsproj"),
+                    "<Project><ItemGroup><ProjectReference Include=\"..\\..\\src\\App\\App.fsproj\" /></ItemGroup></Project>"
+                )
+
+                let scope =
+                    SubsystemNamespaces.ProjectScope.ofTree (Path.Combine(scratch.Path, "tests"))
+
+                Expect.equal
+                    (scope.Directories |> Map.tryFind (Path.GetFullPath tests))
+                    (Some true)
+                    "the referenced project is read from disk, not judged by its name"
+
             testCase "a file whose projects do not reach the server tier is left alone"
             <| fun () ->
                 let before =
