@@ -605,15 +605,17 @@ let update (msg: Msg) (model: Model) : Model * Step<Msg, RemoteEffect<Msg>> list
     | ExposureResult(moduleName, _previous, attempted, Ok()) ->
         // Tell the shell to re-fetch its accessible-modules list so the
         // sidebar (and the admin "show hidden modules" toggle) reflect
-        // the new exposure live, without a manual reload. Mirrors
-        // `TeamManagerUI`'s direct `OnTeamSwitched` invocation.
-        model.OnAccessibleModulesChanged |> Option.iter (fun f -> f ())
-
+        // the new exposure live, without a manual reload. The notification
+        // is a returned effect: `update` performs nothing itself.
         {
             model with
                 Banner = Some(Notice.Info(exposureBanner model.Messages moduleName attempted))
         },
-        []
+        [
+            match model.OnAccessibleModulesChanged with
+            | Some notify -> Do(RemoteEffect.signal "PermissionsAdminUI.accessibleModulesChanged" notify)
+            | None -> ()
+        ]
 
     | ExposureResult(moduleName, previous, _attempted, Error msg) ->
         // Revert the optimistic change back to the prior state.

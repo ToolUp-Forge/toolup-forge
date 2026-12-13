@@ -219,6 +219,27 @@ let tests =
             let _, steps = PermissionsAdminUI.update PermissionsAdminUI.RefreshSnapshot m0
             same steps [ expectCall "PermissionsAdminUI.loadSnapshot" () ] "one snapshot read")
 
+        testCase "PermissionsAdminUI: a saved exposure returns the shell's refresh and performs nothing" (fun () ->
+            let m0, _ = PermissionsAdminUI.init ctx
+
+            let wired = {
+                m0 with
+                    OnAccessibleModulesChanged = Some(fun () -> failwith "update must not call the shell")
+            }
+
+            let saved =
+                PermissionsAdminUI.ExposureResult("Reports", ModuleExposure.Hidden, ModuleExposure.Available, Ok())
+
+            let _, steps = PermissionsAdminUI.update saved wired
+
+            same
+                steps
+                [ expectSignal "PermissionsAdminUI.accessibleModulesChanged" ]
+                "the refresh is a returned effect"
+
+            let _, unwired = PermissionsAdminUI.update saved m0
+            same unwired [] "no shell callback, no effect")
+
         testCase "PlatformAdminUI: a refresh, a directory lookup and a lifted confirmation" (fun () ->
             let m0, _ = PlatformAdminUI.init ctx
             let _, refreshed = PlatformAdminUI.update PlatformAdminUI.RefreshAdmins m0
