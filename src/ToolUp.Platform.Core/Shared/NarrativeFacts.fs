@@ -298,11 +298,18 @@ let rec redactSpan (denied: Map<string, string>) (span: InlineSpan) : InlineSpan
     | Image _
     | Br -> span
 
-/// Redact one block element, recursing through every span-bearing and
+/// `element` with `span` applied to every inline span it holds directly and
+/// `child` to every element it nests, through every span-bearing and
 /// element-bearing case — the write twin of `factRefsInElement`, so the
-/// two walks cover the same cases and cannot drift.
-let rec redactElement (denied: Map<string, string>) (element: NarrativeElement) : NarrativeElement =
-    let spans = List.map (redactSpan denied)
+/// walks over a document cover the same cases and cannot drift. A leaf
+/// carrying no span, and a `Component`, are returned unchanged: a component's
+/// references are a prop, which each walk treats on its own terms.
+let private mapElementParts
+    (span: InlineSpan -> InlineSpan)
+    (child: NarrativeElement -> NarrativeElement)
+    (element: NarrativeElement)
+    : NarrativeElement =
+    let spans = List.map span
 
     match element with
     | Paragraph s -> Paragraph(spans s)
@@ -316,16 +323,35 @@ let rec redactElement (denied: Map<string, string>) (element: NarrativeElement) 
     | Card spec ->
         Card {
             spec with
-                Body = spec.Body |> List.map (redactElement denied)
+                Body = spec.Body |> List.map child
         }
-    | Accordion panels -> Accordion(panels |> List.map (fun (t, body) -> t, body |> List.map (redactElement denied)))
-    | Tabs panels -> Tabs(panels |> List.map (fun (t, body) -> t, body |> List.map (redactElement denied)))
+    | Accordion panels -> Accordion(panels |> List.map (fun (t, body) -> t, body |> List.map child))
+    | Tabs panels -> Tabs(panels |> List.map (fun (t, body) -> t, body |> List.map child))
     | CodeBlock _
     | Divider
     | Video _
     | Audio _
     | ImageGallery _
-    | Embed _ -> element
+    | Embed _
+    | Component _ -> element
+
+/// `document` with `element` applied to every top-level element of every
+/// section.
+let private mapElements (element: NarrativeElement -> NarrativeElement) (document: NarrativeDocument) = {
+    document with
+        Sections =
+            document.Sections
+            |> List.map (fun section -> {
+                section with
+                    Elements = section.Elements |> List.map element
+            })
+}
+
+/// Redact one block element, recursing through every span-bearing and
+/// element-bearing case. A chart bound to a denied reference drops the
+/// binding and names it in its `withheld` prop.
+let rec redactElement (denied: Map<string, string>) (element: NarrativeElement) : NarrativeElement =
+    match element with
     | Component(name, props) ->
         match props.TryFind FactRefsProp with
         | None -> element
@@ -342,6 +368,7 @@ let rec redactElement (denied: Map<string, string>) (element: NarrativeElement) 
                     | kept -> props.Add(FactRefsProp, String.concat "," kept)
 
                 Component(name, props.Add(WithheldProp, refused |> List.map notDisclosableMarker |> String.concat " "))
+    | _ -> mapElementParts (redactSpan denied) (redactElement denied) element
 
 /// Redact every denied fact value in a document. `denied` maps each denied
 /// fact id to the policy ref that denied it; a document citing none of
@@ -350,12 +377,42 @@ let redactDeniedFacts (denied: Map<string, string>) (document: NarrativeDocument
     if Map.isEmpty denied then
         document
     else
-        {
-            document with
-                Sections =
-                    document.Sections
-                    |> List.map (fun section -> {
-                        section with
-                            Elements = section.Elements |> List.map (redactElement denied)
-                    })
-        }
+        mapElements (redactElement denied) document
+
+// ─── Staleness marking ───────────────────────────────────────────────
+//
+// The read twin of `staleFlags`: a door serving a narrative that cites a
+// superseded fact marks each `Metric` span citing one, keeping the stated
+// value (it was disclosed; it is no longer the current figure) and
+// appending the door's marker to it. Flagging only (plan D4): the stored
+// narrative is never rewritten, and nothing but the span's stated value
+// changes.
+
+/// Mark one inline span (recursing into `Link` content). Only a `Metric`
+/// whose `factRef` is in `stale` changes: `marker` is appended to its
+/// stated value.
+let rec private markStaleSpan (stale: Set<string>) (marker: string) (span: InlineSpan) : InlineSpan =
+    match span with
+    | Metric(label, value, Some factRef) when stale.Contains factRef -> Metric(label, value + marker, Some factRef)
+    | Link(href, spans) -> Link(href, spans |> List.map (markStaleSpan stale marker))
+    | Metric _
+    | Text _
+    | Emphasis _
+    | Strong _
+    | Code _
+    | Image _
+    | Br -> span
+
+/// `document` with every `Metric` span citing a fact `flags` names marked:
+/// `marker` appended to its stated value, the value itself kept. A chart
+/// keeps its bindings. No flag returns `document` unchanged.
+let markStale (marker: string) (flags: StaleNarrativeFlag list) (document: NarrativeDocument) : NarrativeDocument =
+    match flags with
+    | [] -> document
+    | flags ->
+        let stale = flags |> List.map _.SupersededFactId |> Set.ofList
+
+        let rec element (e: NarrativeElement) =
+            mapElementParts (markStaleSpan stale marker) element e
+
+        mapElements element document

@@ -10666,6 +10666,7 @@ ToolUp.Platform.Narrative.NarrativeFacts.factRefs(ToolUp.Platform.Narrative.Narr
 ToolUp.Platform.Narrative.NarrativeFacts.factRefsInElement(ToolUp.Platform.Narrative.NarrativeElement) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.Platform.Narrative.NarrativeFacts.factRefsInSection(ToolUp.Platform.Narrative.NarrativeSection) : Microsoft.FSharp.Collections.FSharpSet`1[System.String]
 ToolUp.Platform.Narrative.NarrativeFacts.factRefsInSpan(ToolUp.Platform.Narrative.InlineSpan) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.Platform.Narrative.NarrativeFacts.markStale(System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+StaleNarrativeFlag], ToolUp.Platform.Narrative.NarrativeDocument) : ToolUp.Platform.Narrative.NarrativeDocument
 ToolUp.Platform.Narrative.NarrativeFacts.notDisclosableMarker(System.String) : System.String
 ToolUp.Platform.Narrative.NarrativeFacts.redactDeniedFacts(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], ToolUp.Platform.Narrative.NarrativeDocument) : ToolUp.Platform.Narrative.NarrativeDocument
 ToolUp.Platform.Narrative.NarrativeFacts.redactElement(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], ToolUp.Platform.Narrative.NarrativeElement) : ToolUp.Platform.Narrative.NarrativeElement

@@ -531,6 +531,12 @@ module FactsCompose =
                 Func<IServiceProvider, IFactEvidenceSource>(fun sp ->
                     FactStoreEvidenceSource.create (sp.GetRequiredService<IFactStore>()))
             )
+            // Which cited facts a served narrative states a superseded figure
+            // for: the publication read flags each (Phase 1677).
+            .AddSingleton<IFactLineageHeads>(
+                Func<IServiceProvider, IFactLineageHeads>(fun sp ->
+                    FactLineageHeads.create (sp.GetRequiredService<IFactStore>()))
+            )
             // The provenance graph, composed on the SAME knob as the
             // evidence source that feeds it. Without it every call site —
             // the provenance traversal, `AnswerPlanProvenance.chainForMessage`
