@@ -9,11 +9,15 @@ open Expecto
 open ToolUp.Platform
 open ToolUp.Platform.Infra
 
-// ─── The remote-warehouse IDataSource contract pack ───────────────
+// ─── The remote-warehouse IDataSource conformance helper ──────────
 //
 // The env-gated conformance bar for the `src/DataSources/*`
 // connectors, mirroring `ToolUp.Platform.Tests`'
-// `IDataSourceContract` point for point.
+// `IDataSourceContract` point for point. It is a helper layered on
+// that pack, not a pack of its own: `IDataSourceContract` is the
+// `IDataSource` pack, so this file lives in `Support/` and the
+// conformance-coverage scanner, which reads `Contracts/`, rightly does
+// not count it.
 //
 // **Why this is not simply a binding of that pack — read this before
 // "fixing" the duplication.** The shipped pack is parametrised on a
