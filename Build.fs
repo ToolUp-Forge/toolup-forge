@@ -1760,6 +1760,18 @@ let main args =
                 "VerifyTemplates: client-styling/check-drift.ps1 exited %d; a template client has drifted from the canonical styling block or its pins (the lines above name which)."
                 drift.ExitCode
 
+        let templateDirectories =
+            Directory.GetDirectories "templates"
+            |> Array.map Path.GetFileName
+            |> List.ofArray
+
+        match TemplateGatePackages.unaccounted templateDirectories with
+        | [] -> ()
+        | missing ->
+            failwithf
+                "VerifyTemplates: templates/%s is built by no template gate and not named in TemplateGatePackages.ungated; gate it, or name it there with the reason."
+                (String.concat ", templates/" missing)
+
         let mountId = shellMountId ()
         let clients = templateClientDirs ()
 

@@ -282,3 +282,32 @@ let verifyDataPlatformTemplate: TemplateGate.TemplateGateSpec =
 
 /// The three gates, for the checks that hold them to each other.
 let all = [ verifyTemplates; verifyPackagedModuleTemplate; verifyDataPlatformTemplate ]
+
+/// The `templates/*` directories no template gate builds, each with the reason. A directory that
+/// is neither built by a gate nor named here fails `VerifyTemplates`, so a new template is gated
+/// by default and leaving one ungated is a decision written down.
+let ungated = [
+    "platformsdk-docker",
+    "the embedded sources of `toolup docker emit`, not a `dotnet new` template; the Cli pack holds the emitter"
+    "platformsdk-k8s",
+    "the embedded sources of `toolup k8s emit`, not a `dotnet new` template; the Cli pack holds the emitter"
+    "platformsdk-solution", "a standalone solution with its own nuget.config, buildable only once instantiated"
+    "safer", "a standalone solution with a literal TOOLUP_SDK_VERSION placeholder, buildable only once instantiated"
+    "safer-pack", "the content-only pack of the SAFER template, packed by the PackTemplates target"
+]
+
+/// The `templates/*` directory names the three gates build.
+let gatedTemplates =
+    let templateOf (path: string) = path.Split('/').[1]
+
+    all
+    |> List.collect (fun spec ->
+        match spec.Scaffold with
+        | TemplateGate.InPlace projects -> projects |> List.map templateOf
+        | TemplateGate.Instantiate i -> [ templateOf i.Template ])
+    |> List.distinct
+
+/// The directory names among `directories` that no gate builds and `ungated` does not name.
+let unaccounted (directories: string list) =
+    directories
+    |> List.filter (fun d -> not (List.contains d gatedTemplates || List.exists (fst >> (=) d) ungated))
