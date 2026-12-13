@@ -2150,8 +2150,8 @@ publishing scope's disclosure re-check **reads as**. They share a mechanism and 
 through forge's configuration resolution, with surrounding whitespace dropped, and resolved through
 `DeclaredPrincipalResolver`. The reading principal is keyed by publishing scope, is bound where the application is
 composed and is declared by no node here; a publication triggered by a commit needs it and has no `runsAs` to borrow
-(§P4.24); it is resolved per read and must resolve into that scope; and forge's answer to its failure is to withhold a
-narrative citing a fact, at the read, where this principal's is to refuse the start. So neither substitutes for the
+(§P4.24); it is resolved per read and must resolve into that scope; and forge's answer to its failure is to withhold
+each citation, named, at the read, where this principal's is to refuse the start. So neither substitutes for the
 other and neither is inferred from the other. A `userIdSetting` declares no reading principal, a reading principal
 declares no `subscriptionPrincipal`, and a deployment wanting one user in both roles supplies that user to both, which
 it may do with one setting.
