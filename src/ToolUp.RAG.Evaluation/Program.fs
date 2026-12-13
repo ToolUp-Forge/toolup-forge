@@ -129,23 +129,42 @@ let private buildPipeline
 
     let tracer = createNoOp ()
 
+    // The run's directory is the run's own: the store is disposed first, so
+    // its last flush cannot recreate the directory after it is removed.
+    let removeRunDirectory () =
+        (vectorStore :> IDisposable).Dispose()
+
+        try
+            Directory.Delete(tempDir, recursive = true)
+        with _ ->
+            ()
+
     // The smoke fixture is entirely `Platform`-scoped. `authorisedScopes`
     // filters `Platform` out unless the Platform KB is enabled, and the
     // constructor defaults to `FeatureMode.Disabled` — so without this
     // the pipeline early-returns `[]` for every query and the harness
     // scores 0.000 (the regression this restores: the eval is a
     // measurement tool, it must enable the KB scope its fixture lives in).
-    sparse
-    |> Result.map (fun leg ->
-        RetrievalPipeline(
-            store = vectorStore,
-            embedder = embedder,
-            sparseIndex = leg.Index,
-            tracer = tracer,
-            platformKnowledgeBase = FeatureMode.Enabled
+    match sparse with
+    | Error message ->
+        removeRunDirectory ()
+        Error message
+    | Ok leg ->
+        Ok(
+            RetrievalPipeline(
+                store = vectorStore,
+                embedder = embedder,
+                sparseIndex = leg.Index,
+                tracer = tracer,
+                platformKnowledgeBase = FeatureMode.Enabled
+            )
+            :> IRetrievalPipeline,
+            fun () ->
+                try
+                    leg.Teardown()
+                finally
+                    removeRunDirectory ()
         )
-        :> IRetrievalPipeline,
-        leg.Teardown)
 
 // ─── Reporting ────────────────────────────────────────────────────
 
