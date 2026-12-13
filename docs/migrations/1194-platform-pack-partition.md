@@ -1115,16 +1115,16 @@ are built, not referenced, because the gate renders each assembly from that proj
 builds exactly the surface it renders, and nothing else.
 
 ```powershell
-$env:TOOLUP_APPROVE_API = 'ToolUp.Platform.Core'
+$env:TOOLUP_APPROVE = 'api:ToolUp.Platform.Core'
 dotnet run --project src/ToolUp.Platform.Tests.PublicApi/ToolUp.Platform.Tests.PublicApi.fsproj
-Remove-Item Env:TOOLUP_APPROVE_API
+Remove-Item Env:TOOLUP_APPROVE
 ```
 
 `MergeBaselines` runs exactly that, where it built the whole solution and then ran the whole Platform pack (every one
 of its fifteen thousand cases) under the variable.
 
 Measured on one Windows Arm64 machine, Debug, 2026-11-02, with other sessions building and testing beside it, over tree
-`a9d64026`: `TOOLUP_APPROVE_API=ToolUp.Platform.Core` through the approval pack took **100 s** end to end (the
+`a9d64026`: `TOOLUP_APPROVE=api:ToolUp.Platform.Core` through the approval pack took **100 s** end to end (the
 no-op check of its 192 referenced projects and 239 cases). The same regeneration before the partition was a no-op
 solution build (144 s, 255 projects, measured on the same machine the same hour) and then the whole Platform pack
 under the variable: its last recorded full run, on `main` that morning, was 594 s over 15,244 cases. So about 740 s

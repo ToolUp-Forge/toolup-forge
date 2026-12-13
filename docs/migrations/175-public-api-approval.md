@@ -25,9 +25,9 @@ The comparer is direction-aware:
 Accepting either — a deliberate break, or the routine fold-forward of an addition — is a reviewed edit of the `.approved.txt` file in the same PR, regenerated in one step:
 
 ```powershell
-$env:TOOLUP_APPROVE_API = "1"
+$env:TOOLUP_APPROVE = "api"
 dotnet run --project src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj
-$env:TOOLUP_APPROVE_API = $null
+$env:TOOLUP_APPROVE = $null
 ```
 
 The regeneration is deterministic (sorted by type then member), so a re-run produces no spurious reordering diffs; the baseline edit is the human checkpoint for any removal.

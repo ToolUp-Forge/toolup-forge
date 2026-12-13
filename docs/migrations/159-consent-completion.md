@@ -108,7 +108,7 @@ This phase adds public surface (consent store types, `ConsentStateStoreMode`,
 `ServerConfig.ConsentStateStore`, the banner + bridge). The `ServerConfig` record's
 constructor signature changes (additive field), which the Phase 175 SemVer guard treats
 as churn — the `api-baselines/*.approved.txt` for Core / Server / Client / RAG.Server were
-regenerated (`TOOLUP_APPROVE_API=1`) and committed alongside this phase.
+regenerated (`TOOLUP_APPROVE=api`) and committed alongside this phase.
 
 ## Rollback
 

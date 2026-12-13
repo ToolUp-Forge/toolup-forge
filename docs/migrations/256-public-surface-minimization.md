@@ -21,7 +21,7 @@ one was measured to have no caller outside its own assembly — in this repo, in
 
 The change per file is one keyword — `module X` → `module internal X` — plus the one `<InternalsVisibleTo>`
 line in `ToolUp.ContentAuthoring.fsproj`. The nine baselines were regenerated with the **scoped** switch
-(`TOOLUP_APPROVE_API=<names>`, Phase 175), so no other baseline moved; `api-baselines/doc-coverage.approved.txt`
+(`TOOLUP_APPROVE=api:<name>,api:<name>`, Phase 175), so no other baseline moved; `api-baselines/doc-coverage.approved.txt`
 carries the nine recounted floors.
 
 **Version notes.** Removing a public token is a breaking change under the SemVer-on-`0.x` policy and
