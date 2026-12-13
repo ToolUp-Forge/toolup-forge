@@ -1139,10 +1139,26 @@ let main args =
         | Error message ->
             Trace.traceError (sprintf "VerifyAll: Analyzers — %s" message)
             1
-        | Ok dll -> (Proc.exec "dotnet" [ dll; "--scan-tree"; Path.getFullName "." ] ".").ExitCode
+        | Ok dll ->
+            let rendered =
+                if Flags.has "--render" flags then
+                    (Proc.exec
+                        "dotnet"
+                        [ dll; "--emit-rules-doc"; Path.getFullName "docs/platform/analyzer-rules.md" ]
+                        ".")
+                        .ExitCode
+                else
+                    0
 
-    // Usage: `dotnet run --project Build.fsproj -- VerifyAnalyzers`, after a
-    // build of the RemotingAnalyzers pack.
+            if rendered <> 0 then
+                rendered
+            else
+                (Proc.exec "dotnet" [ dll; "--scan-tree"; Path.getFullName "." ] ".").ExitCode
+
+    // Usage: `dotnet run --project Build.fsproj -- VerifyAnalyzers [--render]`,
+    // after a build of the RemotingAnalyzers pack. `--render` first rewrites
+    // `docs/platform/analyzer-rules.md` from the rule metadata; the inventory
+    // is reconciled by hand from the findings the scan prints, never written.
     Target.create "VerifyAnalyzers" (fun _ ->
         match runVerifyAnalyzers () with
         | 0 -> ()
