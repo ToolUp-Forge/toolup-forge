@@ -504,6 +504,38 @@ let tests =
                     "the always-on list is registered once, in the approval pack"
 
                 Expect.exists regs (fun (_, r) -> r.Applied) "no applied (contract) entry was recognised"
+
+            testCase "a test file only a part pack compiles selects that pack's list, on the real tree"
+            <| fun () ->
+                // A part pack owns only its Program.fs and source-links its
+                // test files from the residue's folder, so a diff touching
+                // one of them is read by the diffed source and lands on the
+                // part pack's row, not on nothing.
+                let packs = realPackProjects ()
+
+                let m =
+                    select {
+                        Base = Some "base0"
+                        Head = Some "head0"
+                        Paths = [ "src/ToolUp.Platform.Tests/InProcess/OpenCoreVocabularyNeutralityTests.fs" ]
+                        Declared = []
+                        Packs = packs |> List.map fst
+                        Family = familyOf packs
+                        Graph = None
+                        Map = None
+                        Read = realRead
+                        ListsFile = "out/selection.lists"
+                        Command = "Select"
+                    }
+
+                Expect.isFalse m.Forced "a test file alone forces nothing"
+
+                Expect.equal
+                    (unitsFrom Source.Diffed m)
+                    [
+                        "Platform.Remoting/ToolUp.Platform.Tests.InProcess.OpenCoreVocabularyNeutralityTests.tests"
+                    ]
+                    "the part pack that compiles the file runs its list"
         ]
 
         testList "the selection" [
