@@ -31,6 +31,7 @@ module ToolUp.Platform.Tests.InProcess.FederationWireConformanceTests
 
 open System
 open System.Collections.Generic
+open System.IO
 open System.Text.Json
 open Expecto
 open ToolUp.Platform
@@ -419,6 +420,27 @@ let private verifyRejection (entry: ManifestEntry) (document: string) : unit =
 
 let private corpusShapeTests =
     testList "corpus shape" [
+        test "a directory is the specification home only when its manifest declares the specification" {
+            let root = Path.Combine(Path.GetTempPath(), $"fed-spec-home-{Guid.NewGuid():N}")
+            let fixtures = Path.Combine(root, "wire-fixtures")
+            Directory.CreateDirectory fixtures |> ignore
+
+            try
+                let manifestAt (text: string) =
+                    File.WriteAllText(Path.Combine(fixtures, "manifest.json"), text)
+
+                manifestAt """{ "specification": "some-other-wire", "formatVersion": 1 }"""
+                Expect.isFalse (isSpecHome root) "a manifest declaring another specification is not this one"
+
+                manifestAt "not json"
+                Expect.isFalse (isSpecHome root) "a manifest that does not parse is not a specification home"
+
+                manifestAt $"""{{ "specification": "{Specification}", "formatVersion": 1 }}"""
+                Expect.isTrue (isSpecHome root) "a manifest declaring the specification is its home"
+            finally
+                Directory.Delete(root, true)
+        }
+
         test "the manifest enumerates at least one vector in every family" {
             let entries, profiles = manifest ()
 
