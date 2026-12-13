@@ -44,10 +44,10 @@ let private projectDir (project: string) =
 let tests =
     testList "the pure lane's membership audit" [
         test "every Reads = [] pack row's test sources pass the grep" {
-            let pure = Gate.pureRows rows
-            Expect.isNonEmpty pure "the pure lane has members"
+            let pureRows = Gate.pureRows rows
+            Expect.isNonEmpty pureRows "the pure lane has members"
 
-            for row in pure do
+            for row in pureRows do
                 match row.Kind with
                 | LegKind.ExpectoPack project ->
                     match offendingFiles (projectDir project) with

@@ -671,11 +671,11 @@ jobs:
 
             let shim = "AgGridRuntime.js", PublishedSmoke.shimReExport "AgGridRuntime" + "\n"
 
-            let fsproj (include: string) =
+            let fsproj (includes: string) =
                 "Feliz.AgGrid.fsproj",
                 sprintf
                     "<Project><ItemGroup><Content Include=\"%s\" Exclude=\"**\\*.fs.js\" PackagePath=\"fable\\\" /></ItemGroup></Project>"
-                    include
+                    includes
 
             let packed = fsproj "**\\*.fsproj;**\\*.fs;AgGridRuntime.js"
             let unpacked = fsproj "**\\*.fsproj;**\\*.fs"
