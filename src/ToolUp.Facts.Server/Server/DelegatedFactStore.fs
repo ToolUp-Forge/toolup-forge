@@ -1400,52 +1400,42 @@ type internal DelegateTableStore(storage: IBlobStorage) =
             | _ -> return! this.Attributed(scopeId, state, periods, keep)
         }
 
-    /// Each delegate's column in the rows of a committed state a read keeps,
-    /// one array per delegate of the table in the order named, the rows read
-    /// once for all of them: each cell with the run that wrote it and what
-    /// that run mints with. A row with no value in a column has no cell in
-    /// it. A read of one `subject` at the table's level reads the blocks that
-    /// hold it.
-    member this.Columns
+    /// The rows of a committed state a read keeps, each with the run that
+    /// wrote it and what that run mints with. A read of one `subject` at the
+    /// table's level reads the blocks that hold it.
+    member this.Kept
         (
             scopeId: string,
-            delegates: DelegateFact list,
             state: DelegateTableState,
             periods: TemporalExtent option,
             subject: string list option,
             keep: DelegateStoredRow -> bool
-        ) : Async<Result<DelegateMintedRow array list, string>> =
-        async {
-            let! attributed =
-                match subject with
-                | Some subject -> this.SubjectAttributed(scopeId, state, periods, subject, keep)
-                | None -> this.Attributed(scopeId, state, periods, keep)
+        ) : Async<Result<(DelegateStoredRow * DelegateRun * DelegateRunMinting) array, string>> =
+        match subject with
+        | Some subject -> this.SubjectAttributed(scopeId, state, periods, subject, keep)
+        | None -> this.Attributed(scopeId, state, periods, keep)
 
-            match attributed with
-            | Error e -> return Error e
-            | Ok attributed ->
-                let cellsOf (delegateFact: DelegateFact) =
-                    let column = delegateFact.Query.ValueColumn
-
-                    attributed
-                    |> Array.choose (fun (row, writer, minting) ->
-                        row.Values
-                        |> Map.tryFind column
-                        |> Option.map (fun value -> {
-                            Row = {
-                                Subject = row.Subject
-                                Period = row.Period
-                                Value = value
-                            }
-                            Run = writer
-                            Minting = minting
-                        }))
-
-                return Ok(List.map cellsOf delegates)
-        }
+    /// The delegate's cell in a kept row, with the run that wrote it and what
+    /// that run mints with; `None` when the row holds no value in its column.
+    static member Cell
+        (delegateFact: DelegateFact)
+        (row: DelegateStoredRow, writer: DelegateRun, minting: DelegateRunMinting)
+        : DelegateMintedRow option =
+        row.Values
+        |> Map.tryFind delegateFact.Query.ValueColumn
+        |> Option.map (fun value -> {
+            Row = {
+                Subject = row.Subject
+                Period = row.Period
+                Value = value
+            }
+            Run = writer
+            Minting = minting
+        })
 
     /// The delegate's column in the rows of a committed state a read keeps
-    /// (`Columns`, for the one delegate).
+    /// (`Kept`): each cell with the run that wrote it and what that run mints
+    /// with. A row with no value in the column has no cell in it.
     member this.Cells
         (
             scopeId: string,
@@ -1456,8 +1446,8 @@ type internal DelegateTableStore(storage: IBlobStorage) =
             keep: DelegateStoredRow -> bool
         ) : Async<Result<DelegateMintedRow array, string>> =
         async {
-            let! columns = this.Columns(scopeId, [ delegateFact ], state, periods, subject, keep)
-            return columns |> Result.map List.exactlyOne
+            let! kept = this.Kept(scopeId, state, periods, subject, keep)
+            return kept |> Result.map (Array.choose (DelegateTableStore.Cell delegateFact))
         }
 
     /// The provenance a committed run was opened with: `ComputedRun` when it
@@ -2010,6 +2000,223 @@ type internal DelegatedPoint =
     /// The table answered: an `AsOf` read, or its refusal.
     | Answered of Fact list
 
+/// A coarse-grain read of a delegated table, summed in one pass over the
+/// rows it keeps: each cell placed in its bucket as it is met, and of each
+/// head only its contributor kept. Each bucket answers exactly what summing
+/// the row read's heads would, or the read is declined.
+[<RequireQualifiedAccess>]
+module internal DelegateBuckets =
+
+    /// `decimal`'s largest mantissa, 2^96 - 1.
+    let private mantissaMax = Numerics.BigInteger Decimal.MaxValue
+
+    /// A value's mantissa, without its sign, and its scale.
+    let private partsOf (value: decimal) : Numerics.BigInteger * int =
+        let bits = Decimal.GetBits value
+
+        let mantissa =
+            (Numerics.BigInteger(uint32 bits[2]) <<< 64)
+            + (Numerics.BigInteger(uint32 bits[1]) <<< 32)
+            + Numerics.BigInteger(uint32 bits[0])
+
+        mantissa, (bits[3] >>> 16) &&& 0xFF
+
+    /// One head placed in a bucket: what the bucket's checks and its
+    /// contributor need of it.
+    [<Struct>]
+    type private Placed = {
+        Path: string list
+        From: DateTime
+        To: DateTime
+        Label: string option
+        Contributor: FactBucketContributor
+    }
+
+    /// One bucket while its heads are met.
+    type private Summing(subject: SubjectRef, from: DateTime, until: DateTime) =
+        let placed = ResizeArray<Placed>()
+        let mutable numeric = true
+        let mutable fits = true
+        let mutable sum = 0m
+        let mutable scale = 0
+        // The sum of the absolute values at the largest scale met: while it
+        // fits the mantissa, every partial sum is a `decimal` without
+        // rounding.
+        let mutable absolute = Numerics.BigInteger.Zero
+        let mutable asOf = DateTime.MaxValue
+
+        member _.Add(row: FactSurfaceRow) =
+            placed.Add {
+                Path = row.Member.Subject.Path
+                From = row.Member.PeriodFrom
+                To = row.Member.PeriodTo
+                Label = row.Label
+                Contributor = {
+                    FactId = row.Member.FactId
+                    Disclosure = row.Disclosure
+                }
+            }
+
+            if row.Member.AsOf < asOf then
+                asOf <- row.Member.AsOf
+
+            match row.Member.Magnitude with
+            | None -> numeric <- false
+            | Some value when numeric && fits ->
+                let mantissa, s = partsOf value
+
+                if s > scale then
+                    absolute <- absolute * Numerics.BigInteger.Pow(Numerics.BigInteger 10, s - scale)
+                    scale <- s
+
+                absolute <- absolute + mantissa * Numerics.BigInteger.Pow(Numerics.BigInteger 10, scale - s)
+
+                if absolute > mantissaMax then
+                    fits <- false
+                else
+                    sum <- sum + value
+            | Some _ -> ()
+
+        /// The bucket's row at `grain`; `None` where it cannot be answered
+        /// exactly: two heads of one subject overlapping in it, heads whose
+        /// labels differ at the table's own period, or a sum `decimal` would
+        /// round.
+        member _.Row(grain: string) : FactBucketRow option =
+            // By period start, then content address: the contributors' order,
+            // in which a head that starts before the latest end met of its
+            // own subject overlaps it.
+            placed.Sort(fun a b ->
+                match compare a.From b.From with
+                | 0 -> String.CompareOrdinal(a.Contributor.FactId, b.Contributor.FactId)
+                | c -> c)
+
+            let ends =
+                Collections.Generic.Dictionary<string list, DateTime>(HashIdentity.Structural)
+
+            let mutable overlaps = false
+
+            for head in placed do
+                match ends.TryGetValue head.Path with
+                | true, latest ->
+                    if head.From < latest then
+                        overlaps <- true
+
+                    if head.To > latest then
+                        ends[head.Path] <- head.To
+                | _ -> ends[head.Path] <- head.To
+
+            let label =
+                if grain <> FactPeriodGrain.Native then
+                    Some(FactPeriodGrain.label grain from)
+                elif placed.TrueForAll(fun h -> h.Label = placed[0].Label) then
+                    Some placed[0].Label
+                else
+                    None
+
+            match label with
+            | Some label when not overlaps && (fits || not numeric) ->
+                Some {
+                    Subject = subject
+                    PeriodFrom = from
+                    PeriodTo = until
+                    Label = label
+                    Sum = if numeric then Some sum else None
+                    AsOf = asOf
+                    Contributors = List.init placed.Count (fun i -> placed[i].Contributor)
+                }
+            | _ -> None
+
+    /// The buckets of `grouping` each of `reads` (a metric of the table, its
+    /// delegate and the lineage it was selected through) sums the cells of
+    /// `kept` into, in the order named: each cell as the row of the fact a
+    /// quote of it mints (`DelegateMint.surfaceRow`), placed in the bucket of
+    /// the grain its period starts in under its path truncated to the
+    /// grouping's depth, one row per non-empty bucket and subject, ordered by
+    /// subject path, then bucket start. One pass over `kept`; of each head only
+    /// its contributor and what the checks need are kept.
+    /// `None` when a cell straddles its bucket's end, or a bucket cannot be
+    /// answered exactly (`Summing.Row`).
+    let sum
+        (grouping: FactBucketGrouping)
+        (reads: (MetricRef * DelegateFact * string option) list)
+        (kept: (DelegateStoredRow * DelegateRun * DelegateRunMinting) array)
+        : FactBucketRow list list option =
+        let reads =
+            reads
+            |> List.map (fun (_, d, imported) ->
+                d,
+                imported |> Option.map (Imported >> Fact.methodIdentity),
+                Collections.Generic.Dictionary<string list * DateTime, Summing>(HashIdentity.Structural))
+            |> Array.ofList
+
+        let mutable straddles = false
+        let mutable i = 0
+
+        while not straddles && i < kept.Length do
+            for d, lineage, buckets in reads do
+                match DelegateTableStore.Cell d kept[i] with
+                | None -> ()
+                | Some cell ->
+                    let row = DelegateMint.surfaceRow d cell
+
+                    if lineage |> Option.forall ((=) row.Member.MethodIdentity) then
+                        let from, until =
+                            FactPeriodGrain.bucketOf grouping.Grain row.Member.PeriodFrom
+                            |> Option.defaultValue (row.Member.PeriodFrom, row.Member.PeriodTo)
+
+                        if row.Member.PeriodTo > until then
+                            straddles <- true
+                        else
+                            let path =
+                                match grouping.SubjectDepth with
+                                | Some depth -> List.truncate depth row.Member.Subject.Path
+                                | None -> row.Member.Subject.Path
+
+                            let key = path, from
+
+                            let bucket =
+                                match buckets.TryGetValue key with
+                                | true, bucket -> bucket
+                                | _ ->
+                                    let bucket =
+                                        Summing(
+                                            {
+                                                Hierarchy = row.Member.Subject.Hierarchy
+                                                Path = path
+                                            },
+                                            from,
+                                            until
+                                        )
+
+                                    buckets[key] <- bucket
+                                    bucket
+
+                            bucket.Add row
+
+            i <- i + 1
+
+        if straddles then
+            None
+        else
+            let answered =
+                reads
+                |> Array.map (fun (_, _, buckets) ->
+                    let rows =
+                        buckets
+                        |> Seq.sortBy _.Key
+                        |> Seq.map (fun kv -> kv.Value.Row grouping.Grain)
+                        |> List.ofSeq
+
+                    if List.forall Option.isSome rows then
+                        Some(List.map Option.get rows)
+                    else
+                        None)
+
+            if Array.forall Option.isSome answered then
+                Some(answered |> Array.map Option.get |> List.ofArray)
+            else
+                None
+
 /// The `IFactStore` decorator a delegated metric is read through. A
 /// delegated metric's point and population reads are pushed down to
 /// its table and the rows returned are minted as ordinary facts; every
@@ -2042,6 +2249,13 @@ type internal DelegatedPoint =
 /// its rows, each cell as the row of the fact a quote of it would mint, and
 /// no fact made or stored. A point read the table answers is declined:
 /// `Query` answers it by minting what it quotes.
+///
+/// **The bucketed read** (`IFactBucketRowRead`) is the row read summed: a
+/// metric the inner store answers is the inner store's own bucketed read, and
+/// is declined where the inner store offers none; a metric a delegated table
+/// answers is summed in one pass over the rows the read keeps, each bucket
+/// carrying every cell summed into it as a contributor, and declined wherever
+/// the sum could differ from summing the row read's heads.
 type DelegatedFactStore
     internal
     (
@@ -2416,19 +2630,17 @@ type DelegatedFactStore
                         return DelegatedPoint.Answered(inLineage imported factIdentity facts)
         }
 
-    /// The cells a read naming a branch reads from one delegated table, for
-    /// each of `reads` (delegates of that table) in the order named, the
-    /// table's rows read once for all of them: the rows under the branch
-    /// whose periods overlap the read's. `None` when the table never
-    /// committed: the inner store answers (empty), as it does a point read.
-    let branchCells
+    /// The rows a read naming a branch keeps of `d`'s table, read once for
+    /// every delegate of the table: the rows under the branch whose periods
+    /// overlap the read's, each with the run that wrote it and what that run
+    /// mints with. `None` when the table never committed: the inner store
+    /// answers (empty), as it does a point read.
+    let branchKept
         (scope: ResolvedScope)
         (query: FactQuery)
-        (reads: DelegateFact list)
-        : Async<DelegateMintedRow array list option> =
+        (d: DelegateFact)
+        : Async<(DelegateStoredRow * DelegateRun * DelegateRunMinting) array option> =
         async {
-            let d = List.head reads
-
             let! state =
                 match query.AsOf with
                 | None -> tables.Current(scope.ScopeId, d.TableId) |> orFault d
@@ -2436,7 +2648,7 @@ type DelegatedFactStore
 
             match state with
             | None when query.AsOf.IsNone -> return None
-            | None -> return Some(reads |> List.map (fun _ -> [||]))
+            | None -> return Some [||]
             | Some state ->
                 let admits = FactQuery.admitsSubject query
 
@@ -2455,11 +2667,11 @@ type DelegatedFactStore
                     |> Option.bind _.PathPrefix
                     |> Option.filter (fun p -> List.length p = d.Query.Level)
 
-                let! columns =
-                    tables.Columns(scope.ScopeId, reads, state, query.PeriodOverlaps, subject, keep)
+                let! kept =
+                    tables.Kept(scope.ScopeId, state, query.PeriodOverlaps, subject, keep)
                     |> orFault d
 
-                return Some columns
+                return Some kept
         }
 
     /// A read naming a branch the delegate's table answers: the rows under
@@ -2473,12 +2685,13 @@ type DelegatedFactStore
         (query: FactQuery)
         : Async<Fact list option> =
         async {
-            let! columns = branchCells scope query [ d ]
+            let! kept = branchKept scope query d
 
             return
-                columns
-                |> Option.map (fun columns ->
-                    List.exactlyOne columns
+                kept
+                |> Option.map (fun kept ->
+                    kept
+                    |> Array.choose (DelegateTableStore.Cell d)
                     |> Array.map (fun minted ->
                         DelegateMint.reconstruct
                             (DelegateMint.draft minted.Minting d minted.Run (MintedRow minted.Row))
@@ -2559,17 +2772,22 @@ type DelegatedFactStore
         | _ -> return None
     }
 
-    /// The rows of each of `metrics` under `query`, in the order named: the
-    /// metrics a delegated table answers read from it, the table's rows read
-    /// once for every metric it holds, each cell as the row of the fact a
-    /// quote of it mints and none of them minted; every other metric from
-    /// `innerRows`. `None` when any metric cannot be answered as rows.
-    let rowsOf
+    /// The answer of each of `metrics` under `query`, in the order named: the
+    /// metrics a delegated table answers from `fromTable`, given that table's
+    /// reads (each metric with its delegate and the lineage it was selected
+    /// through) and the rows the read keeps, read once for every metric it
+    /// holds; every other metric from `fromInner`. `None` when any metric
+    /// cannot be answered.
+    let routed
         (scope: ResolvedScope)
         (query: FactQuery)
         (metrics: MetricRef list)
-        (innerRows: MetricRef list -> Async<(MetricRef * FactSurfaceRow list) list option>)
-        =
+        (fromTable:
+            (MetricRef * DelegateFact * string option) list
+                -> (DelegateStoredRow * DelegateRun * DelegateRunMinting) array
+                -> 'T list option)
+        (fromInner: MetricRef list -> Async<(MetricRef * 'T) list option>)
+        : Async<(MetricRef * 'T) list option> =
         async {
             let! routes =
                 metrics
@@ -2593,40 +2811,111 @@ type DelegatedFactStore
                     delegated
                     |> List.groupBy (fun (_, d, _) -> d.TableId, d.Query.Hierarchy, d.Query.Level)
                     |> List.map (fun (_, reads) -> async {
-                        match! branchCells scope query (reads |> List.map (fun (_, d, _) -> d)) with
+                        let _, d, _ = List.head reads
+
+                        match! branchKept scope query d with
                         // Never committed: the inner store answers these.
-                        | None -> return []
-                        | Some columns ->
+                        | None -> return Some []
+                        | Some kept ->
                             return
-                                List.map2
-                                    (fun (metric, d, imported) (cells: DelegateMintedRow array) ->
-                                        metric,
-                                        cells
-                                        |> Array.map (DelegateMint.surfaceRow d)
-                                        |> List.ofArray
-                                        |> inLineage imported _.Member.MethodIdentity)
-                                    reads
-                                    columns
+                                fromTable reads kept
+                                |> Option.map (List.map2 (fun (metric, _, _) answer -> metric, answer) reads)
                     })
                     |> Async.Sequential
 
-                let fromTables = fromTables |> Seq.concat |> Map.ofSeq
+                if fromTables |> Array.exists Option.isNone then
+                    return None
+                else
+                    let fromTables = fromTables |> Seq.collect Option.get |> Map.ofSeq
 
-                match! innerRows (metrics |> List.filter (fromTables.ContainsKey >> not)) with
-                | None -> return None
-                | Some fromInner ->
-                    let fromInner = Map.ofList fromInner
+                    match! fromInner (metrics |> List.filter (fromTables.ContainsKey >> not)) with
+                    | None -> return None
+                    | Some answered ->
+                        let answered = Map.ofList answered
 
-                    return
-                        Some(
-                            metrics
-                            |> List.map (fun metric ->
-                                metric,
-                                fromTables
-                                |> Map.tryFind metric
-                                |> Option.defaultWith (fun () -> fromInner[metric]))
-                        )
+                        return
+                            Some(
+                                metrics
+                                |> List.map (fun metric ->
+                                    metric,
+                                    fromTables
+                                    |> Map.tryFind metric
+                                    |> Option.defaultWith (fun () -> answered[metric]))
+                            )
         }
+
+    /// The rows of each of `metrics` under `query`, in the order named
+    /// (`routed`): a delegated table's cells each as the row of the fact a
+    /// quote of it mints, none of them minted; every other metric from
+    /// `innerRows`.
+    let rowsOf
+        (scope: ResolvedScope)
+        (query: FactQuery)
+        (metrics: MetricRef list)
+        (innerRows: MetricRef list -> Async<(MetricRef * FactSurfaceRow list) list option>)
+        =
+        routed
+            scope
+            query
+            metrics
+            (fun reads kept ->
+                reads
+                |> List.map (fun (_, d, imported) ->
+                    kept
+                    |> Array.choose (DelegateTableStore.Cell d)
+                    |> Array.map (DelegateMint.surfaceRow d)
+                    |> List.ofArray
+                    |> inLineage imported _.Member.MethodIdentity)
+                |> Some)
+            innerRows
+
+    // Whether the registry declares `metric` additive, the declaration a
+    // grouping that sums its heads needs.
+    let declaredAdditive (metric: MetricRef) : bool =
+        match
+            registry
+            |> Option.bind (fun r -> r.TryGetMetric metric.Value)
+            |> Option.bind _.RollUp
+        with
+        | Some(Additive _) -> true
+        | _ -> false
+
+    // The inner store's buckets of `metrics`, where it offers the read.
+    let innerBucketRows
+        (scope: ResolvedScope)
+        (query: FactQuery)
+        (grouping: FactBucketGrouping)
+        (metrics: MetricRef list)
+        =
+        async {
+            match metrics, inner with
+            | [], _ -> return Some []
+            | _, (:? IFactBucketRowRead as buckets) ->
+                match! buckets.QueryBucketRows(scope, query, metrics, grouping) with
+                | Some groups when List.map fst groups = metrics -> return Some groups
+                | _ -> return None
+            | _ -> return None
+        }
+
+    /// The buckets of `grouping` each of `metrics`' heads under `query` are
+    /// summed into, in the order named (`routed`): a delegated table's summed
+    /// in one pass over the rows the read keeps (`DelegateBuckets.sum`), every
+    /// other metric the inner store's. Declined for a grain not offered, and
+    /// for a grouping that sums a metric the registry does not declare
+    /// additive, before anything is read.
+    let bucketRows
+        (scope: ResolvedScope)
+        (query: FactQuery)
+        (metrics: MetricRef list)
+        (grouping: FactBucketGrouping)
+        : Async<(MetricRef * FactBucketRow list) list option> =
+        if
+            not (List.contains grouping.Grain FactPeriodGrain.all)
+            || (FactBucketGrouping.sums grouping && not (List.forall declaredAdditive metrics))
+        then
+            async.Return None
+        else
+            routed scope query metrics (DelegateBuckets.sum grouping) (innerBucketRows scope query grouping)
 
     let seriesRows (scope: ResolvedScope) (query: FactQuery) : Async<FactSurfaceRow list option> = async {
         match query.Metric with
@@ -2970,6 +3259,15 @@ type DelegatedFactStore
     interface IFactSliceRowRead with
         member _.QuerySliceRows(scope: ResolvedScope, query: FactQuery, metrics: MetricRef list) =
             declineOnFault (rowsOf scope query metrics (innerSliceRows scope query))
+
+    // The browse's coarse-grain read. A metric no delegate answers is the
+    // inner store's to sum, where it can: the decorator never hides the inner
+    // store's bucketed read.
+    interface IFactBucketRowRead with
+        member _.QueryBucketRows
+            (scope: ResolvedScope, query: FactQuery, metrics: MetricRef list, grouping: FactBucketGrouping)
+            =
+            declineOnFault (bucketRows scope query metrics grouping)
 
     interface IFactStore with
         // Writes are the inner store's: a delegate never intercepts an

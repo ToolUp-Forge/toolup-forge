@@ -134,3 +134,58 @@ Nothing, to keep the behaviour. A custom `IFactStore` over a database can implem
 `IFactBucketRowRead` to have its coarse-grain reads summed where its data is; it must return every
 contributor of every bucket and decline wherever its answer could differ from summing the heads its
 row read returns.
+
+## Phase 1650 — A delegated table summed in one pass
+
+**Status:** additive. No signature moves. `DelegatedFactStore` now implements `IFactBucketRowRead`, so
+the sentence above saying the delegated store reads as before no longer holds for it: a coarse-grain
+read of a delegated table is summed by the decorator, and a read of any other table is the inner
+store's own bucketed read (declined over an inner store that offers none).
+
+**The mechanism is this page's.** The decorator reads the rows the row read would keep, once for every
+metric of the table the read names, and places each cell in its bucket as it meets it. Every bucket
+carries its contributors: the id and classification of the row the row read returns for that cell, so
+the gate is handed exactly what the engine path hands it, and the answers, withheld buckets, policies
+and audit rows are the engine path's under each gate configuration in the table above. No fact is made
+and nothing is asserted into the inner store.
+
+**The subject level is grouped in the one pass.** A grouping that names a `SubjectDepth` truncates each
+cell's path as the cell is placed, at the table's own period and at a coarser grain, under the same
+additivity rule as the PostgreSQL store. It is not declined: the grouping costs one key per cell, and
+the overlap check still runs per original subject, so two sibling skus' days in one brand bucket are a
+sum and not an overlap.
+
+**When it declines**, the browse sums the row read's heads as before: a grain not offered; a grouping
+that sums a metric the registry does not declare additive; a cell straddling its bucket's end; two
+cells of one subject overlapping in a bucket; cells with different labels in one bucket at the table's
+own period; a sum a `decimal` would round (the sum of absolute values at the largest scale past the
+mantissa, as the PostgreSQL store decides it); a query shape its row read declines; and a fault met
+while reading.
+
+**What it costs.** A table of 100 shops (ten regions) over 156 ISO weeks from Monday 1 January 2024,
+two columns, 109,200 rows, written in one run and compacted; the decorator over the PostgreSQL store;
+a weekly series of one metric, the input written outside the timed section, two warm-up reads, then
+the median of five. "Table reads" are blobs read under the table's layout by a fresh decorator; "rows"
+are what the store returned to the browse.
+
+| Read | Path | Table reads | Rows returned | Median | Allocated |
+|---|---|---|---|---|---|
+| One shop | before (engine) | 20 | 1,092 heads | 10.2 ms | 12.3 MB |
+| | after, engine | 20 | 1,092 heads | 12.3 ms | 12.3 MB |
+| | after, bucketed | 20 | 156 buckets (1,092 contributors) | 10.0 ms | 11.2 MB |
+| One region | before (engine) | 142 | 10,920 heads | 1,016.4 ms | 653.3 MB |
+| | after, engine | 142 | 10,920 heads | 1,067.2 ms | 651.8 MB |
+| | after, bucketed | 142 | 1,560 buckets (10,920 contributors) | 1,031.1 ms | 639.6 MB |
+| The whole table (a view's input read) | before (engine) | 142 | 109,200 heads | 2,307.3 ms | 1,850.3 MB |
+| | after, engine | 142 | 109,200 heads | 2,480.3 ms | 1,852.2 MB |
+| | after, bucketed | 142 | 15,600 buckets (109,200 contributors) | 2,118.9 ms | 1,713.6 MB |
+
+The rows the browse holds fall sevenfold, and with them what it groups and sums; the read itself
+costs about what it did, and the reason is measured beside it. The store's own read of the whole table
+alone, before the browse sees it, takes a median 1,319.5 ms and 919.7 MB as rows and 1,282.0 ms and
+992.8 MB as buckets; of one region, 993.6 ms and 585.6 MB as rows. Two costs dominate, and neither is
+the sum's: a branch above the table's level reads every row of the table (a region reads what the
+whole table reads, 142 blobs, before it keeps a tenth of them), and each cell's content address is
+computed, on both paths, because the contributor carries the id the gate judges and audits. The times
+are against a database shared with other work and move between runs; the table reads and the rows
+returned are the stable figures.

@@ -1123,6 +1123,34 @@ because the id is what the gate judges and audits. Over one instance, a fact rea
 reads the head again for each metric and takes its blocks from the instance's cache; the row read reads
 each once.
 
+### A coarse-grain read of a delegated table is summed in one pass
+
+A series or a view's input read at a coarser period grain (`FactPeriodGrain.IsoWeek`,
+`FactPeriodGrain.CalendarMonth`) asks the store for buckets when it offers the bucketed read
+(`IFactBucketRowRead`) and the gate judges rows. `DelegatedFactStore` offers it:
+
+- **A metric no delegate answers** is the inner store's own bucketed read, so `PostgresFactStore` keeps
+  summing in the database under the decorator. Over an inner store with no bucketed read the decorator
+  declines, and the browse sums the heads of the row read itself.
+- **A branch of a delegated table** is summed in one pass over the rows the read keeps, read once for
+  every metric the read names that the table holds. Each cell is placed in the bucket its period starts
+  in, under its subject (or the subject truncated to the grouping's level), and only its contributor is
+  kept: the id and classification of the row the row read would have returned for it. No fact is made,
+  nothing is asserted into the inner store and no head list is built.
+
+A grouping to a coarser subject level (`FactBucketGrouping.SubjectDepth`) is grouped in the same pass.
+The decorator declines, and the browse sums the row read's heads as before, wherever the sum could
+differ from that: a grain it does not offer, a grouping that sums a metric the registry does not
+declare additive, a cell straddling its bucket's end, two cells of one subject overlapping in a bucket,
+cells with different labels in one bucket at the table's own period, and a sum a `decimal` would round.
+The answers, withheld buckets, policies and audit rows are the engine path's under every gate
+configuration, because the gate is handed every contributor's id and classification.
+
+The pass saves what the browse held and grouped per head; it does not save reading the table, nor each
+cell's content address, which the contributor carries for the gate. See
+[the bucketed row read](../migrations/1649-bucketed-row-read.md#phase-1650--a-delegated-table-summed-in-one-pass)
+for the measurement.
+
 ## Reading a deployment's storage transactions
 
 A deployment that loads a table a day at a time pays for each day in blob storage transactions. Read a
