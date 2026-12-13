@@ -1107,22 +1107,26 @@ row per classification of the heads it summed, carrying the classification, its 
 and its count. What the server holds is those groups and those classes, not a row or an id per
 head, so a read past `MaxViewInputCells` in heads and under it in groups is served.
 
-The browse asks the gate about one fact per classification, the representative, at the browse
-surface (`FactDisclosureGate.Read`), and serves the store's groups only when every class is
-admitted, the gate's taint configuration cannot taint a figure, and no admitted class owes an
-access row for a contributing party. A classification decides a verdict the same for every head
-that carries it only under those conditions, so the answer is then the one the heads would
-give. The groups go through the view's pipeline unchanged, each as one cell under its group's
-least subject, so the pipeline's own `groupBy` sums the same partial sums in the same order.
-Otherwise, and where the store declines (a head with no classification column, a sum a
-`decimal` would round, a subject the store and .NET order differently), the view reads its heads
-as before, and a refusal of that read past the ceiling says why the store's result was not used:
-the view's pipeline, a withheld classification, the taint configuration (which a composed
-declassification budget acts through), an owed access row, a ranking the view reads, or the
-store. A representative the gate denied is audited once and is not judged again on the row
-path. The plain table series, a coarse-grain read that is not a view's leading roll-up, a
+Whether the store's groups are served is the disclosure gate's verdict on the classes
+(`IFactClassDisclosureGate.JudgeClasses`, which the platform gate offers), not the browse's: the
+browse takes the store's groups only when the store offers the grouped read, the gate offers the
+class verdict, and the gate admits. The platform gate admits a class read only where judging every
+head it counts would disclose each and write no audit row, so the answer is the one the heads would
+give: no declassification budget is composed (it charges each figure's own crossings), no class is
+withheld for the purpose claim or the viewer, no class carries a contributing party's data (whose
+access row names the figure), and the taint configuration cannot taint a figure (a walk reaches a
+figure by its id). A class verdict writes no audit row and charges no budget either way; the heads
+are audited and charged where they are judged. A gate that does not offer the class verdict (a
+deployment's decorator) is judged head by head. The groups go through the view's pipeline
+unchanged, each as one cell under its group's least subject, so the pipeline's own `groupBy` sums
+the same partial sums in the same order. Otherwise, and where the store declines (a head with no
+classification column, a sum a `decimal` would round, a subject the store and .NET order
+differently), the view reads its heads as before, and a refusal of that read past the ceiling says
+why the store's result was not used: the view's pipeline, the gate's reason (a composed budget, a
+withheld classification, an owed access row, the taint configuration), a ranking the view reads, or
+the store. The plain table series, a coarse-grain read that is not a view's leading roll-up, a
 `view:` citation re-check and the `view_<id>` tools read as before. See
-`docs/migrations/1649-bucketed-row-read.md`.
+`docs/migrations/1649-bucketed-row-read.md` and `docs/migrations/1712-the-gate-judges-class-reads.md`.
 
 ### A presentation request names a view: a stored page draws a view's series (Phase 1353)
 

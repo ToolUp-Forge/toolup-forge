@@ -98,6 +98,7 @@
         <Compile Include="Contracts\IDisclosureTaintIndexSourceContract.fs" />
         <Compile Include="Contracts\IHeldFactDisclosureGateContract.fs" />
         <Compile Include="Contracts\IHeldFactRowDisclosureGateContract.fs" />
+        <Compile Include="Contracts\IFactClassDisclosureGateContract.fs" />
         <Compile Include="Contracts\IFactSeriesRowReadContract.fs" />
         <Compile Include="Contracts\IFactSliceRowReadContract.fs" />
         <Compile Include="Contracts\IFactBucketRowReadContract.fs" />
