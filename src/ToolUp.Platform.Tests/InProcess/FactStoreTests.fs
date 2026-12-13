@@ -1859,6 +1859,20 @@ let metricSurfaceTests =
                     "the read rebuilt it in the current format"
         }
 
+        testCase "a snapshot's bytes do not depend on the order its rows were folded in"
+        <| fun () ->
+            let heads = [ for i in 0..9 -> headAt "elasticity" i ]
+
+            let encoded (facts: Fact list) =
+                FactSurfaceFold.applyFacts "elasticity" facts (emptySnapshot 8)
+                |> fst
+                |> FactSurfaceCodec.encode
+
+            Expect.equal
+                (encoded (List.rev heads))
+                (encoded heads)
+                "the same heads render the same bytes whatever order they arrive in"
+
         testCase "the parse cache is bounded in entries and bytes and evicts oldest first"
         <| fun () ->
             let snapshotOf (rows: int) =
