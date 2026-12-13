@@ -5330,6 +5330,125 @@ let private grainTests =
     ]
 
 
+// ─── A view's leading roll-up ────────────────────────────────────────
+
+/// The roll-up a store's grouped read may answer in a pipeline's place.
+module private LeadingRollUp =
+    open Fuaran.Core
+    open Fuaran.Compute
+
+    let tests =
+        let levels = [ "brand"; "sku" ]
+        let metrics = [ "units"; "revenue" ]
+        let period = [ FactBrowseSlice.FromColumn; FactBrowseSlice.ToColumn ]
+
+        let sumOf (metric: string) : Agg = { Name = metric; Fn = Sum; Of = metric }
+        let byBrand = GroupBy("brand" :: period, [ sumOf "units" ])
+
+        let planned grain pipeline =
+            PipelineTool.leadingRollUp levels metrics grain pipeline
+
+        let native = planned FactPeriodGrain.Native
+
+        let refused (reason: string) (answer: Result<int, string>) =
+            match answer with
+            | Ok depth -> failtestf "planned to depth %d, and should have been refused" depth
+            | Error e -> Expect.stringContains e reason "refused naming why"
+
+        testList "a view's leading roll-up" [
+            testCase "a groupBy of the leading subject levels and the period, summing read metrics, is a roll-up"
+            <| fun _ ->
+                Expect.equal (native [ byBrand ]) (Ok 1) "to the brand"
+
+                Expect.equal
+                    (native [ GroupBy([ "sku"; "brand" ] @ period, [ sumOf "units"; sumOf "revenue" ]) ])
+                    (Ok 2)
+                    "to the sku, its keys in any order"
+
+                Expect.equal (native [ GroupBy(period, [ sumOf "revenue" ]) ]) (Ok 0) "to the whole table"
+
+            testCase "a filter on a kept key and a define before it are passed over"
+            <| fun _ ->
+                let define =
+                    Define {
+                        Name = "chosen"
+                        Params = []
+                        Body = Lit(Str "b01")
+                    }
+
+                Expect.equal
+                    (native [ define; Filter(Binary(Eq, Col "brand", Call("chosen", []))); byBrand ])
+                    (Ok 1)
+                    "the filter keeps or drops whole groups"
+
+            testCase "a filter on a column the groupBy does not keep refuses"
+            <| fun _ ->
+                native [ Filter(Binary(Eq, Col "sku", Lit(Str "s1"))); byBrand ]
+                |> refused "a filter before its groupBy reads the column 'sku'"
+
+                native [ Filter(Binary(Gt, Col "units", Lit(Int 0))); byBrand ]
+                |> refused "reads the column 'units'"
+
+            testCase "a step other than a filter before the groupBy refuses, naming the step"
+            <| fun _ ->
+                for step, tag in
+                    [
+                        Derive("x", Col "units"), "derive"
+                        Project [ "brand", "brand" ], "project"
+                        Distinct, "distinct"
+                        Limit(Slot.Lit 10, Slot.Lit 0), "limit"
+                    ] do
+                    native [ step; byBrand ]
+                    |> refused (sprintf "its first step after any filter is a %s, not a groupBy" tag)
+
+                native [ Filter(Binary(Eq, Col "brand", Lit(Str "b01"))) ]
+                |> refused "it has no groupBy"
+
+                native [] |> refused "it has no groupBy"
+
+            testCase "a groupBy that keeps a level out of order, or drops the period, refuses"
+            <| fun _ ->
+                native [ GroupBy("sku" :: period, [ sumOf "units" ]) ]
+                |> refused "its groupBy keeps the column 'sku'"
+
+                native [ GroupBy([ "brand"; FactBrowseSlice.FromColumn ], [ sumOf "units" ]) ]
+                |> refused (sprintf "does not keep the column '%s', so it sums across periods" FactBrowseSlice.ToColumn)
+
+                native [ GroupBy("brand" :: "channel" :: period, [ sumOf "units" ]) ]
+                |> refused "its groupBy keeps the column 'channel'"
+
+            testCase "an aggregate other than a sum of a read metric refuses"
+            <| fun _ ->
+                native [
+                    GroupBy(
+                        "brand" :: period,
+                        [
+                            {
+                                Name = "units"
+                                Fn = Mean
+                                Of = "units"
+                            }
+                        ]
+                    )
+                ]
+                |> refused "its aggregate 'units' is not a sum of a metric the view reads"
+
+                native [ GroupBy("brand" :: period, [ sumOf "cost" ]) ]
+                |> refused "its aggregate 'cost' is not a sum"
+
+            testCase "the period label is a key only at a grain coarser than the table's own"
+            <| fun _ ->
+                let labelled =
+                    GroupBy("brand" :: period @ [ FactBrowseSlice.LabelColumn ], [ sumOf "units" ])
+
+                native [ labelled ]
+                |> refused (sprintf "its groupBy keeps the column '%s'" FactBrowseSlice.LabelColumn)
+
+                Expect.equal (planned FactPeriodGrain.IsoWeek [ labelled ]) (Ok 1) "at the iso week"
+                Expect.equal (planned FactPeriodGrain.IsoWeek [ byBrand ]) (Ok 1) "and without the label"
+        ]
+
+
 let tests =
     testList "Phase 895 — fact browse surface" [
         boundedTests
@@ -5354,4 +5473,5 @@ let tests =
         viewInputScaleTests
         viewInputParityTests
         grainTests
+        LeadingRollUp.tests
     ]

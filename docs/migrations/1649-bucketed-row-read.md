@@ -189,3 +189,89 @@ whole table reads, 142 blobs, before it keeps a tenth of them), and each cell's 
 computed, on both paths, because the contributor carries the id the gate judges and audits. The times
 are against a database shared with other work and move between runs; the table reads and the rows
 returned are the stable figures.
+
+## Phase 1658 — a view's leading roll-up is answered by the store
+
+### What changes
+
+A view-sourced series whose view's pipeline begins by rolling its table up is answered from the
+store's groups rather than its heads. The roll-up is any filters on the columns it keeps, then one
+`groupBy` whose keys are the table's leading subject levels and the period (and, at a coarser grain,
+its label), every aggregate a `sum` of a metric the view reads; `PipelineTool.leadingRollUp` decides
+it, purely, and says why a pipeline has none. A store that offers the new optional seam
+`IFactBucketClassRead` answers it with `QueryBucketClasses`: per metric, each group's exact sum, its
+heads, how many of them hold a number, the least subject among them and its oldest `AsOf`, and one
+row per classification of the heads summed (the classification, its least fact id, its count).
+`PostgresFactStore` implements it in one statement, `GROUPING SETS` over the buckets and over the
+metric and classification. No existing type gains a member or a field: the seam is a new interface
+beside `IFactBucketRowRead`, with three new records.
+
+### The representative argument
+
+The gate decides a verdict from a fact's classification, the surface and the reader, except where it
+reads the fact itself: a taint walk (by fact id, through the index of what a figure was derived
+from), a declassification budget (which charges only the crossings a taint walk finds), and an
+access row a policy with a contributing party owes per figure. So the browse asks the gate about one
+fact per classification, the least id, at the browse surface (`FactDisclosureGate.Read`, which also
+reports the taint outcome and the contributing parties), and serves the store's groups only when:
+
+- every classification is admitted (a withheld one withholds the groups it is summed into, which
+  needs the heads to say which);
+- the gate's taint configuration is inert, so no figure can be tainted and no budget charges; and
+- no admitted classification carries a contributing party, so no access row is owed per figure.
+
+Under those conditions every head of a classification receives the representative's verdict, so the
+answer is the one judging every head would give. Each group goes through the view's pipeline
+unchanged, as one cell under its least subject, so the pipeline's own `groupBy` sums the same exact
+partial sums in the same first-appearance order the heads would give. A group whose heads all hold a
+number carries its sum; one where none does carries no number; a partly-numbered group is a number
+at the table's own grain and, at a coarser grain to a subject level, is refused as the head path
+refuses it.
+
+### When the heads are read instead
+
+The view reads its heads exactly as before when its pipeline has no leading roll-up, the view reads
+a ranking, the store does not offer the seam or declines (a head with no classification column, a
+subject the store and .NET would order differently), the gate is not the platform's, or any of the
+three conditions fails. A representative the gate denied is audited once and is not judged again on
+the head path, so every head is judged and audited once either way. A refusal of the head path past
+`MaxViewInputCells` ends with why the store's result was not used, for example
+`It reads rows, not the store's grouped result, because a figure of metric 'units' it sums is withheld under 'unregistered'.`
+A store without the seam gives the refusal text unchanged. A plain table series, a coarse-grain read
+that is not a view's leading roll-up, a `view:` citation re-check and the `view_<id>` tools read as
+before.
+
+### The ceiling
+
+On the store's path `MaxViewInputCells` counts the groups and the classifications returned, and the
+server holds nothing per head. Where groups and classes are themselves over the ceiling the head
+path answers, and refuses as it always did. The contributor ids the 1649 bucketed path holds (one
+per head, not counted by the ceiling) remain on that path, which a coarse-grain read that is not a
+view's leading roll-up still takes; bounding them would refuse reads that path serves today.
+
+### What it costs
+
+Measured against PostgreSQL 17 in a container on the same machine: a daily brand-totals view (12
+brands of 200 or 300 skus, one additive metric, 364 days, a point per brand and day), the input written
+outside the timed section, two warm-up reads, then the median of five.
+
+| Heads | Path | What the read held | Facts decoded | Median | Allocated |
+|---|---|---|---|---|---|
+| 873,600 (200 skus) | heads, before the change | 873,600 heads | 0 | 36,354.6 ms | 23,849.9 MB |
+| | heads, after (the same path, re-measured) | 873,600 heads | 0 | 43,345.3 ms | 23,791.2 MB |
+| | store's groups | 4,368 groups and 1 class | 1 | 2,617.2 ms | 114.5 MB |
+| 1,310,400 (300 skus) | heads | refused: over the ceiling | | | |
+| | store's groups | 4,368 groups and 1 class | 1 | 5,794.8 ms | 114.6 MB |
+
+The head path's two figures were measured in separate runs against a database shared with other
+work, so its time moves between runs; its allocation is the stable figure. The store's path holds
+the same 4,369 rows at either size: what grows with the heads is the database's own grouping. With
+one figure of the 1,310,400 under a policy the gate does not know, the read is the head path's and
+is refused past the ceiling, naming the withheld policy as why the store's result was not used.
+
+### What a consumer does
+
+Nothing, to keep the behaviour. A custom store over a database can implement `IFactBucketClassRead`;
+it must count every head it sums, name each classification's least fact id by ordinal order, and
+decline wherever its sums or its least subject could differ from what summing the heads its row read
+returns would give.
