@@ -916,10 +916,15 @@ let private embedderRetries =
                     (openAiOver handler)
                     (new ToolUp.RAG.InMemoryEmbeddingCache.InMemoryEmbeddingCache())
 
+            // A budget no busy host can exhaust on one failing request. The
+            // case tells the outcomes apart by what the provider did, not by
+            // the clock: had the provider retried, its third attempt would
+            // answer inside this budget and the outcome would be `Embedded`,
+            // not `Failed`, and the request count below would be higher.
             let gate =
                 QueryEmbedGate {
                     MaxAttempts = 1
-                    Timeout = TimeSpan.FromMilliseconds 300.0
+                    Timeout = TimeSpan.FromSeconds 30.0
                     MaxConcurrentCalls = Some 1
                 }
 
