@@ -847,9 +847,9 @@ let private leaveRows = [
 // falsify. A test double chosen to make the failure mode expressible is
 // not a workaround.
 
-let private bowDim = 64
+let private bowDim = 128
 
-/// Deterministic, collision-free, and — the point — different per scope.
+/// Deterministic and — the point — different per scope.
 let private shiftFor (scope: VectorScope) =
     match scope with
     | Platform -> 0
@@ -857,17 +857,26 @@ let private shiftFor (scope: VectorScope) =
     | Team teamId -> 13 + (teamId.Length % 5)
     | User userId -> 29 + (userId.Length % 5)
 
+let private bowWords (text: string) =
+    text.ToLowerInvariant().Split([| ' '; '\n'; '\t'; '.'; ','; '-' |], System.StringSplitOptions.RemoveEmptyEntries)
+
+/// The dimension a word lands on. FNV-1a over the characters, never
+/// `String.GetHashCode`, which is seeded per process: with it the slots, and
+/// so whether a noise word collides with a query word, changed on every run.
+let private bowSlot (shift: int) (word: string) =
+    let mutable h = 14695981039346656037UL
+
+    for c in word do
+        h <- (h ^^^ uint64 c) * 1099511628211UL
+
+    (int (h % uint64 bowDim) + shift) % bowDim
+
 type private ScopedBowEmbedder() =
     static member Bow (shift: int) (text: string) : float32 array =
         let v = Array.zeroCreate<float32> bowDim
 
-        let words =
-            text
-                .ToLowerInvariant()
-                .Split([| ' '; '\n'; '\t'; '.'; ','; '-' |], System.StringSplitOptions.RemoveEmptyEntries)
-
-        for w in words do
-            let h = ((abs (w.GetHashCode())) + shift) % bowDim
+        for w in bowWords text do
+            let h = bowSlot shift w
             v[h] <- v[h] + 1.0f
 
         let mag = v |> Array.sumBy (fun x -> x * x) |> sqrt
@@ -921,6 +930,18 @@ let crossScopeRetrievalTests =
             // the case would pass on a pipeline that never learned to
             // embed per scope.
             Expect.notEqual (shiftFor (Team "acme")) (shiftFor Platform) "the two scopes rotate differently"
+
+            // And no off-topic document shares a dimension with the query in
+            // its own scope, so the ranking below is fixed by the corpus and
+            // not by where a hash happened to put a word.
+            for scope, chunkId, body in leaveRows do
+                if chunkId.EndsWith "-noise" then
+                    let slots text =
+                        bowWords text |> Array.map (bowSlot (shiftFor scope)) |> Set.ofArray
+
+                    Expect.isEmpty
+                        (Set.intersect (slots leaveQuery) (slots body))
+                        (sprintf "%s shares no dimension with the query" chunkId)
 
             let h = harness (ScopedBowEmbedder() :> IEmbeddingProvider) leaveRows
 
