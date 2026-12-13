@@ -5889,6 +5889,528 @@ let private bucketReadTests =
     | conn -> bucketLiveTests conn
 
 
+// ─── The corpus read through a delegated table ───────────────────────
+//
+// The comparison corpus written as a delegated table: the same skus, days and
+// values, its classifications published per cell by an imported run (one
+// cell left unplaced, so it is narrowed to `Internal`), a cell that holds no
+// number, and a later sliced run revising one day. The decorator sums a
+// coarse-grain read of it in one pass over the rows the read keeps, and each
+// read is held to the engine path under each gate configuration, as the
+// PostgreSQL store's is above.
+
+/// The comparison table bound to the delegate writer.
+let private delegatedBucketTables: IFactTableRegistry =
+    FactTableRegistry.build [
+        {
+            FactTableRegistration.Module = "sales"
+            Definition = bucketTable
+        }
+    ] [ BindFactTable(bucketTable.Id, DelegateFact.Destination) ]
+
+/// The classification the corpus publishes a cell at; `None` for the one
+/// cell left unplaced.
+let private publishedAt (at: int) (metric: string) (i: int) : Disclosure option =
+    match at, metric, i with
+    | 0, "units", 3 -> Some(Restricted "licence-x")
+    | 1, "units", 10 -> None
+    | 3, "units", 20 -> Some(Restricted "sales")
+    | _ -> Some Surfaceable
+
+/// The corpus's rows of `days`, the revised sku's units on day 5 `revised`.
+let private delegatedCorpusRows (days: int list) (revised: decimal option) : FactTableRow list = [
+    for at, path in List.indexed corpusSkus do
+        for i in days ->
+            {
+                Subject = path
+                Period = day i
+                Values =
+                    Map.ofList [
+                        for metric in bucketMetrics @ [ "share" ] ->
+                            metric,
+                            match at, metric, i, revised with
+                            | 4, "units", 30, _ -> Absent "not loaded for this day"
+                            | 2, "units", 5, Some value -> KernelFixtures.scalar value
+                            | _ ->
+                                KernelFixtures.scalar (
+                                    decimal (100 * at + i % 7 + 1) + (if metric = "revenue" then 0.25m else 0.5m)
+                                )
+                    ]
+            }
+]
+
+/// A delegated store over `inner` holding the comparison corpus, written to a
+/// fresh team scope; with the delegate writer, the events and the scope.
+let private delegatedCorpusOver (inner: IBlobStorage -> IEventStore -> (unit -> DateTime) -> IFactStore) = async {
+    let blobs = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
+    let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+    let ticks = ref 0
+
+    let clock () =
+        ticks.Value <- ticks.Value + 1
+        dailyStart.AddDays(90.0).AddSeconds(float ticks.Value)
+
+    let delegates =
+        match DelegateFacts.resolve delegatedBucketTables (Some bucketRegistry) [ bucketTable.Id ] with
+        | Ok ds -> ds
+        | Error e -> failtestf "resolve: %s" e
+
+    let store =
+        DelegatedFactStore.create (inner blobs events clock) blobs delegates (Some bucketRegistry) clock
+
+    let writer =
+        DelegatedFactStore.writer
+            None
+            blobs
+            events
+            delegatedBucketTables
+            (Some bucketRegistry)
+            delegates
+            (fun () -> Some(store :> IFactStore))
+            clock
+
+    let teamId = "t" + Guid.NewGuid().ToString("N")
+
+    let scope =
+        ToolUp.Platform.Scope.StorageScopeResolver.ScopeResolution.ofStorageScope {
+            ScopeId = teamId
+            Container = "team-" + teamId
+            Persist = true
+        }
+
+    let commit (provenance: FactTableRunProvenance) (options: FactTableRunOptions) (rows: FactTableRow list) = async {
+        match! writer.OpenRun(scope, bucketTable.Id, provenance = provenance, options = options) with
+        | Error e -> failtestf "open: %s" (FactTableWriteError.describe e)
+        | Ok opened ->
+            match! writer.WriteRows(scope, opened.RunId, rows) with
+            | Error e -> failtestf "write: %s" (FactTableWriteError.describe e)
+            | Ok _ ->
+                match! writer.Commit(scope, opened.RunId) with
+                | Error e -> failtestf "commit: %s" (FactTableWriteError.describe e)
+                | Ok _ -> ()
+    }
+
+    let origins =
+        corpusSkus
+        |> List.indexed
+        |> List.groupBy (snd >> List.head)
+        |> List.map (fun (brand, skus) -> {
+            RootMember = brand
+            CertificateRef = "cert:" + brand
+            TriggerRef = "import:" + brand
+            Withdrawal = None
+            Cells = [
+                for at, path in skus do
+                    for metric in bucketMetrics @ [ "share" ] do
+                        for i in 0 .. CorpusDays - 1 do
+                            match publishedAt at metric i with
+                            | Some disclosure ->
+                                let period = day i
+
+                                {
+                                    Subject = path
+                                    Metric = metric
+                                    From = Instant.toDateTime period.From
+                                    To = Instant.toDateTime period.To
+                                    Disclosure = disclosure
+                                }
+                            | None -> ()
+            ]
+        })
+
+    do! commit (ImportedRun origins) FactTableRunOptions.none (delegatedCorpusRows [ 0 .. CorpusDays - 1 ] None)
+
+    // A revision: one sku's units on day 5 is the later value.
+    do!
+        commit
+            ComputedRun
+            (FactTableRunOptions.none |> FactTableRunOptions.forSlice (day 5))
+            (delegatedCorpusRows [ 5 ] (Some 999.75m))
+
+    return store, events, scope
+}
+
+/// The corpus as a delegated table over the blob store.
+let private delegatedCorpus () =
+    delegatedCorpusOver (fun blobs events clock ->
+        BlobFactStore.createWithRegistryAndClock blobs events (Some bucketRegistry) clock)
+
+let private delegatedBucketOfflineTests =
+    testList "the corpus read through a delegated table" [
+
+        testCaseAsync
+            "under each gate configuration, a weekly and a monthly read serve the same series, withhold the same buckets under the same policies and write the same audit rows"
+        <| async {
+            let! store, events, scope = delegatedCorpus ()
+            let counting = CountingRows(store, id)
+            let withheld = Collections.Generic.Dictionary<string, int>()
+
+            for name, gate, context in gateConfigs store events scope do
+                let! differences, series, audits = bucketDifferences counting events scope gate context
+                Expect.isEmpty differences (sprintf "%s: the bucketed path answers what the engine path answers" name)
+
+                Expect.isNonEmpty
+                    (List.concat audits)
+                    (sprintf "%s: the gate audited its denials, so the audit rows compared are not vacuous" name)
+
+                withheld[name] <- series |> List.collect _.Withheld |> List.sumBy _.Count
+
+            Expect.isGreaterThan
+                withheld["viewer-aware, for a member"]
+                withheld["viewer-aware, for an admin"]
+                "the viewer-aware gate withholds from the member what it shows the admin"
+
+            Expect.isGreaterThan
+                withheld["purpose, a claim the browse refuses"]
+                withheld["purpose, a claim the browse serves"]
+                "the purpose facet withholds every bucket from a claim the browse does not serve"
+        }
+
+        testCaseAsync "the comparison fails against a bucketed read that drops a withheld contributor"
+        <| async {
+            let! store, events, scope = delegatedCorpus ()
+            let surfaceable = Disclosure.toString Surfaceable
+
+            let dropping =
+                CountingRows(
+                    store,
+                    fun b -> {
+                        b with
+                            Contributors = b.Contributors |> List.filter (fun c -> c.Disclosure = surfaceable)
+                    }
+                )
+
+            let gate = FactDisclosureGate.held (FactDisclosureGate.create store events)
+            let! differences, _, _ = bucketDifferences dropping events scope gate id
+
+            Expect.exists
+                differences
+                (fun d -> d.Contains "the answers differ")
+                "a bucket summed over a dropped withheld head is served where the engine path withholds it"
+        }
+
+        testCaseAsync
+            "grouped to a coarser subject level, at the table's own period and at ISO-week grain, the read is the heads rolled up, under each gate configuration"
+        <| async {
+            let! store, events, scope = delegatedCorpus ()
+            let buckets = store :> IFactBucketRowRead
+            let until = dailyStart.AddDays(float CorpusDays)
+            let query = corpusQuery "units" dailyStart until
+            let units = [ MetricRef "units" ]
+
+            let! heads = (store :> IFactSliceRowRead).QuerySliceRows(scope, query, units)
+
+            let heads =
+                match heads with
+                | Some [ _, heads ] -> heads
+                | _ -> failtest "the row read answers"
+
+            Expect.equal heads.Length (corpusSkus.Length * CorpusDays) "a head per sku and day"
+
+            for grain in [ FactPeriodGrain.Native; FactPeriodGrain.IsoWeek ] do
+                let grouping = { Grain = grain; SubjectDepth = Some 1 }
+
+                let! answer = buckets.QueryBucketRows(scope, query, units, grouping)
+
+                let grouped =
+                    match answer with
+                    | Some [ _, grouped ] -> grouped
+                    | _ -> failtestf "%s: the store answers a brand-level read of an additive metric" grain
+
+                let expected =
+                    match rolledUp grouping heads with
+                    | Some expected -> expected
+                    | None -> failtestf "%s: the reference rolls the corpus up" grain
+
+                Expect.equal grouped expected (sprintf "%s: each brand's bucket is its skus' heads summed" grain)
+
+                Expect.equal
+                    (grouped |> List.map _.Subject.Path |> List.distinct)
+                    [ [ "b01" ]; [ "b02" ] ]
+                    (sprintf "%s: grouped to the brand" grain)
+
+                for name, gate, context in gateConfigs store events scope do
+                    do!
+                        context (
+                            async {
+                                let gate = gate :?> IHeldFactRowDisclosureGate
+
+                                let judge (groups: FactBucketRow list) =
+                                    let contributors = groups |> List.collect _.Contributors
+
+                                    gate.CheckHeldRows(
+                                        scope,
+                                        "u",
+                                        FactBrowse,
+                                        contributors |> List.map _.FactId |> List.distinct,
+                                        contributors
+                                        |> List.choose (fun c ->
+                                            Disclosure.tryParse c.Disclosure
+                                            |> Option.map (fun d -> {
+                                                FactId = c.FactId
+                                                Metric = "units"
+                                                Disclosure = d
+                                            }))
+                                    )
+
+                                let! viaStore, storeAudit = audited events scope (judge grouped)
+                                let! viaHeads, headAudit = audited events scope (judge expected)
+
+                                Expect.equal
+                                    (withheldUnder viaStore grouped)
+                                    (withheldUnder viaHeads expected)
+                                    (sprintf "%s, %s: the same groups withheld under the same policies" grain name)
+
+                                Expect.equal storeAudit headAudit (sprintf "%s, %s: the same audit rows" grain name)
+                            }
+                        )
+
+            let weekly = {
+                FactBucketGrouping.none with
+                    Grain = FactPeriodGrain.IsoWeek
+            }
+
+            let! bySku = buckets.QueryBucketRows(scope, query, units, { weekly with SubjectDepth = Some 2 })
+            let! ungrouped = buckets.QueryBucketRows(scope, query, units, weekly)
+            Expect.isSome ungrouped "the store answers the ungrouped weekly read"
+            Expect.equal bySku ungrouped "grouping to the table's own level is the ungrouped read"
+
+            let! atDefaults = buckets.QueryBucketRows(scope, query, units, FactBucketGrouping.none)
+
+            Expect.equal
+                atDefaults
+                (rolledUp FactBucketGrouping.none heads
+                 |> Option.map (fun rows -> [ MetricRef "units", rows ]))
+                "at the defaults each head is its own bucket"
+
+            let share = [ MetricRef "share" ]
+            let shareQuery = corpusQuery "share" dailyStart until
+
+            let! acrossSubjects =
+                buckets.QueryBucketRows(
+                    scope,
+                    shareQuery,
+                    share,
+                    {
+                        FactBucketGrouping.none with
+                            SubjectDepth = Some 1
+                    }
+                )
+
+            Expect.isNone acrossSubjects "a metric not declared additive is not grouped across subjects"
+
+            let! atItsOwn = buckets.QueryBucketRows(scope, shareQuery, share, FactBucketGrouping.none)
+            Expect.isSome atItsOwn "and is answered where nothing is summed"
+        }
+    ]
+
+/// The corpus read through a delegated table, against PostgreSQL: the same
+/// buckets from the PostgreSQL store and from a delegated table holding the
+/// same rows, and a decorator over the PostgreSQL store answering a table it
+/// does not hold with the PostgreSQL store's own bucketed read.
+let private delegatedBucketLiveTests (conn: string) =
+    let dataSource = NpgsqlDataSource.Create conn
+
+    let options = {
+        PostgresFactStoreOptions.defaults with
+            Table = BucketTable
+    }
+
+    testList "the corpus read through a delegated table, against PostgreSQL (live)" [
+
+        testCaseAsync
+            "the PostgreSQL store and a delegated table holding the same rows return the same buckets, and the browse the same points"
+        <| async {
+            let clock () = dailyStart.AddDays 90.0
+            let scope = TestScope.resolved (newScope ())
+            let rows = delegatedCorpusRows [ 0 .. CorpusDays - 1 ] None
+
+            let commit (writer: IFactTableWriter) = async {
+                match! writer.OpenRun(scope, bucketTable.Id) with
+                | Error e -> failtestf "open: %s" (FactTableWriteError.describe e)
+                | Ok opened ->
+                    match! writer.WriteRows(scope, opened.RunId, rows) with
+                    | Error e -> failtestf "write: %s" (FactTableWriteError.describe e)
+                    | Ok _ ->
+                        match! writer.Commit(scope, opened.RunId) with
+                        | Error e -> failtestf "commit: %s" (FactTableWriteError.describe e)
+                        | Ok _ -> ()
+            }
+
+            let pgEvents = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+            let pg =
+                PostgresFactStore.createWithDataSource dataSource options pgEvents (Some bucketRegistry) clock
+
+            do!
+                commit (
+                    DefaultFactTableWriter.createWithClock
+                        (pg :> IFactStore)
+                        (InMemoryBlobStorage.InMemoryBlobStorage())
+                        pgEvents
+                        bucketTables
+                        (Some bucketRegistry)
+                        clock
+                )
+
+            let blobs = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
+            let delegateEvents = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+            let delegates =
+                match DelegateFacts.resolve delegatedBucketTables (Some bucketRegistry) [ bucketTable.Id ] with
+                | Ok ds -> ds
+                | Error e -> failtestf "resolve: %s" e
+
+            let delegated =
+                DelegatedFactStore.create
+                    (BlobFactStore.createWithRegistryAndClock blobs delegateEvents (Some bucketRegistry) clock)
+                    blobs
+                    delegates
+                    (Some bucketRegistry)
+                    clock
+
+            do!
+                commit (
+                    DelegatedFactStore.writer
+                        None
+                        blobs
+                        delegateEvents
+                        delegatedBucketTables
+                        (Some bucketRegistry)
+                        delegates
+                        (fun () -> Some(delegated :> IFactStore))
+                        clock
+                )
+
+            let until = dailyStart.AddDays(float CorpusDays)
+            let query = corpusQuery "units" dailyStart until
+            let metrics = bucketMetrics |> List.map MetricRef
+
+            for grouping in
+                [
+                    {
+                        FactBucketGrouping.none with
+                            Grain = FactPeriodGrain.IsoWeek
+                    }
+                    {
+                        Grain = FactPeriodGrain.CalendarMonth
+                        SubjectDepth = Some 1
+                    }
+                    {
+                        Grain = FactPeriodGrain.Native
+                        SubjectDepth = Some 1
+                    }
+                ] do
+                let! fromPostgres = (pg :> IFactBucketRowRead).QueryBucketRows(scope, query, metrics, grouping)
+                let! fromDelegate = (delegated :> IFactBucketRowRead).QueryBucketRows(scope, query, metrics, grouping)
+                Expect.isSome fromPostgres (sprintf "%A: the PostgreSQL store answers" grouping)
+
+                // The two writers mint each head under its own evidence, so
+                // the heads' ids differ; everything a reader is served does
+                // not.
+                let points (answer: (MetricRef * FactBucketRow list) list option) =
+                    answer
+                    |> Option.map (
+                        List.map (fun (metric, buckets) ->
+                            metric,
+                            buckets
+                            |> List.map (fun b ->
+                                b.Subject,
+                                b.PeriodFrom,
+                                b.PeriodTo,
+                                b.Label,
+                                b.Sum,
+                                b.AsOf,
+                                b.Contributors |> List.map _.Disclosure))
+                    )
+
+                Expect.equal
+                    (points fromDelegate)
+                    (points fromPostgres)
+                    (sprintf "%A: the same buckets, a contributor per head" grouping)
+
+            let read (store: IFactStore) (events: IEventStore) (metric: string) =
+                match
+                    FactBrowseHandler.querySeries
+                        (bucketDeps store (FactDisclosureGate.held (FactDisclosureGate.create store events)))
+                        scope
+                        "u"
+                        (corpusSeries FactPeriodGrain.IsoWeek metric)
+                    |> Async.RunSynchronously
+                with
+                | Ok s -> s
+                | Error e -> failtestf "weekly %s series: %s" metric e
+
+            for metric in bucketMetrics do
+                let fromPostgres = read pg pgEvents metric
+                Expect.equal fromPostgres.Points.Length (corpusSkus.Length * CorpusDays / 7) "a point per sku and week"
+
+                Expect.equal
+                    (read delegated delegateEvents metric)
+                    fromPostgres
+                    (sprintf "the weekly %s series, point for point" metric)
+        }
+
+        testCaseAsync
+            "a decorator over the PostgreSQL store answers a table it does not hold with the PostgreSQL store's bucketed read"
+        <| async {
+            let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+            let pg =
+                PostgresFactStore.createWithDataSource dataSource options events (Some bucketRegistry) (fun () ->
+                    DateTime.UtcNow)
+
+            let scope = TestScope.resolved (newScope ())
+            do! bucketCorpus pg scope
+
+            let decorator =
+                DelegatedFactStore.create
+                    pg
+                    (InMemoryBlobStorage.InMemoryBlobStorage())
+                    []
+                    (Some bucketRegistry)
+                    (fun () -> DateTime.UtcNow)
+
+            let until = dailyStart.AddDays(float CorpusDays)
+            let metrics = bucketMetrics |> List.map MetricRef
+
+            let weekly = {
+                FactBucketGrouping.none with
+                    Grain = FactPeriodGrain.IsoWeek
+            }
+
+            let! fromPostgres =
+                (pg :> IFactBucketRowRead).QueryBucketRows(scope, corpusQuery "units" dailyStart until, metrics, weekly)
+
+            let! forwarded =
+                (decorator :> IFactBucketRowRead)
+                    .QueryBucketRows(scope, corpusQuery "units" dailyStart until, metrics, weekly)
+
+            Expect.isSome fromPostgres "the PostgreSQL store answers"
+            Expect.equal forwarded fromPostgres "the decorator forwards the read, bucket for bucket"
+
+            let gate = FactDisclosureGate.held (FactDisclosureGate.create pg events)
+            let! differences, _, _ = bucketDifferences (CountingRows(decorator, id)) events scope gate id
+            Expect.isEmpty differences "and the browse over the decorator answers what the engine path answers"
+        }
+    ]
+
+/// The corpus read through a delegated table: offline, and against
+/// PostgreSQL where `TOOLUP_TEST_POSTGRES` names it (one Pending case
+/// without it, never Failed).
+let private delegatedBucketTests =
+    testList "the corpus read through a delegated table: a coarse-grain read summed in one pass" [
+        delegatedBucketOfflineTests
+
+        match Environment.GetEnvironmentVariable "TOOLUP_TEST_POSTGRES" with
+        | null
+        | "" ->
+            testList "the corpus read through a delegated table, against PostgreSQL (live)" [
+                ptestCase "skipped — TOOLUP_TEST_POSTGRES not set" <| fun _ -> ()
+            ]
+        | conn -> delegatedBucketLiveTests conn
+    ]
+
 [<Tests>]
 let sliceReadTests =
     let live =
@@ -5905,6 +6427,7 @@ let sliceReadTests =
         live
         bucketReadTests
         bucketMeasureTests
+        delegatedBucketTests
     ]
 
 // ─── The id migration re-keys the disclosure-taint index ────────────
