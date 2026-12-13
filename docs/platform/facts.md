@@ -1712,6 +1712,23 @@ without its egress doors armed. Remaining doors (external write-back,
 certificates) extend the DU additively, the same way exports and webhooks
 did.
 
+**A narrative's door judges every citation, not only its Facts (Phases 1643 and 1644).**
+The doors a narrative leaves by (the report API, the scheduled report with its file
+and e-mail digest, the chart export bundle, the reporting AI tool, the publication
+page read and the assistant's narrative tools) do not ask `IFactDisclosureGate` about
+a narrative's references. Each judges every citation it carries through
+`ICitationDisclosureGate` (`CitationDisclosure.withheldIn`), which the fact tier
+registers beside this gate. A Fact is routed to this gate at the door's surface and
+judged exactly as above. A calculation, a forecast, a modelled fact, a view point, a
+knowledge passage or a session commitment is judged by the resolver composed for its
+kind, and withheld when none is. A door reads its gate with
+`CitationDisclosure.composedIn`: with only an `IFactDisclosureGate` composed it wraps
+it (`CitationDisclosure.ofFactGate`), so Facts are judged and every other kind is
+withheld; with no gate every citation is withheld under `no-disclosure-gate`.
+Migration notes:
+[`1643-report-doors-judge-every-citation-kind.md`](../migrations/1643-report-doors-judge-every-citation-kind.md),
+[`1644-published-pages-judge-every-citation-kind.md`](../migrations/1644-published-pages-judge-every-citation-kind.md).
+
 ### Four stages, one read, and an index the writes keep (Phase 1093)
 
 `FactDisclosureGate` decides each fact in four pure stages (`DisclosureStages`),

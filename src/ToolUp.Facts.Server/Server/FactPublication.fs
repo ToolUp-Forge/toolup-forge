@@ -1770,16 +1770,16 @@ module FactPublication =
     /// The scope a publication's disclosure re-check runs in: the reading
     /// principal bound to `publishingScope`, resolved through the platform's
     /// `DeclaredPrincipalResolver`. `None` is a refusal, logged at Warning with
-    /// its reason, and the publication read then withholds a narrative citing a
-    /// fact: no binding, a setting with no value, no resolver composed, a
-    /// principal lacking a grant, or one resolving to another scope.
+    /// its reason, and the publication read then withholds a narrative citing
+    /// anything, of any kind: no binding, a setting with no value, no resolver
+    /// composed, a principal lacking a grant, or one resolving to another scope.
     let declaredPrincipal (publishingScope: string) (services: IServiceProvider) : Async<ResolvedScope option> = async {
         let refused (reason: string) =
             ServiceComposition.tryService<ILogger> services
             |> Option.iter (fun logger ->
                 logger.Warn(
                     sprintf
-                        "[FactPublication] publication '%s': %s; a narrative citing a fact is withheld"
+                        "[FactPublication] publication '%s': %s; a narrative citing anything is withheld"
                         publishingScope
                         reason
                 ))
