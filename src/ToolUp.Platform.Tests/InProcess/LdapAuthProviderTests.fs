@@ -327,6 +327,38 @@ let private refusalTests =
     }
 
     testList "LdapAuthProvider — a refused credential is audited with its class" [
+        testCaseAsync "under a fallback the row carries the primary provider's class"
+        <| async {
+            // A primary that refuses with a class of its own, before LDAP
+            // refuses the same request with another.
+            let primary =
+                let refuse (ctx: RequestContext) =
+                    match RequestContext.value ctx with
+                    | :? HttpContext as http -> CredentialRefusal.stamp http.Items CredentialRefusal.WrongIssuer
+                    | _ -> ()
+
+                { new IAuthProvider with
+                    member _.GetUser ctx = async {
+                        refuse ctx
+                        return AuthenticatedUser.anonymous
+                    }
+
+                    member _.ValidateRequest ctx = async {
+                        refuse ctx
+                        return Error "primary: wrong issuer"
+                    }
+
+                    member _.IsCryptographicallyVerified = true
+                }
+
+            let ldap =
+                LdapAuthProvider.fromParts (FakeFactory [ alice ]) testConfig groupMap None
+
+            let composite = LdapAuthProvider.withFallback primary ldap
+            let! rows = AuthProviderTests.RefusalAudit.rowsFor composite (basic "alice" password)
+
+            AuthProviderTests.RefusalAudit.expectRows (Some CredentialRefusal.WrongIssuer) [ password ] rows
+        }
         refused "a request with no credential writes no row" None (FakeFactory [ alice ]) ignore
         refused
             "a Basic header that does not decode is malformed"

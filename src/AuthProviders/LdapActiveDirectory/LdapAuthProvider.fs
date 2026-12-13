@@ -595,42 +595,58 @@ let fromEnv (secretStore: ISecretStore) (logger: ILogger option) : Async<IAuthPr
 /// composite is only as strong as its weakest admitting path, so a
 /// header-trusting provider anywhere in the chain makes the whole chain
 /// report `false` (and the startup gate treats it accordingly).
+///
+/// When every provider refuses, the refusal class left on the request, and
+/// so on the audit row, is the first provider's when it stamped one; a
+/// later provider's class stands only when the first had none to stamp.
 let chain (providers: IAuthProvider list) : IAuthProvider =
     match providers with
     | [] -> invalidArg (nameof providers) "chain requires at least one provider"
     | [ single ] -> single
-    | _ ->
-        { new IAuthProvider with
-            member _.GetUser ctx = async {
-                let rec go =
-                    function
-                    | [] -> async { return AuthenticatedUser.anonymous }
-                    | (p: IAuthProvider) :: rest -> async {
-                        let! user = p.GetUser ctx
+    | primary :: fallbacks ->
+        let items (ctx: RequestContext) =
+            match RequestContext.value ctx with
+            | :? HttpContext as http -> Some http.Items
+            | _ -> None
 
-                        if AuthenticatedUser.isAnonymous user then
-                            return! go rest
+        /// Run the primary, then the fallbacks while `refused`; when all
+        /// refuse, put the primary's refusal class back on the request.
+        let attempt (ctx: RequestContext) (call: IAuthProvider -> Async<'r>) (refused: 'r -> bool) = async {
+            let! first = call primary
+
+            if not (refused first) then
+                return first
+            else
+                let primaryClass = items ctx |> Option.bind CredentialRefusal.ofItems
+
+                let rec go last =
+                    function
+                    | [] -> async { return last }
+                    | (p: IAuthProvider) :: rest -> async {
+                        let! result = call p
+
+                        if refused result then
+                            return! go result rest
                         else
-                            return user
+                            return result
                       }
 
-                return! go providers
-            }
+                let! final = go first fallbacks
 
-            member _.ValidateRequest ctx = async {
-                let rec go lastError =
-                    function
-                    | [] -> async {
-                        return Error(lastError |> Option.defaultValue "no auth provider accepted the request")
-                      }
-                    | (p: IAuthProvider) :: rest -> async {
-                        match! p.ValidateRequest ctx with
-                        | Ok user -> return Ok user
-                        | Error e -> return! go (Some e) rest
-                      }
+                if refused final then
+                    match items ctx, primaryClass with
+                    | Some bag, Some reasonClass -> CredentialRefusal.stamp bag reasonClass
+                    | _ -> ()
 
-                return! go None providers
-            }
+                return final
+        }
+
+        { new IAuthProvider with
+            member _.GetUser ctx =
+                attempt ctx (fun p -> p.GetUser ctx) AuthenticatedUser.isAnonymous
+
+            member _.ValidateRequest ctx =
+                attempt ctx (fun p -> p.ValidateRequest ctx) Result.isError
 
             member _.IsCryptographicallyVerified =
                 providers |> List.forall _.IsCryptographicallyVerified
