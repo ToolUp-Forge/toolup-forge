@@ -504,6 +504,41 @@ let tests =
                 Expect.isEmpty
                     draftHeadings
                     "an `unreleased` section in the tracked file is the per-change form every concurrent landing conflicted on; `-- Changelog --draft` prints it instead"
+
+            testCase "carries no section for a withdrawn tag"
+            <| fun () ->
+                let headings =
+                    linesOf (File.ReadAllText(Path.Combine(repoRoot (), "CHANGELOG.md")))
+                    |> List.filter (fun l -> l.StartsWith "## [")
+
+                for tag, _ in withdrawnTags do
+                    let heading = sprintf "## [%s]" (tag.TrimStart 'v')
+
+                    Expect.isFalse
+                        (headings |> List.exists (fun l -> l.StartsWith heading))
+                        (sprintf "%s was never published, so its interval belongs to the next tag" tag)
+        ]
+
+        testList "tags that are not releases" [
+            testCase "a withdrawn tag leaves the release line, and the order of the rest is kept"
+            <| fun () ->
+                let line = [ "v0.1.0", 1; "v0.1.1", 2; "v0.2.0", 3 ]
+
+                Expect.equal
+                    (publishedTags [ "v0.1.1", "refused at publish" ] line)
+                    [ "v0.1.0", 1; "v0.2.0", 3 ]
+                    "the next tag's interval now starts at the release before the withdrawn one"
+
+            testCase "with nothing withdrawn the release line is unchanged"
+            <| fun () ->
+                let line = [ "v0.1.0", 1; "v0.2.0", 2 ]
+                Expect.equal (publishedTags [] line) line "unchanged"
+
+            testCase "every withdrawn tag says why"
+            <| fun () ->
+                for tag, reason in withdrawnTags do
+                    Expect.isTrue (tag.StartsWith "v") (sprintf "%s is a release-tag name" tag)
+                    Expect.isNotEmpty (reason.Trim()) (sprintf "%s carries its reason" tag)
         ]
 
         // The tracked file is rendered at release instead of by each change.

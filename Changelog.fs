@@ -212,6 +212,22 @@ let defaultLimits = {
     RemovedPerPackage = 50
 }
 
+// ─── Tags that are not releases ──────────────────────────────────────
+
+/// Tags that were pushed but never published, each with the reason. A tag
+/// is a release only when its packages went out; one the publish workflow
+/// refused is not, and the interval it would have opened belongs to the
+/// next tag, which shipped that content. Append here when a tag is refused
+/// at publish and never re-run.
+let withdrawnTags: (string * string) list = [
+    "v0.33.1", "refused at publish by the version-bump check; its content shipped as 0.34.0"
+]
+
+/// The release line with every withdrawn tag removed, order kept.
+let publishedTags (withdrawn: (string * string) list) (tags: (string * 'version) list) : (string * 'version) list =
+    let skip = withdrawn |> List.map fst |> Set.ofList
+    tags |> List.filter (fun (tag, _) -> not (skip.Contains tag))
+
 // ─── Migration-doc matching ──────────────────────────────────────────
 
 /// The version a migration doc's FILE NAME claims, if it claims one:

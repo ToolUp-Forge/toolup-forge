@@ -7065,10 +7065,6 @@ _No public-surface change since `v0.34.0`._
 
 ## [0.34.0] — 2026-10-26
 
-_No public-surface change since `v0.33.1`._
-
-## [0.33.1] — 2026-10-25
-
 Migration notes:
 
 - [1051-redesign-a-defects-composition-and-config](docs/migrations/1051-redesign-a-defects-composition-and-config.md)
@@ -7099,7 +7095,7 @@ _Surface since `v0.33.0`: **additive** — 3 packages moved; 84 members added, 0
   - `ToolUp.Facts.FactReadFault+FactDownloadFailed.reason : System.String { get }`
   - `ToolUp.Facts.FactReadFault+FactUnparseable (class)`
   - `ToolUp.Facts.FactReadFault+FactUnparseable.blobName : System.String { get }`
-  - … and 10 more — `git diff v0.33.0 v0.33.1 -- api-baselines/ToolUp.Facts.Server.approved.txt`
+  - … and 10 more — `git diff v0.33.0 v0.34.0 -- api-baselines/ToolUp.Facts.Server.approved.txt`
 - `ToolUp.KnowledgeBase.Server` — 1 member:
   - `KnowledgeBase.ServerIngestionObserver.publishTerminalStatus(ToolUp.Platform.INotificationChannel, ToolUp.Platform.ILogger, System.String, System.String, System.String, SharedTypes+IngestionStatus) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]`
 - `ToolUp.Platform.Server` — 53 members:
@@ -7123,7 +7119,7 @@ _Surface since `v0.33.0`: **additive** — 3 packages moved; 84 members added, 0
   - `ToolUp.Platform.ComposeAuth+BootstrapRefused.remedy : System.String { get }`
   - `ToolUp.Platform.ComposeAuth+BootstrapRefused.store : System.String { get }`
   - `ToolUp.Platform.ComposeAuth.refuseAtPreflight(Microsoft.Extensions.DependencyInjection.IServiceCollection, ToolUp.Platform.ILogger, System.String, System.String, System.Exception) : System.Void`
-  - … and 33 more — `git diff v0.33.0 v0.33.1 -- api-baselines/ToolUp.Platform.Server.approved.txt`
+  - … and 33 more — `git diff v0.33.0 v0.34.0 -- api-baselines/ToolUp.Platform.Server.approved.txt`
 
 ## [0.33.0] — 2026-10-24
 

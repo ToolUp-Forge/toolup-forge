@@ -4300,11 +4300,14 @@ let main args =
         // Release candidates are not releases here: each
         // parses to the version it is a candidate for, so it would render
         // a second `## [1.0.0]` claiming a release that has not happened.
-        // The stable section covers the whole interval they soaked in.
+        // The stable section covers the whole interval they soaked in. A
+        // withdrawn tag (`Changelog.withdrawnTags`) is not a release either:
+        // its interval is the next tag's.
         let tags =
             ReleaseChannel.Tags.released root
             |> List.filter (SemVerBump.isPrerelease >> not)
             |> SemVerBump.releaseTags
+            |> Changelog.publishedTags Changelog.withdrawnTags
             |> List.sortWith (fun (_, a) (_, b) -> SemVerBump.Version.compare a b)
 
         let dateOf (tag: string) =
