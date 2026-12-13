@@ -377,6 +377,60 @@ module CitationDisclosure =
             return refused @ unreadable
         }
 
+    /// The policy ref the marker of a citation withheld with `verdict` names:
+    /// the policy the gate gave, or why nothing could clear the citation.
+    /// (`Disclosable` withholds nothing; it names itself.)
+    let markerRef (verdict: CitationVerdict) : string =
+        match verdict with
+        | CitationVerdict.Withheld policyRef -> policyRef
+        | CitationVerdict.Superseded -> "superseded"
+        | CitationVerdict.Unresolved -> "unresolved"
+        | CitationVerdict.KindUncomposed kind -> "no-resolver:" + kind
+        | CitationVerdict.SessionVerifierUncomposed -> "no-session-verifier"
+        | CitationVerdict.Disclosable -> "disclosable"
+
+    /// The "Withheld values" section appended to a redacted document: it notes
+    /// each withheld reference (a Fact by its id, any other citation as the
+    /// narrative writes it, with the policy and the canonical refusal wording)
+    /// without ever carrying the value.
+    let private withheldNote (withheld: (string * string) list) : NarrativeSection = {
+        Id = "withheld-values"
+        Heading = "Withheld values"
+        Subheading = None
+        Elements =
+            withheld
+            |> List.map (fun (reference, policyRef) ->
+                let noun =
+                    match NarrativeFacts.CitationRef.tryParse reference with
+                    | Some(NarrativeFacts.CitationRef.Fact _) -> "Fact"
+                    | _ -> "Citation"
+
+                Callout(
+                    Notice,
+                    [
+                        InlineSpan.Text(
+                            sprintf "%s %s — %s." noun reference (FactDisclosureVerdict.refusalText policyRef)
+                        )
+                    ]
+                ))
+    }
+
+    /// `document` with each withheld `(reference, policyRef)` redacted to the
+    /// policy-naming marker (`NarrativeFacts.redactDeniedFacts`) and the
+    /// "Withheld values" note appended. Withholding nothing returns `document`
+    /// unchanged. Every door that serves a narrative with its refused
+    /// citations withheld and named builds the marker and the note here.
+    let withhold (withheld: (string * string) list) (document: NarrativeDocument) : NarrativeDocument =
+        match withheld with
+        | [] -> document
+        | withheld ->
+            let redacted = NarrativeFacts.redactDeniedFacts (Map.ofList withheld) document
+
+            {
+                redacted with
+                    Sections = redacted.Sections @ [ withheldNote withheld ]
+            }
+
 /// A grounding certificate issued over a published grounded narrative: the
 /// narrative id at its root and a `CitesFact` edge to every Fact it cites.
 type NarrativeGroundingCertificate = {
