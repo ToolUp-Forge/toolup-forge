@@ -1107,22 +1107,26 @@ row per classification of the heads it summed, carrying the classification, its 
 and its count. What the server holds is those groups and those classes, not a row or an id per
 head, so a read past `MaxViewInputCells` in heads and under it in groups is served.
 
-The browse asks the gate about one fact per classification, the representative, at the browse
-surface (`FactDisclosureGate.Read`), and serves the store's groups only when every class is
-admitted, the gate's taint configuration cannot taint a figure, and no admitted class owes an
-access row for a contributing party. A classification decides a verdict the same for every head
-that carries it only under those conditions, so the answer is then the one the heads would
-give. The groups go through the view's pipeline unchanged, each as one cell under its group's
-least subject, so the pipeline's own `groupBy` sums the same partial sums in the same order.
-Otherwise, and where the store declines (a head with no classification column, a sum a
-`decimal` would round, a subject the store and .NET order differently), the view reads its heads
-as before, and a refusal of that read past the ceiling says why the store's result was not used:
-the view's pipeline, a withheld classification, the taint configuration (which a composed
-declassification budget acts through), an owed access row, a ranking the view reads, or the
-store. A representative the gate denied is audited once and is not judged again on the row
-path. The plain table series, a coarse-grain read that is not a view's leading roll-up, a
+Whether the store's groups are served is the disclosure gate's verdict on the classes
+(`IFactClassDisclosureGate.JudgeClasses`, which the platform gate offers), not the browse's: the
+browse takes the store's groups only when the store offers the grouped read, the gate offers the
+class verdict, and the gate admits. The platform gate admits a class read only where judging every
+head it counts would disclose each and write no audit row, so the answer is the one the heads would
+give: no declassification budget is composed (it charges each figure's own crossings), no class is
+withheld for the purpose claim or the viewer, no class carries a contributing party's data (whose
+access row names the figure), and the taint configuration cannot taint a figure (a walk reaches a
+figure by its id). A class verdict writes no audit row and charges no budget either way; the heads
+are audited and charged where they are judged. A gate that does not offer the class verdict (a
+deployment's decorator) is judged head by head. The groups go through the view's pipeline
+unchanged, each as one cell under its group's least subject, so the pipeline's own `groupBy` sums
+the same partial sums in the same order. Otherwise, and where the store declines (a head with no
+classification column, a sum a `decimal` would round, a subject the store and .NET order
+differently), the view reads its heads as before, and a refusal of that read past the ceiling says
+why the store's result was not used: the view's pipeline, the gate's reason (a composed budget, a
+withheld classification, an owed access row, the taint configuration), a ranking the view reads, or
+the store. The plain table series, a coarse-grain read that is not a view's leading roll-up, a
 `view:` citation re-check and the `view_<id>` tools read as before. See
-`docs/migrations/1649-bucketed-row-read.md`.
+`docs/migrations/1649-bucketed-row-read.md` and `docs/migrations/1712-the-gate-judges-class-reads.md`.
 
 ### A presentation request names a view: a stored page draws a view's series (Phase 1353)
 
@@ -1700,7 +1704,7 @@ predicate:
 | `FactRetrieval` | fact resolution into retrieval results / prompt context — default-deny, so the model never *sees* a denied fact ("see but don't say" is not a mode) | Phase 525 |
 | `FactToolResult` | a fact-reading AI tool returning facts to the model as a tool result | Phase 525 |
 | `FactNarrativePublication` | committing / publishing a fact-referencing narrative to a surfaceable store (KB commit, public-page publication) | Phase 525 |
-| `FactExport` | a rendered export leaving the deployment as a document (the Reporting render path); denied values are redacted to the policy-naming marker before rendering, and the output notes withheld refs — id + policy, never the value | Phase 564.B |
+| `FactExport` | a rendered export leaving the deployment as a document (the Reporting render path); a narrative's citations are withheld as [the one withholding rule](grounded-narratives.md#one-withholding-rule-at-every-door) says | Phase 564.B |
 | `FactWebhook` | an outbound fact-event webhook payload — contract-first, so the surface and gate contract landed *before* the emitter and the emitter is born consulting the gate | Phase 564.C |
 | `FactPeerEgress` | an answer leaving the deployment across a federation seam to a remote peer — its own door rather than the webhook's, so narrowing what may cross a federation edge does not narrow what may reach a webhook, and an audit row says which one it was | Phase 642 |
 | `FactBrowse` | a fact row served to a person browsing the fact tables; a row the viewer may not see is absent from the page, which reports a withheld count and no value | Phase 895 |
@@ -1712,22 +1716,14 @@ without its egress doors armed. Remaining doors (external write-back,
 certificates) extend the DU additively, the same way exports and webhooks
 did.
 
-**A narrative's door judges every citation, not only its Facts (Phases 1643 and 1644).**
-The doors a narrative leaves by (the report API, the scheduled report with its file
-and e-mail digest, the chart export bundle, the reporting AI tool, the publication
-page read and the assistant's narrative tools) do not ask `IFactDisclosureGate` about
-a narrative's references. Each judges every citation it carries through
-`ICitationDisclosureGate` (`CitationDisclosure.withheldIn`), which the fact tier
-registers beside this gate. A Fact is routed to this gate at the door's surface and
-judged exactly as above. A calculation, a forecast, a modelled fact, a view point, a
-knowledge passage or a session commitment is judged by the resolver composed for its
-kind, and withheld when none is. A door reads its gate with
-`CitationDisclosure.composedIn`: with only an `IFactDisclosureGate` composed it wraps
-it (`CitationDisclosure.ofFactGate`), so Facts are judged and every other kind is
-withheld; with no gate every citation is withheld under `no-disclosure-gate`.
-Migration notes:
-[`1643-report-doors-judge-every-citation-kind.md`](../migrations/1643-report-doors-judge-every-citation-kind.md),
-[`1644-published-pages-judge-every-citation-kind.md`](../migrations/1644-published-pages-judge-every-citation-kind.md).
+**A narrative's door judges every citation, not only its Facts.**
+The doors a narrative is served through do not ask `IFactDisclosureGate` about a
+narrative's references. Each judges every citation it carries through
+`ICitationDisclosureGate`, which the fact tier registers beside this gate. A Fact is
+routed to this gate at the door's surface and judged exactly as above; every other kind
+is judged by the resolver composed for it. Which doors there are, the surface each
+judges at, and what each serves when a citation is not cleared is
+[the one withholding rule](grounded-narratives.md#one-withholding-rule-at-every-door).
 
 ### Four stages, one read, and an index the writes keep (Phase 1093)
 

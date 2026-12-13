@@ -69,3 +69,37 @@ module FactStoreEvidenceSource =
     /// seam.
     let create (store: IFactStore) : IFactEvidenceSource =
         FactStoreEvidenceSource(store) :> IFactEvidenceSource
+
+/// The `IFactLineageHeads` a door serving a narrative asks which cited facts
+/// are superseded, over the store's existing supersession-chain read — the
+/// head is the chain's last member, as the grounding gate reads it.
+module internal FactLineageHeads =
+
+    /// Read `store` for each fact's lineage head. A store fault is raised as
+    /// `FactStoreFault`, never read as a current fact.
+    let create (store: IFactStore) : ToolUp.Platform.Compose.IFactLineageHeads =
+        { new ToolUp.Platform.Compose.IFactLineageHeads with
+            member _.Superseded(scope, factIds) = async {
+                let! heads =
+                    factIds
+                    |> List.distinct
+                    |> List.map (fun factId -> async {
+                        let! chain = store.QuerySupersessionChain(scope, factId) |> FactStoreResult.orRaiseAsync
+
+                        match chain with
+                        | [] -> return None
+                        | chain when List.exists (fun (f: Fact) -> f.FactId = factId) chain ->
+                            let head = List.last chain
+
+                            return
+                                if head.FactId = factId then
+                                    None
+                                else
+                                    Some(factId, Some head.FactId)
+                        | _ -> return None
+                    })
+                    |> Async.Sequential
+
+                return heads |> Array.choose id |> Map.ofArray
+            }
+        }

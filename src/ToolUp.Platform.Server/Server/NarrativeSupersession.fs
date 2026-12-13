@@ -7,6 +7,22 @@ open ToolUp.Platform
 
 open ToolUp.Platform.Narrative
 
+/// The fact tier's lineage-head read, for a door serving a narrative: which
+/// of the facts it cites are no longer the head of their lineage. Filled by
+/// the fact tier over its store's existing supersession-chain read and
+/// registered with the store; absent (no fact tier composed), nothing is
+/// known superseded and nothing is flagged (GP 13).
+///
+/// GP 12 audit: identity by value (a resolved scope, strings), async at the
+/// boundary, no callbacks, no state between calls; the scope is the shard
+/// key, so a fact another scope holds is never read.
+type IFactLineageHeads =
+    /// Of `factIds`, each one `scope` holds that is no longer the head of its
+    /// lineage, mapped to the head (`None` when the lineage has none to name).
+    /// A fact that is still its lineage's head, and one the scope does not
+    /// hold, is absent from the map.
+    abstract Superseded: scope: ResolvedScope * factIds: string list -> Async<Map<string, string option>>
+
 /// Phase 521.C — stale-narrative discovery over the narrative store.
 ///
 /// Given a set of fact ids known to be superseded, enumerate the
@@ -65,3 +81,77 @@ module NarrativeSupersession =
 
                 return flagged |> Array.toList |> List.choose id
         }
+
+    /// The staleness flags of `document` as a door serving it in `scope`
+    /// reads them: each Fact it cites that `heads` reports superseded, with
+    /// the head that superseded it. A reference in `withheld` is never asked
+    /// about and never flagged: the door did not serve its figure, so there is
+    /// no served figure to call stale. A document citing no other Fact asks
+    /// nothing.
+    let staleIn
+        (heads: IFactLineageHeads)
+        (scope: ResolvedScope)
+        (withheld: Set<string>)
+        (document: NarrativeDocument)
+        : Async<NarrativeFacts.StaleNarrativeFlag list> =
+        async {
+            let asked =
+                NarrativeFacts.factRefs document
+                |> Set.filter (fun reference ->
+                    not (withheld.Contains reference)
+                    && (match NarrativeFacts.CitationRef.tryParse reference with
+                        | Some(NarrativeFacts.CitationRef.Fact _) -> true
+                        | _ -> false))
+
+            if Set.isEmpty asked then
+                return []
+            else
+                let! superseded = heads.Superseded(scope, Set.toList asked)
+
+                return
+                    NarrativeFacts.staleFlags
+                        (superseded |> Map.filter (fun factId _ -> asked.Contains factId))
+                        document
+        }
+
+    /// The marker a door appends to the stated value of a `Metric` span whose
+    /// fact has been superseded.
+    [<Literal>]
+    let StaleMarker = " (restated)"
+
+    /// The "Restated figures" section appended to a flagged document: it
+    /// notes each superseded fact the document cites and, when known, the
+    /// fact that now states the figure, by id, never by value.
+    let private restatedNote (flags: NarrativeFacts.StaleNarrativeFlag list) : NarrativeSection = {
+        Id = "restated-figures"
+        Heading = "Restated figures"
+        Subheading = None
+        Elements =
+            flags
+            |> List.map (fun flag ->
+                let text =
+                    match flag.SupersededByFactId with
+                    | Some head ->
+                        sprintf
+                            "Fact %s has since been restated; the current figure is Fact %s."
+                            flag.SupersededFactId
+                            head
+                    | None -> sprintf "Fact %s has since been restated." flag.SupersededFactId
+
+                Callout(Notice, [ InlineSpan.Text text ]))
+    }
+
+    /// `document` with each citation `flags` names flagged stale: the span's
+    /// stated value marked (`StaleMarker`, `NarrativeFacts.markStale`) and the
+    /// "Restated figures" note appended. The narrative is still served, and no
+    /// flag returns `document` unchanged.
+    let flag (flags: NarrativeFacts.StaleNarrativeFlag list) (document: NarrativeDocument) : NarrativeDocument =
+        match flags with
+        | [] -> document
+        | flags ->
+            let marked = NarrativeFacts.markStale StaleMarker flags document
+
+            {
+                marked with
+                    Sections = marked.Sections @ [ restatedNote flags ]
+            }

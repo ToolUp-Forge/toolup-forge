@@ -7078,7 +7078,13 @@ let private rollUpLiveTests (conn: string) =
                             FactDisclosureGate.createConfiguredWithBudgets (Some corpusTaint) None (Some budgets) s e
                         ))
                     units
-                    "taint configuration can taint a figure"
+                    "a declassification budget is composed, which the disclosure gate charges for each figure whose derivation crosses a routine"
+                fallback
+                    "a gate that does not judge a class read"
+                    (plain (fun _ -> Surfaceable))
+                    (fun s e -> FactBrowseHandler.atSurface FactBrowse (platform s e))
+                    units
+                    ""
                 fallback
                     "an owed access row"
                     (plain (fun path ->
@@ -7135,10 +7141,13 @@ let private rollUpLiveTests (conn: string) =
 
                 Expect.stringStarts viaStore viaRows (sprintf "%s: the row path's refusal" case.Name)
 
-                Expect.stringContains
-                    viaStore
-                    case.Reason
-                    (sprintf "%s: naming why the store path was not taken" case.Name)
+                if case.Reason = "" then
+                    Expect.equal viaStore viaRows (sprintf "%s: unchanged, naming no reason" case.Name)
+                else
+                    Expect.stringContains
+                        viaStore
+                        case.Reason
+                        (sprintf "%s: naming why the store path was not taken" case.Name)
         }
 
         testCaseAsync
@@ -7178,8 +7187,17 @@ let private rollUpLiveTests (conn: string) =
                     bucketDraft [ "b01"; "b01-new" ] "units" 7 (KernelFixtures.scalar 1m) (Restricted "unregistered")
                 ]
 
+            // The class verdict audits nothing, and the row path refuses
+            // before the gate: the refused read writes no audit row.
+            let! refused, rows =
+                audited events scope (seriesWithin ceiling (rollUpDeps (classes :> IFactStore) gate) scope request)
+
+            Expect.isEmpty rows "the withheld class is not audited before the ceiling refuses the read"
+
             Expect.equal
-                (refusal "the store path" (seriesWithin ceiling (rollUpDeps (classes :> IFactStore) gate) scope request))
+                (match refused with
+                 | Ok _ -> failtest "the store path: served, and should have been refused"
+                 | Error e -> e)
                 (sprintf
                     "The view's read of table '%s' would hold %d cells, over the server's view-evaluation ceiling of %d. Narrow the period range or the subject prefix."
                     bucketTable.Id

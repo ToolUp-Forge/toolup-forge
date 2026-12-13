@@ -3231,6 +3231,7 @@ ToolUp.Platform.ConfigKeys.manifestBindable : Microsoft.FSharp.Collections.FShar
 ToolUp.Platform.ConfigKeys.profileProblems(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ConfigKeys+ConfigProfile], ToolUp.Platform.ConfigKeys+ConfigProfile) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.Platform.ConfigKeys.toolingKeys : Microsoft.FSharp.Collections.FSharpSet`1[System.String] { get }
 ToolUp.Platform.ConfigKeys.trueTokens : Microsoft.FSharp.Collections.FSharpSet`1[System.String] { get }
+ToolUp.Platform.ConfigKeys.tryKey(System.String) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ConfigKeys+ConfigKey]
 ToolUp.Platform.ConfigKeys+BrandingKeys (class)
 ToolUp.Platform.ConfigKeys+BrandingKeys.AppName : System.String (literal)
 ToolUp.Platform.ConfigKeys+BrandingKeys.BrandDarkColor : System.String (literal)
@@ -3285,6 +3286,9 @@ ToolUp.Platform.ConfigKeys+ConfigKeyModule.descriptor(ToolUp.Platform.ConfigKeys
 ToolUp.Platform.ConfigKeys+ConfigKeyModule.direction(ToolUp.Platform.ConfigKeys+ConfigKey) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ConfigKeys+Direction]
 ToolUp.Platform.ConfigKeys+ConfigKeyModule.readBool(ToolUp.Platform.ConfigKeys+ConfigKey, Microsoft.FSharp.Core.FSharpOption`1[System.String]) : Microsoft.FSharp.Core.FSharpResult`2[System.Boolean, System.String]
 ToolUp.Platform.ConfigKeys+ConfigKeyModule.readPermissiveBool(ToolUp.Platform.ConfigKeys+ConfigKey, Microsoft.FSharp.Core.FSharpOption`1[System.String]) : System.Boolean
+ToolUp.Platform.ConfigKeys+ConfigKeyModule.replacedBy(ToolUp.Platform.ConfigKeys+ConfigKey, Microsoft.FSharp.Core.FSharpOption`1[System.String]) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
+ToolUp.Platform.ConfigKeys+ConfigKeyModule.ruleTokens(ToolUp.Platform.ConfigKeys+ConfigKey) : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]]
+ToolUp.Platform.ConfigKeys+ConfigKeyModule.ruleViolation(ToolUp.Platform.ConfigKeys+ConfigKey, Microsoft.FSharp.Core.FSharpOption`1[System.String]) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
 ToolUp.Platform.ConfigKeys+ConfigKeySeal (class)
 ToolUp.Platform.ConfigKeys+ConfigKeySeal.Unset : System.String (literal)
 ToolUp.Platform.ConfigKeys+ConfigKeySeal.project(Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String]], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ConfigKeys+ConfigKey]) : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, System.String]]
@@ -10666,6 +10670,7 @@ ToolUp.Platform.Narrative.NarrativeFacts.factRefs(ToolUp.Platform.Narrative.Narr
 ToolUp.Platform.Narrative.NarrativeFacts.factRefsInElement(ToolUp.Platform.Narrative.NarrativeElement) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.Platform.Narrative.NarrativeFacts.factRefsInSection(ToolUp.Platform.Narrative.NarrativeSection) : Microsoft.FSharp.Collections.FSharpSet`1[System.String]
 ToolUp.Platform.Narrative.NarrativeFacts.factRefsInSpan(ToolUp.Platform.Narrative.InlineSpan) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.Platform.Narrative.NarrativeFacts.markStale(System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+StaleNarrativeFlag], ToolUp.Platform.Narrative.NarrativeDocument) : ToolUp.Platform.Narrative.NarrativeDocument
 ToolUp.Platform.Narrative.NarrativeFacts.notDisclosableMarker(System.String) : System.String
 ToolUp.Platform.Narrative.NarrativeFacts.redactDeniedFacts(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], ToolUp.Platform.Narrative.NarrativeDocument) : ToolUp.Platform.Narrative.NarrativeDocument
 ToolUp.Platform.Narrative.NarrativeFacts.redactElement(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], ToolUp.Platform.Narrative.NarrativeElement) : ToolUp.Platform.Narrative.NarrativeElement

@@ -715,7 +715,9 @@ its refusal, and a refusal answers the commit. When the proof cannot be made, `A
 `FactTableStorageFailure` and the run stays `Open`. A table's first run is one such case: while a call of
 it holds its fence and the table has no head, nothing can be re-stamped, and `Abandon` stays unknown.
 Run the run's commit again (it lands, or answers why it cannot), or let another run commit once this
-one passes its cadence: that head proves the end, and `Abandon` then answers it.
+one passes its cadence: that head proves the end, and `Abandon` then answers it. A host that does not
+declare the run's table ends it under the same proof, with no audit; when the table's head names the run,
+its `Abandon` is refused and writes nothing, since only a host that declares the table finishes that commit.
 
 **A failed commit is not a lost commit.** A commit that answers a `FactTableStorageFailure` may have
 landed, and its head may land later still. A host that then abandons the run can be told the run

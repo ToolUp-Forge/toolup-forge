@@ -456,9 +456,9 @@
     },
     {
       "rule": "TUA003",
-      "reason": "The CLI startup modes (--verify-deployment, --describe, --operator-task): build a provider, run the deployment report, render the description or run the contributed operator task, and exit; no host is serving.",
+      "reason": "The CLI startup modes (--verify-deployment, --describe, --health, --operator-task): build a provider, run the deployment report, render the description, ask the running host for its readiness or run the contributed operator task, and exit; no host is serving.",
       "sites": {
-        "src/ToolUp.Platform.Server/Server/SDK.Server.fs": 3
+        "src/ToolUp.Platform.Server/Server/SDK.Server.fs": 4
       }
     },
     {

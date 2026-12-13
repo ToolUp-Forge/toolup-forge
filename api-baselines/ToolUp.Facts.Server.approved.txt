@@ -1095,6 +1095,16 @@ ToolUp.Facts.FactBucketTotal.PeriodFrom : System.DateTime { get }
 ToolUp.Facts.FactBucketTotal.PeriodTo : System.DateTime { get }
 ToolUp.Facts.FactBucketTotal.Subject : Fuaran.Facts.SubjectRef { get }
 ToolUp.Facts.FactBucketTotal.Sum : Microsoft.FSharp.Core.FSharpOption`1[System.Decimal] { get }
+ToolUp.Facts.FactClassVerdict (class)
+ToolUp.Facts.FactClassVerdict.Admitted : ToolUp.Facts.FactClassVerdict { get }
+ToolUp.Facts.FactClassVerdict.IsAdmitted : System.Boolean { get }
+ToolUp.Facts.FactClassVerdict.IsRowsNeeded : System.Boolean { get }
+ToolUp.Facts.FactClassVerdict.Tag : System.Int32 { get }
+ToolUp.Facts.FactClassVerdict+RowsNeeded (class)
+ToolUp.Facts.FactClassVerdict+RowsNeeded.reason : System.String { get }
+ToolUp.Facts.FactClassVerdict+Tags (class)
+ToolUp.Facts.FactClassVerdict+Tags.Admitted : System.Int32 (literal)
+ToolUp.Facts.FactClassVerdict+Tags.RowsNeeded : System.Int32 (literal)
 ToolUp.Facts.FactDeclarationsAudit (class)
 ToolUp.Facts.FactDeclarationsAudit.Unattributed : System.String (literal)
 ToolUp.Facts.FactDeclarationsAudit.ValidatorName : System.String (literal)
@@ -2559,6 +2569,8 @@ ToolUp.Facts.IFactBucketClassRead (interface)
 ToolUp.Facts.IFactBucketClassRead.QueryBucketClasses(ToolUp.Platform.ResolvedScope, ToolUp.Facts.FactQuery, Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.MetricRef], ToolUp.Facts.FactBucketGrouping) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactBucketClassGroup]]]
 ToolUp.Facts.IFactBucketRowRead (interface)
 ToolUp.Facts.IFactBucketRowRead.QueryBucketRows(ToolUp.Platform.ResolvedScope, ToolUp.Facts.FactQuery, Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.MetricRef], ToolUp.Facts.FactBucketGrouping) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[Fuaran.Facts.MetricRef, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactBucketRow]]]]]
+ToolUp.Facts.IFactClassDisclosureGate (interface)
+ToolUp.Facts.IFactClassDisclosureGate.JudgeClasses(ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactBucketClassGroup]) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Facts.FactClassVerdict]
 ToolUp.Facts.IFactImportDoor (interface)
 ToolUp.Facts.IFactImportDoor.Import(ToolUp.Platform.ResolvedScope, System.String, ToolUp.Facts.ImportedFactOffer, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Fuaran.Facts.Fact, ToolUp.Facts.FactImportRefusal]]
 ToolUp.Facts.IFactPublication (interface)

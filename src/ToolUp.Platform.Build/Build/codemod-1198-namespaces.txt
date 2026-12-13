@@ -1391,6 +1391,7 @@ type ToolUp.Platform IExternalContactStore ToolUp.Platform.Jobs
 type ToolUp.Platform IExternalHandOffReconciler ToolUp.Platform.Jobs
 type ToolUp.Platform IExternalHandleStore ToolUp.Platform.Infra
 type ToolUp.Platform IFactEvidenceSource ToolUp.Platform.Infra
+type ToolUp.Platform IFactLineageHeads ToolUp.Platform.Compose
 type ToolUp.Platform IFeatureFlagStore ToolUp.Platform.Config
 type ToolUp.Platform IFieldClassifier ToolUp.Platform.Audit
 type ToolUp.Platform IFlagSource ToolUp.Platform.Config

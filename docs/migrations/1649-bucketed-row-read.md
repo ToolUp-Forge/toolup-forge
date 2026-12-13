@@ -1,5 +1,7 @@
 # Migration — Phase 1649: a coarse-grain read of a PostgreSQL-backed table is summed in the database
 
+> **Valid as of SDK 0.51.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive. No signature moves and nothing must change before taking the release. Added:
 the store seam `IFactBucketRowRead` with its records `FactBucketGrouping`, `FactBucketRow` and
 `FactBucketContributor` and the module `FactBucketGrouping` (`none`, `sums`), all in
@@ -206,52 +208,29 @@ row per classification of the heads summed (the classification, its least fact i
 metric and classification. No existing type gains a member or a field: the seam is a new interface
 beside `IFactBucketRowRead`, with three new records.
 
-### The representative argument
+### Which reads the store's groups serve
 
-The gate decides a verdict from a fact's classification, the surface and the reader, except where it
-reads the fact itself: a taint walk (by fact id, through the index of what a figure was derived
-from), a declassification budget (which charges only the crossings a taint walk finds), and an
-access row a policy with a contributing party owes per figure. So the browse asks the gate about one
-fact per classification, the least id, at the browse surface (`FactDisclosureGate.Read`, which also
-reports the taint outcome and the contributing parties), and serves the store's groups only when:
-
-- every classification is admitted (a withheld one withholds the groups it is summed into, which
-  needs the heads to say which);
-- the gate's taint configuration is inert, so no figure can be tainted and no budget charges; and
-- no admitted classification carries a contributing party, so no access row is owed per figure.
-
-Under those conditions every head of a classification receives the representative's verdict, so the
-answer is the one judging every head would give. Each group goes through the view's pipeline
-unchanged, as one cell under its least subject, so the pipeline's own `groupBy` sums the same exact
-partial sums in the same first-appearance order the heads would give. A group whose heads all hold a
-number carries its sum; one where none does carries no number; a partly-numbered group is a number
-at the table's own grain and, at a coarser grain to a subject level, is refused as the head path
-refuses it.
+Since Phase 1712 the disclosure gate decides it: the browse serves the store's groups only on the
+gate's class verdict (`IFactClassDisclosureGate`), and the gate's rule, with what a class verdict
+writes to the audit and how a composed declassification budget is treated, is stated in
+[`1712-the-gate-judges-class-reads.md`](1712-the-gate-judges-class-reads.md). Each group goes
+through the view's pipeline unchanged, as one cell under its least subject, so the pipeline's own
+`groupBy` sums the same exact partial sums in the same first-appearance order the heads would give.
+A group whose heads all hold a number carries its sum; one where none does carries no number; a
+partly-numbered group is a number at the table's own grain and, at a coarser grain to a subject
+level, is refused as the head path refuses it.
 
 ### When the heads are read instead
 
 The view reads its heads exactly as before when its pipeline has no leading roll-up, the view reads
 a ranking, the store does not offer the seam or declines (a head with no classification column, a
-subject the store and .NET would order differently), the gate is not the platform's, or any of the
-three conditions fails. A representative the gate denied is audited once and is not judged again on
-the head path, so every head is judged and audited once either way. A refusal of the head path past
-`MaxViewInputCells` ends with why the store's result was not used, for example
+subject the store and .NET would order differently), the gate does not offer the class verdict, or
+the gate sends the read to the heads. A refusal of the head path past `MaxViewInputCells` ends with
+why the store's result was not used, for example
 `It reads rows, not the store's grouped result, because a figure of metric 'units' it sums is withheld under 'unregistered'.`
 A store without the seam gives the refusal text unchanged. A plain table series, a coarse-grain read
 that is not a view's leading roll-up, a `view:` citation re-check and the `view_<id>` tools read as
 before.
-
-Two consequences of that choice are deliberate:
-
-- **A denied representative is audited before a ceiling refusal.** When the gate denies a probed
-  representative and the head read is then refused past the ceiling, the representatives' audit rows
-  exist, where the browse before this change refused before judging anything and wrote none.
-- **A composed budget is covered by the taint condition, not checked on its own.** A
-  declassification budget charges only the crossings a taint walk finds, and the store's result is
-  never used where the taint configuration can taint. The handler cannot see whether a budget is
-  composed without a change to the disclosure gate or to a public signature, so it does not ask. The
-  live fallback test "a composed budget" pins it: the head read's answer and audit rows, and a refusal
-  naming the taint configuration.
 
 ### The ceiling
 
