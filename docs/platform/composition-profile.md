@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 8.14**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 8.15**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -388,6 +388,13 @@ check could answer; `--print-config` prints it, marked, and its JSON form gives 
 refusal with `ConfigResolver.StartRefusalExitCode`, 78, on every operating system, and the data's one start refusal
 states it in place of 134. The migration note is
 [`docs/migrations/1601-checks-report-ruled-settings.md`](../migrations/1601-checks-report-ruled-settings.md).
+
+8.15 changes no composition either (§P9.4). A JSON check's standard output is its document and nothing else at every
+log level: started for one, the entry point writes what it logs to its error stream
+(`ConfigResolver.DocumentOutput`), and the data states `whole` where it stated `fromOpeningLine`. `--health` asks the
+running host's readiness endpoint at the address its own settings bind and exits 0, 1, or 3 when no host answers; the
+data states it as `health` and `health-json`, with `needs` `running`. The migration note is
+[`docs/migrations/1713-json-checks-print-only-their-document.md`](../migrations/1713-json-checks-print-only-their-document.md).
 
 ## How the check works
 

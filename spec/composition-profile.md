@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.14.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.15.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P9 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.14 |
+| Profile version | 8.15 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -786,6 +786,17 @@ setting, and a refused start ends with the one code the data states, `78`, on ev
 changes: every 8.13 composition encodes byte for byte as before and is valid at 8.14 with the same verdict and the same
 meaning. A reader of the data that keyed on `134` reads `78`, and a reader of `print-config-json` meets two members on
 each setting.
+
+**8.14 → 8.15 has every JSON check print its document whole, and adds a check that asks a running host.** Until 8.15
+the entry point wrote what it logs as it starts to its standard output before a JSON check's document, so the data
+stated `fromOpeningLine` and a reader at the default log level took a log line for the document. At 8.15 an entry point
+started for a JSON check writes what it logs to its error stream, at every log level, and the data states `whole` for
+`print-config-json`, `validate-config-json` and `verification-report-json`. The text forms are unchanged. Two checks are
+added, `health` and `health-json` (`--health`, `--json`), the first the data states with `needs` `running`: each asks
+the running host's readiness endpoint at the address its settings bind, and exits 0 when it answers ready, 1 when it
+answers otherwise, and 3, `inconclusive`, when no host answers (§P9.4). No token, node kind, member or refusal class
+changes: every 8.14 composition encodes byte for byte as before and is valid at 8.15 with the same verdict and the same
+meaning. A reader that skipped log lines before a JSON check's document reads the document from the first line.
 
 ## §P2. Token vocabularies
 
@@ -4583,17 +4594,20 @@ selected by the fact tier would state a key store that run does not need.
 ### §P9.4 The host's checks
 
 What the host answers when its own entry point is started with each argument vector (environment §E7.1). Every check
-needs the settings and nothing running: the host resolves its configuration, answers, and exits without binding a
-listener. Each is one `checks` entry of the data.
+but `health` and `health-json` needs the settings and nothing running: the host resolves its configuration, answers,
+and exits without binding a listener. `health` and `health-json` need a running host, which they ask; they bind no
+listener either. Each is one `checks` entry of the data.
 
 | Check | Arguments | Prints | Exit codes |
 |---|---|---|---|
 | `print-config` | `--print-config` | `text` | 0 pass |
-| `print-config-json` | `--print-config` `--json` | `json` from `fromOpeningLine` | 0 pass |
+| `print-config-json` | `--print-config` `--json` | `json`, `whole` | 0 pass |
 | `validate-config` | `--validate-config` | `text` | 0 pass, 1 fail |
-| `validate-config-json` | `--validate-config` `--json` | `json` from `fromOpeningLine` | 0 pass, 1 fail |
+| `validate-config-json` | `--validate-config` `--json` | `json`, `whole` | 0 pass, 1 fail |
 | `verify-deployment` | `--verify-deployment` | `text` | 0 pass, 1 fail |
-| `verification-report-json` | `--describe` `--describe-section` `verification-report` | `json` from `fromOpeningLine` | 0 pass, 1 fail, 2 inconclusive |
+| `verification-report-json` | `--describe` `--describe-section` `verification-report` | `json`, `whole` | 0 pass, 1 fail, 2 inconclusive |
+| `health` | `--health` | `text` | 0 pass, 1 fail, 3 inconclusive |
+| `health-json` | `--health` `--json` | `json`, `whole` | 0 pass, 1 fail, 3 inconclusive |
 
 - **`print-config`** reads every setting the host reads, through the same resolution the host starts with (the
   environment, then a configuration manifest, then a configuration profile, then the default), and prints each with its
@@ -4616,15 +4630,20 @@ listener. Each is one `checks` entry of the data.
   report does not prove, and the outcome. It exits 1 when a composed section failed or did not answer, or the host
   could not be built, and 0 otherwise. `verification-report-json` prints the same report as one JSON document, with the
   same exit codes, and 2 when its arguments name no document the host describes.
+- **`health`** asks the running host whether it is ready: its readiness endpoint, `/ready`, at the address the host's
+  own settings bind (the first address of its listen plan, an address that binds every interface asked on loopback).
+  It exits 0 when the host answers with a success status (every probe healthy, or the worst degraded), 1 when it
+  answers with any other status (a probe unhealthy), and 3 when no host answers: nothing listening, no answer within
+  ten seconds, or a process that binds no listener. It prints one line: the outcome, the endpoint asked, the status the
+  host answered and the probes it reported not healthy, or why no host answered. `health-json` prints one object:
+  `kind` is `hostHealth`; `outcome` is `healthy`, `unhealthy` or `unreachable`; `url`, `httpStatus`, `status`,
+  `notHealthy` and `reason`, each null where the outcome has none. Neither prints a setting's value or a probe's
+  message.
 
-**Where a JSON document starts.** The entry point writes what it logs as it starts to its standard output before it
-answers, so the three JSON forms print those lines first and the document after them, indented over many lines. At the
-default log level the first two lines are log lines, and each begins with `[`. The data states `fromOpeningLine`
-(environment §E7.1), the one start the format offers that skips lines before the document; but its opening line may
-begin with `[` as well as `{`, so at the default log level a reader takes the first log line for the document and reports
-the check `inconclusive`. At log level `warning` or quieter (`TOOLUP_LOG_LEVEL`) no log line comes first and the reader
-finds the document. Format 0.2 offers no start that names the document's own first line (`{`), and this profile does not
-bend the data to hide that: the start is what the host does, measured.
+**Where a JSON document starts.** A JSON check's document is the whole of its standard output, at every log level: when
+the entry point is started for one (`--json` beside `--print-config`, `--validate-config` or `--health`, or
+`--describe` without `--describe-out`), what it logs as it starts goes to its error stream. The data states `whole`
+(environment §E7.1). The text forms print what the host logs on the standard output as before.
 
 **`print-config` prints no secret's value.** Its text form prints a secret that is set as `<redacted>`, and its JSON
 form gives a secret no `value` member at all, set or not. The JSON form of `validate-config` prints each validator's

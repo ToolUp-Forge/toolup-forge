@@ -107,6 +107,22 @@ let PrintConfigFlag = "--print-config"
 [<Literal>]
 let ValidateConfigFlag = "--validate-config"
 
+/// The modifier that prints a check's answer as one JSON document.
+[<Literal>]
+let JsonFlag = "--json"
+
+/// The flag that prints the deployment's self-description, as JSON.
+[<Literal>]
+let DescribeFlag = "--describe"
+
+/// The modifier that writes the self-description to a file instead.
+[<Literal>]
+let DescribeOutFlag = "--describe-out"
+
+/// The flag that asks a running host whether it is ready, and exits.
+[<Literal>]
+let HealthFlag = "--health"
+
 /// The outcome of a successful load: the snapshot to install, plus any
 /// non-fatal findings to surface once a logger exists.
 type ManifestLoad = {
@@ -418,13 +434,58 @@ let ruleValidators () : ConfigValidation.IConfigValidator list = [
     for setting, why in ruleViolations () -> RuleValidator(setting, why) :> ConfigValidation.IConfigValidator
 ]
 
+/// Whether `flag` is among `argv`, in any letter case.
+let private hasFlag (flag: string) (argv: string seq) =
+    argv
+    |> Seq.exists (fun a -> String.Equals(a, flag, StringComparison.OrdinalIgnoreCase))
+
 /// Whether `argv` asks for a check that reports the configuration rather
 /// than starting: `--print-config` or `--validate-config`.
 let checkRequested (argv: string seq) : bool =
-    argv
-    |> Seq.exists (fun a ->
-        String.Equals(a, PrintConfigFlag, StringComparison.OrdinalIgnoreCase)
-        || String.Equals(a, ValidateConfigFlag, StringComparison.OrdinalIgnoreCase))
+    hasFlag PrintConfigFlag argv || hasFlag ValidateConfigFlag argv
+
+/// Where a process writes its answer and what it logs, decided once from its
+/// arguments: a process started for a check that answers with one JSON
+/// document on standard output (`documentRequested`) writes what it logs to
+/// the error stream, so the document is the whole of standard output.
+module DocumentOutput =
+    /// Whether `argv` asks for a check whose answer is one JSON document on
+    /// standard output: `--json` beside `--print-config`, `--validate-config`
+    /// or `--health`, or `--describe` without `--describe-out`.
+    let documentRequested (argv: string seq) : bool =
+        (hasFlag JsonFlag argv && (checkRequested argv || hasFlag HealthFlag argv))
+        || (hasFlag DescribeFlag argv && not (hasFlag DescribeOutFlag argv))
+
+    let private gate = obj ()
+    let mutable private document: TextWriter option = None
+
+    /// Route the process's streams for `argv`, once: under a document check
+    /// (`documentRequested`) every writer of `Console.Out`, every logger
+    /// included, writes to the error stream from here on, and the document
+    /// is written to `writer ()`, the process's own standard output. Any
+    /// other start is left as it is.
+    let route (argv: string seq) : unit =
+        lock gate (fun () ->
+            if document.IsNone && documentRequested argv then
+                document <- Some Console.Out
+                Console.SetOut Console.Error)
+
+    /// The writer a check's document is printed to: the process's standard
+    /// output, whatever `route` did with `Console.Out`.
+    let writer () : TextWriter =
+        match document with
+        | Some w -> w
+        | None -> Console.Out
+
+    /// Undo `route`: `Console.Out` is the process's standard output again.
+    /// For a test that routes, and restores what it found.
+    let reset () : unit =
+        lock gate (fun () ->
+            match document with
+            | Some w ->
+                Console.SetOut w
+                document <- None
+            | None -> ())
 
 /// The refusal of a start whose settings `violations` are outside their
 /// rules: every one, each on its own line.
@@ -492,7 +553,9 @@ module StartRefusal =
 /// secret key, a malformed file, or a named file that is absent — and
 /// `ConfigProfiles.ConfigProfileException` on an unrecognised profile
 /// name, because a deployment whose declared intent cannot be honoured
-/// must not boot pretending it was. Then judges every setting against its
+/// must not boot pretending it was. Routes the process's streams first
+/// (`DocumentOutput.route`), so a document check's start-up logging never
+/// reaches its standard output. Then judges every setting against its
 /// rule (`admitRules`): a check withholds a setting outside its rule and
 /// reports it, and any other start raises `StartRefusedException`. Arms
 /// `StartRefusal` first, so each of these refusals, left unhandled, ends
@@ -514,6 +577,7 @@ let installOnce (contentRoot: string) : ManifestLoad option =
         |> Option.map (fun s -> { Snapshot = s; Warnings = [] })
     else
         attempted <- true
+        DocumentOutput.route (Environment.GetCommandLineArgs())
         StartRefusal.arm ()
 
         match load contentRoot with

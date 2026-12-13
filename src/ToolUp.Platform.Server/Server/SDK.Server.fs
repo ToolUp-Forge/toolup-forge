@@ -468,7 +468,10 @@ let compose (plan: CompositionPlan) =
     // compose is reached is exactly that case, so it is named here rather
     // than left to be discovered as "my setting had no effect".
     // A root that never installed its configuration through `ConfigResolver`
-    // still ends a refused start (a failed preflight) with the stated code.
+    // still ends a refused start (a failed preflight) with the stated code,
+    // and still keeps a document check's logging off its standard output
+    // from here on.
+    ConfigResolver.DocumentOutput.route (Environment.GetCommandLineArgs())
     ConfigResolver.StartRefusal.arm ()
 
     if ConfigResolver.hasLoaded () then
@@ -1562,9 +1565,7 @@ let compose (plan: CompositionPlan) =
                 | Ok(json, code) ->
                     match StartupModes.describeOut argv with
                     | Some path -> IO.File.WriteAllText(path, json)
-                    | None ->
-                        Console.Out.WriteLine json
-                        Console.Out.Flush()
+                    | None -> StartupModes.printJson json
 
                     exit code
                 | Error usage ->
@@ -1579,6 +1580,29 @@ let compose (plan: CompositionPlan) =
             resolvedLogger.Error(sprintf "--describe could not run: %s" ex.Message, Some ex)
             Console.Out.Flush()
             exit 1
+
+    | StartupModes.Health ->
+        // Ask the running host whether it is ready, at the address this
+        // host's own settings bind (the listen plan's first URL, a wildcard
+        // asked on loopback), and exit with the answer. Nothing here starts
+        // a host: a process that binds no listener has no endpoint to ask,
+        // and says so with the code for no answer.
+        let reading =
+            match listenPlan |> Option.bind (fun plan -> List.tryHead plan.Urls) with
+            | Some listen ->
+                use client = new Net.Http.HttpClient(Timeout = StartupModes.HealthTimeout)
+
+                StartupModes.probeHealth client (StartupModes.readinessUrl listen)
+                |> Async.RunSynchronously
+            | None -> StartupModes.noListener
+
+        if StartupModes.jsonRequested (Environment.GetCommandLineArgs()) then
+            StartupModes.printJson (StartupModes.renderHealthJson reading)
+        else
+            resolvedLogger.Info(StartupModes.renderHealth reading)
+            Console.Out.Flush()
+
+        exit (StartupModes.healthExitCode reading)
 
     | StartupModes.RunOperatorTask ->
         // One contributed operator task, run against the composed services

@@ -6217,6 +6217,28 @@ let environmentCheckFindings (data: JsonElement) (flags: Set<string>) : string l
                 elif previous <> StartupModes.DescribeSectionFlag then
                     sprintf "%s: %s follows %s, which takes no value" id arg previous
 
+        // Where the document starts, and what the check needs, are what the host does with those arguments: a
+        // check whose answer the host prints as one document prints it whole, and only the health mode asks a
+        // running host.
+        let prints = prop "prints" c
+        let format = prints |> Option.bind (str "format")
+        let start = prints |> Option.bind (str "start") |> Option.defaultValue "whole"
+        let whole = ConfigResolver.DocumentOutput.documentRequested ("app" :: args)
+
+        match format with
+        | Some "json" when not whole -> sprintf "%s: prints json, but the host does not print it as the whole output" id
+        | Some "json" when start <> "whole" ->
+            sprintf "%s: the host prints its document whole, the data states %s" id start
+        | Some "text" when whole -> sprintf "%s: prints text, but the host prints one document for %A" id args
+        | _ -> ()
+
+        let running = StartupModes.detect ("app" :: args) = StartupModes.Health
+
+        match str "needs" c with
+        | Some "running" when not running -> sprintf "%s: needs a running host, but %A asks none" id args
+        | Some "settings" when running -> sprintf "%s: %A asks a running host, the data states settings" id args
+        | _ -> ()
+
         let codes = entries "exits" c |> List.map _.GetProperty("code").GetInt32()
 
         if not (List.contains 0 codes) then
@@ -8411,6 +8433,26 @@ let tests =
                 "a rule the host does not enforce", environmentRuleFindings environment (hostKeys ()) (fun _ _ -> false)
                 "a flag the host does not declare",
                 environmentCheckFindings environment (declaredFlags () |> Set.remove StartupModes.JsonFlag)
+                "a JSON document the data says starts after other lines",
+                environmentCheckFindings
+                    (JsonDocument
+                        .Parse(
+                            File
+                                .ReadAllText(Path.Combine(p.Dir, "environment-profile.json"))
+                                .Replace("\"start\":\"whole\"", "\"start\":\"fromOpeningLine\"")
+                        )
+                        .RootElement)
+                    (declaredFlags ())
+                "a health check the data says needs only the settings",
+                environmentCheckFindings
+                    (JsonDocument
+                        .Parse(
+                            File
+                                .ReadAllText(Path.Combine(p.Dir, "environment-profile.json"))
+                                .Replace("\"needs\":\"running\"", "\"needs\":\"settings\"")
+                        )
+                        .RootElement)
+                    (declaredFlags ())
                 "a key judged where the host runs that the data does not judge",
                 environmentPostureFindings environment (Set.add "TOOLUP_PLANTED_KEY" ConfigKeys.judgedByPosture)
                 "a signer guard that admits every host",

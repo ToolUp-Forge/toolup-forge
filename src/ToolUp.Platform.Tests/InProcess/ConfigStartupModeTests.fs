@@ -67,6 +67,53 @@ let private withRuled (pairs: (string * string) list) (body: unit -> unit) =
         for n, v in priors do
             Environment.SetEnvironmentVariable(n, v)
 
+/// Run `body` with standard output and the error stream captured, as a
+/// process started with `argv` routes them (`DocumentOutput.route`), and
+/// return what each received. Restores both, and the routing, after.
+let private routedAs (argv: string list) (body: unit -> unit) : string * string =
+    let priorOut = Console.Out
+    let priorErr = Console.Error
+    use out = new IO.StringWriter()
+    use err = new IO.StringWriter()
+
+    try
+        Console.SetOut out
+        Console.SetError err
+        ConfigResolver.DocumentOutput.route argv
+        body ()
+        Console.Out.Flush()
+    finally
+        ConfigResolver.DocumentOutput.reset ()
+        Console.SetOut priorOut
+        Console.SetError priorErr
+
+    out.ToString(), err.ToString()
+
+/// What a process logs as it starts, at the default log level and below it.
+let private logStartUp () =
+    let logger =
+        ConsoleLogger.ConsoleLogger(ToolUp.Platform.LogLevel.Debug, Set.empty) :> ToolUp.Platform.ILogger
+
+    logger.Info "Powered by the planted start-up line"
+    logger.Debug "a planted debug line"
+    logger.Warn "a planted warning"
+
+/// An `HttpClient` whose every request is answered by `answer`.
+let private answeringClient (answer: unit -> Net.Http.HttpResponseMessage) =
+    let handler =
+        { new Net.Http.HttpMessageHandler() with
+            member _.SendAsync(_, _) =
+                Threading.Tasks.Task.Run<Net.Http.HttpResponseMessage>(fun () -> answer ())
+        }
+
+    new Net.Http.HttpClient(handler)
+
+/// A readiness answer with `status` and a body in the readiness endpoint's shape.
+let private readinessAnswer (code: int) (body: string) () =
+    let response = new Net.Http.HttpResponseMessage(enum<Net.HttpStatusCode> code)
+    response.Content <- new Net.Http.StringContent(body)
+    response
+
 /// The entry of a `--print-config --json` document's `settings` for `name`.
 let private settingIn (doc: JsonElement) (name: string) =
     doc.GetProperty("settings").EnumerateArray()
@@ -471,6 +518,145 @@ let tests =
                             Expect.isFalse
                                 (text.Contains(planted k.EnvVar))
                                 (sprintf "%s's value appears in the %s" k.EnvVar form))
+
+        testCase
+            "a JSON check's standard output is its document whole, at every log level; its logging goes to the error stream"
+        <| fun _ ->
+            let validation =
+                renderValidationJson (validate (validatorServices [ "ok-a", Ok ]) None false)
+
+            for argv, document in
+                [
+                    [ "app"; PrintConfigFlag; JsonFlag ], (fun () -> renderConfigReportJson false all)
+                    [ "app"; ValidateConfigFlag; JsonFlag ], (fun () -> validation)
+                    [ "app"; DescribeFlag; DescribeSectionFlag; "verification-report" ],
+                    (fun () -> """{"kind":"verificationReport"}""")
+                    [ "app"; HealthFlag; JsonFlag ], (fun () -> renderHealthJson noListener)
+                ] do
+                Expect.isTrue
+                    (ConfigResolver.DocumentOutput.documentRequested argv)
+                    (sprintf "%A is a document check" argv)
+
+                let out, err =
+                    routedAs argv (fun () ->
+                        logStartUp ()
+                        printJson (document ()))
+
+                use parsed = JsonDocument.Parse out
+
+                Expect.equal
+                    (parsed.RootElement.ValueKind)
+                    JsonValueKind.Object
+                    (sprintf "%A: stdout is one document" argv)
+
+                Expect.equal (out.TrimStart().[0]) '{' (sprintf "%A: stdout opens with the document" argv)
+
+                Expect.stringContains
+                    err
+                    "Powered by the planted start-up line"
+                    "the start-up line is on the error stream"
+
+                Expect.stringContains err "a planted debug line" "at every log level"
+                Expect.isFalse (out.Contains "planted") (sprintf "%A: no log line reaches stdout" argv)
+
+        testCase "a text check and a describe written to a file keep their logging on standard output"
+        <| fun _ ->
+            for argv in
+                [
+                    [ "app"; PrintConfigFlag ]
+                    [ "app"; ValidateConfigFlag ]
+                    [ "app"; HealthFlag ]
+                    [ "app"; VerifyDeploymentFlag ]
+                    [ "app"; DescribeFlag; DescribeOutFlag; "report.json" ]
+                    [ "app"; JsonFlag ]
+                    [ "app" ]
+                ] do
+                Expect.isFalse (ConfigResolver.DocumentOutput.documentRequested argv) (sprintf "%A" argv)
+                let out, err = routedAs argv logStartUp
+                Expect.stringContains out "Powered by the planted start-up line" (sprintf "%A logs to stdout" argv)
+                Expect.equal err "" (sprintf "%A writes nothing to the error stream" argv)
+
+        testCase "--health selects its mode and asks the readiness endpoint at the address the host binds"
+        <| fun _ ->
+            Expect.equal (detect [ "app"; HealthFlag ]) Health "the health mode"
+            Expect.equal (detect [ "app"; "--HEALTH"; JsonFlag ]) Health "in any letter case, with --json"
+
+            for listen, asked in
+                [
+                    "http://127.0.0.1:5000", "http://127.0.0.1:5000/ready"
+                    "http://0.0.0.0:8080", "http://127.0.0.1:8080/ready"
+                    "http://[::]:8080", "http://[::1]:8080/ready"
+                    "http://*:80", "http://127.0.0.1:80/ready"
+                    "http://+:5001/", "http://127.0.0.1:5001/ready"
+                    "https://localhost:7001", "https://localhost:7001/ready"
+                    "http://[2001:db8::1]:9000", "http://[2001:db8::1]:9000/ready"
+                ] do
+                Expect.equal (readinessUrl listen) asked listen
+
+        testCase
+            "--health reports a ready host healthy (0), a host that is not unhealthy (1), and no host unreachable (3)"
+        <| fun _ ->
+            let ask (answer: unit -> Net.Http.HttpResponseMessage) =
+                use client = answeringClient answer
+                probeHealth client "http://127.0.0.1:5000/ready" |> Async.RunSynchronously
+
+            let healthy =
+                ask (readinessAnswer 200 """{"status":"Healthy","checks":[{"name":"blob","status":"Healthy"}]}""")
+
+            Expect.equal healthy.Outcome HealthOutcome.Healthy "a 200 is healthy"
+            Expect.equal (healthExitCode healthy) 0 "and exits 0"
+            Expect.equal healthy.Status (Some "Healthy") "with the endpoint's status"
+
+            let degraded =
+                ask (readinessAnswer 200 """{"status":"Degraded","checks":[{"name":"cache","status":"Degraded"}]}""")
+
+            Expect.equal (healthExitCode degraded) 0 "a degraded host still answers ready"
+            Expect.equal degraded.NotHealthy [ "cache" ] "and names the probe that is not healthy"
+
+            let unhealthy =
+                ask (
+                    readinessAnswer
+                        503
+                        """{"status":"Unhealthy","checks":[{"name":"blob","status":"Unhealthy","message":"planted-probe-message"},{"name":"lock","status":"Healthy"}]}"""
+                )
+
+            Expect.equal unhealthy.Outcome HealthOutcome.Unhealthy "a 503 is unhealthy"
+            Expect.equal (healthExitCode unhealthy) 1 "and exits 1"
+            Expect.equal unhealthy.HttpStatus (Some 503) "with the status the host answered"
+            Expect.equal unhealthy.NotHealthy [ "blob" ] "naming the probe that failed"
+
+            let refused =
+                ask (fun () -> raise (Net.Http.HttpRequestException "planted connection refused"))
+
+            Expect.equal refused.Outcome HealthOutcome.Unreachable "no answer is unreachable"
+            Expect.equal (healthExitCode refused) 3 "and exits 3"
+            Expect.equal refused.Reason (Some "planted connection refused") "with the reason"
+
+            let silent = ask (fun () -> raise (Threading.Tasks.TaskCanceledException()))
+            Expect.equal (healthExitCode silent) 3 "no answer within the timeout is unreachable too"
+            Expect.equal (healthExitCode noListener) 3 "and so is a host that binds no listener"
+
+            Expect.equal
+                [ HealthyExitCode; UnhealthyExitCode; UnreachableExitCode ]
+                [ 0; 1; 3 ]
+                "the three stated codes"
+
+            Expect.isFalse (List.contains ConfigResolver.StartRefusalExitCode [ 0; 1; 3 ]) "none is the start refusal"
+
+            for reading, outcome, said in
+                [
+                    healthy, "healthy", "health: healthy"
+                    unhealthy, "unhealthy", "health: unhealthy"
+                    refused, "unreachable", "health: no host answered"
+                ] do
+                use parsed = JsonDocument.Parse(renderHealthJson reading)
+                let doc = parsed.RootElement
+                Expect.equal (doc.GetProperty("kind").GetString()) "hostHealth" "kind"
+                Expect.equal (doc.GetProperty("outcome").GetString()) outcome "the JSON outcome"
+                Expect.stringStarts (renderHealth reading) said "the text form says the same"
+
+            for form in [ renderHealth unhealthy; renderHealthJson unhealthy ] do
+                Expect.isFalse (form.Contains "planted-probe-message") "a probe's message is never printed"
 
         testCase "every token setting the host replaces declares the default it replaces a value by"
         <| fun _ ->

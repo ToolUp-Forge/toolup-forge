@@ -158,6 +158,10 @@ ToolUp.Platform.Config.ConfigResolution+ProfileSnapshotModule (class)
 ToolUp.Platform.Config.ConfigResolution+ProfileSnapshotModule.none : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Config.ConfigResolution+ProfileSnapshot] { get }
 ToolUp.Platform.Config.ConfigResolver (class)
 ToolUp.Platform.Config.ConfigResolver.DefaultManifestFileName : System.String (literal)
+ToolUp.Platform.Config.ConfigResolver.DescribeFlag : System.String (literal)
+ToolUp.Platform.Config.ConfigResolver.DescribeOutFlag : System.String (literal)
+ToolUp.Platform.Config.ConfigResolver.HealthFlag : System.String (literal)
+ToolUp.Platform.Config.ConfigResolver.JsonFlag : System.String (literal)
 ToolUp.Platform.Config.ConfigResolver.PrintConfigFlag : System.String (literal)
 ToolUp.Platform.Config.ConfigResolver.ProfileKey : System.String (literal)
 ToolUp.Platform.Config.ConfigResolver.RuleValidatorPrefix : System.String (literal)
@@ -182,6 +186,11 @@ ToolUp.Platform.Config.ConfigResolver+ConfigManifestException (class)
 ToolUp.Platform.Config.ConfigResolver+ConfigManifestException..ctor()
 ToolUp.Platform.Config.ConfigResolver+ConfigManifestException..ctor(System.String)
 ToolUp.Platform.Config.ConfigResolver+ConfigManifestException.message : System.String { get }
+ToolUp.Platform.Config.ConfigResolver+DocumentOutput (class)
+ToolUp.Platform.Config.ConfigResolver+DocumentOutput.documentRequested(System.Collections.Generic.IEnumerable`1[System.String]) : System.Boolean
+ToolUp.Platform.Config.ConfigResolver+DocumentOutput.reset() : System.Void
+ToolUp.Platform.Config.ConfigResolver+DocumentOutput.route(System.Collections.Generic.IEnumerable`1[System.String]) : System.Void
+ToolUp.Platform.Config.ConfigResolver+DocumentOutput.writer() : System.IO.TextWriter
 ToolUp.Platform.Config.ConfigResolver+ManifestLoad (class)
 ToolUp.Platform.Config.ConfigResolver+ManifestLoad..ctor(ToolUp.Platform.Config.ConfigResolution+ManifestSnapshot, Microsoft.FSharp.Collections.FSharpList`1[System.String])
 ToolUp.Platform.Config.ConfigResolver+ManifestLoad.Snapshot : ToolUp.Platform.Config.ConfigResolution+ManifestSnapshot { get }
