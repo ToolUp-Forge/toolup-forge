@@ -229,6 +229,10 @@ composition-root and provisioning facts rather than cluster objects; and it emit
 literally rather than as chart values, because a host set is a manifest fact — change the manifest
 and re-emit. Run `toolup k8s emit --help` for the full option list.
 
+There is no `dotnet new` template for these files, by decision: the CLI command is the surface. The
+`templates/platformsdk-k8s/` directory holds the emitter's embedded sources, not an installable template, so
+`dotnet new` lists nothing for Kubernetes.
+
 ## Build-context hygiene — `.dockerignore`
 
 The `.dockerignore` ships with sensible defaults that exclude:
