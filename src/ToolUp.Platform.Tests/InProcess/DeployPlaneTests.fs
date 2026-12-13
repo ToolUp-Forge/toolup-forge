@@ -492,10 +492,85 @@ let private dockerSocketReachable () =
     with _ ->
         false
 
+/// Remove a container from the local Docker engine. The scheduler's
+/// `StopContainer` leaves an exited container behind, which is right for a
+/// deployment and wrong for a test leg that launches one per case.
+let private removeDockerContainer (containerId: string) : Async<unit> = async {
+    let config = DockerLocalContainerSchedulerConfig.defaults
+    let handler = new System.Net.Http.SocketsHttpHandler()
+
+    handler.ConnectCallback <-
+        Func<System.Net.Http.SocketsHttpConnectionContext, CancellationToken, Threading.Tasks.ValueTask<Stream>>
+            (fun _ ct ->
+                Threading.Tasks.ValueTask<Stream>(
+                    task {
+                        if OperatingSystem.IsWindows() then
+                            let pipe =
+                                new Pipes.NamedPipeClientStream(
+                                    ".",
+                                    config.WindowsPipeName,
+                                    Pipes.PipeDirection.InOut,
+                                    Pipes.PipeOptions.Asynchronous
+                                )
+
+                            do! pipe.ConnectAsync ct
+                            return pipe :> Stream
+                        else
+                            let socket =
+                                new Net.Sockets.Socket(
+                                    Net.Sockets.AddressFamily.Unix,
+                                    Net.Sockets.SocketType.Stream,
+                                    Net.Sockets.ProtocolType.Unspecified
+                                )
+
+                            do!
+                                socket
+                                    .ConnectAsync(Net.Sockets.UnixDomainSocketEndPoint config.UnixSocketPath, ct)
+                                    .AsTask()
+
+                            return new Net.Sockets.NetworkStream(socket, ownsSocket = true) :> Stream
+                    }
+                ))
+
+    use client = PlatformHttpClient.createWith EgressSurface.Other handler
+    client.BaseAddress <- Uri(sprintf "http://localhost/%s/" config.ApiVersion)
+
+    use! _ =
+        client.DeleteAsync(sprintf "containers/%s?force=true" containerId)
+        |> Async.AwaitTask
+
+    ()
+}
+
+/// The Docker scheduler, with every container the contract stops then
+/// removed: the `--rm` the leg needs so a run leaves nothing behind.
+let private removingOnStop (inner: IContainerScheduler) : IContainerScheduler =
+    { new IContainerScheduler with
+        member _.LaunchContainer(tenantId, spec) = inner.LaunchContainer(tenantId, spec)
+
+        member _.StopContainer containerId = async {
+            let! stopped = inner.StopContainer containerId
+
+            match stopped with
+            | Ok() -> do! removeDockerContainer containerId
+            | Error _ -> ()
+
+            return stopped
+        }
+
+        member _.RestartContainer containerId = inner.RestartContainer containerId
+        member _.GetContainerStatus containerId = inner.GetContainerStatus containerId
+        member _.ListContainers tenantId = inner.ListContainers tenantId
+        member _.StreamLogs(containerId, fromTime) = inner.StreamLogs(containerId, fromTime)
+    }
+
 let containerSchedulerDockerLocalTests =
     if dockerSocketReachable () then
         let binding: IContainerSchedulerContract.ContainerSchedulerBinding = {
-            Factory = fun () -> DockerLocalContainerScheduler.create DockerLocalContainerSchedulerConfig.defaults
+            Factory =
+                fun () ->
+                    DockerLocalContainerScheduler.create DockerLocalContainerSchedulerConfig.defaults
+                    |> removingOnStop
             BackendReal = true
             SampleImage = "alpine:latest"
             SampleTenantId = "tenant-docker-local"

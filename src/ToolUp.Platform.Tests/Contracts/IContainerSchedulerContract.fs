@@ -267,7 +267,16 @@ let tests (name: string) (binding: ContainerSchedulerBinding) =
             // Compile-time shape: every call returns Async<_> except
             // StreamLogs which returns IAsyncEnumerable<LogEntry>
             // (rule 2's cancellable streaming surface).
-            let! _ = scheduler.LaunchContainer(sampleTenant, mkSpec sampleImage)
+            let! launched = scheduler.LaunchContainer(sampleTenant, mkSpec sampleImage)
+
+            // A real backend started a container: stop what was launched,
+            // or every run leaves one behind.
+            match launched with
+            | Ok containerId ->
+                let! _ = scheduler.StopContainer containerId
+                ()
+            | Error _ -> ()
+
             let! _ = scheduler.StopContainer "rule-2"
             let! _ = scheduler.RestartContainer "rule-2"
             let! _ = scheduler.GetContainerStatus "rule-2"
