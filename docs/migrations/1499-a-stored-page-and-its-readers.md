@@ -1,5 +1,7 @@
 # Phase 1499 — who reads a stored page
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** Nothing a consumer compiles against or a deployment serves. This page records, with tests that go
 red if any of it moves (`PageDocumentStoreTests`, the "who reads a stored page" list), who is served a stored page
 today, so that a deployment whose readers are a named reader group knows what it can and cannot do yet.

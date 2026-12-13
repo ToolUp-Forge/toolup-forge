@@ -1,5 +1,7 @@
 # Migration — Phase 157: static client-search index emitter
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** net-new opt-in endpoint. Off by default → no route is mounted, byte-for-byte pre-157 (GP 11 / GP 13). No consumer action required.
 
 ## What changes

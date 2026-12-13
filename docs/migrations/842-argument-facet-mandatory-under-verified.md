@@ -1,5 +1,7 @@
 # Phase 842 — The argument facet becomes mandatory under the verified profile
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Applies to:** every deployment running `CompositionProfile.Verified`; any composition root that
 reads `RemotingDecoderFacet.inspectServedArguments` / `describeArguments`; any deployment mounting
 its own API records under `Verified`.

@@ -1,5 +1,7 @@
 # Migration — Phase 1461: one Fuaran.Core version in every restore graph
 
+> **Valid as of SDK 0.44.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking for a consumer, through the dependency floors and one removed union case. Forge's own public
 surface does not move. Its packages now floor `Fuaran.DB`, `Fuaran.Facts` and `Fuaran.MVU` at releases built on
 `Fuaran.Core` 0.46.0, so every forge restore graph holds each `Fuaran.Core` package, and each `Fuaran.Compute`

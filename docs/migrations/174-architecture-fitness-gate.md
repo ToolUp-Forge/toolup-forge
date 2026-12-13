@@ -1,5 +1,7 @@
 # Migration — Phase 174: architecture-fitness dependency-direction gate
 
+> **Valid as of SDK 0.6.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Type:** test-only, no production behaviour change (GP 13).
 
 ## What changed

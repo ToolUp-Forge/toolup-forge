@@ -1,5 +1,7 @@
 # `FileSecretStore` — atomic read-modify-write (behaviour-preserving)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## What changes
 
 `FileSecretStore.SetSecret` and `DeleteSecret` previously ran their

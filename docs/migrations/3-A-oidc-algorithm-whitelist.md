@@ -1,5 +1,7 @@
 # Phase 3.A — OIDC algorithm whitelist (consumer migration)
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `OidcAuthProvider` widens its accepted JWS signature set beyond RS256. RS384, RS512, ES256, and PS256 are now first-class verify paths, gated behind an operator-chosen whitelist on `AuthConfig`. Every deployment that signed RS256 yesterday continues to validate RS256 today, byte-for-byte unchanged — the new field defaults to `None`, which resolves to the historical single-algorithm trust set `[RS256]`.
 
 **Scope.** Server-side only — no client-side change. `OidcClient` (browser sign-in) does not look at signature algorithms; algorithm selection is the issuer's choice, surfaced to the server verifier through the `alg` field on each issued token.

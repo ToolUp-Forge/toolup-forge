@@ -1,5 +1,7 @@
 # Phase 256 — Public-API surface minimization (shrink-before-freeze)
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Stability impact:** breaking (46 public tokens across nine assemblies are now assembly-private).
 **Consumer action required:** none for every first-party consumer measured — see [Consumer adoption](#consumer-adoption).
 

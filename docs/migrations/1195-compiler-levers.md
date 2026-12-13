@@ -1,5 +1,7 @@
 # Compiler levers: reference assemblies held on, parallel compilation left off
 
+> **Valid as of SDK 0.39.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** the repository's own build (`Directory.Build.props`, the `ToolUp.Platform.Build.Tests` pack). No
 package surface moves and no consumer action is needed.
 

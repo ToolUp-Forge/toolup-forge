@@ -1,5 +1,7 @@
 # Migration — Phase 1556: one kind of job under one key
 
+> **Valid as of SDK 0.49.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking. `IJobScheduler` and `IJobStore` each gain an abstract member, so an implementation of either
 outside this repository no longer compiles until it adds it. No caller changes: every existing member answers as
 before.

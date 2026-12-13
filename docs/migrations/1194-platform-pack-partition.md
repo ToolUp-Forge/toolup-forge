@@ -1,5 +1,7 @@
 # The Platform test pack, partitioned by server part
 
+> **Valid as of SDK 0.39.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** the repository's test layout only. Eight new projects, all `IsPackable=false`: one test pack per
 server part (`ToolUp.Platform.Tests.Remoting`, `.Infra`, `.Config`, `.Scope`, `.Jobs`, `.Audit`), the public-API
 approval gate's pack (`ToolUp.Platform.Tests.PublicApi`), and the harness they share

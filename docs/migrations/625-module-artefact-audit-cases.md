@@ -1,5 +1,7 @@
 # Migration — Phase 625: `ModuleArtefact*` audit cases
 
+> **Valid as of SDK 0.14.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking **source** change; **zero** wire change. A consumer
 that never pattern-matches the Phase 30a module-artefact audit events
 has nothing to do. A consumer that does gets a compile error naming

@@ -1,5 +1,7 @@
 # Stable component identity — `ComponentId` (Phase 279)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** `ToolUp.Platform.Core` (`ComponentId` type + `ComponentId` module),
 `ToolUp.Platform.Server` (`ServerModule.ComponentId`, `ServerModule.withComponentId`,
 `ServerApp.ModuleComponentIds`, a compose-time uniqueness check in `ServerApp.run`).

@@ -1,5 +1,7 @@
 # 1063 — One resolver, one team-authority gate, one lifecycle run, one session-file service
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 Four seams answered one question several times each. Each now answers it once. The codemod covers the
 mechanical sites (`dotnet run --project Build.fsproj -- Codemod --phase 1063`) and reports the rest.
 

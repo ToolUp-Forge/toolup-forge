@@ -1,5 +1,7 @@
 # The `affected` lane: run the Platform lists a change can reach
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** the repository's own build and test tooling (`Build.fsproj`, `ToolUp.Platform.Tests`,
 `ToolUp.Platform.Build.Tests`). No package changes and no consumer action.
 

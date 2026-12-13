@@ -1,5 +1,7 @@
 # A delivery-completed record names the version the run wrote
 
+> **Valid as of SDK 0.45.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Server: `DeliveryCompleted.DeliveredRun` gains `ResultVersion`. Rides the next release.
 
 **Status:** source-breaking, by the surface guard's rule: a record gaining a field changes its constructor.

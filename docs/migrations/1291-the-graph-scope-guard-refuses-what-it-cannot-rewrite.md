@@ -1,5 +1,7 @@
 # forge#1291: the graph scope guard refuses what it cannot rewrite
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Graph.Core (`CypherScopeGuard.rewrite`, new), ToolUp.Graph.Neo4j
 (`CypherTranslation.injectScopeGuard`, `CypherScopeGuardException`) and ToolUp.Graph.AGE
 (`CypherToAgeSql.injectScopeGuard`, `AgeScopeGuardException`).

@@ -1,5 +1,7 @@
 # Phase 56 — Inbound HTTP rate-limit middleware + reference companions
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** The Phase 56 inbound `IRateLimitStore` substrate (types + interface + in-memory default, all shipped previously) gains:
 
 1. `InboundRateLimitMiddleware` — ASP.NET Core middleware that composes against `ServerConfig.RateLimits`, evaluates each request against matching policies, and emits standard `RateLimit-*` / `Retry-After` headers. Mounts in `configurePipeline` after scope resolution. Works identically on Kestrel (`IServerHost.RunBlocking`) and serverless host adapters (`IServerHost.Invoke`).

@@ -1,5 +1,7 @@
 # `RetrievedSource` lineage widening — `Scope` + `ChunkId`
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core (shared wire type `ToolUp.Platform.VectorKnowledgeTypes.RetrievedSource`).
 
 ## What changes

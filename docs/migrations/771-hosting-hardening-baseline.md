@@ -1,5 +1,7 @@
 # Migration — Phase 771: the hardening baseline, observed at boot
 
+> **Valid as of SDK 0.28.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, one new case on a closed union. A deployment that neither mounts the verification
 route nor declares a floor is byte-for-byte unchanged: nothing is probed and nothing is registered. No
 consumer action is required to upgrade.

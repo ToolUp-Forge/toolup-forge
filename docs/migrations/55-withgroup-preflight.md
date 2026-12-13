@@ -1,5 +1,7 @@
 # Phase 55 — `withGroup` preflight validator (consumer migration)
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `Client.boot` now refuses to start when every consumer-supplied `ClientModule` in the deployment has `Group = None` (no `|> ClientModule.withGroup "<name>"` call anywhere in the module list). The validator runs once at startup alongside `validateHandlers` / `validateRequestSeam` and throws a clear `failwithf` naming the first ungrouped module.
 
 **Why.** The sidebar's reserved `_other` bucket renders title-less and starts collapsed when no other declared group is present. A deployment whose every user module is ungrouped therefore boots with an empty-looking sidebar — even though every module is registered, accessible, and wired correctly. A single-module bring-up hit this; documentation alone proved insufficient.

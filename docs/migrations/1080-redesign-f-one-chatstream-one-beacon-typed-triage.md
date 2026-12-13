@@ -1,5 +1,7 @@
 # One chat stream per tab, one telemetry beacon, the triage vocabularies as unions
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** the 0.42.1 draft slot (ToolUp.AI.Core, ToolUp.AI.Client, ToolUp.AI.Server). Breaking-class: public
 members are removed or retyped in all three.
 

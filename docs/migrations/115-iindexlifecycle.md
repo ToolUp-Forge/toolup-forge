@@ -1,5 +1,7 @@
 # Phase 115 — Unified index-lifecycle seam (`IIndexLifecycle`) (consumer migration)
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** Deletion and data-subject erasure now fan out across **every** retrieval index — vector store, BM25 sparse index, embedding cache — through one seam (`IIndexLifecycle`, registered by `composeWithRAG`). Pre-115, KB deletion paths reached the vector store only: deleted/erased content kept surfacing through the hybrid sparse leg into AI answers and remained at rest in `_rag/{scope}/bm25.json` (which also survived `DeleteByScope` across restarts). KB's `deleteDocument` ordering is fixed too: index entries are removed only after a clean index deletion, so a partial failure leaves the document listed and retryable instead of orphaned-and-invisible.
 
 **Scope.** `ToolUp.Platform.Server` (new interface + default impl, `ISparseIndex` widening, erasure-handler fan-out), `ToolUp.RAG.Server` (BM25 persistence fix, DI registration), `ToolUp.KnowledgeBase.Server` (deletion-path routing). No client change. No wire change.

@@ -1,5 +1,7 @@
 # Migration — Phase 1673: the assistant's narrative tools serve a narrative with each refused citation withheld and named
 
+> **Valid as of SDK 0.51.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive in surface, a change in behaviour. `CitationDisclosure` (`ToolUp.Platform.Server`) gains
 `markerRef` and `withhold`; nothing is removed or retyped, and `NarrativeTools.builtInTools` is unchanged. A
 deployment whose assistant reads narratives that cite anything, or whose prompts read the tools' answers, should

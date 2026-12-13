@@ -1,5 +1,7 @@
 # Phase 192 — cold-start / hot-path perf-budget CI gate
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you: nothing.** This is test-only substrate. No runtime surface was added,
 no package gained a type, and every shipped app is byte-for-byte identical whether or not this
 gate exists. There is no adoption step. Read on only if you maintain forge, or if this gate has

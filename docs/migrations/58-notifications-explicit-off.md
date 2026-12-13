@@ -1,5 +1,7 @@
 # Phase 58 — Notifications-disabled-explicit mode (consumer migration)
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A new `ServerConfig.Notifications` case — `NoNotificationsExplicit` — pairs the server-side route-skip behaviour of `NoNotifications` with a Vite-define-time bundle constant that lets the client's `NotificationClient` skip EventSource instantiation entirely. Consumers that today pin `Notifications = InMemoryNotifications` purely to make the `/api/notifications` route exist (and so plug the client's 404 retry loop) can drop the pin, declare the absence as deliberate, and stop paying for SSE machinery they don't use.
 
 A defensive fallback in `NotificationClient.onError` also lands: on a fatal `EventSource` failure (typical cause: a 404 from a server that did not mount `/api/notifications`), the client now closes out for the session rather than retry-looping. Consumers who set `Notifications = NoNotificationsExplicit` but forget the Vite define still benefit from the new behaviour, they just pay one 404 per tab to get there.

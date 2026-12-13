@@ -1,5 +1,7 @@
 # Migration — `VectorScope.User`: per-user KB retrieval isolation (GAP-1 security fix)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changed.** `ToolUp.Platform.VectorKnowledgeTypes.VectorScope` gains a fourth case:
 
 ```fsharp

@@ -1,5 +1,7 @@
 # Migration — Phase 1509: public rendering isolates non-public responses, escapes JSON-LD and restricts previews
 
+> **Valid as of SDK 0.50.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking in behaviour. Four members are added to the public surface (`InMemoryRenderCache(capacity)`,
 `InMemoryRenderCache.Capacity`, `InMemoryRenderCache.DefaultCapacity`, `InMemoryRenderCache.createBounded`); no
 signature changes. Two defaults change, and a deployment that relied on either must act.

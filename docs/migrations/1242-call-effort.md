@@ -1,5 +1,7 @@
 # forge#1242: a provider call can name an effort
 
+> **Valid as of SDK 0.41.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `AIProviderCallOptions` gains `Effort: string option`, and `SidePanelModel` gains
 `RunningTool: string option`. Each is a record gaining a field, so a full record literal of either stops compiling
 (FS0764). Nothing changes at runtime for a deployment that sets no effort: the Claude request body is byte-identical.

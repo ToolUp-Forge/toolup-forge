@@ -1,5 +1,7 @@
 # Seam-aware service provider: a module's grant binds what it resolves
 
+> **Valid as of SDK 0.28.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Server (`SeamConfinement`, `SeamAwareServiceProvider`, `SeamReachObserver`,
 `SeamAuthorityEnforcement.confine` / `confineAudited`, `ComponentSeamAuthority.ObservedReach`,
 `DeploymentVerificationEvidence.withObservedSeamReach`, `ModuleSurface.substrateSeams`). Ships in 0.28.0 (Phase 770).

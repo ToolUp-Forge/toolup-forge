@@ -1,5 +1,7 @@
 # A population query matches any of several branches, and leaves branches out: `PathAnyOf` and `PathExclude`
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Core, ToolUp.Facts.Server and ToolUp.FactStores.Postgres 0.38.0.
 
 **Affected:** code that builds a `PopulationQuery` as a full record literal. That is a source break (FS0764: the

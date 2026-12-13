@@ -1,5 +1,7 @@
 # Reactive recompute runs under the carried scope
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Server (`ReactiveDataChange`, `ReactiveDataObjectStore`, `DataChangeScope`,
 `RecomputeJobHandler`), ToolUp.Platform.Server (`JobApiHandler` now schedules through the typed
 `IJobScheduler.Schedule(scope, registration)`).

@@ -1,5 +1,7 @@
 # Share-token rate limit enforced in `ShareTokenAuthMiddleware`
 
+> **Valid as of SDK 0.10.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Server (`ShareTokenAuthMiddleware`).
 
 ## What changes

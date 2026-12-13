@@ -1,5 +1,7 @@
 # Phase 314 — cascade-aware typed proxy forwarding
 
+> **Valid as of SDK 0.15.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 > **Additive. No consumer is required to change anything.** `JsonRpcPeerClient.create`
 > is byte-for-byte unchanged and `PeerProxyConfig` gained no field (GP 11). This doc
 > exists because a deployment that *forwards* peer calls has been silently getting the

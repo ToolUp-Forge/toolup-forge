@@ -1,5 +1,7 @@
 # A carried mint for jobs — the scope a job runs under is the scope its scheduler resolved
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core (`JobContext.Scope`, the internal `ResolvedScope.ofCarried`),
 ToolUp.Platform.Server (`IJobScheduler.Schedule(scope, registration)`, `InProcessJobScheduler`,
 `QuotaGatedJobScheduler`), ToolUp.JobSchedulers.Quartz, ToolUp.Facts.Server (`RecomputeJobHandler`).

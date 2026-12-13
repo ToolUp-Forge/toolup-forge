@@ -1,5 +1,7 @@
 # Phase 1106 — the background-jobs admin slot
 
+> **Valid as of SDK 0.32.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A job that fails for good — dead-lettered after its retries, or refused outright by its handler
 (`JobResult.PermanentFailure`, also recorded as `DeadLettered`) — is now visible in the admin client. A new built-in
 module, `JobsAdminUI` (`_sdk.Jobs`, "Background Jobs", Team Management, `NavRole.TeamOwnerAdmin`), lists every job in

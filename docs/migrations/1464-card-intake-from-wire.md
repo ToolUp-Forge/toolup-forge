@@ -1,5 +1,7 @@
 # Migration — Phase 1464: a method card registers from its canonical wire text
 
+> **Valid as of SDK 0.45.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive. Nothing existing moves: `MethodRegistry.register` and `FactsComposeOptions.Methods` are
 unchanged. New: `MethodRegistry.registerWithTexts`, `MethodCardSource`, `MethodCardText` and `MethodIntakeRefusal`.
 

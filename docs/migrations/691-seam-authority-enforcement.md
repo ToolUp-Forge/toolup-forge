@@ -1,5 +1,7 @@
 # Migration — the seam-authority gate gains a call site
 
+> **Valid as of SDK 0.20.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `ToolUp.Platform.Server` adds `SeamAuthorityEnforcement`, the first place in the
 SDK that calls `ISeamAuthorityGate.CheckSeam` on a real composition. It answers one question — *for
 each composed module, which substrate seams does it reach, and is it permitted to?* — and returns

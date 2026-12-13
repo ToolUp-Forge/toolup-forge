@@ -1,5 +1,7 @@
 # Phase 895 — the fact browse surface
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you: nothing, unless you compose it.** A deployment that does not call
 `FactBrowseHandler.withFactBrowse` on the server and does not add the fact browse module on the
 client mounts no route, registers nothing, and renders every page exactly as before. The knowledge

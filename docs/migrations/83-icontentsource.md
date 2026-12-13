@@ -1,5 +1,7 @@
 # Migration — Phase 83: `IContentSource` (request-time / data-bound SSR content)
 
+> **Valid as of SDK 0.5.19.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, opt-in. A deployment that registers no content sources is **byte-for-byte identical** to the pre-83 file + entity-overlay resolution chain (GP 11) and pays nothing (GP 13).
 
 ## What changes

@@ -1,5 +1,7 @@
 # Migration 282 — typed companion capability descriptors (`CompanionCapability`)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive — **new type, no consumer action required; a pre-282 deployment is byte-for-byte unchanged (GP 11).**
 
 ## What changes

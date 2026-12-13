@@ -1,5 +1,7 @@
 # Phase 866 — Retrieval scores carry their scale
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Applies to:** every deployment composed with `RAGServerApp` that set `withMinScore` (or a
 `MinScore` through `withRetrievalDefaults`); any reader of `VectorMatch.Score` /
 `RetrievedSource.Score` from the default retrieval pipeline.

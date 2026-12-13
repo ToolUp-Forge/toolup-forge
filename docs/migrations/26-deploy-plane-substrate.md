@@ -1,5 +1,7 @@
 # Phase 26 — Deploy Plane substrate
 
+> **Valid as of SDK 0.4.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## What changes
 
 A new substrate ships at the SDK boundary giving the typed contract any deploy backend composes against: four interfaces (`IBuildOrchestrator`, `ITenantFleet`, `IDeployPipeline`, `IContainerScheduler`) plus their supporting types, a `Tenant` entity registration on `IEntityStore`, three single-node F# default implementations, and a `ServerConfig.DeployPlane` opt-in switch wiring them into DI. The substrate remains **interface-first**: every default is replaceable by a distributed-companion DI registration, and `IContainerScheduler` is consumer-supplied (the SDK ships no default — operators wire `DockerLocalContainerScheduler` or a cloud-specific impl).

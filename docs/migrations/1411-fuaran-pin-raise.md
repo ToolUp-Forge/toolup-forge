@@ -1,5 +1,7 @@
 # Migration — Phase 1411: the Fuaran pins move to Core 0.45.0, Compute 0.46.0, UI 0.106.0 and DB 0.5.0
 
+> **Valid as of SDK 0.43.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking for a consumer, through the dependency floors. Forge's own public surface only grows (three
 members on `PipelineProfile`), but its packages now floor four Fuaran families at a new `0.x` minor, and those
 minors break.

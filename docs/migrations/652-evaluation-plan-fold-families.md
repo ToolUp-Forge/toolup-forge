@@ -1,5 +1,7 @@
 # Evaluation plans — masked and rolling fold families
 
+> **Valid as of SDK 0.18.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Server (`ToolUp.Platform.EvaluationPlan`,
 `ToolUp.Platform.EvaluationFold`, `ToolUp.Platform.FoldWindow`,
 `ToolUp.Platform.EvaluationFoldOutcome`, `ToolUp.Platform.FoldAggregation`,

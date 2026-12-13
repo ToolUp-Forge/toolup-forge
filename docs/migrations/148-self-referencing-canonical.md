@@ -1,5 +1,7 @@
 # Migration — Phase 148: self-referencing canonical for every page body
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** one net-new opt-in capability. A deployment that does not call `withSelfCanonical` renders the `<head>` byte-for-byte as pre-148 (GP 11). No consumer action required.
 
 ## What changes

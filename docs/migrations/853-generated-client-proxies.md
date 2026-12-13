@@ -1,5 +1,7 @@
 # Phase 853 — generated client proxies and encoders
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you: nothing at a call site.** `Api.makeProxy<'TApi>` is generated-first. For
 the platform's own API records it now returns a GENERATED proxy (`PlatformClientProxies`, checked
 in): a record of closures over generated argument encoders and response decoders, built with no

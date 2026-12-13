@@ -1,5 +1,7 @@
 # Phase 1293 — session revocation reads the credential the provider accepted
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Who this is for:** deployments that compose a session registry (`ServerConfig.Stores.SessionRegistry`), and
 anyone who wrote their own `IAuthProvider`. **Additive** on the public surface; a behaviour change for
 deployments whose provider takes the token from a cookie.

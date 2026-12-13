@@ -1,5 +1,7 @@
 # Phase 178 — Alert-rule / threshold engine
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core (the `AlertRule` data types + the
 `ServerConfig.AlertRules` field) and ToolUp.Platform.Server (the
 `AlertRuleEngine` evaluator + the `ServerApp.withAlertRule` / `withAlertRules`

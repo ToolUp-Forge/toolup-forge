@@ -1,5 +1,7 @@
 # Module-declared grant policy (Phase 551) — consumer migration
 
+> **Valid as of SDK 0.21.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A module can now declare a precondition on being granted to
 anyone — `GrantPolicy` — and the declaration is enforced fail-closed at the
 grant write *and again* at dispatch. Before this phase the admin-authored

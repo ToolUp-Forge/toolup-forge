@@ -1,5 +1,7 @@
 # Phase 1447 — a provider's refusal is terminal, not retried
 
+> **Valid as of SDK 0.46.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A model provider can now say *refused*: the request cannot succeed on any retry. A provider raises
 `ModelProviderRefusedException` (beside `IModelFitProvider`) with its reason, and the fit, scoring and evaluation
 envelopes report it as a `ProviderRefused` case. The job layer fails that job **once**, terminally, with the provider's

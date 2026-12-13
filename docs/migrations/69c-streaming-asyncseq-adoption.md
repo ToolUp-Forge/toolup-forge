@@ -1,5 +1,7 @@
 # Phase 69c — server-sent streaming via `IAsyncEnumerable<'T>` (consumer migration)
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 > **Substrate status: shipped, both ends.** The server-side streaming substrate (`Server/Remoting/Streaming.fs`) is live and contract-pinned; since Phase 69c.C every chunk frame carries `id: <correlation-id>-<chunk-index>` and the per-call telemetry event carries a `ChunkCount`. The **Fable consumer** (Phase 69c.D, `Client/Remoting/Streaming.fs`) is live: the proxy recognises an `IAsyncEnumerable<'T>` field at build time and `RemoteStream.subscribe` consumes it. The typed AI chat endpoint (`AIStreamingApi.StreamChatV2`) and the legacy `SubmitMessage` + `/api/ai/events` SSE pair are now **one turn implementation with two sinks** (Phase 69c.F) — the legacy bytes are pinned by `AIStreamFramingPinTests` and unchanged. The Elmish `Cmd.OfRemoting.callStreaming` helper (69c.tail C), the Phase 53 conversation-replay stream (69c.tail B) and the KB ingestion-status stream (69c.tail D) are live, and the legacy channel's deprecation window is OPEN (69c.tail E — announced on the wire, nothing removed). One tail remains: the .NET-side `HttpClient` consumer (69c.E — placement escalated, see the forge TIDY-UP decision bundle).
 
 ## What changes

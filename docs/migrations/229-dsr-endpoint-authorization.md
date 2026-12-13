@@ -1,5 +1,7 @@
 # Migration — Phase 229: DSR export/erasure endpoint authorization
 
+> **Valid as of SDK 0.7.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changed**
 
 The `IDataSubjectRequestApi` (GDPR export / erasure) was previously

@@ -1,5 +1,7 @@
 # Migration — Phase 433 component data-footprint manifest (`DataFootprint`)
 
+> **Valid as of SDK 0.11.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** net-new, opt-in, purely additive. No existing type, function, or default changed. A deployment that does not call anything below composes byte-for-byte what it did before and pays nothing at runtime (GP 11 / GP 13). **No consumer action is required to upgrade.**
 
 ## Why

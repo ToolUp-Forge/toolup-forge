@@ -1,5 +1,7 @@
 # Phase 209 — Internet-readiness secure-default scorecard
 
+> **Valid as of SDK 0.10.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes:** A new read-side `InternetReadinessScorecard` (in `ToolUp.Platform.Server`) that
 consolidates the secure-by-default request-edge `IConfigValidator`s — CSRF (`csrf-default-mode` /
 `csrf-hardening-split-origin`), security headers (`security-headers-mode`), CORS (`cors-config`),

@@ -1,5 +1,7 @@
 # Migration — Phase 336: fail-closed dispatch consistency
 
+> **Valid as of SDK 0.20.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** two request-gate behaviour changes, both strictly *more* closed. No public API changed;
 no signature, route, config field, or wire contract moved. **A correctly-composed, lowercase-path
 deployment is byte-for-byte unchanged and needs no consumer action.** Read §3 before upgrading only

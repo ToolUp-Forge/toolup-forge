@@ -1,5 +1,7 @@
 # KB original-document retention on `IDataObjectStore` (Phase 105)
 
+> **Valid as of SDK 0.15.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 > **Status: SHIPPED.** Opt-in — a deployment that does not call
 > `withObjectStoreRetention` is byte-for-byte its pre-105 self, so no
 > consumer action is required unless you want the new behaviour.

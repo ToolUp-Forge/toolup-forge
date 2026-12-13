@@ -1,5 +1,7 @@
 # Phase 11.G — `fromEnv` helpers (consumer migration)
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** SDK adds env-var-driven construction helpers for every common composition-root substrate dimension (logger, secret store, blob storage, notification channel, auth provider, server config), plus a client-side bundle-constants helper. Reference consumers shrink composition roots from ~1000 lines of env-var dispatch to ~30 lines of substrate construction.
 
 **Env-var contract.** Every `TOOLUP_*` env var honoured by the pre-11.G hand-written reference composition root is honoured by the new helpers with byte-for-byte identical fallback messages. Startup-log diff before/after migration is empty across all five `PlatformMode` paths.

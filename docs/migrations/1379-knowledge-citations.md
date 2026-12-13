@@ -1,5 +1,7 @@
 # Phase 1379 — a grounded narrative cites knowledge for context
 
+> **Valid as of SDK 0.44.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A grounded narrative can say why a figure moved when the reason is written down in a declared
 knowledge collection, citing the passage it read as a `knowledge:` reference. The grounding gate resolves the reference
 like any declared reference, and refuses a figure whose only citation is one: every number is still a Fact's. Forge's

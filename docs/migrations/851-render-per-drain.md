@@ -1,5 +1,7 @@
 # Phase 851 — the loop renders once per drain, dispatch is stable, and no async command waits on a timer
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you: probably nothing, and three things to know.** No public API moved. Every
 `Program.withReact*` entry point, every `Cmd.OfAsync` / `Cmd.OfRemoting` combinator and every
 `IDispatcher` member keeps its name and type. What changed is *when* the runtime does three things

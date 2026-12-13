@@ -1,5 +1,7 @@
 # Phase 218 — CSV-mapping per-row validation / dry-run preview (consumer adoption)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Composes onto [Mapping-aware Data Manager](mapping-data-manager.md) (Phase 172).** Additive and
 opt-in to the already-optional mapping Data Manager; a deployment that doesn't compose it is
 byte-for-byte unchanged (GP 13).

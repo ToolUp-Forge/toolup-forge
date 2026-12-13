@@ -1,5 +1,7 @@
 # Phase 68d — Entity→Graph projection bridge (consumer adoption)
 
+> **Valid as of SDK 0.11.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What this adds.** An opt-in bridge that projects your `IEntityStore`
 records — and their declared relationship edges — into an `IGraphStore` as a
 derived read-model, kept in sync by the entity-store lifecycle signal. You

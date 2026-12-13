@@ -1,5 +1,7 @@
 # A grounded narrative cites a published model output as `mfact:`
 
+> **Valid as of SDK 0.49.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Server (`ModelledFactCitation`, `IModelledFactCitationKind`,
 `ModelledFactCitationCheck`, `ModelledFactCitationRefusal`). Additive.
 

@@ -1,5 +1,7 @@
 # Nested multi-page module sidebar entries (consumer migration)
 
+> **Valid as of SDK 0.10.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** The SDK shell sidebar previously rendered a multi-page module (one whose `ClientModule` declares more than one `PageConfig`) as one flat rail entry *per page* — a 10-page module produced 10 sibling entries. It now renders a multi-page module as **one collapsible parent entry** that expands to show its pages as nested children. Single-page (and legacy single-`PageConfig`) modules are unchanged — they still render as one leaf entry.
 
 This is a **presentation-only** change. Page routing is untouched: each page child keeps its composite `"{moduleId}{pageRoute}"` sidebar id (the same id that round-trips through the shell's page-nav path), so deep links, the active-page highlight, and same-module page navigation behave exactly as before. The header still resolves the active page's name/icon.

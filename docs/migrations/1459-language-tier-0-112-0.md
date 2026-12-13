@@ -1,5 +1,7 @@
 # Migration — Phase 1459: the Fuaran pins move to UI 0.112.0, Core 0.46.0 and Compute 0.50.1
 
+> **Valid as of SDK 0.44.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking for a consumer, through the dependency floors. Forge's own public surface does not move: no
 `ToolUp.*` signature changes, and none names the renderer's element type. Its packages now floor three Fuaran families
 at a new `0.x` minor, and those minors break.

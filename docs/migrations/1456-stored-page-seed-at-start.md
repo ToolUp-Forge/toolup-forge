@@ -1,5 +1,7 @@
 # A declared stored page is seeded at start
 
+> **Valid as of SDK 0.44.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Server, the next release. The class is additive: a compose step, two records, an
 exception and a start hook. Nothing existing changes shape.
 

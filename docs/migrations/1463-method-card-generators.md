@@ -1,5 +1,7 @@
 # Migration — Phase 1463: a method card's tool, fragment, validator and envelope are the package's generators
 
+> **Valid as of SDK 0.45.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking. What the assistant reads about a registered method, and every check of a call, now come from
 the four generators of the pinned `Fuaran.MethodCards` package: `ToolDefinition.generate`,
 `PromptFragment.generate`, `Validator.validate` and `ResultEnvelope.generate`. Forge's own schema assembly, argument

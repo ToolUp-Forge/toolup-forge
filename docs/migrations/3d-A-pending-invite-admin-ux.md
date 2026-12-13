@@ -1,5 +1,7 @@
 # Phase 3d.A — Pending-invite admin UX completion
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** Two consumer-visible surfaces ship in `ToolUp.Platform.Client`:
 
 1. A **Pending invites** view in `TeamManagerUI` exposing the `IssuePendingInviteByEmail` / `ListPendingInvitesByEmail` / `RevokePendingInviteByEmail` methods that Phase 3d / Cluster A1 (`99fa8a2`) added to `ITeamInviteApi` but left without an SDK-shipped UI. An admin (Owner/Admin) can now issue, list, and revoke pending email invitations without a custom Feliz module.

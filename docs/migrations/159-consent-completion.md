@@ -1,5 +1,7 @@
 # Phase 159 — `IConsentProvider` completion (consent store + banner + CMP bridge)
 
+> **Valid as of SDK 0.6.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** Phase 59 shipped the client-side `IConsentProvider` seam (consent
 decisions browser-local). Phase 159 completes it with three additive pieces, all off by
 default (GP 13):

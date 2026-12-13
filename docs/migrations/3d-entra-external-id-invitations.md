@@ -1,5 +1,7 @@
 # Phase 3d migration — Entra External ID + team-invitation substrate
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 Operator walkthrough for adopting two co-shipped pieces from Phase 3d:
 
 1. The `ToolUp.AuthProviders.EntraExternalId{,.Client}` companion pair.

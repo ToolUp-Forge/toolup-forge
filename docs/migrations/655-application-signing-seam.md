@@ -1,5 +1,7 @@
 # 655 — application signing seam
 
+> **Valid as of SDK 0.20.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes:** `ToolUp.ArtefactSigning` gains an application-facing signing seam beside the
 existing byte-level one. `IArtefactSigner`, `IArtefactVerifier`, `ArtefactSignature`, the sidecar
 helpers and the public-key endpoint are **unchanged**. Nothing is composed by default: a deployment

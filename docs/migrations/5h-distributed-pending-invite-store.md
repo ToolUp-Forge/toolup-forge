@@ -1,5 +1,7 @@
 # Phase 5h — `IPendingInviteStore` interface seam (consumer adoption)
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** SDK promotes the email-keyed pending-invitation substrate (shipped under Phase 3d as the `PendingInviteStore` module-functions impl over `_platform/pending-invites.json`) behind an `IPendingInviteStore` interface seam. The default-and-only impl remains the single-instance blob+lock+cache — now exposed as `InMemoryPendingInviteStore` and adopting the interface explicitly. The single-instance correctness story is unchanged.
 
 The seam exists so the future `BlobPendingInviteStore` (deferred until Phase 9c half-2's `IBlobStorage.UploadWithETag` substrate ships) can drop in via `ServerApp.withPendingInviteStore` without touching call sites, and so an optional `RedisPendingInviteCache` decorator can bind to the same interface for cross-process cache invalidation under high multi-instance read load.

@@ -1,5 +1,7 @@
 # Phase 1175 — a grounded run repairs its draft, then publishes what is grounded
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A grounded narrative run whose draft the grounding gate refuses no longer refuses
 the whole report. It asks the model, in the same conversation, to rewrite the elements that hold the
 refused claims, re-checks the whole document after each round, and keeps going while the rounds make

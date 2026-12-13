@@ -1,5 +1,7 @@
 # Fan-out concurrency bound — `FanoutPolicy.MaxConcurrency`
 
+> **Valid as of SDK 0.15.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** `InterPlatform` (`FanoutPolicy.MaxConcurrency`, `FanoutPolicy.withMaxConcurrency`,
 semaphore-gated launch in `DefaultPeerFanout`).
 

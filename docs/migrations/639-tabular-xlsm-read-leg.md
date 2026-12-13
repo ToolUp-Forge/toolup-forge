@@ -1,5 +1,7 @@
 # Phase 639 — `ToolUp.Tabular` XLSM read leg (macros never executed)
 
+> **Valid as of SDK 0.16.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 Macro-enabled workbooks (`.xlsm`) now read through `ToolUp.Tabular` exactly as `.xlsx` does,
 and `SniffingUploadValidator` can corroborate a declared spreadsheet-package type against the
 container's own manifest instead of against its zip header.

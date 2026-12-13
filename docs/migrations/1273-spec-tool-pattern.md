@@ -1,5 +1,7 @@
 # A tool-result pattern for "spec in, Facts out"
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Core and ToolUp.Facts.Server 0.42.1. Additive: no existing call changes, and
 `evaluate_pipeline` answers exactly as before (its refusal text, summary, block part and asserted facts).
 

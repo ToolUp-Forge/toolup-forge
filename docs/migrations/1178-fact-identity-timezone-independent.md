@@ -1,5 +1,7 @@
 # A fact's identity does not depend on the timezone of the machine that wrote it
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Core, ToolUp.Facts.Server and ToolUp.FactStores.Postgres 0.38.0.
 
 **Affected:** only data written, migrated or re-keyed on a machine whose local timezone is not UTC. Facts a UTC host

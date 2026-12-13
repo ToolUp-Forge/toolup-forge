@@ -1,5 +1,7 @@
 # Phase 917: the delegated-query profile
 
+> **Valid as of SDK 0.43.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Who this is for:** a deployment that holds the credential for a data source and wants to answer queries from a
 peer that holds none (the **custodian**), and a deployment that sends them (the **requester**). **Additive
 surface**: a new contract, `fuaran.delegated-query`, and its handler seam. Nothing changes for a deployment that

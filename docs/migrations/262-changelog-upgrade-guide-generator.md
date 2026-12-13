@@ -1,5 +1,7 @@
 # Phase 262 — the generated CHANGELOG and the 0.x → 1.0 upgrade guide
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Stability impact:** additive. **Consumer action required:** none — but the two documents this phase
 adds are *for* consumers: [`CHANGELOG.md`](../../CHANGELOG.md) is the per-release record of the public
 surface, and [`upgrading-to-1.0.md`](upgrading-to-1.0.md) is the one page to read when moving off the

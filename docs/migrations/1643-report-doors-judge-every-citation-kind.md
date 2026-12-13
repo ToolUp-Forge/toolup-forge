@@ -1,5 +1,7 @@
 # Migration — Phase 1643: report rendering, scheduled reports and the export bundle judge every citation kind
 
+> **Valid as of SDK 0.51.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking. Public functions of `ToolUp.Reporting.Server` take the citation gate
 (`ICitationDisclosureGate`) where they took the fact gate (`IFactDisclosureGate`), `NarrativeExportBundle.create`
 becomes asynchronous, and a report that cited a restricted figure of a kind other than a Fact now withholds it. Two

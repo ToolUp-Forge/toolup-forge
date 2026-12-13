@@ -1,5 +1,7 @@
 # forge#1311: a population query discloses nothing about a withheld member
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Core (`PopulationJudgement`, `DisclosedPopulation`, and `PopulationDisclosure.existenceOnly`,
 `judge`, `closesValues`, `ofJudgement`, `disclose`, `valueFilterRefusal` and `MagnitudesNotJudgedReason`, all new) and
 ToolUp.Facts.Server (`JudgedPopulation`, with `read` and `disclose`, and `FactDisclosureGate.verdictFor`, new), the next release after 0.48.0.

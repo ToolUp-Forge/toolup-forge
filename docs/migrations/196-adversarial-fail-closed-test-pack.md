@@ -1,5 +1,7 @@
 # Migration — Phase 196: adversarial fail-closed test pack for the auth/audit classifier
 
+> **Valid as of SDK 0.6.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** **test-tier only — no public surface, no behaviour change (GP 11/13).** No consumer
 action. This migration doc exists so the SDK-adoption matrix carries a row; every consumer cell is
 ⛔ N-A.

@@ -1,5 +1,7 @@
 # Phase 1148 — every scope renders through `ScopeKey`, and a storage scope can say which key it is
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Who this is for:** module and companion authors who build or read a storage scope by hand. The package
 surface grows (additive); nothing a consumer compiles against is removed or retyped.
 

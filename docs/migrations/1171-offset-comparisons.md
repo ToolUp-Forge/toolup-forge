@@ -1,5 +1,7 @@
 # Comparisons with a day offset — this delivery against last week, or the same weekday last year
 
+> **Valid as of SDK 0.39.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Presentation and ToolUp.Facts.Presentation.Server 0.39.0. Rides the 0.39.0 draft, which
 is already breaking, so no version moves. The class is breaking: `PresentationCompareTo` is a closed union that
 gains a case, and an exhaustive match over it must add that case; everything else is additions (functions and one

@@ -1,5 +1,7 @@
 # Migration — Phase 84: SSR render cache + incremental regeneration + HTTP cache headers
 
+> **Valid as of SDK 0.5.19.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, opt-in. A deployment that never calls `withRenderCache` is **byte-for-byte identical** to the pre-84 page handler — no cache lookup, no HTTP cache headers, no allocation (GP 11 / GP 13).
 
 ## What changes

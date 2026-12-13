@@ -1,5 +1,7 @@
 # Migration — Phase 18a: cross-deployment audit transparency
 
+> **Valid as of SDK 0.5.19.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, opt-in. No consumer is required to act; nothing changes for a deployment that does not opt in.
 
 ## What changes

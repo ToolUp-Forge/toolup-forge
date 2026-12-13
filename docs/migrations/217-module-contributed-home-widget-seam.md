@@ -1,5 +1,7 @@
 # Phase 217 — module-contributed home-widget seam
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Forge commits:** `e9c7057` (client seam + render + tests), `a99ad53` (server widget-data seam), `87b6180` (per-user recents/pinning)
 
 Composes additively onto [Phase 171](171-home-overview-module.md). A deployment

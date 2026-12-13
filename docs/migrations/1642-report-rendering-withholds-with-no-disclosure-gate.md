@@ -1,5 +1,7 @@
 # Migration — Phase 1642: report rendering withholds cited figures when no disclosure gate is composed
 
+> **Valid as of SDK 0.51.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking in behaviour. One member is added to the public surface
 (`FactDisclosureVerdict.NoDisclosureGateRef`, in `ToolUp.Platform.Core`); no signature changes. A deployment that
 renders reports whose narrative values cite facts, and composes no fact-disclosure gate, must act.

@@ -1,5 +1,7 @@
 # Phase 854 — client read policies: in-flight sharing and stale-while-revalidate
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you: nothing, until you declare a read.** Every proxy method is undeclared by
 default and behaves byte for byte as before, interceptor events included; with no policy registered
 anywhere, `Cmd.OfRemoting` runs its pre-854 path exactly. The SDK itself declares nothing in this

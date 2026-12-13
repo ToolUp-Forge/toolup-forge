@@ -1,5 +1,7 @@
 # Phase 1285 — passkey registration proves who is enrolling
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Who this is for:** deployments composing `ToolUp.AuthProviders.Passkey`, and clients that call
 `POST /api/passkey/register/begin` (including `ToolUp.AuthProviders.Passkey.Client`). **Breaking:** the
 request body no longer carries `email`, an invitation is redeemed by its link token, the bootstrap token is

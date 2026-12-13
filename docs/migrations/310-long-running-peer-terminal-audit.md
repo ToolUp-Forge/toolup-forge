@@ -1,5 +1,7 @@
 # Migration — Phase 310: long-running peer call terminal-outcome audit
 
+> **Valid as of SDK 0.15.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** one net-new audit event plus two widened `ToolUp.InterPlatform` records. **Source-breaking for any consumer that constructs `PeerJobFusion` or `PeerJobPayload`, or that matches exhaustively on `AuditEvent`** — see §3. Every runtime default is unchanged: a deployment that does not host long-running peer contract methods emits nothing new, and a deployment that does gains one extra audit row per finished job.
 
 ## Why

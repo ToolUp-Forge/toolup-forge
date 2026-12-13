@@ -1,5 +1,7 @@
 # Phase 293 — composable-surface descriptor (`ComposableSurface`) (consumer migration)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A new read-only accessor `ComposableSurface.describe : unit -> ComposableSurface`
 emits forge's **available** composition vocabulary as data — every companion-interface slot the SDK
 can compose (`IAuthProvider` / `IBlobStorage` / `IAuditSink` / …) with its cardinality and substrate

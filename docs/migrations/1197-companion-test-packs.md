@@ -1,5 +1,7 @@
 # A companion family's tests live beside the companion
 
+> **Valid as of SDK 0.39.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** the repository's test layout only. Eleven new `*.Tests` projects (`IsPackable=false`), one gate-manifest row
 each, and no packable surface change. The server-tier parts and a few companions grant their internals to the new test
 assemblies, as they already did to `ToolUp.DataSources.Tests`. No consumer action is needed.

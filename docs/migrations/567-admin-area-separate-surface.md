@@ -1,5 +1,7 @@
 # Phase 567 — Admin Area (two-surface sidebar navigation)
 
+> **Valid as of SDK 0.11.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, opt-in. A pre-567 app is byte-for-byte unchanged; the new
 behaviour is off unless you set `ClientConfig.AdminSurface = SeparateArea`.
 

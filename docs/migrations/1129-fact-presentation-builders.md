@@ -1,5 +1,7 @@
 # Fact presentation builders — from a fact series to a Fuaran-UI node
 
+> **Valid as of SDK 0.36.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Presentation 0.36.0, a new package. Rides the 0.36.0 draft (untagged, publicly
 unpinned, breaking-class since Phase 1128). The class here is additive: a new assembly, and nothing existing moves.
 

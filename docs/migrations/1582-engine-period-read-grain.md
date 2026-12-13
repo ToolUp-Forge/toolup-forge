@@ -1,5 +1,7 @@
 # Migration — Phase 1582: a series reads at a coarser period grain, summed before a view divides
 
+> **Valid as of SDK 0.51.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking in source. `FactSeriesQuery` gains a last field, `Grain: string option`, and
 `FactSeries` gains a last field, `Grain: string`, so a full record literal of either no longer
 compiles. Added: the module `FactPeriodGrain` (`Native`, `IsoWeek`, `CalendarMonth`, `all`,

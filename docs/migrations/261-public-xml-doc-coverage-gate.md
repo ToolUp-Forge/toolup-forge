@@ -1,5 +1,7 @@
 # Phase 261 — public XML-doc coverage gate
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Consumer action required: none.** This is a build-and-gate change. Every `ToolUp.*` package
 behaves identically at runtime; the only difference a consumer can observe is that they now get
 IntelliSense tooltips they did not get before.

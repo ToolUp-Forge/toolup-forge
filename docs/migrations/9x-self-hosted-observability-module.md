@@ -1,5 +1,7 @@
 # Phase 9x — The self-hosted observability admin module
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core (the readback record shapes), ToolUp.Platform.Server (the
 `/api/observability/*` endpoints and the alert engine's status board) and ToolUp.Platform.Client
 (the module, its opt-in mode, and the health monitor's new sidebar group).

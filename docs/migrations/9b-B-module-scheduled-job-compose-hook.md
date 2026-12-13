@@ -1,5 +1,7 @@
 # Phase 9b.B — Module-level scheduled-job compose hook
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Forge commits:** `5f73aa4` (substrate + base hook + `compose` wiring) + `8593425` (superset mirrors on AI / Forms / RAG / Scheduling).
 
 ## What changes

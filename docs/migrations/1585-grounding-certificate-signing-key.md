@@ -1,5 +1,7 @@
 # A deployed host names the key its grounding certificates are signed with
 
+> **Valid as of SDK 0.50.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core (`ConfigKeys.Names.groundingCertificateSigningKey`, `ConfigKeys.judgedByPosture`),
 ToolUp.Facts.Server (the `grounding-certificate-signer` preflight the fact tier registers), and the composition profile
 `server-app-host` 8.9 (`spec/environment-profile.json`). Ships in the release after 0.50.0 (Phase 1585).

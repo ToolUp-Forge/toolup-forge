@@ -1,5 +1,7 @@
 # Peer job-poll caller-ownership scoping
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.InterPlatform (Phase 308).
 
 ## What changes

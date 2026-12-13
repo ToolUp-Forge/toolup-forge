@@ -1,5 +1,7 @@
 # Phase 768 — The AI cookbook companions deliver their COOKBOOK.md to PackageReference consumers
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Applies to:** every consumer that references `ToolUp.AICookbooks.AgChart` and/or
 `ToolUp.AICookbooks.AgGridEnterprise` as a **package** (`PackageReference`).
 **Breaking:** no. No public surface moved; this is a packaging change only. The `content\` entry

@@ -1,5 +1,7 @@
 # Phase 582 — `IModuleContract` conformance pack (consumer migration)
 
+> **Valid as of SDK 0.11.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A reusable contract pack — `ModuleContract` in `ToolUp.Platform.Tests` — asserts
 five module-seam laws against any module's `(ServerModule, ErasedModule)` registration pair. A
 module is registered twice, through two composition roots that never see each other, and the SDK had

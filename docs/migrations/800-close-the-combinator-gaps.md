@@ -1,5 +1,7 @@
 # Phase 800 — Close the two combinator gaps: tuples and several-field union cases
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Applies to:** any deployment that opts wire types onto the closed decoder
 algebra (`RemotingDecoders.register`, or the `ToolUp.Remoting.Generator`
 emission), and any repository that reads a `GenerationPlan` directly.

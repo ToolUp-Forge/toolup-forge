@@ -1,5 +1,7 @@
 # Phase 799 — The JSON wire joins the decoder algebra
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Applies to:** every deployment (the server's argument decode seam changed); any composition root
 that registers decoders; any reader of `RemotingDecoderFacet`.
 **Breaking:** no wire change — no byte on either remoting wire moved, and no type nobody registered

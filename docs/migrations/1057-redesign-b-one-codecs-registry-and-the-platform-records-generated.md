@@ -1,5 +1,7 @@
 # 1057 — One `Codecs` registry with a posture
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## What changes
 
 `Codecs` (ToolUp.Platform.Core, `Shared/Remoting/Codecs.fs`) is the one process-wide table of algebra codecs,

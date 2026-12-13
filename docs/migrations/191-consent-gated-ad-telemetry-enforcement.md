@@ -1,5 +1,7 @@
 # Phase 191 — one consent gate, three call sites
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** The client tier had two consent-gated side effects — the
 AdSense bundle's script load (`AdSlot`, Phase 159) and product telemetry
 (`Telemetry.trackVia`, Phase 163) — and each carried its own hand-written

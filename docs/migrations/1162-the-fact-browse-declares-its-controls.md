@@ -1,5 +1,7 @@
 # The fact browse's controls: what a resolver can set, and why the browse declares no fields yet
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** documentation only, against the 0.38.0 draft. No package surface changes and no behaviour changes.
 
 **Affected:** nobody has to change anything. A host that installs a browser fast path should read

@@ -1,5 +1,7 @@
 # Migration — Phase 1674: published pages serve a narrative with each refused citation withheld and named
 
+> **Valid as of SDK 0.51.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking, in source and in behaviour. `PublicationNarrative.Withheld` is gone. `PublicationNarrative.Served`
 gains a third field, `withheld: (string * CitationVerdict) list`, and its `document` is now the narrative as the reader
 may read it. The signatures of `PublicationRead.latestNarrative`, `narrativeById`, `latestNarrativeIn` and

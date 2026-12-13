@@ -1,5 +1,7 @@
 # Phase 1450 — a fit declares its support, and a model forecast refuses an input outside it
 
+> **Valid as of SDK 0.46.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A Compute fit now records its **support** in the artifact it stores: for every dataset column its
 score reads, the least and greatest value the training vintage held of a number, the levels it held of a category,
 and no bound on a timestamp. The artifact format is `fuaran.compute.fit/v2`. `forecast_with_model`, and the grounding

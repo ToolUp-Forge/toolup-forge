@@ -1,5 +1,7 @@
 # LDAP sign-in answers uniformly and is throttled
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What moved.** The LDAP provider (`ToolUp.AuthProviders.LdapActiveDirectory`) now answers every credential the directory did not accept with one message, `the directory did not accept the presented credentials`, whether the login name is unknown, ambiguous, the password is wrong, or the attempt was throttled. The cause goes to the server log and the per-cause `toolup.auth.validate.*` counters; the audit class stays `credential_not_recognised`.
 
 It also throttles failed sign-ins in process: 3 per login name and 10 per source address within 15 minutes (`LdapConfig.MaxFailuresPerUsername`, `MaxFailuresPerSource`, `ThrottleWindowSeconds`). A throttled attempt never reaches the directory.

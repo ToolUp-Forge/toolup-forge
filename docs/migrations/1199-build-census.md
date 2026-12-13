@@ -1,5 +1,7 @@
 # The build census: what each project costs to build
 
+> **Valid as of SDK 0.39.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** `ToolUp.Platform.Build` 0.39.0 (additive: the `Census` module and the `ProjectCost`, `CensusEntry` and
 `BuildCensus` records), the root driver's `Census` target, and the committed `build-census.json`. No existing member
 changes and no consumer action is needed.

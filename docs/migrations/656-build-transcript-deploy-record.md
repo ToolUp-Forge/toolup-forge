@@ -1,5 +1,7 @@
 # 656 — build transcript + signed deploy record
 
+> **Valid as of SDK 0.20.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes:** the deploy plane gains a way to bind *what was deployed* to *how it was built*.
 Three new pieces of surface, all additive; `DeployManifest`, `DeploySummary`, `IDeployPipeline` and
 every existing pipeline implementation are **unchanged**. A deployment that composes no sealer seals

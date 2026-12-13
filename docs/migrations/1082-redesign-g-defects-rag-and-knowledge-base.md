@@ -1,5 +1,7 @@
 # Phase 1082 — defects in RAG and the knowledge base
 
+> **Valid as of SDK 0.33.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you: three things a reader can see, and nothing else.** No public member was removed or
 retyped. One locality declaration was added (`IEmbeddingCacheLocality`). The rest are fixes inside the
 existing surface.

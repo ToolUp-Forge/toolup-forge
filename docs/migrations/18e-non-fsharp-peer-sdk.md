@@ -1,5 +1,7 @@
 # Migration — Phase 18e: non-F# peer SDK (schema + generators)
 
+> **Valid as of SDK 0.5.19.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, new surface. No consumer action required — this targets *non-F#* peers (F# peers keep using the typed F# proxy). Nothing changes for an existing deployment.
 
 ## What changes

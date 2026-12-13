@@ -1,5 +1,7 @@
 # Phase 69m — Dispatcher body + argument-parse fastpath (migration)
 
+> **Valid as of SDK 0.5.9.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## What changes
 
 Two related perf wins on the ToolUp.Remoting dispatcher hot path:

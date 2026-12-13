@@ -1,5 +1,7 @@
 # Phase 68b — `ToolUp.Graph.Neo4j` companion (consumer migration)
 
+> **Valid as of SDK 0.11.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A new **opt-in** engine companion ships: `ToolUp.Graph.Neo4j`
 implements the Phase 68 `IGraphStore` over an externally operated Neo4j server
 via the Apache-2.0 `Neo4j.Driver`. It is the distributed tier — full openCypher,

@@ -1,5 +1,7 @@
 # Phase 472 — `IEdgeCache` + delegated URL signing (consumer migration)
 
+> **Valid as of SDK 0.22.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** Two new opt-in seams and one new options record:
 
 - **`IEdgeCache`** (`ToolUp.Platform.Server`) — purge by path / prefix / tag, with `NoopEdgeCache`

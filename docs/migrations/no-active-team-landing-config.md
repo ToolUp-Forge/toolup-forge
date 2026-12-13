@@ -1,5 +1,7 @@
 # Parameterized no-active-team landing — `ClientConfig.NoActiveTeamLanding`
 
+> **Valid as of SDK 0.9.3.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** `ToolUp.Platform.Client` (`NoActiveTeamLandingConfig`, `NoActiveTeamLanding`,
 `NoActiveTeamLandingUI`, `ClientConfig.NoActiveTeamLanding`,
 `ClientConfig.effectiveNoActiveTeamLandingId`).

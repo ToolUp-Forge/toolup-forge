@@ -1,5 +1,7 @@
 # Relative and fixed periods on a presentation request — a stored page follows its reader's delivery
 
+> **Valid as of SDK 0.45.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Presentation and ToolUp.Facts.Presentation.Server, the release after 0.45.0. The class is
 breaking: `PresentationPeriod` and `PageRefusal` are closed unions that each gain a case, so an exhaustive match over
 either must add it. Everything else is additions, and every existing request, request set and tool argument keeps

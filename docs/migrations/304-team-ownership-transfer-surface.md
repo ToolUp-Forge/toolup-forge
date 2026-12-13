@@ -1,5 +1,7 @@
 # Phase 304 — Team-ownership transfer surface (`TeamApi.TransferOwnership`)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** `ToolUp.Platform.Core` (`TeamApi`, `TeamOwnershipTransferredPayload`,
 `AuditEvent.TeamOwnershipTransferred`), `ToolUp.Platform.Server` (`PlatformApiHandler`,
 `AuditLog.auditEventCodecs`), `ToolUp.Platform.Client` (`TeamManagerUI`). **SDK 0.9.4+ (Wave 48).**

@@ -1,5 +1,7 @@
 # Migration — Phase 156: Per-request nonce / per-content hash CSP sources
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** opt-in CSP hardening. Default behaviour is byte-for-byte pre-156 (GP 11) — a deployment that does not call `withCspSourceMode` resolves the same static `Content-Security-Policy` header as before, and pays nothing per request (GP 13). Adopt only if you run a strict CSP (`withSecurityHardening`) and need to cover your own SSR-emitted inline `<script>` / `<style>` without `'unsafe-inline'`.
 
 ## What changes

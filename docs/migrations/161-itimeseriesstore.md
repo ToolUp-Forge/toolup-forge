@@ -1,5 +1,7 @@
 # Phase 161 — `ITimeSeriesStore` substrate
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A new opt-in storage seam for high-frequency
 numeric/analytical series (IoT readings, operational metrics, financial
 ticks) — distinct from `IEventStore` (audit/domain events, wrong shape for

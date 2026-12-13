@@ -1,5 +1,7 @@
 # Phase 622 — Presence + lock platform API and shell auto-mount (consumer migration)
 
+> **Valid as of SDK 0.14.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `ServerConfig.Presence = EnabledPresence` now also mounts a batteries-included Remoting surface, `IPresenceApi`, at `/api/IPresenceApi/*` over the Phase 442 substrate it already registered. A new `ClientConfig.Presence` flag makes the SDK shell auto-mount `PresenceContext.provider` — heartbeat, roster, and `_platform.*` fold included — so module views get `Presence.usePeers` / `Presence.useLock` / `useEntityLock` with no deployment wiring.
 
 **Not breaking, and nothing to do to stay put.** Both flags default to `NoPresence`. A deployment that does not set them composes and renders byte-for-byte as before (GP 11 + GP 13): no route, no DI resolution, no timer, no SSE subscription.

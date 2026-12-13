@@ -1,5 +1,7 @@
 # The fact browse serves a metric's declared roll-up
 
+> **Valid as of SDK 0.45.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Shared and ToolUp.Facts.Server, the next release. The class is breaking: two shared
 records gain a field, so a full record literal of either no longer compiles until it names the field.
 

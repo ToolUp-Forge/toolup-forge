@@ -1,5 +1,7 @@
 # Publication readers are granted inside the platform
 
+> **Valid as of SDK 0.32.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core (`PublicationReaderGrant`, `AccessContext.PublicationGrants`,
 `AccessContext.publicationGrantsFor`, `IPublicationReaderApi`, `PublicationReaderRoster`, `PublicationReaderEntry`,
 `AuditEvent.PublicationReaderGranted` / `PublicationReaderRevoked`), ToolUp.Platform.Server

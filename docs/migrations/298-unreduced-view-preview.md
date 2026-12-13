@@ -1,5 +1,7 @@
 # Migration 298 — live preview of an unreduced composition's view subtrees
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, opt-in — **no runtime surface change unless composed; no consumer action required.**
 
 ## What changes

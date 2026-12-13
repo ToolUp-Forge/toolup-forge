@@ -1,5 +1,7 @@
 # A namespace names the part: the server tier's per-part namespaces
 
+> **Valid as of SDK 0.39.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ruling: YES** — recorded 2026-11-02, with the parts as Phase 1193 cut them in hand. The SDK is 0.x and the 1.0
 plan rides breaking changes on 0.x minors with a codemod and a migration doc; the flat namespace was the one
 obstacle the gate-lane plan named to a static "which tests open which parts" map; and 1193 left every source where

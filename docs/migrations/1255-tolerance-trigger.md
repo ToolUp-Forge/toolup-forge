@@ -1,5 +1,7 @@
 # 1255 — A grounded narrative can be triggered by a fact moving beyond a tolerance
 
+> **Valid as of SDK 0.41.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Who:** a module that enqueues its own change narrative after a delivery, comparing figures and scheduling a job of
 `GroundedNarrativeTrigger.HandlerName`; and an evaluator that reduces a composition. Nothing changes until you opt in.
 

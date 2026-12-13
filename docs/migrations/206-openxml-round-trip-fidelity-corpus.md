@@ -1,5 +1,7 @@
 # Migration — Phase 206 OpenXml round-trip fidelity regression corpus
 
+> **Valid as of SDK 0.22.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** test-tier only. No public API changed, no runtime code changed, no emitted bytes changed. A consumer that upgrades sees a byte-for-byte identical `ToolUp.OpenXml` (GP 11) and pays nothing for the corpus, which ships in no package (GP 13). **No consumer action is required.**
 
 The one thing worth reading even so is [What the corpus found](#what-the-corpus-found): the pass surfaced a real fidelity defect in `Emit`, which this phase *pins* rather than fixes.

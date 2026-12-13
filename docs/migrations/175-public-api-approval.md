@@ -1,5 +1,7 @@
 # Migration — Phase 175: public-API approval baseline (SemVer guard)
 
+> **Valid as of SDK 0.6.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, test-tier only. **No consumer source change is required, and none is possible to "adopt".** This phase adds a snapshot test over the public surface of the packable `ToolUp.*` assemblies plus a directory of committed baselines. A consumer deployment is byte-for-byte unchanged — nothing ships in any `ToolUp.*` package (GP 13). All consumer columns in the adoption matrix are ⛔ N-A.
 
 ## Why

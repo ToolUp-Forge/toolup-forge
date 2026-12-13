@@ -1,5 +1,7 @@
 # 1087 — `KnowledgePolicies`, the hook over `VectorisationDeps`, and the deletions
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Class:** breaking. Rides 0.42.1. The codemod covers the mechanical renames and lists every other site:
 `dotnet run --project Build.fsproj -- Codemod <dir> --phase 1087`.
 

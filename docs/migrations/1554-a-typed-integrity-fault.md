@@ -1,5 +1,7 @@
 # Migration — Phase 1554: the fact store names an integrity fault
 
+> **Valid as of SDK 0.49.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking. `FactStoreError` gains a case, so an exhaustive match over it no longer compiles, and a stored
 fact that does not read as its own fact, which every store used to answer as a `StorageFault`, now answers the new
 case. A job that met such a fact used to be retried until its attempts ran out; it now ends once, naming the fact.

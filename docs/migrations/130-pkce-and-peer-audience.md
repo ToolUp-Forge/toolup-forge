@@ -1,5 +1,7 @@
 # Migration — Phase 130: wire the inert auth controls (PKCE enforcement + peer-JWT audience binding)
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** two breaking interface widens, both additive-at-runtime (GP 11). A non-PKCE OAuth flow and a peer deployment that composes no `LocalPeer` identity are byte-for-byte unchanged on the wire; the breaking part is **source-level** (interface method arity / constructor arity) and only touches consumers who implement `IOAuthCredentialFlow` or construct `JwtPeerAuthProvider` directly.
 
 Two previously-inert security primitives are made load-bearing:

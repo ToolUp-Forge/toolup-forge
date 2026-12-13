@@ -1,5 +1,7 @@
 # Migration — a tier token names its holder and honours the epoch
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking. `Cookie.issue` is removed, `Token.validateWithEpoch` and
 `Cookie.resolveFromRequestWithEpoch` now refuse a legacy token, and `ValidateError` gains two cases.
 

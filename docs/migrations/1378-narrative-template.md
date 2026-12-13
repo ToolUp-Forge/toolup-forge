@@ -1,5 +1,7 @@
 # Phase 1378 — a grounded narrative instantiates its module's template
 
+> **Valid as of SDK 0.44.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A `groundedNarrative` in a composition can name a narrative template its module publishes, instead of
 carrying its own prompt and section plan. forge's composition profile moves to `server-app-host` 7.10 with the
 optional member `template` (§P3.4), `<moduleId>/<templateId>`, and two rules: a narrative names only its own module's

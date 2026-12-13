@@ -1,5 +1,7 @@
 # Phase 1283: the job API schedules only handlers a caller may name
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Who this is for:** a deployment that calls `JobApi.Schedule` from a client. **Breaking:** the wire no longer
 schedules a handler the deployment has not declared.
 

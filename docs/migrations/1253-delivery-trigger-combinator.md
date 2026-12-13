@@ -1,5 +1,7 @@
 # Phase 1253: the delivery trigger and the publication principal are combinators
 
+> **Valid as of SDK 0.41.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** The fact tier now offers two pieces of runtime a consuming application may carry itself:
 `FactsCompose.withDeliveryTrigger` and `FactPublication.withPublicationPrincipals` with
 `FactPublication.declaredPrincipal`. Additive: nothing changes until you compose them.

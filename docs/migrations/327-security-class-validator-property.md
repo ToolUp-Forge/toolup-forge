@@ -1,5 +1,7 @@
 # Opt-in `ISecurityClassValidator` marker
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive. External `IConfigValidator` implementers need **no change** — a validator opts
 into security-class by *also* implementing the new marker interface.
 

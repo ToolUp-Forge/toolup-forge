@@ -1,5 +1,7 @@
 # Phase 1229 — the Fact kernel is the published `Fuaran.Facts` package
 
+> **Valid as of SDK 0.43.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Class: breaking.** Forge's own Fact kernel types are removed. Forge now uses the published, Apache-2.0
 [`Fuaran.Facts`](https://www.nuget.org/packages/Fuaran.Facts) package (0.2.2 from forge 0.44.0, 0.2.1 in forge 0.43.x; the .NET reference
 implementation of the [Fact wire specification](https://github.com/Fuaran-Data/fuaran-fact-specification)) directly: no aliases, no

@@ -1,5 +1,7 @@
 # Phase 1377 — a composition declares its knowledge collections
 
+> **Valid as of SDK 0.44.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A deployment can declare what its knowledge base answers from. A knowledge collection is a named
 body of documents, either files shipped beside the application and pinned by content hash or the users' own uploads,
 and the audience that may retrieve from it. `ToolUp.KnowledgeBase.Server.AICompose.withCollections` composes them, and

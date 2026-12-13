@@ -1,5 +1,7 @@
 # Phase 54 — `ITenantLifecycle` tenant-lifecycle substrate
 
+> **Valid as of SDK 0.5.19.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## What changes
 
 A new **opt-in** substrate consolidates tenant provision / offboard

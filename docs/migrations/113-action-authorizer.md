@@ -1,5 +1,7 @@
 # Migration — Phase 113: host-neutral default-deny action authorizer
 
+> **Valid as of SDK 0.5.20.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, opt-in. A pipeline that uses neither the seam nor an external UI runtime is byte-for-byte unchanged (GP 11) and pays nothing (GP 13). The Phase 46 `IClientToolAuthorizer` (AI-tool gating) is untouched and its contract pack stays green.
 
 ## What changes

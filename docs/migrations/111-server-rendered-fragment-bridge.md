@@ -1,5 +1,7 @@
 # Migration — Phase 111: server-rendered-fragment page-body source + per-request head-metadata seam
 
+> **Valid as of SDK 0.5.20.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, opt-in. An `IContentSource` returning a bare `ContentBody` (including `ContentBody.Html`) is served **byte-for-byte** as pre-111; a pipeline registering no sources pays nothing (GP 11 / GP 13).
 
 ## What changes

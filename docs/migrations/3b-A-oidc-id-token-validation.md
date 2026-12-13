@@ -1,5 +1,7 @@
 # Phase 3b.A — Client-side `id_token` validation (consumer migration)
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `OidcClient` (the browser-side OIDC sign-in companion) gains an opt-in validation pipeline for the `id_token` returned at the OAuth callback. With `OidcUIConfig.ValidateIdToken = Some true`, the callback handler verifies the id_token's RS256 signature against the issuer's JWKS via WebCrypto, then checks `iss`, `aud`, and `exp` (60s clock-skew tolerance) before persisting the access token locally. Cluster B1 already closed the nonce-binding gap; this phase carries the same hardening to the remaining id_token claims that today the browser trusts implicitly because the server validates the access_token on the next request.
 
 **Scope.** Client-side only — no server-side change. The server's `OidcAuthProvider` already does the comprehensive validation on every protected request; Phase 3b.A is defence-in-depth that catches a forged or stale id_token at the callback boundary rather than holding it in browser state until the next 401.

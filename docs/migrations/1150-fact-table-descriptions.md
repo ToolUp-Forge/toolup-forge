@@ -1,5 +1,7 @@
 # A fact table and a subject describe themselves: `describeFactTables` and `describeSubjects`
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core, ToolUp.Platform.Server and ToolUp.Facts.Shared 0.38.0.
 
 **Affected:** nobody has to change anything to keep working. A module that declares fact tables adds one call to say

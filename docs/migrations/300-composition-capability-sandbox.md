@@ -1,5 +1,7 @@
 # Migration 300 — composition capability sandbox (`CompositionCapabilityGate`)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, opt-in, **default off** — a deployment that composes no enabled gate is byte-for-byte unchanged (GP 11) and pays nothing (GP 13); the enabled gate is a fail-closed security control.
 
 ## What changes

@@ -1,5 +1,7 @@
 # Migration — sitemap honours `robots: noindex` (opt-in)
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 `SitemapGenerator` gains `SitemapUniverseOptions` — one flag, `ExcludeNoindex` — and `PublicRenderingServerApp` gains the compose knob that sets it, `withSitemapNoindexExclusion`. Opted in, a page whose `robots` frontmatter key resolves to noindex stops being advertised in `sitemap.xml`.
 
 **Default behaviour is unchanged (GP 11).** `ExcludeNoindex = false` is the default everywhere — `SitemapUniverseOptions.defaults`, `SitemapHandlerOptions.defaults`, `StaticExportOptions.defaults`, and the `PublicRenderingServerApp` defaults record. Absent an explicit opt-in the `robots` key is not consulted at all, so the sitemap universe, the emitted `<urlset>`, the Phase 149 `ETag` and the Phase 109 IndexNow submission are byte-for-byte what they were. An existing deployment that upgrades and changes nothing sees no crawl-surface change of any kind, and is pinned as such by a byte-identity test.

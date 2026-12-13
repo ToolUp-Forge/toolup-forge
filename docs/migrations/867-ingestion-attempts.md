@@ -1,5 +1,7 @@
 # Phase 867 — ingestion jobs carry their attempt
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Who is affected:** code that constructs `DocumentIngestionJob`, `IngestionJob` or
 `IngestionRetryPayload` with a full record literal, or that read
 `KnowledgeBase.ServerIndexStorage.progressCache`. Deployments that only compose the SDK's knowledge

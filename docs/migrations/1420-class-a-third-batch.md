@@ -1,5 +1,7 @@
 # Moving a pure view to a tree: the third batch
 
+> **Valid as of SDK 0.43.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 The audit trail, the data-subject-request admin and the external-contact admin render as Fuaran-UI trees. No public
 signature moves: each module keeps its `Model`, `Msg`, `init`, `update`, `moduleId` and `builtIn` (and the external-contact
 admin its `ContactForm`, `OptInDraft` and `View`). No `Msg` case and no `Model` field is added. A consumer has nothing to

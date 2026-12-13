@@ -1,5 +1,7 @@
 # Migration: Every retrieval reader goes through collection admission
 
+> **Valid as of SDK 0.51.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## What changed
 
 When a deployment substitutes its own `IRetrievalPipeline` through `RagOptions.withRetrievalPipeline` and also declares knowledge collections (or registers any `IRetrievalAdmission` in DI), the container's `IRetrievalPipeline` registration now resolves the admitted pipeline built by the RAG runtime rather than the raw supplied instance.

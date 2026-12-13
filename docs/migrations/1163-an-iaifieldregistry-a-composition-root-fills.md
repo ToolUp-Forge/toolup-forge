@@ -1,5 +1,7 @@
 # An `IAIFieldRegistry` a composition root fills
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.AI.Core (`AIDeclaredSurface`), ToolUp.AI.Server (`DeclaredAIFieldRegistry`). Rides the current
 draft version slot; no version number moves.
 

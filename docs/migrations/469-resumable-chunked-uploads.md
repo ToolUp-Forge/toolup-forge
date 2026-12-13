@@ -1,5 +1,7 @@
 # Phase 469 — resumable chunked media uploads
 
+> **Valid as of SDK 0.22.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `ToolUp.MediaLibrary` gains a resumable upload path beside the
 existing single-shot one. Three additions, all additive:
 

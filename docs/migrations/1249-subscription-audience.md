@@ -1,5 +1,7 @@
 # A report subscription can be addressed to an audience
 
+> **Valid as of SDK 0.45.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core, ToolUp.Platform.Server, ToolUp.Reporting.Core, ToolUp.Reporting.Server,
 ToolUp.AuthProviders.EntraDirectory and ToolUp.AuthProviders.GoogleDirectory, the next release. The class is
 **breaking**: three subscription records and two dependency records gain a field, a union gains two cases,

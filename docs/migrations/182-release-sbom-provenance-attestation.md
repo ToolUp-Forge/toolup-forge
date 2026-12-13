@@ -1,5 +1,7 @@
 # Migration — Phase 182: release SBOM + build-provenance attestation
 
+> **Valid as of SDK 0.6.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, default-off. **No consumer source change is required to adopt.** Every published package gains a machine-checkable SBOM + signed build-provenance attestation; a consumer that vendors `ToolUp.*` packages into production *verifies* them, it does not change its build. A local `dotnet run -- Pack` / `-- Publish` with `TOOLUP_EMIT_SBOM` unset produces the exact same artefact set as before (GP 11 / GP 13).
 
 ## Why

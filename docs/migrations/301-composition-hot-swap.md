@@ -1,5 +1,7 @@
 # Phase 301 — live composition hot-swap (`CompositionHotSwap`) (consumer migration)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A new operation `CompositionHotSwap.swap` mutates a **running** app's composition —
 swap a declared companion implementation — **without a full redeploy**, targeted by the stable Phase
 279 `ComponentId` and ordered by the Phase 291 lifecycle (init the new component, atomically

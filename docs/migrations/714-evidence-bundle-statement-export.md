@@ -1,5 +1,7 @@
 # Migration — the joined evidence chain as a signed statement
 
+> **Valid as of SDK 0.20.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Phase 714.** Additive and opt-in. Nothing is composed, registered, mounted or started by this
 phase; a deployment that never exports a bundle is byte-for-byte unchanged (GP 11 / GP 13), and
 there is nothing to migrate unless you want the artefact.

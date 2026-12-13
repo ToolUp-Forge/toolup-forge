@@ -1,5 +1,7 @@
 # Phase 1222 — the assistant forecasts with an approved, Compute-native model
 
+> **Valid as of SDK 0.44.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** The model registry, model lines and the Compute fit provider had no door the assistant could reach.
 A deployment may now allowlist model lines, and the assistant gains `forecast_with_model`: it names an allowed line, a
 series and a horizon, passes no numbers, and the server resolves the line to its current artifact, reads the model's

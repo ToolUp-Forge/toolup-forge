@@ -1,5 +1,7 @@
 # Migration — Phase 67: Gemini AI Provider
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Shape:** Additive opt-in companion. No consumer migration required.
 
 ## What changes

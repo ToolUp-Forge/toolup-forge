@@ -1,5 +1,7 @@
 # Phase 133 — server-set HttpOnly auth cookie
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## What changes
 
 Before this phase the client kept the bearer JWT in **JS-readable storage**: it

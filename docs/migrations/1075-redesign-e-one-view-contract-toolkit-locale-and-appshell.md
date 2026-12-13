@@ -1,5 +1,7 @@
 # 0.42.1 — one view contract, a toolkit that takes the locale, and one `AppShell`
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 A module's view is `'Model -> RenderContext<'Msg> -> PageContent`; the SDK's built-ins are `BuiltIn` values; the
 toolkit's number formatters take the caller's locale; `Layout.AppShell` is the one shell entry. Breaking, in one
 0.x minor, with a codemod.

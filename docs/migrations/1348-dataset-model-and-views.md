@@ -1,5 +1,7 @@
 # A dataset model over a module's fact tables, and views checked against it
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core, ToolUp.Platform.Server and ToolUp.Facts.Server 0.42.1, and the composition profile
 `server-app-host` 7.5. Breaking only for a full-literal construction of `ServerModule`, `ServerApp` or
 `FactTableComposition`, each of which gains fields; everything else is additive, and a module that declares no model

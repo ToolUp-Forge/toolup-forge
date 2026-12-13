@@ -1,5 +1,7 @@
 # Migration — the composition manifest records canonical-method selectors
 
+> **Valid as of SDK 0.20.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Phase 694.** Additive, and the manifest schema is now **versioned**. A deployment that composes
 nothing new changes no behaviour; a deployment that holds a **sealed composition binding** minted
 before this phase gets one new, non-adverse verdict on its first boot after upgrade, and one act

@@ -1,5 +1,7 @@
 # Phase 1067 — every unit of background work declares where it runs; the scheduler and the webhook dispatcher take options records
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you: a hosted service is registered through `Hosting.register` with a declared `Placement`,
 the in-process scheduler and the webhook dispatcher are each built by one factory over an options record, and
 three companion units run on fewer profiles than before.** This is a breaking 0.x minor. The codemod

@@ -1,3 +1,5 @@
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK) -->
 

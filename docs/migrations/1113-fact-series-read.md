@@ -1,5 +1,7 @@
 # Phase 1113 — a fact series read serves numbers over a period
 
+> **Valid as of SDK 0.32.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you: nothing, unless you call it.** `IFactBrowseApi` gains one read, `QuerySeries`,
 mounted by the same `FactBrowseHandler.withFactBrowse` that mounts the rest of the browse surface (Phase 895).
 A deployment that already composes fact browse serves the new route at `/api/_facts/browse/QuerySeries`

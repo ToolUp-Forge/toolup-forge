@@ -1,5 +1,7 @@
 # Phase 119 — Knowledge Base upload policy (`withUploadPolicy`) + filename sanitisation (consumer migration)
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** The KB upload boundary gains an opt-in policy (size cap + extension allowlist + unsupported-type handling) and always-on filename sanitisation. Pre-119, `uploadDocument` accepted arbitrary `bytes` + `fileName` with no KB-level size cap or type allowlist, composed the client-supplied filename unsanitised into the blob key (`../../index.json` could normalise to the container-root `knowledge/index.json`), and stored an unrecognised type as `Complete 0` — successfully ingested but permanently unsearchable, indistinguishable from a real empty file.
 
 **Scope.** `ToolUp.KnowledgeBase.Core` (`IngestionStatus` gains `UploadRejected` / `UnsupportedFormat`; new `KnowledgeUploadPolicy` + `UnsupportedUploadHandling`), `ToolUp.KnowledgeBase.Server` (boundary enforcement, `withUploadPolicy`, preflight validator), `ToolUp.KnowledgeBase.Client` (status badges). No wire-shape change beyond the additive `IngestionStatus` cases.

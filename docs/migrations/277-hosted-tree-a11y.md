@@ -1,5 +1,7 @@
 # Migration 277 — hosted-tree a11y conformance harness
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** test/build infrastructure — **no runtime surface; nothing to adopt in a deployment.**
 
 ## What changes

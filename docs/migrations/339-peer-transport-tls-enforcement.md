@@ -1,5 +1,7 @@
 # Peer transport TLS enforcement
 
+> **Valid as of SDK 0.15.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.InterPlatform (Phase 339).
 
 **This can refuse a peer that previously worked.** If any peer in your

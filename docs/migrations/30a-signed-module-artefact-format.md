@@ -1,5 +1,7 @@
 # Phase 30a — Signed module artefact format + verification
 
+> **Valid as of SDK 0.4.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## What changes
 
 Adds a portable signed-artefact substrate so a hub can publish a module

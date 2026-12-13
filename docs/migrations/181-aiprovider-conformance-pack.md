@@ -1,5 +1,7 @@
 # Phase 181 — AIProvider behavioural conformance pack
 
+> **Valid as of SDK 0.6.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Type:** additive, test-only. **No production source changes** — no published-surface
 change, no consumer migration required.
 

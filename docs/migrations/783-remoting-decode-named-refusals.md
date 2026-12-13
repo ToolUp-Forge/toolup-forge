@@ -1,5 +1,7 @@
 # Phase 783 — remoting decode failures are named refusals
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Applies to:** any deployment using `ToolUp.Remoting` (i.e. any consumer of
 `ToolUp.Platform.Server` / `ToolUp.Platform.Client`).
 **Breaking:** no. Additive on the wire, additive on the public surface.

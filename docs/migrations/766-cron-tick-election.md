@@ -1,5 +1,7 @@
 # Phase 766 — cron-tick single-leader election
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Consumer action required: none.** Additive. The behaviour change is visible only to a deployment
 running more than one job-scheduler replica over one shared `IDistributedLock` — which previously
 ran each due cron job once per replica, and now runs it once.

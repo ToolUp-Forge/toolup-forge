@@ -1,5 +1,7 @@
 # Fail-loud DataProtection key-ring backend
 
+> **Valid as of SDK 0.10.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive. A deployment with a **healthy** key-ring backend is behaviour-identical after
 upgrading. A deployment whose backend is misconfigured / unreachable — which previously booted green
 with a silent ephemeral key — now fails preflight with an actionable message. That is the fix, not a

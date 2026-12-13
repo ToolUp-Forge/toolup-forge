@@ -1,5 +1,7 @@
 # Phase 1040 — a fact-table run declares the method that produced it
 
+> **Valid as of SDK 0.30.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `FactTableRunOptions` gains a third field, `Method: DeclaredMethod option`, set
 with `FactTableRunOptions.withMethod`. `DeclaredMethod` (`ToolUp.Facts.Core`) is a method's id and
 version — `{ MethodId = "trade.derive"; MethodVersion = "v1" }`, or `DeclaredMethod.create "trade.derive" "v1"`.

@@ -1,5 +1,7 @@
 # RAG operations: the query policy owns the embedder's retries, lost traces are reported, the drain loop waits for work
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Server (`IEmbeddingProvider.fs`), ToolUp.RAG.Core (`IIngestionQueue`),
 ToolUp.RAG.Server, ToolUp.EmbeddingProviders.OpenAI. Breaking for implementers of `IIngestionQueue`
 only, on the 0.24.1 draft. Everything else is additive.

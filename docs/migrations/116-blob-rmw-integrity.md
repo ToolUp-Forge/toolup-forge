@@ -1,5 +1,7 @@
 # Phase 116 — Blob read-modify-write integrity (consumer migration)
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** Three blob-backed read-modify-write paths that could silently destroy data are now fail-closed and (within one process) serialised:
 
 1. **Pending invites** (`InMemoryPendingInviteStore`). A present-but-unparseable `_platform/pending-invites.json` blob previously decoded to `Map.empty` with no log; combined with the full-blob-overwrite write path, the next `IssuePendingInviteByEmail` persisted empty-plus-one and **irreversibly erased every other pending invite**. The blob now decodes fail-closed: corruption quarantines the blob aside (`pending-invites.json.corrupt-<utc-timestamp>`), emits `logger.Error`, and fails the triggering operation with `StorageFailed` — no map derived from a failed decode is ever written back. The store self-heals to empty on the next read (the corrupt bytes survive in the quarantine blob for recovery).

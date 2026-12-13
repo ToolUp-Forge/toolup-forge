@@ -1,5 +1,7 @@
 # Migration — Phase 9h.A: `IBackgroundExportStore` + job-backed DSR
 
+> **Valid as of SDK 0.5.19.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** new substrate in `ToolUp.Platform.Server`. Additive — no
 consumer is required to act. The synchronous Phase 9h `RequestExport`
 path is unchanged; this adds the building blocks for running DSR

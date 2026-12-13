@@ -1,5 +1,7 @@
 # A fact-table run carries its options on its record, and its lifecycle is one state machine
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core and ToolUp.Facts.Server 0.38.0.
 
 **Affected:**

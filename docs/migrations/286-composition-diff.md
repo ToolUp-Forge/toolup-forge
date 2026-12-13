@@ -1,5 +1,7 @@
 # Migration — Phase 286: composition structural diff (`CompositionDiff.diff`)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** net-new, additive, pure. No public surface changed; no default path changed;
 byte-for-byte unchanged for a deployment that never diffs (GP 11 / GP 13). No consumer action
 required to upgrade.

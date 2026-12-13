@@ -1,5 +1,7 @@
 # Migration — Phase 190: clean-room differential-privacy budget ledger
 
+> **Valid as of SDK 0.15.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive and opt-in. No consumer action is required to upgrade. A composition that
 never calls `PeerServerApp.withPrivacyBudget` reads no ledger, allocates nothing, and dispatches
 through the identical closure it did before (GP 11 / GP 13).

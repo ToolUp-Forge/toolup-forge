@@ -1,5 +1,7 @@
 # Migration — Phase 153: SEO / crawler observability via `RenderMetrics`
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** observability-only, opt-in via the metrics sink. Zero cost when no sink is composed (GP 13). No consumer action required.
 
 ## What changes

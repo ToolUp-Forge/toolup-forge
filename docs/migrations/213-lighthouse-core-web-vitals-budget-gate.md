@@ -1,5 +1,7 @@
 # Lighthouse / Core-Web-Vitals budget gate (Phase 213)
 
+> **Valid as of SDK 0.22.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `ToolUp.Platform.Build` gains a declarative Core-Web-Vitals budget gate: a budget
 file schema, a Lighthouse-report reader, a pure check between them, and a `VerifyCoreWebVitalsBudget`
 FAKE target. `dev-scripts/cwv-budget-gate.ps1` drives the measuring half — build a public-rendering

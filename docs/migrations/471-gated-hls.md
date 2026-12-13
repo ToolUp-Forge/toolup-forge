@@ -1,5 +1,7 @@
 # Phase 471 — gated HLS: AES-128 segments + scope-gated key delivery
 
+> **Valid as of SDK 0.22.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `ToolUp.MediaLibrary` can encrypt an HLS rendition with AES-128
 and deliver the key through a gated endpoint, so a gated video stays gated
 wherever its segments physically land. Four additions, all opt-in:

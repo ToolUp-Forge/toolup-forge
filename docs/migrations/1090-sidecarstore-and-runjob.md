@@ -1,5 +1,7 @@
 # Sidecar records read through an index; platform jobs are one `RunJob` shape
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core, ToolUp.Platform.Server and ToolUp.Facts.Server 0.38.0, the next minor after
 the tagged 0.37.0. Breaking-class for code that called a removed helper or constructed a handler class directly;
 nothing persisted changes shape.

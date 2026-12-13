@@ -1,5 +1,7 @@
 # `evaluate_pipeline`: compute over a gated fact slice
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Core and ToolUp.Facts.Server 0.38.0. It is additive, and nothing is composed anew.
 
 **Affected:** nobody has to change anything. This note says what arrived, and the one line a deployment will add when

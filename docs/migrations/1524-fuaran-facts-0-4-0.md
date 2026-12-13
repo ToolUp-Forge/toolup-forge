@@ -1,5 +1,7 @@
 # Migration — Phase 1524: `Fuaran.Facts` 0.4.0
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking for a consumer, through the `Fuaran.Facts` dependency floor crossing a `0.x` minor (`0.3.0` →
 `0.4.0`) and `FactDocument` gaining its tenth union case. Forge's own public `ToolUp.*` surface does not move.
 

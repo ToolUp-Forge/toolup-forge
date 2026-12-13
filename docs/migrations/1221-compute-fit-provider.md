@@ -1,5 +1,7 @@
 # Phase 1221 — a Compute fit is a governed model artifact
 
+> **Valid as of SDK 0.44.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** The model registry, the scorer and the evaluation harness had no provider whose output the
 platform could re-score itself: every fit ran in a worker. `ToolUp.Facts` now ships one that runs in process on
 `Fuaran.Compute`'s pinned kernel. `ComputeFitModelProvider` fits a pipeline whose last step is a `Fit`, stores the

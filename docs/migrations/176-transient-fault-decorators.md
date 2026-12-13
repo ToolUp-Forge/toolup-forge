@@ -1,5 +1,7 @@
 # Migration — Phase 176: transient-fault-handling decorator substrate
 
+> **Valid as of SDK 0.6.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Type:** additive, opt-in, default-off (GP 11 / GP 13) — no production behaviour change until a
 deployment opts in.
 

@@ -1,5 +1,7 @@
 # Migration — Phase 137: peer-bearer middleware robustness
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** behavioural robustness, no API change. Relevant only to deployments that compose the InterPlatform peer substrate (`PeerServerApp` / `/peer/*` routes). A correctly-configured peer call is byte-for-byte unchanged — same 401/200 outcomes, secret still read per-call so rotation stays immediate.
 
 ## What changes

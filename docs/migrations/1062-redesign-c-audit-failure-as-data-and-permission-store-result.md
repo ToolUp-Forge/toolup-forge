@@ -1,5 +1,7 @@
 # 1062 — Audit failure is data at the seam, and the permission store answers a `Result`
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## What changes
 
 | Seam | Before | After |

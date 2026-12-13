@@ -1,5 +1,7 @@
 # Migration — Phase 1539: a history load enqueues no narrative runs
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking for a consumer that builds a `FactTableRunOptions` or a `RunOptions` with a record literal, since
 each gains a field. Behaviour changes only for a run opened as a history load.
 

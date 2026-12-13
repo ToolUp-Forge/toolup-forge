@@ -1,5 +1,7 @@
 # Phase 69o — Client Remoting proxy convention adoption (migration)
 
+> **Valid as of SDK 0.5.9.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## What changes
 
 This is a **consumer-side adoption sweep**, not a substrate change. The transport-level per-call header read was already implemented earlier (the send-time `CsrfClient` request-guard installed at the XHR + fetch seam) and codified as a convention in [`docs/platform/client-remoting-proxies.md`](../platform/client-remoting-proxies.md). What remained was the consumer-side cleanup: convert the older defensive `let private api () = ...` per-call shape to module-level values.

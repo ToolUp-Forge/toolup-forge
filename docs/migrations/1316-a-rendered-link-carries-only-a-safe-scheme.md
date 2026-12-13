@@ -1,5 +1,7 @@
 # A rendered link carries only a safe scheme
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core (`SafeUrl`, `NarrativeHtml`, `HostContentSanitizer`) and
 ToolUp.Platform.Client (`Markdown`, `NarrativeRenderer`).
 

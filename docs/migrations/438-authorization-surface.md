@@ -1,5 +1,7 @@
 # Migration — Phase 438 authorization-surface manifest (`AuthorizationSurface`)
 
+> **Valid as of SDK 0.11.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** net-new, opt-in, purely additive. No existing type, function, or default changed; nothing is registered into DI by this phase at all. A deployment that does not call anything below composes byte-for-byte what it did before and pays nothing at runtime (GP 11 / GP 13). **No consumer action is required to upgrade.**
 
 ## Why

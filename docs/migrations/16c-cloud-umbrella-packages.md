@@ -1,5 +1,7 @@
 # Phase 16c — `ToolUp.Cloud.{Azure,Aws,Gcp}` umbrella packages + audit-sink parity
 
+> **Valid as of SDK 0.4.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## What changes
 
 Three new meta-packages ship at `src/Cloud/{Azure,Aws,Gcp}/`:

@@ -1,5 +1,7 @@
 # Migration — Phase 815: the seven open deprecations are removed
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status.** Removed in `0.23.0`. Every `[<Obsolete>]` notice on the `0.x` public surface named "a future
 major" as its removal target; 1.0 is that major, and the decision at the cut was **remove all seven,
 carry none** — the `openDeprecations` allowance in `v1-readiness.json` stays at zero and the

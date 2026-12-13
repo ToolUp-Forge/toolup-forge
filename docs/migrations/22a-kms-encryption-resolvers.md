@@ -1,5 +1,7 @@
 # Migration — Phase 22a: KMS-backed encryption resolvers
 
+> **Valid as of SDK 0.5.19.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** new opt-in companion(s) under `src/Encryption/<Provider>/`.
 No consumer is *required* to act — a deployment keeps its existing
 `IBlobEncryptionKeyResolver` (default `SingleKeyResolver`) until it opts

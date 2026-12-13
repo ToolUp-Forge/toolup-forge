@@ -1,5 +1,7 @@
 # LoadingIndicator — configurable data-loading surface
 
+> **Valid as of SDK 0.6.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Forge commits:** `e6f3420` (DU + `ClientConfig.LoadingIndicator` field + shell
 call site), `4629bdc` (Layout resolver + brand/spinner icons), `c0635f8`
 (module-facing React context + Data Manager worked example)

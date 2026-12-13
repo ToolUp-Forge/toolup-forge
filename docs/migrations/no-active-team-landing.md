@@ -1,5 +1,7 @@
 # No-active-team landing gate — `ClientConfig.NoActiveTeamLandingModuleId`
 
+> **Valid as of SDK 0.6.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Forge commits:** `c81ce82` (field + `isAdminSidebarGroup` + shell sidebar filter),
 `ed6a47b` (active-content-surface resolution + dev-identity boot-loader gate)
 

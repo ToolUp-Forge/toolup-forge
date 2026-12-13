@@ -1,5 +1,7 @@
 # Migration — Phase 1535: a forecast over withheld inputs is decided as a derived figure is
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking for a consumer that builds a `NarrativeForecasts.ForecastRecord` with a record literal, since
 the record gains a field. Behaviour changes only for a deployment that declares a declassification routine for the
 forecast operation.

@@ -1,5 +1,7 @@
 # Structurally-enforced clean-room gate — the substrate applies the privacy floor
 
+> **Valid as of SDK 0.15.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.InterPlatform (Phase 311).
 
 The clean-room privacy gate is now enforced by the peer substrate rather than by

@@ -1,5 +1,7 @@
 # Phase 63 — `ToolUp.RAG.StaticCorpus` companion
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships:** three new packages (`ToolUp.RAG.StaticCorpus.{Core,Build,Server}`) +
 an additive `RAGServerApp.withRetrievalPipeline` seam in `ToolUp.RAG.Server`.
 **Additive / opt-in — no consumer change required to stay on the new SDK

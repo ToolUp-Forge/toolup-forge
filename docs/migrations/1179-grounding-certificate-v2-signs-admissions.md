@@ -1,5 +1,7 @@
 # Phase 1179 — the grounding certificate signs every admission
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A grounded narrative may state a number that is not a Fact when the gate admits it:
 a number the wording in force asked for (`instruction:<version>#<section>`) or, at the repair loop's
 late stage, a count of what the document itself lists (`structural-count:<location>`). Until now the

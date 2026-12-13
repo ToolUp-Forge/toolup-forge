@@ -1,5 +1,7 @@
 # Phase 165 — `IModuleBindingVerifier`: opt-in module-binding gate
 
+> **Valid as of SDK 0.5.22.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Forge commit:** `463f346`
 
 ## What changes

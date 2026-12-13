@@ -1,5 +1,7 @@
 # Phase 69l — Telemetry seam zero-cost gate (migration)
 
+> **Valid as of SDK 0.5.9.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## What changes
 
 `Api.make`'s default `IRemotingTelemetry` bridge now pairs with a `defaultBridgeGate` that short-circuits the per-request `Stopwatch` + `MethodTelemetry` allocation when the registered `IMetricsSink` resolves to `NoOpMetricsSink` (the `NoMetricsEndpoint` default).

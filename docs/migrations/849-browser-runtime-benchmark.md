@@ -1,5 +1,7 @@
 # Phase 849 — the browser runtime, measured
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you: nothing.** This is measurement substrate. No shipped runtime path changed,
 and every deployed app is byte-for-byte identical. The one public-surface change is in
 `ToolUp.Platform.Build` (the FAKE gate package): `PerfMetric` gained three client cases, and

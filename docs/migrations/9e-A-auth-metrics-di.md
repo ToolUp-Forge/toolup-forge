@@ -1,5 +1,7 @@
 # Phase 9e.A — Auth-pipeline `IMetricsSink` DI registration (consumer migration)
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** The OIDC and Entra External ID auth providers now bind their `IMetricsSink` via construction rather than via a process-wide setter. The prior `OidcAuthProvider.setMetricsSink` / `EntraExternalIdAuthProvider.setMetricsSink` setters (introduced under Cluster D1 alongside the `AuthMetrics` counter names) and their backing `let mutable private metricsSink: IMetricsSink option = None` cells are gone. Each provider instance carries its own sink in its closure; there is no module-level state to leak between deployments, tests, or hot-reload cycles.
 
 **Scope.** Server-side only — `ToolUp.AuthProviders.Oidc` and `ToolUp.AuthProviders.EntraExternalId`. No client-side change. No on-the-wire change. No change to `AuthMetrics` counter names or `provider=` tag values.

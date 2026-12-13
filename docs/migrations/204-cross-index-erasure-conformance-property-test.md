@@ -1,5 +1,7 @@
 # Phase 204 — cross-index erasure conformance (property test)
 
+> **Valid as of SDK 0.20.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Consumer action required: none.** This phase is test-only. It adds no public API, no
 runtime code path and no configuration knob, so a consumer that upgrades and never runs the
 SDK's own test suite is byte-for-byte unchanged (GP 11) and pays nothing at runtime (GP 13).

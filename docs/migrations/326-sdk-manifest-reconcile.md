@@ -1,5 +1,7 @@
 # ToolUp.Sdk meta-manifest reconcile (consumer migration)
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `ToolUp.Sdk`'s `build/ToolUp.Sdk.props` — the file a consumer imports to resolve
 every `ToolUp.*` package from a single `<ToolUpSdkVersion>` — now (a) parses, and (b) lists every
 package the SDK publishes. It is generated from the projects the release actually packs, so it

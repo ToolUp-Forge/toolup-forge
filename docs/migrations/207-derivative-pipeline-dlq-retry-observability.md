@@ -1,5 +1,7 @@
 # Migration — derivative-pipeline dead-letter queue + retry observability
 
+> **Valid as of SDK 0.22.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changed.** `ToolUp.AssetStore` gains an opt-in dead-letter + retry-observability
 surface over the async job-backed derivative pipeline. New public surface, all additive:
 

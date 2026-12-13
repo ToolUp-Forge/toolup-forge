@@ -1,5 +1,7 @@
 # forge#1260: a grounded run publishes under an address, and a declared page reads it by a route capture
 
+> **Valid as of SDK 0.44.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Server (`GroundedNarrativeDefinition.Address`, `GroundedNarrativeDefinition.withAddress`,
 `GroundedNarrativeTags`) and ToolUp.PublicRendering (`ServedNarrative.Capture`, `DeclaredPage.Id`,
 `DeclaredPages.idOf`, `DeclaredNarrativeRead`). Composition profile `server-app-host` 7.13.

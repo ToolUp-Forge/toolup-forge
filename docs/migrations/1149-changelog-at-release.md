@@ -1,5 +1,7 @@
 # Phase 1149 — `CHANGELOG.md` is rendered at release, the draft note is append-only, and the merge drivers survive worktrees
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Who this is for:** contributors and release operators. No package surface moves; a consumer of the
 `ToolUp.*` packages has nothing to do.
 

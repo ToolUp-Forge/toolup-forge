@@ -1,5 +1,7 @@
 # Phase 621 — Declarative module-needs registration (consumer migration)
 
+> **Valid as of SDK 0.14.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** Three registration shapes that carried only a *function* gained an enumerable half,
 declared beside the function rather than instead of it:
 

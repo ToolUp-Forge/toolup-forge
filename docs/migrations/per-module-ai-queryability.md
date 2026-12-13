@@ -1,5 +1,7 @@
 # Migration — per-module AI-queryability opt-in (Phase 36.C)
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Consumer-facing. This is a behaviour change, not an additive feature.** After upgrading, the
 built-in cross-module AI tool family (`_platform.ai.*`, Phase 36.B) reaches **no module** until a
 module declares that it wants to be reachable. If your deployment relies on the AI assistant reading

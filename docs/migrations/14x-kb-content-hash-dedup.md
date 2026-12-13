@@ -1,5 +1,7 @@
 # Migration — Phase 14x KB document content-hash dedup
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status.** Behavioural change, on by default. Re-uploading byte-identical content into the same Knowledge Base scope now returns the *existing* `KnowledgeDocument` (same `docId`) instead of ingesting a duplicate. A one-line opt-out restores the prior behaviour byte-for-byte.
 
 ## What changed

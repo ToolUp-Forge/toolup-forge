@@ -1,5 +1,7 @@
 # Moving a pure view to a tree: the fourth batch
 
+> **Valid as of SDK 0.43.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 The health monitor, the background-jobs admin, the service status board and the data-migration admin render as
 Fuaran-UI trees. No public signature moves: each module keeps its `Model`, `Msg`, `init`, `update`, `moduleId` and
 `builtIn` (and, where it has one, `adminTile`), and the jobs admin keeps its pure decisions (`standingOf`, `rerunOffer`,

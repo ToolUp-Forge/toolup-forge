@@ -1,5 +1,7 @@
 # Version groups: the core moves in lockstep, each companion family on its own line
 
+> **Valid as of SDK 0.39.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** 0.39.0 (`ToolUp.Sdk` meta-manifest, the release tooling). No package's public surface moves.
 
 **Affected:** consumers who resolve `ToolUp.*` versions through the `ToolUp.Sdk` manifest, and contributors who

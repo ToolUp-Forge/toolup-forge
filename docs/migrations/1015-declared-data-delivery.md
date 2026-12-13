@@ -1,5 +1,7 @@
 # A data source declares how its data arrives — a scheduled pull or a watched location, run under a declared principal
 
+> **Valid as of SDK 0.28.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Server (`DataSourceDelivery`, `DeclaredDataSource`, `DeclaredDataSources`,
 `IDeclaredDeliveryLedger`, `DataSourceConfigStore.declaredDeliveryLedger`, and the shared `DeclaredPrincipal`
 record with its `DeclaredPrincipal.user` / `userOf` / `missingGrant` readings), ToolUp.DataSources.Common

@@ -1,5 +1,7 @@
 # Migration — the walk states what it enumerated
 
+> **Valid as of SDK 0.21.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Phase 716.** Additive in behaviour and opt-in in cost: nothing is composed, registered, mounted or
 started by this phase, and a deployment that never walks an evidence chain is byte-for-byte
 unchanged (GP 11 / GP 13). Two source-level edges do need a one-line change if you touch them, and

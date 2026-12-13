@@ -1,5 +1,7 @@
 # A publication reader is its own subject, under any Surfaces
 
+> **Valid as of SDK 0.25.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core (`Subject.PublicationReader`, `SubjectKind.PublicationReaderKind`,
 `AuditSubject.ReaderAudit`, `AuditSubjectKind.ReaderAuditKind`, `AuditEvent.PublicationReaderSignedIn`,
 `SubjectResolution.publicationReader`), ToolUp.Platform.Server (`StorageScopeDerivation.tryFromSubject`,

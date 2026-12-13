@@ -1,5 +1,7 @@
 # The `affected` lane reads a coverage map, and says what it skipped
 
+> **Valid as of SDK 0.46.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** the repository's own build and test tooling (`Build.fsproj`, `ToolUp.Platform.Tests.Support`,
 `ToolUp.Platform.Build.Tests`, the `checks` workflow). No package changes and no consumer action.
 

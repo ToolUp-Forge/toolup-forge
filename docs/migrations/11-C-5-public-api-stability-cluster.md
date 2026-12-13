@@ -1,5 +1,7 @@
 # Migration — Phase 11.C.5 Public-API stability cluster (0.3.0 pre-public-flip API renames)
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Version range:** every `ToolUp.*` package bumps from `0.2.3` → `0.3.0` in lockstep via the `ToolUp.Sdk` meta-manifest. Per-package SemVer means a consumer that pins via `<ToolUpSdkVersion>0.3.0</ToolUpSdkVersion>` and applies the rename inventory below restores clean.
 
 **Why this lands now.** Every item below is a name or shape change that is far cheaper before the package set lands at v0.1.0 in a public feed than after. Tier 2 affects every consumer's `<PackageReference>` list (one coordinated minor bump rewrites them all). Tier 3 affects external impls (a forked `IAuthProvider` repeats the unsafe `obj` cast forever if shipped at 0.1.0).

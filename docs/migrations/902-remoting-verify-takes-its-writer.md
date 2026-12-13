@@ -1,5 +1,7 @@
 # Phase 902 — the remoting verify takes its writer, and the reflection engine leaves Core
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you.** Two things, and a project that never called a generated module's
 `verifyAll` / `registerAllVerified` has only the first:
 

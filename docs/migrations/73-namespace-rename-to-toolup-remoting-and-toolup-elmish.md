@@ -1,5 +1,7 @@
 # Phase 73 — `Fable.Remoting.*` → `ToolUp.Remoting.*` + `Elmish` → `ToolUp.Elmish`
 
+> **Valid as of SDK 0.4.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Released in:** the SDK release that ships Phase 73 (post 0.4.4 / pre v0.1.0 public flip).
 
 ## Upstream acknowledgement

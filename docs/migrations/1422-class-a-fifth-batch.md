@@ -1,5 +1,7 @@
 # Moving a pure view to a tree: the fifth batch
 
+> **Valid as of SDK 0.43.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 The usage dashboard, the data-source admin, the composition inspector's five pages and the no-active-team landing
 render as Fuaran-UI trees. No public signature moves: `UsageDashboard` keeps its `Model`, `Msg`, `init`, `update`,
 `view`, `moduleId`, `builtIn` and `adminTile`; `DataIngestionUI` and `CompositionInspectorUI` keep theirs (and the

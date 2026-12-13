@@ -1,5 +1,7 @@
 # A deployment declares a standing report subscription that runs under a named principal
 
+> **Valid as of SDK 0.26.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Reporting.Core (`StandingReportSubscription`, `StandingSubscriptionPrincipal`),
 ToolUp.Reporting.Server (`ReportingCompose.withStandingSubscriptions` / `seedStandingSubscriptions`,
 `IStandingSubscriptionLedger`, `ReportSubscriptionApiHandler.seedStanding`, `SubscriptionRunAudit.RunAs`),

@@ -1,5 +1,7 @@
 # forge#1250: a module's commands reach that module
 
+> **Valid as of SDK 0.41.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** The shell's `ModuleMsg of obj` becomes `ModuleMsg of moduleId: string * message: obj`. A command from a
 module's `Init` or `Update`, and a dispatch from its view, now names that module and goes to it whichever module is
 active. Module code does not change: a module's `Cmd` and its view's `dispatch` have the same types as before.

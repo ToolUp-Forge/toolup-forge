@@ -1,5 +1,7 @@
 # 1173 — Tabbed sections on a stored page
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Presentation.Server 0.38.0. It rides the 0.38.0 draft, and its class is additive:
 `layout_set_section` gains two actions, and the refusal type gains one case and one new type. `LayoutRefusal` is
 new in the same unreleased draft (Phase 1167), so no released `match` over it breaks.

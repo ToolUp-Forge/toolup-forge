@@ -1,5 +1,7 @@
 # A conversation message carries a block part
 
+> **Valid as of SDK 0.36.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.AI.Wire 0.36.0 (and every package built with it). It opens the 0.36.0 draft, because v0.35.0
 is tagged. The class is breaking: `AIContentPart` is a closed union and gains a case, so every exhaustive match over
 it needs one more arm.

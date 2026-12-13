@@ -1,5 +1,7 @@
 # Phase 580 — client-shell module identity gate (consumer migration)
 
+> **Valid as of SDK 0.11.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** The client shell keys per-module state (`Model.ModuleStates`) by `ClientModule.Definition.Id` in a `Map`. Until now nothing checked that ids were unique, so two registered modules sharing an id silently collapsed into one entry: the second module's `Init` state overwrote the first's, and every later `update` for either module ran against whichever `Model` won. From Phase 580 a duplicate id is a **fatal compose-time defect** — `Client.prepareModules` (reached from `Client.run` / `Client.program`, and from the companion composers that build their own `Program`) raises before the shell's `Program` is constructed, naming every colliding module's display `Name` and the colliding id. This mirrors the server's `ComponentId.ensureUnique` gate in `ServerApp.run` (Phase 279) and the Phase 579 duplicate-query-handler rejection.
 
 Alongside it, the previously-invisible id **derivation** is now inspectable: `ClientModule.create` derives `Id` from `Name` with spaces stripped unless the consumer chains `ClientModule.withId`, and nothing surfaced which ids came from where.

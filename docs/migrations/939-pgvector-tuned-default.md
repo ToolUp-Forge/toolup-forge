@@ -1,5 +1,7 @@
 # The pgvector store's `create` takes the tuned posture
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.VectorStores.Pgvector (`PgvectorVectorStore.create`, `createWithDataSource`,
 `PgvectorTuning`). Breaking, on the 0.24.1 draft: a record field is removed and `create` behaves
 differently.

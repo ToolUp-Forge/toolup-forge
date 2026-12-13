@@ -1,5 +1,7 @@
 # Phase 292 — descriptor schema-version + migration (consumer migration)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** The serializable `CompositionDescriptor` ([Phase 284](284-composition-descriptor.md))
 gains a **schema version** (`CompositionDescriptor.Version`, stamped at
 `CompositionDescriptor.CurrentSchemaVersion` by `create`) and a **forward migration**

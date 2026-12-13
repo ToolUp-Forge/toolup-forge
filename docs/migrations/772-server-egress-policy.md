@@ -1,5 +1,7 @@
 # Migration — Phase 772: server-side egress policy, the outbound-call seam
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive. Every default path is byte-for-byte unchanged: the permit-all policy is what a
 composition runs under until it installs another, and every in-tree client it migrates keeps the
 primary handler `new HttpClient()` would have given it, with one pass-through hop in front. No

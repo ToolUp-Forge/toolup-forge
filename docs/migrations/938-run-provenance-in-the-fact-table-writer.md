@@ -1,5 +1,7 @@
 # Phase 938 — run provenance is part of the `IFactTableWriter` contract
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `IFactTableWriter.OpenRun` takes an optional third argument,
 `?provenance: FactTableRunProvenance`, which says where the run's facts come from. `ComputedRun`
 (or no argument) means the table's own lineage, exactly as before. `ImportedRun origins` means each

@@ -1,5 +1,7 @@
 # A forge server binds the address it is configured to
 
+> **Valid as of SDK 0.26.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core (`ServerConfig.BindAddress`), ToolUp.Platform.Server (the `ServerBinding` module,
 the `server-bind-address` preflight, `ComposeBootstrap.listenPlanFor` / `applyListenPlan`; `buildHostBuilder` takes the
 bind address and returns the listen plan). Ships in 0.26.0 (Phase 1000).

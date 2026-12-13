@@ -1,5 +1,7 @@
 # A language profile for the assistant
 
+> **Valid as of SDK 0.39.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.AI.Server and ToolUp.Facts.Presentation.Server 0.39.0. Opt-in and additive: a deployment that
 registers no profile sends the system prompt it sent before, byte for byte. The AI tier still references no Fuaran-UI
 assembly; the Fuaran-UI half lives in the presentation tier beside the render tools.

@@ -1,5 +1,7 @@
 # A presentation request names a view
 
+> **Valid as of SDK 0.50.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Presentation, ToolUp.Facts.Presentation.Server, ToolUp.Facts.Server (next release).
 Breaking only for a full-literal construction of `PresentationRequest`, which gains one field. The wire is additive: a
 request with no `view` member is written and read byte for byte as before, so a stored page's request hash does not

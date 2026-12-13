@@ -1,5 +1,7 @@
 # forge#1071: one boot-source table and one module host
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** The client shell's `Model` keeps one `ModuleHost` per initialised module in
 `Hosts : Map<string, ModuleHost>` (`{ State; Generation }`), replacing `ModuleStates` and
 `ResetCounters`. The two first-init gate fields `ConfigsPrefetch` / `FlagsPrefetch` are one set,

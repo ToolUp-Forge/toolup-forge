@@ -1,5 +1,7 @@
 # Phase 335 — Auth-attribute matching by CLR identity (consumer migration)
 
+> **Valid as of SDK 0.20.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** The dispatcher's Phase 69d authorisation classifier recognised the five auth
 markers by **bare simple type name** (`a.GetType().Name = "PublicEndpointAttribute"`, and the
 equivalent for `AllowAnonymousAttribute` / `RequiresRoleAttribute` / `RequiresClaimAttribute` /

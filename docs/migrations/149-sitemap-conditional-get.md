@@ -1,5 +1,7 @@
 # Migration — Phase 149: cacheable, conditional-GET `sitemap.xml`
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive headers (always on, no opt-in) + one net-new opt-in response cache. The sitemap body is byte-for-byte pre-149; a deployment that does nothing gains standard HTTP caching validators on `/sitemap.xml` exactly as `UseStaticFiles` already does for static assets. No consumer action required.
 
 ## What changes

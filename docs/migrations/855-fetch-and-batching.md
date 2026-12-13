@@ -1,5 +1,7 @@
 # Phase 855 — a fetch transport, and same-tick calls as one request
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you: the transport, invisibly; batching only when you compose it.** Every proxy
 request now goes out through `fetch` instead of `XMLHttpRequest`. It sends the same URL, method,
 headers, body and cookies, and a caller sees the same results and the same failures (a network

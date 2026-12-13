@@ -1,5 +1,7 @@
 # `IDataObjectStore.GetContent` — content-by-hash fast-path (breaking for custom stores)
 
+> **Valid as of SDK 0.6.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Forge commit:** `d93d003` (`perf(files): add IDataObjectStore.GetContent; hydrate by content hash`)
 
 ## What changes

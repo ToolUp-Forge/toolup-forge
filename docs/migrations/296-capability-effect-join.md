@@ -1,5 +1,7 @@
 # Migration 296 — `CompanionCapability` effect-join surface
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive — **pure-value operators over [Phase 282](282-companion-capability.md); no consumer action; a deployment that never reads it is byte-for-byte unchanged (GP 11) and pays nothing (GP 13).**
 
 ## What changes

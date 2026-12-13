@@ -1,5 +1,7 @@
 # Migration — Phase 1646: a block drawn through a view cites its view
 
+> **Valid as of SDK 0.51.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking in source and on the stored record. `BlockProvenance` gains a last field,
 `ViewCitations: string list option`, and `PageResolution` gains a last field,
 `ViewCitations: string list`, so a full record literal of either no longer compiles. Added:

@@ -1,5 +1,7 @@
 # A cloud secret store survives its cold preflight read
 
+> **Valid as of SDK 0.28.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core (`IConfigValidator.remoteSecretStoreTimeout`), ToolUp.Platform.Server
 (`ServerApp.withSecretStorePreflightTimeout`, `ServerApp.SecretStorePreflightTimeout`,
 `ConfigValidator.secretStorePreflightTimeout`; `compose` gains a trailing `secretStorePreflightTimeout` argument and

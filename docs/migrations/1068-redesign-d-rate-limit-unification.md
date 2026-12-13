@@ -1,5 +1,7 @@
 # 1068 — One in-memory rate-limit store, one admission decision, and a declared store posture
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## What changes
 
 **One store.** `ToolUp.Remoting.Server.InMemoryRateLimitStore` — the per-key, atomic, sliding store the remoting

@@ -1,5 +1,7 @@
 # Phase 576 — OOXML figures + the `ISvgRasterizer` seam
 
+> **Valid as of SDK 0.22.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 `ToolUp.OpenXml` can now embed pictures. Two things change for a consumer: the `Block` DU gained a
 case (a compile-time break for exhaustive matches), and a consumer that had built its own figure
 plumbing on top of the package can delete it.

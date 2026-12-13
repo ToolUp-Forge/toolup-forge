@@ -1,5 +1,7 @@
 # Phase 247 — Invite-by-email capability preflight validator
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** `ToolUp.Platform.Core` (`ServerConfig.AcceptInviteByEmailWithoutDirectory`),
 `ToolUp.Platform.Server` (`InviteEmailCapabilityValidator`, `TeamInvitationHandler`). **SDK 0.9.4.**
 Additive, warn-only.

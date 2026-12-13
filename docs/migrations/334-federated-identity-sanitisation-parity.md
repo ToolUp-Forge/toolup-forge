@@ -1,5 +1,7 @@
 # Migration — Phase 334: federated-identity sanitisation parity
 
+> **Valid as of SDK 0.15.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** security hardening + one additive public function. **Can reject identities that previously authenticated** — see [Rollout order](#rollout-order) before upgrading a deployment that uses Entra External ID or the InterPlatform peer substrate. A well-formed identity is byte-for-byte unchanged (GP 11), and a deployment composing neither surface is unaffected.
 
 ## What changes

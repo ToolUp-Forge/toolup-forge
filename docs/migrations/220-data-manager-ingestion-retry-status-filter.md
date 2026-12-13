@@ -1,5 +1,7 @@
 # Phase 173 + 220 — Data Manager ingestion-status badges, retry & status filter
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, opt-in, default-off. **No consumer action required.**
 
 ## What changed

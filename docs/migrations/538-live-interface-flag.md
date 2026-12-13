@@ -1,5 +1,7 @@
 # Phase 538 — Typed `IsLiveInterface` flag on `AIToolDefinition`
 
+> **Valid as of SDK 0.15.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** `ToolUp.Platform.Core` (`AIToolDefinition`), `ToolUp.RAG.Server` (`RAGPromptBuilder.ToolFraming`).
 **Breaking for anyone who constructs an `AIToolDefinition` record literal** — one new field, one line
 per construction site. **Behaviourally backward-compatible** — every tool defaulting the new field

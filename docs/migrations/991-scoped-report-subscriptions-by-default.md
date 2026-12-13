@@ -1,5 +1,7 @@
 # Report subscriptions are scoped by default, and a save re-stamps an existing job
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Reporting.Server (`ReportingCompose.withReportSubscriptions`,
 `ReportSubscriptionApiHandler`), ToolUp.Platform.Server (`IJobScopeReissue`, `JobScopeReissue`,
 `ScopeReissueError`, `CarriedJobScope.owns` / `reissue`, the in-process scheduler and the quota decorator),

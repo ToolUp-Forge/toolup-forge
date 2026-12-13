@@ -1,5 +1,7 @@
 # Migration — Wave 19: unverified auth-provider startup gate (capability, not type)
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** **source-breaking interface widen** to `IAuthProvider` (a new abstract member, no default) + a fail-closed broadening of the existing `header-auth-mode` startup validator. In-tree first-party providers are updated and ship together. **External `IAuthProvider` implementers must add one member** (see Consumer action). The runtime behaviour change is fail-closed: an auth-requiring deployment whose composed provider does not affirmatively report cryptographic verification now refuses startup unless the existing escape hatch is set.
 
 ## What changes

@@ -1,5 +1,7 @@
 # Migration — generated clients surface terminal job states
 
+> **Valid as of SDK 0.15.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status: BREAKING**, to the *generated client code*, not to the wire. **Consumer action required:**
 regenerate your TypeScript or Python peer client and update the call sites that poll a long-running
 method. Nothing else changes: the receiver, the routes, the documents on the wire and every

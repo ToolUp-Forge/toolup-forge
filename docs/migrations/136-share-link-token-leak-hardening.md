@@ -1,5 +1,7 @@
 # Phase 136 — Share-link token-leak hardening + multi-replica rate-limit refusal (consumer migration)
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** Two file-disjoint controls harden the publishable-form share-token surface:
 
 1. **Part 1 (forge `7a2fcf4`).** `ShareTokenAuthMiddleware` stamps `Referrer-Policy: no-referrer` and `Cache-Control: no-store` on any response reached via a share token (header or `?token=` query), blunting the `Referer` / browser-history / CDN-log leak of the bearer secret. Per-route overrides are preserved (stamped only when absent). Automatic — no consumer action.

@@ -1,5 +1,7 @@
 # Migration — Phase 110: host-neutral client tree-hosting seam (`ClientHostCapabilities`)
 
+> **Valid as of SDK 0.5.20.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, opt-in. Existing `withView` / `withPages` / `withFullWidthView` callers compile and run unchanged; a pipeline that never constructs a `ClientHostCapabilities` is byte-for-byte identical to a pre-110 client build (GP 11 / GP 13).
 
 ## What changes

@@ -1,5 +1,7 @@
 # Migration — Phase 134: https-check the OIDC discovered `jwks_uri`
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** behavioural hardening, no API change, no source-level break. A deployment whose IdP advertises an `https://` (or loopback `http://`) `jwks_uri` — i.e. every correctly-configured OIDC provider — is byte-for-byte unchanged. Only a provider that advertises a non-loopback `http://` `jwks_uri` (a misconfiguration or a downgrade attempt) is now refused instead of silently trusted.
 
 ## What changes

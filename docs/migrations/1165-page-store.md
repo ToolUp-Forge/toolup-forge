@@ -1,5 +1,7 @@
 # 1165 — The page store and the layer fold
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Breaking, 0.38.0** (two closed shapes widen); additive otherwise. A module page can now be a stored
 document in layers — the platform seed and the platform's own edits, then a team's arrangement, then a
 viewer's — each layer a hash-chained op stream in the published Fuaran-UI op vocabulary, folded platform,

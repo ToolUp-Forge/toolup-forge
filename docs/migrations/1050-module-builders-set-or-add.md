@@ -1,5 +1,7 @@
 # Phase 1050 — a module builder says whether it sets or adds
 
+> **Valid as of SDK 0.32.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you: nothing, unless you hand-append today.** No existing builder changed behaviour. Six
 builders were added beside the ones that REPLACE a module's list, so a call site can say which it means:
 

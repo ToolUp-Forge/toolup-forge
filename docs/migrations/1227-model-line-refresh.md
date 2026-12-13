@@ -1,5 +1,7 @@
 # Phase 1227 — a model line refreshes itself by declared rules
 
+> **Valid as of SDK 0.44.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A model fitted once goes stale as facts arrive. A **refresh policy** declares, per model line,
 how the line keeps up: the fact-slice vintages that trigger a refit, the spec refitted, the window it reads, how
 often it may refit, the **bands** inside which a refit is promoted onto the line without a person, and how old the

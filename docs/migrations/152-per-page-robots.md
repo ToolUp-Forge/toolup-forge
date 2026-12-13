@@ -1,5 +1,7 @@
 # Migration — Phase 152: per-page `robots` directive (`<meta name="robots">` + `X-Robots-Tag`)
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** one net-new opt-in capability, per-page via frontmatter. A page that declares no `robots` key is byte-for-byte pre-152 (GP 11). No consumer action required.
 
 ## What changes

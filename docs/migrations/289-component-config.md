@@ -1,5 +1,7 @@
 # Phase 289 — component-scoped configuration binding (`ComponentConfig`) (consumer migration)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** Configuration becomes addressable, validated, and overridable **by
 `ComponentId`** rather than by an ad-hoc global key. Two surfaces:
 

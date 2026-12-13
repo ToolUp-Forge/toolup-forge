@@ -1,5 +1,7 @@
 # Phase 816 — Recursive wire types in the generator
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Applies to:** any repository that runs `ToolUp.Remoting.Generator` over a wire type that
 reaches itself (a recursive union or record), and any code that reads a `GenerationPlan`.
 **Breaking:** no for the algebra and the wire — no combinator changed and no byte moved. One

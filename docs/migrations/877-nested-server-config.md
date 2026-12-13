@@ -1,5 +1,7 @@
 # `ServerConfig` nested by concern, and one `FeatureMode` for every on/off toggle
 
+> **Valid as of SDK 0.39.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 Version: 0.39.0 (breaking, a 0.x minor — rides the draft Phases 876 and 875 made breaking).
 
 ## What changes

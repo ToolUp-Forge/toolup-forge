@@ -1,5 +1,7 @@
 # The answer gate admits numbers by declared classes
 
+> **Valid as of SDK 0.45.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core, ToolUp.Platform.Server, ToolUp.Facts.Server, ToolUp.AI.Core and ToolUp.AI.Server,
 next release. Three records gain a field and one type moves assembly, which breaks a full record literal of any of
 those records and a reference to the moved type by its old name; everything else is additive.

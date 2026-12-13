@@ -1,5 +1,7 @@
 # Phase 16e — `BundleConstants` typed-accessor extension
 
+> **Valid as of SDK 0.4.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## What changes
 
 `ToolUp.Platform.BundleConstants` gains four new typed accessors for Vite build-time-injected values consumers previously wired with their own `[<Emit>]` declarations:

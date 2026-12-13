@@ -1,5 +1,7 @@
 # Phase 675 — declassification budgets, and the privacy-budget ledger's new home
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 Two changes ship together. The first affects every consumer of the federation companion
 whether or not they want budgets; the second is opt-in and costs nothing until it is
 composed.

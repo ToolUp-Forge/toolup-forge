@@ -1,5 +1,7 @@
 # Phase 294 — Composition invariant rule-manifest (well-formedness as data)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive. No consumer action required; runtime preflight behaviour is byte-identical to
 pre-294.
 

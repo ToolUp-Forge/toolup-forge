@@ -1,5 +1,7 @@
 # Migration — Phase 264: host-state binding-source projection seam
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, opt-in. Existing `ClientHostView.withElementView` (Phase 110) callers compile and run unchanged; a pipeline that never constructs a projection is byte-for-byte identical to a pre-264 build (GP 11 / GP 13). No existing signature is touched.
 
 ## What changes

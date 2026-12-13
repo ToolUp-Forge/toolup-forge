@@ -1,5 +1,7 @@
 # Phase 201 — redaction-aware original-document retrieval
 
+> **Valid as of SDK 0.15.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Applies to:** `ToolUp.KnowledgeBase.Server`.
 **Breaking:** no. Everything is additive and defaults to prior behaviour (GP 11 / GP 13).
 **Consumer action required:** none. Read on only if you want the capability.

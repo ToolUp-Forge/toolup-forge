@@ -1,5 +1,7 @@
 # Phase 767 — sidebar and toolkit string localization
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Consumer action required: only if you call one of three toolkit functions directly.**
 `Toolup.UIToolkit.Forms.fileUpload`, `Forms.dataSourcePicker` and `StateViews.errorBanner` each
 gained one caller-supplied string parameter — the three literals the `ToolUp.Platform.UI` fsproj

@@ -1,5 +1,7 @@
 # Phase 5e — Per-tenant branding
 
+> **Valid as of SDK 0.6.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, backward-compatible, **no consumer action required.**
 
 ## What changes

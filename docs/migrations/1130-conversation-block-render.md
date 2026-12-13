@@ -1,5 +1,7 @@
 # The conversation panel draws a block part
 
+> **Valid as of SDK 0.36.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.AI.Client and ToolUp.Facts.Client 0.36.0. Rides the 0.36.0 draft (untagged, publicly unpinned,
 breaking-class since Phase 1128). The class here is additive: new modules and one new function, and nothing existing
 moves.

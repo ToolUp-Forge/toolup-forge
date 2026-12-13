@@ -1,5 +1,7 @@
 # A composition declares the Administration area: `clientShell.adminArea`
 
+> **Valid as of SDK 0.43.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** the composition profile `server-app-host` 7.6. Profile-only and additive: no package changes, and the
 runtime it binds to (`ShellChrome.AdminArea`, Phase 567 / Phase 1074) ships in ToolUp.Platform.Client 0.42.1. A 7.5
 composition carries no `adminArea`, so it encodes byte for byte as before and is valid at 7.6 with the same verdict.

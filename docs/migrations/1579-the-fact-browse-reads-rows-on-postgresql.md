@@ -1,5 +1,7 @@
 # Migration — Phase 1579: the fact browse reads rows on PostgreSQL
 
+> **Valid as of SDK 0.50.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive. The row form of the series read, `IFactSeriesRowRead`, and the row it returns,
 `FactSurfaceRow`, become public in `ToolUp.Facts.Server`, so a fact store in another package can answer the
 browse's series read from its own rows. `PostgresFactStore` implements it. `AutoMigrate` adds two nullable

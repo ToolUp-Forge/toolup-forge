@@ -1,5 +1,7 @@
 # Phase 1180 — authorised narrative calculations
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A grounded narrative could state only Facts: "revenue rose 2.7% on last week" was
 refused, because a figure computed from two Facts is not a reference to anything. A deployment may
 now declare the calculations a report may state. The model requests one through a `calculate` tool,

@@ -1,5 +1,7 @@
 # A fact series read rides the metric surface; a threshold-crossing batch indexes the scope
 
+> **Valid as of SDK 0.34.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Server (`BlobFactStore`). No public surface moves: `IFactStore`, `FactQuery`,
 `FactBrowseApi` and every options record are unchanged, so nothing recompiles and no client regenerates. Rides the
 0.34.1 patch.

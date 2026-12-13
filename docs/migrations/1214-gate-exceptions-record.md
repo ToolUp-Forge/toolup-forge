@@ -1,5 +1,7 @@
 # Phase 1214: the gate's held counts are a record, not build-script literals
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 A held count is how many sites of a named file a gate excuses, and why. Until this phase the scope-literal gate kept
 its counts in a literal table in `Build.fs` (`scopeLiteralExceptions`). `Build.fs` is a forcing path of the
 `affected` lane (`build-script`), so a commit that only lowered or deleted a row paid the full lane, however small the

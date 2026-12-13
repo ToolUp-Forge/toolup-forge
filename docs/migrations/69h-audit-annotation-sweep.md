@@ -1,5 +1,7 @@
 # Phase 69h.tail — `[<Audit>]` annotation sweep + dispatcher-emitted audit (consumer migration)
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** Compliance-sensitive methods opt into **dispatcher-emitted** audit via `[<Audit "kind">]` on the API record field, replacing inside-handler `IAuditLog.Write` calls. The dispatcher emits one uniform-shape row after each successful invocation — subject id, correlation id, configured kind, and a **PII-redacted** snapshot of the input record (`[<PiiSafe>]` whitelists fields; everything else renders `<redacted:TypeName>` — forgetting the attribute keeps PII *out* of audit rows, fail-safe). `Api.make` bridges the emission to the DI-registered `IAuditLog` as `RemotingMethodAudited` rows under the request's config scope. Idempotency replays never double-audit: the replay early-return precedes the audit-emitting Success branch.
 
 **Scope.** Additive, off-per-method by default (GP 11): a record with no `[<Audit>]` annotations behaves byte-for-byte as before. Every compliance-sensitive forge SDK method ships annotated.

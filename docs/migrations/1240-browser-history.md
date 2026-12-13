@@ -1,5 +1,7 @@
 # Phase 1240 — browser history and a URL per view
 
+> **Valid as of SDK 0.40.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, opt-in. An app that does not set the new field is unchanged: the shell neither reads nor writes
 the URL, and no `popstate` listener is attached. The one source-level effect is that `ClientConfig` gains a field, so a
 full record literal must name it. `ClientConfig.defaults with …` is unaffected.

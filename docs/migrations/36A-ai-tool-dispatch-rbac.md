@@ -1,5 +1,7 @@
 # AI tool-dispatch RBAC (Phase 36.A) — consumer migration
 
+> **Valid as of SDK 0.21.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** AI tools are now gated by the caller's per-module `Read`
 permission on the tool's declared `SourceModule`. Before this phase the agent
 loop filtered its per-turn tool list by *surface* only and dispatched by name,

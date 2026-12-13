@@ -1,5 +1,7 @@
 # Migration — Phase 337: signed anonymous-session binding
 
+> **Valid as of SDK 0.20.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** behavioural, plus one **source-breaking** record widening (`SubjectResolutionRequest` gains `SessionIdVerified: bool`). Affects every deployment that declares a `SurfaceProfile.Anonymous` surface — not only, as in Phase 135, those composing a real session migrator.
 
 ## What changes

@@ -1,5 +1,7 @@
 # Phase 1226 — fact-slice vintages
 
+> **Valid as of SDK 0.44.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A model fit reads a dataset version, and a deployment's data are increasingly facts. A
 **fact-slice vintage** bridges the two: one metric over one subject branch and one period range, read
 from `IFactStore` at an as-of rule, judged by the disclosure gate, and written to `IDatasetStore` as a

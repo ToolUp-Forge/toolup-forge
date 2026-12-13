@@ -1,5 +1,7 @@
 # Phase 19c — declarative relationship edges (consumer adoption)
 
+> **Valid as of SDK 0.10.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `EntityRegistration<'T>` gains a `Relationships` field and a
 `withRelationship` / `withRelationships` builder, plus `EntityQuery.relatedTo` /
 `relatedToAny` query helpers. A relationship declares how one entity type links

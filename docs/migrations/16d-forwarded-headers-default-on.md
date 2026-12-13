@@ -1,5 +1,7 @@
 # Phase 16d — Forwarded-headers default-on (consumer migration)
 
+> **Valid as of SDK 0.4.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `ServerConfig.TrustForwardedHeaders` defaults flip from `false` to `true`. The SDK now registers `app.UseForwardedHeaders(...)` (honouring `X-Forwarded-Proto` / `X-Forwarded-For` from any peer, with `KnownIPNetworks` / `KnownProxies` cleared) on every deployment unless the consumer explicitly opts out. Containerised and serverless deploys are almost always behind a TLS-terminating ingress (Cloud Run, ALB, App Service Front Door, AKS Ingress, function gateway); the prior opt-in default silently misreported client IPs in audit logs and broke HTTPS redirects until the operator remembered to set `TOOLUP_TRUST_FORWARDED_HEADERS=1`. As container rollout scales across siblings via Phase 16b, opt-in became the highest-frequency footgun in the deployment substrate.
 
 The env-var parser also flips to **fail-loud** on unrecognised values. Pre-Phase-16d, `TOOLUP_TRUST_FORWARDED_HEADERS=tru` (or any typo) silently parsed as `false` and the deployment booted with forwarded-headers trust off. Post-Phase-16d, unrecognised values throw at startup, naming the offending value and the accepted set (`1` / `true` / `yes` / `on` / `0` / `false` / `no` / `off`, case-insensitive).

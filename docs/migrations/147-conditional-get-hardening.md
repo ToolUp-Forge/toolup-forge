@@ -1,5 +1,7 @@
 # Migration — Phase 147: public-rendering conditional-GET hardening
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** one net-new opt-in capability + two patch-class correctness fixes inside the existing opt-in render-cache path. A deployment that composes neither `withRenderCache` nor `withConditionalGet` is byte-for-byte pre-147 (GP 11). No consumer action required.
 
 ## What changes

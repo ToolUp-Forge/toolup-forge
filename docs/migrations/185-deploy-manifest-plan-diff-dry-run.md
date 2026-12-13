@@ -1,5 +1,7 @@
 # Phase 185 — Deploy-manifest plan/diff (dry-run apply)
 
+> **Valid as of SDK 0.15.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** The deploy plane gains a `plan`-shape preview. `IDeployPipeline.BeginDeploy` applies a
 deploy; there was no machine-checkable way to see what it would change first. `PlanDeploy` is that step:
 

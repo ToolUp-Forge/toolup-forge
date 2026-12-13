@@ -1,5 +1,7 @@
 # Phase 1360: the job API refuses to stop a protected handler's job
 
+> **Valid as of SDK 0.43.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Who this is for:** a deployment that registers its own job handler and schedules that handler's jobs under a
 team or user scope from its own server code, and a client that calls `JobApi.Cancel`, `Disable` or `Enable`.
 **Behaviour change, additive surface:** the three verbs refuse a protected handler's job for a caller who is not

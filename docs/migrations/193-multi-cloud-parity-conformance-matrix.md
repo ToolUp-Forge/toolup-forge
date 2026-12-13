@@ -1,5 +1,7 @@
 # Phase 193 — Emulator-backed multi-cloud parity conformance matrix
 
+> **Valid as of SDK 0.15.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 Adds `src/ToolUp.Cloud.Parity.Tests`, a test pack that runs the **shared** `IBlobStorage` /
 `ISecretStore` / `IAuditSink` contract packs against each cloud's local emulator — **Azurite**
 (Azure), **LocalStack** (AWS), and **fake-gcs-server** (GCP) — plus `compose.parity.yml` at the

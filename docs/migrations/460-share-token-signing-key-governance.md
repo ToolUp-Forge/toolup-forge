@@ -1,5 +1,7 @@
 # Share-token signing-key governance (Phase 460) — consumer migration
 
+> **Valid as of SDK 0.21.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** The share-token HMAC signing key
 (`share_token_signing_key`, in the `_platform` scope of your composed
 `ISecretStore`) is now treated as an **operator-managed secret**. A

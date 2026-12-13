@@ -1,5 +1,7 @@
 # Migration — Phase 736 `ToolUp.OpenXml` paragraph-mark revision duplication fix
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** behaviour-correcting, `ToolUp.OpenXml` only. No public API changed — no type, member or signature moved, and no `api-baselines/*.approved.txt` file is touched. **What changed is the bytes emitted for one shape**: a paragraph whose *paragraph mark* carries a pre-existing tracked change now emits **one** `w:ins` (or `w:del`) inside `w:pPr/w:rPr` instead of two.
 
 **Consumer action:** none required. Read [Is this a regression?](#is-this-a-regression) if you diff emitted packages, or if you have a stored `.docx` produced by an earlier version.

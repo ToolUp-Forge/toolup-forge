@@ -1,5 +1,7 @@
 # Phase 803 — Fable reader parity: `DateOnly`, `TimeOnly`, and a Fable leg in the gate
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Applies to:** any deployment whose browser client receives a `DateOnly` or
 `TimeOnly` (directly or inside a record) over `ToolUp.Remoting`, and any
 repository that runs `VerifyAll` through `ToolUp.Platform.Build`.

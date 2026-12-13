@@ -1,5 +1,7 @@
 # Phase 108 — time-bound direct-download URLs for KB originals
 
+> **Valid as of SDK 0.15.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Applies to:** `ToolUp.Platform.Core`, `ToolUp.KnowledgeBase.{Core,Server}`,
 `ToolUp.Storage.{AzureBlob,AwsS3,GoogleCloud}`.
 **Breaking:** one member added to `IOriginalSourceResolver` (see below). Everything

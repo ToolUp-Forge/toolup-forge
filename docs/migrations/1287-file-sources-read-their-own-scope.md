@@ -1,5 +1,7 @@
 # Phase 1287 — a saved data source reads only its own scope, and hides its secrets from members who cannot edit it
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Who this is for:** deployments that save `Csv`, `Excel` or `Parquet` data sources through
 `IDataIngestionApi.SaveDataSource`, admin UIs that read data sources, and code that calls a file connector's
 `readSettings`. **Breaking:** a config that names its own `container` is refused, and so is one already at rest

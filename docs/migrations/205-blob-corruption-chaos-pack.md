@@ -1,5 +1,7 @@
 # Migration — Phase 205: blob-corruption chaos / fault-injection pack
 
+> **Valid as of SDK 0.10.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** **test-tier only — no public runtime surface, no behaviour change (GP 11/13).** No
 consumer action. This migration doc exists so the SDK-adoption matrix carries a row; every consumer
 cell is ⛔ N-A. A consumer that never runs the pack is byte-for-byte unchanged and pays nothing.

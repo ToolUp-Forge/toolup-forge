@@ -1,5 +1,7 @@
 # `ClientConfig.InputsPaneWidth` — two-pane Layout inputs-pane width constraint (consumer migration)
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** The SDK shell's two-pane (`PageContent.SplitPanel`) render now wraps the inputs (left) child in a fixed-width container resolved from a new `ClientConfig.InputsPaneWidth` field. The default `Narrow` applies `w-96 shrink-0` (24rem ≈ 384px), enforcing the "narrow inputs + wide results" design intent shell-side instead of relying on consumer modules to carry intrinsic-width form controls.
 
 Calculator-shaped modules (form `<input>` / `<select>` children with intrinsic widths) settled naturally at ~400px under the prior unbounded layout and are unaffected by the default. Presentation-only modules (descriptive text + toggles, no form fields) had no intrinsic width and previously expanded across the row, squeezing the results pane to a narrow strip — those modules now sit in a constrained 24rem column, matching the visual the shell's `flex-1` results pane was already signalling.

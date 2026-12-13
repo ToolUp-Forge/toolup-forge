@@ -1,5 +1,7 @@
 # `ToolUp.Platform.Server` is an umbrella over six part assemblies
 
+> **Valid as of SDK 0.39.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** 0.39.0. New packages `ToolUp.Platform.Server.Remoting`, `.Infra`, `.Config`, `.Scope`, `.Jobs` and
 `.Audit`; `ToolUp.Platform.Server` keeps its id and references all six.
 

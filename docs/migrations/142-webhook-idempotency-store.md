@@ -1,5 +1,7 @@
 # Phase 142 — Durable webhook idempotency store (`IWebhookIdempotencyStore`)
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** The webhook handler's event-id deduplication is a
 formal seam — `IWebhookIdempotencyStore` — satisfying the six
 portability rules (GP 12). [Phase 140](140-stripe-webhook-handler.md)

@@ -1,5 +1,7 @@
 # Migration — Phase 1577: a windowed fact read costs its window
 
+> **Valid as of SDK 0.49.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive. No public member moves. `PostgresFactStore` gains one index, which `AutoMigrate` builds
 without blocking writers, and a read that names a period and a metric gains a lower and an upper bound on the
 range it scans. What every read returns is unchanged.

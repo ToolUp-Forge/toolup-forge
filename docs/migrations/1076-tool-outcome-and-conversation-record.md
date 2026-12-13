@@ -1,5 +1,7 @@
 # One tool-fault vocabulary, and one conversation record
 
+> **Valid as of SDK 0.36.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.AI.Core and ToolUp.AI.Server 0.36.0. Rides the 0.36.0 draft (untagged, publicly unpinned,
 breaking-class since Phase 1128). This change is breaking-class too, through one record field and one signature.
 

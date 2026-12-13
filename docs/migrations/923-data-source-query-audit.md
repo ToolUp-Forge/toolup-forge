@@ -1,5 +1,7 @@
 # Phase 923 — a data-source query audit event
 
+> **Valid as of SDK 0.43.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for a consumer:** nothing has to. Every addition is optional, and a deployment composed through
 `ServerApp` records the new event without an edit. Read on if you construct a `VirtualDatasetReader` or a
 `DataIngestor` yourself, or if you want a source's statement text in the trail.

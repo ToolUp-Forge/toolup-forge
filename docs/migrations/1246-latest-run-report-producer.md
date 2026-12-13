@@ -1,5 +1,7 @@
 # Phase 1246 — a scheduled report sends what was published
 
+> **Valid as of SDK 0.44.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A scheduled report over a grounded narrative can now deliver the narrative its run last
 published instead of running the model again. `GroundedNarrativeProducer.fromLatest` reads the newest
 narrative carrying the run's tag, in the subscription job's resolved scope, and fills the template

@@ -1,5 +1,7 @@
 # The SPA shell no longer shadows server-rendered pages
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Server (`SpaFallbackMiddleware`, new `SpaFallbackPrecedence`),
 ToolUp.PublicRendering (`composePublicRendering` registers it). Additive public surface. Behaviour change for
 deployments that compose `ToolUp.PublicRendering` **and** ship a client bundle (`ServerConfig.PublicPath`

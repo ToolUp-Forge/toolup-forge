@@ -1,5 +1,7 @@
 # Receiver-side cascade-budget authority — server-derived hop / route / root id
 
+> **Valid as of SDK 0.15.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.InterPlatform (Phase 331).
 
 The JSON-RPC peer host now **derives** the cascade bookkeeping on an inbound

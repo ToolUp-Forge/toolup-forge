@@ -1,5 +1,7 @@
 # An app supplies ServerApp its secret store
 
+> **Valid as of SDK 0.25.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Server (`ServerApp.withSecretStore`, `ServerApp.SecretStore`, `composeSecretStore`,
 `SecretStore.declaresEncryptionAtRest`; `compose` gains a trailing `secretStore` argument), ToolUp.Secrets.AzureKeyVault
 (`AzureKeyVaultSecretStore(client: SecretClient)`, `createWithClient`). Ships in 0.25.1 (developed in the 0.25.0 draft) (Phase 1001).

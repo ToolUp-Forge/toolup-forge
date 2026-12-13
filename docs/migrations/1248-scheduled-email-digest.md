@@ -1,5 +1,7 @@
 # Phase 1248 — a scheduled email can carry a digest of declared sections
 
+> **Valid as of SDK 0.44.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A report subscription may declare a **digest**: which sections of the narrative its producer
 delivers go into the email body, in order, and a character cap, plus further producers whose narrative joins the email
 only when it has published since the subscription last delivered. Every figure a digest carries is checked at a new

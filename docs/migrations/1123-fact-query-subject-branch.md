@@ -1,5 +1,7 @@
 # A fact query names a subject branch
 
+> **Valid as of SDK 0.35.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Server 0.35.0 (`FactQuery`, the new `SubjectBranch` record and module,
 `FactQuery.admitsSubject`; `BlobFactStore`, `DelegatedFactStore`, `FactBrowseHandler`) and
 ToolUp.FactStores.Postgres 0.35.0 (`PostgresFactStore`). A minor: under SemVer-on-0.x a record gaining a field

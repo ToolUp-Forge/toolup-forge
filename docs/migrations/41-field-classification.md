@@ -1,5 +1,7 @@
 # Migration — Phase 41: `IFieldClassification` data-classification substrate
 
+> **Valid as of SDK 0.5.19.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** new opt-in substrate in `ToolUp.Platform.{Core,Server}`. No
 consumer is *required* to act — a deployment that registers no
 classifications behaves exactly as before (GP 11). This doc is the "how

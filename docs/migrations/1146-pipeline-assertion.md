@@ -1,5 +1,7 @@
 # A pipeline result becomes a `Computed` fact: derived assertions
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Core, ToolUp.Facts.Server and ToolUp.Facts.Presentation.Server 0.38.0. The new composition
 is opt-in; one change to `ToolUp.Facts.Core` breaks an exhaustive match.
 

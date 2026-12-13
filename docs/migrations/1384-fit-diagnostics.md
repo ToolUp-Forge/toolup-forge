@@ -1,5 +1,7 @@
 # Phase 1384: fit diagnostics on the governed-diagnostics contract
 
+> **Valid as of SDK 0.43.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Who this is for:** a deployment that constructs a `CleanRoomTemplate` record in full, a data host that registers
 the model-execution governed-diagnostics contract (`ModelExecutionPeerContract.governedDiagnostics`), and a
 modeller that calls it. **Breaking surface** (a record gains a field; one function changes shape).

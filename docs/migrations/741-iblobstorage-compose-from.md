@@ -1,5 +1,7 @@
 # Phase 741 — `IBlobStorage` gains `CanComposeFrom` + `ComposeFrom`
 
+> **Valid as of SDK 0.22.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Who this affects:** anyone with a **custom `IBlobStorage` implementation**. The interface gained
 two members, so a custom store no longer compiles until it answers them. Nothing else changes:
 existing members keep their signatures and their semantics, and every bundled store already

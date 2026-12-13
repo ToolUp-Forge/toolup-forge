@@ -1,5 +1,7 @@
 # Phase 1487 — a provider's refusal is its own case on the model-execution wire
 
+> **Valid as of SDK 0.47.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A model provider that declines a request (it raised `ModelProviderRefusedException`, or a scorer
 returned `ScoreError.ProviderRefused`) now reaches a model-execution client as a refusal, not as a failure. The wire
 follows the model-execution specification's revision that adds the `providerRefused` refusal class, the lifecycle

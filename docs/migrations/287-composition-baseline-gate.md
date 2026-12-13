@@ -1,5 +1,7 @@
 # Migration — Phase 287: composition golden-file CI gate
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** test/build-infra only, no public surface, no runtime code path. Byte-for-byte absent
 from any consumer build (GP 11 / GP 13). No consumer action required.
 

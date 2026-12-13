@@ -1,5 +1,7 @@
 # A connector declares whether it takes a credential
 
+> **Valid as of SDK 0.27.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Server (`CredentialNeed`, `IDeclaresCredentialNeed`, `CredentialNeed.declaredBy`; the
 `DataIngestor` reads the secret store only for a connector that takes a credential), ToolUp.DataSources.Common
 (`Credentials.resolveDeclared`), and every shipped `IDataSource` connector, each now declaring its need. Rides the

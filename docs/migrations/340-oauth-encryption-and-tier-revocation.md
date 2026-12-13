@@ -1,5 +1,7 @@
 # Migration — Phase 340: OAuth-credential encryption scope + tier-token revocation
 
+> **Valid as of SDK 0.20.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive. No API is removed or retyped, and no previously-green deployment is refused
 startup by this change. Two things a deployment could not previously observe now become visible, and
 one opt-in capability (tier-token revocation) is new.

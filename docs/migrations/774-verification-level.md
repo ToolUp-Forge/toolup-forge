@@ -1,5 +1,7 @@
 # Migration — Phase 774: the verification level on the boot seal
 
+> **Valid as of SDK 0.28.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** a schema bump on the sealed deploy record (`DeployRecord.SchemaVersion` 1 → 2), plus
 fields and a verdict case on the boot preflight's records and unions. Every record sealed before this
 phase still verifies, byte for byte. No consumer action is needed to keep booting; a few constructions

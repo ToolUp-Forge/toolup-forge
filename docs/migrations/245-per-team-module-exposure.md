@@ -1,5 +1,7 @@
 # Phase 245 — Explicit per-team module exposure (sidebar visibility) + admin-respects-team-config
 
+> **Valid as of SDK 0.8.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** `ToolUp.Platform.Core` (`TeamPermissions`, `AccessContext`, `PermissionApi`),
 `ToolUp.Platform.Server` (`IPermissionStore`, `PermissionStore`, `computeAccessibleModules`,
 scope-resolution middleware), `ToolUp.Platform.Client` (`PermissionsAdminUI`).

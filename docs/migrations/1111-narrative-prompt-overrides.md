@@ -1,5 +1,7 @@
 # Phase 1111 — a report's wording is edited inside the platform
 
+> **Valid as of SDK 0.32.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A grounded narrative's instruction (`GroundedNarrativeDefinition.Prompt`) and each declared
 section's `Guidance` can now be reworded at runtime by an Owner or Admin of the publishing team, without a code
 change or a redeploy. The declaration stays the default and the floor: it is what runs until someone saves a

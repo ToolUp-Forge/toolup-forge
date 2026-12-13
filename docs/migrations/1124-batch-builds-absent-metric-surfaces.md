@@ -1,5 +1,7 @@
 # A batch that holds the scope builds its metrics' absent surfaces
 
+> **Valid as of SDK 0.35.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Server 0.35.0 (`BlobFactStore`). No public surface moves: `IFactStore`, every options
 record and every wire type are unchanged. Rides the 0.35.0 draft.
 

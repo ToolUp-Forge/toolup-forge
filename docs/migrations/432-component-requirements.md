@@ -1,5 +1,7 @@
 # Phase 432 — component secret & config requirements manifest (consumer migration)
 
+> **Valid as of SDK 0.11.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A composed component can now declare what it *needs* — the credentials it resolves from `ISecretStore` and the config knobs it binds — as a `ComponentId`-keyed manifest of **names and classes, never values**. An opt-in preflight then checks **presence** before the app serves: every required secret resolves, every required knob binds, and the misses aggregate into one typed startup report naming the component and the requirement. The failure mode it replaces is a missing credential surfacing mid-request, three layers down, as a 401 or a null reference in whichever component first reached for it.
 
 **Scope.** Entirely additive and entirely opt-in. Nothing is registered unless a deployment builds a `RequirementsSignature` and folds `ComponentRequirementsPreflight.serviceRegistration` into its composition; an empty signature registers no validator at all, so `ServerApp.empty |> ServerApp.run` composes a byte-for-byte identical service collection (GP 11 / GP 13). No existing signature changed and **no record gained a field** — including `CompanionCapability` and `ComposableSlot`, where the requirement data is carried by a parallel `ComponentId`-keyed shape instead (the Phase 585 call: adding a field to an F# record is a breaking constructor change).

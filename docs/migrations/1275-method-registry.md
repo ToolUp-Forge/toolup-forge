@@ -1,5 +1,7 @@
 # A method tool registry and the method profile
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Core, ToolUp.Facts.Server and ToolUp.AI.Server 0.42.1. Additive: no existing call
 changes, `evaluate_pipeline` answers exactly as before, and a deployment that registers no method sends the prompt
 it sent before.

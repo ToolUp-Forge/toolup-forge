@@ -1,5 +1,7 @@
 # Phase 39 — `IAssetStore` companion (consumer adoption)
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** SDK adds a new image-asset companion `ToolUp.AssetStore` (server-only, opt-in). Wraps the SDK's configured `IBlobStorage` with per-asset records, mandatory alt-text-at-upload validation, on-demand derivative generation (thumbnail / medium / OG / WebP / AVIF) cached by content-hash, and audit emission via `IAuditLog` under reserved `SourceModule = "_platform.assets"`.
 
 **Default off.** `ServerConfig.AssetStore = NoAssetStore` is the default. Strip-imports byte-for-byte to the prior behaviour: deployments that don't opt in pay zero runtime cost (no DI registration, no handlers, no audit emission). A consumer can adopt the SDK update with zero migration work — the change is additive.

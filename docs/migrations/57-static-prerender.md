@@ -1,5 +1,7 @@
 # Phase 57 — Static-prerender pass for Elmish SPAs (`ClientConfig.PrerenderRoutes`)
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** SDK consumers can declare a list of `PrerenderRoute` entries on `ClientConfig`; the build-time FAKE `Prerender` target emits a static `dist/{slug}.html` per route with the route's `<head>` metadata (title / description / OG tags / optional JSON-LD) populated and the `<meta name="toolup-prerendered" content="true">` marker injected. At runtime the client bootstrap detects the marker and mounts React via `hydrateRoot` instead of `createRoot`, preserving the prerendered first paint. A new server middleware maps incoming GET `/some/route` to the corresponding `dist/some-route.html` when one exists.
 
 Net effect: the home page + declared SEO landing pages ship indexable HTML for crawlers (search engines, social-share scrapers, AdSense's contextual targeting) without surrendering the SPA shape for the rest of the app. Stock SPA deployments (`PrerenderRoutes = []`) are byte-for-byte unchanged.

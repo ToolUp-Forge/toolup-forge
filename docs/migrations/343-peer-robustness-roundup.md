@@ -1,5 +1,7 @@
 # Peer robustness roundup — base64url 401 / profile no-downgrade / asymmetric key
 
+> **Valid as of SDK 0.15.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.InterPlatform (Phase 343).
 
 Three independent hardenings of the federation layer. Two are invisible to a

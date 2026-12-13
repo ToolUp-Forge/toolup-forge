@@ -1,5 +1,7 @@
 # Phase 880 — Core returns to the consumer floor
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you: nothing, if your project references `ToolUp.Platform.Server`.** Every
 member below keeps its namespace and module path, so `ServerConfig.fromEnv`, `JwtCrypto.computeHmac`,
 `ConfigResolution.tryValue`, `DataVocabulary.pin` and `BlobStorage.trySignedUrl` read exactly as they
