@@ -1007,8 +1007,9 @@ differences.
   `m/rank_asc`) is computed only for a metric whose ranking columns the view reads; every
   other ranking cell is null.
 - **The server's ceiling, not the browser's.** One table's read is bounded by
-  `FactBrowseHandler.MaxViewInputCells` (1,000,000 heads across the metrics it names, or at a
-  coarser grain the buckets a store that sums them returned),
+  `FactBrowseHandler.MaxViewInputCells` (1,000,000 heads across the metrics it names, at a
+  coarser grain the buckets a store that sums them returned, or for a view's leading roll-up
+  the store answers the groups and classifications it returned),
   independent of `FactBrowseApi.MaxSliceCells` (25,000), which still bounds the browser
   slice exactly as before. A roll-up whose input is 120,000 cells and whose output is a
   chart is served; the point cap (`MaxSeriesPoints`) still bounds what is answered. A read
@@ -1094,6 +1095,34 @@ it was read at (`FactSeries.Grain`).
   coarser grain, as `ViewRegistry.series` does; what the server holds for one table's read is
   bounded by `FactBrowseHandler.MaxViewInputCells`: the heads it sums, or the buckets a store that
   sums them returned. See `docs/migrations/1582-engine-period-read-grain.md`.
+
+#### A view's leading roll-up is answered by the store (Phase 1658)
+
+A view whose pipeline begins by rolling its table up (any filters on the columns it keeps,
+then one `groupBy` of the leading subject levels and the period, every aggregate a `sum` of a
+metric the view reads) need not read the heads it rolls up. A store that offers
+`IFactBucketClassRead` answers that roll-up itself: PostgreSQL returns, per metric, each group's
+exact sum, its heads and how many of them hold a number, the least subject among them, and one
+row per classification of the heads it summed, carrying the classification, its least fact id
+and its count. What the server holds is those groups and those classes, not a row or an id per
+head, so a read past `MaxViewInputCells` in heads and under it in groups is served.
+
+The browse asks the gate about one fact per classification, the representative, at the browse
+surface (`FactDisclosureGate.Read`), and serves the store's groups only when every class is
+admitted, the gate's taint configuration cannot taint a figure, and no admitted class owes an
+access row for a contributing party. A classification decides a verdict the same for every head
+that carries it only under those conditions, so the answer is then the one the heads would
+give. The groups go through the view's pipeline unchanged, each as one cell under its group's
+least subject, so the pipeline's own `groupBy` sums the same partial sums in the same order.
+Otherwise, and where the store declines (a head with no classification column, a sum a
+`decimal` would round, a subject the store and .NET order differently), the view reads its heads
+as before, and a refusal of that read past the ceiling says why the store's result was not used:
+the view's pipeline, a withheld classification, the taint configuration (which a composed
+declassification budget acts through), an owed access row, a ranking the view reads, or the
+store. A representative the gate denied is audited once and is not judged again on the row
+path. The plain table series, a coarse-grain read that is not a view's leading roll-up, a
+`view:` citation re-check and the `view_<id>` tools read as before. See
+`docs/migrations/1649-bucketed-row-read.md`.
 
 ### A presentation request names a view: a stored page draws a view's series (Phase 1353)
 

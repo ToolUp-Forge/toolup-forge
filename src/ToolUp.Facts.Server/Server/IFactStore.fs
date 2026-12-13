@@ -452,6 +452,89 @@ type IFactBucketRowRead =
         scope: ResolvedScope * query: FactQuery * metrics: MetricRef list * grouping: FactBucketGrouping ->
             Async<(MetricRef * FactBucketRow list) list option>
 
+/// One bucket of a grouped read by classification: a metric's heads whose
+/// subjects share the grouping's subject and whose periods fall in one
+/// bucket, summed by the store, without the heads themselves.
+type FactBucketTotal = {
+    /// The heads' subject, truncated to the grouping's depth.
+    Subject: SubjectRef
+    /// The least of the heads' own subjects, their paths compared member by
+    /// member in ordinal order: the subject the bucket's first head is read
+    /// under when the heads are read as rows.
+    First: SubjectRef
+    /// The bucket's start (inclusive): at the `Native` grain, the heads' own
+    /// period start.
+    PeriodFrom: DateTime
+    /// The bucket's end (exclusive).
+    PeriodTo: DateTime
+    /// The bucket's label, as `FactBucketRow.Label` gives it.
+    Label: string option
+    /// The exact sum of the heads that hold a number
+    /// (`PopulationValue.comparable`); `None` when none does.
+    Sum: decimal option
+    /// How many heads the bucket sums.
+    Heads: int
+    /// How many of them hold a number.
+    Numbered: int
+    /// The oldest of the heads' `AsOf`.
+    AsOf: DateTime
+}
+
+/// One classification among a metric's heads in a grouped read by
+/// classification: the heads the disclosure gate judges alike wherever it
+/// decides a head by its classification alone.
+type FactBucketClass = {
+    /// `Disclosure.toString` of the classification.
+    Disclosure: string
+    /// The least content address among the class's heads, in ordinal order:
+    /// one head of the class, which the caller judges for the class.
+    Representative: string
+    /// How many heads the class holds.
+    Count: int
+}
+
+/// One metric's answer to a grouped read by classification: its buckets, and
+/// the classifications of every head summed into them.
+type FactBucketClassGroup = {
+    /// The metric.
+    Metric: MetricRef
+    /// Its buckets, ordered by subject path, then bucket start.
+    Buckets: FactBucketTotal list
+    /// Each distinct classification among its heads, ordered by
+    /// classification.
+    Classes: FactBucketClass list
+}
+
+/// A grouped read that answers what `IFactBucketRowRead` answers with the
+/// contributors left out: each bucket's sum, and beside the buckets, for each
+/// metric, each distinct classification among the heads summed, with one
+/// representative head and the count. What a caller holds is the buckets and
+/// one row per metric and classification, however many heads were summed.
+/// A decorator over a store that offers it does not, unless it says so
+/// itself.
+///
+/// **The contract.** `Some groups` holds one group per entry of `metrics`, in
+/// that order: over exactly the heads `IFactBucketRowRead.QueryBucketRows`
+/// would sum for the same call, the same buckets in the same order, each
+/// with the sum of its heads that hold a number, and every classification
+/// among those heads once, its representative one of them and its count how
+/// many; the counts of a metric's classes add up to its buckets' heads.
+/// `query.Metric` is not read.
+///
+/// `None` is "this store cannot answer every one of these reads exactly",
+/// and the caller reads otherwise: a store may decline any call, and
+/// declines wherever `IFactBucketRowRead` would, and where the order of the
+/// heads' subjects it would report as `First` could differ from the
+/// caller's ordinal order. A head the store holds no classification for is a
+/// decline. A store may answer a fault met while reading with `None`.
+type IFactBucketClassRead =
+    /// The buckets of `grouping` each of `metrics`' heads under `query` are
+    /// summed into, and the classifications of those heads, by metric in the
+    /// order named; `None` when the store cannot answer them all exactly.
+    abstract QueryBucketClasses:
+        scope: ResolvedScope * query: FactQuery * metrics: MetricRef list * grouping: FactBucketGrouping ->
+            Async<FactBucketClassGroup list option>
+
 /// A fact-store `Error` raised by a caller whose own signature has no
 /// failure channel to carry it in. Raised, never swallowed: a fault the
 /// caller cannot report is still not an absence.

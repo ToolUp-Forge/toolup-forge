@@ -664,6 +664,114 @@ module PipelineTool =
         | Error e -> Error(PipelineRefusal.EvaluationFailed(DataFrame.errorString e))
         | Ok expanded -> Ok(List.foldBack cutStep expanded (Some(Set.ofList columns), []) |> snd)
 
+    // ── The leading roll-up ───────────────────────────────────────
+
+    /// A step as its wire document names it.
+    let private stepTag (step: Transform) : string =
+        match step with
+        | Filter _ -> "filter"
+        | Project _ -> "project"
+        | Derive _ -> "derive"
+        | GroupBy _ -> "groupBy"
+        | Join _ -> "join"
+        | Window _ -> "window"
+        | Pivot _ -> "pivot"
+        | Unpivot _ -> "unpivot"
+        | Sort _ -> "sort"
+        | Distinct -> "distinct"
+        | Limit _ -> "limit"
+        | Union _ -> "union"
+        | Intersect _ -> "intersect"
+        | Except _ -> "except"
+        | Define _ -> "define"
+        | Fit _ -> "fit"
+        | Predict _ -> "predict"
+        | KMeans _ -> "kMeans"
+        | Bootstrap _ -> "bootstrap"
+
+    /// The subject depth a pipeline over a fact table's slice rolls the table
+    /// up to before anything else reads it, which a store's grouped read may
+    /// answer in its place; or why it has none. Pure.
+    ///
+    /// The leading roll-up is the pipeline's first steps, its functions
+    /// expanded: any filters, each reading only columns the roll-up groups
+    /// by, then one `groupBy` whose keys are the first `depth` of the table's
+    /// subject `levels` (in any order), the period's start and end and, at a
+    /// grain coarser than the table's own periods, its label; and whose every
+    /// aggregate is a `sum` of one of the read's `metrics`. Each such filter
+    /// keeps or drops whole groups, so the remainder of the pipeline sees the
+    /// groups it would have seen. A `define` changes no frame and is passed
+    /// over.
+    let internal leadingRollUp
+        (levels: string list)
+        (metrics: string list)
+        (grain: string)
+        (pipeline: Transform list)
+        : Result<int, string> =
+        let quotedList (names: string list) =
+            names |> List.map (sprintf "'%s'") |> String.concat ", "
+
+        let periodKeys =
+            [ FactBrowseSlice.FromColumn; FactBrowseSlice.ToColumn ]
+            @ (if grain = FactPeriodGrain.Native then
+                   []
+               else
+                   [ FactBrowseSlice.LabelColumn ])
+
+        let rollUp (filters: ColExpr list) (keys: string list) (aggs: Agg list) =
+            let depth = levels |> List.takeWhile (fun l -> List.contains l keys) |> List.length
+
+            let grouped = Set.ofList (List.truncate depth levels @ periodKeys)
+
+            match
+                keys |> List.filter (fun k -> not (grouped.Contains k)),
+                [ FactBrowseSlice.FromColumn; FactBrowseSlice.ToColumn ]
+                |> List.filter (fun k -> not (List.contains k keys))
+            with
+            | extra :: _, _ ->
+                Error(
+                    sprintf
+                        "its groupBy keeps the column '%s', and a store's grouped read keeps only the leading subject levels (%s) and the period"
+                        extra
+                        (quotedList levels)
+                )
+            | [], missing :: _ ->
+                Error(sprintf "its groupBy does not keep the column '%s', so it sums across periods" missing)
+            | [], [] ->
+                match aggs |> List.tryFind (fun a -> a.Fn <> Sum || not (List.contains a.Of metrics)) with
+                | Some agg ->
+                    Error(
+                        sprintf
+                            "its aggregate '%s' is not a sum of a metric the view reads (%s), which is all a store's grouped read answers"
+                            agg.Name
+                            (quotedList metrics)
+                    )
+                | None ->
+                    match
+                        filters
+                        |> List.collect exprColumns
+                        |> List.tryFind (fun c -> not (List.contains c keys))
+                    with
+                    | Some column ->
+                        Error(
+                            sprintf
+                                "a filter before its groupBy reads the column '%s', which the groupBy does not keep"
+                                column
+                        )
+                    | None -> Ok depth
+
+        let rec lead (filters: ColExpr list) (steps: Transform list) =
+            match steps with
+            | Define _ :: rest -> lead filters rest
+            | Filter e :: rest -> lead (e :: filters) rest
+            | GroupBy(keys, aggs) :: _ -> rollUp filters keys aggs
+            | step :: _ -> Error(sprintf "its first step after any filter is a %s, not a groupBy" (stepTag step))
+            | [] -> Error "it has no groupBy"
+
+        match FnDef.expand pipeline with
+        | Error e -> Error(sprintf "its functions could not be expanded (%s)" (DataFrame.errorString e))
+        | Ok expanded -> lead [] expanded
+
     // ── The slice's withheld cells ────────────────────────────────
 
     let internal cellsOf (name: string) (table: Table) : Cell list =
