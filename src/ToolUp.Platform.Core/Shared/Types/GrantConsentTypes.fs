@@ -201,9 +201,12 @@ module GrantConsentRecord =
     /// True when `id` is safe as a single blob-name segment. The store
     /// mints ids itself, so this is a guard against a hand-built or
     /// wire-supplied record steering a write outside its own keyspace —
-    /// not a formatting preference.
+    /// not a formatting preference. A lone `-` is refused too: it is the
+    /// canonical payload's rendering of an absent `Supersedes`, so a record
+    /// id spelled `-` would sign the same bytes as no id at all.
     let isSafeId (id: string) =
         not (String.IsNullOrWhiteSpace id)
+        && id <> "-"
         && id.Length <= 128
         && id |> Seq.forall (fun c -> Char.IsLetterOrDigit c || c = '-' || c = '_')
 
