@@ -780,17 +780,12 @@ let probeHealth (client: Net.Http.HttpClient) (url: string) : Async<HealthReadin
     with ex ->
         // A faulted task arrives wrapped; the cause is what says why no host
         // answered.
-        let rec cause (e: exn) =
-            match e with
-            | :? AggregateException as a when a.InnerExceptions.Count = 1 -> cause a.InnerExceptions[0]
-            | e -> e
-
-        match cause ex with
-        | :? Net.Http.HttpRequestException as e -> return unreachable e.Message
-        | :? UriFormatException as e -> return unreachable e.Message
-        | :? Threading.Tasks.TaskCanceledException ->
+        match ex with
+        | ProviderExceptions.ProviderException(e: Net.Http.HttpRequestException) -> return unreachable e.Message
+        | ProviderExceptions.ProviderException(e: UriFormatException) -> return unreachable e.Message
+        | ProviderExceptions.ProviderException(_: Threading.Tasks.TaskCanceledException) ->
             return unreachable (sprintf "no answer within %.0f seconds" client.Timeout.TotalSeconds)
-        | other -> return raise other
+        | ProviderExceptions.Unwrapped other -> return raise other
 }
 
 let private outcomeToken (outcome: HealthOutcome) =
