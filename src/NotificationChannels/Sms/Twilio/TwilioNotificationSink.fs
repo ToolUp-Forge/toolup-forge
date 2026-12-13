@@ -13,7 +13,7 @@ open ToolUp.Platform.Compose
 
 // ─── Public surface ──────────────────────────────────────────────
 //
-// Phase 6f Twilio SMS sink. Implements `INotificationSink` over the
+// Twilio SMS sink. Implements `INotificationSink` over the
 // Twilio Messages REST API (`POST /2010-04-01/Accounts/{Sid}/Messages.json`).
 // Activated via `TOOLUP_TRANSACTIONAL_SMS=twilio` in the reference app
 // composition root, or constructed directly via `TwilioNotificationSink.create`.
@@ -21,9 +21,9 @@ open ToolUp.Platform.Compose
 // **Per-recipient send.** Twilio's API takes one recipient per
 // request — there's no native fan-out. The sink iterates the resolved
 // recipient list and sends serially. A failure on recipient N stops
-// the loop and the dispatcher retries the whole envelope; idempotency
-// is the caller's responsibility (use `CorrelationId` mapped to a
-// per-recipient idempotency key by Twilio).
+// the loop and the dispatcher retries the whole envelope, so a retry
+// can resend to the recipients before N: Twilio takes no idempotency
+// key, and the sink sends nothing beyond `From`, `To` and `Body`.
 //
 // **Auth.** Basic auth — `AccountSid:AuthToken` base64-encoded on the
 // `Authorization` header. The Sid is part of the URL path; the auth
@@ -87,9 +87,9 @@ type TwilioNotificationSink
     (addressBook: INotificationAddressBook, secretStore: ISecretStore, settings: TwilioSettings, logger: ILogger option)
     =
 
-    // Phase 772 — through the platform client factory (egress policy
-    // handler in front of the same primary handler); byte-identical under
-    // the default permit-all policy.
+    // Through the platform client factory (egress policy handler in
+    // front of the same primary handler); byte-identical under the
+    // default permit-all policy.
     let client = PlatformHttpClient.create EgressSurface.Notification
 
     let endpoint =
@@ -102,8 +102,7 @@ type TwilioNotificationSink
         | None -> ()
 
     /// Resolve every recipient to an address, dropping the ones with
-    /// none. Phase 6f.A widened the parameter from `userId list` to
-    /// `RecipientId list`: an `External` recipient resolves through the
+    /// none. An `External` recipient resolves through the
     /// address book's consent-gated arm, so a contact with no live
     /// opt-in yields nothing here exactly as a user with no address
     /// does. The REFUSAL that distinguishes the two is recorded
@@ -148,52 +147,31 @@ type TwilioNotificationSink
         with _ ->
             None
 
-    let sendOne
-        (token: string)
-        (toNumber: PhoneNumber)
-        (body: string)
-        (correlationId: string option)
-        : Async<SinkResult> =
-        async {
-            try
-                let formData = [
-                    "From", settings.FromPhoneNumber
-                    "To", toNumber.E164
-                    "Body", body
-                    yield!
-                        correlationId
-                        |> Option.map (fun corr -> [ "ProvideFeedback", "true"; "MessagingServiceSid", "" ])
-                        |> Option.defaultValue []
-                ]
+    let sendOne (token: string) (toNumber: PhoneNumber) (body: string) : Async<SinkResult> = async {
+        try
+            let pairs = [ "From", settings.FromPhoneNumber; "To", toNumber.E164; "Body", body ]
 
-                // Drop empty values — Twilio rejects empty strings on some
-                // optional fields. The `MessagingServiceSid` placeholder
-                // above is illustrative only; the production filter
-                // removes it.
-                let pairs = formData |> List.filter (fun (_, v) -> not (String.IsNullOrEmpty v))
+            use content = new FormUrlEncodedContent(dict pairs)
+            use request = new HttpRequestMessage(HttpMethod.Post, endpoint, Content = content)
 
-                use content = new FormUrlEncodedContent(dict pairs)
-                use request = new HttpRequestMessage(HttpMethod.Post, endpoint, Content = content)
+            request.Headers.Authorization <-
+                Headers.AuthenticationHeaderValue("Basic", buildAuthHeader settings.AccountSid token)
 
-                request.Headers.Authorization <-
-                    Headers.AuthenticationHeaderValue("Basic", buildAuthHeader settings.AccountSid token)
+            let! response = client.SendAsync request |> Async.AwaitTask
+            let! responseBody = response.Content.ReadAsStringAsync() |> Async.AwaitTask
 
-                let! response = client.SendAsync request |> Async.AwaitTask
-                let! responseBody = response.Content.ReadAsStringAsync() |> Async.AwaitTask
-
-                match int response.StatusCode with
-                | 200
-                | 201 -> return SinkResult.Delivered(parseMessageSid responseBody)
-                | _ -> return classifyHttp response.StatusCode responseBody
-            with
-            | ProviderException(ex: HttpRequestException) ->
-                return SinkResult.TransientFailure(sprintf "Twilio network: %s" ex.Message)
-            | :? TaskCanceledException as ex ->
-                return SinkResult.TransientFailure(sprintf "Twilio timeout: %s" ex.Message)
-            | ex ->
-                logWarn $"[TwilioNotificationSink] unhandled exception: {ex.GetType().Name}: {ex.Message}"
-                return SinkResult.TransientFailure(sprintf "%s: %s" (ex.GetType().Name) ex.Message)
-        }
+            match int response.StatusCode with
+            | 200
+            | 201 -> return SinkResult.Delivered(parseMessageSid responseBody)
+            | _ -> return classifyHttp response.StatusCode responseBody
+        with
+        | ProviderException(ex: HttpRequestException) ->
+            return SinkResult.TransientFailure(sprintf "Twilio network: %s" ex.Message)
+        | :? TaskCanceledException as ex -> return SinkResult.TransientFailure(sprintf "Twilio timeout: %s" ex.Message)
+        | ex ->
+            logWarn $"[TwilioNotificationSink] unhandled exception: {ex.GetType().Name}: {ex.Message}"
+            return SinkResult.TransientFailure(sprintf "%s: %s" (ex.GetType().Name) ex.Message)
+    }
 
     interface INotificationSink with
         member _.Kind = NotificationKind.SinkKind.Sms
@@ -214,8 +192,7 @@ type TwilioNotificationSink
                     | Some t ->
                         // Send serially — first failure stops and
                         // returns. The dispatcher retries the whole
-                        // envelope; per-recipient idempotency is the
-                        // caller's responsibility via CorrelationId.
+                        // envelope.
                         let mutable lastResult = SinkResult.Skipped "no_recipients_processed"
                         let mutable continueSending = true
                         let mutable iter = recipients
@@ -223,7 +200,7 @@ type TwilioNotificationSink
                         while continueSending && not iter.IsEmpty do
                             let head = iter.Head
                             iter <- iter.Tail
-                            let! result = sendOne t head sms.Body sms.CorrelationId
+                            let! result = sendOne t head sms.Body
                             lastResult <- result
 
                             match result with
