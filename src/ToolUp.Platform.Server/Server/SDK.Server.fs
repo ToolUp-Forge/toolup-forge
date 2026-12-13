@@ -1586,11 +1586,14 @@ let compose (plan: CompositionPlan) =
         // host's own settings bind (the listen plan's first URL, a wildcard
         // asked on loopback), and exit with the answer. Nothing here starts
         // a host: a process that binds no listener has no endpoint to ask,
-        // and says so with the code for no answer.
+        // and says so with the code for no answer. The probe is a platform
+        // client like any other, so an installed egress policy sees it; a
+        // refusal reads as no answer, with the policy's reason.
         let reading =
             match listenPlan |> Option.bind (fun plan -> List.tryHead plan.Urls) with
             | Some listen ->
-                use client = new Net.Http.HttpClient(Timeout = StartupModes.HealthTimeout)
+                use client = PlatformHttpClient.create EgressSurface.Other
+                client.Timeout <- StartupModes.HealthTimeout
 
                 StartupModes.probeHealth client (StartupModes.readinessUrl listen)
                 |> Async.RunSynchronously
