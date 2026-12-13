@@ -1666,14 +1666,14 @@ let private fromEnvTests =
             testCase "oidc mode without an issuer refuses startup"
             <| fun () ->
                 withEnv [ "TOOLUP_AUTH_MODE", Some "oidc"; "TOOLUP_OIDC_ISSUER", None ] (fun () ->
-                    Expect.throwsT<InvalidOperationException>
+                    Expect.throwsT<ConfigResolver.StartRefusedException>
                         (fun () -> AuthProvider.fromEnv Logger.silent oidcStub |> ignore)
                         "explicit OIDC intent must never degrade to header trust")
 
             testCase "unrecognised TOOLUP_AUTH_MODE refuses startup"
             <| fun () ->
                 withEnv [ "TOOLUP_AUTH_MODE", Some "oidcc"; "TOOLUP_OIDC_ISSUER", None ] (fun () ->
-                    Expect.throwsT<InvalidOperationException>
+                    Expect.throwsT<ConfigResolver.StartRefusedException>
                         (fun () -> AuthProvider.fromEnv Logger.silent oidcStub |> ignore)
                         "a typo'd mode must refuse rather than boot in header-trust")
 

@@ -35,6 +35,12 @@ open ToolUp.Platform.Compose
 //      beside the served narrative (`CitationDisclosure.withhold`, the
 //      withholding every narrative door shares). With no gate composed every
 //      citation is withheld so, and the narrative is still served.
+//   3. `PublicationRead.flagStale` — each Fact the served narrative states a
+//      figure for that has since been superseded, flagged stale: the span's
+//      value marked and the "Restated figures" note appended
+//      (`NarrativeSupersession.flag`), the narrative still served. A withheld
+//      citation is never flagged. The `…In` reads apply it whenever the fact
+//      tier's `IFactLineageHeads` is composed.
 //
 // The reader never gains the publishing scope: nothing here hands it an
 // `AccessContext` for that scope. The read is the SDK's, made on the
@@ -366,7 +372,33 @@ module PublicationRead =
         : Async<PublicationNarrative> =
         read (NarrativeLookup.ById(tag, id)) store disclosure events audience slug reader
 
-    /// `read` over the services composed in `services`.
+    /// `narrative` with each Fact citation it serves whose fact `heads`
+    /// reports superseded in `publishing` flagged stale
+    /// (`NarrativeSupersession.flag`: the span's stated value marked and the
+    /// "Restated figures" note appended, the narrative still served), and the
+    /// flags. A citation the read withheld is never asked about and never
+    /// flagged; a narrative that is not `Served` is returned unchanged, with
+    /// no flag. `publishing` is the resolved publishing scope the read judged
+    /// disclosure in.
+    let flagStale
+        (heads: IFactLineageHeads)
+        (publishing: ResolvedScope)
+        (narrative: PublicationNarrative)
+        : Async<PublicationNarrative * NarrativeFacts.StaleNarrativeFlag list> =
+        async {
+            match narrative with
+            | PublicationNarrative.Served(id, document, withheld) ->
+                let! flags =
+                    NarrativeSupersession.staleIn heads publishing (withheld |> List.map fst |> Set.ofList) document
+
+                return PublicationNarrative.Served(id, NarrativeSupersession.flag flags document, withheld), flags
+            | other -> return other, []
+        }
+
+    /// `read` over the services composed in `services`, each superseded
+    /// citation it serves flagged stale (`flagStale`) when the fact tier's
+    /// `IFactLineageHeads` is composed and `publishing` names the page's
+    /// publishing scope.
     let internal readIn
         (services: IServiceProvider)
         (publishing: ResolvedScope option)
@@ -382,7 +414,15 @@ module PublicationRead =
             |> Option.map (fun gate -> gate, publishing)
 
         match services.GetService(typeof<INarrativeStore>) with
-        | :? INarrativeStore as store -> read lookup store disclosure events audience slug reader
+        | :? INarrativeStore as store -> async {
+            let! narrative = read lookup store disclosure events audience slug reader
+
+            match services.GetService(typeof<IFactLineageHeads>), publishing with
+            | :? IFactLineageHeads as heads, Some publishing when publishing.ScopeId = audience.PublishingScope ->
+                let! flagged, _ = flagStale heads publishing narrative
+                return flagged
+            | _ -> return narrative
+          }
         | _ -> async {
             match AudienceGate.evaluate reader (PageAudience.Publication audience) with
             | AudienceDecision.Allow ->
@@ -405,8 +445,9 @@ module PublicationRead =
     /// `INarrativeStore` (none composed ⇒ `NothingPublished`, audited), the
     /// `ICitationDisclosureGate`, else the `IFactDisclosureGate` judging
     /// Facts alone (`CitationDisclosure.ofFactGate`; neither composed ⇒ every
-    /// citation is withheld and named), and the `IEventStore`, when
-    /// present.
+    /// citation is withheld and named), the `IEventStore`, when present, and
+    /// the `IFactLineageHeads`, when present, flagging each superseded
+    /// citation served (`flagStale`).
     /// `publishing` is the resolved publishing scope the disclosure check
     /// runs in (see `latestNarrative`).
     let latestNarrativeIn

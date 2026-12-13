@@ -467,6 +467,13 @@ let compose (plan: CompositionPlan) =
     // having no manifest at all. Discovery having never run by the time
     // compose is reached is exactly that case, so it is named here rather
     // than left to be discovered as "my setting had no effect".
+    // A root that never installed its configuration through `ConfigResolver`
+    // still ends a refused start (a failed preflight) with the stated code,
+    // and still keeps a document check's logging off its standard output
+    // from here on.
+    ConfigResolver.DocumentOutput.route (Environment.GetCommandLineArgs())
+    ConfigResolver.StartRefusal.arm ()
+
     if ConfigResolver.hasLoaded () then
         ConfigResolver.bootLine () |> Option.iter resolvedLogger.Info
 
@@ -1455,7 +1462,13 @@ let compose (plan: CompositionPlan) =
         // deterministically rather than unwinding the stack. No listener binds.
         // Under `--json` the run logs nothing per validator, and the outcomes,
         // passing or failing, are printed as one JSON document instead.
+        // A setting outside its rule was withheld from the readers when the
+        // configuration was installed, so the root reached this arm; each is
+        // one more validator answering an error here.
         let json = StartupModes.jsonRequested (Environment.GetCommandLineArgs())
+
+        for validator in ConfigResolver.ruleValidators () do
+            services.AddSingleton<ConfigValidation.IConfigValidator>(validator) |> ignore
 
         try
             let outcomes =
@@ -1552,9 +1565,7 @@ let compose (plan: CompositionPlan) =
                 | Ok(json, code) ->
                     match StartupModes.describeOut argv with
                     | Some path -> IO.File.WriteAllText(path, json)
-                    | None ->
-                        Console.Out.WriteLine json
-                        Console.Out.Flush()
+                    | None -> StartupModes.printJson json
 
                     exit code
                 | Error usage ->
@@ -1569,6 +1580,32 @@ let compose (plan: CompositionPlan) =
             resolvedLogger.Error(sprintf "--describe could not run: %s" ex.Message, Some ex)
             Console.Out.Flush()
             exit 1
+
+    | StartupModes.Health ->
+        // Ask the running host whether it is ready, at the address this
+        // host's own settings bind (the listen plan's first URL, a wildcard
+        // asked on loopback), and exit with the answer. Nothing here starts
+        // a host: a process that binds no listener has no endpoint to ask,
+        // and says so with the code for no answer. The probe is a platform
+        // client like any other, so an installed egress policy sees it; a
+        // refusal reads as no answer, with the policy's reason.
+        let reading =
+            match listenPlan |> Option.bind (fun plan -> List.tryHead plan.Urls) with
+            | Some listen ->
+                use client = PlatformHttpClient.create EgressSurface.Other
+                client.Timeout <- StartupModes.HealthTimeout
+
+                StartupModes.probeHealth client (StartupModes.readinessUrl listen)
+                |> Async.RunSynchronously
+            | None -> StartupModes.noListener
+
+        if StartupModes.jsonRequested (Environment.GetCommandLineArgs()) then
+            StartupModes.printJson (StartupModes.renderHealthJson reading)
+        else
+            resolvedLogger.Info(StartupModes.renderHealth reading)
+            Console.Out.Flush()
+
+        exit (StartupModes.healthExitCode reading)
 
     | StartupModes.RunOperatorTask ->
         // One contributed operator task, run against the composed services

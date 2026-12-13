@@ -5889,14 +5889,6 @@ let private hostKeys () =
     ConfigKeys.keys
     |> List.filter (fun k -> k.Category <> ConfigKeys.ToolingCategory)
 
-/// The tokens a key's value is closed over when the host refuses every other value at start, or `None`.
-let private refusedOutside (k: ConfigKeys.ConfigKey) : string list option =
-    match k.Kind with
-    | ConfigKeys.ConfigKeyKind.BoolKey(ConfigKeys.Direction.Protective, _) ->
-        Some(Set.toList ConfigKeys.trueTokens @ Set.toList ConfigKeys.falseTokens)
-    | ConfigKeys.ConfigKeyKind.EnumKey(choices, ConfigKeys.Direction.Protective, _) -> Some choices
-    | _ -> None
-
 /// One token as a pattern admitting it in any letter case: the form §P9.2 states a rule in.
 let private anyCase (token: string) =
     token
@@ -6096,8 +6088,11 @@ let environmentDocumentFindings (p: Profile) (data: JsonElement) : string list =
     let checksSection =
         sectionOf p.Document "### §P9.4 The host's checks" |> Option.defaultValue ""
 
-    if refusals.IsEmpty then
-        "the data states no start refusal, and a setting outside its rule ends the process before any check answers"
+    if refusals <> [ ConfigResolver.StartRefusalExitCode ] then
+        sprintf
+            "the data states the start refusals %A, and a refused start ends the process with %d"
+            refusals
+            ConfigResolver.StartRefusalExitCode
 
     for code in refusals do
         if not (checksSection.Contains(sprintf "`%d`" code)) then
@@ -6146,7 +6141,7 @@ let environmentSettingFindings (data: JsonElement) (keys: ConfigKeys.ConfigKey l
             if (secretSlot setting).IsSome <> k.IsSecret then
                 sprintf "%s: the data says secret %b, the registry %b" name (secretSlot setting).IsSome k.IsSecret
 
-            match refusedOutside k, rulePattern setting with
+            match ConfigKeys.ConfigKey.ruleTokens k, rulePattern setting with
             | Some _, None ->
                 sprintf "%s: the host refuses a value outside its tokens, and the data states no rule" name
             | None, Some _ -> sprintf "%s: the data states a rule for a value the host does not refuse" name
@@ -6170,7 +6165,7 @@ let environmentRuleFindings
         for setting in entries "settings" data do
             let name = str "name" setting |> Option.defaultValue "?"
 
-            match rulePattern setting, byName.TryFind name |> Option.bind refusedOutside with
+            match rulePattern setting, byName.TryFind name |> Option.bind ConfigKeys.ConfigKey.ruleTokens with
             | Some pattern, Some tokens ->
                 let admits (value: string) =
                     Regex.IsMatch(value, "^(?:" + pattern + ")$", RegexOptions.CultureInvariant)
@@ -6221,6 +6216,28 @@ let environmentCheckFindings (data: JsonElement) (flags: Set<string>) : string l
                         sprintf "%s: %s is no flag the host declares" id arg
                 elif previous <> StartupModes.DescribeSectionFlag then
                     sprintf "%s: %s follows %s, which takes no value" id arg previous
+
+        // Where the document starts, and what the check needs, are what the host does with those arguments: a
+        // check whose answer the host prints as one document prints it whole, and only the health mode asks a
+        // running host.
+        let prints = prop "prints" c
+        let format = prints |> Option.bind (str "format")
+        let start = prints |> Option.bind (str "start") |> Option.defaultValue "whole"
+        let whole = ConfigResolver.DocumentOutput.documentRequested ("app" :: args)
+
+        match format with
+        | Some "json" when not whole -> sprintf "%s: prints json, but the host does not print it as the whole output" id
+        | Some "json" when start <> "whole" ->
+            sprintf "%s: the host prints its document whole, the data states %s" id start
+        | Some "text" when whole -> sprintf "%s: prints text, but the host prints one document for %A" id args
+        | _ -> ()
+
+        let running = StartupModes.detect ("app" :: args) = StartupModes.Health
+
+        match str "needs" c with
+        | Some "running" when not running -> sprintf "%s: needs a running host, but %A asks none" id args
+        | Some "settings" when running -> sprintf "%s: %A asks a running host, the data states settings" id args
+        | _ -> ()
 
         let codes = entries "exits" c |> List.map _.GetProperty("code").GetInt32()
 
@@ -6446,7 +6463,7 @@ let environmentConditionFindings (data: JsonElement) (keys: ConfigKeys.ConfigKey
 
     let found = [
         for k in keys do
-            match refusedOutside k with
+            match ConfigKeys.ConfigKey.ruleTokens k with
             | None -> ()
             | Some tokens ->
                 for token in tokens do
@@ -8416,6 +8433,26 @@ let tests =
                 "a rule the host does not enforce", environmentRuleFindings environment (hostKeys ()) (fun _ _ -> false)
                 "a flag the host does not declare",
                 environmentCheckFindings environment (declaredFlags () |> Set.remove StartupModes.JsonFlag)
+                "a JSON document the data says starts after other lines",
+                environmentCheckFindings
+                    (JsonDocument
+                        .Parse(
+                            File
+                                .ReadAllText(Path.Combine(p.Dir, "environment-profile.json"))
+                                .Replace("\"start\":\"whole\"", "\"start\":\"fromOpeningLine\"")
+                        )
+                        .RootElement)
+                    (declaredFlags ())
+                "a health check the data says needs only the settings",
+                environmentCheckFindings
+                    (JsonDocument
+                        .Parse(
+                            File
+                                .ReadAllText(Path.Combine(p.Dir, "environment-profile.json"))
+                                .Replace("\"needs\":\"running\"", "\"needs\":\"settings\"")
+                        )
+                        .RootElement)
+                    (declaredFlags ())
                 "a key judged where the host runs that the data does not judge",
                 environmentPostureFindings environment (Set.add "TOOLUP_PLANTED_KEY" ConfigKeys.judgedByPosture)
                 "a signer guard that admits every host",

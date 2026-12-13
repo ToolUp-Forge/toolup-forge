@@ -2564,6 +2564,193 @@ let private ledgerReadTests =
             }
     ]
 
+// ─── A served narrative citing a superseded fact is flagged ─────────
+//
+// Phase 1677. A publication page serves a narrative long after the run
+// that wrote it; a fact it cites may have been restated since. The read
+// asks the fact tier's lineage heads (`IFactLineageHeads`, over the store's
+// supersession chain) about each Fact citation it serves, and flags each
+// superseded one: the span's stated value marked, the "Restated figures"
+// note naming it and its head appended, the narrative still served. A
+// citation the read withheld is never asked about: no figure was served.
+
+/// The current revenue fact for `sku` in the north scope.
+let private northRevenue (w: World) (sku: string) : Fact =
+    currentFacts w north
+    |> List.find (fun f -> f.Metric.Value = "revenue" && List.contains sku f.Subject.Path)
+
+/// A narrative stating sku-1's revenue as "100" and sku-2's as "50", each
+/// citing its fact.
+let private twoFigureReport (sku1: string) (sku2: string) : Narrative.NarrativeDocument = {
+    boardReport "Board report" None with
+        Sections = [
+            {
+                Id = "headline"
+                Heading = "Headline"
+                Subheading = None
+                Elements = [
+                    Narrative.Paragraph [
+                        Narrative.Metric("sku-1 revenue", "100", Some sku1)
+                        Narrative.Metric("sku-2 revenue", "50", Some sku2)
+                    ]
+                ]
+            }
+        ]
+}
+
+/// Services composing `document` in the board's scope, a fact gate giving
+/// `verdicts`, and the fact tier's lineage heads over `w`'s store.
+let private staleServices (w: World) (document: Narrative.NarrativeDocument) verdicts =
+    let services = ServiceCollection()
+    services.AddSingleton<INarrativeStore>(boardStore document) |> ignore
+
+    services.AddSingleton<IEventStore>(Fakes.TestEventStore() :> IEventStore)
+    |> ignore
+
+    services.AddSingleton<IFactDisclosureGate>(CitationDoorFixtures.presetFacts (Map.ofList verdicts))
+    |> ignore
+
+    services.AddSingleton<IFactLineageHeads>(FactLineageHeads.create w.Store)
+    |> ignore
+
+    services.BuildServiceProvider()
+
+/// The document a lookup served.
+let private servedDocument (lookup: string, outcome: ToolUp.PublicRendering.PublicationNarrative) =
+    match outcome with
+    | ToolUp.PublicRendering.PublicationNarrative.Served(_, document, withheld) -> document, withheld
+    | other -> failtestf "%s: expected Served, got %A" lookup other
+
+let private staleCitationTests =
+    testList "Phase 1677 — a served narrative citing a superseded fact is flagged" [
+
+        testCaseAsync "a cited fact superseded after publication is flagged on both reads; the other citation is not"
+        <| async {
+            let w = world ()
+            commitSource w north [ row "sku-1" 100m 10m; row "sku-2" 50m 5m ]
+            let sku1 = (northRevenue w "sku-1").FactId
+            let sku2 = (northRevenue w "sku-2").FactId
+
+            let provider =
+                staleServices w (twoFigureReport sku1 sku2) [ sku1, FactDisclosable; sku2, FactDisclosable ]
+
+            let! before = bothLookups provider boardReader
+
+            for outcome in before do
+                let document, _ = servedDocument outcome
+                let text = sprintf "%A" document
+                Expect.isFalse (text.Contains "Restated figures") $"{fst outcome}: nothing is superseded yet"
+                Expect.isFalse (text.Contains "(restated)") $"{fst outcome}: no span is marked"
+
+            commitSource w north [ row "sku-1" 120m 10m; row "sku-2" 50m 5m ]
+            let head = (northRevenue w "sku-1").FactId
+            Expect.notEqual head sku1 "the republished row superseded the cited fact"
+
+            let! after = bothLookups provider boardReader
+
+            for outcome in after do
+                let document, withheld = servedDocument outcome
+                let text = sprintf "%A" document
+                Expect.isEmpty withheld $"{fst outcome}: nothing is withheld"
+                Expect.stringContains text "\"100 (restated)\"" $"{fst outcome}: the stale figure is marked"
+                Expect.stringContains text "\"50\"" $"{fst outcome}: the current figure is served as stated"
+                Expect.isFalse (text.Contains "50 (restated)") $"{fst outcome}: the current figure is not marked"
+                Expect.stringContains text "Restated figures" $"{fst outcome}: the note is appended"
+
+                Expect.stringContains
+                    text
+                    (sprintf "Fact %s has since been restated; the current figure is Fact %s." sku1 head)
+                    $"{fst outcome}: the note names the fact and its head"
+
+                Expect.isFalse (text.Contains(sprintf "Fact %s has" sku2)) $"{fst outcome}: never the current fact"
+        }
+
+        testCaseAsync "the flags ride the read's result: one per superseded citation, none for a current one"
+        <| async {
+            let w = world ()
+            commitSource w north [ row "sku-1" 100m 10m; row "sku-2" 50m 5m ]
+            let sku1 = (northRevenue w "sku-1").FactId
+            let sku2 = (northRevenue w "sku-2").FactId
+            let document = twoFigureReport sku1 sku2
+            let heads = FactLineageHeads.create w.Store
+
+            let served =
+                ToolUp.PublicRendering.PublicationNarrative.Served(Guid.NewGuid(), document, [])
+
+            let! current, noFlags = ToolUp.PublicRendering.PublicationRead.flagStale heads (teamScope north) served
+            Expect.isEmpty noFlags "a narrative citing no superseded fact carries no flag"
+            Expect.equal current served "and is served unchanged"
+
+            commitSource w north [ row "sku-1" 120m 10m; row "sku-2" 50m 5m ]
+            let head = (northRevenue w "sku-1").FactId
+
+            let! _, flags = ToolUp.PublicRendering.PublicationRead.flagStale heads (teamScope north) served
+
+            Expect.equal
+                flags
+                [
+                    {
+                        Narrative.NarrativeFacts.SupersededFactId = sku1
+                        Narrative.NarrativeFacts.SupersededByFactId = Some head
+                    }
+                ]
+                "exactly the superseded citation, with its head"
+
+            let! untouched, none =
+                ToolUp.PublicRendering.PublicationRead.flagStale
+                    heads
+                    (teamScope north)
+                    ToolUp.PublicRendering.PublicationNarrative.NothingPublished
+
+            Expect.equal untouched ToolUp.PublicRendering.PublicationNarrative.NothingPublished "nothing to flag"
+            Expect.isEmpty none "and no flag"
+        }
+
+        testCaseAsync "a withheld citation is never reported stale"
+        <| async {
+            let w = world ()
+            commitSource w north [ row "sku-1" 100m 10m; row "sku-2" 50m 5m ]
+            let sku1 = (northRevenue w "sku-1").FactId
+            let sku2 = (northRevenue w "sku-2").FactId
+
+            let provider =
+                staleServices w (twoFigureReport sku1 sku2) [
+                    sku1, FactNotDisclosable "Restricted:board-only"
+                    sku2, FactDisclosable
+                ]
+
+            commitSource w north [ row "sku-1" 120m 10m; row "sku-2" 50m 5m ]
+            let! after = bothLookups provider boardReader
+
+            for outcome in after do
+                let document, withheld = servedDocument outcome
+                let text = sprintf "%A" document
+
+                Expect.equal
+                    withheld
+                    [ sku1, CitationVerdict.Withheld "Restricted:board-only" ]
+                    $"{fst outcome}: the citation is withheld"
+
+                Expect.isFalse (text.Contains "Restated figures") $"{fst outcome}: a withheld citation is not flagged"
+                Expect.isFalse (text.Contains "(restated)") $"{fst outcome}: no span is marked"
+                Expect.isFalse (text.Contains "\"100\"") $"{fst outcome}: never the withheld value"
+
+            let heads = FactLineageHeads.create w.Store
+
+            let! _, flags =
+                ToolUp.PublicRendering.PublicationRead.flagStale
+                    heads
+                    (teamScope north)
+                    (ToolUp.PublicRendering.PublicationNarrative.Served(
+                        Guid.NewGuid(),
+                        twoFigureReport sku1 sku2,
+                        [ sku1, CitationVerdict.Withheld "Restricted:board-only" ]
+                    ))
+
+            Expect.isEmpty flags "the superseded fact was withheld, so nothing is flagged"
+        }
+    ]
+
 let tests =
     testList "Phase 897 — team-to-team fact publication" [
         consolidationTests
@@ -2578,6 +2765,7 @@ let tests =
         publicationReadTests
         citationKindTests
         ledgerReadTests
+        staleCitationTests
     ]
 
 // ─── A refused ledger delete is the consolidation's failure ──────────

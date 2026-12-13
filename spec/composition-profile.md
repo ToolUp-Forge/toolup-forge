@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.13.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.15.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P9 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.13 |
+| Profile version | 8.15 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -773,6 +773,30 @@ producer's narrative serves as its latest or by permalink (§P4.123, `subscripti
 refused there too, since a delivery carries no address to select it by. Every 8.12 composition carries no `page` on a
 subscription, so it encodes byte for byte as before and is valid at 8.13 with the same verdict and the same meaning, and
 a host delivers its subscriptions as before.
+
+**8.13 → 8.14 has the host's checks report a setting outside its rule and a token it replaced.** Until 8.14 a setting
+outside its rule (§P9.2) was refused while the host resolved its configuration, before any check answered, so
+`validate-config` and `print-config` ended with the runtime's code for an unhandled error and reported nothing; and a
+token setting holding a value the host does not recognise was reported only by the warning the host logs at start. At
+8.14 `validate-config` reports each setting outside its rule as an error, naming the setting and its rule, and exits 1;
+`print-config` prints it, marked, and exits 0, and its JSON form gives each setting `outsideRule` and `replacedBy`, the
+default the host uses in place of an unrecognised token (§P9.4, §P9.7). A start that is not a check still refuses the
+setting, and a refused start ends with the one code the data states, `78`, on every operating system, in place of
+`134` on Linux and a code outside the format's range on Windows (§P9.4). No token, node kind, member or refusal class
+changes: every 8.13 composition encodes byte for byte as before and is valid at 8.14 with the same verdict and the same
+meaning. A reader of the data that keyed on `134` reads `78`, and a reader of `print-config-json` meets two members on
+each setting.
+
+**8.14 → 8.15 has every JSON check print its document whole, and adds a check that asks a running host.** Until 8.15
+the entry point wrote what it logs as it starts to its standard output before a JSON check's document, so the data
+stated `fromOpeningLine` and a reader at the default log level took a log line for the document. At 8.15 an entry point
+started for a JSON check writes what it logs to its error stream, at every log level, and the data states `whole` for
+`print-config-json`, `validate-config-json` and `verification-report-json`. The text forms are unchanged. Two checks are
+added, `health` and `health-json` (`--health`, `--json`), the first the data states with `needs` `running`: each asks
+the running host's readiness endpoint at the address its settings bind, and exits 0 when it answers ready, 1 when it
+answers otherwise, and 3, `inconclusive`, when no host answers (§P9.4). No token, node kind, member or refusal class
+changes: every 8.14 composition encodes byte for byte as before and is valid at 8.15 with the same verdict and the same
+meaning. A reader that skipped log lines before a JSON check's document reads the document from the first line.
 
 ## §P2. Token vocabularies
 
@@ -4570,28 +4594,35 @@ selected by the fact tier would state a key store that run does not need.
 ### §P9.4 The host's checks
 
 What the host answers when its own entry point is started with each argument vector (environment §E7.1). Every check
-needs the settings and nothing running: the host resolves its configuration, answers, and exits without binding a
-listener. Each is one `checks` entry of the data.
+but `health` and `health-json` needs the settings and nothing running: the host resolves its configuration, answers,
+and exits without binding a listener. `health` and `health-json` need a running host, which they ask; they bind no
+listener either. Each is one `checks` entry of the data.
 
 | Check | Arguments | Prints | Exit codes |
 |---|---|---|---|
 | `print-config` | `--print-config` | `text` | 0 pass |
-| `print-config-json` | `--print-config` `--json` | `json` from `fromOpeningLine` | 0 pass |
+| `print-config-json` | `--print-config` `--json` | `json`, `whole` | 0 pass |
 | `validate-config` | `--validate-config` | `text` | 0 pass, 1 fail |
-| `validate-config-json` | `--validate-config` `--json` | `json` from `fromOpeningLine` | 0 pass, 1 fail |
+| `validate-config-json` | `--validate-config` `--json` | `json`, `whole` | 0 pass, 1 fail |
 | `verify-deployment` | `--verify-deployment` | `text` | 0 pass, 1 fail |
-| `verification-report-json` | `--describe` `--describe-section` `verification-report` | `json` from `fromOpeningLine` | 0 pass, 1 fail, 2 inconclusive |
+| `verification-report-json` | `--describe` `--describe-section` `verification-report` | `json`, `whole` | 0 pass, 1 fail, 2 inconclusive |
+| `health` | `--health` | `text` | 0 pass, 1 fail, 3 inconclusive |
+| `health-json` | `--health` `--json` | `json`, `whole` | 0 pass, 1 fail, 3 inconclusive |
 
 - **`print-config`** reads every setting the host reads, through the same resolution the host starts with (the
   environment, then a configuration manifest, then a configuration profile, then the default), and prints each with its
   effective value and the layer that supplied it. It judges nothing and exits 0. `--diff` beside it prints only the
   settings some layer supplied. `print-config-json` prints the same as one object: `kind` is
   `effectiveConfiguration`; `manifest` (`path`, `sha256`) and `profile` (`name`, `selectedBy`) are null when none is
-  loaded; each of `settings` has `name`, `category`, `secret`, `set`, `source` and, for a setting that is not a
-  secret only, `value`.
+  loaded; each of `settings` has `name`, `category`, `secret`, `set`, `source`, for a setting that is not a secret
+  only `value`, `outsideRule` and `replacedBy`. `outsideRule` is true when the value a layer supplied is outside the
+  setting's rule (§P9.2), so the host refuses to start with it; `print-config` prints such a value as supplied and
+  still exits 0. `replacedBy` names the default the host uses in place of a token it does not recognise, for a token
+  setting it does not refuse, and is null otherwise. The text form marks each, beside the setting.
 - **`validate-config`** runs every configuration validator the composition registers and prints one line per
   validator, ok, warning or error. It exits 0 when none answered an error and 1 when one did; the host would then
-  refuse to start. `validate-config-json` prints one object: `kind` is `configValidation`; `outcome` is `pass` or
+  refuse to start. A setting outside its rule (§P9.2) is one error, its validator named `setting-rule:` and the
+  setting, its message naming the setting and its rule; a secret's value is never shown. `validate-config-json` prints one object: `kind` is `configValidation`; `outcome` is `pass` or
   `fail`; `counts` holds `ok`, `warning` and `error`; each of `validators` has `name`, `status`, `message` and
   `elapsedMs`; `profile` names the configuration profile in force, or is null.
 - **`verify-deployment`** builds the host without binding a listener, reads every verification section the
@@ -4599,28 +4630,31 @@ listener. Each is one `checks` entry of the data.
   report does not prove, and the outcome. It exits 1 when a composed section failed or did not answer, or the host
   could not be built, and 0 otherwise. `verification-report-json` prints the same report as one JSON document, with the
   same exit codes, and 2 when its arguments name no document the host describes.
+- **`health`** asks the running host whether it is ready: its readiness endpoint, `/ready`, at the address the host's
+  own settings bind (the first address of its listen plan, an address that binds every interface asked on loopback).
+  It exits 0 when the host answers with a success status (every probe healthy, or the worst degraded), 1 when it
+  answers with any other status (a probe unhealthy), and 3 when no host answers: nothing listening, no answer within
+  ten seconds, or a process that binds no listener. It prints one line: the outcome, the endpoint asked, the status the
+  host answered and the probes it reported not healthy, or why no host answered. `health-json` prints one object:
+  `kind` is `hostHealth`; `outcome` is `healthy`, `unhealthy` or `unreachable`; `url`, `httpStatus`, `status`,
+  `notHealthy` and `reason`, each null where the outcome has none. Neither prints a setting's value or a probe's
+  message.
 
-**Where a JSON document starts.** The entry point writes what it logs as it starts to its standard output before it
-answers, so the three JSON forms print those lines first and the document after them, indented over many lines. At the
-default log level the first two lines are log lines, and each begins with `[`. The data states `fromOpeningLine`
-(environment §E7.1), the one start the format offers that skips lines before the document; but its opening line may
-begin with `[` as well as `{`, so at the default log level a reader takes the first log line for the document and reports
-the check `inconclusive`. At log level `warning` or quieter (`TOOLUP_LOG_LEVEL`) no log line comes first and the reader
-finds the document. Format 0.2 offers no start that names the document's own first line (`{`), and this profile does not
-bend the data to hide that: the start is what the host does, measured.
+**Where a JSON document starts.** A JSON check's document is the whole of its standard output, at every log level: when
+the entry point is started for one (`--json` beside `--print-config`, `--validate-config` or `--health`, or
+`--describe` without `--describe-out`), what it logs as it starts goes to its error stream. The data states `whole`
+(environment §E7.1). The text forms print what the host logs on the standard output as before.
 
 **`print-config` prints no secret's value.** Its text form prints a secret that is set as `<redacted>`, and its JSON
 form gives a secret no `value` member at all, set or not. The JSON form of `validate-config` prints each validator's
 message exactly as the text form does, and adds no value of its own.
 
-A setting outside its rule (§P9.2), an unrecognised configuration profile, or a refused combination (§P9.2's issuer) is
-refused while the host resolves its configuration, before any check answers: the process ends with the runtime's code
-for an unhandled error and names the setting on its error stream. The data states that code once, as its one start
-refusal (environment §E7.4): `134`, the code a shell reports for the abort signal the runtime ends the process with on
-Linux. A reader therefore reports such an exit `fail`, with the refusal's prose, where it once reported it
-`inconclusive`. On Windows the runtime ends the process with code `0xE0434352`, outside the 1 to 255 the format admits,
-so a reader there still reports it `inconclusive`; a reader that holds the data checks the rule itself before it runs a
-check.
+A start that is not a check refuses a setting outside its rule (§P9.2), an unrecognised configuration profile, a
+configuration manifest it cannot load, or a refused combination (§P9.2's issuer, a validator that answered an error),
+before it binds a listener: the process names on its error stream each setting it refused, never a secret's value, and
+ends with the one code the data states as its start refusal (environment §E7.4): `78`, the configuration-error code,
+on every operating system. No check exits with it. A reader therefore reports such an exit `fail`, with the refusal's
+prose, on Linux and on Windows alike.
 
 ### §P9.5 Settings a composition names
 
@@ -4688,7 +4722,7 @@ shows each:
 | A composed section read with nothing to affirm (an empty ledger, a log with no rows) | `verify-deployment`: the section's verdict `observed`; outcome `partially-verified` |
 | A validator that judged a value weak but not wrong (an acknowledged refusal, a secret store that does not encrypt at rest, an unbound token audience) | `validate-config`: the validator's `warning` line; `validate-config-json`: its `status` `warning` and `counts.warning` |
 | A setting left on its default, where the deployment may have meant to set it | `print-config-json`: the setting's `set` false and `source` `default`; `print-config --diff` omits it |
-| A token setting holding a value the host does not recognise, which it replaced by its default | the warning the host logs at start, naming the setting and the default it used; no check reports it |
+| A token setting holding a value the host does not recognise, which it replaced by its default | `print-config-json`: the setting's `replacedBy`, the default the host uses; `print-config`: the note beside the setting; and the warning the host logs at start |
 
 
 ---

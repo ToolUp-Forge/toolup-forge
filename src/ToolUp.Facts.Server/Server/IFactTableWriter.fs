@@ -3181,6 +3181,43 @@ type internal FactTableHeadAttempt<'H> = {
     Refuse: FactTableWriteError -> Async<Result<FactTableCommit, FactTableWriteError>>
 }
 
+/// The refusals of a head that names a commit this host cannot settle.
+/// Nothing is written: the commit is settled from a host that can.
+module internal FactTableUnsettledHead =
+
+    // `why` this host cannot settle it, and `finish`, where it is settled from.
+    let private cannotSettle (tableId: string) (runId: string) (sequence: int64) (why: string) (finish: string) =
+        Error(
+            FactTableStorageFailure(
+                sprintf
+                    "fact table '%s': its head names the commit of run %s at sequence %d, not yet settled; %s and cannot settle it. %s"
+                    tableId
+                    runId
+                    sequence
+                    why
+                    finish
+            )
+        )
+
+    /// A head written under conditional writes, met by a host that sees the
+    /// store without them.
+    let unsettledHere (tableId: string) (runId: string) (sequence: int64) =
+        cannotSettle
+            tableId
+            runId
+            sequence
+            "it was written under conditional writes, and this host sees the store without them"
+            "Settle it from a host whose store honours conditional writes"
+
+    /// A head that names a run of a table this host does not declare.
+    let undeclaredHere (tableId: string) (runId: string) (sequence: int64) =
+        cannotSettle
+            tableId
+            runId
+            sequence
+            "this host does not declare the table"
+            "A host that declares the table must finish the commit"
+
 /// The shared steps of a commit over one writer's storage and names.
 /// `loadRun` reads a run's record, `audit` writes the audit of a run's end,
 /// and `endRun` reclaims what an ended run left.
@@ -4455,38 +4492,6 @@ type DefaultFactTableWriter
                 handUndo
         )
 
-    // A head that names a commit this host cannot settle: `why` it cannot,
-    // and `finish` where it is settled from. Nothing is written.
-    let cannotSettle (tableId: string) (runId: string) (sequence: int64) (why: string) (finish: string) =
-        failed (
-            sprintf
-                "fact table '%s': its head names the commit of run %s at sequence %d, not yet settled; %s and cannot settle it. %s"
-                tableId
-                runId
-                sequence
-                why
-                finish
-        )
-
-    // A head written under conditional writes and not settled, met by a host
-    // that sees the store without them.
-    let unsettledHere (tableId: string) (runId: string) (sequence: int64) =
-        cannotSettle
-            tableId
-            runId
-            sequence
-            "it was written under conditional writes, and this host sees the store without them"
-            "Settle it from a host whose store honours conditional writes"
-
-    // A head that names a run of a table this host does not declare.
-    let undeclaredHere (tableId: string) (runId: string) (sequence: int64) =
-        cannotSettle
-            tableId
-            runId
-            sequence
-            "this host does not declare the table"
-            "A host that declares the table must finish the commit"
-
     // The periods a commit over `head` builds on: the ranges of its period
     // index the slice and the rows starting at `starts` meet. A head of the
     // release before the index holds every period itself; one an earlier
@@ -5118,7 +5123,7 @@ type DefaultFactTableWriter
         steps.EndWithProof scope.ScopeId table runId status reason (headName tableId) headSight (fun head ->
             match table with
             | Some table -> settleHead scope table head
-            | None -> async { return undeclaredHere tableId head.RunId head.Sequence })
+            | None -> async { return FactTableUnsettledHead.undeclaredHere tableId head.RunId head.Sequence })
 
     // Refuse a run at its commit, once it is proved never to land: a run that
     // has committed answers its commit, and one whose end cannot be proved is
@@ -5155,7 +5160,7 @@ type DefaultFactTableWriter
             | Ok(Some({
                           Status = FactTableRunStatus.Committed _
                       })) -> return Ok()
-            | Ok _ -> return unsettledHere tableId h.RunId h.Sequence
+            | Ok _ -> return FactTableUnsettledHead.unsettledHere tableId h.RunId h.Sequence
         | _ -> return Ok()
     }
 
@@ -6067,7 +6072,10 @@ type DefaultFactTableWriter
                                 | Some table ->
                                     let! settled = settleHead scope table h
                                     return settled |> Result.map Some
-                                | None -> return undeclaredHere run.TableId h.RunId h.Sequence |> Result.map Some
+                                | None ->
+                                    return
+                                        FactTableUnsettledHead.undeclaredHere run.TableId h.RunId h.Sequence
+                                        |> Result.map Some
                             | Ok _ -> return Ok None
                         | None ->
                             match! currentSequence scopeId run.TableId with
