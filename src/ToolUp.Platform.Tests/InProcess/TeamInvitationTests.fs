@@ -1252,6 +1252,36 @@ let expiredInviteVisibilityTests =
             let! listed = api.ListRecentlyExpiredInvites teamId
             Expect.isError listed "Owner/Admin gate enforced on the expired-invite listing"
         }
+
+        testCaseAsync "with no pending-invite store composed, every pending-invite method answers rather than throws"
+        <| async {
+            do! CacheReset.invalidateAll ()
+            let ts = freshTeamStore ()
+            let sts = freshShareTokenStore ()
+            let audit = TrailAuditLog()
+            let! teamId = provisionTeam ts "alice@example.com" "bob@example.com"
+            // `mkApi`'s request services register no IPendingInviteStore.
+            let api = mkApi ts sts (audit :> IAuditLog) "alice@example.com"
+
+            let! expired = api.ListRecentlyExpiredInvites teamId
+            Expect.equal expired (Ok []) "the best-effort live-entry read degrades to no live entries"
+
+            let! listed = api.ListPendingInvitesByEmail teamId
+            Expect.isError listed "listing is refused, naming the missing store"
+
+            let! revoked = api.RevokePendingInviteByEmail "late@x.com"
+            Expect.isError revoked "revoking is refused, naming the missing store"
+
+            let! issued =
+                api.IssuePendingInviteByEmail {
+                    TeamId = teamId
+                    Email = "late@x.com"
+                    Role = Member
+                    ExpiresIn = None
+                }
+
+            Expect.isError issued "issuing is refused, naming the missing store"
+        }
     ]
 
 // ─── Phase 547.C — opt-in inviter notification on invite expiry ────────

@@ -91,6 +91,18 @@ let private resolveAccessContext (ctx: HttpContext) : AccessContext =
     AccessContext.tryResolve ctx.RequestServices
     |> Option.defaultWith (fun () -> AccessContext.unresolved "TeamInvitationHandler")
 
+/// The deployment's pending-invite store, when one is composed. Every
+/// method that reads or writes pending invites resolves it through here, so
+/// an absent store is a refusal (or, for a best-effort read, no live
+/// entries), never a null dereference.
+let private pendingInviteStore (ctx: HttpContext) : IPendingInviteStore option =
+    match ctx.RequestServices.GetService(typeof<IPendingInviteStore>) with
+    | :? IPendingInviteStore as store -> Some store
+    | _ -> None
+
+let private noPendingInviteStore =
+    "This deployment has no pending-invite store composed."
+
 /// The share-token store scope a team's invitations live under. NOT its
 /// audit stream key: audit rows go through `AuditScope.team`.
 let private teamScopeId (teamId: string) : string =
@@ -644,11 +656,16 @@ let teamInvitationApi
                             IssuedAt = DateTime.UtcNow
                         }
 
-                        let pendingStore =
-                            ctx.RequestServices.GetService(typeof<IPendingInviteStore>) :?> IPendingInviteStore
+                        let! stored = async {
+                            match pendingInviteStore ctx with
+                            | None -> return Error noPendingInviteStore
+                            | Some pendingStore ->
+                                let! upserted = pendingStore.Upsert(req.Email, pending)
+                                return upserted |> Result.mapError (sprintf "Could not store pending invite: %A")
+                        }
 
-                        match! pendingStore.Upsert(req.Email, pending) with
-                        | Error err -> return Error(sprintf "Could not store pending invite: %A" err)
+                        match stored with
+                        | Error err -> return Error err
                         | Ok() ->
                             // 0.5.8 — Diagnostic logging path. Resolve the
                             // SDK logger so each step in the post-Upsert
@@ -865,12 +882,12 @@ let teamInvitationApi
                 with
                 | Error refusal -> return Error(TeamAuthority.describe "owners and admins" "manage invitations" refusal)
                 | Ok _ ->
-                    let pendingStore =
-                        ctx.RequestServices.GetService(typeof<IPendingInviteStore>) :?> IPendingInviteStore
-
-                    match! pendingStore.ListAll() with
-                    | Error err -> return Error(sprintf "Could not list pending invites: %A" err)
-                    | Ok all -> return Ok(all |> List.filter (fun (_, entry) -> entry.TeamId = teamId))
+                    match pendingInviteStore ctx with
+                    | None -> return Error noPendingInviteStore
+                    | Some pendingStore ->
+                        match! pendingStore.ListAll() with
+                        | Error err -> return Error(sprintf "Could not list pending invites: %A" err)
+                        | Ok all -> return Ok(all |> List.filter (fun (_, entry) -> entry.TeamId = teamId))
             }
 
         RevokePendingInviteByEmail =
@@ -878,51 +895,52 @@ let teamInvitationApi
                 if System.String.IsNullOrWhiteSpace email then
                     return Error "Email is required."
                 else
-                    let pendingStore =
-                        ctx.RequestServices.GetService(typeof<IPendingInviteStore>) :?> IPendingInviteStore
+                    match pendingInviteStore ctx with
+                    | None -> return Error noPendingInviteStore
+                    | Some pendingStore ->
+                        match! pendingStore.ListAll() with
+                        | Error err -> return Error(sprintf "Could not look up pending invite: %A" err)
+                        | Ok all ->
+                            let normalised = email.ToLowerInvariant()
 
-                    match! pendingStore.ListAll() with
-                    | Error err -> return Error(sprintf "Could not look up pending invite: %A" err)
-                    | Ok all ->
-                        let normalised = email.ToLowerInvariant()
+                            match all |> List.tryFind (fun (e, _) -> e = normalised) with
+                            | None ->
+                                // Idempotent — removing an absent entry succeeds.
+                                return Ok()
+                            | Some(_, entry) ->
+                                match!
+                                    TeamAuthority.require
+                                        teamStore
+                                        TeamAuthority.AdminBypass.MembershipOnly
+                                        access
+                                        (TeamId entry.TeamId)
+                                        TeamRoles.canManageMembers
+                                with
+                                | Error refusal ->
+                                    return
+                                        Error(TeamAuthority.describe "owners and admins" "manage invitations" refusal)
+                                | Ok _ ->
+                                    // `NotFound` here is benign — racing
+                                    // revokes can drain the entry between
+                                    // the ListAll above and the Remove call;
+                                    // collapse to success. Other errors
+                                    // propagate so the caller can retry.
+                                    match! pendingStore.Remove normalised with
+                                    | Ok()
+                                    | Error PendingInviteStoreError.NotFound ->
+                                        let! recorded =
+                                            AuditRow.emit
+                                                auditLog
+                                                (AuditScope.team (TeamId entry.TeamId))
+                                                (AuditSubject.fromSubject access.Subject)
+                                                (TeamInviteRevoked {
+                                                    TeamId = TeamId entry.TeamId
+                                                    TokenId = sprintf "pending:%s" normalised
+                                                    ActorUserId = UserId access.UserId
+                                                })
 
-                        match all |> List.tryFind (fun (e, _) -> e = normalised) with
-                        | None ->
-                            // Idempotent — removing an absent entry succeeds.
-                            return Ok()
-                        | Some(_, entry) ->
-                            match!
-                                TeamAuthority.require
-                                    teamStore
-                                    TeamAuthority.AdminBypass.MembershipOnly
-                                    access
-                                    (TeamId entry.TeamId)
-                                    TeamRoles.canManageMembers
-                            with
-                            | Error refusal ->
-                                return Error(TeamAuthority.describe "owners and admins" "manage invitations" refusal)
-                            | Ok _ ->
-                                // `NotFound` here is benign — racing
-                                // revokes can drain the entry between
-                                // the ListAll above and the Remove call;
-                                // collapse to success. Other errors
-                                // propagate so the caller can retry.
-                                match! pendingStore.Remove normalised with
-                                | Ok()
-                                | Error PendingInviteStoreError.NotFound ->
-                                    let! recorded =
-                                        AuditRow.emit
-                                            auditLog
-                                            (AuditScope.team (TeamId entry.TeamId))
-                                            (AuditSubject.fromSubject access.Subject)
-                                            (TeamInviteRevoked {
-                                                TeamId = TeamId entry.TeamId
-                                                TokenId = sprintf "pending:%s" normalised
-                                                ActorUserId = UserId access.UserId
-                                            })
-
-                                    return recorded |> Result.mapError AuditWriteError.describe
-                                | Error err -> return Error(sprintf "Could not revoke pending invite: %A" err)
+                                        return recorded |> Result.mapError AuditWriteError.describe
+                                    | Error err -> return Error(sprintf "Could not revoke pending invite: %A" err)
             }
 
         // ─── Phase 547.B — recently-expired invite visibility ─────
@@ -970,12 +988,13 @@ let teamInvitationApi
                     // Exclude emails that hold a live pending entry again —
                     // an already-re-issued invite rendering as "Expired,
                     // re-issue?" would invite a duplicate issue. Best-effort:
-                    // a store read failure degrades to showing the full
-                    // expired list rather than failing the whole view.
-                    let pendingStore =
-                        ctx.RequestServices.GetService(typeof<IPendingInviteStore>) :?> IPendingInviteStore
-
-                    let! live = pendingStore.ListAll()
+                    // a store read failure, or no store composed, degrades to
+                    // showing the full expired list rather than failing the
+                    // whole view.
+                    let! live =
+                        match pendingInviteStore ctx with
+                        | Some pendingStore -> pendingStore.ListAll()
+                        | None -> async.Return(Ok [])
 
                     let liveEmails =
                         match live with
@@ -1028,8 +1047,8 @@ let teamInvitationApi
                 if AuthenticatedUser.isAnonymous user || AccessContext.isAnonymous access then
                     return Error "You must sign in before checking for invitations."
                 else
-                    match ctx.RequestServices.GetService(typeof<IPendingInviteStore>) with
-                    | :? IPendingInviteStore as pendingStore ->
+                    match pendingInviteStore ctx with
+                    | Some pendingStore ->
                         match! tryConsumePendingForUser pendingStore teamStore auditLog user with
                         | None ->
                             // Nothing pending, an expired entry (the
@@ -1070,8 +1089,6 @@ let teamInvitationApi
                                         Error
                                             "You were added to a team, but its details could not be loaded. \
                                              Reload the page to continue."
-                    | _ ->
-                        return
-                            Error "This deployment has no pending-invite store composed, so there is nothing to check."
+                    | None -> return Error(noPendingInviteStore + " There is nothing to check.")
             }
     }
