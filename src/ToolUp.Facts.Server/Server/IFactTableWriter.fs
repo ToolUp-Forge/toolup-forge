@@ -4418,28 +4418,36 @@ type DefaultFactTableWriter
                 handUndo
         )
 
+    // The repair of a blob a landed commit is settled from. The hand undo
+    // reads the head it writes back from the commit's index root, so it is
+    // no repair of the root itself.
+    let rootRepair =
+        "restore the index root as the commit wrote it. The hand undo reads the head it writes back from that root, so it cannot be performed without it"
+
+    let inputRepair = sprintf "restore the blob as the commit wrote it, or %s" handUndo
+
     // What a landed commit is settled from does not match what it keeps.
-    let digestRefusal (tableId: string) (runId: string) (sequence: int64) (what: string) =
+    let digestRefusal (tableId: string) (runId: string) (sequence: int64) (repair: string) (what: string) =
         failed (
             sprintf
-                "fact table '%s': %s, so the commit of run %s at sequence %d is not settled; nothing was asserted. Restore the blob as the commit wrote it, or %s"
+                "fact table '%s': %s, so the commit of run %s at sequence %d is not settled; nothing was asserted: %s"
                 tableId
                 what
                 runId
                 sequence
-                handUndo
+                repair
         )
 
     // A blob a landed commit is settled from could not be read.
-    let absentInput (tableId: string) (runId: string) (sequence: int64) (name: string) =
+    let absentInput (tableId: string) (runId: string) (sequence: int64) (repair: string) (name: string) =
         failed (
             sprintf
-                "fact table '%s': '%s', which the commit of run %s at sequence %d is settled from, could not be read; nothing was asserted: run the commit again. If every retry answers this, the blob is gone: restore it, or %s"
+                "fact table '%s': '%s', which the commit of run %s at sequence %d is settled from, could not be read; nothing was asserted: run the commit again. If every retry answers this, the blob is gone: %s"
                 tableId
                 name
                 runId
                 sequence
-                handUndo
+                repair
         )
 
     // A head of this release whose run reads ended: only a host of an
@@ -4722,7 +4730,7 @@ type DefaultFactTableWriter
                     // not the mover, so nothing is deleted.
                     let swept (settlement: FactTableSettlement) (name: string) = async {
                         match first.Value with
-                        | Some _ -> return! unread (absentInput host.Id runId sequence name)
+                        | Some _ -> return! unread (absentInput host.Id runId sequence inputRepair name)
                         | None ->
                             let recreated = {
                                 FactTableRun.opened
@@ -4750,16 +4758,20 @@ type DefaultFactTableWriter
                                 )
 
                                 return Ok head.Commit
-                            | Ok false -> return! unread (absentInput host.Id runId sequence name)
+                            | Ok false -> return! unread (absentInput host.Id runId sequence inputRepair name)
                     }
 
                     match FactTableStoredHead.indexOf head with
-                    | None -> return Error(digestRefusal host.Id runId sequence "the table's head names no index root")
+                    | None ->
+                        return
+                            Error(
+                                digestRefusal host.Id runId sequence inputRepair "the table's head names no index root"
+                            )
                     | Some rootName ->
                         match! FactTableBlobIo.tryDownload storage scopeId rootName with
                         | Error e -> return Error(Error e)
                         | Ok None ->
-                            let! answer = unread (absentInput host.Id runId sequence rootName)
+                            let! answer = unread (absentInput host.Id runId sequence rootRepair rootName)
                             return Error answer
                         | Ok(Some bytes) when Some(FactTableSettlement.sha256 bytes) <> head.RootDigest ->
                             return
@@ -4768,6 +4780,7 @@ type DefaultFactTableWriter
                                         host.Id
                                         runId
                                         sequence
+                                        rootRepair
                                         (sprintf "the index root '%s' is not the one its head commits to" rootName)
                                 )
                         | Ok(Some bytes) ->
@@ -4782,6 +4795,7 @@ type DefaultFactTableWriter
                                                 host.Id
                                                 runId
                                                 sequence
+                                                rootRepair
                                                 (sprintf "the index root '%s' keeps no settlement" rootName)
                                         )
                                 | Some settlement when
@@ -4828,6 +4842,7 @@ type DefaultFactTableWriter
                                                             host.Id
                                                             runId
                                                             sequence
+                                                            inputRepair
                                                             (sprintf
                                                                 "the run's provenance '%s' is not the one its commit read"
                                                                 provenanceName)
@@ -4843,6 +4858,7 @@ type DefaultFactTableWriter
                                                     host.Id
                                                     runId
                                                     sequence
+                                                    inputRepair
                                                     (sprintf
                                                         "the run's staged rows hold %d row(s) where its commit read %d"
                                                         rows.Length
@@ -4905,6 +4921,7 @@ type DefaultFactTableWriter
                                                                 host.Id
                                                                 runId
                                                                 sequence
+                                                                inputRepair
                                                                 "the facts rebuilt for the commit do not match the digest its settlement keeps"
                                                         )
                                                 else

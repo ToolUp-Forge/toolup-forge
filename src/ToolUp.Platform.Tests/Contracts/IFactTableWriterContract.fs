@@ -6256,10 +6256,17 @@ let defaultCommitPathTests =
 
                     match other.Writer.Commit(scope, next.RunId) |> Async.RunSynchronously with
                     | Error e ->
+                        let text = FactTableWriteError.describe e
+
                         Expect.stringContains
-                            (FactTableWriteError.describe e)
+                            text
                             (layout.StagedPrefix landed.RunId + "0000000000.json")
                             "the failure names the batch"
+
+                        Expect.stringContains
+                            text
+                            "write the table's head back"
+                            "a gone batch still offers the hand undo"
                     | Ok c -> failtestf "%s: the commit over it: %A" binding c
 
                     isOpen storage scope landed.RunId
@@ -6465,6 +6472,72 @@ let defaultCommitPathTests =
                     let commit = ok "the retry" (host.Writer.Commit(scope, landed.RunId))
                     Expect.isGreaterThan commit.FactsWritten 0 "the settled commit counts its facts"
                     Expect.equal (status ()) (Some commit) "settled: the record's commit"
+                finally
+                    cleanup ()
+            }
+
+            // The hand undo reads the head it writes back from the root, so a
+            // settle refused over the root names its restore and no undo.
+            test "a settle over a missing root, or one that fails its digest, names the restore and offers no hand undo" {
+                let storage, cleanup, blocked, now, table, hostOn, host, scope =
+                    world FactTableHistoryMode.Replace
+
+                try
+                    let landed = stagedDay host scope table 1 10m
+                    landUnsettled host scope blocked landed.RunId
+
+                    let root =
+                        match
+                            FactTableBlobIo.tryGet<FactTableStoredHead> storage scope.ScopeId (layout.HeadName table.Id)
+                            |> Async.RunSynchronously
+                        with
+                        | Ok(Some stored) -> Option.get (FactTableStoredHead.indexOf stored)
+                        | other -> failtestf "the head: %A" other
+
+                    let bytes =
+                        match FactTableBlobIo.tryDownload storage scope.ScopeId root |> Async.RunSynchronously with
+                        | Ok(Some bytes) -> bytes
+                        | other -> failtestf "the root: %A" other
+
+                    let put (value: byte[]) =
+                        match storage.Upload(scope.ScopeId, root, value) |> Async.RunSynchronously with
+                        | Ok _ -> ()
+                        | Error e -> failtestf "%s: '%s': %s" binding root e
+
+                    now.Value <- t0.AddDays 2.0
+                    let other = hostOn storage [ table ]
+                    let next = stagedDay other scope table 2 20m
+
+                    let refused (what: string) =
+                        match other.Writer.Commit(scope, next.RunId) |> Async.RunSynchronously with
+                        | Error e ->
+                            let text = FactTableWriteError.describe e
+                            Expect.stringContains text root $"{binding}: {what}: the root is named"
+
+                            Expect.stringContains
+                                text
+                                "restore the index root as the commit wrote it"
+                                $"{binding}: {what}: the restore is named"
+
+                            Expect.isFalse
+                                (text.Contains "write the table's head back")
+                                $"{binding}: {what}: no hand undo is offered: {text}"
+                        | Ok c -> failtestf "%s: the commit over %s: %A" binding what c
+
+                    storage.Delete(scope.ScopeId, root) |> Async.RunSynchronously |> ignore
+                    refused "a missing root"
+                    put (Array.append bytes [| 32uy |])
+                    refused "a root that fails its digest"
+
+                    isOpen storage scope landed.RunId
+                    Expect.isEmpty (revenueAt host scope "a1" 1) "nothing is asserted"
+
+                    put bytes
+
+                    ok "the commit over the restored root" (other.Writer.Commit(scope, next.RunId))
+                    |> ignore
+
+                    Expect.equal (revenueAt host scope "a1" 1) [ KernelFixtures.scalar 10m ] "its facts are written"
                 finally
                     cleanup ()
             }
@@ -7220,10 +7293,17 @@ let defaultCommitPathTests =
 
                     match other.Writer.Commit(scope, next.RunId) |> Async.RunSynchronously with
                     | Error e ->
+                        let text = FactTableWriteError.describe e
+
                         Expect.stringContains
-                            (FactTableWriteError.describe e)
+                            text
                             "do not match the digest its settlement keeps"
                             "the refusal names the digest"
+
+                        Expect.stringContains
+                            text
+                            "write the table's head back"
+                            "a blob other than the root still offers the hand undo"
                     | Ok c -> failtestf "%s: the commit over it: %A" binding c
 
                     isOpen storage scope landed.RunId
