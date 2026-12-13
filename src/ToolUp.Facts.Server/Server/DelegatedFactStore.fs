@@ -3492,7 +3492,7 @@ type DelegateTableWriter
             | Some _ -> return passOn tableId
           }
 
-    // A record that opens or ends a run, as the default writer writes one.
+    // A record that opens a run, as the default writer writes one.
     let putRecord (scopeId: string) (run: FactTableRunRecord) =
         FactTableRunRecordWrite.put storage scopeId tables.Root tables.RecordName run
 
@@ -4223,36 +4223,49 @@ type DelegateTableWriter
         }
 
     // End a run that has not committed, once it is proved that no call of it
-    // can move the head; a head that names the run settles it.
+    // can move the head; a head that names the run settles it. A run of a
+    // table this host does not declare (`table` is `None`) ends under the same
+    // proof, and a head that names it is refused: only a host that declares
+    // the table settles its commit.
     let endWithProof
         (scope: ResolvedScope)
-        (table: FactTableDefinition)
+        (tableId: string)
+        (table: FactTableDefinition option)
         (runId: string)
         (status: string)
         (reason: string)
         =
         commits.EndWithProof
             scope.ScopeId
-            (Some table)
+            table
             runId
             status
             reason
-            (tables.PeriodHeadName table.Id)
+            (tables.PeriodHeadName tableId)
             headSight
             (fun head ->
-                settle
-                    scope
-                    table
-                    head.Current
-                    DelegateSettleRefresh.Everything
-                    (fun still ->
-                        if still then
-                            async.Return()
-                        else
-                            markMissed scope.ScopeId table)
-                    (async.Return())
-                    None
-                    None)
+                match table with
+                | Some table ->
+                    settle
+                        scope
+                        table
+                        head.Current
+                        DelegateSettleRefresh.Everything
+                        (fun still ->
+                            if still then
+                                async.Return()
+                            else
+                                markMissed scope.ScopeId table)
+                        (async.Return())
+                        None
+                        None
+                | None -> async {
+                    return
+                        FactTableUnsettledHead.undeclaredHere
+                            tableId
+                            (headSight.RunOf head)
+                            (headSight.SequenceOf head)
+                  })
 
     // Refuse a run at its commit, once it is proved never to land: a run that
     // has committed answers its commit, and one whose end cannot be proved is
@@ -4264,7 +4277,15 @@ type DelegateTableWriter
         (error: FactTableWriteError)
         =
         async {
-            match! endWithProof scope table run.Record.RunId "Rejected" (FactTableWriteError.describe error) with
+            match!
+                endWithProof
+                    scope
+                    table.Id
+                    (Some table)
+                    run.Record.RunId
+                    "Rejected"
+                    (FactTableWriteError.describe error)
+            with
             | Error e -> return Error e
             | Ok(FactTableRunEnd.Committed commit) -> return Ok commit
             | Ok _ -> return Error error
@@ -4462,7 +4483,7 @@ type DelegateTableWriter
                                             )
                                     | FactTableFenceHold.Ended(status, reason) ->
                                         do! commits.Burn scopeId table run.RunId next missed holding
-                                        let! _ = endWithProof scope table run.RunId status reason
+                                        let! _ = endWithProof scope table.Id (Some table) run.RunId status reason
 
                                         return
                                             Error(
@@ -5092,27 +5113,45 @@ type DelegateTableWriter
                     | _ -> ()
 
                     return Error(FactTableWriteError.ofTransition refused)
-                | Ok opened ->
-                    match registrations.TryGetTable run.TableId with
-                    | None ->
-                        let closed = FactTableRun.abandon reason opened
+                | Ok _ ->
+                    let table = registrations.TryGetTable run.TableId
 
-                        match! putRecord scopeId closed with
-                        | Error e -> return Error e
-                        | Ok() ->
-                            do! endRun scopeId closed
-                            return Ok closed
-                    | Some table ->
-                        let refusal (record: FactTableRunRecord) =
-                            Error(
-                                FactTableWriteError.ofTransition {
-                                    FactTableRunTransitionError.RunId = runId
-                                    Status = FactTableRun.statusName record.Status
-                                }
-                            )
+                    let refusal (record: FactTableRunRecord) =
+                        Error(
+                            FactTableWriteError.ofTransition {
+                                FactTableRunTransitionError.RunId = runId
+                                Status = FactTableRun.statusName record.Status
+                            }
+                        )
 
-                        // Ended only once no call of the run can move the head.
-                        match! endWithProof scope table runId "Abandoned" reason with
+                    // A head that names a run of a table this host does not
+                    // declare is that run's landed commit, which only a host
+                    // that declares the table settles: the abandon is refused
+                    // and nothing is written. It is read before the proof,
+                    // which on a store without conditional writes reads no head.
+                    let! named = async {
+                        match table with
+                        | Some _ -> return Ok()
+                        | None ->
+                            match!
+                                TaggedBlob.tryGet<DelegatePeriodHead>
+                                    storage
+                                    scopeId
+                                    (tables.PeriodHeadName run.TableId)
+                            with
+                            | Error e -> return Error e
+                            | Ok({ Value = Some head }) when headSight.RunOf head = runId ->
+                                return
+                                    FactTableUnsettledHead.undeclaredHere run.TableId runId (headSight.SequenceOf head)
+                            | Ok _ -> return Ok()
+                    }
+
+                    match named with
+                    | Error e -> return Error e
+                    | Ok() ->
+                        // Ended only once no call of the run can move the head,
+                        // whether or not this host declares the table.
+                        match! endWithProof scope run.TableId table runId "Abandoned" reason with
                         | Error e -> return Error e
                         | Ok(FactTableRunEnd.Ended({
                                                        Status = FactTableRunStatus.Abandoned _

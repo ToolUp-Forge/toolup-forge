@@ -5262,6 +5262,94 @@ let private raceTests (writer: RaceWriter) =
                     cleanup ()
             }
 
+            test
+                "an abandon from a host that does not declare the table refuses a run whose head landed, and a declaring host settles it" {
+                let storage, cleanup, events, now, table, _, main, _, scope =
+                    sharedWorld FactTableHistoryMode.Replace
+
+                // The landing call stops at the fact tier's first write: after
+                // its head write, before its refresh.
+                let pausing =
+                    PausingStorage(storage, (fun name -> not (name.StartsWith(root, StringComparison.Ordinal))))
+
+                let stopped, _ =
+                    writer.Over pausing pausing events (fun () -> now.Value) [ table ] registry
+
+                let undeclared, _ =
+                    writer.Over storage storage events (fun () -> now.Value) [] registry
+
+                try
+                    let run = stagedOn main.Writer scope table 2 20m
+                    now.Value <- t0.AddDays 1.0
+                    let pending = Async.StartAsTask(stopped.Writer.Commit(scope, run.RunId))
+
+                    if not (pausing.Reached.Wait(TimeSpan.FromSeconds 30.0)) then
+                        failtest "the commit never reached its refresh"
+
+                    Expect.equal (storedHead storage scope table).RunId run.RunId "the run's head landed"
+
+                    match undeclared.Writer.Abandon(scope, run.RunId, "gone") |> Async.RunSynchronously with
+                    | Error e ->
+                        Expect.stringContains
+                            (FactTableWriteError.describe e)
+                            "A host that declares the table must finish the commit"
+                            (sprintf "%s: the refusal says who finishes it" binding)
+                    | Ok r -> failtestf "%s: the abandon: %A" binding r
+
+                    match (recordOf storage scope run.RunId).Status with
+                    | FactTableRunStatus.Open -> ()
+                    | other -> failtestf "%s: the record is left open: %A" binding other
+
+                    Expect.isNonEmpty
+                        (storage.List(scope.ScopeId, layout.StagedPrefix run.RunId)
+                         |> Async.RunSynchronously)
+                        "its staged rows stay"
+
+                    match main.Writer.Abandon(scope, run.RunId, "recovery") |> Async.RunSynchronously with
+                    | Error(FactTableRunClosed _) -> ()
+                    | other -> failtestf "%s: the declaring host's end: %A" binding other
+
+                    match (recordOf storage scope run.RunId).Status with
+                    | FactTableRunStatus.Committed _ -> ()
+                    | other -> failtestf "%s: the declaring host settles it: %A" binding other
+
+                    pausing.Release()
+
+                    if not (pending.Wait(TimeSpan.FromSeconds 30.0)) then
+                        failtest "the stopped commit did not finish"
+                finally
+                    cleanup ()
+            }
+
+            test
+                "an abandon from a host that does not declare the table ends an open run whose head never landed, and sweeps it" {
+                let storage, cleanup, events, now, table, _, main, _, scope =
+                    sharedWorld FactTableHistoryMode.Replace
+
+                let undeclared, _ =
+                    writer.Over storage storage events (fun () -> now.Value) [] registry
+
+                try
+                    let run = stagedOn main.Writer scope table 2 20m
+
+                    match undeclared.Writer.Abandon(scope, run.RunId, "gone") |> Async.RunSynchronously with
+                    | Ok({
+                             Status = FactTableRunStatus.Abandoned _
+                         }) -> ()
+                    | other -> failtestf "%s: the abandon: %A" binding other
+
+                    match (recordOf storage scope run.RunId).Status with
+                    | FactTableRunStatus.Abandoned _ -> ()
+                    | other -> failtestf "%s: the record: %A" binding other
+
+                    Expect.isEmpty
+                        (storage.List(scope.ScopeId, layout.StagedPrefix run.RunId)
+                         |> Async.RunSynchronously)
+                        "its staged rows are swept"
+                finally
+                    cleanup ()
+            }
+
             // ─── A head that cannot be read ends nothing ─────────────────
 
             for lingering in [ false; true ] do
@@ -6265,62 +6353,6 @@ let defaultCommitPathTests =
                     isOpen storage scope landed.RunId
                     isOpen storage scope next.RunId
                     Expect.isEmpty (revenueAt host scope "a1" 1) "nothing is asserted"
-                finally
-                    cleanup ()
-            }
-
-            test
-                "an abandon from a host that does not declare the table refuses a run whose head landed, and a declaring host settles it" {
-                let storage, cleanup, blocked, now, table, hostOn, host, scope =
-                    world FactTableHistoryMode.Replace
-
-                try
-                    let landed = stagedDay host scope table 1 10m
-                    landUnsettled host scope blocked landed.RunId
-                    let undeclared = hostOn storage []
-
-                    match undeclared.Writer.Abandon(scope, landed.RunId, "gone") |> Async.RunSynchronously with
-                    | Error e ->
-                        Expect.stringContains
-                            (FactTableWriteError.describe e)
-                            "A host that declares the table must finish the commit"
-                            "the refusal says who finishes it"
-                    | Ok r -> failtestf "%s: the abandon: %A" binding r
-
-                    isOpen storage scope landed.RunId
-                    Expect.isNonEmpty (listed storage scope (layout.StagedPrefix landed.RunId)) "its rows stay"
-
-                    now.Value <- t0.AddDays 2.0
-                    let next = stagedDay host scope table 2 20m
-                    ok "the next commit" (host.Writer.Commit(scope, next.RunId)) |> ignore
-                    committedOf storage scope landed.RunId |> ignore
-                    Expect.equal (revenueAt host scope "a1" 1) [ KernelFixtures.scalar 10m ] "its facts are written"
-                finally
-                    cleanup ()
-            }
-
-            test
-                "an abandon from a host that does not declare the table ends an open run whose head never landed, and sweeps it" {
-                let storage, cleanup, _, _, table, hostOn, host, scope =
-                    world FactTableHistoryMode.Replace
-
-                try
-                    let run = stagedDay host scope table 1 10m
-                    let undeclared = hostOn storage []
-
-                    match undeclared.Writer.Abandon(scope, run.RunId, "gone") |> Async.RunSynchronously with
-                    | Ok({
-                             Status = FactTableRunStatus.Abandoned _
-                         }) -> ()
-                    | other -> failtestf "%s: the abandon: %A" binding other
-
-                    match recordOf storage scope run.RunId with
-                    | Ok(Some({
-                                  Status = FactTableRunStatus.Abandoned _
-                              })) -> ()
-                    | other -> failtestf "the record: %A" other
-
-                    Expect.isEmpty (listed storage scope (layout.StagedPrefix run.RunId)) "its rows are swept"
                 finally
                     cleanup ()
             }
