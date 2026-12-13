@@ -56,7 +56,7 @@
   --default-ring-color: var(--color-blue-500);
 }
 
-/* Client-toolkit theming tokens (Phase 221). Brand-neutral DEFAULTS that
+/* Client-toolkit theming tokens. Brand-neutral DEFAULTS that
    equal the current rendered look — referenced from Tailwind's own colour
    scale / radius so adoption is a ZERO visual change. The client toolkit
    (`Toolup.UIToolkit.Tokens` + Kpi/Data/StateViews/Forms/…) and shell read
@@ -64,7 +64,7 @@
    ToolUp.BrandKit `--bk-*` contract: colours/shape are CSS-variable-
    parameterised, never baked in. A consumer app overrides any of these in a
    :root AFTER this block to re-skin the whole client surface with no
-   rebuild; per-team branding (Phase 5e / 223) injects the colour subset
+   rebuild; per-team branding injects the colour subset
    (brand/sidebar/status + logo only — never fonts or component shape) at
    runtime. Override the VALUES, never the NAMES. */
 :root {
@@ -88,10 +88,10 @@
 /* Official v3 -> v4 compatibility base layer (upgrade guide §7). v4
    changed several element defaults that would otherwise silently restyle
    every consumer and the SDK shell. Deliberate, removable bridge —
-   retired incrementally in migration-plan Phase 5 alongside the
-   semantic-token cleanup. Does NOT mask two known minor deltas: the
-   shadow/rounded/blur scale was renamed one notch (cosmetic; fixed by
-   the Phase 5 class migration) and the space-y/divide selector changed
+   retired as call sites move to the semantic tokens. Does NOT mask two
+   known minor deltas: the shadow/rounded/blur scale was renamed one notch
+   (cosmetic; a migrated call site uses the renamed class) and
+   the space-y/divide selector changed
    (migrate those sites to flex/grid `gap`). */
 @layer base {
   *,
