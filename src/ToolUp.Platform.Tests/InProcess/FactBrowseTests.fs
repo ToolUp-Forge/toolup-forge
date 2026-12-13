@@ -5449,6 +5449,302 @@ module private LeadingRollUp =
         ]
 
 
+// ─── The gate judges a class read ────────────────────────────────────
+//
+// The class form of the platform gate, held to its contract pack in each
+// configuration the browse composes, and the verdict the store path is taken
+// on: admitted where nothing it sums is withheld and no head's verdict or
+// audit could differ from its class's, otherwise sent to the heads with the
+// reason a refusal names.
+
+module private ClassGate =
+
+    /// A team's scope, so the viewer-aware facet reads its team.
+    let resolvedAt (scopeId: string) : ResolvedScope =
+        ScopeResolution.ofStorageScope {
+            ScopeId = scopeId
+            Container = "team-" + scopeId
+            Persist = true
+        }
+
+    /// A taint-propagating source the browse may not show, and a figure
+    /// derived from it.
+    let licensed: DisclosurePolicy = {
+        PolicyRef = "licensed"
+        Mode = TaintPropagating
+        PermitSurfaces = [ FactRetrieval ]
+        ContributorScope = None
+    }
+
+    /// A policy the browse shows, by the viewer's role where the viewer-aware
+    /// facet is composed.
+    let sales: DisclosurePolicy = {
+        PolicyRef = "sales"
+        Mode = Plain
+        PermitSurfaces = [ FactRetrieval; FactBrowse ]
+        ContributorScope = None
+    }
+
+    /// A policy whose contributing party's data a disclosed figure carries.
+    let partner: DisclosurePolicy = {
+        PolicyRef = "partner"
+        Mode = Plain
+        PermitSurfaces = [ FactBrowse ]
+        ContributorScope = Some "partner-co"
+    }
+
+    let purposes: DisclosurePurposeConfig = {
+        Taxonomy = {
+            Version = "v1"
+            Purposes = [
+                {
+                    PurposeId = "analytics"
+                    Description = "Internal analytical reporting"
+                }
+                {
+                    PurposeId = "billing"
+                    Description = "Invoice preparation"
+                }
+            ]
+        }
+        AllowedBySurface = Map.ofList [ FactBrowse, [ "analytics" ] ]
+    }
+
+    let draftOf =
+        ToolUp.Platform.Tests.Contracts.IFactClassDisclosureGateContract.draftOf
+
+    /// A figure derived from a licensed source, summed beside an open figure
+    /// of the same metric and classification.
+    let taintedBesideOpen: FactDraft list = [
+        {
+            draftOf "raw" "uk" (Restricted licensed.PolicyRef) with
+                Value = Series(HostKey "dov-raw", None)
+        }
+        draftOf "revenue" "fr" Surfaceable
+        {
+            draftOf "revenue" "uk" Surfaceable with
+                Evidence = {
+                    ResultRef = None
+                    InputHashes = [ "dov-raw" ]
+                    TriggerRef = None
+                }
+        }
+    ]
+
+    let restrictedForViewer: FactDraft list = [
+        draftOf "revenue" "uk" Surfaceable
+        draftOf "margin" "uk" (Restricted sales.PolicyRef)
+    ]
+
+    let carryingPartner: FactDraft list = [
+        draftOf "revenue" "uk" Surfaceable
+        draftOf "revenue" "fr" (Restricted partner.PolicyRef)
+    ]
+
+    let viewing (user: string) (scopeId: string) (body: Async<unit>) = async {
+        use _ =
+            ToolUp.Platform.Scope.RequestViewerContext.establish (fun () ->
+                Some {
+                    UserId = UserId user
+                    ActiveTeamId = Some(TeamId scopeId)
+                    IsPlatformAdmin = false
+                })
+
+        do! body
+    }
+
+    let claiming (purpose: string) (body: Async<unit>) = async {
+        FactPurposeContext.claim purpose
+
+        try
+            do! body
+        finally
+            FactPurposeContext.clear ()
+    }
+
+    /// A harness over a fresh blob store and the platform gate `make` builds
+    /// over it, read in `within` (given the scope id).
+    let harness
+        (make: IFactStore -> IEventStore -> string -> FactDisclosureGate)
+        (within: string -> Async<unit> -> Async<unit>)
+        ()
+        : ToolUp.Platform.Tests.Contracts.IFactClassDisclosureGateContract.ClassGateHarness =
+        let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+        let store = BlobFactStore.create (InMemoryBlobStorage()) events
+        let scopeId = "t" + Guid.NewGuid().ToString("N")
+        let gate = make store events scopeId
+
+        {
+            Store = store
+            Events = events
+            Classes = gate :> IFactClassDisclosureGate
+            Rows = gate :> IHeldFactRowDisclosureGate
+            ScopeId = scopeId
+            Scope = resolvedAt scopeId
+            Surface = FactBrowse
+            Within = within scopeId
+            Reservations = None
+        }
+
+    let platform (taint: DisclosureTaintConfig option) (purpose: DisclosurePurposeConfig option) store events _ =
+        FactDisclosureGate(store, events, ?taint = taint, ?purpose = purpose)
+
+    let viewerAware store events (scopeId: string) =
+        FactDisclosureGate(store, events, taint = DisclosureTaintConfig.ofLists [ sales ] [])
+            .WithViewerAwareness(
+                {
+                    Resolver = None
+                    Sources = {
+                        OutputVisibility = fun _ -> async.Return(Ok TeamAdmins)
+                        TeamRole =
+                            fun _ userId ->
+                                async.Return(Some(if userId = "ada" then TeamRole.Admin else TeamRole.Member))
+                        IsTeam = fun s -> async.Return(String.Equals(s, scopeId))
+                    }
+                }
+            )
+        :?> FactDisclosureGate
+
+    let anywhere (_: string) (body: Async<unit>) = body
+
+    /// The platform gate's verdict over `drafts` written to a fresh harness.
+    let verdictOver
+        (h: ToolUp.Platform.Tests.Contracts.IFactClassDisclosureGateContract.ClassGateHarness)
+        (drafts: FactDraft list)
+        =
+        async {
+            let! heads =
+                drafts
+                |> List.map (fun d -> async {
+                    match! h.Store.Assert(h.Scope, d) with
+                    | Ok fact -> return HeldFactRow.ofFact fact
+                    | Error e -> return failtestf "assert failed: %s" (FactStoreError.describe e)
+                })
+                |> Async.Sequential
+
+            let mutable verdict = FactClassVerdict.Admitted
+
+            do!
+                h.Within(
+                    async {
+                        let! v =
+                            h.Classes.JudgeClasses(
+                                h.Scope,
+                                "u",
+                                h.Surface,
+                                ToolUp.Platform.Tests.Contracts.IFactClassDisclosureGateContract.classesOf (
+                                    List.ofArray heads
+                                )
+                            )
+
+                        verdict <- v
+                    }
+                )
+
+            let! audit = h.Events.ReadBySource(h.ScopeId, FactEvents.SourceModule)
+
+            return
+                verdict,
+                audit
+                |> List.filter (fun e ->
+                    List.contains e.EventType [
+                        DisclosureEvents.DeniedType
+                        DisclosureEvents.DeclassifiedType
+                        DisclosureEvents.AccessedType
+                    ])
+                |> List.length
+        }
+
+let private classGateTests =
+    let open' =
+        snd ToolUp.Platform.Tests.Contracts.IFactClassDisclosureGateContract.corpora.Head
+
+    testList "the disclosure gate judges a class read" [
+        ToolUp.Platform.Tests.Contracts.IFactClassDisclosureGateContract.tests
+            "FactDisclosureGate"
+            []
+            (ClassGate.harness (ClassGate.platform None None) ClassGate.anywhere)
+        ToolUp.Platform.Tests.Contracts.IFactClassDisclosureGateContract.tests
+            "FactDisclosureGate under a taint configuration"
+            [ "a tainted figure beside an open one", ClassGate.taintedBesideOpen ]
+            (ClassGate.harness
+                (ClassGate.platform (Some(DisclosureTaintConfig.ofLists [ ClassGate.licensed ] [])) None)
+                ClassGate.anywhere)
+        ToolUp.Platform.Tests.Contracts.IFactClassDisclosureGateContract.tests
+            "FactDisclosureGate under an inert taint configuration with a contributing party"
+            [ "a figure carrying a contributing party's data", ClassGate.carryingPartner ]
+            (ClassGate.harness
+                (ClassGate.platform (Some(DisclosureTaintConfig.ofLists [ ClassGate.partner ] [])) None)
+                ClassGate.anywhere)
+        for purpose in [ "analytics"; "billing" ] do
+            ToolUp.Platform.Tests.Contracts.IFactClassDisclosureGateContract.tests
+                (sprintf "FactDisclosureGate under a purpose taxonomy, claiming %s" purpose)
+                []
+                (ClassGate.harness (ClassGate.platform None (Some ClassGate.purposes)) (fun _ ->
+                    ClassGate.claiming purpose))
+        for user in [ "mia"; "ada" ] do
+            ToolUp.Platform.Tests.Contracts.IFactClassDisclosureGateContract.tests
+                (sprintf "FactDisclosureGate viewer-aware, for %s" user)
+                [ "a class restricted by role", ClassGate.restrictedForViewer ]
+                (ClassGate.harness ClassGate.viewerAware (ClassGate.viewing user))
+
+        testCaseAsync "the platform gate admits a read whose heads are all open, and audits nothing"
+        <| async {
+            let! verdict, rows =
+                ClassGate.verdictOver (ClassGate.harness (ClassGate.platform None None) ClassGate.anywhere ()) open'
+
+            Expect.equal verdict FactClassVerdict.Admitted "admitted"
+            Expect.equal rows 0 "no audit row"
+        }
+
+        testCaseAsync "each reason the platform gate sends a class read to the heads is named, and nothing is audited"
+        <| async {
+            let cases = [
+                "a withheld class",
+                ClassGate.harness (ClassGate.platform None None) ClassGate.anywhere,
+                snd ToolUp.Platform.Tests.Contracts.IFactClassDisclosureGateContract.corpora[1],
+                "a figure of metric 'revenue' it sums is withheld under 'Internal'"
+                "a taint configuration that can taint",
+                ClassGate.harness
+                    (ClassGate.platform (Some(DisclosureTaintConfig.ofLists [ ClassGate.licensed ] [])) None)
+                    ClassGate.anywhere,
+                open',
+                "the disclosure gate's taint configuration can taint a figure, which it decides by the figure's id"
+                "an owed access row",
+                ClassGate.harness
+                    (ClassGate.platform (Some(DisclosureTaintConfig.ofLists [ ClassGate.partner ] [])) None)
+                    ClassGate.anywhere,
+                ClassGate.carryingPartner,
+                "a figure it sums carries a contributing party's data, whose access is audited per figure"
+                "a purpose the surface refuses",
+                ClassGate.harness (ClassGate.platform None (Some ClassGate.purposes)) (fun _ ->
+                    ClassGate.claiming "billing"),
+                open',
+                "withheld under 'purpose-denied:billing (allowed: analytics)'"
+                "a class the viewer may not read",
+                ClassGate.harness ClassGate.viewerAware (ClassGate.viewing "mia"),
+                ClassGate.restrictedForViewer,
+                "a figure of metric 'margin' it sums is withheld under '"
+            ]
+
+            for name, harness, drafts, reason in cases do
+                let! verdict, rows = ClassGate.verdictOver (harness ()) drafts
+
+                match verdict with
+                | FactClassVerdict.RowsNeeded named -> Expect.stringContains named reason name
+                | FactClassVerdict.Admitted -> failtestf "%s: admitted" name
+
+                Expect.equal rows 0 (sprintf "%s: no audit row" name)
+
+            let! verdict, _ =
+                ClassGate.verdictOver
+                    (ClassGate.harness ClassGate.viewerAware (ClassGate.viewing "ada") ())
+                    ClassGate.restrictedForViewer
+
+            Expect.equal verdict FactClassVerdict.Admitted "the class the admin may read is admitted for the admin"
+        }
+    ]
+
 let tests =
     testList "Phase 895 — fact browse surface" [
         boundedTests
@@ -5474,4 +5770,5 @@ let tests =
         viewInputParityTests
         grainTests
         LeadingRollUp.tests
+        classGateTests
     ]
