@@ -61,24 +61,15 @@ Point the packer at a `docs/` folder with a `staticcorpus.json` config:
 }
 ```
 
-Then either run the CLI directly:
+Then run the CLI:
 
 ```bash
 dotnet tool install --global ToolUp.RAG.StaticCorpus.Build
 toolup-rag pack-docs --config staticcorpus.json
 ```
 
-or wire it into a project build via the packaged `.targets`:
-
-```xml
-<ItemGroup>
-  <ToolUpRagStaticCorpus Include="docs/**/*.md"
-                         Config="staticcorpus.json"
-                         Output="$(IntermediateOutputPath)docs.scidx" />
-</ItemGroup>
-```
-
-The target packs before compile and ships the `.scidx` as content.
+The package is a .NET tool, so it carries no MSBuild targets: a build that
+needs the corpus runs the command as a step of its own.
 
 ### Embedding providers
 
