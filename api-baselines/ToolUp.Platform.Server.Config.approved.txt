@@ -101,7 +101,10 @@ ToolUp.Platform.Config.ConfigResolution.sourceOf(System.String) : ToolUp.Platfor
 ToolUp.Platform.Config.ConfigResolution.tryManifestValue(System.String) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
 ToolUp.Platform.Config.ConfigResolution.tryProfileValue(System.String) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
 ToolUp.Platform.Config.ConfigResolution.tryResolve(System.String) : Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[System.String, ToolUp.Platform.Config.ConfigResolution+ConfigSource]]
+ToolUp.Platform.Config.ConfigResolution.trySupplied(System.String) : Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[System.String, ToolUp.Platform.Config.ConfigResolution+ConfigSource]]
 ToolUp.Platform.Config.ConfigResolution.tryValue(System.String) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
+ToolUp.Platform.Config.ConfigResolution.withheld() : Microsoft.FSharp.Collections.FSharpSet`1[System.String]
+ToolUp.Platform.Config.ConfigResolution.withhold(Microsoft.FSharp.Collections.FSharpSet`1[System.String]) : System.Void
 ToolUp.Platform.Config.ConfigResolution+ConfigSource (class)
 ToolUp.Platform.Config.ConfigResolution+ConfigSource.DefaultConfigSource : ToolUp.Platform.Config.ConfigResolution+ConfigSource { get }
 ToolUp.Platform.Config.ConfigResolution+ConfigSource.EnvConfigSource : ToolUp.Platform.Config.ConfigResolution+ConfigSource { get }
@@ -155,9 +158,15 @@ ToolUp.Platform.Config.ConfigResolution+ProfileSnapshotModule (class)
 ToolUp.Platform.Config.ConfigResolution+ProfileSnapshotModule.none : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Config.ConfigResolution+ProfileSnapshot] { get }
 ToolUp.Platform.Config.ConfigResolver (class)
 ToolUp.Platform.Config.ConfigResolver.DefaultManifestFileName : System.String (literal)
+ToolUp.Platform.Config.ConfigResolver.PrintConfigFlag : System.String (literal)
 ToolUp.Platform.Config.ConfigResolver.ProfileKey : System.String (literal)
+ToolUp.Platform.Config.ConfigResolver.RuleValidatorPrefix : System.String (literal)
 ToolUp.Platform.Config.ConfigResolver.SchemaKey : System.String (literal)
+ToolUp.Platform.Config.ConfigResolver.StartRefusalExitCode : System.Int32 (literal)
+ToolUp.Platform.Config.ConfigResolver.ValidateConfigFlag : System.String (literal)
+ToolUp.Platform.Config.ConfigResolver.admitRules(System.Collections.Generic.IEnumerable`1[System.String]) : System.Void
 ToolUp.Platform.Config.ConfigResolver.bootLine() : Microsoft.FSharp.Core.FSharpOption`1[System.String]
+ToolUp.Platform.Config.ConfigResolver.checkRequested(System.Collections.Generic.IEnumerable`1[System.String]) : System.Boolean
 ToolUp.Platform.Config.ConfigResolver.discover(System.String) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.FSharpOption`1[System.String], System.String]
 ToolUp.Platform.Config.ConfigResolver.hasLoaded() : System.Boolean
 ToolUp.Platform.Config.ConfigResolver.hashBytes(System.Byte[]) : System.String
@@ -165,7 +174,10 @@ ToolUp.Platform.Config.ConfigResolver.installFromCurrentDirectory() : Microsoft.
 ToolUp.Platform.Config.ConfigResolver.installOnce(System.String) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Config.ConfigResolver+ManifestLoad]
 ToolUp.Platform.Config.ConfigResolver.load(System.String) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Config.ConfigResolver+ManifestLoad], System.String]
 ToolUp.Platform.Config.ConfigResolver.parseBytes(System.String, System.Byte[]) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Config.ConfigResolver+ManifestLoad, System.String]
+ToolUp.Platform.Config.ConfigResolver.refusalOf(Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, System.String]]) : System.String
 ToolUp.Platform.Config.ConfigResolver.reset() : System.Void
+ToolUp.Platform.Config.ConfigResolver.ruleValidators() : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ConfigValidation+IConfigValidator]
+ToolUp.Platform.Config.ConfigResolver.ruleViolations() : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, System.String]]
 ToolUp.Platform.Config.ConfigResolver+ConfigManifestException (class)
 ToolUp.Platform.Config.ConfigResolver+ConfigManifestException..ctor()
 ToolUp.Platform.Config.ConfigResolver+ConfigManifestException..ctor(System.String)
@@ -174,6 +186,11 @@ ToolUp.Platform.Config.ConfigResolver+ManifestLoad (class)
 ToolUp.Platform.Config.ConfigResolver+ManifestLoad..ctor(ToolUp.Platform.Config.ConfigResolution+ManifestSnapshot, Microsoft.FSharp.Collections.FSharpList`1[System.String])
 ToolUp.Platform.Config.ConfigResolver+ManifestLoad.Snapshot : ToolUp.Platform.Config.ConfigResolution+ManifestSnapshot { get }
 ToolUp.Platform.Config.ConfigResolver+ManifestLoad.Warnings : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Platform.Config.ConfigResolver+StartRefusal (class)
+ToolUp.Platform.Config.ConfigResolver+StartRefusal.arm() : System.Void
+ToolUp.Platform.Config.ConfigResolver+StartRefusal.messageOf(System.Exception) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
+ToolUp.Platform.Config.ConfigResolver+StartRefusedException (class)
+ToolUp.Platform.Config.ConfigResolver+StartRefusedException..ctor(System.String)
 ToolUp.Platform.Config.ConfigStore (class)
 ToolUp.Platform.Config.ConfigStore.create(ToolUp.Platform.BlobStorage+IBlobStorage) : ToolUp.Platform.Config.IConfigStore
 ToolUp.Platform.Config.ConfigStore.createWithLogger(ToolUp.Platform.BlobStorage+IBlobStorage, ToolUp.Platform.ILogger) : ToolUp.Platform.Config.IConfigStore

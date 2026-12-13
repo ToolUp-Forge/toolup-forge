@@ -67,11 +67,14 @@ type StartupMode =
     /// configuration of them.
     | RunOperatorTask
 
+/// Declared beside the configuration's install (`ConfigResolver`), which
+/// reads it to withhold a setting outside its rule from a check.
 [<Literal>]
-let PrintConfigFlag = "--print-config"
+let PrintConfigFlag = ConfigResolver.PrintConfigFlag
 
+/// Declared beside the configuration's install, as `PrintConfigFlag` is.
 [<Literal>]
-let ValidateConfigFlag = "--validate-config"
+let ValidateConfigFlag = ConfigResolver.ValidateConfigFlag
 
 [<Literal>]
 let VerifyDeploymentFlag = "--verify-deployment"
@@ -256,6 +259,19 @@ let current () : StartupMode =
 [<Literal>]
 let private RedactedMarker = "<redacted>"
 
+/// The value a layer supplied for `d` (an environment variable, else the
+/// deployment configuration manifest, else a configuration profile), as a
+/// report shows it: a setting a check withholds from the readers because
+/// its value is outside its rule is still shown with that value.
+let private supplied (d: ConfigKeyDescriptor) : string option =
+    ConfigResolution.trySupplied d.EnvVar |> Option.map fst
+
+/// The layer that supplied `d`'s value, or the default.
+let private suppliedSource (d: ConfigKeyDescriptor) : ConfigResolution.ConfigSource =
+    match ConfigResolution.trySupplied d.EnvVar with
+    | Some(_, source) -> source
+    | None -> ConfigResolution.DefaultConfigSource
+
 /// The effective value of one config key for `--print-config`: whatever
 /// the resolution seam supplies (an environment variable, else the
 /// deployment configuration manifest), else the declared default tagged
@@ -263,7 +279,7 @@ let private RedactedMarker = "<redacted>"
 /// unset secret shows its (non-sensitive) default / unset marker so the
 /// operator still sees whether it took effect.
 let effectiveValue (d: ConfigKeyDescriptor) : string =
-    match ConfigResolution.tryValue d.EnvVar with
+    match supplied d with
     | None ->
         match d.Default with
         | Some def -> sprintf "%s  (default)" def
@@ -282,14 +298,24 @@ let effectiveValue (d: ConfigKeyDescriptor) : string =
 /// fact won would be a false claim, so the trailing note on the report
 /// says plainly what the column does and does not cover.
 let effectiveEntry (d: ConfigKeyDescriptor) : string * ConfigResolution.ConfigSource =
-    effectiveValue d, ConfigResolution.sourceOf d.EnvVar
+    effectiveValue d, suppliedSource d
+
+/// What the host does with the value a layer supplied for `d`, for a
+/// setting the registry declares: the reason it is outside the setting's
+/// rule (the host refuses to start with it), and the token the host reads
+/// in place of it (`ConfigKey.replacedBy`). Both `None` for a value the
+/// host reads as supplied.
+let judgement (d: ConfigKeyDescriptor) : string option * string option =
+    match ConfigKeys.tryKey d.EnvVar with
+    | Some key -> ConfigKey.ruleViolation key (supplied d), ConfigKey.replacedBy key (supplied d)
+    | None -> None, None
 
 /// The keys a report prints: every one, or under `diffOnly` only those
 /// some layer supplied a value for.
 let private shownKeys (diffOnly: bool) (keys: ConfigKeyDescriptor list) : ConfigKeyDescriptor list =
     if diffOnly then
         keys
-        |> List.filter (fun k -> ConfigResolution.sourceOf k.EnvVar <> ConfigResolution.DefaultConfigSource)
+        |> List.filter (fun k -> suppliedSource k <> ConfigResolution.DefaultConfigSource)
     else
         keys
 
@@ -363,12 +389,22 @@ let renderConfigReport (diffOnly: bool) (keys: ConfigKeyDescriptor list) : strin
         for k in shown |> List.filter (fun k -> k.Category = category) |> List.sortBy _.EnvVar do
             let value, source = effectiveEntry k
 
-            sb.AppendLine(sprintf "  %s = %s  [%s]" k.EnvVar value (ConfigResolution.ConfigSource.label source))
+            let note =
+                match judgement k with
+                | Some _, _ -> "  (outside its rule: the host refuses to start with it)"
+                | None, Some token -> sprintf "  (not recognised: the host uses the default, %s)" token
+                | None, None -> ""
+
+            sb.AppendLine(sprintf "  %s = %s  [%s]%s" k.EnvVar value (ConfigResolution.ConfigSource.label source) note)
             |> ignore
 
         sb.AppendLine "" |> ignore
 
     sb.AppendLine "Secrets are shown as <redacted>. Values marked (default) are not set by any layer."
+    |> ignore
+
+    sb.AppendLine
+        "A value marked 'outside its rule' is one the host refuses to start with (--validate-config reports it as an error); one marked 'not recognised' is replaced by the default named."
     |> ignore
 
     sb.AppendLine
@@ -446,7 +482,11 @@ let private writeOptionalString (writer: Utf8JsonWriter) (name: string) (value: 
 /// report's `[source]` column spells it) and, for a setting that is not a
 /// secret only, `value`: the resolved value, else the declared default,
 /// else null. **A secret carries no `value` member at all**, set or not,
-/// so no part of one can reach the document.
+/// so no part of one can reach the document. `outsideRule` says whether
+/// the value a layer supplied is outside the setting's rule, so the host
+/// refuses to start with it; `replacedBy` is the token the host reads in
+/// place of a supplied value it does not recognise (the setting's
+/// default), else null.
 let renderConfigReportJson (diffOnly: bool) (keys: ConfigKeyDescriptor list) : string =
     jsonDocument (fun w ->
         w.WriteString("kind", "effectiveConfiguration")
@@ -471,7 +511,8 @@ let renderConfigReportJson (diffOnly: bool) (keys: ConfigKeyDescriptor list) : s
         w.WriteStartArray "settings"
 
         for k in shownKeys diffOnly keys do
-            let source = ConfigResolution.sourceOf k.EnvVar
+            let source = suppliedSource k
+            let violation, replacedBy = judgement k
             w.WriteStartObject()
             w.WriteString("name", k.EnvVar)
             w.WriteString("category", k.Category)
@@ -480,8 +521,10 @@ let renderConfigReportJson (diffOnly: bool) (keys: ConfigKeyDescriptor list) : s
             w.WriteString("source", ConfigResolution.ConfigSource.label source)
 
             if not k.IsSecret then
-                writeOptionalString w "value" (ConfigResolution.tryValue k.EnvVar |> Option.orElse k.Default)
+                writeOptionalString w "value" (supplied k |> Option.orElse k.Default)
 
+            w.WriteBoolean("outsideRule", violation.IsSome)
+            writeOptionalString w "replacedBy" replacedBy
             w.WriteEndObject()
 
         w.WriteEndArray())

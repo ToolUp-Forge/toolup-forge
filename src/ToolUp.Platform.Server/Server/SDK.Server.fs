@@ -467,6 +467,10 @@ let compose (plan: CompositionPlan) =
     // having no manifest at all. Discovery having never run by the time
     // compose is reached is exactly that case, so it is named here rather
     // than left to be discovered as "my setting had no effect".
+    // A root that never installed its configuration through `ConfigResolver`
+    // still ends a refused start (a failed preflight) with the stated code.
+    ConfigResolver.StartRefusal.arm ()
+
     if ConfigResolver.hasLoaded () then
         ConfigResolver.bootLine () |> Option.iter resolvedLogger.Info
 
@@ -1455,7 +1459,13 @@ let compose (plan: CompositionPlan) =
         // deterministically rather than unwinding the stack. No listener binds.
         // Under `--json` the run logs nothing per validator, and the outcomes,
         // passing or failing, are printed as one JSON document instead.
+        // A setting outside its rule was withheld from the readers when the
+        // configuration was installed, so the root reached this arm; each is
+        // one more validator answering an error here.
         let json = StartupModes.jsonRequested (Environment.GetCommandLineArgs())
+
+        for validator in ConfigResolver.ruleValidators () do
+            services.AddSingleton<ConfigValidation.IConfigValidator>(validator) |> ignore
 
         try
             let outcomes =

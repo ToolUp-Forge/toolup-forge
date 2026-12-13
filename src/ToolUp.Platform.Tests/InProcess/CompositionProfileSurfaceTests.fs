@@ -5889,14 +5889,6 @@ let private hostKeys () =
     ConfigKeys.keys
     |> List.filter (fun k -> k.Category <> ConfigKeys.ToolingCategory)
 
-/// The tokens a key's value is closed over when the host refuses every other value at start, or `None`.
-let private refusedOutside (k: ConfigKeys.ConfigKey) : string list option =
-    match k.Kind with
-    | ConfigKeys.ConfigKeyKind.BoolKey(ConfigKeys.Direction.Protective, _) ->
-        Some(Set.toList ConfigKeys.trueTokens @ Set.toList ConfigKeys.falseTokens)
-    | ConfigKeys.ConfigKeyKind.EnumKey(choices, ConfigKeys.Direction.Protective, _) -> Some choices
-    | _ -> None
-
 /// One token as a pattern admitting it in any letter case: the form §P9.2 states a rule in.
 let private anyCase (token: string) =
     token
@@ -6096,8 +6088,11 @@ let environmentDocumentFindings (p: Profile) (data: JsonElement) : string list =
     let checksSection =
         sectionOf p.Document "### §P9.4 The host's checks" |> Option.defaultValue ""
 
-    if refusals.IsEmpty then
-        "the data states no start refusal, and a setting outside its rule ends the process before any check answers"
+    if refusals <> [ ConfigResolver.StartRefusalExitCode ] then
+        sprintf
+            "the data states the start refusals %A, and a refused start ends the process with %d"
+            refusals
+            ConfigResolver.StartRefusalExitCode
 
     for code in refusals do
         if not (checksSection.Contains(sprintf "`%d`" code)) then
@@ -6146,7 +6141,7 @@ let environmentSettingFindings (data: JsonElement) (keys: ConfigKeys.ConfigKey l
             if (secretSlot setting).IsSome <> k.IsSecret then
                 sprintf "%s: the data says secret %b, the registry %b" name (secretSlot setting).IsSome k.IsSecret
 
-            match refusedOutside k, rulePattern setting with
+            match ConfigKeys.ConfigKey.ruleTokens k, rulePattern setting with
             | Some _, None ->
                 sprintf "%s: the host refuses a value outside its tokens, and the data states no rule" name
             | None, Some _ -> sprintf "%s: the data states a rule for a value the host does not refuse" name
@@ -6170,7 +6165,7 @@ let environmentRuleFindings
         for setting in entries "settings" data do
             let name = str "name" setting |> Option.defaultValue "?"
 
-            match rulePattern setting, byName.TryFind name |> Option.bind refusedOutside with
+            match rulePattern setting, byName.TryFind name |> Option.bind ConfigKeys.ConfigKey.ruleTokens with
             | Some pattern, Some tokens ->
                 let admits (value: string) =
                     Regex.IsMatch(value, "^(?:" + pattern + ")$", RegexOptions.CultureInvariant)
@@ -6446,7 +6441,7 @@ let environmentConditionFindings (data: JsonElement) (keys: ConfigKeys.ConfigKey
 
     let found = [
         for k in keys do
-            match refusedOutside k with
+            match ConfigKeys.ConfigKey.ruleTokens k with
             | None -> ()
             | Some tokens ->
                 for token in tokens do

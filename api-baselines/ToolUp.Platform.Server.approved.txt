@@ -5289,6 +5289,7 @@ ToolUp.Platform.Compose.StartupModes.diffRequested(System.Collections.Generic.IE
 ToolUp.Platform.Compose.StartupModes.effectiveEntry(ToolUp.Platform.ConfigKeys+ConfigKeyDescriptor) : System.Tuple`2[System.String, ToolUp.Platform.Config.ConfigResolution+ConfigSource]
 ToolUp.Platform.Compose.StartupModes.effectiveValue(ToolUp.Platform.ConfigKeys+ConfigKeyDescriptor) : System.String
 ToolUp.Platform.Compose.StartupModes.jsonRequested(System.Collections.Generic.IEnumerable`1[System.String]) : System.Boolean
+ToolUp.Platform.Compose.StartupModes.judgement(ToolUp.Platform.ConfigKeys+ConfigKeyDescriptor) : System.Tuple`2[Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String]]
 ToolUp.Platform.Compose.StartupModes.operatorTask(System.Collections.Generic.IEnumerable`1[System.String]) : Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]]]
 ToolUp.Platform.Compose.StartupModes.operatorTaskOut(System.Collections.Generic.IEnumerable`1[System.String]) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
 ToolUp.Platform.Compose.StartupModes.printConfigReport(ToolUp.Platform.ILogger, System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ConfigKeys+ConfigKeyDescriptor]) : System.Void

@@ -1,6 +1,6 @@
 # forge composition profile
 
-This folder publishes **forge's composition profile**, `server-app-host` 8.13: the vocabulary a composition carries when
+This folder publishes **forge's composition profile**, `server-app-host` 8.14: the vocabulary a composition carries when
 forge is the evaluator it reduces to. It is a profile of the
 [App-composition wire specification](https://github.com/Fuaran-Build/fuaran-app-composition-specification), format
 version 1, which registers it in its §8.5 and names this folder as its home. forge is the evaluator Fuaran app
@@ -86,6 +86,9 @@ and the start refusal, as data. No composition changes.
 the narrative published under an address, and one narrative by its stored id. Every 8.11 composition is unchanged.
 8.13 lets a standing subscription name the page its report is read at (`page`): its narrative's latest page, or its
 permalink page, linked by the stored id of the narrative each delivery announces. Every 8.12 composition is unchanged.
+8.14 has the host's checks report what it does with a setting's value: `validate-config` reports a setting outside its
+rule as an error, `print-config` marks it and names the default that replaces a token the host does not recognise, and
+a refused start ends with code 78 on every operating system. No composition changes.
 
 ## Licence
 

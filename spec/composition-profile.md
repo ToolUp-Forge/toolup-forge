@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.13.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.14.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P9 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.13 |
+| Profile version | 8.14 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -773,6 +773,19 @@ producer's narrative serves as its latest or by permalink (§P4.123, `subscripti
 refused there too, since a delivery carries no address to select it by. Every 8.12 composition carries no `page` on a
 subscription, so it encodes byte for byte as before and is valid at 8.13 with the same verdict and the same meaning, and
 a host delivers its subscriptions as before.
+
+**8.13 → 8.14 has the host's checks report a setting outside its rule and a token it replaced.** Until 8.14 a setting
+outside its rule (§P9.2) was refused while the host resolved its configuration, before any check answered, so
+`validate-config` and `print-config` ended with the runtime's code for an unhandled error and reported nothing; and a
+token setting holding a value the host does not recognise was reported only by the warning the host logs at start. At
+8.14 `validate-config` reports each setting outside its rule as an error, naming the setting and its rule, and exits 1;
+`print-config` prints it, marked, and exits 0, and its JSON form gives each setting `outsideRule` and `replacedBy`, the
+default the host uses in place of an unrecognised token (§P9.4, §P9.7). A start that is not a check still refuses the
+setting, and a refused start ends with the one code the data states, `78`, on every operating system, in place of
+`134` on Linux and a code outside the format's range on Windows (§P9.4). No token, node kind, member or refusal class
+changes: every 8.13 composition encodes byte for byte as before and is valid at 8.14 with the same verdict and the same
+meaning. A reader of the data that keyed on `134` reads `78`, and a reader of `print-config-json` meets two members on
+each setting.
 
 ## §P2. Token vocabularies
 
@@ -4587,11 +4600,15 @@ listener. Each is one `checks` entry of the data.
   effective value and the layer that supplied it. It judges nothing and exits 0. `--diff` beside it prints only the
   settings some layer supplied. `print-config-json` prints the same as one object: `kind` is
   `effectiveConfiguration`; `manifest` (`path`, `sha256`) and `profile` (`name`, `selectedBy`) are null when none is
-  loaded; each of `settings` has `name`, `category`, `secret`, `set`, `source` and, for a setting that is not a
-  secret only, `value`.
+  loaded; each of `settings` has `name`, `category`, `secret`, `set`, `source`, for a setting that is not a secret
+  only `value`, `outsideRule` and `replacedBy`. `outsideRule` is true when the value a layer supplied is outside the
+  setting's rule (§P9.2), so the host refuses to start with it; `print-config` prints such a value as supplied and
+  still exits 0. `replacedBy` names the default the host uses in place of a token it does not recognise, for a token
+  setting it does not refuse, and is null otherwise. The text form marks each, beside the setting.
 - **`validate-config`** runs every configuration validator the composition registers and prints one line per
   validator, ok, warning or error. It exits 0 when none answered an error and 1 when one did; the host would then
-  refuse to start. `validate-config-json` prints one object: `kind` is `configValidation`; `outcome` is `pass` or
+  refuse to start. A setting outside its rule (§P9.2) is one error, its validator named `setting-rule:` and the
+  setting, its message naming the setting and its rule; a secret's value is never shown. `validate-config-json` prints one object: `kind` is `configValidation`; `outcome` is `pass` or
   `fail`; `counts` holds `ok`, `warning` and `error`; each of `validators` has `name`, `status`, `message` and
   `elapsedMs`; `profile` names the configuration profile in force, or is null.
 - **`verify-deployment`** builds the host without binding a listener, reads every verification section the
@@ -4613,14 +4630,12 @@ bend the data to hide that: the start is what the host does, measured.
 form gives a secret no `value` member at all, set or not. The JSON form of `validate-config` prints each validator's
 message exactly as the text form does, and adds no value of its own.
 
-A setting outside its rule (§P9.2), an unrecognised configuration profile, or a refused combination (§P9.2's issuer) is
-refused while the host resolves its configuration, before any check answers: the process ends with the runtime's code
-for an unhandled error and names the setting on its error stream. The data states that code once, as its one start
-refusal (environment §E7.4): `134`, the code a shell reports for the abort signal the runtime ends the process with on
-Linux. A reader therefore reports such an exit `fail`, with the refusal's prose, where it once reported it
-`inconclusive`. On Windows the runtime ends the process with code `0xE0434352`, outside the 1 to 255 the format admits,
-so a reader there still reports it `inconclusive`; a reader that holds the data checks the rule itself before it runs a
-check.
+A start that is not a check refuses a setting outside its rule (§P9.2), an unrecognised configuration profile, a
+configuration manifest it cannot load, or a refused combination (§P9.2's issuer, a validator that answered an error),
+before it binds a listener: the process names on its error stream each setting it refused, never a secret's value, and
+ends with the one code the data states as its start refusal (environment §E7.4): `78`, the configuration-error code,
+on every operating system. No check exits with it. A reader therefore reports such an exit `fail`, with the refusal's
+prose, on Linux and on Windows alike.
 
 ### §P9.5 Settings a composition names
 
@@ -4688,7 +4703,7 @@ shows each:
 | A composed section read with nothing to affirm (an empty ledger, a log with no rows) | `verify-deployment`: the section's verdict `observed`; outcome `partially-verified` |
 | A validator that judged a value weak but not wrong (an acknowledged refusal, a secret store that does not encrypt at rest, an unbound token audience) | `validate-config`: the validator's `warning` line; `validate-config-json`: its `status` `warning` and `counts.warning` |
 | A setting left on its default, where the deployment may have meant to set it | `print-config-json`: the setting's `set` false and `source` `default`; `print-config --diff` omits it |
-| A token setting holding a value the host does not recognise, which it replaced by its default | the warning the host logs at start, naming the setting and the default it used; no check reports it |
+| A token setting holding a value the host does not recognise, which it replaced by its default | `print-config-json`: the setting's `replacedBy`, the default the host uses; `print-config`: the note beside the setting; and the warning the host logs at start |
 
 
 ---
