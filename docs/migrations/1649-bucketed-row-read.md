@@ -186,6 +186,18 @@ A store without the seam gives the refusal text unchanged. A plain table series,
 that is not a view's leading roll-up, a `view:` citation re-check and the `view_<id>` tools read as
 before.
 
+Two consequences of that choice are deliberate:
+
+- **A denied representative is audited before a ceiling refusal.** When the gate denies a probed
+  representative and the head read is then refused past the ceiling, the representatives' audit rows
+  exist, where the browse before this change refused before judging anything and wrote none.
+- **A composed budget is covered by the taint condition, not checked on its own.** A
+  declassification budget charges only the crossings a taint walk finds, and the store's result is
+  never used where the taint configuration can taint. The handler cannot see whether a budget is
+  composed without a change to the disclosure gate or to a public signature, so it does not ask. The
+  live fallback test "a composed budget" pins it: the head read's answer and audit rows, and a refusal
+  naming the taint configuration.
+
 ### The ceiling
 
 On the store's path `MaxViewInputCells` counts the groups and the classifications returned, and the
