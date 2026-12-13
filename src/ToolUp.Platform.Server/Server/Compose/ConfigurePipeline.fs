@@ -34,6 +34,17 @@ open ToolUp.Platform.Audit
 // invoke the configured pipeline per cloud invocation via
 // `IServerHost.Invoke`.
 
+/// The liveness endpoint every web host serves: `200 OK` while the process
+/// is alive.
+[<Literal>]
+let LivenessPath = "/health"
+
+/// The readiness endpoint every web host serves: every registered probe,
+/// answering the worst status (`503` when one is unhealthy). The
+/// `--health` start-up mode asks it.
+[<Literal>]
+let ReadinessPath = "/ready"
+
 /// Build the `ForwardedHeadersOptions` registered when
 /// `TrustForwardedHeaders = true`, extracted so tests exercise the
 /// trust scope directly. An empty `TrustedProxyCidrs` is the
@@ -422,8 +433,8 @@ let stages: Stage list = [
                 ResponseWriter = (fun ctx report -> HealthCheckResponseWriter.writeResponse ctx report)
             )
 
-        i.App.MapHealthChecks("/health", livenessOptions) |> ignore
-        i.App.MapHealthChecks("/ready", readyOptions) |> ignore)
+        i.App.MapHealthChecks(LivenessPath, livenessOptions) |> ignore
+        i.App.MapHealthChecks(ReadinessPath, readyOptions) |> ignore)
 
     // The Giraffe router.
     stage "Router" always (fun i -> i.App.UseGiraffe(i.Router i.DevRoutes))

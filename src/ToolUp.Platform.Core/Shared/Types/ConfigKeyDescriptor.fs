@@ -381,6 +381,60 @@ module ConfigKey =
         | Ok value -> value
         | Error why -> failwith why
 
+    /// The tokens a key's rule admits, compared case-insensitively: every
+    /// spelling of a `Protective` boolean, or a `Protective` token key's
+    /// choices. A host refuses to start on any other value of the key.
+    /// `None` for a key with no rule: a `Permissive` key accepts every
+    /// value (it warns, or reads it as off), and an integer's or a text's
+    /// grammar is judged by the host's validators, not by a token set.
+    let ruleTokens (key: ConfigKey) : string list option =
+        match key.Kind with
+        | ConfigKeyKind.BoolKey(Direction.Protective, _) -> Some(Set.toList trueTokens @ Set.toList falseTokens)
+        | ConfigKeyKind.EnumKey(choices, Direction.Protective, _) -> Some choices
+        | _ -> None
+
+    /// The text a layer supplied, trimmed, with blank read as unset, as
+    /// every reader of the registry reads it.
+    let private supplied (raw: string option) : string option =
+        raw |> Option.map _.Trim() |> Option.filter (fun v -> v <> "")
+
+    let private admits (tokens: string list) (text: string) =
+        List.contains (text.ToLowerInvariant()) tokens
+
+    /// Why the value a layer supplied for `key` is outside the key's rule
+    /// (`ruleTokens`), or `None` when the key has no rule, is unset, or
+    /// holds a token the rule admits. The reason names the setting and the
+    /// rule, and the value only when the key is not a secret.
+    let ruleViolation (key: ConfigKey) (raw: string option) : string option =
+        match ruleTokens key, supplied raw with
+        | Some tokens, Some text when not (admits tokens text) ->
+            let held =
+                if key.IsSecret then
+                    sprintf "%s (a secret, whose value is not shown)" key.EnvVar
+                else
+                    sprintf "%s=%s" key.EnvVar text
+
+            Some(
+                sprintf
+                    "%s is outside the setting's rule: expected one of %s (case-insensitive). Unset it to use its default."
+                    held
+                    (String.concat ", " tokens)
+            )
+        | _ -> None
+
+    /// The token a host reads in place of the value a layer supplied for
+    /// `key`, when it replaces that value: a `Permissive` token key holding
+    /// a value outside its choices is read as its declared default, with a
+    /// warning at start. `None` when the value is read as supplied, or the
+    /// key is unset or of another kind. A composition root that binds its
+    /// own value for the key in code is read as that value instead, which
+    /// is not visible from the registry.
+    let replacedBy (key: ConfigKey) (raw: string option) : string option =
+        match key.Kind, supplied raw with
+        | ConfigKeyKind.EnumKey(choices, Direction.Permissive, Some fallback), Some text when not (admits choices text) ->
+            Some fallback
+        | _ -> None
+
     /// The untyped projection.
     let descriptor (key: ConfigKey) : ConfigKeyDescriptor = {
         EnvVar = key.EnvVar
@@ -3490,6 +3544,10 @@ let key (envVar: string) : ConfigKey =
     | Some k -> k
     | None -> failwithf "%s is not a registered config key: add a ConfigKey to ConfigKeys.keys." envVar
 
+/// The registered key named `envVar`, or `None` when no key of that name is
+/// registered.
+let tryKey (envVar: string) : ConfigKey option = Map.tryFind envVar keysByName
+
 /// The keys a deployment configuration manifest may bind, declared.
 ///
 /// A key is manifest-bindable only once its reader resolves through the
@@ -4121,8 +4179,15 @@ module ReferenceDoc =
 
         sb.AppendLine(
             sprintf
-                "Every `TOOLUP_*` environment variable the SDK reads, projected from the central config-key registry (%d keys). Most are read at startup by `ServerConfig.fromEnv` or a companion's `create`; the \"Build & tooling\" section covers the few read by the build and analyzer instead. Run `--print-config` to see the effective resolved value and source of each on a running deployment, `--print-config --diff` for the non-default values only, or `--validate-config` to run the startup preflight without booting.\n\nThe **Manifest** column says whether a deployment configuration manifest may supply the key: `yes` (its reader resolves through the config-resolution seam), `pending` (registered, but its reader has not migrated yet — the manifest would state it and nothing would read it, so the loader warns), `never` (a secret; the manifest is refused outright, set the environment variable instead), `n/a` (the key is outside the manifest's reach altogether — a build/test/analyzer variable no running server reads, or one of the two variables that name what to load, `TOOLUP_CONFIG_FILE` and `TOOLUP_PROFILE`). Precedence is consumer literal > environment variable > manifest > profile > override record > default."
+                "Every `TOOLUP_*` environment variable the SDK reads, projected from the central config-key registry (%d keys). Most are read at startup by `ServerConfig.fromEnv` or a companion's `create`; the \"Build & tooling\" section covers the few read by the build and analyzer instead. Run `--print-config` to see the effective resolved value and source of each on a running deployment, `--print-config --diff` for the non-default values only, `--validate-config` to run the startup preflight without booting, or `--health` to ask a running deployment, at the address these settings bind, whether it is ready. With `--json` each prints one JSON document as the whole of its standard output, at every log level; what the process logs as it starts goes to the error stream.\n\nThe **Manifest** column says whether a deployment configuration manifest may supply the key: `yes` (its reader resolves through the config-resolution seam), `pending` (registered, but its reader has not migrated yet — the manifest would state it and nothing would read it, so the loader warns), `never` (a secret; the manifest is refused outright, set the environment variable instead), `n/a` (the key is outside the manifest's reach altogether — a build/test/analyzer variable no running server reads, or one of the two variables that name what to load, `TOOLUP_CONFIG_FILE` and `TOOLUP_PROFILE`). Precedence is consumer literal > environment variable > manifest > profile > override record > default."
                 keys.Length
+        )
+        |> ignore
+
+        sb.AppendLine "" |> ignore
+
+        sb.AppendLine(
+            "**A value outside a setting's rule.** Where a setting's value is one of a closed set of tokens and the host refuses any other, a value outside that set is refused: a start ends with exit code 78 on every operating system and names the setting on its error stream (never a secret's value), `--validate-config` reports it as an error naming the setting and its rule and exits 1, and `--print-config` prints it marked `outside its rule` (`outsideRule` in its `--json` form). Where the host instead replaces an unrecognised token by the setting's default, it logs a warning, and `--print-config` names the default it uses (`replacedBy` in its `--json` form)."
         )
         |> ignore
 

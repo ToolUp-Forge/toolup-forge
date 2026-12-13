@@ -1759,6 +1759,8 @@ ToolUp.Platform.Compose.ConfigValidatorAggregator+ValidatorOutcome.Result : Tool
 ToolUp.Platform.Compose.ConfigValidators (class)
 ToolUp.Platform.Compose.ConfigValidators.fromEnv(Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ConfigValidation+IConfigValidator]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ConfigValidation+IConfigValidator]) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ConfigValidation+IConfigValidator]
 ToolUp.Platform.Compose.ConfigurePipeline (class)
+ToolUp.Platform.Compose.ConfigurePipeline.LivenessPath : System.String (literal)
+ToolUp.Platform.Compose.ConfigurePipeline.ReadinessPath : System.String (literal)
 ToolUp.Platform.Compose.ConfigurePipeline.buildForwardedHeadersOptions(ToolUp.Platform.ServerConfig) : Microsoft.AspNetCore.Builder.ForwardedHeadersOptions
 ToolUp.Platform.Compose.ConfigurePipeline.configurePipeline(Microsoft.AspNetCore.Builder.WebApplication, ToolUp.Platform.ServerConfig, ToolUp.Platform.ILogger, ToolUp.Platform.Infra.Metrics.IMetricsSink, ToolUp.Platform.Compose.ComposeExtensions, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Collections.FSharpList`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, System.Threading.Tasks.Task`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.AspNetCore.Http.HttpContext]]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, System.Threading.Tasks.Task`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.AspNetCore.Http.HttpContext]]]]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, System.Threading.Tasks.Task`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.AspNetCore.Http.HttpContext]]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, System.Threading.Tasks.Task`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.AspNetCore.Http.HttpContext]]]]], Microsoft.FSharp.Collections.FSharpList`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, System.Threading.Tasks.Task`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.AspNetCore.Http.HttpContext]]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, System.Threading.Tasks.Task`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.AspNetCore.Http.HttpContext]]]]]) : System.Void
 ToolUp.Platform.Compose.ConfigurePipeline.mounted(ToolUp.Platform.ServerConfig) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.ConfigurePipeline+Stage]
@@ -5274,10 +5276,15 @@ ToolUp.Platform.Compose.StartupModes.DescribeOutFlag : System.String (literal)
 ToolUp.Platform.Compose.StartupModes.DescribePanelFlag : System.String (literal)
 ToolUp.Platform.Compose.StartupModes.DescribeSectionFlag : System.String (literal)
 ToolUp.Platform.Compose.StartupModes.DiffFlag : System.String (literal)
+ToolUp.Platform.Compose.StartupModes.HealthFlag : System.String (literal)
+ToolUp.Platform.Compose.StartupModes.HealthTimeout : System.TimeSpan { get }
+ToolUp.Platform.Compose.StartupModes.HealthyExitCode : System.Int32 (literal)
 ToolUp.Platform.Compose.StartupModes.JsonFlag : System.String (literal)
 ToolUp.Platform.Compose.StartupModes.OperatorTaskFlag : System.String (literal)
 ToolUp.Platform.Compose.StartupModes.OperatorTaskOutFlag : System.String (literal)
 ToolUp.Platform.Compose.StartupModes.PrintConfigFlag : System.String (literal)
+ToolUp.Platform.Compose.StartupModes.UnhealthyExitCode : System.Int32 (literal)
+ToolUp.Platform.Compose.StartupModes.UnreachableExitCode : System.Int32 (literal)
 ToolUp.Platform.Compose.StartupModes.ValidateConfigFlag : System.String (literal)
 ToolUp.Platform.Compose.StartupModes.VerifyDeploymentFlag : System.String (literal)
 ToolUp.Platform.Compose.StartupModes.current() : ToolUp.Platform.Compose.StartupModes+StartupMode
@@ -5288,21 +5295,48 @@ ToolUp.Platform.Compose.StartupModes.detect(System.Collections.Generic.IEnumerab
 ToolUp.Platform.Compose.StartupModes.diffRequested(System.Collections.Generic.IEnumerable`1[System.String]) : System.Boolean
 ToolUp.Platform.Compose.StartupModes.effectiveEntry(ToolUp.Platform.ConfigKeys+ConfigKeyDescriptor) : System.Tuple`2[System.String, ToolUp.Platform.Config.ConfigResolution+ConfigSource]
 ToolUp.Platform.Compose.StartupModes.effectiveValue(ToolUp.Platform.ConfigKeys+ConfigKeyDescriptor) : System.String
+ToolUp.Platform.Compose.StartupModes.healthExitCode(ToolUp.Platform.Compose.StartupModes+HealthReading) : System.Int32
 ToolUp.Platform.Compose.StartupModes.jsonRequested(System.Collections.Generic.IEnumerable`1[System.String]) : System.Boolean
+ToolUp.Platform.Compose.StartupModes.judgement(ToolUp.Platform.ConfigKeys+ConfigKeyDescriptor) : System.Tuple`2[Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String]]
+ToolUp.Platform.Compose.StartupModes.noListener : ToolUp.Platform.Compose.StartupModes+HealthReading { get }
 ToolUp.Platform.Compose.StartupModes.operatorTask(System.Collections.Generic.IEnumerable`1[System.String]) : Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]]]
 ToolUp.Platform.Compose.StartupModes.operatorTaskOut(System.Collections.Generic.IEnumerable`1[System.String]) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
 ToolUp.Platform.Compose.StartupModes.printConfigReport(ToolUp.Platform.ILogger, System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ConfigKeys+ConfigKeyDescriptor]) : System.Void
 ToolUp.Platform.Compose.StartupModes.printEffectiveConfig(ToolUp.Platform.ILogger, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ConfigKeys+ConfigKeyDescriptor]) : System.Void
 ToolUp.Platform.Compose.StartupModes.printJson(System.String) : System.Void
 ToolUp.Platform.Compose.StartupModes.printValidationSummary(ToolUp.Platform.ILogger, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.ConfigValidatorAggregator+ValidatorOutcome]) : System.Void
+ToolUp.Platform.Compose.StartupModes.probeHealth(System.Net.Http.HttpClient, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.Compose.StartupModes+HealthReading]
+ToolUp.Platform.Compose.StartupModes.readinessUrl(System.String) : System.String
 ToolUp.Platform.Compose.StartupModes.renderConfigReport(System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ConfigKeys+ConfigKeyDescriptor]) : System.String
 ToolUp.Platform.Compose.StartupModes.renderConfigReportJson(System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ConfigKeys+ConfigKeyDescriptor]) : System.String
 ToolUp.Platform.Compose.StartupModes.renderEffectiveConfig(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ConfigKeys+ConfigKeyDescriptor]) : System.String
+ToolUp.Platform.Compose.StartupModes.renderHealth(ToolUp.Platform.Compose.StartupModes+HealthReading) : System.String
+ToolUp.Platform.Compose.StartupModes.renderHealthJson(ToolUp.Platform.Compose.StartupModes+HealthReading) : System.String
 ToolUp.Platform.Compose.StartupModes.renderValidationJson(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.ConfigValidatorAggregator+ValidatorOutcome]) : System.String
 ToolUp.Platform.Compose.StartupModes.renderValidationSummary(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.ConfigValidatorAggregator+ValidatorOutcome]) : System.String
 ToolUp.Platform.Compose.StartupModes+DescribeRenderer (class)
 ToolUp.Platform.Compose.StartupModes+DescribeRenderer..ctor(Microsoft.FSharp.Core.FSharpFunc`2[System.IServiceProvider, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[System.Tuple`2[System.String, System.Int32], System.String]]]]])
 ToolUp.Platform.Compose.StartupModes+DescribeRenderer.Render(System.IServiceProvider, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[System.Tuple`2[System.String, System.Int32], System.String]]
+ToolUp.Platform.Compose.StartupModes+HealthOutcome (class)
+ToolUp.Platform.Compose.StartupModes+HealthOutcome.Healthy : ToolUp.Platform.Compose.StartupModes+HealthOutcome { get }
+ToolUp.Platform.Compose.StartupModes+HealthOutcome.IsHealthy : System.Boolean { get }
+ToolUp.Platform.Compose.StartupModes+HealthOutcome.IsUnhealthy : System.Boolean { get }
+ToolUp.Platform.Compose.StartupModes+HealthOutcome.IsUnreachable : System.Boolean { get }
+ToolUp.Platform.Compose.StartupModes+HealthOutcome.Tag : System.Int32 { get }
+ToolUp.Platform.Compose.StartupModes+HealthOutcome.Unhealthy : ToolUp.Platform.Compose.StartupModes+HealthOutcome { get }
+ToolUp.Platform.Compose.StartupModes+HealthOutcome.Unreachable : ToolUp.Platform.Compose.StartupModes+HealthOutcome { get }
+ToolUp.Platform.Compose.StartupModes+HealthOutcome+Tags (class)
+ToolUp.Platform.Compose.StartupModes+HealthOutcome+Tags.Healthy : System.Int32 (literal)
+ToolUp.Platform.Compose.StartupModes+HealthOutcome+Tags.Unhealthy : System.Int32 (literal)
+ToolUp.Platform.Compose.StartupModes+HealthOutcome+Tags.Unreachable : System.Int32 (literal)
+ToolUp.Platform.Compose.StartupModes+HealthReading (class)
+ToolUp.Platform.Compose.StartupModes+HealthReading..ctor(System.String, ToolUp.Platform.Compose.StartupModes+HealthOutcome, Microsoft.FSharp.Core.FSharpOption`1[System.Int32], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String])
+ToolUp.Platform.Compose.StartupModes+HealthReading.HttpStatus : Microsoft.FSharp.Core.FSharpOption`1[System.Int32] { get }
+ToolUp.Platform.Compose.StartupModes+HealthReading.NotHealthy : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Platform.Compose.StartupModes+HealthReading.Outcome : ToolUp.Platform.Compose.StartupModes+HealthOutcome { get }
+ToolUp.Platform.Compose.StartupModes+HealthReading.Reason : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Platform.Compose.StartupModes+HealthReading.Status : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Platform.Compose.StartupModes+HealthReading.Url : System.String { get }
 ToolUp.Platform.Compose.StartupModes+OperatorTask (class)
 ToolUp.Platform.Compose.StartupModes+OperatorTask..ctor(System.String, System.String, Microsoft.FSharp.Core.FSharpFunc`2[System.IServiceProvider, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Control.FSharpAsync`1[System.Tuple`2[System.String, System.Int32]]]])
 ToolUp.Platform.Compose.StartupModes+OperatorTask.Name : System.String { get }
@@ -5310,7 +5344,9 @@ ToolUp.Platform.Compose.StartupModes+OperatorTask.Run(System.IServiceProvider, M
 ToolUp.Platform.Compose.StartupModes+OperatorTask.Summary : System.String { get }
 ToolUp.Platform.Compose.StartupModes+StartupMode (class)
 ToolUp.Platform.Compose.StartupModes+StartupMode.Describe : ToolUp.Platform.Compose.StartupModes+StartupMode { get }
+ToolUp.Platform.Compose.StartupModes+StartupMode.Health : ToolUp.Platform.Compose.StartupModes+StartupMode { get }
 ToolUp.Platform.Compose.StartupModes+StartupMode.IsDescribe : System.Boolean { get }
+ToolUp.Platform.Compose.StartupModes+StartupMode.IsHealth : System.Boolean { get }
 ToolUp.Platform.Compose.StartupModes+StartupMode.IsNormalBoot : System.Boolean { get }
 ToolUp.Platform.Compose.StartupModes+StartupMode.IsPrintConfig : System.Boolean { get }
 ToolUp.Platform.Compose.StartupModes+StartupMode.IsRunOperatorTask : System.Boolean { get }
@@ -5324,6 +5360,7 @@ ToolUp.Platform.Compose.StartupModes+StartupMode.ValidateConfig : ToolUp.Platfor
 ToolUp.Platform.Compose.StartupModes+StartupMode.VerifyDeployment : ToolUp.Platform.Compose.StartupModes+StartupMode { get }
 ToolUp.Platform.Compose.StartupModes+StartupMode+Tags (class)
 ToolUp.Platform.Compose.StartupModes+StartupMode+Tags.Describe : System.Int32 (literal)
+ToolUp.Platform.Compose.StartupModes+StartupMode+Tags.Health : System.Int32 (literal)
 ToolUp.Platform.Compose.StartupModes+StartupMode+Tags.NormalBoot : System.Int32 (literal)
 ToolUp.Platform.Compose.StartupModes+StartupMode+Tags.PrintConfig : System.Int32 (literal)
 ToolUp.Platform.Compose.StartupModes+StartupMode+Tags.RunOperatorTask : System.Int32 (literal)
