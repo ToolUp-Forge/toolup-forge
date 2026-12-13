@@ -516,6 +516,23 @@ let private substrateTests =
                     BlobPendingInviteStore((PlainBlobStorage() :> IBlobStorage), silentLogger)
                     |> ignore)
                 "the constructor refuses a backend without conditional writes"
+
+        testCase "TryCreate declines a decorator offering conditional writes over a backend without them"
+        <| fun () ->
+            let unhonoured =
+                ResilientBlobStorage.ResilientBlobStorage(
+                    PlainBlobStorage(),
+                    TransientFault.TransientFaultPolicy.identity
+                )
+                :> IBlobStorage
+
+            Expect.isNone
+                (BlobPendingInviteStore.TryCreate(unhonoured, silentLogger))
+                "the decorator says the store beneath does not honour the guarded update"
+
+            Expect.throwsT<ArgumentException>
+                (fun () -> BlobPendingInviteStore(unhonoured, silentLogger) |> ignore)
+                "the constructor refuses it as it refuses the bare backend"
     ]
 
 let private validatorTests =

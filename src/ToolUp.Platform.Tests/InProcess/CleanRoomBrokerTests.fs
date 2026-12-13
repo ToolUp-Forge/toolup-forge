@@ -299,4 +299,12 @@ let tests =
 
         IReleaseWindowContract.tests "BlobReleaseWindow" (fun () ->
             BlobReleaseWindow(InMemoryBlobStorage.InMemoryBlobStorage()) :> IReleaseWindow)
+
+        test "BlobReleaseWindow refuses a decorator offering conditional writes over a backend without them" {
+            let unhonoured = IConditionalDataObjectStoreContract.unhonouredConditionalStorage ()
+
+            Expect.throws
+                (fun () -> BlobReleaseWindow unhonoured |> ignore)
+                "the decorator says the store beneath does not honour the window's compare-and-swap"
+        }
     ]

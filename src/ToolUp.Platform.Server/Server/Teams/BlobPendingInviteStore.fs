@@ -115,9 +115,9 @@ type BlobPendingInviteStore
     ) =
 
     do
-        match box storage with
-        | :? IConditionalBlobStorage -> ()
-        | _ ->
+        match ConditionalBlobStorage.tryOf storage with
+        | Some _ -> ()
+        | None ->
             invalidArg
                 (nameof storage)
                 "BlobPendingInviteStore needs a backend implementing IConditionalBlobStorage; use BlobPendingInviteStore.TryCreate to probe, or InMemoryPendingInviteStore for a single instance"
@@ -192,10 +192,9 @@ type BlobPendingInviteStore
             auditLog: IAuditLog,
             expiryNotifier: ((string * PendingInviteByEmail) list -> Async<unit>) option
         ) : IPendingInviteStore option =
-        match box blobs with
-        | :? IConditionalBlobStorage ->
-            Some(BlobPendingInviteStore(blobs, logger, auditLog, expiryNotifier) :> IPendingInviteStore)
-        | _ -> None
+        match ConditionalBlobStorage.tryOf blobs with
+        | Some _ -> Some(BlobPendingInviteStore(blobs, logger, auditLog, expiryNotifier) :> IPendingInviteStore)
+        | None -> None
 
     /// Probing form with the default hooks (no audit log, no notifier).
     static member TryCreate(blobs: IBlobStorage, logger: ILogger) : IPendingInviteStore option =

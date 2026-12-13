@@ -62,10 +62,11 @@ open ToolUp.Platform.BlobStorage
 //     unreadable / corrupt rules still hold there; only the lost-update
 //     guarantee is gone, which is what the warning says.
 //
-// The capability is CONFIRMED, not assumed. A type test on
-// `IConditionalBlobStorage` is necessary but not sufficient: a forwarding
-// decorator can implement the interface over an inner store that does not,
-// and answer every conditional call with `ConditionalWriteFailure`. So the
+// The capability is CONFIRMED, not assumed. `ConditionalBlobStorage.tryOf`
+// is necessary but not sufficient: it hears a decorator that says the store
+// beneath does not honour the seam, but a forwarding decorator that does not
+// say so can implement the interface over an inner store that does not, and
+// answer every conditional call with `ConditionalWriteFailure`. So the
 // first operation of an instance asks one side-effect-free question the
 // seam's contract answers exactly — `IfMatch` against a blob that does not
 // exist, which a conditional backend refuses with `ETagMismatch None`
@@ -232,10 +233,7 @@ type BlobDocumentStore<'T>(storage: IBlobStorage, codec: BlobCodec<'T>, logger: 
 
     let maxRetries = max 0 options.MaxRetries
 
-    let cas =
-        match box storage with
-        | :? IConditionalBlobStorage as c -> Some c
-        | _ -> None
+    let cas = ConditionalBlobStorage.tryOf storage
 
     // Benign races on both flags: the worst case is one extra probe or one
     // extra warning, never a wrong write.

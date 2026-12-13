@@ -498,6 +498,17 @@ let ledgerContractTests =
                 "CONTROL — a conditional backend still builds, so the refusal is a check and not a blanket"
         }
 
+        test "the blob ledger refuses a decorator offering conditional writes over a backend without them" {
+            let unhonoured =
+                ToolUp.Platform.Tests.Contracts.IConditionalDataObjectStoreContract.unhonouredConditionalStorage ()
+
+            Expect.throwsT<ArgumentException>
+                (fun () -> BlobPrivacyBudgetLedger unhonoured |> ignore)
+                "the decorator says the store beneath does not honour the reservation's compare-and-swap"
+
+            Expect.isNone (BlobPrivacyBudgetLedger.TryCreate unhonoured) "…and the probing form declines it"
+        }
+
         test "the no-op default never refuses and says plainly that it accounts nothing" {
             let ledger = NoPrivacyBudgetLedger() :> IPrivacyBudgetLedger
 

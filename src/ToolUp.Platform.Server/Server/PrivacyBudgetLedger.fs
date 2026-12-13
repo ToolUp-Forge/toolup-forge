@@ -586,9 +586,9 @@ type BlobPrivacyBudgetLedger(blobs: IBlobStorage, now: unit -> DateTimeOffset) =
     let maxAttempts = 8
 
     let cas =
-        match box blobs with
-        | :? IConditionalBlobStorage as c -> c
-        | _ ->
+        match ConditionalBlobStorage.tryOf blobs with
+        | Some c -> c
+        | None ->
             invalidArg
                 "blobs"
                 "BlobPrivacyBudgetLedger requires an IBlobStorage that also implements IConditionalBlobStorage (conditional writes). The compare-and-swap reservation is the entire budget defence — a download-modify-upload fallback would race exactly where two concurrent queries spend the same remaining epsilon. Use InMemoryPrivacyBudgetLedger for a single-instance receiver, or a backend with conditional-write support."
@@ -700,9 +700,9 @@ type BlobPrivacyBudgetLedger(blobs: IBlobStorage, now: unit -> DateTimeOffset) =
     /// otherwise — the probing form, for a compose path that would
     /// rather fall back to `InMemoryPrivacyBudgetLedger` than fail.
     static member TryCreate(blobs: IBlobStorage) : IPrivacyBudgetLedger option =
-        match box blobs with
-        | :? IConditionalBlobStorage -> Some(BlobPrivacyBudgetLedger blobs :> IPrivacyBudgetLedger)
-        | _ -> None
+        match ConditionalBlobStorage.tryOf blobs with
+        | Some _ -> Some(BlobPrivacyBudgetLedger blobs :> IPrivacyBudgetLedger)
+        | None -> None
 
     interface IPrivacyBudgetLedger with
         member _.IsDurable = true

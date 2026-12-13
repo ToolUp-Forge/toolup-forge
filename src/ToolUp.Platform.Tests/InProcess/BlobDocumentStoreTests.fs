@@ -103,6 +103,51 @@ type private LyingConditionalStorage(inner: InMemoryBlobStorage) =
         member _.Erase(container, prefix, policy, dryRun) =
             plain.Erase(container, prefix, policy, dryRun)
 
+/// Offers the conditional seam but says the store beneath does not honour
+/// it, counting the conditional calls that reach it anyway.
+type private UnhonouredConditionalStorage(inner: InMemoryBlobStorage) =
+    let plain = inner :> IBlobStorage
+    let mutable calls = 0
+
+    /// The calls that reached the conditional members.
+    member _.Calls = calls
+
+    interface IConditionalWriteCapability with
+        member _.HonoursConditionalWrites = false
+
+    interface IConditionalBlobStorage with
+        member _.DownloadWithETag(_, _) = async {
+            Interlocked.Increment(&calls) |> ignore
+            return Error "not honoured"
+        }
+
+        member _.UploadWithETag(_, _, _, _) = async {
+            Interlocked.Increment(&calls) |> ignore
+            return Error(ConditionalWriteFailure "not honoured")
+        }
+
+    interface IBlobStorage with
+        member _.CanComposeFrom = false
+
+        member _.ComposeFrom(_, _, _) =
+            ToolUp.Platform.BlobStorage.composeNotSupported "test double"
+
+        member _.Download(container, blobName) = plain.Download(container, blobName)
+
+        member _.Upload(container, blobName, content) =
+            plain.Upload(container, blobName, content)
+
+        member _.Delete(container, blobName) = plain.Delete(container, blobName)
+        member _.List(container, prefix) = plain.List(container, prefix)
+        member _.Exists(container, blobName) = plain.Exists(container, blobName)
+        member _.GetMetadata(container, blobName) = plain.GetMetadata(container, blobName)
+
+        member _.DownloadRange(container, blobName, offset, length) =
+            plain.DownloadRange(container, blobName, offset, length)
+
+        member _.Erase(container, prefix, policy, dryRun) =
+            plain.Erase(container, prefix, policy, dryRun)
+
 let private scope = ScopeKey.Team(TeamId "t-docs")
 let private container = ScopeKey.container scope
 let private path name = DocPath.ofString $"docs/{name}.json"
@@ -191,6 +236,18 @@ let tests =
 
             let lying = storeOver (LyingConditionalStorage backing)
             Expect.equal (lying.Update(scope, path "b", increment) |> run) (Ok()) "it falls back to a plain write"
+        }
+
+        test "a decorator that says its store beneath does not honour the seam is never asked" {
+            let unhonoured = UnhonouredConditionalStorage(InMemoryBlobStorage())
+            let docs = storeOver unhonoured
+
+            Expect.isFalse
+                (docs.SupportsConditionalWrites(scope, path "a") |> run)
+                "the capability answer is no conditional writes"
+
+            Expect.equal (docs.Update(scope, path "a", increment) |> run) (Ok()) "the update takes the plain write"
+            Expect.equal unhonoured.Calls 0 "no conditional call reached the decorator, not even the probe"
         }
 
         test "List reports a verdict per blob: good rows Ok, a bad blob an Error row, none dropped" {

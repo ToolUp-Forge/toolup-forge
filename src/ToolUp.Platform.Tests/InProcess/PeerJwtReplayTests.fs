@@ -316,6 +316,17 @@ let guardTests =
             Expect.throws
                 (fun () -> BlobPeerReplayGuard plain |> ignore)
                 "the direct constructor fails loudly at compose time, not silently at the first claim"
+
+        testCase "the blob guard refuses a decorator offering conditional writes over a backend without them"
+        <| fun _ ->
+            let unhonoured =
+                ToolUp.Platform.Tests.Contracts.IConditionalDataObjectStoreContract.unhonouredConditionalStorage ()
+
+            Expect.isNone (BlobPeerReplayGuard.TryCreate unhonoured) "the decorator says the claim is not honoured"
+
+            Expect.throws
+                (fun () -> BlobPeerReplayGuard unhonoured |> ignore)
+                "the direct constructor refuses it as it refuses the bare backend"
     ]
 
 // ─── Replay defence through the provider ─────────────────────────────

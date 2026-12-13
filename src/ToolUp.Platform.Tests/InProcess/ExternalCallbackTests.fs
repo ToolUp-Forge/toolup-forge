@@ -129,6 +129,16 @@ let private storeTests =
                 "while a conditional backend is accepted"
         }
 
+        test "the blob store REFUSES a decorator offering conditional writes over a backend without them" {
+            let unhonoured = IConditionalDataObjectStoreContract.unhonouredConditionalStorage ()
+
+            Expect.throwsT<ArgumentException>
+                (fun () -> BlobExternalHandleStore unhonoured |> ignore)
+                "the decorator says the store beneath does not honour the compare-and-set"
+
+            Expect.isNone (BlobExternalHandleStore.TryCreate unhonoured) "and the probing form returns None"
+        }
+
         test "GP 4 — a record forged into the wrong scope partition does not resolve" {
             // The falsifiable form of the scope cross-check: write a
             // record whose own `ScopeId` disagrees with the partition it

@@ -335,9 +335,9 @@ type BlobExternalHandleStore(blobs: IBlobStorage, now: unit -> DateTime) =
     let indexPrefix = "external-compute/handle-index/"
 
     do
-        match box blobs with
-        | :? IConditionalBlobStorage -> ()
-        | _ ->
+        match ConditionalBlobStorage.tryOf blobs with
+        | Some _ -> ()
+        | None ->
             invalidArg
                 "blobs"
                 "BlobExternalHandleStore requires an IBlobStorage that also implements IConditionalBlobStorage (conditional writes). The MarkTerminal compare-and-set is the entire exactly-once guarantee — a download-modify-upload fallback races exactly where a completion callback and the reconciliation poll meet, and losing that race resolves one unit of work twice. Use InMemoryExternalHandleStore for a single-instance deployment, or a backend with conditional-write support."
@@ -395,9 +395,9 @@ type BlobExternalHandleStore(blobs: IBlobStorage, now: unit -> DateTime) =
     /// otherwise — the probing form, for a compose path that falls back
     /// to `InMemoryExternalHandleStore` rather than failing the boot.
     static member TryCreate(blobs: IBlobStorage) : IExternalHandleStore option =
-        match box blobs with
-        | :? IConditionalBlobStorage -> Some(BlobExternalHandleStore blobs :> IExternalHandleStore)
-        | _ -> None
+        match ConditionalBlobStorage.tryOf blobs with
+        | Some _ -> Some(BlobExternalHandleStore blobs :> IExternalHandleStore)
+        | None -> None
 
     interface IExternalHandleStore with
         member _.IsDistributed = true

@@ -575,9 +575,9 @@ type BlobWorkerKeyRegistry(blobs: IBlobStorage, now: unit -> DateTime) =
     let prefix = "external-compute/worker-keys/"
 
     do
-        match box blobs with
-        | :? IConditionalBlobStorage -> ()
-        | _ ->
+        match ConditionalBlobStorage.tryOf blobs with
+        | Some _ -> ()
+        | None ->
             invalidArg
                 "blobs"
                 "BlobWorkerKeyRegistry requires an IBlobStorage that also implements IConditionalBlobStorage (conditional writes). Every mutation is a read-decide-write whose decision is a security decision — is this key revoked, does this material match — and a download-modify-upload fallback lets a concurrent first-contact enrolment overwrite a revocation and re-open a compromised key. Use InMemoryWorkerKeyRegistry for a single-instance deployment, or a blob backend with conditional-write support."
@@ -604,9 +604,9 @@ type BlobWorkerKeyRegistry(blobs: IBlobStorage, now: unit -> DateTime) =
     /// otherwise — the probing form, for a compose path that falls back to
     /// the in-memory registry rather than failing the boot.
     static member TryCreate(blobs: IBlobStorage) : IWorkerKeyRegistry option =
-        match box blobs with
-        | :? IConditionalBlobStorage -> Some(BlobWorkerKeyRegistry blobs :> IWorkerKeyRegistry)
-        | _ -> None
+        match ConditionalBlobStorage.tryOf blobs with
+        | Some _ -> Some(BlobWorkerKeyRegistry blobs :> IWorkerKeyRegistry)
+        | None -> None
 
     /// Read-decide-write as one guarded update of the key's document,
     /// replayed on a genuine concurrent write and bounded, so a

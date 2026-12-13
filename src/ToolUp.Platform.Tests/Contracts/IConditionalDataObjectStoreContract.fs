@@ -121,6 +121,16 @@ type PlainBlobStorage(inner: InMemoryBlobStorage) =
         member _.Erase(container, prefix, policy, dryRun) =
             blob.Erase(container, prefix, policy, dryRun)
 
+/// A decorator that offers the ETag seam over a store without it, and so
+/// answers "not honoured" through `IConditionalWriteCapability`: a type
+/// test sees conditional writes here, `ConditionalBlobStorage.tryOf` none.
+let unhonouredConditionalStorage () : IBlobStorage =
+    ResilientBlobStorage.ResilientBlobStorage(
+        PlainBlobStorage(InMemoryBlobStorage()),
+        TransientFault.TransientFaultPolicy.identity
+    )
+    :> IBlobStorage
+
 let private scope () =
     "team-" + Guid.NewGuid().ToString("N").Substring(0, 8)
 
@@ -389,6 +399,25 @@ let tests (name: string) (factory: IBlobStorage -> IDataObjectStore) =
 
             let! current = deleteIf store s "o1" 2
             Expect.isOk current "the current expectation removes the object"
+        }
+
+        testCaseAsync "over a decorator whose store beneath has no ETag seam, save and delete take the path without it"
+        <| async {
+            let store = factory (unhonouredConditionalStorage ())
+            let s = scope ()
+            let! first = saveIf store s "o1" "v1" 0
+            Expect.isOk first "the save does not ask the decorator for a claim it cannot honour"
+            let! second = saveIf store s "o1" "v2" 1
+            Expect.isOk second "nor does the next one"
+
+            let! stale = saveIf store s "o1" "stale" 1
+
+            match stale with
+            | Error(ConditionalSaveError.VersionConflict(1, 2)) -> ()
+            | other -> failtestf "expected VersionConflict(1, 2), got %A" other
+
+            let! current = deleteIf store s "o1" 2
+            Expect.isOk current "the delete does not ask the decorator for a claim either"
         }
 
         testCaseAsync "a StrictlyVersioned object refuses the conditional delete exactly as it refuses Delete"

@@ -678,9 +678,9 @@ type BlobFeedStateStore(blobs: IBlobStorage) =
     let prefix = "signal-feeds/"
 
     let cas =
-        match box blobs with
-        | :? IConditionalBlobStorage as c -> c
-        | _ ->
+        match ConditionalBlobStorage.tryOf blobs with
+        | Some c -> c
+        | None ->
             invalidArg
                 "blobs"
                 "BlobFeedStateStore requires an IBlobStorage that also implements IConditionalBlobStorage (conditional writes). The compare-and-swap on the feed cursor is what stops two concurrent ticks committing an emission over one another — a double delivery and a double epsilon spend. Use InMemoryFeedStateStore for a single-instance runner, or a backend with conditional-write support."
@@ -724,9 +724,9 @@ type BlobFeedStateStore(blobs: IBlobStorage) =
     /// otherwise — the probing form, for a compose path that would
     /// rather fall back than fail.
     static member TryCreate(blobs: IBlobStorage) : IFeedStateStore option =
-        match box blobs with
-        | :? IConditionalBlobStorage -> Some(BlobFeedStateStore blobs :> IFeedStateStore)
-        | _ -> None
+        match ConditionalBlobStorage.tryOf blobs with
+        | Some _ -> Some(BlobFeedStateStore blobs :> IFeedStateStore)
+        | None -> None
 
     interface IFeedStateStore with
         member _.IsDurable = true

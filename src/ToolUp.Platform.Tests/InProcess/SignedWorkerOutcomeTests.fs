@@ -572,6 +572,21 @@ let private registryStructureTests =
                 "while a conditional backend is accepted"
         }
 
+        test "the blob registry REFUSES a decorator offering conditional writes over a backend without them" {
+            let unhonoured =
+                ResilientBlobStorage.ResilientBlobStorage(
+                    plainBlobStorage (),
+                    TransientFault.TransientFaultPolicy.identity
+                )
+                :> IBlobStorage
+
+            Expect.throwsT<ArgumentException>
+                (fun () -> BlobWorkerKeyRegistry unhonoured |> ignore)
+                "the decorator says the store beneath does not honour the guarded update"
+
+            Expect.isNone (BlobWorkerKeyRegistry.TryCreate unhonoured) "and the probing form returns None"
+        }
+
         test "the blob registry survives a new registry instance over the same storage" {
             // Durability, asserted the only way that means anything: a
             // fresh instance over the same blobs.

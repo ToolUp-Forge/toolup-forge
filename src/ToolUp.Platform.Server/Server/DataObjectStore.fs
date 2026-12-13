@@ -1151,9 +1151,9 @@ type DataObjectStore(blobStorage: IBlobStorage, ?logger: ILogger) =
     // one creates `v{N+1}.json` and the other is told the slot is taken.
     // No lock, no lease, no sweeper — the blob store's own atomicity.
     //
-    // Residual window when `blobStorage` is NOT an
-    // `IConditionalBlobStorage` (a custom backend that predates Phase
-    // 600): the head compare still runs, but the metadata upload is
+    // Residual window when `blobStorage` takes no conditional writes
+    // (`ConditionalBlobStorage.tryOf` answers `None`: a custom backend
+    // without the seam, or a decorator over one): the head compare still runs, but the metadata upload is
     // unconditional, so two racers that both read head = N inside the
     // window between that read and the upload both write `v{N+1}.json`
     // and the later one overwrites the earlier — the unconditional
@@ -1213,8 +1213,8 @@ type DataObjectStore(blobStorage: IBlobStorage, ?logger: ILogger) =
                             let bytes = Json.serialize dataObject
                             let blobName = versionBlobName objectId nextVersion
 
-                            match blobStorage with
-                            | :? IConditionalBlobStorage as cas ->
+                            match ConditionalBlobStorage.tryOf blobStorage with
+                            | Some cas ->
                                 let! upload = cas.UploadWithETag(container, blobName, bytes, IfAbsent)
 
                                 match upload with
@@ -1266,7 +1266,7 @@ type DataObjectStore(blobStorage: IBlobStorage, ?logger: ILogger) =
                                     // is (or is becoming) `nextVersion`.
                                     return Error(ConditionalSaveError.VersionConflict(expectedVersion, nextVersion))
                                 | Error(ConditionalWriteFailure msg) -> return Error(SaveFailed(StorageFailure msg))
-                            | _ ->
+                            | None ->
                                 let! upload = blobStorage.Upload(container, blobName, bytes)
 
                                 return
@@ -1296,8 +1296,8 @@ type DataObjectStore(blobStorage: IBlobStorage, ?logger: ILogger) =
         // its side, by checking the version it expected still exists once
         // it holds the claim (see there).
         //
-        // Residual window when `blobStorage` is NOT an
-        // `IConditionalBlobStorage`: the head compare still runs, but no
+        // Residual window when `blobStorage` takes no conditional writes:
+        // the head compare still runs, but no
         // slot can be claimed, so the removal is the unconditional
         // `Delete`'s — one round trip between the head read and the
         // removal, exactly as `SaveIfVersion` documents for its own
@@ -1346,8 +1346,8 @@ type DataObjectStore(blobStorage: IBlobStorage, ?logger: ILogger) =
                         // any version blob the store refused to remove.
                         let removeListed () = removeVersionBlobs container versions
 
-                        match blobStorage with
-                        | :? IConditionalBlobStorage as cas ->
+                        match ConditionalBlobStorage.tryOf blobStorage with
+                        | Some cas ->
                             let claimName = versionBlobName objectId (expectedVersion + 1)
                             let! claim = cas.UploadWithETag(container, claimName, deleteClaimBytes, IfAbsent)
 
@@ -1399,7 +1399,7 @@ type DataObjectStore(blobStorage: IBlobStorage, ?logger: ILogger) =
                                 | Choice2Of2 ex ->
                                     stuckClaim |> Option.iter (sprintf "DeleteIfVersion: %s" >> logWarn)
                                     return Error(DeleteFailed(StorageFailure ex.Message))
-                        | _ ->
+                        | None ->
                             let! removal = removeListed () |> Async.Catch
 
                             match removal with

@@ -1388,4 +1388,15 @@ let stateStoreTests =
 
             Expect.isNone (BlobFeedStateStore.TryCreate plain) "…and the probing form says so without throwing"
         }
+
+        test "a decorator offering conditional writes over a backend without them is refused too" {
+            let unhonoured =
+                ToolUp.Platform.Tests.Contracts.IConditionalDataObjectStoreContract.unhonouredConditionalStorage ()
+
+            Expect.throws
+                (fun () -> BlobFeedStateStore unhonoured |> ignore)
+                "the decorator says the store beneath does not honour the compare-and-swap"
+
+            Expect.isNone (BlobFeedStateStore.TryCreate unhonoured) "…and the probing form declines it"
+        }
     ]

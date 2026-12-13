@@ -182,8 +182,8 @@ type PasskeyCredentialStore(blobs: IBlobStorage) =
     /// rest get `Ok false`. A store without conditional writes cannot make
     /// that promise, so it refuses rather than guessing.
     member private _.CreateOnly(blobName: string, userId: UserId) : Async<Result<bool, string>> = async {
-        match box blobs with
-        | :? IConditionalBlobStorage as cas ->
+        match ConditionalBlobStorage.tryOf blobs with
+        | Some cas ->
             let marker =
                 JsonSerializer.Serialize(
                     {|
@@ -196,7 +196,7 @@ type PasskeyCredentialStore(blobs: IBlobStorage) =
             | Ok _ -> return Ok true
             | Error(ETagMismatch _) -> return Ok false
             | Error(ConditionalWriteFailure message) -> return Error message
-        | _ ->
+        | None ->
             return
                 Error
                     "passkey enrolment needs a blob store with conditional writes (IConditionalBlobStorage), so that a one-time grant is spent exactly once across replicas"

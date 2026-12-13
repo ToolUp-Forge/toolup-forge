@@ -196,6 +196,22 @@ let tests =
             | Error e -> Expect.stringContains (e.ToLowerInvariant()) "counter" "rejection cites the counter regression"
         }
 
+        testCaseAsync "a decorator offering conditional writes over a store without them is refused as that store is"
+        <| async {
+            let creds =
+                PasskeyCredentialStore(IConditionalDataObjectStoreContract.unhonouredConditionalStorage ())
+
+            let! consumed = creds.ConsumeBootstrap(UserId "alice")
+
+            match consumed with
+            | Error e ->
+                Expect.stringContains
+                    e
+                    "needs a blob store with conditional writes"
+                    "the store refuses before asking the decorator for a create it cannot honour"
+            | Ok() -> failtest "a create-only spend over a store without conditional writes must be refused"
+        }
+
         // ── 443.B — invite gating ──
         testCase "registration is invite-gated by default"
         <| fun _ ->

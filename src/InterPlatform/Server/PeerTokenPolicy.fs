@@ -202,9 +202,9 @@ type BlobPeerReplayGuard(blobs: IBlobStorage, now: unit -> DateTimeOffset) =
     let prefix = "peers/replay/"
 
     let cas =
-        match box blobs with
-        | :? IConditionalBlobStorage as c -> c
-        | _ ->
+        match ConditionalBlobStorage.tryOf blobs with
+        | Some c -> c
+        | None ->
             invalidArg
                 "blobs"
                 "BlobPeerReplayGuard requires an IBlobStorage that also implements IConditionalBlobStorage (conditional writes). The atomic IfAbsent claim is the entire replay defence — an Exists-then-Upload fallback would race exactly where a concurrent replay lands. Use InMemoryPeerReplayGuard for a single-instance receiver, or a backend with conditional-write support."
@@ -262,9 +262,9 @@ type BlobPeerReplayGuard(blobs: IBlobStorage, now: unit -> DateTimeOffset) =
     /// otherwise — the probing form, for a compose path that wants to
     /// fall back to `InMemoryPeerReplayGuard` rather than fail.
     static member TryCreate(blobs: IBlobStorage) : IPeerReplayGuard option =
-        match box blobs with
-        | :? IConditionalBlobStorage -> Some(BlobPeerReplayGuard blobs :> IPeerReplayGuard)
-        | _ -> None
+        match ConditionalBlobStorage.tryOf blobs with
+        | Some _ -> Some(BlobPeerReplayGuard blobs :> IPeerReplayGuard)
+        | None -> None
 
     interface IPeerReplayGuard with
         member _.IsDistributed = true

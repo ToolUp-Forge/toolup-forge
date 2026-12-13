@@ -271,9 +271,9 @@ type BlobReleaseWindow(blobs: IBlobStorage) =
     let maxAttempts = 8
 
     let cas =
-        match box blobs with
-        | :? IConditionalBlobStorage as c -> c
-        | _ ->
+        match ConditionalBlobStorage.tryOf blobs with
+        | Some c -> c
+        | None ->
             invalidArg
                 "blobs"
                 "BlobReleaseWindow requires an IBlobStorage that also implements IConditionalBlobStorage (conditional writes). The compare-and-swap is what stops two near-duplicate submissions both being compared with a window that holds neither. Use InMemoryReleaseWindow for a single-instance holder, or a backend with conditional-write support."
