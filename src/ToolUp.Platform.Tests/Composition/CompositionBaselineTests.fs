@@ -355,29 +355,21 @@ let private renderRuleManifestDelta (baseline: RuleManifestWireDocument) (curren
 
 // ── The gate ──
 
-/// Why the committed composition baseline is not what the renderer writes,
-/// or `None` when it is. The committed text must equal the render: a
-/// structural difference is reported through `CompositionDiff`, and any
-/// other difference (a schema step, or a recorded field the diff does not
-/// cover) as a stale baseline naming its first differing line.
-let private baselineVerdict (committed: string) (rendered: string) : string option =
+/// Why a committed golden file is not what its renderer writes, or `None`
+/// when it is. The committed text must equal the render: `structural` reads
+/// the committed text and reports a difference the gate's own diff sees,
+/// and any other difference (a schema step, a recorded field the diff does
+/// not cover, a re-rendered layout) is a stale baseline naming its first
+/// differing line. Line endings are not a difference.
+let private textVerdict (file: string) (structural: string -> string option) (committed: string) (rendered: string) =
     let committed = committed.Replace("\r\n", "\n")
 
     if committed = rendered then
         None
     else
-        let delta =
-            CompositionDiff.diff
-                (JsonSerializer.Deserialize<CompositionManifest>(committed, jsonOptions))
-                (JsonSerializer.Deserialize<CompositionManifest>(rendered, jsonOptions))
-
-        if not (CompositionDiff.isEmpty delta) then
-            Some(
-                sprintf
-                    "Composition drift vs the committed baseline:\n%s\n\nIf this change is intentional, regenerate the baseline (TOOLUP_APPROVE=composition) and commit the composition-baseline.json edit in the same PR so the change is reviewed."
-                    (CompositionDiff.render delta)
-            )
-        else
+        match structural committed with
+        | Some failure -> Some failure
+        | None ->
             let before = committed.Split '\n'
             let after = rendered.Split '\n'
 
@@ -390,11 +382,121 @@ let private baselineVerdict (committed: string) (rendered: string) : string opti
 
             Some(
                 sprintf
-                    "The committed composition baseline is not what the renderer writes (first difference at line %d: committed `%s`, rendered `%s`). The structural diff is empty, so a schema step or a recorded field it does not cover moved. Regenerate the baseline (TOOLUP_APPROVE=composition) and commit the composition-baseline.json edit in the same PR."
+                    "The committed %s is not what the renderer writes (first difference at line %d: committed `%s`, rendered `%s`). The structural diff is empty, so a schema step or a recorded field it does not cover moved. Regenerate the baseline (TOOLUP_APPROVE=composition) and commit the %s edit in the same PR."
+                    file
                     (line + 1)
                     ((at before line).Trim())
                     ((at after line).Trim())
+                    file
             )
+
+/// Why the committed composition baseline is not what the renderer writes,
+/// or `None` when it is; a structural difference is reported through
+/// `CompositionDiff`.
+let private baselineVerdict (committed: string) (rendered: string) : string option =
+    textVerdict
+        "composition-baseline.json"
+        (fun committed ->
+            let delta =
+                CompositionDiff.diff
+                    (JsonSerializer.Deserialize<CompositionManifest>(committed, jsonOptions))
+                    (JsonSerializer.Deserialize<CompositionManifest>(rendered, jsonOptions))
+
+            if CompositionDiff.isEmpty delta then
+                None
+            else
+                Some(
+                    sprintf
+                        "Composition drift vs the committed baseline:\n%s\n\nIf this change is intentional, regenerate the baseline (TOOLUP_APPROVE=composition) and commit the composition-baseline.json edit in the same PR so the change is reviewed."
+                        (CompositionDiff.render delta)
+                ))
+        committed
+        rendered
+
+/// The event-topology baseline's verdict over `topology`'s render.
+let private topologyVerdict (topology: EventTopology) (committed: string) : string option =
+    textVerdict
+        "event-topology-baseline.json"
+        (fun committed ->
+            let baseline =
+                JsonSerializer.Deserialize<EventTopologyWireEntry list>(committed, jsonOptions)
+                |> EventTopology.ofWire
+
+            let delta = EventTopology.diff baseline topology
+
+            if EventTopology.isEmptyDelta delta then
+                None
+            else
+                Some(
+                    sprintf
+                        "Event-topology drift vs the committed baseline:\n%s\n\nIf this change is intentional, regenerate the baseline (TOOLUP_APPROVE=composition) and commit the event-topology-baseline.json edit in the same PR so the messaging-graph change is reviewed."
+                        (EventTopology.renderDelta delta)
+                ))
+        committed
+        (serialiseTopology topology)
+
+/// The data-footprint baseline's verdict over `signature`'s render.
+let private footprintVerdict (signature: FootprintSignature) (committed: string) : string option =
+    textVerdict
+        "data-footprint-baseline.json"
+        (fun committed ->
+            let baseline =
+                JsonSerializer.Deserialize<DataFootprintWireEntry list>(committed, jsonOptions)
+                |> DataFootprint.ofWire
+
+            let delta = DataFootprint.diff baseline signature
+
+            if DataFootprint.isEmptyDelta delta then
+                None
+            else
+                Some(
+                    sprintf
+                        "Data-footprint drift vs the committed baseline:\n%s\n\nIf this change is intentional, regenerate the baseline (TOOLUP_APPROVE=composition) and commit the data-footprint-baseline.json edit in the same PR so the data-at-rest change is reviewed."
+                        (DataFootprint.renderDelta delta)
+                ))
+        committed
+        (serialiseFootprint signature)
+
+/// The authorization-surface baseline's verdict over `surface`'s render.
+let private authorizationVerdict (surface: AuthorizationSurface) (committed: string) : string option =
+    textVerdict
+        "authorization-surface-baseline.json"
+        (fun committed ->
+            let baseline =
+                JsonSerializer.Deserialize<AuthorizationSurfaceWireEntry list>(committed, jsonOptions)
+                |> AuthorizationSurface.ofWire
+
+            let delta = AuthorizationSurface.diff baseline surface
+
+            if AuthorizationSurface.isEmptyDelta delta then
+                None
+            else
+                Some(
+                    sprintf
+                        "Authorization-surface drift vs the committed baseline:\n%s\n\nIf this change is intentional, regenerate the baseline (TOOLUP_APPROVE=composition) and commit the authorization-surface-baseline.json edit in the same PR so the exposure change is reviewed."
+                        (AuthorizationSurface.renderDelta delta)
+                ))
+        committed
+        (serialiseAuthorizationSurface surface)
+
+/// The rule-manifest baseline's verdict over `document`'s render.
+let private ruleManifestVerdict (document: RuleManifestWireDocument) (committed: string) : string option =
+    textVerdict
+        "rule-manifest-baseline.json"
+        (fun committed ->
+            let baseline =
+                JsonSerializer.Deserialize<RuleManifestWireDocument>(committed, jsonOptions)
+
+            if baseline = document then
+                None
+            else
+                Some(
+                    sprintf
+                        "Rule-manifest drift vs the committed baseline:\n%s\n\nIf this change is intentional, bump the affected rule's version in CompositionRuleVersions.overrides per the discipline (patch = message / fix, minor = tightening, major = meaning change), regenerate the baseline (TOOLUP_APPROVE=composition) and commit the rule-manifest-baseline.json edit in the same PR so the change to what preflight MEANS is reviewed."
+                        (renderRuleManifestDelta baseline document)
+                ))
+        committed
+        (serialiseRuleManifest document)
 
 let private gate = test "reference composition matches the committed baseline" {
     let rendered = serialise (referenceManifest ())
@@ -431,16 +533,9 @@ let private topologyGate = test "reference event topology matches the committed 
             "no committed event-topology baseline at %s. Generate it with TOOLUP_APPROVE=composition and commit composition-baselines/event-topology-baseline.json in the same PR."
             path
     else
-        let baseline =
-            JsonSerializer.Deserialize<EventTopologyWireEntry list>(File.ReadAllText path, jsonOptions)
-            |> EventTopology.ofWire
-
-        let delta = EventTopology.diff baseline topology
-
-        if not (EventTopology.isEmptyDelta delta) then
-            failtestf
-                "Event-topology drift vs the committed baseline:\n%s\n\nIf this change is intentional, regenerate the baseline (TOOLUP_APPROVE=composition) and commit the event-topology-baseline.json edit in the same PR so the messaging-graph change is reviewed."
-                (EventTopology.renderDelta delta)
+        match topologyVerdict topology (File.ReadAllText path) with
+        | Some failure -> failtest failure
+        | None -> ()
 }
 
 /// The same gate over the derived data footprint: a component
@@ -462,16 +557,9 @@ let private footprintGate = test "reference data footprint matches the committed
             "no committed data-footprint baseline at %s. Generate it with TOOLUP_APPROVE=composition and commit composition-baselines/data-footprint-baseline.json in the same PR."
             path
     else
-        let baseline =
-            JsonSerializer.Deserialize<DataFootprintWireEntry list>(File.ReadAllText path, jsonOptions)
-            |> DataFootprint.ofWire
-
-        let delta = DataFootprint.diff baseline signature
-
-        if not (DataFootprint.isEmptyDelta delta) then
-            failtestf
-                "Data-footprint drift vs the committed baseline:\n%s\n\nIf this change is intentional, regenerate the baseline (TOOLUP_APPROVE=composition) and commit the data-footprint-baseline.json edit in the same PR so the data-at-rest change is reviewed."
-                (DataFootprint.renderDelta delta)
+        match footprintVerdict signature (File.ReadAllText path) with
+        | Some failure -> failtest failure
+        | None -> ()
 }
 
 /// The same gate over the derived authorization surface: an
@@ -494,16 +582,9 @@ let private authorizationGate = test "reference authorization surface matches th
             "no committed authorization-surface baseline at %s. Generate it with TOOLUP_APPROVE=composition and commit composition-baselines/authorization-surface-baseline.json in the same PR."
             path
     else
-        let baseline =
-            JsonSerializer.Deserialize<AuthorizationSurfaceWireEntry list>(File.ReadAllText path, jsonOptions)
-            |> AuthorizationSurface.ofWire
-
-        let delta = AuthorizationSurface.diff baseline surface
-
-        if not (AuthorizationSurface.isEmptyDelta delta) then
-            failtestf
-                "Authorization-surface drift vs the committed baseline:\n%s\n\nIf this change is intentional, regenerate the baseline (TOOLUP_APPROVE=composition) and commit the authorization-surface-baseline.json edit in the same PR so the exposure change is reviewed."
-                (AuthorizationSurface.renderDelta delta)
+        match authorizationVerdict surface (File.ReadAllText path) with
+        | Some failure -> failtest failure
+        | None -> ()
 }
 
 /// The same gate over the versioned rule manifest: a rule
@@ -524,13 +605,9 @@ let private ruleManifestGate = test "shipped rule manifest matches the committed
             "no committed rule-manifest baseline at %s. Generate it with TOOLUP_APPROVE=composition and commit composition-baselines/rule-manifest-baseline.json in the same PR."
             path
     else
-        let baseline =
-            JsonSerializer.Deserialize<RuleManifestWireDocument>(File.ReadAllText path, jsonOptions)
-
-        if baseline <> document then
-            failtestf
-                "Rule-manifest drift vs the committed baseline:\n%s\n\nIf this change is intentional, bump the affected rule's version in CompositionRuleVersions.overrides per the discipline (patch = message / fix, minor = tightening, major = meaning change), regenerate the baseline (TOOLUP_APPROVE=composition) and commit the rule-manifest-baseline.json edit in the same PR so the change to what preflight MEANS is reviewed."
-                (renderRuleManifestDelta baseline document)
+        match ruleManifestVerdict document (File.ReadAllText path) with
+        | Some failure -> failtest failure
+        | None -> ()
 }
 
 /// The default deployment's DI descriptor list, in order.
@@ -712,6 +789,60 @@ let private defaultDeploymentDescriptors () : string list =
         Globalization.CultureInfo.DefaultThreadCurrentCulture <- culture
         Globalization.CultureInfo.DefaultThreadCurrentUICulture <- uiCulture
 
+/// The descriptor baseline's verdict over `lines`: the committed text must
+/// be exactly their render, and a different list is reported in full.
+let private descriptorsVerdict (lines: string list) (committed: string) : string option =
+    textVerdict
+        "default-service-descriptors.txt"
+        (fun committed ->
+            let baseline =
+                committed.Split('\n', StringSplitOptions.RemoveEmptyEntries) |> List.ofArray
+
+            if baseline = lines then
+                None
+            else
+                let at (xs: string list) i =
+                    if i < xs.Length then List.item i xs else "<absent>"
+
+                let first =
+                    Seq.init (max baseline.Length lines.Length) id
+                    |> Seq.find (fun i -> at baseline i <> at lines i)
+
+                // The first difference locates an ORDER change; the two
+                // multiset differences name a MEMBERSHIP change in full, so a
+                // reader of a CI log can see every descriptor the running
+                // machine registers that the baseline's did not, and the
+                // reverse, without reproducing the environment.
+                let onlyIn (xs: string list) (ys: string list) =
+                    let have = ys |> List.countBy id |> Map.ofList
+
+                    xs
+                    |> List.countBy id
+                    |> List.collect (fun (line, n) ->
+                        let m = have |> Map.tryFind line |> Option.defaultValue 0
+                        List.replicate (max 0 (n - m)) line)
+
+                let render (xs: string list) =
+                    match xs with
+                    | [] -> "  (none)"
+                    | _ -> xs |> List.map (sprintf "  %s") |> String.concat "\n"
+
+                Some(
+                    sprintf
+                        "A default deployment's DI descriptor list moved (baseline %d descriptors, now %d; first difference at position %d: baseline '%s', now '%s'). A composition refactor must not change membership or order (GP 11). If the change is intentional, regenerate the baseline (TOOLUP_APPROVE=composition) and commit the default-service-descriptors.txt edit in the same PR.\nOnly in the baseline:\n%s\nOnly in this run:\n%s\nThis run's full list (%d):\n%s"
+                        baseline.Length
+                        lines.Length
+                        first
+                        (at baseline first)
+                        (at lines first)
+                        (render (onlyIn baseline lines))
+                        (render (onlyIn lines baseline))
+                        lines.Length
+                        (render lines)
+                ))
+        committed
+        (String.concat "\n" lines + "\n")
+
 let private defaultDescriptorsGate = test "a default deployment's service descriptors match the committed baseline" {
     let lines = defaultDeploymentDescriptors ()
     let path = defaultDescriptorsBaselinePath ()
@@ -724,59 +855,9 @@ let private defaultDescriptorsGate = test "a default deployment's service descri
             "no committed descriptor baseline at %s. Generate it with TOOLUP_APPROVE=composition and commit composition-baselines/default-service-descriptors.txt in the same PR."
             path
     else
-        let baseline =
-            File.ReadAllText(path).Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries)
-            |> List.ofArray
-
-        if baseline <> lines then
-            let at (xs: string list) i =
-                if i < xs.Length then List.item i xs else "<absent>"
-
-            let first =
-                Seq.init (max baseline.Length lines.Length) id
-                |> Seq.find (fun i -> at baseline i <> at lines i)
-
-            // The first difference locates an ORDER change; the two
-            // multiset differences name a MEMBERSHIP change in full, so a
-            // reader of a CI log can see every descriptor the running
-            // machine registers that the baseline's did not, and the
-            // reverse, without reproducing the environment.
-            let onlyIn (xs: string list) (ys: string list) =
-                let have = ys |> List.countBy id |> Map.ofList
-
-                xs
-                |> List.countBy id
-                |> List.collect (fun (line, n) ->
-                    let m = have |> Map.tryFind line |> Option.defaultValue 0
-                    List.replicate (max 0 (n - m)) line)
-
-            let render (xs: string list) =
-                match xs with
-                | [] -> "  (none)"
-                | _ ->
-                    xs
-                    |> List.map (sprintf "  %s")
-                    |> String.concat
-                        "
-"
-
-            failtestf
-                "A default deployment's DI descriptor list moved (baseline %d descriptors, now %d; first difference at position %d: baseline '%s', now '%s'). A composition refactor must not change membership or order (GP 11). If the change is intentional, regenerate the baseline (TOOLUP_APPROVE=composition) and commit the default-service-descriptors.txt edit in the same PR.
-Only in the baseline:
-%s
-Only in this run:
-%s
-This run's full list (%d):
-%s"
-                baseline.Length
-                lines.Length
-                first
-                (at baseline first)
-                (at lines first)
-                (render (onlyIn baseline lines))
-                (render (onlyIn lines baseline))
-                lines.Length
-                (render lines)
+        match descriptorsVerdict lines (File.ReadAllText path) with
+        | Some failure -> failtest failure
+        | None -> ()
 }
 
 // ── Gate-mechanism fixtures: the load-bearing logic is the diff-driven
@@ -865,6 +946,47 @@ let private mechanism =
             Expect.isNone
                 (baselineVerdict (rendered.Replace("\n", "\r\n")) rendered)
                 "a checkout with CRLF line endings is the same baseline"
+        }
+
+        // Every other baseline is held to its render as the composition one
+        // is: a committed file its structural diff reads as equal, but which
+        // the renderer would rewrite, is stale.
+        test "every golden file is held to its render, not only to its structural diff" {
+            let restaged (text: string) = text.Replace("\n", "\n ")
+
+            let expectStale (name: string) (verdict: string -> string option) (rendered: string) =
+                Expect.isNone (verdict rendered) $"{name}: the render is its own baseline"
+
+                Expect.isNone
+                    (verdict (rendered.Replace("\n", "\r\n")))
+                    $"{name}: a checkout with CRLF line endings is the same baseline"
+
+                match verdict (restaged rendered) with
+                | Some failure ->
+                    Expect.stringContains
+                        failure
+                        "not what the renderer writes"
+                        $"{name}: the failure names a stale baseline"
+                | None -> failtest $"{name}: a baseline the renderer would rewrite passed the gate"
+
+            let topology = referenceTopology ()
+            expectStale "event topology" (topologyVerdict topology) (serialiseTopology topology)
+
+            let footprint = referenceFootprint ()
+            expectStale "data footprint" (footprintVerdict footprint) (serialiseFootprint footprint)
+
+            let surface = referenceAuthorizationSurface ()
+            expectStale "authorization surface" (authorizationVerdict surface) (serialiseAuthorizationSurface surface)
+
+            let document = ruleManifestDocument ()
+            expectStale "rule manifest" (ruleManifestVerdict document) (serialiseRuleManifest document)
+
+            let lines = [ "IFirst -> First"; "ISecond -> Second" ]
+            Expect.isNone (descriptorsVerdict lines "IFirst -> First\nISecond -> Second\n") "descriptors: the render"
+
+            match descriptorsVerdict lines "IFirst -> First\n\nISecond -> Second\n" with
+            | Some failure -> Expect.stringContains failure "not what the renderer writes" "descriptors: stale"
+            | None -> failtest "descriptors: a baseline the renderer would rewrite passed the gate"
         }
 
         // The approval must write the same file on every machine: a value
