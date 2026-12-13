@@ -64,7 +64,8 @@ open ToolUp.Platform.Compose
 // handler asks `contactScopes ()` which scopes' external address books
 // to match the sender against (a single-tenant deployment passes one
 // scope; a multi-team deployment enumerates its teams). The match reads
-// `ExternalContact.OptionalWhatsAppNumber`, digits only — the same field
+// `ExternalContact.OptionalWhatsAppNumber`, or the phone number when it
+// has none, digits only — the number
 // `INotificationAddressBook.ResolveWhatsApp` sends to, so the number a
 // message came from is exactly the number the window it opens governs.
 //
@@ -242,7 +243,7 @@ type MetaWhatsAppInboundWebhookHandler
                 return
                     all
                     |> List.filter (fun c ->
-                        match c.OptionalWhatsAppNumber with
+                        match c.OptionalWhatsAppNumber |> Option.orElse c.OptionalPhoneNumber with
                         | Some number -> toWaId number = waId
                         | None -> false)
                     |> List.map (fun c -> scopeId, c)
