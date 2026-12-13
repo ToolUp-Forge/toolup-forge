@@ -881,18 +881,9 @@ scope, one of another run, one naming nothing and one not well-formed all answer
 audited as `nothing-published`, so no answer says which it was. Compose refuses a `ById` capture the route does not
 have. The migration is `docs/migrations/1602-a-declared-page-serves-a-narrative-by-id.md`.
 
-Both lookups judge every citation the narrative carries, through the composed `ICitationDisclosureGate`, at
-`FactNarrativePublication`, in the publishing scope, with the reader as the principal. A Fact is judged by the
-disclosure gate and every other kind (`calc:`, `fcst:`, `mfact:`, `view:`, `knowledge:`, `session:`) by the resolver
-that owns it. With only an `IFactDisclosureGate` composed, the read judges Facts through
-`CitationDisclosure.ofFactGate`. The narrative is served to every reader the audience admits, with each citation that
-is not `Disclosable` withheld and named, as the report doors and the assistant's narrative tools serve it: a citation
-refused, of a kind no resolver is composed for, with no verdict, or reading as no citation at all. When no gate is
-composed every citation is withheld under `no-disclosure-gate`, and when the publishing scope does not resolve every
-citation is withheld as `unresolved`; the narrative is still served. Each withheld value is replaced by the marker
-naming its policy and listed in the "Withheld values" note (`CitationDisclosure.withhold`, the one function every
-narrative door uses), and `PublicationNarrative.Served` carries each withheld reference with its verdict. A narrative
-citing nothing, or whose every citation is cleared, is served as stored. The audit row tells the two reads apart:
+Both lookups judge the narrative's citations in the publishing scope, with the reader as the principal, and serve it
+to every reader the audience admits under [the one withholding rule](#one-withholding-rule-at-every-door). The audit
+row tells the two reads apart:
 `read` withheld nothing, and `withheld` names each withheld citation as the algebra writes it, with its policy or
 reason, never a value. The migrations are `docs/migrations/1644-published-pages-judge-every-citation-kind.md` and
 `docs/migrations/1674-published-pages-withhold-and-name.md`.
@@ -997,6 +988,69 @@ meets the same budget and pays for another partial reply.
 **Why the scope must be resolved.** The model reads facts through the request-path fact tools,
 which take only a scope the platform resolved (Phase 797). A run is handed one — a job passes its
 `JobContext.Scope` — and the anonymous scope is refused rather than read.
+
+## One withholding rule at every door
+
+This is the one statement of what a door does with a narrative's citations when it serves the narrative to a
+reader. Every other page points here.
+
+**The doors.** Each judges at one surface, with the reader as the principal:
+
+| Door | Surface |
+|---|---|
+| The report API (`ReportApiHandler.create` / `createWithDisclosureGate`) | `FactExport` |
+| The scheduled report's file (`ReportSubscriptionJobHandler`) | `FactExport` |
+| The scheduled report's e-mail digest | `FactEmail` |
+| The chart export bundle (`NarrativeExportBundle`) | `FactExport` |
+| The reporting AI tool `render_report`, in the turn and as its background job | `FactExport` |
+| The published page, latest and by id (`PublicationRead.latestNarrativeIn` / `narrativeByIdIn`) | `FactNarrativePublication` |
+| The assistant's `get_narrative` and `get_narrative_section` | `FactToolResult` |
+
+`list_narratives` lists every narrative in the reader's scope whatever it withholds, and serves no figure.
+
+**The rule.** A door judges every citation the narrative carries, of every kind, through
+`CitationDisclosure.withheldIn`, with the gate the deployment composed (`CitationDisclosure.composedIn`: the
+`ICitationDisclosureGate`, else the `IFactDisclosureGate` judging Facts alone through
+`CitationDisclosure.ofFactGate`). Only a `Disclosable` verdict serves a citation. Every other citation is withheld and
+named, and the narrative is still served:
+
+- its value is replaced by the marker `[not disclosable under policy P]`;
+- the "Withheld values" note appended to the narrative lists it, as `Fact <id> — computed, but not disclosable under
+  policy P.` or `Citation <reference> — …`, never with its value;
+- where the door answers in a typed form, the answer carries the same entries: `PublicationNarrative.Served` carries
+  each withheld reference with its verdict, and the assistant's answers a `withheld` list of `reference`,
+  `policyRef` and `status`.
+
+`P` is `CitationDisclosure.markerRef` of the verdict: the policy the gate gave, `superseded`, `unresolved` (no
+verdict, or a reference of no citable kind), `no-resolver:<kind>` (no resolver composed for the kind), or
+`no-session-verifier`. `CitationDisclosure.withhold` builds the marker and the note for every door.
+
+- **No gate composed:** every citation is withheld under `no-disclosure-gate`.
+- **Every citation cleared:** the narrative is served as written, with no note.
+- **Nothing cited:** no gate is asked, and the narrative is served as written.
+- **A published page whose publishing scope does not resolve** (no reading principal, or one resolving to another
+  scope): the gate is not asked, and every citation is withheld as `unresolved`.
+- **The e-mail digest** is an excerpt with its citation markup removed. It withholds the same citations with the same
+  marker, carries no note, and points at the report, whose file names them. The run's warning counts what the digest
+  withheld.
+
+Three acts refuse a narrative rather than serving it withheld. `publish_narrative` refuses a narrative any of whose
+citations is not cleared at `FactNarrativePublication`, and names none of them. The knowledge-base commit refuses a
+narrative with a citation it does not clear, and retrieval drops a chunk carrying one.
+
+[`NarrativeDoorConsistencyTests.fs`](../../src/ToolUp.Platform.Tests/InProcess/NarrativeDoorConsistencyTests.fs)
+holds the doors to this rule. It runs one narrative and one reader through every door, and compares what each served:
+each figure served or replaced by a marker, the policy each marker names, the note's entries, the typed entries, and
+the reader and surface each gate was asked about. It runs one refused citation among cleared ones, every citation
+cleared, a narrative citing nothing, and no gate composed. It also runs view citations judged by the real composed
+gate (`ViewRegistry.withCitations` and the grounding gate's `ICitationDisclosureGate`), for a reader the gate admits
+and for one it refuses, and an undeclared view. It counts the doors it ran, and one door departing from the rule
+turns it red, naming that door. Migrations:
+[`1643`](../migrations/1643-report-doors-judge-every-citation-kind.md),
+[`1644`](../migrations/1644-published-pages-judge-every-citation-kind.md),
+[`1645`](../migrations/1645-ai-narrative-tools-judge-every-citation-kind.md),
+[`1673`](../migrations/1673-assistant-narrative-tools-withhold-and-name.md),
+[`1674`](../migrations/1674-published-pages-withhold-and-name.md).
 
 ## Projections: the tables a report draws (Phase 1136)
 
@@ -1557,9 +1611,10 @@ app |> FactPublication.withPublicationPrincipals [ "team-publishing", "PUBLICATI
 let! publishing = FactPublication.declaredPrincipal audience.PublishingScope services
 ```
 
-`None` is a refusal, logged at Warning with its reason, and the read then serves the narrative with every citation
-it carries withheld and named: no binding, a setting with no value, no `DeclaredPrincipalResolver`, a principal lacking
-a grant, or one resolving to another scope. A declared page names its principal on the page instead
+`None` is a refusal, logged at Warning with its reason, and the read then serves the narrative as
+[the one withholding rule](#one-withholding-rule-at-every-door) says of a publishing scope that does not resolve. The
+reasons are no binding, a setting with no value, no `DeclaredPrincipalResolver`, a principal lacking a grant, or one
+resolving to another scope. A declared page names its principal on the page instead
 (`ServedNarrative.PublishingPrincipal`).
 
 Binding a principal composes the narrative publication read, so the disclosure reach finding
@@ -1703,6 +1758,8 @@ fails the start naming the subscription and what it lacks; and neither the princ
 reporting tier can build a resolved scope from a string.
 [`AssistantFactScopeTests.fs`](../../src/ToolUp.Platform.Tests/InProcess/AssistantFactScopeTests.fs)
 drives a chat turn whose `query_facts` call reads the requesting team's Fact and no other.
+[`NarrativeDoorConsistencyTests.fs`](../../src/ToolUp.Platform.Tests/InProcess/NarrativeDoorConsistencyTests.fs)
+holds every narrative door to [the one withholding rule](#one-withholding-rule-at-every-door).
 [`NarrativeCalculationTests.fs`](../../src/ToolUp.Platform.Tests/InProcess/NarrativeCalculationTests.fs)
 covers authorised calculations: the declaration refusals, the two evaluations held equal over a
 generated corpus, the tool and the gate over a real store with each refusal, the run's instruction,

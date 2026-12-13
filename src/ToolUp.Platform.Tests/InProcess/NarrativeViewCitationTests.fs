@@ -109,7 +109,7 @@ let registered () : RegisteredView list =
 
 /// The world a narrative is checked in: the fact browse over the trade and
 /// margin tables, the narrative gate's own disclosure gate and its issuer.
-type private ViewWorld = {
+type ViewWorld = {
     World: Rf.World
     Views: RegisteredView list
     Disclosure: IFactDisclosureGate
@@ -117,7 +117,7 @@ type private ViewWorld = {
     Secrets: ISecretStore
 }
 
-let private viewWorld () : ViewWorld =
+let viewWorld () : ViewWorld =
     let storage = InMemoryBlobStorage()
     let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
     let ticks = ref 0
@@ -231,7 +231,7 @@ let private stating (value: string) (reference: string option) =
         InlineSpan.Text "."
     ]
 
-let private gateOf (vw: ViewWorld) (kinds: ICitableReferenceKind list) : INarrativeGroundingGate =
+let gateOf (vw: ViewWorld) (kinds: ICitableReferenceKind list) : INarrativeGroundingGate =
     FactNarrativeGroundingGate.create vw.World.Deps.Store vw.Disclosure (Some Rf.registry) kinds vw.Issuer
 
 let private check (vw: ViewWorld) (gate: INarrativeGroundingGate) (document: NarrativeDocument) =
@@ -245,7 +245,7 @@ let private reasonsOf (verdict: NarrativeGroundingVerdict) : GroundingOffenceRea
 
 /// The page's point of the table itself, read with no view: its fact id is
 /// the one the view's point is that fact's figure.
-let private factIdOf (vw: ViewWorld) (site: string) (day: int) : string =
+let factIdOf (vw: ViewWorld) (site: string) (day: int) : string =
     let tableQuery = {
         pageQuery "trade_revenue" "revenue" with
             View = None
@@ -267,7 +267,7 @@ let private recheck (vw: ViewWorld) (reference: string) : ViewCitationCheck =
     |> Async.RunSynchronously
 
 /// The reference a page's point of `view`'s `column` is cited by.
-let private minted (vw: ViewWorld) (view: string) (column: string) (site: string) (day: int) =
+let minted (vw: ViewWorld) (view: string) (column: string) (site: string) (day: int) =
     let series = pageSeries vw view column
     let point = pointAt series site day
 
@@ -276,7 +276,7 @@ let private minted (vw: ViewWorld) (view: string) (column: string) (site: string
     | Error reason -> failtestf "the point must be citable: %s" reason
 
 /// A view reference written by hand.
-let private handWritten =
+let handWritten =
     "view:trade_revenue@1.0.0/revenue//2026-10-01/2026-10-04/north%3Es2/2026-10-02/2026-10-03/min=i%3A0"
 
 // ─── Before a view kind is registered ───────────────────────────────
@@ -567,7 +567,7 @@ let private certificateTests =
 
 // ─── Composition ────────────────────────────────────────────────────
 
-let private enabledApp () = {
+let enabledApp () = {
     ServerApp.empty with
         Config = {
             ServerConfig.defaults with
@@ -579,7 +579,7 @@ let private enabledApp () = {
 }
 
 /// The services `app`'s contributions register over `vw`'s fact browse.
-let private servicesOf (vw: ViewWorld) (app: ServerApp) : IServiceCollection =
+let servicesOf (vw: ViewWorld) (app: ServerApp) : IServiceCollection =
     let services = ServiceCollection() :> IServiceCollection
     let deps = vw.World.Deps
 

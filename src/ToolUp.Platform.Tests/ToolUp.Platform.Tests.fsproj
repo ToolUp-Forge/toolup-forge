@@ -623,6 +623,7 @@
         <Compile Include="SafeUrlTests.fs" />
         <Compile Include="SessionRevocationCookieTests.fs" />
         <Compile Include="InProcess\NarrativeToolCitationTests.fs" />
+        <Compile Include="InProcess\NarrativeDoorConsistencyTests.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
     <ItemGroup>
