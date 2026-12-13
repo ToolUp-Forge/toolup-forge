@@ -397,6 +397,31 @@ let tests =
 
                     Expect.contains paths "readme.md" "a literal include with PackagePath=\\ flattens to its file name")
             }
+
+            test "a literal include whose PackagePath names a file lands at that path" {
+                let xml =
+                    """<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <None Include="Shared\Types.fs" Pack="true" PackagePath="fable\Types.fs" />
+    <None Include="Shared\Wire.fs" Pack="true" PackagePath="fable\Contracts\Wire.fs" />
+    <None Include="Icons\chart.svg" Pack="true" PackagePath="fable\" />
+    <None Include="Shared\Legacy.fs" Pack="true" PackagePath="fable\Legacy" />
+  </ItemGroup>
+</Project>"""
+
+                let manifest =
+                    PackagedModuleConformance.Load.packDeclarationsFromXml "M.fsproj" None xml
+
+                Expect.equal
+                    manifest.PackagePaths
+                    [
+                        "fable/Types.fs"
+                        "fable/Contracts/Wire.fs"
+                        "fable/chart.svg"
+                        "fable/Legacy/Legacy.fs"
+                    ]
+                    "a PackagePath with the file's extension is the file's path; a folder keeps the file name"
+            }
         ]
 
         testList "end-to-end, without building anything" [
