@@ -139,30 +139,31 @@ let private hashToken (token: string) : string =
 /// the numeric account id (stable + never reused), run through
 /// `IdentitySanitiser` as defence-in-depth before it can flow into a
 /// storage-scope path — the numeric id is always clean, but the sanitiser
-/// keeps the identity boundary uniform across providers. `TenantId` /
-/// `Roles` stay empty — GitHub org membership gates *admission*, and the
-/// SDK's permission model is team-membership driven, not claim-driven.
-let private userFromGitHub (ghUser: GitHubUser) (resolvedEmail: string option) : AuthenticatedUser =
-    let userId =
-        match IdentitySanitiser.sanitiseScopeId (string ghUser.Id) with
-        | Result.Ok value -> value
-        | Result.Error _ -> "anonymous"
+/// keeps the identity boundary uniform across providers. An id the
+/// sanitiser refuses is an `Error`, which the pipeline refuses as a
+/// malformed response: it never becomes a sign-in under a placeholder id.
+/// `TenantId` / `Roles` stay empty — GitHub org membership gates
+/// *admission*, and the SDK's permission model is team-membership driven,
+/// not claim-driven.
+let private userFromGitHub (ghUser: GitHubUser) (resolvedEmail: string option) : Result<AuthenticatedUser, string> =
+    IdentitySanitiser.sanitiseScopeId (string ghUser.Id)
+    |> Result.mapError (fun _ -> "GitHub /user response carried an id that is not a valid scope id")
+    |> Result.map (fun userId ->
+        let displayName =
+            match ghUser.Name with
+            | Some n when n.Trim() <> "" -> n
+            | _ when ghUser.Login <> "" -> ghUser.Login
+            | _ -> userId
 
-    let displayName =
-        match ghUser.Name with
-        | Some n when n.Trim() <> "" -> n
-        | _ when ghUser.Login <> "" -> ghUser.Login
-        | _ -> userId
-
-    {
-        UserId = UserId userId
-        DisplayName = displayName
-        Email = resolvedEmail
-        TenantId = None
-        Roles = []
-        DirectoryRoles = []
-        Admission = ToolUp.Platform.Auth.PrincipalAdmission.Member
-    }
+        {
+            UserId = UserId userId
+            DisplayName = displayName
+            Email = resolvedEmail
+            TenantId = None
+            Roles = []
+            DirectoryRoles = []
+            Admission = ToolUp.Platform.Auth.PrincipalAdmission.Member
+        })
 
 // ─── Validation pipeline ─────────────────────────────────────────────
 
@@ -340,15 +341,18 @@ let private validate
                                     "GitHub user is not an active member of an allowed organisation"
                         | Ok true ->
                             let! resolvedEmail = resolveEmail token ghUser
-                            let user = userFromGitHub ghUser resolvedEmail
 
-                            if config.CacheTtlSeconds > 0 then
-                                let expiry = DateTimeOffset.UtcNow.AddSeconds(float config.CacheTtlSeconds)
-                                cache[cacheKey] <- (expiry, user)
+                            match userFromGitHub ghUser resolvedEmail with
+                            | Error msg ->
+                                return refuse AuthMetrics.ValidateMalformed CredentialRefusal.IssuerUnavailable msg
+                            | Ok user ->
+                                if config.CacheTtlSeconds > 0 then
+                                    let expiry = DateTimeOffset.UtcNow.AddSeconds(float config.CacheTtlSeconds)
+                                    cache[cacheKey] <- (expiry, user)
 
-                            incr AuthMetrics.ValidateSuccess
-                            AcceptedCredential.stamp ctx.Items (SessionIdentity.accept carrier token)
-                            return Ok user
+                                incr AuthMetrics.ValidateSuccess
+                                AcceptedCredential.stamp ctx.Items (SessionIdentity.accept carrier token)
+                                return Ok user
     }
 
 /// Stamp a refused token's class on the request, so the gate that then
