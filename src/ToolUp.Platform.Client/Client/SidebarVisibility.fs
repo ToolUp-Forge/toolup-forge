@@ -68,7 +68,7 @@ let private platformAdminSidebarGroups: Set<string> =
 
 /// Team-scoped admin sidebar group(s) — the management surfaces a
 /// team Owner/Admin legitimately uses (TeamManagerUI /
-/// PermissionsAdminUI / DataIngestionUI / TeamConfigUI /
+/// PermissionsAdminUI / TeamConfigUI /
 /// WebhookAdminUI / UsageDashboard → "Team Management"). NOT gated
 /// on `PlatformRole` — hiding these from non-platform-admins would
 /// strip team Owners of their own management tools.
