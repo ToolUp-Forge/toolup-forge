@@ -48,7 +48,7 @@ straight in. To regenerate the whole file instead:
 
 ```bash
 # from the repo root, after building the pack
-TOOLUP_APPROVE_BRANDKIT=1 dotnet src/ToolUp.Platform.Tests/bin/Debug/net10.0/ToolUp.Platform.Tests.dll \
+TOOLUP_APPROVE=brandkit dotnet src/ToolUp.Platform.Tests/bin/Debug/net10.0/ToolUp.Platform.Tests.dll \
     --filter "ToolUp.Platform.Tests.ToolUp.BrandKit"
 ```
 

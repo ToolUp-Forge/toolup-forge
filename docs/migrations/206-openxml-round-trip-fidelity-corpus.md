@@ -58,9 +58,9 @@ The residue baseline is the leg that makes losses honest. A newly-dropped elemen
 **Regenerate only for an intentional, reviewed change to the import/emit format — never to clear a red.** A red golden is the corpus doing its job; the question it asks is "did you mean this?", and the answer belongs in the same PR as the change.
 
 ```powershell
-$env:TOOLUP_APPROVE_OPENXML_GOLDENS = "1"
+$env:TOOLUP_APPROVE = "openxml-goldens"
 dotnet run --project src/ToolUp.OpenXml.Tests/ToolUp.OpenXml.Tests.fsproj
-$env:TOOLUP_APPROVE_OPENXML_GOLDENS = $null
+$env:TOOLUP_APPROVE = $null
 ```
 
 **The regeneration run FAILS by design.** Every case that rewrote a golden reports that it rewrote one and verified nothing, and a separate case reports that the switch is armed at all. So a regeneration can never read as green, and a run that inherited the variable from a shell cannot pass — the failure mode the api-baseline gate warns about (`approve mode passes trivially, so its green proves nothing`) is closed here by construction rather than by discipline.

@@ -525,6 +525,52 @@ let tests =
                 Expect.isNone phone "and the WhatsApp consent does not unlock the SMS phone number either"
             }
 
+            testCaseAsync "a WhatsApp-consented contact with no separate WhatsApp number resolves to its phone number"
+            <| async {
+                let store = freshStore (NoOpAuditLog())
+                let blob = InMemoryBlobStorage() :> IBlobStorage
+
+                let book =
+                    NotificationAddressBook.BlobBackedNotificationAddressBook(blob, None, Some store)
+                    :> INotificationAddressBook
+
+                let! created =
+                    store.Create(
+                        scope,
+                        UserId actor,
+                        ContactOwner.Team "team-1",
+                        contactRequest "Same number" None (Some "+447700900505")
+                    )
+
+                let contact =
+                    match created with
+                    | Ok c -> c
+                    | Error e -> failtestf "could not seed a contact: %s" (ExternalContactError.describe e)
+
+                let! resolved = book.ResolveWhatsApp(RecipientId.External contact.Id, scope)
+                Expect.isNone resolved "without a WhatsApp consent the phone number is not released"
+
+                let! updated =
+                    store.RecordOptIn(
+                        scope,
+                        UserId actor,
+                        contact.Id,
+                        NotificationKind.SinkKind.WhatsApp,
+                        consentNow "manual-admin-entry"
+                    )
+
+                match updated with
+                | Ok _ -> ()
+                | Error e -> failtestf "could not seed a consent: %s" (ExternalContactError.describe e)
+
+                let! resolved = book.ResolveWhatsApp(RecipientId.External contact.Id, scope)
+
+                Expect.equal
+                    resolved
+                    (Some "+447700900505")
+                    "the WhatsApp number defaults to the phone number when it is not different"
+            }
+
             testCaseAsync "a User recipient has no WhatsApp number to resolve"
             <| async {
                 let blob = InMemoryBlobStorage() :> IBlobStorage

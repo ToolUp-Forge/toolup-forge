@@ -27,15 +27,22 @@ let DefaultModel = "claude-haiku-4-5-20251001"
 [<Literal>]
 let DefaultMaxTokens = 4096
 
-/// Known-good model identifiers surfaced by the settings UI. Users may enter
-/// custom strings for models released after the build. Current Anthropic ids
-/// are date-suffix-free aliases except Haiku 4.5, whose canonical full id
+/// Known-good model identifiers surfaced by the settings UI: the current
+/// family first, then the earlier ids Anthropic still serves, so a
+/// deployment configured with one of them keeps validating. Users may enter
+/// custom strings for models released after the build. Anthropic ids are
+/// date-suffix-free aliases except Haiku 4.5, whose canonical full id
 /// retains the date.
 let KnownModels = [
-    "claude-haiku-4-5-20251001"
-    "claude-sonnet-4-6"
-    "claude-opus-4-8"
+    "claude-fable-5-2"
+    "claude-opus-5-5"
+    "claude-sonnet-5-5"
+    "claude-haiku-5-5"
+    "claude-fable-5-1"
     "claude-fable-5"
+    "claude-opus-4-8"
+    "claude-sonnet-4-6"
+    "claude-haiku-4-5-20251001"
 ]
 
 /// Stable provider identifier. The factory and user-stored configs use this

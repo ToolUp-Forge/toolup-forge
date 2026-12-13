@@ -132,6 +132,24 @@ let main args =
             eprintfn "Build.fs: %s" why
             exit 2
 
+    // Every relative path a target reads or writes (`src/**/*.fsproj`, the
+    // feed at `../../local-nuget-feed`) is this repository's, so the working
+    // directory is anchored here: a run started from another directory never
+    // packs, reads or writes that directory's projects.
+    let root = Path.GetFullPath __SOURCE_DIRECTORY__
+
+    if
+        not (
+            System.String.Equals(
+                Path.GetFullPath(Directory.GetCurrentDirectory()).TrimEnd('\\', '/'),
+                root.TrimEnd('\\', '/'),
+                System.StringComparison.OrdinalIgnoreCase
+            )
+        )
+    then
+        eprintfn "Build.fs: started in %s; running in the repository root %s." (Directory.GetCurrentDirectory()) root
+        Directory.SetCurrentDirectory root
+
     init args
 
     // A VerifyAll runs every pack and leg under a temp root of its own: the
@@ -1139,10 +1157,26 @@ let main args =
         | Error message ->
             Trace.traceError (sprintf "VerifyAll: Analyzers — %s" message)
             1
-        | Ok dll -> (Proc.exec "dotnet" [ dll; "--scan-tree"; Path.getFullName "." ] ".").ExitCode
+        | Ok dll ->
+            let rendered =
+                if Flags.has "--render" flags then
+                    (Proc.exec
+                        "dotnet"
+                        [ dll; "--emit-rules-doc"; Path.getFullName "docs/platform/analyzer-rules.md" ]
+                        ".")
+                        .ExitCode
+                else
+                    0
 
-    // Usage: `dotnet run --project Build.fsproj -- VerifyAnalyzers`, after a
-    // build of the RemotingAnalyzers pack.
+            if rendered <> 0 then
+                rendered
+            else
+                (Proc.exec "dotnet" [ dll; "--scan-tree"; Path.getFullName "." ] ".").ExitCode
+
+    // Usage: `dotnet run --project Build.fsproj -- VerifyAnalyzers [--render]`,
+    // after a build of the RemotingAnalyzers pack. `--render` first rewrites
+    // `docs/platform/analyzer-rules.md` from the rule metadata; the inventory
+    // is reconciled by hand from the findings the scan prints, never written.
     Target.create "VerifyAnalyzers" (fun _ ->
         match runVerifyAnalyzers () with
         | 0 -> ()
@@ -1759,6 +1793,18 @@ let main args =
             failwithf
                 "VerifyTemplates: client-styling/check-drift.ps1 exited %d; a template client has drifted from the canonical styling block or its pins (the lines above name which)."
                 drift.ExitCode
+
+        let templateDirectories =
+            Directory.GetDirectories "templates"
+            |> Array.map Path.GetFileName
+            |> List.ofArray
+
+        match TemplateGatePackages.unaccounted templateDirectories with
+        | [] -> ()
+        | missing ->
+            failwithf
+                "VerifyTemplates: templates/%s is built by no template gate and not named in TemplateGatePackages.ungated; gate it, or name it there with the reason."
+                (String.concat ", templates/" missing)
 
         let mountId = shellMountId ()
         let clients = templateClientDirs ()

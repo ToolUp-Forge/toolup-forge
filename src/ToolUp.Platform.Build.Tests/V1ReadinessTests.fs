@@ -94,7 +94,12 @@ let tests =
                 7
                 "header + six rows"
 
-            Expect.stringContains doc "on 2026-01-01 at `abc1234`" "the stamp the target supplies")
+            Expect.stringContains doc "on 2026-01-01 at `abc1234`" "the stamp the target supplies"
+
+            Expect.stringContains
+                doc
+                "never by lowering the percentage"
+                "the scorecard records that an unmet threshold is an allowance, not a lower bar")
 
         testCase "an empty scorecard is not ready" (fun _ -> Expect.isFalse (ready []) "no rows is not a pass")
 

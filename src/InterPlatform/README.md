@@ -261,6 +261,8 @@ A withhold reaches the caller as `PeerCleanRoomWithheld templateId` — the temp
 
 Composing a template for a contract id this deployment does not host **refuses to start**: a privacy gate that looks composed and never runs is worse than no gate at all. `PeerCompose.auditCleanRoomTemplates` reports the same finding as data for a deployment's own preflight. A composition that gates nothing wraps nothing and costs nothing.
 
+**Delegated-query answers are bounded.** Every answer carries the bounds its contract publishes in the peer surface: a byte ceiling of one mebibyte by default and no row ceiling unless the deployment composes one; an answer above the ceiling is refused by name with the bound and the size, and a row-level answer under a contract that offers continuation leaves a page at a time under a signed continuation token. See [TECHNICAL_GUIDE.md → Clean-room gate](TECHNICAL_GUIDE.md#clean-room-gate).
+
 ### Privacy-budget ledger (Phase 190)
 
 The floor decides about **one** answer. Cohort floors do not compose — differencing two in-floor cohorts that overlap in all but one record recovers that record, and no per-query check can see it because *each query passed*. `PeerOptions.withPrivacyBudget` bounds the series:

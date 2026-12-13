@@ -268,6 +268,12 @@ Highlights:
 - **F# idioms:** Use `_.Property` shorthand instead of
   `(fun x -> x.Property)`; avoid the indexer-ambiguity pattern
   (`map[k] x y` — extract to a `let`-bound name first).
+- **A test name built with `sprintf` is bound to a `let` first:**
+  `let title = sprintf "replays %s" name` and then `test title { … }`,
+  never `test (sprintf "…" name) { … }`. The pinned Fantomas (7.0.5)
+  wraps a long parenthesised name into a shape the compiler rejects, so
+  a file that compiled before formatting fails after it. The pin stays
+  until a Fantomas release fixes the wrap.
 - **Elmish MVU purity:** `update` functions are pure; side-effects flow
   through `Cmd`; no module-level mutables.
 - **Module discipline:** No cross-module `open` statements; modules

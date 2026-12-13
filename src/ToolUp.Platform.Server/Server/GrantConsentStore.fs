@@ -102,15 +102,20 @@ let private teamPrefix (teamId: string) = $"grant-consent/{teamId}/"
 
 let private consentBlobName (teamId: string) (consentId: string) = $"{teamPrefix teamId}{consentId}.json"
 
-/// A record is rejected before any write when its id would not be safe as
-/// a single blob-name segment, or when its subject is incomplete. The
+/// A record is rejected before any write when its id, or the id it
+/// supersedes, would not be safe as a single blob-name segment (`-` and
+/// the empty string included, which the signed payload cannot tell from
+/// an absent `Supersedes`), or when its subject is incomplete. The
 /// store mints ids itself (`GrantConsents.newConsentId`), so this guards a
 /// hand-built or wire-supplied record steering a write outside its own
 /// keyspace — a path-traversal check on an authorization artifact, not a
 /// formatting preference.
 let private validateForPut (record: GrantConsentRecord) =
     if not (GrantConsentRecord.isSafeId record.ConsentId) then
-        Error "consent id must be a non-empty token of letters, digits, '-' or '_' (max 128 chars)"
+        Error "consent id must be a non-empty token of letters, digits, '-' or '_' (max 128 chars), and not '-' alone"
+    elif record.Supersedes |> Option.exists (GrantConsentRecord.isSafeId >> not) then
+        Error
+            "a superseded consent id must be a non-empty token of letters, digits, '-' or '_' (max 128 chars), and not '-' alone; an absent one is None"
     elif ConsentSubject.isIncomplete record.Subject then
         Error "consent subject must name a team, a subject and a module"
     elif

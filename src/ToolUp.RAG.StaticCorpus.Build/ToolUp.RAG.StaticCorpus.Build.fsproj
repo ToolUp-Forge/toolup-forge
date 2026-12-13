@@ -30,7 +30,6 @@
     </ItemGroup>
     <ItemGroup>
         <None Include="README.md" Pack="true" PackagePath="\" />
-        <None Include="ToolUp.RAG.StaticCorpus.Build.targets" Pack="true" PackagePath="build\" />
     </ItemGroup>
     <!-- FSharp.Core is implicit via the .NET SDK. -->
 </Project>

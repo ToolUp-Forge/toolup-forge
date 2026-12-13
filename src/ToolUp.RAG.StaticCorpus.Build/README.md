@@ -33,16 +33,9 @@ corpus.
 }
 ```
 
-Run `dotnet toolup-rag pack-docs --config staticcorpus.json`, or wire the packer
-into a project build with the shipped `ToolUp.RAG.StaticCorpus.Build.targets`:
-
-```xml
-<ItemGroup>
-  <ToolUpRagStaticCorpus Include="docs/**/*.md"
-                         Config="staticcorpus.json"
-                         Output="$(IntermediateOutputPath)docs.scidx" />
-</ItemGroup>
-```
+Run `dotnet toolup-rag pack-docs --config staticcorpus.json`. The package is a
+.NET tool, installed from a tool manifest, so it carries no MSBuild targets: a
+build that needs the corpus runs the command as a step of its own.
 
 The pack is incremental: it content-hashes the inputs (config + docs + packer
 version) and writes a `<output>.inputs` sidecar, so an unchanged re-pack is a

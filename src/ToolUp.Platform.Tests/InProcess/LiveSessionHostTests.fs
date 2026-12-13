@@ -82,6 +82,48 @@ let private mkContext (services: IServiceCollection) (path: string) (aborted: Ca
 
 let private finalFunc: HttpFunc = fun c -> Task.FromResult(Some c)
 
+/// A response body that says when the text written to it holds `expected`.
+type private SignallingBody(expected: string) =
+    inherit MemoryStream()
+    let gate = obj ()
+    let holds = new ManualResetEventSlim(false)
+
+    member _.Holds = holds
+
+    member this.Text() =
+        lock gate (fun () -> Text.Encoding.UTF8.GetString(this.ToArray()))
+
+    member private this.Check() =
+        if Text.Encoding.UTF8.GetString(this.ToArray()).Contains expected then
+            holds.Set()
+
+    override this.Write(buffer: byte[], offset: int, count: int) =
+        Monitor.Enter gate
+
+        try
+            base.Write(buffer, offset, count)
+            this.Check()
+        finally
+            Monitor.Exit gate
+
+    override this.Write(buffer: ReadOnlySpan<byte>) =
+        let copy = buffer.ToArray()
+        this.Write(copy, 0, copy.Length)
+
+    override this.WriteAsync(buffer: byte[], offset: int, count: int, _: CancellationToken) =
+        this.Write(buffer, offset, count)
+        Task.CompletedTask
+
+    override this.WriteAsync(buffer: ReadOnlyMemory<byte>, _: CancellationToken) =
+        this.Write(buffer.Span)
+        ValueTask.CompletedTask
+
+    override _.Dispose(disposing: bool) =
+        if disposing then
+            holds.Dispose()
+
+        base.Dispose disposing
+
 let private cancelled = CancellationToken(canceled = true)
 
 let private endpointTests =
@@ -151,7 +193,29 @@ let private endpointTests =
 
         testCase "a subscribed connection receives pushed frames over the SSE body"
         <| fun _ ->
-            let host = LiveSessionHost.createInMemory None
+            let inner = LiveSessionHost.createInMemory None
+            use subscribed = new ManualResetEventSlim(false)
+
+            // The host the handler sees: the in-memory one, saying when the
+            // handler's subscription is registered, so the push waits on
+            // that, never a clock.
+            let host =
+                { new ILiveSessionHost with
+                    member _.OpenSession s = inner.OpenSession s
+                    member _.TryGetChannel(scopeId, sessionId) = inner.TryGetChannel(scopeId, sessionId)
+
+                    member _.Subscribe(scopeId, sessionId, write) = async {
+                        let! id = inner.Subscribe(scopeId, sessionId, write)
+                        subscribed.Set()
+                        return id
+                    }
+
+                    member _.Unsubscribe(scopeId, sessionId, id) =
+                        inner.Unsubscribe(scopeId, sessionId, id)
+
+                    member _.CloseSession(scopeId, sessionId) = inner.CloseSession(scopeId, sessionId)
+                    member _.ListSessions scopeId = inner.ListSessions scopeId
+                }
 
             let d =
                 match host.OpenSession(scope "anonymous") |> run with
@@ -163,32 +227,30 @@ let private endpointTests =
 
             use cts = new CancellationTokenSource()
 
-            let ctx, body =
+            let ctx, _ =
                 mkContext (ServiceCollection()) $"/api/live-sessions/%s{d.SessionId}" cts.Token
+
+            // The connection's writer runs apart from the push, so the test
+            // waits for the frame to reach the body before it disconnects.
+            let payload = """{"op":"patch"}"""
+            use body = new SignallingBody(payload)
+            ctx.Response.Body <- body
 
             let serving = handler finalFunc ctx
 
-            // Wait until the subscription is registered, then push.
-            let mutable waited = 0
-
-            while (host.ListSessions "anonymous" |> run |> List.isEmpty) && waited < 100 do
-                Thread.Sleep 10
-                waited <- waited + 1
-
-            Thread.Sleep 50
+            Expect.isTrue (subscribed.Wait(TimeSpan.FromSeconds 10.0)) "the connection subscribes"
 
             let channel = (host.TryGetChannel("anonymous", d.SessionId) |> run).Value
-            channel.PushFrame """{"op":"patch"}""" |> run
+            channel.PushFrame payload |> run
 
-            Thread.Sleep 50
+            Expect.isTrue (body.Holds.Wait(TimeSpan.FromSeconds 10.0)) "the frame reaches the body"
             cts.Cancel()
             serving.GetAwaiter().GetResult() |> ignore
 
-            body.Position <- 0L
-            let text = (new StreamReader(body)).ReadToEnd()
+            let text = body.Text()
 
             Expect.stringContains text "event: live-frame" "frame rides the named SSE event"
-            Expect.stringContains text """{"op":"patch"}""" "payload delivered verbatim"
+            Expect.stringContains text payload "payload delivered verbatim"
     ]
 
 // ─── 4. Phase 870 — frames are written one at a time, in order ──────

@@ -212,10 +212,17 @@ type BlobBackedNotificationAddressBook
             | RecipientId.External contactId ->
                 let! contact = readConsented scopeId contactId NotificationKind.SinkKind.WhatsApp
 
+                // `OptionalWhatsAppNumber` is set only when it differs from
+                // the phone number, so a contact without one is reached on
+                // WhatsApp at its phone number, under the WhatsApp consent.
+                let present (number: string option) =
+                    number |> Option.filter (String.IsNullOrWhiteSpace >> not)
+
                 return
                     contact
-                    |> Option.bind _.OptionalWhatsAppNumber
-                    |> Option.filter (String.IsNullOrWhiteSpace >> not)
+                    |> Option.bind (fun c ->
+                        present c.OptionalWhatsAppNumber
+                        |> Option.orElse (present c.OptionalPhoneNumber))
         }
 
 /// Persist a `UserContact` for `(userId, scopeId)` so the blob-backed

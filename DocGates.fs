@@ -2041,8 +2041,9 @@ let docSnippets
                 []
 
         let corpusMark = markOf floorLines
+        let move = markMove checkedCount corpusMark
 
-        match markMove checkedCount corpusMark with
+        match move with
         | MarkMove.Below ->
             refuse
                 sink
@@ -2051,15 +2052,9 @@ let docSnippets
                     "VerifyDocSnippets: only %d block(s) compile, below the recorded high-water mark of %d (docs-snippets/corpus-floor.txt). Blocks that used to be checked no longer are — skip-marked, deleted, or moved into an excluded tree. Restore them, or, if the loss is deliberate and argued, lower the mark BY HAND in the same commit so the decision is in the diff."
                     checkedCount
                     corpusMark)
-        | MarkMove.Raise ->
-            File.WriteAllText(floorPath, rewriteMark floorLines checkedCount)
-
-            sink.Trace(
-                sprintf
-                    "VerifyDocSnippets: corpus grew %d -> %d; advanced the high-water mark in docs-snippets/corpus-floor.txt. Include that one-line change in your commit."
-                    corpusMark
-                    checkedCount
-            )
+        // A raise is written only once the snippets compile: a red run
+        // leaves the floor where it found it.
+        | MarkMove.Raise
         | MarkMove.Hold -> ()
 
         sink.Trace "▶ VerifyDocSnippets (2/2): compiling against the real SDK"
@@ -2282,6 +2277,16 @@ let docSnippets
                     (sprintf
                         "VerifyDocSnippets: the snippet project failed to build for a reason not attributable to any block (exit %d)."
                         result.ExitCode)
+
+            if move = MarkMove.Raise then
+                File.WriteAllText(floorPath, rewriteMark floorLines checkedCount)
+
+                sink.Trace(
+                    sprintf
+                        "VerifyDocSnippets: corpus grew %d -> %d; advanced the high-water mark in docs-snippets/corpus-floor.txt. Include that one-line change in your commit."
+                        corpusMark
+                        checkedCount
+                )
 
             sink.Trace ""
 

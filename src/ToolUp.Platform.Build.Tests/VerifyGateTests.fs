@@ -989,8 +989,8 @@ let tests =
                 let full = folded.Section.Lanes |> List.find (fun (n, _) -> n = "full") |> snd
                 Expect.equal full.Runs 1 "the lane's wall median folds the one run that recorded a wall clock"
                 Expect.equal (full.Body |> Option.map _.Runs) (Some 2) "its body folds both green runs"
-                let pure = folded.Section.Lanes |> List.find (fun (n, _) -> n = "pure") |> snd
-                Expect.equal (pure.Runs, pure.Body) (1, None) "a lane without body counts its green runs once"
+                let pureLane = folded.Section.Lanes |> List.find (fun (n, _) -> n = "pure") |> snd
+                Expect.equal (pureLane.Runs, pureLane.Body) (1, None) "a lane without body counts its green runs once"
         ]
 
         testList "the wall clock beside the body" [

@@ -270,6 +270,27 @@ let tests =
                     "a payload that covered its own signature could never be produced"
             }
 
+            test "a record id of '-' or '' is refused, so no two records sign the same bytes" {
+                Expect.isFalse (GrantConsentRecord.isSafeId "-") "'-' is the payload's rendering of None"
+                Expect.isFalse (GrantConsentRecord.isSafeId "") "empty"
+                Expect.isTrue (GrantConsentRecord.isSafeId "c-1") "an ordinary id with a hyphen stays safe"
+
+                let store = freshConsentStore ()
+
+                for bad in [ "-"; "" ] do
+                    let written = store.Put(approvedRecord "c1" (Some bad)) |> Async.RunSynchronously
+
+                    Expect.isError written (sprintf "Supersedes = Some %A is refused at the write" bad)
+
+                    Expect.isError
+                        (store.Put(approvedRecord bad None) |> Async.RunSynchronously)
+                        (sprintf "ConsentId = %A is refused at the write" bad)
+
+                Expect.isOk
+                    (store.Put(approvedRecord "c2" (Some "c1")) |> Async.RunSynchronously)
+                    "a real superseded id is admitted"
+            }
+
             test "a separator smuggled into a field cannot re-frame a neighbour" {
                 // Without escaping, a subject id of "alice\nmodule=Other"
                 // would produce the same bytes as a record for a different

@@ -1917,23 +1917,34 @@ module SubsystemNamespaces =
 
             let projects = visit (Path.GetFullPath root) |> List.ofSeq
 
+            let readReferences (p: string) =
+                let text = File.ReadAllText p
+                let dir = Path.GetDirectoryName p
+
+                let projectRefs = [
+                    for m in projectRefRx.Matches text ->
+                        Path.GetFullPath(
+                            Path.Combine(dir, m.Groups["path"].Value.Replace('\\', Path.DirectorySeparatorChar))
+                        )
+                ]
+
+                let packageRefs = [ for m in packageRefRx.Matches text -> m.Groups["id"].Value ]
+                let importsServerProps = serverPropsImportRx.IsMatch text
+                projectRefs, packageRefs, importsServerProps
+
             let references =
                 projects
-                |> List.map (fun p ->
-                    let text = File.ReadAllText p
-                    let dir = Path.GetDirectoryName p
-
-                    let projectRefs = [
-                        for m in projectRefRx.Matches text ->
-                            Path.GetFullPath(
-                                Path.Combine(dir, m.Groups["path"].Value.Replace('\\', Path.DirectorySeparatorChar))
-                            )
-                    ]
-
-                    let packageRefs = [ for m in packageRefRx.Matches text -> m.Groups["id"].Value ]
-                    let importsServerProps = serverPropsImportRx.IsMatch text
-                    Path.GetFullPath p, (projectRefs, packageRefs, importsServerProps))
+                |> List.map (fun p -> Path.GetFullPath p, readReferences p)
                 |> Map.ofList
+
+            // A project the walk reached is read from the map; one referenced
+            // from outside the walked tree is read from disk where it is there,
+            // so the answer does not depend on where the walk started.
+            let referencesOf (project: string) =
+                match references.TryFind project with
+                | Some refs -> Some refs
+                | None when File.Exists project -> Some(readReferences project)
+                | None -> None
 
             let decided = Collections.Generic.Dictionary<string, bool>()
 
@@ -1982,10 +1993,10 @@ module SubsystemNamespaces =
                         elif compileItems project |> List.exists tierSources.Contains then
                             true
                         else
-                            match references.TryFind project with
+                            match referencesOf project with
                             | None ->
-                                // A referenced project outside the walked
-                                // tree: decided by its name alone.
+                                // A referenced project that is not on disk:
+                                // decided by its name alone.
                                 name.StartsWith "ToolUp." && not (tierNeutral.Contains name)
                             | Some(projectRefs, packageRefs, importsServerProps) ->
                                 let isFable = packageRefs |> List.contains "Fable.Core"

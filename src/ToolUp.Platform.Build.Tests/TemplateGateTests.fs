@@ -432,6 +432,31 @@ let tests =
                     Expect.isTrue overrides (sprintf "%s must pass %s to its scaffold" spec.Name TemplateGate.version)
             }
 
+            test "every template directory is gated or named ungated with a reason" {
+                let directories =
+                    Directory.GetDirectories(repoRoot, "templates")
+                    |> Array.collect Directory.GetDirectories
+                    |> Array.map Path.GetFileName
+                    |> List.ofArray
+
+                Expect.equal (TemplateGatePackages.unaccounted directories) [] "the tree is accounted for"
+
+                Expect.equal
+                    (TemplateGatePackages.unaccounted (directories @ [ "platformsdk-new" ]))
+                    [ "platformsdk-new" ]
+                    "a new directory is refused by name until it is gated or opted out"
+
+                for name, _ in TemplateGatePackages.ungated do
+                    Expect.contains
+                        directories
+                        name
+                        (sprintf "ungated names %s, which is not a template directory" name)
+
+                    Expect.isFalse
+                        (List.contains name TemplateGatePackages.gatedTemplates)
+                        (sprintf "%s is both gated and named ungated" name)
+            }
+
             test "the in-place gate's projects and the instantiated templates exist" {
                 for spec in TemplateGatePackages.all do
                     match spec.Scaffold with

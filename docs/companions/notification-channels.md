@@ -232,8 +232,8 @@ notification-preference family yet, so the preference filter does not govern (or
 Twilio's WhatsApp API (Phase 6f.B) — the same Messages endpoint, account and auth token as the SMS
 companion, with `whatsapp:`-prefixed addresses. Template sends carry Twilio's `ContentSid` +
 `ContentVariables`; free-form sends carry `Body`. Recipients resolve through
-`INotificationAddressBook.ResolveWhatsApp`, which releases an external contact's WhatsApp number only
-under a live `SinkKind.WhatsApp` opt-in.
+`INotificationAddressBook.ResolveWhatsApp`, which releases an external contact's WhatsApp number (its
+phone number when it has no separate one) only under a live `SinkKind.WhatsApp` opt-in.
 
 Setup:
 

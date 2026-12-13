@@ -70,7 +70,7 @@ let propsFindings (propsText: string) : string list =
                 migrationDoc
           ]
 
-    let parallel =
+    let parallelFindings =
         doc.Descendants()
         |> Seq.filter (fun p -> localName p = parallelCompilation)
         |> Seq.map (fun p ->
@@ -82,7 +82,7 @@ let propsFindings (propsText: string) : string list =
                 migrationDoc)
         |> List.ofSeq
 
-    reference @ parallel
+    reference @ parallelFindings
 
 /// Findings for one project file: it turns reference assemblies off, or
 /// declares parallel compilation at all.
