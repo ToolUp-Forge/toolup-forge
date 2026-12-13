@@ -132,6 +132,24 @@ let main args =
             eprintfn "Build.fs: %s" why
             exit 2
 
+    // Every relative path a target reads or writes (`src/**/*.fsproj`, the
+    // feed at `../../local-nuget-feed`) is this repository's, so the working
+    // directory is anchored here: a run started from another directory never
+    // packs, reads or writes that directory's projects.
+    let root = Path.GetFullPath __SOURCE_DIRECTORY__
+
+    if
+        not (
+            System.String.Equals(
+                Path.GetFullPath(Directory.GetCurrentDirectory()).TrimEnd('\\', '/'),
+                root.TrimEnd('\\', '/'),
+                System.StringComparison.OrdinalIgnoreCase
+            )
+        )
+    then
+        eprintfn "Build.fs: started in %s; running in the repository root %s." (Directory.GetCurrentDirectory()) root
+        Directory.SetCurrentDirectory root
+
     init args
 
     // A VerifyAll runs every pack and leg under a temp root of its own: the
