@@ -1700,7 +1700,7 @@ predicate:
 | `FactRetrieval` | fact resolution into retrieval results / prompt context — default-deny, so the model never *sees* a denied fact ("see but don't say" is not a mode) | Phase 525 |
 | `FactToolResult` | a fact-reading AI tool returning facts to the model as a tool result | Phase 525 |
 | `FactNarrativePublication` | committing / publishing a fact-referencing narrative to a surfaceable store (KB commit, public-page publication) | Phase 525 |
-| `FactExport` | a rendered export leaving the deployment as a document (the Reporting render path); denied values are redacted to the policy-naming marker before rendering, and the output notes withheld refs — id + policy, never the value | Phase 564.B |
+| `FactExport` | a rendered export leaving the deployment as a document (the Reporting render path); a narrative's citations are withheld as [the one withholding rule](grounded-narratives.md#one-withholding-rule-at-every-door) says | Phase 564.B |
 | `FactWebhook` | an outbound fact-event webhook payload — contract-first, so the surface and gate contract landed *before* the emitter and the emitter is born consulting the gate | Phase 564.C |
 | `FactPeerEgress` | an answer leaving the deployment across a federation seam to a remote peer — its own door rather than the webhook's, so narrowing what may cross a federation edge does not narrow what may reach a webhook, and an audit row says which one it was | Phase 642 |
 | `FactBrowse` | a fact row served to a person browsing the fact tables; a row the viewer may not see is absent from the page, which reports a withheld count and no value | Phase 895 |
@@ -1712,22 +1712,14 @@ without its egress doors armed. Remaining doors (external write-back,
 certificates) extend the DU additively, the same way exports and webhooks
 did.
 
-**A narrative's door judges every citation, not only its Facts (Phases 1643 and 1644).**
-The doors a narrative leaves by (the report API, the scheduled report with its file
-and e-mail digest, the chart export bundle, the reporting AI tool, the publication
-page read and the assistant's narrative tools) do not ask `IFactDisclosureGate` about
-a narrative's references. Each judges every citation it carries through
-`ICitationDisclosureGate` (`CitationDisclosure.withheldIn`), which the fact tier
-registers beside this gate. A Fact is routed to this gate at the door's surface and
-judged exactly as above. A calculation, a forecast, a modelled fact, a view point, a
-knowledge passage or a session commitment is judged by the resolver composed for its
-kind, and withheld when none is. A door reads its gate with
-`CitationDisclosure.composedIn`: with only an `IFactDisclosureGate` composed it wraps
-it (`CitationDisclosure.ofFactGate`), so Facts are judged and every other kind is
-withheld; with no gate every citation is withheld under `no-disclosure-gate`.
-Migration notes:
-[`1643-report-doors-judge-every-citation-kind.md`](../migrations/1643-report-doors-judge-every-citation-kind.md),
-[`1644-published-pages-judge-every-citation-kind.md`](../migrations/1644-published-pages-judge-every-citation-kind.md).
+**A narrative's door judges every citation, not only its Facts.**
+The doors a narrative is served through do not ask `IFactDisclosureGate` about a
+narrative's references. Each judges every citation it carries through
+`ICitationDisclosureGate`, which the fact tier registers beside this gate. A Fact is
+routed to this gate at the door's surface and judged exactly as above; every other kind
+is judged by the resolver composed for it. Which doors there are, the surface each
+judges at, and what each serves when a citation is not cleared is
+[the one withholding rule](grounded-narratives.md#one-withholding-rule-at-every-door).
 
 ### Four stages, one read, and an index the writes keep (Phase 1093)
 
