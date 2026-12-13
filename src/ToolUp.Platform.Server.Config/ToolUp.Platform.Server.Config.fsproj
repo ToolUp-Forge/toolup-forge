@@ -114,8 +114,8 @@
         <Compile Include="..\ToolUp.Platform.Server\Server\SmokeTestHandler.fs" />
         <Compile Include="..\ToolUp.Platform.Server\Server\IUserClaims.fs" />
         <Compile Include="..\ToolUp.Platform.Server\Server\EncryptedSecretStoreModeValidator.fs" />
-        <Compile Include="..\ToolUp.Platform.Server\Server\OAuthSecretEncryptionModeValidator.fs" />
         <Compile Include="..\ToolUp.Platform.Server\Server\SecretStoreAtRestPostureValidator.fs" />
+        <Compile Include="..\ToolUp.Platform.Server\Server\OAuthSecretEncryptionModeValidator.fs" />
         <Compile Include="..\ToolUp.Platform.Server\Server\PublicBaseUrlFormatValidator.fs" />
         <Compile Include="..\ToolUp.Platform.Server\Server\OAuthStateStoreInstanceValidator.fs" />
         <Compile Include="..\ToolUp.Platform.Server\Server\RateLimitModeValidator.fs" />

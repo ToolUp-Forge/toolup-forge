@@ -72,31 +72,15 @@ open ToolUp.Platform.ConfigValidation
 // the acceptance criterion pins.
 
 /// Does the registered `ISecretStore` actually provide encryption at
-/// rest? True for an `EncryptedSecretStore` with a master key, or a
-/// cloud-KMS-backed store (detected by the `TOOLUP_SECRET_STORE` env
-/// switch, matching `EncryptedSecretStoreModeValidator`'s carve-out).
-/// A raw `FileSecretStore`, or an `EncryptedSecretStore` in plaintext-
-/// passthrough mode, reports `false`.
+/// rest? The answer is the at-rest posture gate's
+/// (`SecretStoreAtRestPostureValidator.encryptsAtRest`), so the two
+/// cannot drift: what the store declares wins, and the
+/// `TOOLUP_SECRET_STORE` managed-backend switch is recognised only for a
+/// store that declares nothing. An `EncryptedSecretStore` with a master
+/// key reports `true`; a raw `FileSecretStore`, or an
+/// `EncryptedSecretStore` in plaintext-passthrough mode, reports `false`.
 let secretStoreProvidesEncryptionAtRest (store: Secrets.ISecretStore) =
-    let cloudKmsBacked =
-        // Phase 698 — through the Phase-696 `ConfigResolution` seam.
-        match ConfigResolution.tryValue ConfigKeys.Names.secretStore with
-        | None -> false
-        | Some s ->
-            match s.ToLowerInvariant() with
-            | "azure-key-vault"
-            | "aws-secrets-manager"
-            | "vault"
-            | "gcp-secret-manager" -> true
-            | _ -> false
-
-    match store with
-    | :? EncryptedSecretStore.EncryptedSecretStore as e -> e.ProvidesEncryptionAtRest
-    // Phase 1001 — or the composed store DECLARES it encrypts at rest (a
-    // KMS companion supplied through `ServerApp.withSecretStore`, read
-    // through the resilience wrapper, which forwards the declaration).
-    // Additive: FileSecretStore declares plaintext, so it is unchanged.
-    | _ -> cloudKmsBacked || SecretStore.declaresEncryptionAtRest store
+    SecretStoreAtRestPostureValidator.encryptsAtRest store
 
 /// The remediation menu, identical across every severity this validator
 /// emits — a deployment reading the Warning gets the same three fixes a

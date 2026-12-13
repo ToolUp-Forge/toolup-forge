@@ -127,6 +127,33 @@ let tests =
                 "encrypting store wins over the flag"
         }
 
+        // A managed-backend switch recognises a store that declares
+        // nothing; it never overrides a store that declares plaintext.
+        // This validator and the at-rest posture gate answer from one
+        // ladder, so they agree on every store under either setting.
+        testSequenced (
+            test "agrees with the at-rest posture on every store, with and without the managed-backend switch" {
+                let saved = System.Environment.GetEnvironmentVariable ConfigKeys.Names.secretStore
+
+                try
+                    for switch in [ None; Some "azure-key-vault" ] do
+                        System.Environment.SetEnvironmentVariable(ConfigKeys.Names.secretStore, Option.toObj switch)
+
+                        for name, store in
+                            [
+                                "raw", rawStore ()
+                                "encrypting", encryptingStore ()
+                                "passthrough", passthroughStore ()
+                            ] do
+                            Expect.equal
+                                (OAuthSecretEncryptionModeValidator.secretStoreProvidesEncryptionAtRest store)
+                                (SecretStoreAtRestPostureValidator.encryptsAtRest store)
+                                (sprintf "%s store, switch %A" name switch)
+                finally
+                    System.Environment.SetEnvironmentVariable(ConfigKeys.Names.secretStore, saved)
+            }
+        )
+
         test "Validator metadata is well-formed" {
             let v =
                 OAuthSecretEncryptionModeValidator.OAuthSecretEncryptionModeValidator(
