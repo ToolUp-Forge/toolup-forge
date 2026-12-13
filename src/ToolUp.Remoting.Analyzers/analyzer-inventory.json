@@ -138,7 +138,7 @@
         "src/ToolUp.Platform.Server/Server/SmokeTestHandler.fs": 1,
         "src/ToolUp.Platform.Server/Server/Static/SpaFallbackMiddleware.fs": 2,
         "src/ToolUp.Platform.Server/Server/SurfaceEnforcementMiddleware.fs": 3,
-        "src/ToolUp.Platform.Server/Server/Teams/TeamInvitationHandler.fs": 3,
+        "src/ToolUp.Platform.Server/Server/Teams/TeamInvitationHandler.fs": 2,
         "src/ToolUp.Platform.Server/Server/Teams/TeamPolicyStore.fs": 7,
         "src/ToolUp.Platform.Server/Server/TelemetryApiHandler.fs": 1,
         "src/ToolUp.Platform.Server/Server/UsageQueryApi.fs": 3,
