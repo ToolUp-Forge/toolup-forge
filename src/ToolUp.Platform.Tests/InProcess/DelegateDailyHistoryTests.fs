@@ -2997,6 +2997,23 @@ let private bucketReadTests = [
         Expect.isError (visits engine) "the engine path refuses to sum a metric not declared additive"
         Expect.equal (visits bucketed) (visits engine) "and the bucketed path refuses it the same"
     }
+
+    // The bucketed read's pack, over the guarded table's history: the
+    // decorator's own sums of a delegated table.
+    Contracts.IFactBucketRowReadContract.tests "DelegatedFactStore over a delegated table" (fun () ->
+        let w = guardedHistory ()
+
+        ({
+            Rows = sliceRowsOf w.Store
+            Buckets = bucketsOf w.Store
+            Scope = w.Scope
+            Query = headQueryOf [] 1 72
+            Additive = [ MetricRef Sales ]
+            NotAdditive = [ MetricRef Visits ]
+            Grain = FactPeriodGrain.IsoWeek
+            SubjectDepth = 1
+        }
+        : Contracts.IFactBucketRowReadContract.BucketRowHarness))
 ]
 
 /// The row read packs over the PostgreSQL store under the decorator: the

@@ -5877,6 +5877,21 @@ let private bucketLiveTests (conn: string) =
             Expect.equal (read bucketed weeklyRevenue) viaEngine "and the read the store declines is refused the same"
             Expect.equal counting.BucketCalls (calls + 1) "after the store was asked"
         }
+
+        // The bucketed read's pack, over the comparison corpus.
+        IFactBucketRowReadContract.tests "PostgresFactStore" (fun () ->
+            let store, _, scope = corpus () |> Async.RunSynchronously
+
+            {
+                Rows = store :> IFactSliceRowRead
+                Buckets = store :> IFactBucketRowRead
+                Scope = scope
+                Query = corpusQuery "units" dailyStart (dailyStart.AddDays(float CorpusDays))
+                Additive = [ MetricRef "units"; MetricRef "revenue" ]
+                NotAdditive = [ MetricRef "share" ]
+                Grain = FactPeriodGrain.IsoWeek
+                SubjectDepth = 1
+            })
     ]
 
 let private bucketReadTests =
