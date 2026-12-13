@@ -342,12 +342,12 @@ The `null` branch is the cost of opt-in. Modules that want guaranteed availabili
 
 ## Blob conditional writes — the ETag seam (Phase 600)
 
-`IConditionalBlobStorage` (in `ToolUp.Platform.Core`, beside `IBlobStorage`) is the opt-in optimistic-concurrency capability for blob backends: `DownloadWithETag` returns content plus an **opaque** etag token; `UploadWithETag` writes under `IfMatch etag` (read-modify-write guard) or `IfAbsent` (create-only / first-writer-wins), refusing with a typed `ETagMismatch currentETag` that leaves the stored blob untouched. It is deliberately a *separate capability interface*, not new `IBlobStorage` members — thirteen in-tree implementers (plus consumer-side custom stores) would otherwise face a breaking sweep. Consumers probe:
+`IConditionalBlobStorage` (in `ToolUp.Platform.Core`, beside `IBlobStorage`) is the opt-in optimistic-concurrency capability for blob backends: `DownloadWithETag` returns content plus an **opaque** etag token; `UploadWithETag` writes under `IfMatch etag` (read-modify-write guard) or `IfAbsent` (create-only / first-writer-wins), refusing with a typed `ETagMismatch currentETag` that leaves the stored blob untouched. It is deliberately a *separate capability interface*, not new `IBlobStorage` members — thirteen in-tree implementers (plus consumer-side custom stores) would otherwise face a breaking sweep. Consumers ask `ConditionalBlobStorage.tryOf`, never a type test of their own, because a wrapper can implement the interface over a store that does not honour it, and says so only through `IConditionalWriteCapability`:
 
 ```fsharp skip=fragment
-match blobStorage with
-| :? IConditionalBlobStorage as cas -> // ETag-guarded CAS path
-| _ -> // fallback: per-key serialisation (the standing interim guard)
+match ConditionalBlobStorage.tryOf blobStorage with
+| Some cas -> // ETag-guarded CAS path
+| None -> // fallback: per-key serialisation (the standing interim guard)
 ```
 
 In-tree support: `LocalFileStorage` (content-hash etags; CAS under per-path lock striping — single-process, matching its DevOnly posture), the shared `InMemoryBlobStorage` test double, and both decorators (`EncryptedBlobStorage` forwards with envelope encryption — etags are over ciphertext, still opaque; `ResilientBlobStorage` forwards but deliberately does **not** retry conditional uploads, since a retry after an ambiguous failure can observe its own write and false-conflict). All three cloud companions implement the seam natively: `AwsS3Storage` via S3 conditional PUT (`If-Match` / `If-None-Match: *`; note S3-compatible stores vary in support — the env-gated contract arm is the per-endpoint check), `AzureBlobStorage` via `BlobRequestConditions` ETag preconditions, and `GoogleCloudStorage` via generation-match preconditions (its opaque token is the object generation number, not an HTTP ETag — tokens are opaque per-provider, so callers never notice). A refused vendor precondition (412 / 409) maps to `ETagMismatch` with the live etag recovered by a follow-up metadata read; `ETagMismatch None` is reported only when the blob is absent. The `IConditionalBlobStorageContract` pack is the conformance bar for any external implementation; the cloud bindings run env-gated (same credentials as the `IBlobStorage` cloud arms) and skip clean without credentials.
