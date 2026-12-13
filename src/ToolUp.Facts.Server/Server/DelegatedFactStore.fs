@@ -1400,52 +1400,42 @@ type internal DelegateTableStore(storage: IBlobStorage) =
             | _ -> return! this.Attributed(scopeId, state, periods, keep)
         }
 
-    /// Each delegate's column in the rows of a committed state a read keeps,
-    /// one array per delegate of the table in the order named, the rows read
-    /// once for all of them: each cell with the run that wrote it and what
-    /// that run mints with. A row with no value in a column has no cell in
-    /// it. A read of one `subject` at the table's level reads the blocks that
-    /// hold it.
-    member this.Columns
+    /// The rows of a committed state a read keeps, each with the run that
+    /// wrote it and what that run mints with. A read of one `subject` at the
+    /// table's level reads the blocks that hold it.
+    member this.Kept
         (
             scopeId: string,
-            delegates: DelegateFact list,
             state: DelegateTableState,
             periods: TemporalExtent option,
             subject: string list option,
             keep: DelegateStoredRow -> bool
-        ) : Async<Result<DelegateMintedRow array list, string>> =
-        async {
-            let! attributed =
-                match subject with
-                | Some subject -> this.SubjectAttributed(scopeId, state, periods, subject, keep)
-                | None -> this.Attributed(scopeId, state, periods, keep)
+        ) : Async<Result<(DelegateStoredRow * DelegateRun * DelegateRunMinting) array, string>> =
+        match subject with
+        | Some subject -> this.SubjectAttributed(scopeId, state, periods, subject, keep)
+        | None -> this.Attributed(scopeId, state, periods, keep)
 
-            match attributed with
-            | Error e -> return Error e
-            | Ok attributed ->
-                let cellsOf (delegateFact: DelegateFact) =
-                    let column = delegateFact.Query.ValueColumn
-
-                    attributed
-                    |> Array.choose (fun (row, writer, minting) ->
-                        row.Values
-                        |> Map.tryFind column
-                        |> Option.map (fun value -> {
-                            Row = {
-                                Subject = row.Subject
-                                Period = row.Period
-                                Value = value
-                            }
-                            Run = writer
-                            Minting = minting
-                        }))
-
-                return Ok(List.map cellsOf delegates)
-        }
+    /// The delegate's cell in a kept row, with the run that wrote it and what
+    /// that run mints with; `None` when the row holds no value in its column.
+    static member Cell
+        (delegateFact: DelegateFact)
+        (row: DelegateStoredRow, writer: DelegateRun, minting: DelegateRunMinting)
+        : DelegateMintedRow option =
+        row.Values
+        |> Map.tryFind delegateFact.Query.ValueColumn
+        |> Option.map (fun value -> {
+            Row = {
+                Subject = row.Subject
+                Period = row.Period
+                Value = value
+            }
+            Run = writer
+            Minting = minting
+        })
 
     /// The delegate's column in the rows of a committed state a read keeps
-    /// (`Columns`, for the one delegate).
+    /// (`Kept`): each cell with the run that wrote it and what that run mints
+    /// with. A row with no value in the column has no cell in it.
     member this.Cells
         (
             scopeId: string,
@@ -1456,8 +1446,8 @@ type internal DelegateTableStore(storage: IBlobStorage) =
             keep: DelegateStoredRow -> bool
         ) : Async<Result<DelegateMintedRow array, string>> =
         async {
-            let! columns = this.Columns(scopeId, [ delegateFact ], state, periods, subject, keep)
-            return columns |> Result.map List.exactlyOne
+            let! kept = this.Kept(scopeId, state, periods, subject, keep)
+            return kept |> Result.map (Array.choose (DelegateTableStore.Cell delegateFact))
         }
 
     /// The provenance a committed run was opened with: `ComputedRun` when it
@@ -2416,19 +2406,17 @@ type DelegatedFactStore
                         return DelegatedPoint.Answered(inLineage imported factIdentity facts)
         }
 
-    /// The cells a read naming a branch reads from one delegated table, for
-    /// each of `reads` (delegates of that table) in the order named, the
-    /// table's rows read once for all of them: the rows under the branch
-    /// whose periods overlap the read's. `None` when the table never
-    /// committed: the inner store answers (empty), as it does a point read.
-    let branchCells
+    /// The rows a read naming a branch keeps of `d`'s table, read once for
+    /// every delegate of the table: the rows under the branch whose periods
+    /// overlap the read's, each with the run that wrote it and what that run
+    /// mints with. `None` when the table never committed: the inner store
+    /// answers (empty), as it does a point read.
+    let branchKept
         (scope: ResolvedScope)
         (query: FactQuery)
-        (reads: DelegateFact list)
-        : Async<DelegateMintedRow array list option> =
+        (d: DelegateFact)
+        : Async<(DelegateStoredRow * DelegateRun * DelegateRunMinting) array option> =
         async {
-            let d = List.head reads
-
             let! state =
                 match query.AsOf with
                 | None -> tables.Current(scope.ScopeId, d.TableId) |> orFault d
@@ -2436,7 +2424,7 @@ type DelegatedFactStore
 
             match state with
             | None when query.AsOf.IsNone -> return None
-            | None -> return Some(reads |> List.map (fun _ -> [||]))
+            | None -> return Some [||]
             | Some state ->
                 let admits = FactQuery.admitsSubject query
 
@@ -2455,11 +2443,11 @@ type DelegatedFactStore
                     |> Option.bind _.PathPrefix
                     |> Option.filter (fun p -> List.length p = d.Query.Level)
 
-                let! columns =
-                    tables.Columns(scope.ScopeId, reads, state, query.PeriodOverlaps, subject, keep)
+                let! kept =
+                    tables.Kept(scope.ScopeId, state, query.PeriodOverlaps, subject, keep)
                     |> orFault d
 
-                return Some columns
+                return Some kept
         }
 
     /// A read naming a branch the delegate's table answers: the rows under
@@ -2473,12 +2461,13 @@ type DelegatedFactStore
         (query: FactQuery)
         : Async<Fact list option> =
         async {
-            let! columns = branchCells scope query [ d ]
+            let! kept = branchKept scope query d
 
             return
-                columns
-                |> Option.map (fun columns ->
-                    List.exactlyOne columns
+                kept
+                |> Option.map (fun kept ->
+                    kept
+                    |> Array.choose (DelegateTableStore.Cell d)
                     |> Array.map (fun minted ->
                         DelegateMint.reconstruct
                             (DelegateMint.draft minted.Minting d minted.Run (MintedRow minted.Row))
@@ -2593,20 +2582,21 @@ type DelegatedFactStore
                     delegated
                     |> List.groupBy (fun (_, d, _) -> d.TableId, d.Query.Hierarchy, d.Query.Level)
                     |> List.map (fun (_, reads) -> async {
-                        match! branchCells scope query (reads |> List.map (fun (_, d, _) -> d)) with
+                        let _, d, _ = List.head reads
+
+                        match! branchKept scope query d with
                         // Never committed: the inner store answers these.
                         | None -> return []
-                        | Some columns ->
+                        | Some kept ->
                             return
-                                List.map2
-                                    (fun (metric, d, imported) (cells: DelegateMintedRow array) ->
-                                        metric,
-                                        cells
-                                        |> Array.map (DelegateMint.surfaceRow d)
-                                        |> List.ofArray
-                                        |> inLineage imported _.Member.MethodIdentity)
-                                    reads
-                                    columns
+                                reads
+                                |> List.map (fun (metric, d, imported) ->
+                                    metric,
+                                    kept
+                                    |> Array.choose (DelegateTableStore.Cell d)
+                                    |> Array.map (DelegateMint.surfaceRow d)
+                                    |> List.ofArray
+                                    |> inLineage imported _.Member.MethodIdentity)
                     })
                     |> Async.Sequential
 
