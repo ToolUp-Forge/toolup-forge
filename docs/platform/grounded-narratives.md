@@ -885,11 +885,17 @@ Both lookups judge every citation the narrative carries, through the composed `I
 `FactNarrativePublication`, in the publishing scope, with the reader as the principal. A Fact is judged by the
 disclosure gate and every other kind (`calc:`, `fcst:`, `mfact:`, `view:`, `knowledge:`, `session:`) by the resolver
 that owns it. With only an `IFactDisclosureGate` composed, the read judges Facts through
-`CitationDisclosure.ofFactGate`. The narrative is served only when every citation is `Disclosable`. It is withheld whole
-when a citation is refused, is of a kind no resolver is composed for, has no verdict, or reads as no citation at all,
-and when no gate is composed it is withheld under `no-disclosure-gate` whatever kind it cites. A narrative citing
-nothing is served. The withholding's audit row names each citation as the algebra writes it, with its policy or
-reason, never a value. The migration is `docs/migrations/1644-published-pages-judge-every-citation-kind.md`.
+`CitationDisclosure.ofFactGate`. The narrative is served to every reader the audience admits, with each citation that
+is not `Disclosable` withheld and named, as the report doors and the assistant's narrative tools serve it: a citation
+refused, of a kind no resolver is composed for, with no verdict, or reading as no citation at all. When no gate is
+composed every citation is withheld under `no-disclosure-gate`, and when the publishing scope does not resolve every
+citation is withheld as `unresolved`; the narrative is still served. Each withheld value is replaced by the marker
+naming its policy and listed in the "Withheld values" note (`CitationDisclosure.withhold`, the one function every
+narrative door uses), and `PublicationNarrative.Served` carries each withheld reference with its verdict. A narrative
+citing nothing, or whose every citation is cleared, is served as stored. The audit row tells the two reads apart:
+`read` withheld nothing, and `withheld` names each withheld citation as the algebra writes it, with its policy or
+reason, never a value. The migrations are `docs/migrations/1644-published-pages-judge-every-citation-kind.md` and
+`docs/migrations/1674-published-pages-withhold-and-name.md`.
 
 ### The grounding certificate
 
@@ -1551,9 +1557,10 @@ app |> FactPublication.withPublicationPrincipals [ "team-publishing", "PUBLICATI
 let! publishing = FactPublication.declaredPrincipal audience.PublishingScope services
 ```
 
-`None` is a refusal, logged at Warning with its reason, and the read then withholds a narrative citing anything: no
-binding, a setting with no value, no `DeclaredPrincipalResolver`, a principal lacking a grant, or one resolving to
-another scope. A declared page names its principal on the page instead (`ServedNarrative.PublishingPrincipal`).
+`None` is a refusal, logged at Warning with its reason, and the read then serves the narrative with every citation
+it carries withheld and named: no binding, a setting with no value, no `DeclaredPrincipalResolver`, a principal lacking
+a grant, or one resolving to another scope. A declared page names its principal on the page instead
+(`ServedNarrative.PublishingPrincipal`).
 
 Binding a principal composes the narrative publication read, so the disclosure reach finding
 (`FACTS-DISCLOSURE-CANNOT-TAINT`) counts it. A deployment serving declared pages binds no principal here and

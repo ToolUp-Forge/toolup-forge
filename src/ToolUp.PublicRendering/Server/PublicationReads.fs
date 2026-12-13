@@ -28,11 +28,13 @@ open ToolUp.Platform.Compose
 //   2. `PublicationRead.latestNarrative` — the latest narrative a tagged
 //      run published in the publishing scope, and `narrativeById`, the one
 //      stored there under an id, read only after the page's audience admits
-//      the reader, and served only while the citation gate clears every
-//      citation it carries, of every kind, at `FactNarrativePublication` (a
-//      citation refused since the run published withholds the narrative, and
-//      so does any citation when no gate is composed — the publication door's
-//      refusal posture, never a silent redaction).
+//      the reader. Every citation it carries, of every kind, is judged at
+//      `FactNarrativePublication`, and the narrative is served with each one
+//      the gate does not clear withheld and named: replaced by the marker
+//      naming its policy, listed in the "Withheld values" note, and carried
+//      beside the served narrative (`CitationDisclosure.withhold`, the
+//      withholding every narrative door shares). With no gate composed every
+//      citation is withheld so, and the narrative is still served.
 //
 // The reader never gains the publishing scope: nothing here hands it an
 // `AccessContext` for that scope. The read is the SDK's, made on the
@@ -47,13 +49,14 @@ type PublicationAuditRow = {
     PublishingScope: string
     /// The page slug.
     Slug: string
-    /// A page decision: `served` | `refused`. A narrative read: `read` |
-    /// `withheld` | `nothing-published`.
+    /// A page decision: `served` | `refused`. A narrative read: `read`
+    /// (served, nothing withheld) | `withheld` (served, some citation
+    /// withheld) | `nothing-published`.
     Outcome: string
-    /// The narrative served (or withheld), when there was one.
+    /// The narrative served, when there was one.
     NarrativeId: string option
-    /// Why, for a refusal or a withholding — the citations and their
-    /// policies or reasons, never a value.
+    /// Why, for a refusal or a withholding — the withheld citations and
+    /// their policies or reasons, never a value.
     Detail: string option
 }
 
@@ -76,9 +79,9 @@ module PublicationAudit =
     [<Literal>]
     let RefusedType = "PublicationRefused"
 
-    /// The narrative was withheld because a citation it carries is not
-    /// disclosable at `FactNarrativePublication`, or no gate is composed to
-    /// clear it.
+    /// The narrative was served with a citation it carries withheld and
+    /// named, because it is not disclosable at `FactNarrativePublication` or
+    /// no gate is composed to clear it.
     [<Literal>]
     let WithheldType = "PublicationWithheld"
 
@@ -166,18 +169,20 @@ module PublicationAudit =
 /// published, or the one stored under an id.
 [<RequireQualifiedAccess>]
 type PublicationNarrative =
-    /// The narrative, every citation it carries still disclosable.
-    | Served of id: NarrativeId * document: NarrativeDocument
+    /// The narrative, with each citation the citation gate does not admit at
+    /// `FactNarrativePublication`, or that no gate is composed to clear
+    /// (`CitationVerdict.Withheld PublicationRead.NoDisclosureGateRef`),
+    /// withheld and named: `document` carries the marker naming its policy
+    /// in place of the value and the "Withheld values" note, and `withheld`
+    /// lists each reference as the citation algebra writes it, with its
+    /// verdict, never a value. A reference that reads as no citation is
+    /// `Unresolved`. Every citation cleared: `withheld` is empty and
+    /// `document` is the narrative as stored.
+    | Served of id: NarrativeId * document: NarrativeDocument * withheld: (string * CitationVerdict) list
     /// The audience admits the reader; the run has published nothing in
     /// the publishing scope yet, or nothing of the run is stored there under
     /// the id asked for.
     | NothingPublished
-    /// The narrative carries citations the citation gate does not admit at
-    /// `FactNarrativePublication`, or that no gate is composed to clear
-    /// (`CitationVerdict.Withheld PublicationRead.NoDisclosureGateRef`):
-    /// each reference as the citation algebra writes it, with its verdict,
-    /// never a value. A reference that reads as no citation is `Unresolved`.
-    | Withheld of denied: (string * CitationVerdict) list
     /// The audience does not admit the reader (401 / 403).
     | Refused of AudienceDecision
 
@@ -275,9 +280,7 @@ module PublicationRead =
                     let narrativeId = Some(string entry.Id)
 
                     match denied with
-                    | [] ->
-                        do! PublicationAudit.record events (row "read" narrativeId None)
-                        return PublicationNarrative.Served(entry.Id, entry.Document)
+                    | [] -> do! PublicationAudit.record events (row "read" narrativeId None)
                     | denied ->
                         let detail = denied |> List.map (fun (_, _, why) -> why) |> String.concat "; "
 
@@ -286,10 +289,16 @@ module PublicationRead =
                                 events
                                 (row "withheld" narrativeId (Some("not disclosable: " + detail)))
 
-                        return
-                            PublicationNarrative.Withheld(
-                                denied |> List.map (fun (reference, verdict, _) -> reference, verdict)
-                            )
+                    let withheld =
+                        denied |> List.map (fun (reference, verdict, _) -> reference, verdict)
+
+                    let document =
+                        CitationDisclosure.withhold
+                            (withheld
+                             |> List.map (fun (reference, verdict) -> reference, CitationDisclosure.markerRef verdict))
+                            entry.Document
+
+                    return PublicationNarrative.Served(entry.Id, document, withheld)
             | decision -> return PublicationNarrative.Refused decision
         }
 
@@ -306,17 +315,19 @@ module PublicationRead =
     ///    `ResolvedScope` the caller resolved for it (a declared principal of
     ///    the publishing team, through the platform's
     ///    `DeclaredPrincipalResolver`), never one built from the page's
-    ///    string — with the reader as principal. Any citation not
-    ///    `Disclosable` withholds the whole narrative: one refused, one of a
-    ///    kind no resolver is composed for, one the gate gives no verdict for,
-    ///    and a reference that reads as no citation. A narrative citing
-    ///    anything with no resolved publishing scope (or one naming another
-    ///    shard) is withheld whole, and with no gate composed
-    ///    (`disclosure = None`) every citation is withheld under
-    ///    `NoDisclosureGateRef`; a narrative citing nothing needs no gate and
-    ///    is served.
-    /// 4. Every READ is audited (`PublicationAudit`) — served, withheld, or
-    ///    nothing published — naming the reader, the publishing scope, the
+    ///    string — with the reader as principal. The narrative is served with
+    ///    each citation not `Disclosable` withheld and named
+    ///    (`CitationDisclosure.withhold`): one refused, one of a kind no
+    ///    resolver is composed for, one the gate gives no verdict for, and a
+    ///    reference that reads as no citation. With no resolved publishing
+    ///    scope (or one naming another shard) every citation is withheld as
+    ///    `Unresolved`, and with no gate composed (`disclosure = None`) every
+    ///    citation is withheld under `NoDisclosureGateRef`; a narrative citing
+    ///    nothing needs no gate and is served as stored.
+    /// 4. Every READ is audited (`PublicationAudit`) — served with nothing
+    ///    withheld (`read`), served with citations withheld (`withheld`, naming
+    ///    each and its policy or reason, never a value), or nothing
+    ///    published — naming the reader, the publishing scope, the
     ///    page and the narrative. A refusal reads nothing and records
     ///    nothing here: the page it belongs to is refused, and recorded, by
     ///    the page handler's own gate (`PublicPageHandler`), which judges the
@@ -393,8 +404,8 @@ module PublicationRead =
     /// `latestNarrative` over the services composed in `services`: the
     /// `INarrativeStore` (none composed ⇒ `NothingPublished`, audited), the
     /// `ICitationDisclosureGate`, else the `IFactDisclosureGate` judging
-    /// Facts alone (`CitationDisclosure.ofFactGate`; neither composed ⇒ a
-    /// narrative citing anything is withheld), and the `IEventStore`, when
+    /// Facts alone (`CitationDisclosure.ofFactGate`; neither composed ⇒ every
+    /// citation is withheld and named), and the `IEventStore`, when
     /// present.
     /// `publishing` is the resolved publishing scope the disclosure check
     /// runs in (see `latestNarrative`).

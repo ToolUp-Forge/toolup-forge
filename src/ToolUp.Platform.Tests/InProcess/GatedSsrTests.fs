@@ -1399,6 +1399,26 @@ let private publicationReader = {
         Admission = PrincipalAdmission.PublicationReader
 }
 
+/// Expect `outcome` to serve `title` with exactly `withheld` withheld and
+/// named: each value replaced by the marker naming its policy, the
+/// "Withheld values" note appended, and the stated figure never served.
+let private expectServedWithheld (outcome: PublicationNarrative) (title: string) withheld (why: string) =
+    match outcome with
+    | PublicationNarrative.Served(_, doc, named) ->
+        let text = sprintf "%A" doc
+        Expect.equal doc.Title title $"{why}: the narrative is served"
+        Expect.equal named withheld $"{why}: each withheld citation named with its verdict"
+
+        for _, verdict in withheld do
+            Expect.stringContains
+                text
+                (ToolUp.Platform.Narrative.NarrativeFacts.notDisclosableMarker (CitationDisclosure.markerRef verdict))
+                $"{why}: the marker names the policy"
+
+        Expect.stringContains text "Withheld values" $"{why}: the note is appended"
+        Expect.isFalse (text.Contains "1,204") $"{why}: never the value"
+    | other -> failtestf "%s: expected Served, got %A" why other
+
 let private auditJson = JsonSerializerOptions(JsonSerializerDefaults.Web)
 
 let private publicationRows (events: IEventStore) (scopeId: string) = async {
@@ -1645,7 +1665,8 @@ let private publicationUnitTests =
                     (SurfaceEnforcement.Reject(403, "publication_reader_not_admitted", None))
                     $"%A{requirement}: a reader subject is refused"
 
-        testCaseAsync "PublicationRead — reads the PUBLISHING scope, audits the read, withholds a now-denied fact"
+        testCaseAsync
+            "PublicationRead — reads the PUBLISHING scope, audits the read, serves a now-denied fact withheld and named"
         <| async {
             let store = InMemoryNarrativeStore() :> INarrativeStore
             let events = ToolUp.Platform.Testing.Fakes.TestEventStore() :> IEventStore
@@ -1676,8 +1697,11 @@ let private publicationUnitTests =
             match!
                 read (Some(disclosureDenying Set.empty checks, Some(TestScope.resolved "team-a"))) publicationReader
             with
-            | PublicationNarrative.Served(_, doc) ->
+            | PublicationNarrative.Served(_, doc, withheld) ->
                 Expect.equal doc.Title "Board report team-a" "the publishing scope's"
+                Expect.isEmpty withheld "nothing withheld"
+                Expect.stringContains (sprintf "%A" doc) "1,204" "the cleared figure is served"
+                Expect.isFalse ((sprintf "%A" doc).Contains "Withheld values") "and no note is appended"
             | other -> failtestf "expected Served, got %A" other
 
             Expect.equal
@@ -1685,17 +1709,16 @@ let private publicationUnitTests =
                 [ "team-a", VectorKnowledgeTypes.FactNarrativePublication ]
                 "disclosure re-checked at the publication surface, in the publishing scope"
 
-            match!
+            let! denied =
                 read
                     (Some(disclosureDenying (Set [ "fact-rev" ]) checks, Some(TestScope.resolved "team-a")))
                     publicationReader
-            with
-            | PublicationNarrative.Withheld denied ->
-                Expect.equal
-                    denied
-                    [ "fact-rev", CitationVerdict.Withheld "Restricted:board-only" ]
-                    "names the fact and the policy"
-            | other -> failtestf "expected Withheld, got %A" other
+
+            expectServedWithheld
+                denied
+                "Board report team-a"
+                [ "fact-rev", CitationVerdict.Withheld "Restricted:board-only" ]
+                "a fact the gate denies"
 
             let carol = {
                 AccessContexts.forSubject (TeamMember("carol", "team-a")) with
@@ -1764,13 +1787,15 @@ let private publicationUnitTests =
                 Some(disclosureDenying Set.empty checks, Some(TestScope.resolved "team-a"))
 
             match! read allowing (string older) publicationReader with
-            | PublicationNarrative.Served(id, doc) ->
+            | PublicationNarrative.Served(id, doc, _) ->
                 Expect.equal id older "the narrative stored under the id"
                 Expect.equal doc.Title "Older report" "not the latest: the one the id names"
             | other -> failtestf "expected Served, got %A" other
 
             match! read allowing (string cited) publicationReader with
-            | PublicationNarrative.Served(_, doc) -> Expect.equal doc.Title "Board report team-a" "served"
+            | PublicationNarrative.Served(_, doc, withheld) ->
+                Expect.equal doc.Title "Board report team-a" "served"
+                Expect.isEmpty withheld "every citation cleared: nothing withheld"
             | other -> failtestf "expected Served, got %A" other
 
             Expect.equal
@@ -1778,26 +1803,25 @@ let private publicationUnitTests =
                 [ "team-a", VectorKnowledgeTypes.FactNarrativePublication ]
                 "disclosure re-checked at the publication surface, in the publishing scope"
 
-            match!
+            let! denied =
                 read
                     (Some(disclosureDenying (Set [ "fact-rev" ]) checks, Some(TestScope.resolved "team-a")))
                     (string cited)
                     publicationReader
-            with
-            | PublicationNarrative.Withheld denied ->
-                Expect.equal
-                    denied
-                    [ "fact-rev", CitationVerdict.Withheld "Restricted:board-only" ]
-                    "names the fact and the policy"
-            | other -> failtestf "expected Withheld, got %A" other
 
-            match! read None (string cited) publicationReader with
-            | PublicationNarrative.Withheld denied ->
-                Expect.equal
-                    denied
-                    [ "fact-rev", CitationVerdict.Withheld PublicationRead.NoDisclosureGateRef ]
-                    "no gate composed: withheld"
-            | other -> failtestf "expected Withheld, got %A" other
+            expectServedWithheld
+                denied
+                "Board report team-a"
+                [ "fact-rev", CitationVerdict.Withheld "Restricted:board-only" ]
+                "a fact the gate denies, by id"
+
+            let! ungated = read None (string cited) publicationReader
+
+            expectServedWithheld
+                ungated
+                "Board report team-a"
+                [ "fact-rev", CitationVerdict.Withheld PublicationRead.NoDisclosureGateRef ]
+                "no gate composed, by id"
 
             match! read allowing (string (Guid.NewGuid())) publicationReader with
             | PublicationNarrative.NothingPublished -> ()
@@ -1907,7 +1931,7 @@ let private publicationUnitTests =
                     (string stored)
                     publicationReader
             with
-            | PublicationNarrative.Served(_, doc) -> Expect.equal doc.Title "Stored" "the stored narrative"
+            | PublicationNarrative.Served(_, doc, _) -> Expect.equal doc.Title "Stored" "the stored narrative"
             | other -> failtestf "expected Served, got %A" other
 
             use empty = (ServiceCollection()).BuildServiceProvider()
@@ -1956,7 +1980,7 @@ let private publicationApi (store: INarrativeStore) (events: IEventStore) : IPub
                 let shell = mkPage slug (PageAudience.Publication boardAudience)
 
                 match! PublicationRead.latestNarrative store None (Some events) boardAudience slug "run:board" ctx with
-                | PublicationNarrative.Served(_, doc) ->
+                | PublicationNarrative.Served(_, doc, _) ->
                     return
                         Some {
                             shell with

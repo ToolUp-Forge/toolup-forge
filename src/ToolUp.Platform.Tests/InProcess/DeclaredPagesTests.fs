@@ -775,7 +775,7 @@ let tests =
                 "the read and every missing id are audited under the publishing scope; a refusal reads nothing"
         }
         testCaseAsync
-            "a publication page serves a narrative citing a view to a reader its citation gate admits, and its own body to one it refuses"
+            "a publication page serves a narrative citing a view in full to a reader its citation gate admits, and with the view withheld and named to one it refuses"
         <| async {
             let store = InMemoryNarrativeStore() :> INarrativeStore
 
@@ -864,12 +864,26 @@ let tests =
                 }
 
             match! api.GetPageInContext("board/latest", readerOf "rhea") with
-            | Some { Body = Narrative document } -> Expect.equal document.Title "Board" "the view's reader is served"
+            | Some { Body = Narrative document } ->
+                let text = sprintf "%A" document
+                Expect.equal document.Title "Board" "the view's reader is served"
+                Expect.stringContains text "1,204" "the figure in full"
+                Expect.isFalse (text.Contains "Withheld values") "and no note"
             | other -> failtestf "rhea: %A" other
 
             match! api.GetPageInContext("board/latest", readerOf "otto") with
-            | Some { Body = Html text } ->
-                Expect.isFalse (text.Contains "1,204") "the page's own body, never the figure"
+            | Some { Body = Narrative document } ->
+                let text = sprintf "%A" document
+                Expect.equal document.Title "Board" "the narrative is served to a reader the view refuses"
+                Expect.isFalse (text.Contains "1,204") "never the figure"
+
+                Expect.stringContains
+                    text
+                    (NarrativeFacts.notDisclosableMarker "Restricted:view-rule")
+                    "the marker names the view's policy"
+
+                Expect.stringContains text "Withheld values" "the note is appended"
+                Expect.stringContains text "view:regional-sales" "the note names the citation"
             | other -> failtestf "otto: %A" other
 
             Expect.equal

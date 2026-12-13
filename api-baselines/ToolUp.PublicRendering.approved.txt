@@ -841,7 +841,6 @@ ToolUp.PublicRendering.PublicationNarrative (class)
 ToolUp.PublicRendering.PublicationNarrative.IsNothingPublished : System.Boolean { get }
 ToolUp.PublicRendering.PublicationNarrative.IsRefused : System.Boolean { get }
 ToolUp.PublicRendering.PublicationNarrative.IsServed : System.Boolean { get }
-ToolUp.PublicRendering.PublicationNarrative.IsWithheld : System.Boolean { get }
 ToolUp.PublicRendering.PublicationNarrative.NothingPublished : ToolUp.PublicRendering.PublicationNarrative { get }
 ToolUp.PublicRendering.PublicationNarrative.Tag : System.Int32 { get }
 ToolUp.PublicRendering.PublicationNarrative+Refused (class)
@@ -849,13 +848,11 @@ ToolUp.PublicRendering.PublicationNarrative+Refused.Item : ToolUp.PublicRenderin
 ToolUp.PublicRendering.PublicationNarrative+Served (class)
 ToolUp.PublicRendering.PublicationNarrative+Served.document : ToolUp.Platform.Narrative.NarrativeDocument { get }
 ToolUp.PublicRendering.PublicationNarrative+Served.id : System.Guid { get }
+ToolUp.PublicRendering.PublicationNarrative+Served.withheld : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, ToolUp.Platform.Compose.CitationVerdict]] { get }
 ToolUp.PublicRendering.PublicationNarrative+Tags (class)
 ToolUp.PublicRendering.PublicationNarrative+Tags.NothingPublished : System.Int32 (literal)
 ToolUp.PublicRendering.PublicationNarrative+Tags.Refused : System.Int32 (literal)
 ToolUp.PublicRendering.PublicationNarrative+Tags.Served : System.Int32 (literal)
-ToolUp.PublicRendering.PublicationNarrative+Tags.Withheld : System.Int32 (literal)
-ToolUp.PublicRendering.PublicationNarrative+Withheld (class)
-ToolUp.PublicRendering.PublicationNarrative+Withheld.denied : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, ToolUp.Platform.Compose.CitationVerdict]] { get }
 ToolUp.PublicRendering.PublicationRead (class)
 ToolUp.PublicRendering.PublicationRead.NoDisclosureGateRef : System.String (literal)
 ToolUp.PublicRendering.PublicationRead.latestNarrative(ToolUp.Platform.Compose.INarrativeStore, Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[ToolUp.Platform.Compose.ICitationDisclosureGate, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ResolvedScope]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.IEventStore], ToolUp.PublicRendering.PublicationAudience, System.String, System.String, ToolUp.Platform.AccessContext) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.PublicRendering.PublicationNarrative]
