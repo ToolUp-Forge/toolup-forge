@@ -9,7 +9,7 @@
         "reason": "the local embedder's persisted per-scope STATE key, built over an escaped id; not a storage container, and it must not move if the container grammar does"
       },
       {
-        "path": "src/ToolUp.Cli/Commands/Users.fs",
+        "path": "src/ToolUp.Cli/Cli/UsersCommand.fs",
         "count": 1,
         "reason": "the CLI depends on FSharp.Core alone and reads a deployment over its wire; it names the container the deployment stores a user under"
       },

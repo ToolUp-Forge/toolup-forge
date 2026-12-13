@@ -104,11 +104,11 @@
     <!-- `facts migrate` runs the composition root the way `describe` does,
          and reuses its process runner, so it compiles after it. -->
     <Compile Include="Cli\FactsMigrateCommand.fs" />
-    <!-- Phase 550 — the tenant / user lifecycle verbs. `Users.fs` reuses
-         `Tenants.fs`'s admin transport and offboard runner (a user
+    <!-- The tenant / user lifecycle verbs. `UsersCommand.fs` reuses
+         `TenantsCommand.fs`'s admin transport and offboard runner (a user
          offboard IS a scope offboard), so it compiles after it. -->
-    <Compile Include="Commands\Tenants.fs" />
-    <Compile Include="Commands\Users.fs" />
+    <Compile Include="Cli\TenantsCommand.fs" />
+    <Compile Include="Cli\UsersCommand.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
 
