@@ -795,13 +795,17 @@ module ViewRegistry =
     /// When `drawn`, the pipeline is first cut to the columns the series
     /// draws (`PipelineTool.cutTo`: the request's column, the row's subject,
     /// path, period and label), and each read names only what those columns
-    /// read; when that narrowing is not kept, the view is read whole.
-    /// Refusals name what to repair.
+    /// read; when that narrowing is not kept, the view is read whole. With
+    /// `readLeading`, the view's own table is read through it, given the
+    /// subject depth of the pipeline's leading roll-up or why it has none
+    /// (`PipelineTool.leadingRollUp`), so the store's grouped result may
+    /// answer the roll-up. Refusals name what to repair.
     let private readView
         (drawn: bool)
         (views: RegisteredView list)
         (shape: (string -> Result<FactSliceMetric list * string list, string>) option)
         (read: FactViewTableRead -> Async<Result<FactSlice, string>>)
+        (readLeading: (FactViewTableRead -> Result<int, string> -> Async<Result<FactSlice, string>>) option)
         (readAt: DateTime)
         (request: FactSeriesQuery)
         (source: FactSeriesViewSource)
@@ -843,7 +847,7 @@ module ViewRegistry =
                             else
                                 None)
 
-                    let pipeline, reads =
+                    let pipeline, reads, leading =
                         match shapes with
                         | Some shapes ->
                             let shapes =
@@ -875,6 +879,12 @@ module ViewRegistry =
                                     | Ok reads
                                     | Error reads -> bound, reads
 
+                            let leading =
+                                match shapes, reads with
+                                | (_, _, levels) :: _, (metrics, _) :: _ ->
+                                    Some(PipelineTool.leadingRollUp levels metrics grain pipeline)
+                                | _ -> None
+
                             pipeline,
                             List.map2
                                 (fun table (metrics, ranked) -> {
@@ -883,7 +893,8 @@ module ViewRegistry =
                                     Grain = grain
                                 })
                                 tables
-                                reads
+                                reads,
+                            leading
                         | None ->
                             bound,
                             tables
@@ -891,13 +902,21 @@ module ViewRegistry =
                                 Slice = sliceOf table []
                                 Ranked = []
                                 Grain = grain
-                            })
+                            }),
+                            None
+
+                    // The view's own table, first, through `readLeading` where
+                    // it is given and the leading roll-up was planned.
+                    let readFirst (r: FactViewTableRead) =
+                        match readLeading, leading with
+                        | Some readLeading, Some leading -> readLeading r leading
+                        | _ -> read r
 
                     let rec readAll acc reads = async {
                         match reads with
                         | [] -> return Ok(List.rev acc)
                         | (r: FactViewTableRead) :: rest ->
-                            match! read r with
+                            match! (if List.isEmpty acc then readFirst r else read r) with
                             | Error reason -> return Error(ViewCitationRefusal.ReadRefused(id, reason))
                             | Ok slice -> return! readAll ((r.Slice.TableId, slice) :: acc) rest
                     }
@@ -947,12 +966,13 @@ module ViewRegistry =
         (views: RegisteredView list)
         (shape: (string -> Result<FactSliceMetric list * string list, string>) option)
         (read: FactViewTableRead -> Async<Result<FactSlice, string>>)
+        (readLeading: (FactViewTableRead -> Result<int, string> -> Async<Result<FactSlice, string>>) option)
         (readAt: DateTime)
         (request: FactSeriesQuery)
         (source: FactSeriesViewSource)
         : Async<Result<FactSeries, string>> =
         async {
-            match! readView true views shape read readAt request source with
+            match! readView true views shape read readLeading readAt request source with
             | Ok read -> return seriesOf request read.Format read.Result
             | Error(ViewCitationRefusal.UndeclaredView(view, declared)) ->
                 return Error(sprintf "No view '%s' is registered; the registered views are %s." view (quoted declared))
@@ -975,7 +995,7 @@ module ViewRegistry =
         (source: FactSeriesViewSource)
         : Async<Result<FactSeries, string>> =
         match FactPeriodGrain.ofRequest request.Grain with
-        | FactPeriodGrain.Native -> seriesWith views None (fun r -> readSlice r.Slice) readAt request source
+        | FactPeriodGrain.Native -> seriesWith views None (fun r -> readSlice r.Slice) None readAt request source
         | grain ->
             async.Return(
                 Error(
@@ -1031,7 +1051,7 @@ module ViewRegistry =
               member _.TablesRead(request, source) = tablesRead views request source
           interface IFactViewInputSeriesReader with
               member _.ReadSeriesFrom(inputs, readAt, request, source) =
-                  seriesWith views (Some inputs.Shape) inputs.Read readAt request source
+                  seriesWith views (Some inputs.Shape) inputs.Read (Some inputs.ReadLeading) readAt request source
         }
 
     /// **Adds** the series reader over `views` (`registerOrRefuse`'s views), so
@@ -1411,7 +1431,7 @@ module ViewRegistry =
                             TableId = view.Definition.Table
                     }
 
-                    match! readView false views shape read readAt request cited.Source with
+                    match! readView false views shape read None readAt request cited.Source with
                     | Error refusal -> return ViewCitationRefused refusal
                     | Ok read ->
                         let period =

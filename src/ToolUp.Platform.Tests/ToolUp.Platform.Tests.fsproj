@@ -100,6 +100,7 @@
         <Compile Include="Contracts\IHeldFactRowDisclosureGateContract.fs" />
         <Compile Include="Contracts\IFactSeriesRowReadContract.fs" />
         <Compile Include="Contracts\IFactSliceRowReadContract.fs" />
+        <Compile Include="Contracts\IFactBucketRowReadContract.fs" />
         <Compile Include="Contracts\IFactTableWriterContract.fs" />
         <Compile Include="Contracts\IFactTableOrphanSweepContract.fs" />
         <Compile Include="Contracts\IPlatformPeerContract.fs" />
