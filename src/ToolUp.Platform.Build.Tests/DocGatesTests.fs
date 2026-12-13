@@ -236,6 +236,22 @@ let private snippetGateTests =
                     "new failure")
         }
 
+        test "a red run leaves the mark where it found it" {
+            withTree [ "docs/page.md", page; "docs-snippets/corpus-floor.txt", "0\n" ] (fun root ->
+                let sink, _ = collecting ()
+
+                let error =
+                    Path.Combine(root, "docs", "page.md")
+                    + "(4,9): error FS0039: The value 'withPort' is not defined"
+
+                refusal (docSnippets sink root noFlags (compiled 1 error)) |> ignore
+
+                Expect.equal
+                    (File.ReadAllText(Path.Combine(root, "docs-snippets", "corpus-floor.txt")))
+                    "0\n"
+                    "a run that refused did not raise the mark")
+        }
+
         test "an error no block owns is a harness fault" {
             withTree [ "docs/page.md", page; "docs-snippets/corpus-floor.txt", "1\n" ] (fun root ->
                 let sink, _ = collecting ()
