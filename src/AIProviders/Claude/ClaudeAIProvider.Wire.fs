@@ -178,14 +178,14 @@ let private embeddedJson (raw: string) : JsonValue =
 // add new vision-capable model ids here as they ship.
 let isVisionCapable (model: string) =
     let m = model.ToLowerInvariant()
-    // Sonnet / Opus / Fable families and Haiku 4.5+ support vision, as
-    // did the retired haiku-3.5. Only the original haiku-3 family does
-    // not. (Refreshed 2026-06-12 alongside KnownModels — haiku-4-5 is
-    // the provider default and was previously mis-rejected here.)
+    // Sonnet / Opus / Fable families and Haiku 4.5 and later support
+    // vision, as did the retired haiku-3.5. Only the original haiku-3
+    // family does not.
     (m.Contains "claude-sonnet" || m.Contains "sonnet")
     || m.Contains "claude-opus"
     || m.Contains "claude-fable"
     || m.Contains "haiku-4"
+    || m.Contains "haiku-5"
     || (m.Contains "haiku-3.5" || m.Contains "haiku-3-5")
 
 /// Serialise an `ImagePayload` into Anthropic's `image` content

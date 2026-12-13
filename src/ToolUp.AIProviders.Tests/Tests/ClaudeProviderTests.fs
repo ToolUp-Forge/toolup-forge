@@ -3,6 +3,7 @@
 
 module ToolUp.AIProviders.Tests.Tests.ClaudeProviderTests
 
+open Expecto
 open ToolUp.Platform.AI
 open ToolUp.AI
 open ToolUp.AIProviders.Tests.Support
@@ -39,4 +40,25 @@ let private spec: ProviderSpec = {
     NonVisionModel = "claude-3-haiku-20240307"
 }
 
-let tests = ProviderTestPack.tests spec
+let private currentModels =
+    testList "Claude known models" [
+        test "the current model family is on KnownModels, so no validator refuses it" {
+            for id in
+                [
+                    "claude-fable-5-2"
+                    "claude-opus-5-5"
+                    "claude-sonnet-5-5"
+                    "claude-haiku-5-5"
+                ] do
+                Expect.contains ClaudeAIProvider.KnownModels id $"KnownModels names {id}"
+        }
+        test "every known model is classified vision-capable" {
+            for id in ClaudeAIProvider.KnownModels do
+                Expect.isTrue (ClaudeAIProviderWire.isVisionCapable id) $"{id} takes image input"
+        }
+        test "the default model is a known model" {
+            Expect.contains ClaudeAIProvider.KnownModels ClaudeAIProvider.DefaultModel "DefaultModel is on KnownModels"
+        }
+    ]
+
+let tests = testList "Claude" [ ProviderTestPack.tests spec; currentModels ]
