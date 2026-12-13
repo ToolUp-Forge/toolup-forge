@@ -5877,6 +5877,21 @@ let private bucketLiveTests (conn: string) =
             Expect.equal (read bucketed weeklyRevenue) viaEngine "and the read the store declines is refused the same"
             Expect.equal counting.BucketCalls (calls + 1) "after the store was asked"
         }
+
+        // The bucketed read's pack, over the comparison corpus.
+        IFactBucketRowReadContract.tests "PostgresFactStore" (fun () ->
+            let store, _, scope = corpus () |> Async.RunSynchronously
+
+            {
+                Rows = store :> IFactSliceRowRead
+                Buckets = store :> IFactBucketRowRead
+                Scope = scope
+                Query = corpusQuery "units" dailyStart (dailyStart.AddDays(float CorpusDays))
+                Additive = [ MetricRef "units"; MetricRef "revenue" ]
+                NotAdditive = [ MetricRef "share" ]
+                Grain = FactPeriodGrain.IsoWeek
+                SubjectDepth = 1
+            })
     ]
 
 let private bucketReadTests =
@@ -5887,6 +5902,1493 @@ let private bucketReadTests =
             ptestCase "skipped — TOOLUP_TEST_POSTGRES not set" <| fun _ -> ()
         ]
     | conn -> bucketLiveTests conn
+
+
+// ─── The corpus read through a delegated table ───────────────────────
+//
+// The comparison corpus written as a delegated table: the same skus, days and
+// values, its classifications published per cell by an imported run (one
+// cell left unplaced, so it is narrowed to `Internal`), a cell that holds no
+// number, and a later sliced run revising one day. The decorator sums a
+// coarse-grain read of it in one pass over the rows the read keeps, and each
+// read is held to the engine path under each gate configuration, as the
+// PostgreSQL store's is above.
+
+/// The comparison table bound to the delegate writer.
+let private delegatedBucketTables: IFactTableRegistry =
+    FactTableRegistry.build [
+        {
+            FactTableRegistration.Module = "sales"
+            Definition = bucketTable
+        }
+    ] [ BindFactTable(bucketTable.Id, DelegateFact.Destination) ]
+
+/// The classification the corpus publishes a cell at; `None` for the one
+/// cell left unplaced.
+let private publishedAt (at: int) (metric: string) (i: int) : Disclosure option =
+    match at, metric, i with
+    | 0, "units", 3 -> Some(Restricted "licence-x")
+    | 1, "units", 10 -> None
+    | 3, "units", 20 -> Some(Restricted "sales")
+    | _ -> Some Surfaceable
+
+/// The corpus's rows of `days`, the revised sku's units on day 5 `revised`.
+let private delegatedCorpusRows (days: int list) (revised: decimal option) : FactTableRow list = [
+    for at, path in List.indexed corpusSkus do
+        for i in days ->
+            {
+                Subject = path
+                Period = day i
+                Values =
+                    Map.ofList [
+                        for metric in bucketMetrics @ [ "share" ] ->
+                            metric,
+                            match at, metric, i, revised with
+                            | 4, "units", 30, _ -> Absent "not loaded for this day"
+                            | 2, "units", 5, Some value -> KernelFixtures.scalar value
+                            | _ ->
+                                KernelFixtures.scalar (
+                                    decimal (100 * at + i % 7 + 1) + (if metric = "revenue" then 0.25m else 0.5m)
+                                )
+                    ]
+            }
+]
+
+/// A delegated store over `inner` holding the comparison corpus, written to a
+/// fresh team scope; with the delegate writer, the events and the scope.
+let private delegatedCorpusOver (inner: IBlobStorage -> IEventStore -> (unit -> DateTime) -> IFactStore) = async {
+    let blobs = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
+    let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+    let ticks = ref 0
+
+    let clock () =
+        ticks.Value <- ticks.Value + 1
+        dailyStart.AddDays(90.0).AddSeconds(float ticks.Value)
+
+    let delegates =
+        match DelegateFacts.resolve delegatedBucketTables (Some bucketRegistry) [ bucketTable.Id ] with
+        | Ok ds -> ds
+        | Error e -> failtestf "resolve: %s" e
+
+    let store =
+        DelegatedFactStore.create (inner blobs events clock) blobs delegates (Some bucketRegistry) clock
+
+    let writer =
+        DelegatedFactStore.writer
+            None
+            blobs
+            events
+            delegatedBucketTables
+            (Some bucketRegistry)
+            delegates
+            (fun () -> Some(store :> IFactStore))
+            clock
+
+    let teamId = "t" + Guid.NewGuid().ToString("N")
+
+    let scope =
+        ToolUp.Platform.Scope.StorageScopeResolver.ScopeResolution.ofStorageScope {
+            ScopeId = teamId
+            Container = "team-" + teamId
+            Persist = true
+        }
+
+    let commit (provenance: FactTableRunProvenance) (options: FactTableRunOptions) (rows: FactTableRow list) = async {
+        match! writer.OpenRun(scope, bucketTable.Id, provenance = provenance, options = options) with
+        | Error e -> failtestf "open: %s" (FactTableWriteError.describe e)
+        | Ok opened ->
+            match! writer.WriteRows(scope, opened.RunId, rows) with
+            | Error e -> failtestf "write: %s" (FactTableWriteError.describe e)
+            | Ok _ ->
+                match! writer.Commit(scope, opened.RunId) with
+                | Error e -> failtestf "commit: %s" (FactTableWriteError.describe e)
+                | Ok _ -> ()
+    }
+
+    let origins =
+        corpusSkus
+        |> List.indexed
+        |> List.groupBy (snd >> List.head)
+        |> List.map (fun (brand, skus) -> {
+            RootMember = brand
+            CertificateRef = "cert:" + brand
+            TriggerRef = "import:" + brand
+            Withdrawal = None
+            Cells = [
+                for at, path in skus do
+                    for metric in bucketMetrics @ [ "share" ] do
+                        for i in 0 .. CorpusDays - 1 do
+                            match publishedAt at metric i with
+                            | Some disclosure ->
+                                let period = day i
+
+                                {
+                                    Subject = path
+                                    Metric = metric
+                                    From = Instant.toDateTime period.From
+                                    To = Instant.toDateTime period.To
+                                    Disclosure = disclosure
+                                }
+                            | None -> ()
+            ]
+        })
+
+    do! commit (ImportedRun origins) FactTableRunOptions.none (delegatedCorpusRows [ 0 .. CorpusDays - 1 ] None)
+
+    // A revision: one sku's units on day 5 is the later value.
+    do!
+        commit
+            ComputedRun
+            (FactTableRunOptions.none |> FactTableRunOptions.forSlice (day 5))
+            (delegatedCorpusRows [ 5 ] (Some 999.75m))
+
+    return store, events, scope
+}
+
+/// The corpus as a delegated table over the blob store.
+let private delegatedCorpus () =
+    delegatedCorpusOver (fun blobs events clock ->
+        BlobFactStore.createWithRegistryAndClock blobs events (Some bucketRegistry) clock)
+
+let private delegatedBucketOfflineTests =
+    testList "the corpus read through a delegated table" [
+
+        testCaseAsync
+            "under each gate configuration, a weekly and a monthly read serve the same series, withhold the same buckets under the same policies and write the same audit rows"
+        <| async {
+            let! store, events, scope = delegatedCorpus ()
+            let counting = CountingRows(store, id)
+            let withheld = Collections.Generic.Dictionary<string, int>()
+
+            for name, gate, context in gateConfigs store events scope do
+                let! differences, series, audits = bucketDifferences counting events scope gate context
+                Expect.isEmpty differences (sprintf "%s: the bucketed path answers what the engine path answers" name)
+
+                Expect.isNonEmpty
+                    (List.concat audits)
+                    (sprintf "%s: the gate audited its denials, so the audit rows compared are not vacuous" name)
+
+                withheld[name] <- series |> List.collect _.Withheld |> List.sumBy _.Count
+
+            Expect.isGreaterThan
+                withheld["viewer-aware, for a member"]
+                withheld["viewer-aware, for an admin"]
+                "the viewer-aware gate withholds from the member what it shows the admin"
+
+            Expect.isGreaterThan
+                withheld["purpose, a claim the browse refuses"]
+                withheld["purpose, a claim the browse serves"]
+                "the purpose facet withholds every bucket from a claim the browse does not serve"
+        }
+
+        testCaseAsync "the comparison fails against a bucketed read that drops a withheld contributor"
+        <| async {
+            let! store, events, scope = delegatedCorpus ()
+            let surfaceable = Disclosure.toString Surfaceable
+
+            let dropping =
+                CountingRows(
+                    store,
+                    fun b -> {
+                        b with
+                            Contributors = b.Contributors |> List.filter (fun c -> c.Disclosure = surfaceable)
+                    }
+                )
+
+            let gate = FactDisclosureGate.held (FactDisclosureGate.create store events)
+            let! differences, _, _ = bucketDifferences dropping events scope gate id
+
+            Expect.exists
+                differences
+                (fun d -> d.Contains "the answers differ")
+                "a bucket summed over a dropped withheld head is served where the engine path withholds it"
+        }
+
+        testCaseAsync
+            "grouped to a coarser subject level, at the table's own period and at ISO-week grain, the read is the heads rolled up, under each gate configuration"
+        <| async {
+            let! store, events, scope = delegatedCorpus ()
+            let buckets = store :> IFactBucketRowRead
+            let until = dailyStart.AddDays(float CorpusDays)
+            let query = corpusQuery "units" dailyStart until
+            let units = [ MetricRef "units" ]
+
+            let! heads = (store :> IFactSliceRowRead).QuerySliceRows(scope, query, units)
+
+            let heads =
+                match heads with
+                | Some [ _, heads ] -> heads
+                | _ -> failtest "the row read answers"
+
+            Expect.equal heads.Length (corpusSkus.Length * CorpusDays) "a head per sku and day"
+
+            for grain in [ FactPeriodGrain.Native; FactPeriodGrain.IsoWeek ] do
+                let grouping = { Grain = grain; SubjectDepth = Some 1 }
+
+                let! answer = buckets.QueryBucketRows(scope, query, units, grouping)
+
+                let grouped =
+                    match answer with
+                    | Some [ _, grouped ] -> grouped
+                    | _ -> failtestf "%s: the store answers a brand-level read of an additive metric" grain
+
+                let expected =
+                    match rolledUp grouping heads with
+                    | Some expected -> expected
+                    | None -> failtestf "%s: the reference rolls the corpus up" grain
+
+                Expect.equal grouped expected (sprintf "%s: each brand's bucket is its skus' heads summed" grain)
+
+                Expect.equal
+                    (grouped |> List.map _.Subject.Path |> List.distinct)
+                    [ [ "b01" ]; [ "b02" ] ]
+                    (sprintf "%s: grouped to the brand" grain)
+
+                for name, gate, context in gateConfigs store events scope do
+                    do!
+                        context (
+                            async {
+                                let gate = gate :?> IHeldFactRowDisclosureGate
+
+                                let judge (groups: FactBucketRow list) =
+                                    let contributors = groups |> List.collect _.Contributors
+
+                                    gate.CheckHeldRows(
+                                        scope,
+                                        "u",
+                                        FactBrowse,
+                                        contributors |> List.map _.FactId |> List.distinct,
+                                        contributors
+                                        |> List.choose (fun c ->
+                                            Disclosure.tryParse c.Disclosure
+                                            |> Option.map (fun d -> {
+                                                FactId = c.FactId
+                                                Metric = "units"
+                                                Disclosure = d
+                                            }))
+                                    )
+
+                                let! viaStore, storeAudit = audited events scope (judge grouped)
+                                let! viaHeads, headAudit = audited events scope (judge expected)
+
+                                Expect.equal
+                                    (withheldUnder viaStore grouped)
+                                    (withheldUnder viaHeads expected)
+                                    (sprintf "%s, %s: the same groups withheld under the same policies" grain name)
+
+                                Expect.equal storeAudit headAudit (sprintf "%s, %s: the same audit rows" grain name)
+                            }
+                        )
+
+            let weekly = {
+                FactBucketGrouping.none with
+                    Grain = FactPeriodGrain.IsoWeek
+            }
+
+            let! bySku = buckets.QueryBucketRows(scope, query, units, { weekly with SubjectDepth = Some 2 })
+            let! ungrouped = buckets.QueryBucketRows(scope, query, units, weekly)
+            Expect.isSome ungrouped "the store answers the ungrouped weekly read"
+            Expect.equal bySku ungrouped "grouping to the table's own level is the ungrouped read"
+
+            let! atDefaults = buckets.QueryBucketRows(scope, query, units, FactBucketGrouping.none)
+
+            Expect.equal
+                atDefaults
+                (rolledUp FactBucketGrouping.none heads
+                 |> Option.map (fun rows -> [ MetricRef "units", rows ]))
+                "at the defaults each head is its own bucket"
+
+            let share = [ MetricRef "share" ]
+            let shareQuery = corpusQuery "share" dailyStart until
+
+            let! acrossSubjects =
+                buckets.QueryBucketRows(
+                    scope,
+                    shareQuery,
+                    share,
+                    {
+                        FactBucketGrouping.none with
+                            SubjectDepth = Some 1
+                    }
+                )
+
+            Expect.isNone acrossSubjects "a metric not declared additive is not grouped across subjects"
+
+            let! atItsOwn = buckets.QueryBucketRows(scope, shareQuery, share, FactBucketGrouping.none)
+            Expect.isSome atItsOwn "and is answered where nothing is summed"
+        }
+    ]
+
+/// The corpus read through a delegated table, against PostgreSQL: the same
+/// buckets from the PostgreSQL store and from a delegated table holding the
+/// same rows, and a decorator over the PostgreSQL store answering a table it
+/// does not hold with the PostgreSQL store's own bucketed read.
+let private delegatedBucketLiveTests (conn: string) =
+    let dataSource = NpgsqlDataSource.Create conn
+
+    let options = {
+        PostgresFactStoreOptions.defaults with
+            Table = BucketTable
+    }
+
+    testList "the corpus read through a delegated table, against PostgreSQL (live)" [
+
+        testCaseAsync
+            "the PostgreSQL store and a delegated table holding the same rows return the same buckets, and the browse the same points"
+        <| async {
+            let clock () = dailyStart.AddDays 90.0
+            let scope = TestScope.resolved (newScope ())
+            let rows = delegatedCorpusRows [ 0 .. CorpusDays - 1 ] None
+
+            let commit (writer: IFactTableWriter) = async {
+                match! writer.OpenRun(scope, bucketTable.Id) with
+                | Error e -> failtestf "open: %s" (FactTableWriteError.describe e)
+                | Ok opened ->
+                    match! writer.WriteRows(scope, opened.RunId, rows) with
+                    | Error e -> failtestf "write: %s" (FactTableWriteError.describe e)
+                    | Ok _ ->
+                        match! writer.Commit(scope, opened.RunId) with
+                        | Error e -> failtestf "commit: %s" (FactTableWriteError.describe e)
+                        | Ok _ -> ()
+            }
+
+            let pgEvents = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+            let pg =
+                PostgresFactStore.createWithDataSource dataSource options pgEvents (Some bucketRegistry) clock
+
+            do!
+                commit (
+                    DefaultFactTableWriter.createWithClock
+                        (pg :> IFactStore)
+                        (InMemoryBlobStorage.InMemoryBlobStorage())
+                        pgEvents
+                        bucketTables
+                        (Some bucketRegistry)
+                        clock
+                )
+
+            let blobs = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
+            let delegateEvents = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+            let delegates =
+                match DelegateFacts.resolve delegatedBucketTables (Some bucketRegistry) [ bucketTable.Id ] with
+                | Ok ds -> ds
+                | Error e -> failtestf "resolve: %s" e
+
+            let delegated =
+                DelegatedFactStore.create
+                    (BlobFactStore.createWithRegistryAndClock blobs delegateEvents (Some bucketRegistry) clock)
+                    blobs
+                    delegates
+                    (Some bucketRegistry)
+                    clock
+
+            do!
+                commit (
+                    DelegatedFactStore.writer
+                        None
+                        blobs
+                        delegateEvents
+                        delegatedBucketTables
+                        (Some bucketRegistry)
+                        delegates
+                        (fun () -> Some(delegated :> IFactStore))
+                        clock
+                )
+
+            let until = dailyStart.AddDays(float CorpusDays)
+            let query = corpusQuery "units" dailyStart until
+            let metrics = bucketMetrics |> List.map MetricRef
+
+            for grouping in
+                [
+                    {
+                        FactBucketGrouping.none with
+                            Grain = FactPeriodGrain.IsoWeek
+                    }
+                    {
+                        Grain = FactPeriodGrain.CalendarMonth
+                        SubjectDepth = Some 1
+                    }
+                    {
+                        Grain = FactPeriodGrain.Native
+                        SubjectDepth = Some 1
+                    }
+                ] do
+                let! fromPostgres = (pg :> IFactBucketRowRead).QueryBucketRows(scope, query, metrics, grouping)
+                let! fromDelegate = (delegated :> IFactBucketRowRead).QueryBucketRows(scope, query, metrics, grouping)
+                Expect.isSome fromPostgres (sprintf "%A: the PostgreSQL store answers" grouping)
+
+                // The two writers mint each head under its own evidence, so
+                // the heads' ids differ; everything a reader is served does
+                // not.
+                let points (answer: (MetricRef * FactBucketRow list) list option) =
+                    answer
+                    |> Option.map (
+                        List.map (fun (metric, buckets) ->
+                            metric,
+                            buckets
+                            |> List.map (fun b ->
+                                b.Subject,
+                                b.PeriodFrom,
+                                b.PeriodTo,
+                                b.Label,
+                                b.Sum,
+                                b.AsOf,
+                                b.Contributors |> List.map _.Disclosure))
+                    )
+
+                Expect.equal
+                    (points fromDelegate)
+                    (points fromPostgres)
+                    (sprintf "%A: the same buckets, a contributor per head" grouping)
+
+            let read (store: IFactStore) (events: IEventStore) (metric: string) =
+                match
+                    FactBrowseHandler.querySeries
+                        (bucketDeps store (FactDisclosureGate.held (FactDisclosureGate.create store events)))
+                        scope
+                        "u"
+                        (corpusSeries FactPeriodGrain.IsoWeek metric)
+                    |> Async.RunSynchronously
+                with
+                | Ok s -> s
+                | Error e -> failtestf "weekly %s series: %s" metric e
+
+            for metric in bucketMetrics do
+                let fromPostgres = read pg pgEvents metric
+                Expect.equal fromPostgres.Points.Length (corpusSkus.Length * CorpusDays / 7) "a point per sku and week"
+
+                Expect.equal
+                    (read delegated delegateEvents metric)
+                    fromPostgres
+                    (sprintf "the weekly %s series, point for point" metric)
+        }
+
+        testCaseAsync
+            "a decorator over the PostgreSQL store answers a table it does not hold with the PostgreSQL store's bucketed read"
+        <| async {
+            let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+            let pg =
+                PostgresFactStore.createWithDataSource dataSource options events (Some bucketRegistry) (fun () ->
+                    DateTime.UtcNow)
+
+            let scope = TestScope.resolved (newScope ())
+            do! bucketCorpus pg scope
+
+            let decorator =
+                DelegatedFactStore.create
+                    pg
+                    (InMemoryBlobStorage.InMemoryBlobStorage())
+                    []
+                    (Some bucketRegistry)
+                    (fun () -> DateTime.UtcNow)
+
+            let until = dailyStart.AddDays(float CorpusDays)
+            let metrics = bucketMetrics |> List.map MetricRef
+
+            let weekly = {
+                FactBucketGrouping.none with
+                    Grain = FactPeriodGrain.IsoWeek
+            }
+
+            let! fromPostgres =
+                (pg :> IFactBucketRowRead).QueryBucketRows(scope, corpusQuery "units" dailyStart until, metrics, weekly)
+
+            let! forwarded =
+                (decorator :> IFactBucketRowRead)
+                    .QueryBucketRows(scope, corpusQuery "units" dailyStart until, metrics, weekly)
+
+            Expect.isSome fromPostgres "the PostgreSQL store answers"
+            Expect.equal forwarded fromPostgres "the decorator forwards the read, bucket for bucket"
+
+            let gate = FactDisclosureGate.held (FactDisclosureGate.create pg events)
+            let! differences, _, _ = bucketDifferences (CountingRows(decorator, id)) events scope gate id
+            Expect.isEmpty differences "and the browse over the decorator answers what the engine path answers"
+        }
+    ]
+
+/// The corpus read through a delegated table: offline, and against
+/// PostgreSQL where `TOOLUP_TEST_POSTGRES` names it (one Pending case
+/// without it, never Failed).
+let private delegatedBucketTests =
+    testList "the corpus read through a delegated table: a coarse-grain read summed in one pass" [
+        delegatedBucketOfflineTests
+
+        match Environment.GetEnvironmentVariable "TOOLUP_TEST_POSTGRES" with
+        | null
+        | "" ->
+            testList "the corpus read through a delegated table, against PostgreSQL (live)" [
+                ptestCase "skipped — TOOLUP_TEST_POSTGRES not set" <| fun _ -> ()
+            ]
+        | conn -> delegatedBucketLiveTests conn
+    ]
+
+// ─── A view's leading roll-up answered by the store ──────────────────
+//
+// A view that sums the outlets table to its brands, read through the
+// browse's view-input read: by the row path, which reads and judges every
+// head, and by the store path, which reads the brands' sums and judges one
+// figure of each classification.
+
+/// Brand totals over the outlets table: each additive metric summed per
+/// brand and period, as a series of brands.
+module private BrandTotals =
+    open Fuaran.Core
+    open Fuaran.Compute
+
+    /// Every view of this section, by id: `pipeline` over the outlets table,
+    /// answering the series columns and `value`.
+    let viewsOf (defined: (string * string list * Transform list) list) : RegisteredView list =
+        let view (id: string, value: string list, pipeline: Transform list) : FactViewDefinition = {
+            Id = id
+            Version = "1.0.0"
+            Description = sprintf "The %s view." id
+            Table = bucketTable.Id
+            Parameters = []
+            Columns =
+                ViewRegistry.seriesColumns @ value
+                |> List.map (fun name -> {
+                    Name = name
+                    Description = sprintf "The view's %s." name
+                })
+            Pipeline = DataFrameCodec.encodePipeline pipeline
+        }
+
+        let composition: FactTableComposition = {
+            Tables = [
+                {
+                    FactTableRegistration.Module = "sales"
+                    Definition = bucketTable
+                }
+            ]
+            Metrics =
+                bucketRegistry.Metrics
+                |> List.map (fun d -> {
+                    MetricRegistration.Module = "sales"
+                    Definition = d
+                })
+            Subjects = [
+                {
+                    SubjectRegistration.Module = "sales"
+                    Definition = {
+                        Id = "outlets"
+                        Name = "Outlets"
+                        Levels = [ "brand"; "sku" ]
+                        Calendar = None
+                    }
+                }
+            ]
+            Bindings = []
+            Descriptions = [
+                {
+                    Module = "sales"
+                    Description = {
+                        TableId = bucketTable.Id
+                        Description = "What an outlet sold each day."
+                        Columns =
+                            FactTableDefinition.metrics bucketTable
+                            |> List.map (fun m -> m, sprintf "The %s of an outlet on a day." m)
+                    }
+                }
+            ]
+            DatasetModels = [
+                {
+                    Module = "sales"
+                    Model = {
+                        Tables = [ bucketTable.Id ]
+                        Relations = []
+                        Measures = []
+                    }
+                }
+            ]
+            Views =
+                defined
+                |> List.map (fun d -> {
+                    FactViewRegistration.Module = "sales"
+                    View = view d
+                })
+        }
+
+        match DatasetModelRegistry.check composition with
+        | Error refusals ->
+            failwithf
+                "the model was refused: %s"
+                (refusals |> List.map DatasetModelRefusal.describe |> String.concat "; ")
+        | Ok models ->
+            match ViewRegistry.check models composition.Views with
+            | Ok views -> views
+            | Error refusals ->
+                failwithf "the view was refused: %s" (refusals |> List.map ViewRefusal.describe |> String.concat "; ")
+
+    /// The series columns of a brand, then `value`.
+    let asBrands (value: string list) : Transform list = [
+        Derive(FactBrowseSlice.SubjectColumn, Col "brand")
+        Derive(FactBrowseSlice.PathColumn, Col "brand")
+        Project(ViewRegistry.seriesColumns @ value |> List.map (fun c -> c, c))
+    ]
+
+    /// Each additive metric summed per brand and period.
+    let brandSums: Transform =
+        GroupBy(
+            [ "brand"; FactBrowseSlice.FromColumn; FactBrowseSlice.ToColumn ],
+            [
+                for m in bucketMetrics do
+                    { Name = m; Fn = Sum; Of = m }
+            ]
+        )
+
+    /// The brand totals view: the sums, as a series of brands.
+    let totals = "brand_totals", bucketMetrics, brandSums :: asBrands bucketMetrics
+
+    /// Units per sku, with no roll-up: a view whose pipeline begins with a
+    /// derivation.
+    let skuUnits =
+        "sku_units",
+        [ "units" ],
+        [
+            Derive("doubled", Binary(Add, Col "units", Col "units"))
+            Project(ViewRegistry.seriesColumns @ [ "units" ] |> List.map (fun c -> c, c))
+        ]
+
+    let views = viewsOf [ totals; skuUnits ]
+
+/// A view-sourced series of `metric` from `view`, over `[from, until)` at `grain`.
+let private viewSeries
+    (view: string)
+    (metric: string)
+    (grain: string)
+    (from: DateTime)
+    (until: DateTime)
+    : FactSeriesQuery =
+    {
+        TableId = bucketTable.Id
+        Metric = metric
+        SubjectPrefix = []
+        SubjectLevel = None
+        PeriodFrom = from
+        PeriodTo = until
+        MaxPoints = FactBrowseApi.MaxSeriesPoints
+        View = Some { ViewId = view; Arguments = Map.empty }
+        Grain = Some grain
+    }
+
+/// The brand totals of `metric` over the comparison corpus's days, at `grain`.
+let private totalsOver (metric: string) (grain: string) =
+    viewSeries "brand_totals" metric grain dailyStart (dailyStart.AddDays(float CorpusDays))
+
+/// A store's reads as the browse sees them, offering the grouped read by
+/// classification with each answer passed through `alter`, or declining it
+/// when `declines`, and counting what each read returns.
+type private ClassRows(inner: PostgresFactStore, alter: FactBucketClassGroup -> FactBucketClassGroup, declines: bool) =
+    let store = inner :> IFactStore
+    let mutable heads = 0L
+    let mutable rowReads = 0
+    let mutable held = 0L
+    let mutable classCalls = 0
+
+    /// The heads the row reads returned so far.
+    member _.Heads = heads
+
+    /// The row reads, and grouped row reads, asked so far.
+    member _.RowReads = rowReads
+
+    /// The buckets and classes the grouped reads returned so far.
+    member _.Held = held
+
+    /// The grouped reads by classification asked so far.
+    member _.ClassCalls = classCalls
+
+    interface IFactSliceRowRead with
+        member _.QuerySeriesRows(scope, query) = async {
+            rowReads <- rowReads + 1
+            let! rows = (inner :> IFactSeriesRowRead).QuerySeriesRows(scope, query)
+            rows |> Option.iter (fun r -> heads <- heads + int64 r.Length)
+            return rows
+        }
+
+        member _.QuerySliceRows(scope, query, metrics) = async {
+            rowReads <- rowReads + 1
+            let! groups = (inner :> IFactSliceRowRead).QuerySliceRows(scope, query, metrics)
+
+            groups
+            |> Option.iter (fun g -> heads <- heads + (g |> List.sumBy (snd >> List.length) |> int64))
+
+            return groups
+        }
+
+    interface IFactBucketRowRead with
+        member _.QueryBucketRows(scope, query, metrics, grouping) =
+            rowReads <- rowReads + 1
+            (inner :> IFactBucketRowRead).QueryBucketRows(scope, query, metrics, grouping)
+
+    interface IFactBucketClassRead with
+        member _.QueryBucketClasses(scope, query, metrics, grouping) = async {
+            classCalls <- classCalls + 1
+
+            if declines then
+                return None
+            else
+                let! groups = (inner :> IFactBucketClassRead).QueryBucketClasses(scope, query, metrics, grouping)
+                let groups = groups |> Option.map (List.map alter)
+
+                for g in Option.defaultValue [] groups do
+                    held <- held + int64 (g.Buckets.Length + g.Classes.Length)
+
+                return groups
+        }
+
+    interface IFactStore with
+        member _.Assert(scope, draft) = store.Assert(scope, draft)
+        member _.AssertBatch(scope, drafts) = store.AssertBatch(scope, drafts)
+        member _.Get(scope, factId) = store.Get(scope, factId)
+        member _.Query(scope, query) = store.Query(scope, query)
+
+        member _.QueryWithCompetition(scope, query) =
+            store.QueryWithCompetition(scope, query)
+
+        member _.QuerySupersessionChain(scope, factId) =
+            store.QuerySupersessionChain(scope, factId)
+
+        member _.QueryPopulation(scope, query) = store.QueryPopulation(scope, query)
+
+/// The browse over `store` and `gate`, reading the section's views.
+let private rollUpDeps (store: IFactStore) (gate: IHeldFactDisclosureGate) : FactBrowseHandler.FactBrowseDeps = {
+    bucketDeps store gate with
+        Views = Some(ViewRegistry.seriesReader BrandTotals.views)
+}
+
+/// A view-sourced series read as the browse reads it, its view's own table
+/// bounded by `ceiling` rows held.
+let private seriesWithin
+    (ceiling: int)
+    (deps: FactBrowseHandler.FactBrowseDeps)
+    (scope: ResolvedScope)
+    (request: FactSeriesQuery)
+    : Async<Result<FactSeries, string>> =
+    (ViewRegistry.seriesReader BrandTotals.views :?> IFactViewInputSeriesReader)
+        .ReadSeriesFrom(
+            FactBrowseHandler.viewInputsWithin ceiling deps scope "u",
+            DateTime.UtcNow,
+            request,
+            request.View.Value
+        )
+
+/// A series as compared: a view-sourced point is stamped with when its
+/// slices were read.
+let private unstampedSeries (answer: Result<FactSeries, string>) =
+    answer
+    |> Result.map (fun series -> {
+        series with
+            Points = series.Points |> List.map (fun p -> { p with AsOf = DateTime.MinValue })
+    })
+
+/// Every difference between the row path's and the store path's answers to
+/// `requests` under `gate`, run in `context`, with how many the store path
+/// served from the grouped read and the row path's series: empty when they
+/// serve the same series, withhold the same columns with the same counts by
+/// policy and write the same audit rows. The row path is the store's reads
+/// with no grouped read by classification, which is the browse as it was.
+let private rollUpDifferences
+    (store: ClassRows)
+    (rows: IFactStore)
+    (events: IEventStore)
+    (scope: ResolvedScope)
+    (gate: IHeldFactDisclosureGate)
+    (context: Async<unit> -> Async<unit>)
+    (requests: FactSeriesQuery list)
+    : Async<string list * int * FactSeries list> =
+    async {
+        let differences = ResizeArray<string>()
+        let mutable served = 0
+        let answered = ResizeArray<FactSeries>()
+
+        do!
+            context (
+                async {
+                    for request in requests do
+                        let name = sprintf "%s %s" request.Metric (FactPeriodGrain.ofRequest request.Grain)
+
+                        let! viaRows, rowAudit =
+                            audited
+                                events
+                                scope
+                                (FactBrowseHandler.querySeries (rollUpDeps rows gate) scope "u" request)
+
+                        let reads, calls = store.RowReads, store.ClassCalls
+
+                        let! viaStore, storeAudit =
+                            audited
+                                events
+                                scope
+                                (FactBrowseHandler.querySeries (rollUpDeps (store :> IFactStore) gate) scope "u" request)
+
+                        if store.ClassCalls > calls && store.RowReads = reads then
+                            served <- served + 1
+
+                        if unstampedSeries viaRows <> unstampedSeries viaStore then
+                            differences.Add(sprintf "%s: the answers differ" name)
+
+                        if rowAudit <> storeAudit then
+                            differences.Add(sprintf "%s: the audit rows differ" name)
+
+                        match viaRows with
+                        | Ok series -> answered.Add series
+                        | Error e -> differences.Add(sprintf "%s: refused (%s)" name e)
+                }
+            )
+
+        return List.ofSeq differences, served, List.ofSeq answered
+    }
+
+/// The comparison corpus's skus and days with no special head: every head
+/// holding a number, classified by `disclosureOf` its path, written to `scope`.
+let private plainCorpus (store: IFactStore) (scope: ResolvedScope) (disclosureOf: string list -> Disclosure) = async {
+    do!
+        assertAll store scope [
+            for path in corpusSkus do
+                for metric in bucketMetrics do
+                    for i in 0 .. CorpusDays - 1 ->
+                        let at = List.findIndex ((=) path) corpusSkus
+
+                        bucketDraft
+                            path
+                            metric
+                            i
+                            (KernelFixtures.scalar (decimal (100 * at + i % 7 + 1) + 0.25m))
+                            (disclosureOf path)
+        ]
+}
+
+/// A policy whose contributing party's data a disclosed figure carries: the
+/// gate admits it at the browse and owes an access row for it.
+let private partnerPolicy: DisclosurePolicy = {
+    PolicyRef = "partner"
+    Mode = Plain
+    PermitSurfaces = [ FactBrowse ]
+    ContributorScope = Some "partner-co"
+}
+
+/// One reason the store path is not taken: its name, its corpus, its gate,
+/// whether the store declines, the read and the reason a refusal names.
+type private Fallback = {
+    Name: string
+    Corpus: unit -> Async<PostgresFactStore * IEventStore * ResolvedScope>
+    Gate: PostgresFactStore -> IEventStore -> IHeldFactDisclosureGate
+    Declines: bool
+    Request: FactSeriesQuery
+    Reason: string
+}
+
+let private rollUpLiveTests (conn: string) =
+    let dataSource = NpgsqlDataSource.Create conn
+
+    let options = {
+        PostgresFactStoreOptions.defaults with
+            Table = BucketTable
+    }
+
+    let fresh () =
+        let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+        let store =
+            PostgresFactStore.createWithDataSource dataSource options events (Some bucketRegistry) (fun () ->
+                DateTime.UtcNow)
+
+        let teamId = "t" + Guid.NewGuid().ToString("N")
+
+        let scope =
+            ToolUp.Platform.Scope.StorageScopeResolver.ScopeResolution.ofStorageScope {
+                ScopeId = teamId
+                Container = "team-" + teamId
+                Persist = true
+            }
+
+        store, events, scope
+
+    // The comparison corpus, with a head of every kind a gate decides
+    // differently.
+    let corpus () = async {
+        let store, events, scope = fresh ()
+        do! bucketCorpus store scope
+        return store, events, scope
+    }
+
+    // Every head surfaceable but those `disclosureOf` classifies otherwise.
+    let plain (disclosureOf: string list -> Disclosure) () = async {
+        let store, events, scope = fresh ()
+        do! plainCorpus store scope disclosureOf
+        return store, events, scope
+    }
+
+    let requests = [
+        for grain in [ FactPeriodGrain.Native; FactPeriodGrain.IsoWeek ] do
+            for metric in bucketMetrics -> totalsOver metric grain
+    ]
+
+    let platform (store: PostgresFactStore) (events: IEventStore) =
+        FactDisclosureGate.held (FactDisclosureGate.create store events)
+
+    let ok (label: string) (r: Async<Result<'T, string>>) : 'T =
+        match Async.RunSynchronously r with
+        | Ok v -> v
+        | Error e -> failtestf "%s: %s" label e
+
+    let refusal (label: string) (r: Async<Result<'T, string>>) : string =
+        match Async.RunSynchronously r with
+        | Ok _ -> failtestf "%s: served, and should have been refused" label
+        | Error e -> e
+
+    testList "a view's leading roll-up answered by the store (live)" [
+
+        testCaseAsync
+            "the grouped read by classification sums what the grouped row read sums, and holds one row per metric and classification"
+        <| async {
+            let! store, _, scope = corpus ()
+            let until = dailyStart.AddDays(float CorpusDays)
+            let query = corpusQuery "units" dailyStart until
+            let metrics = [ MetricRef "units"; MetricRef "revenue" ]
+
+            let! rows = (store :> IFactSliceRowRead).QuerySliceRows(scope, query, metrics)
+
+            let subjectOf =
+                match rows with
+                | Some groups ->
+                    groups
+                    |> List.collect snd
+                    |> List.map (fun r -> r.Member.FactId, r.Member.Subject)
+                    |> Map.ofList
+                | None -> failtest "the row read answers"
+
+            for grouping in
+                [
+                    {
+                        Grain = FactPeriodGrain.Native
+                        SubjectDepth = Some 1
+                    }
+                    {
+                        Grain = FactPeriodGrain.IsoWeek
+                        SubjectDepth = Some 1
+                    }
+                    {
+                        Grain = FactPeriodGrain.IsoWeek
+                        SubjectDepth = None
+                    }
+                    {
+                        Grain = FactPeriodGrain.Native
+                        SubjectDepth = Some 0
+                    }
+                ] do
+                let name = sprintf "%s to depth %A" grouping.Grain grouping.SubjectDepth
+                let! byRows = (store :> IFactBucketRowRead).QueryBucketRows(scope, query, metrics, grouping)
+                let! byClasses = (store :> IFactBucketClassRead).QueryBucketClasses(scope, query, metrics, grouping)
+
+                match byRows, byClasses with
+                | Some byRows, Some byClasses ->
+                    Expect.equal
+                        (byClasses |> List.map _.Metric)
+                        metrics
+                        (sprintf "%s: a group per metric, in order" name)
+
+                    for (metric, buckets), group in List.zip byRows byClasses do
+                        let label = sprintf "%s, %s" name metric.Value
+
+                        Expect.equal
+                            (group.Buckets
+                             |> List.map (fun b -> b.Subject, b.PeriodFrom, b.PeriodTo, b.Label, b.AsOf, b.Heads))
+                            (buckets
+                             |> List.map (fun b ->
+                                 b.Subject, b.PeriodFrom, b.PeriodTo, b.Label, b.AsOf, b.Contributors.Length))
+                            (sprintf "%s: the same buckets of the same heads" label)
+
+                        for total, bucket in List.zip group.Buckets buckets do
+                            if total.Numbered = total.Heads then
+                                Expect.equal total.Sum bucket.Sum (sprintf "%s: the same sum" label)
+
+                            Expect.equal
+                                total.First
+                                (bucket.Contributors
+                                 |> List.map (fun c -> subjectOf[c.FactId])
+                                 |> List.minBy (fun s -> s.Path))
+                                (sprintf "%s: the first subject is the least of the heads' subjects" label)
+
+                        let contributors = buckets |> List.collect _.Contributors
+
+                        Expect.equal
+                            (group.Classes |> List.map (fun c -> c.Disclosure, c.Count))
+                            (contributors
+                             |> List.countBy _.Disclosure
+                             |> List.sortWith (fun (a, _) (b, _) -> String.CompareOrdinal(a, b)))
+                            (sprintf "%s: one class per classification among the contributors, counted" label)
+
+                        for c in group.Classes do
+                            Expect.equal
+                                c.Representative
+                                (contributors
+                                 |> List.filter (fun k -> k.Disclosure = c.Disclosure)
+                                 |> List.map _.FactId
+                                 |> List.sortWith (fun a b -> String.CompareOrdinal(a, b))
+                                 |> List.head)
+                                (sprintf "%s: the representative is the class's least contributor" label)
+
+                        Expect.equal
+                            (group.Classes |> List.sumBy _.Count)
+                            (group.Buckets |> List.sumBy _.Heads)
+                            (sprintf "%s: the classes' counts add up to the heads summed" label)
+
+                        if grouping.SubjectDepth = Some 1 then
+                            Expect.isLessThan
+                                (group.Buckets.Length + group.Classes.Length)
+                                contributors.Length
+                                (sprintf "%s: what is held is the buckets and the classes, not an id per head" label)
+                | _ -> failtestf "%s: both reads answer (rows %b, classes %b)" name byRows.IsSome byClasses.IsSome
+
+            // A head the store holds no classification column for.
+            let unclassified =
+                match rows with
+                | Some((_, first :: _) :: _) -> first.Member.FactId
+                | _ -> failtest "a head to unclassify"
+
+            use cmd =
+                dataSource.CreateCommand(
+                    sprintf "UPDATE %s SET disclosure = NULL WHERE scope = @scope AND fact_id = @id" BucketTable
+                )
+
+            cmd.Parameters.AddWithValue("scope", scope.ScopeId) |> ignore
+            cmd.Parameters.AddWithValue("id", unclassified) |> ignore
+            let! updated = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+            Expect.equal updated 1 "one head loses its classification column"
+
+            let grouping = {
+                Grain = FactPeriodGrain.Native
+                SubjectDepth = Some 1
+            }
+
+            let! byRows = (store :> IFactBucketRowRead).QueryBucketRows(scope, query, metrics, grouping)
+            let! byClasses = (store :> IFactBucketClassRead).QueryBucketClasses(scope, query, metrics, grouping)
+            Expect.isNone byRows "the grouped row read declines a head with no classification"
+            Expect.isNone byClasses "and so does the grouped read by classification"
+        }
+
+        testCaseAsync
+            "under each gate configuration, the store path and the row path serve the same view series, withhold the same columns under the same policies and write the same audit rows"
+        <| async {
+            let mutable servedAnywhere = 0
+
+            for corpusName, read in
+                [
+                    "the comparison corpus", corpus
+                    "a plain corpus", plain (fun _ -> Surfaceable)
+                ] do
+                let! store, events, scope = read ()
+                let rows = CountingRows(store, id) :> IFactStore
+                let classes = ClassRows(store, id, false)
+
+                for name, gate, context in gateConfigs store events scope do
+                    let! differences, served, series = rollUpDifferences classes rows events scope gate context requests
+
+                    Expect.isEmpty
+                        differences
+                        (sprintf "%s, %s: the store path answers what the row path answers" corpusName name)
+
+                    Expect.equal series.Length requests.Length (sprintf "%s, %s: every read answered" corpusName name)
+                    servedAnywhere <- servedAnywhere + served
+
+                    // Served only where nothing it sums is withheld, the taint
+                    // walk is inert and no access row is owed.
+                    match name with
+                    | "taint"
+                    | "budget"
+                    | "purpose, a claim the browse refuses" ->
+                        Expect.equal
+                            served
+                            0
+                            (sprintf "%s, %s: nothing is served from the grouped read" corpusName name)
+                    | _ -> ()
+
+                    if corpusName = "a plain corpus" && name = "base" then
+                        Expect.equal
+                            served
+                            requests.Length
+                            "a plain corpus under the base gate is served whole from the grouped read"
+
+            Expect.isGreaterThan servedAnywhere 0 "the comparison held served reads, so it is not vacuous"
+        }
+
+        testCaseAsync "the comparison fails against a store path that drops a withheld contributor"
+        <| async {
+            let! store, events, scope = corpus ()
+            let surfaceable = Disclosure.toString Surfaceable
+
+            let dropping =
+                ClassRows(
+                    store,
+                    (fun g -> {
+                        g with
+                            Classes = g.Classes |> List.filter (fun c -> c.Disclosure = surfaceable)
+                    }),
+                    false
+                )
+
+            let! differences, served, _ =
+                rollUpDifferences dropping (CountingRows(store, id)) events scope (platform store events) id requests
+
+            Expect.isGreaterThan served 0 "the grouped result summed over a dropped withheld head is served"
+
+            Expect.exists
+                differences
+                (fun d -> d.Contains "the answers differ")
+                "where the row path withholds the column"
+        }
+
+        testCaseAsync "each reason the store path is not taken leaves the row path's answer, and a refusal names it"
+        <| async {
+            let budgets =
+                DeclassificationBudgetConfig.create (InMemoryPrivacyBudgetLedger(fun () -> DateTimeOffset.UtcNow)) [
+                    DeclassificationBudget.countedCrossings "aggregate" 3
+                ]
+
+            let partnerTaint = DisclosureTaintConfig.ofLists [ partnerPolicy ] []
+            let units = totalsOver "units" FactPeriodGrain.Native
+
+            let fallback name corpus gate request reason = {
+                Name = name
+                Corpus = corpus
+                Gate = gate
+                Declines = false
+                Request = request
+                Reason = reason
+            }
+
+            let cases = [
+                fallback "a withheld class" corpus platform units "it sums is withheld under '"
+                fallback
+                    "a taint configuration that can taint"
+                    (plain (fun _ -> Surfaceable))
+                    (fun s e -> FactDisclosureGate.held (FactDisclosureGate.createWithTaint corpusTaint s e))
+                    units
+                    "taint configuration can taint a figure"
+                fallback
+                    "a composed budget"
+                    (plain (fun _ -> Surfaceable))
+                    (fun s e ->
+                        FactDisclosureGate.held (
+                            FactDisclosureGate.createConfiguredWithBudgets (Some corpusTaint) None (Some budgets) s e
+                        ))
+                    units
+                    "taint configuration can taint a figure"
+                fallback
+                    "an owed access row"
+                    (plain (fun path ->
+                        if List.head path = "b02" then
+                            Restricted partnerPolicy.PolicyRef
+                        else
+                            Surfaceable))
+                    (fun s e -> FactDisclosureGate.held (FactDisclosureGate.createWithTaint partnerTaint s e))
+                    units
+                    "carries a contributing party's data"
+                {
+                    fallback
+                        "a declining store"
+                        (plain (fun _ -> Surfaceable))
+                        platform
+                        units
+                        "the store declined its grouped read" with
+                        Declines = true
+                }
+                fallback
+                    "a pipeline with no leading roll-up"
+                    (plain (fun _ -> Surfaceable))
+                    platform
+                    (viewSeries
+                        "sku_units"
+                        "units"
+                        FactPeriodGrain.Native
+                        dailyStart
+                        (dailyStart.AddDays(float CorpusDays)))
+                    "does not begin with a roll-up the store answers: its first step after any filter is a project"
+            ]
+
+            for case in cases do
+                let! store, events, scope = case.Corpus()
+                let gate = case.Gate store events
+                let classes = ClassRows(store, id, case.Declines)
+                let rows = CountingRows(store, id) :> IFactStore
+
+                let! differences, served, _ = rollUpDifferences classes rows events scope gate id [ case.Request ]
+                Expect.isEmpty differences (sprintf "%s: the row path's answer, and its audit rows" case.Name)
+                Expect.equal served 0 (sprintf "%s: nothing is served from the grouped read" case.Name)
+
+                // Over the heads the row path holds, and not over the
+                // groups the store path would.
+                let ceiling = 200
+
+                let viaRows =
+                    refusal "the row path" (seriesWithin ceiling (rollUpDeps rows gate) scope case.Request)
+
+                let viaStore =
+                    refusal
+                        "the store path"
+                        (seriesWithin ceiling (rollUpDeps (classes :> IFactStore) gate) scope case.Request)
+
+                Expect.stringStarts viaStore viaRows (sprintf "%s: the row path's refusal" case.Name)
+
+                Expect.stringContains
+                    viaStore
+                    case.Reason
+                    (sprintf "%s: naming why the store path was not taken" case.Name)
+        }
+
+        testCaseAsync
+            "a read whose heads exceed the ceiling and whose groups do not is served from the grouped read, and with one figure withheld is refused naming why"
+        <| async {
+            let! store, events, scope = plain (fun _ -> Surfaceable) ()
+            let gate = platform store events
+            let request = totalsOver "units" FactPeriodGrain.Native
+            let heads = corpusSkus.Length * CorpusDays
+            let groups = 2 * CorpusDays
+            let ceiling = (heads + groups) / 2
+            let classes = ClassRows(store, id, false)
+
+            let served =
+                ok "the store path" (seriesWithin ceiling (rollUpDeps (classes :> IFactStore) gate) scope request)
+
+            Expect.equal served.Points.Length groups "a point per brand and day"
+            Expect.equal classes.RowReads 0 "no head was read"
+            Expect.equal classes.Held (int64 (groups + 1)) "the groups and the one class were held"
+
+            let ceilingRefusal =
+                sprintf
+                    "The view's read of table '%s' would hold %d cells, over the server's view-evaluation ceiling of %d. Narrow the period range or the subject prefix."
+                    bucketTable.Id
+                    heads
+                    ceiling
+
+            Expect.equal
+                (refusal "the row path" (seriesWithin ceiling (rollUpDeps (CountingRows(store, id)) gate) scope request))
+                ceilingRefusal
+                "the row path holds every head, and refuses"
+
+            // One figure withheld: a new sku's day under a policy the gate
+            // does not know.
+            do!
+                assertAll store scope [
+                    bucketDraft [ "b01"; "b01-new" ] "units" 7 (KernelFixtures.scalar 1m) (Restricted "unregistered")
+                ]
+
+            Expect.equal
+                (refusal "the store path" (seriesWithin ceiling (rollUpDeps (classes :> IFactStore) gate) scope request))
+                (sprintf
+                    "The view's read of table '%s' would hold %d cells, over the server's view-evaluation ceiling of %d. Narrow the period range or the subject prefix."
+                    bucketTable.Id
+                    (heads + 1)
+                    ceiling
+                 + " It reads rows, not the store's grouped result, because a figure of metric 'units' it sums is withheld under 'unregistered'.")
+                "the row path refuses, naming why the store path was not taken"
+        }
+
+        testCaseAsync "grouped decimals are the row path's digit for digit, an absent metric against a zero"
+        <| async {
+            let store, events, scope = fresh ()
+            let gate = platform store events
+
+            // Day 0: scales that differ. Day 1: no head of b01 holds a number.
+            // Day 2: b01's heads sum to zero. Day 3: b02 has no units head.
+            let value (path: string list) (i: int) : FactValue =
+                let at = List.findIndex ((=) path) corpusSkus
+
+                match i, at with
+                | 0, _ -> KernelFixtures.scalar ([| 1.5m; 0.25m; 100m; 0.125m; 3m; 2.50m |][at])
+                | 1, at when at < 3 -> Absent "not loaded"
+                | 2, 0 -> KernelFixtures.scalar 1.75m
+                | 2, 1 -> KernelFixtures.scalar -1.25m
+                | 2, 2 -> KernelFixtures.scalar -0.50m
+                | _ -> KernelFixtures.scalar (decimal (at + i) + 0.1m)
+
+            do!
+                assertAll store scope [
+                    for path in corpusSkus do
+                        for i in 0..4 do
+                            if not (i = 3 && List.head path = "b02") then
+                                bucketDraft path "units" i (value path i) Surfaceable
+
+                            bucketDraft path "revenue" i (KernelFixtures.scalar 1m) Surfaceable
+                ]
+
+            let request =
+                viewSeries "brand_totals" "units" FactPeriodGrain.Native dailyStart (dailyStart.AddDays 5.0)
+
+            let classes = ClassRows(store, id, false)
+
+            let viaStore =
+                ok "the store path" (FactBrowseHandler.querySeries (rollUpDeps classes gate) scope "u" request)
+
+            Expect.equal classes.RowReads 0 "served from the grouped read"
+
+            let viaRows =
+                ok
+                    "the row path"
+                    (FactBrowseHandler.querySeries (rollUpDeps (CountingRows(store, id)) gate) scope "u" request)
+
+            let digits (series: FactSeries) =
+                series.Points
+                |> List.map (fun p -> p.Subject, p.PeriodFrom, p.Value |> Option.map string, p.Rendering)
+
+            Expect.equal (digits viaStore) (digits viaRows) "every point's value and rendering, digit for digit"
+
+            let at (brand: string) (day: int) =
+                viaStore.Points
+                |> List.find (fun p -> p.Subject = brand && p.PeriodFrom = dailyStart.AddDays(float day))
+
+            Expect.equal (at "b01" 0).Value (Some(1.5m + 0.25m + 100m)) "the in-process sum of day 0"
+            Expect.equal (at "b01" 1).Value None "a brand whose heads hold no number is absent"
+            Expect.equal (at "b01" 2).Value (Some 0m) "and one whose heads sum to zero is zero"
+
+            Expect.isFalse
+                (viaStore.Points
+                 |> List.exists (fun p -> p.Subject = "b02" && p.PeriodFrom = dailyStart.AddDays 3.0))
+                "and a brand with no head of the metric on a day has no point that day"
+        }
+    ]
+
+let private rollUpLiveList =
+    match Environment.GetEnvironmentVariable "TOOLUP_TEST_POSTGRES" with
+    | null
+    | "" ->
+        testList "a view's leading roll-up answered by the store (live)" [
+            ptestCase "skipped — TOOLUP_TEST_POSTGRES not set" <| fun _ -> ()
+        ]
+    | conn -> rollUpLiveTests conn
+
+/// The brands of the measured table.
+[<Literal>]
+let private MeasuredBrands = 12
+
+/// The days of the measured table: a year of them, from Monday 1 January 2024.
+[<Literal>]
+let private MeasuredDays = 364
+
+let private rollUpMeasureLive (conn: string) (skus: int) =
+    let dataSource = NpgsqlDataSource.Create conn
+
+    let options = {
+        PostgresFactStoreOptions.defaults with
+            Table = BucketTable
+    }
+
+    testList "a view's brand totals over a Postgres-backed table near the ceiling (measured)" [
+        testCaseAsync "a daily brand-totals series (recorded)"
+        <| async {
+            let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+            let store =
+                PostgresFactStore.createWithDataSource dataSource options events (Some bucketRegistry) (fun () ->
+                    DateTime.UtcNow)
+
+            let scope = TestScope.resolved (newScope ())
+            let writing = Diagnostics.Stopwatch.StartNew()
+            let heads = MeasuredBrands * skus * MeasuredDays
+
+            for b in 1..MeasuredBrands do
+                do!
+                    assertAll store scope [
+                        for s in 1..skus do
+                            for i in 0 .. MeasuredDays - 1 ->
+                                bucketDraft
+                                    (skuPath b s)
+                                    "units"
+                                    i
+                                    (KernelFixtures.scalar (decimal (s + i % 7) + 0.25m))
+                                    Surfaceable
+                    ]
+
+            printfn "Roll-up measurement: wrote %d heads in %.1f s" heads writing.Elapsed.TotalSeconds
+
+            let gate = FactDisclosureGate(store, events) :> IHeldFactDisclosureGate
+            let classes = ClassRows(store, id, false)
+            let counting = CountingRows(store, id)
+
+            let request =
+                viewSeries
+                    "brand_totals"
+                    "units"
+                    FactPeriodGrain.Native
+                    dailyStart
+                    (dailyStart.AddDays(float MeasuredDays))
+
+            let readThrough (deps: FactBrowseHandler.FactBrowseDeps) () =
+                FactBrowseHandler.querySeries deps scope "u" request |> Async.RunSynchronously
+
+            let measure (path: string) (read: unit -> Result<FactSeries, string>) (held: unit -> int64 * int64) =
+                let headsBefore, heldBefore = held ()
+                let decodedBefore = store.FactsDecoded
+
+                match read () with
+                | Error e -> failtestf "%s: %s" path e
+                | Ok s -> Expect.equal s.Points.Length (MeasuredBrands * MeasuredDays) "a point per brand and day"
+
+                let headsAfter, heldAfter = held ()
+                let decoded = store.FactsDecoded - decodedBefore
+                let ms, mb = timed 2 5 (read >> ignore)
+
+                printfn
+                    "Roll-up measurement, %s: %d heads read, %d groups and classes held, %d facts decoded, a median %.1f ms and %.1f MB allocated"
+                    path
+                    (headsAfter - headsBefore)
+                    (heldAfter - heldBefore)
+                    decoded
+                    ms
+                    mb
+
+            measure "store path" (readThrough (rollUpDeps classes gate)) (fun () -> classes.Heads, classes.Held)
+
+            let rowDeps = rollUpDeps counting gate
+
+            if heads <= FactBrowseHandler.MaxViewInputCells then
+                measure "row path" (readThrough rowDeps) (fun () -> counting.Rows, 0L)
+            else
+                match readThrough rowDeps () with
+                | Ok _ -> failtest "the row path served a read over the ceiling"
+                | Error e -> printfn "Roll-up measurement, row path: refused (%s)" e
+
+                // One figure withheld, a new sku's: the read is the row path's,
+                // refused.
+                do!
+                    assertAll store scope [
+                        bucketDraft
+                            (skuPath 1 (skus + 1))
+                            "units"
+                            0
+                            (KernelFixtures.scalar 1m)
+                            (Restricted "unregistered")
+                    ]
+
+                match readThrough (rollUpDeps classes gate) () with
+                | Ok _ -> failtest "the store path served a read with a withheld figure"
+                | Error e ->
+                    Expect.stringContains e "withheld under 'unregistered'" "the refusal names why"
+                    printfn "Roll-up measurement, store path with one figure withheld: refused (%s)" e
+        }
+    ]
+
+let private rollUpMeasureTests =
+    match
+        Environment.GetEnvironmentVariable "TOOLUP_TEST_POSTGRES",
+        Environment.GetEnvironmentVariable "TOOLUP_TEST_FACT_ROLLUP_SKUS"
+    with
+    | conn, skus when not (String.IsNullOrEmpty conn) && not (String.IsNullOrEmpty skus) ->
+        rollUpMeasureLive conn (int skus)
+    | _ ->
+        testList "a view's brand totals over a Postgres-backed table near the ceiling (measured)" [
+            ptestCase "skipped — TOOLUP_TEST_POSTGRES and TOOLUP_TEST_FACT_ROLLUP_SKUS not both set"
+            <| fun _ -> ()
+        ]
+
+/// A view's leading roll-up answered by the store.
+let private rollUpTests =
+    testList "a view's leading roll-up answered by the store" [ rollUpLiveList; rollUpMeasureTests ]
 
 
 [<Tests>]
@@ -5905,6 +7407,8 @@ let sliceReadTests =
         live
         bucketReadTests
         bucketMeasureTests
+        delegatedBucketTests
+        rollUpTests
     ]
 
 // ─── The id migration re-keys the disclosure-taint index ────────────

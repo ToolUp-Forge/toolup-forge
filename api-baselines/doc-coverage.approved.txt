@@ -96,7 +96,7 @@ ToolUp.Facts.Client 53/123
 ToolUp.Facts.Core 713/1330
 ToolUp.Facts.Presentation 178/279
 ToolUp.Facts.Presentation.Server 207/372
-ToolUp.Facts.Server 2344/4035
+ToolUp.Facts.Server 2364/4058
 ToolUp.Facts.Shared 326/386
 ToolUp.FeatureFlagProviders.OpenFeature 5/9
 ToolUp.Forms.Client 4/19
@@ -140,7 +140,7 @@ ToolUp.OpenXml.SvgRasterizer.Skia 3/3
 ToolUp.Platform.Build 596/1076
 ToolUp.Platform.Client 2219/5556
 ToolUp.Platform.Core 8440/17461
-ToolUp.Platform.Server 3192/5704
+ToolUp.Platform.Server 3194/5706
 ToolUp.Platform.Server.Audit 403/727
 ToolUp.Platform.Server.Config 414/706
 ToolUp.Platform.Server.Infra 2413/4214

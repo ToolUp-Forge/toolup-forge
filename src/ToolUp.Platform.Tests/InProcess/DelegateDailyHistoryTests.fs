@@ -2800,6 +2800,222 @@ let private rowReadTests = [
     }
 ]
 
+/// A store offering the bucketed read, answering every call with `answer`
+/// and counting the calls.
+type private BucketSpy(inner: IFactStore, answer: (MetricRef * FactBucketRow list) list option) =
+    let mutable calls = 0
+
+    /// The bucketed reads asked.
+    member _.Calls = calls
+
+    interface IFactBucketRowRead with
+        member _.QueryBucketRows(_, _, _, _) =
+            calls <- calls + 1
+            async.Return answer
+
+    interface IFactStore with
+        member _.Assert(scope, draft) = inner.Assert(scope, draft)
+        member _.AssertBatch(scope, drafts) = inner.AssertBatch(scope, drafts)
+        member _.Get(scope, factId) = inner.Get(scope, factId)
+        member _.Query(scope, query) = inner.Query(scope, query)
+
+        member _.QueryWithCompetition(scope, query) =
+            inner.QueryWithCompetition(scope, query)
+
+        member _.QuerySupersessionChain(scope, factId) =
+            inner.QuerySupersessionChain(scope, factId)
+
+        member _.QueryPopulation(scope, query) = inner.QueryPopulation(scope, query)
+
+/// `store` offering its row reads and a bucketed read that declines every
+/// call.
+let private decliningBuckets (store: IFactStore) : IFactStore =
+    { new IFactStore with
+        member _.Assert(scope, draft) = store.Assert(scope, draft)
+        member _.AssertBatch(scope, drafts) = store.AssertBatch(scope, drafts)
+        member _.Get(scope, factId) = store.Get(scope, factId)
+        member _.Query(scope, query) = store.Query(scope, query)
+
+        member _.QueryWithCompetition(scope, query) =
+            store.QueryWithCompetition(scope, query)
+
+        member _.QuerySupersessionChain(scope, factId) =
+            store.QuerySupersessionChain(scope, factId)
+
+        member _.QueryPopulation(scope, query) = store.QueryPopulation(scope, query)
+      interface IFactSliceRowRead with
+          member _.QuerySeriesRows(scope, query) =
+              (store :?> IFactSeriesRowRead).QuerySeriesRows(scope, query)
+
+          member _.QuerySliceRows(scope, query, metrics) =
+              (store :?> IFactSliceRowRead).QuerySliceRows(scope, query, metrics)
+      interface IFactBucketRowRead with
+          member _.QueryBucketRows(_, _, _, _) = async.Return None
+    }
+
+let private bucketsOf (store: obj) : IFactBucketRowRead =
+    match store with
+    | :? IFactBucketRowRead as buckets -> buckets
+    | _ -> failtest "the delegated store does not offer the bucketed read"
+
+let private weeklyGrouping = {
+    FactBucketGrouping.none with
+        Grain = FactPeriodGrain.IsoWeek
+}
+
+let private bucketReadTests = [
+    test "a bucketed read of a delegated table asserts nothing, writes nothing, and sums the row read's heads" {
+        let w = guardedHistory ()
+        compact w |> ignore
+        let asserts, _ = w.Mints.Counts
+        let held = factsHeld w
+        let mark = w.Storage.Now
+        let query = headQueryOf [] 1 72
+
+        let answer =
+            (bucketsOf w.Store).QueryBucketRows(w.Scope, query, [ MetricRef Sales ], weeklyGrouping)
+            |> Async.RunSynchronously
+
+        let traffic = Split.Since(w.Storage.Now, mark)
+
+        let buckets =
+            match answer with
+            | Some [ _, buckets ] -> buckets
+            | other -> failtestf "the weekly read of sales is answered: %A" other
+
+        let heads = queriedRows w.Store w.Scope query Sales
+
+        Expect.equal
+            (buckets |> List.collect _.Contributors |> List.map _.FactId |> List.sort)
+            (heads |> List.map _.Member.FactId |> List.sort)
+            "every head of the row read is a contributor of one bucket"
+
+        Expect.equal
+            (buckets |> List.sumBy (fun b -> Option.defaultValue 0m b.Sum))
+            (heads |> List.sumBy (fun r -> Option.defaultValue 0m r.Member.Magnitude))
+            "and the buckets sum what the heads hold"
+
+        Expect.contains
+            (buckets |> List.collect _.Contributors |> List.map _.Disclosure)
+            (Disclosure.toString Internal)
+            "the imported day's classification travels with its contributor"
+
+        Expect.equal (fst w.Mints.Counts) asserts "nothing was asserted into the inner store"
+        Expect.equal (factsHeld w) held "the fact tier holds what it held"
+        Expect.equal (traffic.Table.Writes + traffic.Tier.Writes) 0 "and nothing was written"
+    }
+
+    test
+        "the decorator forwards a bucketed read it does not delegate to the inner store, and declines over a store that offers none" {
+        let canned = Some [ MetricRef "revenue", [] ]
+        let spy = BucketSpy(surfaced (), canned)
+        let store = delegatedOver spy
+        let scope = freshScope ()
+
+        let query = {
+            FactQuery.all with
+                SubjectBranch =
+                    Some {
+                        Hierarchy = "products"
+                        PathPrefix = None
+                        Level = None
+                    }
+                Method = Some(Computed("rollup", "1", "p0"))
+        }
+
+        Expect.equal
+            ((bucketsOf store).QueryBucketRows(scope, query, [ MetricRef "revenue" ], FactBucketGrouping.none)
+             |> Async.RunSynchronously)
+            canned
+            "the inner store's buckets"
+
+        Expect.equal spy.Calls 1 "asked of the inner store once"
+
+        Expect.isNone
+            ((bucketsOf (delegatedOver (surfaced ())))
+                .QueryBucketRows(scope, query, [ MetricRef "revenue" ], FactBucketGrouping.none)
+             |> Async.RunSynchronously)
+            "an inner store with no bucketed read: declined"
+    }
+
+    test
+        "a read the decorator declines is answered by the engine path, and what the engine path refuses is refused the same" {
+        let w = guardedHistory ()
+        let engine = browseOver w (SeamSpy(w.Store))
+        let bucketed = browseOver w w.Store
+        let declined = browseOver w (decliningBuckets w.Store)
+
+        // Whole ISO weeks around the history.
+        let from = DateTime(2025, 12, 29, 0, 0, 0, DateTimeKind.Utc)
+        let until = DateTime(2026, 3, 16, 0, 0, 0, DateTimeKind.Utc)
+        let weekly = seriesOf engine Sales (Some FactPeriodGrain.IsoWeek) from until
+        Expect.isNonEmpty weekly.Points "the engine path serves the weekly sales"
+
+        Expect.isSome
+            ((bucketsOf w.Store)
+                .QueryBucketRows(
+                    w.Scope,
+                    {
+                        headQueryOf [ "north" ] 1 72 with
+                            PeriodOverlaps = Some(period from until None)
+                    },
+                    [ MetricRef Sales ],
+                    weeklyGrouping
+                )
+             |> Async.RunSynchronously)
+            "the decorator sums the weekly sales itself"
+
+        Expect.equal
+            (seriesOf bucketed Sales (Some FactPeriodGrain.IsoWeek) from until)
+            weekly
+            "the bucketed path serves the same"
+
+        Expect.equal
+            (seriesOf declined Sales (Some FactPeriodGrain.IsoWeek) from until)
+            weekly
+            "a store that declines is answered by the engine path"
+
+        Expect.isNone
+            ((bucketsOf w.Store).QueryBucketRows(w.Scope, headQueryOf [] 1 72, [ MetricRef Visits ], weeklyGrouping)
+             |> Async.RunSynchronously)
+            "a metric not declared additive is declined"
+
+        let visits (api: IFactBrowseApi) =
+            api.QuerySeries {
+                TableId = TableId
+                Metric = Visits
+                SubjectPrefix = [ "north" ]
+                SubjectLevel = None
+                PeriodFrom = from
+                PeriodTo = until
+                MaxPoints = FactBrowseApi.MaxSeriesPoints
+                View = None
+                Grain = Some FactPeriodGrain.IsoWeek
+            }
+            |> Async.RunSynchronously
+
+        Expect.isError (visits engine) "the engine path refuses to sum a metric not declared additive"
+        Expect.equal (visits bucketed) (visits engine) "and the bucketed path refuses it the same"
+    }
+
+    // The bucketed read's pack, over the guarded table's history: the
+    // decorator's own sums of a delegated table.
+    Contracts.IFactBucketRowReadContract.tests "DelegatedFactStore over a delegated table" (fun () ->
+        let w = guardedHistory ()
+
+        ({
+            Rows = sliceRowsOf w.Store
+            Buckets = bucketsOf w.Store
+            Scope = w.Scope
+            Query = headQueryOf [] 1 72
+            Additive = [ MetricRef Sales ]
+            NotAdditive = [ MetricRef Visits ]
+            Grain = FactPeriodGrain.IsoWeek
+            SubjectDepth = 1
+        }
+        : Contracts.IFactBucketRowReadContract.BucketRowHarness))
+]
+
 /// The row read packs over the PostgreSQL store under the decorator: the
 /// store's own row reads, forwarded. One Pending case without
 /// `TOOLUP_TEST_POSTGRES`, never Failed.
@@ -2847,6 +3063,298 @@ let private liveRowReadTests =
                 }
                 : Contracts.IFactSliceRowReadContract.SliceRowHarness))
         ]
+
+// ─── A weekly read of a table of three years of days (measured) ──────
+//
+// Recorded only where `TOOLUP_TEST_FACT_DELEGATE_SHOPS` names how many shops
+// the table holds. The decorator wraps the PostgreSQL store where
+// `TOOLUP_TEST_POSTGRES` names one, and the blob store otherwise; a read of
+// the delegated table reaches neither. The table is written in one run and compacted outside the
+// timed section; each read is then made through the browse twice: over the
+// decorator offering only its row reads (the engine path, which sums every
+// head it reads) and over the decorator itself.
+
+/// The measured table's first day, a Monday.
+let private measuredStart = DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+
+/// The measured table's length: 156 ISO weeks, three years of days.
+[<Literal>]
+let private MeasuredWeeks = 156
+
+let private measuredDay (i: int) : TemporalExtent =
+    let from = measuredStart.AddDays(float i)
+    period from (from.AddDays 1.0) (Some(from.ToString "yyyy-MM-dd"))
+
+/// Shop `s` of the measured table, ten shops to a region.
+let private measuredShop (s: int) = [ sprintf "r%02d" (s / 10); sprintf "r%02d-s%03d" (s / 10) s ]
+
+/// The median elapsed milliseconds and allocated megabytes of `runs` timed
+/// calls of `read`, after `warm` untimed ones.
+let private medianOf (warm: int) (runs: int) (read: unit -> unit) : float * float =
+    for _ in 1..warm do
+        read ()
+
+    let samples = [
+        for _ in 1..runs ->
+            let allocated = GC.GetTotalAllocatedBytes true
+            let sw = Diagnostics.Stopwatch.StartNew()
+            read ()
+            sw.Elapsed.TotalMilliseconds, float (GC.GetTotalAllocatedBytes true - allocated) / 1048576.0
+    ]
+
+    let median (xs: float list) = (List.sort xs)[xs.Length / 2]
+    median (List.map fst samples), median (List.map snd samples)
+
+let private weeklyMeasured (conn: string option) (shops: int) =
+    testList "a weekly read of a delegated table of three years of days (measured)" [
+        testCaseAsync "a weekly series of one metric, by one shop, one region and the whole table (recorded)"
+        <| async {
+            let clock () =
+                DateTime(2027, 6, 1, 0, 0, 0, DateTimeKind.Utc)
+
+            let storage = CountingStorage(InMemoryBlobStorage())
+            let blobs = storage :> IBlobStorage
+            let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+            let inner =
+                match conn with
+                | Some conn ->
+                    PostgresFactStore.createWithDataSource
+                        (NpgsqlDataSource.Create conn)
+                        {
+                            PostgresFactStoreOptions.defaults with
+                                Table = "toolup_facts_delegated_rows"
+                        }
+                        events
+                        (Some registry)
+                        clock
+                    :> IFactStore
+                | None -> BlobFactStore.createWithRegistryAndClock blobs events (Some registry) clock
+
+            let tables = tablesFor FactTableHistoryMode.Replace DelegateFact.Destination
+            let delegates = shopDelegates tables
+
+            let decorate () =
+                DelegatedFactStore.create inner blobs delegates (Some registry) clock
+
+            let store = decorate ()
+
+            let writer =
+                DelegatedFactStore.writer
+                    None
+                    blobs
+                    events
+                    tables
+                    (Some registry)
+                    delegates
+                    (fun () -> Some(store :> IFactStore))
+                    clock
+
+            let scope = freshScope ()
+            let days = 7 * MeasuredWeeks
+            let writing = Diagnostics.Stopwatch.StartNew()
+
+            let written label (r: Async<Result<'T, FactTableWriteError>>) = async {
+                match! r with
+                | Ok v -> return v
+                | Error e -> return failtestf "%s: %s" label (FactTableWriteError.describe e)
+            }
+
+            let! run = written "open" (writer.OpenRun(scope, TableId))
+
+            for batch in
+                List.chunkBySize 20_000 [
+                    for s in 0 .. shops - 1 do
+                        for i in 0 .. days - 1 ->
+                            {
+                                Subject = measuredShop s
+                                Period = measuredDay i
+                                Values =
+                                    Map.ofList [
+                                        Sales, scalar (decimal (100 + s + i % 7) + 0.25m)
+                                        Visits, scalar (decimal (20 + i % 5))
+                                    ]
+                            }
+                ] do
+                let! _ = written "write" (writer.WriteRows(scope, run.RunId, batch))
+                ()
+
+            let! _ = written "commit" (writer.Commit(scope, run.RunId))
+            let! report = store.Compact scope
+            Expect.isEmpty report.Skipped "the maintenance call kept every range in blocks"
+
+            printfn
+                "Delegated weekly read measurement (over the %s store): wrote %d rows of %d shops over %d days in %.1f s"
+                (if conn.IsSome then "PostgreSQL" else "blob")
+                (shops * days)
+                shops
+                days
+                writing.Elapsed.TotalSeconds
+
+            let depsOver (over: IFactStore) : FactBrowseHandler.FactBrowseDeps = {
+                Tables = tables
+                Writer = Some writer
+                Store = over
+                Gate = FactDisclosureGate(over, events) :> IHeldFactDisclosureGate
+                Registry = Some registry
+                Clock = clock
+                Views = None
+            }
+
+            let until = measuredStart.AddDays(float days)
+
+            let weekly (prefix: string list) : FactSeriesQuery = {
+                TableId = TableId
+                Metric = Sales
+                SubjectPrefix = prefix
+                SubjectLevel = None
+                PeriodFrom = measuredStart
+                PeriodTo = until
+                MaxPoints = FactBrowseApi.MaxSeriesPoints
+                View = None
+                Grain = Some FactPeriodGrain.IsoWeek
+            }
+
+            let wholeTable: FactViewTableRead = {
+                Slice = {
+                    TableId = TableId
+                    PeriodFrom = measuredStart
+                    PeriodTo = until
+                    SubjectPrefix = []
+                    Metrics = [ Sales ]
+                }
+                Ranked = []
+                Grain = FactPeriodGrain.IsoWeek
+            }
+
+            // The head query the browse asks the store, as rows and as buckets.
+            let headQuery (prefix: string list) : FactQuery = {
+                FactQuery.all with
+                    SubjectBranch =
+                        Some {
+                            Hierarchy = "sites"
+                            PathPrefix = if List.isEmpty prefix then None else Some prefix
+                            Level = None
+                        }
+                    Method = Some(FactBrowseHandler.tableMethod (table FactTableHistoryMode.Replace))
+                    PeriodOverlaps = Some(period measuredStart until None)
+            }
+
+            let sales = [ MetricRef Sales ]
+
+
+            for name, prefix, read in
+                [
+                    "one shop", measuredShop 0, Choice1Of2(weekly (measuredShop 0))
+                    "one region", [ "r00" ], Choice1Of2(weekly [ "r00" ])
+                    "the whole table", [], Choice2Of2 wholeTable
+                ] do
+                // What a cold decorator reads and returns for the read: the
+                // table's blobs, the heads of the row read and the buckets of
+                // the bucketed read, where it offers one.
+                let cold = decorate ()
+                let mark = storage.Now
+
+                let! heads = (cold :> IFactSliceRowRead).QuerySliceRows(scope, headQuery prefix, sales)
+                let headReads = (Split.Since(storage.Now, mark)).Table.Reads
+
+                let heads =
+                    heads |> Option.map (List.sumBy (snd >> List.length)) |> Option.defaultValue -1
+
+                let! buckets = async {
+                    match box (decorate ()) with
+                    | :? IFactBucketRowRead as bucketed ->
+                        let mark = storage.Now
+                        let! answer = bucketed.QueryBucketRows(scope, headQuery prefix, sales, weeklyGrouping)
+
+                        return
+                            answer
+                            |> Option.map (fun groups ->
+                                let rows = groups |> List.collect snd
+
+                                sprintf
+                                    "%d buckets (%d contributors) after %d table reads"
+                                    rows.Length
+                                    (rows |> List.sumBy _.Contributors.Length)
+                                    (Split.Since(storage.Now, mark)).Table.Reads)
+                            |> Option.defaultValue "declined"
+                    | _ -> return "not offered"
+                }
+
+                // The store's own reads, timed without the browse: where the
+                // read's time goes before the gate and the browse see it.
+                let alone (what: string) (read: unit -> Async<'T>) =
+                    let ms, mb = medianOf 2 5 (fun () -> read () |> Async.RunSynchronously |> ignore)
+
+                    printfn
+                        "Delegated weekly read measurement, %s, %s alone: a median %.1f ms and %.1f MB allocated"
+                        name
+                        what
+                        ms
+                        mb
+
+                alone "the row read" (fun () ->
+                    (store :> IFactSliceRowRead).QuerySliceRows(scope, headQuery prefix, sales))
+
+                match box store with
+                | :? IFactBucketRowRead as bucketed ->
+                    alone "the bucketed read" (fun () ->
+                        bucketed.QueryBucketRows(scope, headQuery prefix, sales, weeklyGrouping))
+                | _ -> ()
+
+                for path, over in
+                    [
+                        "engine path", SeamSpy(store :> IFactStore) :> IFactStore
+                        "bucketed path", store :> IFactStore
+                    ] do
+                    let deps = depsOver over
+
+                    let readOnce () =
+                        match read with
+                        | Choice1Of2 request ->
+                            match
+                                FactBrowseHandler.querySeries deps scope "reader" request
+                                |> Async.RunSynchronously
+                            with
+                            | Ok s -> s.Points.Length
+                            | Error e -> failtestf "%s series: %s" name e
+                        | Choice2Of2 request ->
+                            match
+                                (FactBrowseHandler.viewInputs deps scope "reader").Read request
+                                |> Async.RunSynchronously
+                            with
+                            | Ok s -> s.CellCount
+                            | Error e -> failtestf "%s view read: %s" name e
+
+                    let points = readOnce ()
+                    let ms, mb = medianOf 2 5 (readOnce >> ignore)
+
+                    printfn
+                        "Delegated weekly read measurement, %s, %s: %d points; the row read returns %d heads after %d table reads; the bucketed read: %s; a median %.1f ms and %.1f MB allocated"
+                        name
+                        path
+                        points
+                        heads
+                        headReads
+                        buckets
+                        ms
+                        mb
+        }
+    ]
+
+let private weeklyMeasureTests =
+    match Environment.GetEnvironmentVariable "TOOLUP_TEST_FACT_DELEGATE_SHOPS" with
+    | null
+    | "" ->
+        testList "a weekly read of a delegated table of three years of days (measured)" [
+            ptestCase "skipped — TOOLUP_TEST_FACT_DELEGATE_SHOPS not set" <| fun _ -> ()
+        ]
+    | shops ->
+        weeklyMeasured
+            (Environment.GetEnvironmentVariable "TOOLUP_TEST_POSTGRES"
+             |> Option.ofObj
+             |> Option.filter ((<>) ""))
+            (int shops)
 
 let tests =
     testSequenced
@@ -2896,5 +3404,9 @@ let tests =
 
         testList "the row read" rowReadTests
 
+        testList "the bucketed read" bucketReadTests
+
         liveRowReadTests
+
+        weeklyMeasureTests
     ]

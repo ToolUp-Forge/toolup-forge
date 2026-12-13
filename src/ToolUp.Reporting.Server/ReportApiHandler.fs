@@ -91,41 +91,9 @@ let private projectNarrative (format: TemplateFormat) (document: NarrativeDocume
     | Xlsx
     | Pptx -> NarrativeMarkdown.render document
 
-/// The "Withheld values" section appended to a redacted document —
-/// the report output notes each withheld reference (a Fact by its id, any
-/// other citation as the narrative writes it, with the policy and the
-/// canonical refusal wording) without ever carrying the value.
-let private withheldNoteSection (withheld: (string * string) list) : NarrativeSection = {
-    Id = "withheld-values"
-    Heading = "Withheld values"
-    Subheading = None
-    Elements =
-        withheld
-        |> List.map (fun (reference, policyRef) ->
-            let noun =
-                match NarrativeFacts.CitationRef.tryParse reference with
-                | Some(NarrativeFacts.CitationRef.Fact _) -> "Fact"
-                | _ -> "Citation"
-
-            Callout(
-                Notice,
-                [
-                    InlineSpan.Text(sprintf "%s %s — %s." noun reference (FactDisclosureVerdict.refusalText policyRef))
-                ]
-            ))
-}
-
 /// The policy ref the marker of a citation withheld with `verdict` names, in
-/// a report and in a digest: the policy the gate gave, or why nothing could
-/// clear the citation. (`Disclosable` withholds nothing; it names itself.)
-let markerRef (verdict: CitationVerdict) : string =
-    match verdict with
-    | CitationVerdict.Withheld policyRef -> policyRef
-    | CitationVerdict.Superseded -> "superseded"
-    | CitationVerdict.Unresolved -> "unresolved"
-    | CitationVerdict.KindUncomposed kind -> "no-resolver:" + kind
-    | CitationVerdict.SessionVerifierUncomposed -> "no-session-verifier"
-    | CitationVerdict.Disclosable -> "disclosable"
+/// a report and in a digest (`CitationDisclosure.markerRef`).
+let markerRef (verdict: CitationVerdict) : string = CitationDisclosure.markerRef verdict
 
 /// Each of `references` the door's gate withholds at `surface`, with the
 /// policy ref its marker names: judged by the gate for its principal in its
@@ -147,22 +115,8 @@ let internal withheldRefs
 
         return
             withheld
-            |> List.map (fun (reference, verdict, _) -> reference, markerRef verdict)
+            |> List.map (fun (reference, verdict, _) -> reference, CitationDisclosure.markerRef verdict)
     }
-
-/// Redact each withheld `(reference, policyRef)` in `document` to the
-/// policy-naming marker (the `NarrativeFacts` walk reused) and append the
-/// withheld-values note. Withholding nothing returns `document` unchanged.
-let private withhold (withheld: (string * string) list) (document: NarrativeDocument) : NarrativeDocument =
-    match withheld with
-    | [] -> document
-    | withheld ->
-        let redacted = NarrativeFacts.redactDeniedFacts (Map.ofList withheld) document
-
-        {
-            redacted with
-                Sections = redacted.Sections @ [ withheldNoteSection withheld ]
-        }
 
 /// The export door: judge every citation `document` carries at the
 /// `FactExport` surface and withhold each one not cleared. With a gate
@@ -178,7 +132,7 @@ let internal exportDoor
     : Async<NarrativeDocument> =
     async {
         let! withheld = withheldRefs disclosure FactExport (NarrativeFacts.factRefs document)
-        return withhold withheld document
+        return CitationDisclosure.withhold withheld document
     }
 
 /// The export door with `gate` engaged: every citation in `document`, of
