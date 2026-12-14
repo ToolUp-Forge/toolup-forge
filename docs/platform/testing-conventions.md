@@ -847,6 +847,40 @@ regenerating the census reddens `VerifyAll`. Timings are never compared, because
 Why the census reads a graph build's performance summary, not a binary log or a plain solution build, is in
 [`docs/migrations/1199-build-census.md`](../migrations/1199-build-census.md).
 
+## Incremental non-pack source-revision stamping
+
+Local non-pack, non-CI builds skip git commit-SHA stamping so a commit does not invalidate every project in
+`ToolUp.Forge.sln`. By default, the .NET SDK enables two commit-sensitive compile inputs across every project:
+
+1. `IncludeSourceRevisionInInformationalVersion` (`true` by default) appends `+<git-sha>` to
+   `AssemblyInformationalVersionAttribute` inside generated `*.AssemblyInfo.fs`.
+2. `EnableSourceLink` (`true` by default) writes `obj/.../*.sourcelink.json` containing the current commit URL and passes
+   `--sourcelink:...` into `CoreCompile`.
+
+When either is left enabled on local builds, moving `HEAD` rewrites every project's generated inputs from the bottom
+tier upward and forces a full solution recompile even for a prose or leaf-test commit.
+
+Root `Directory.Build.props` sets `_ToolUpStampSourceRevision` to `false` by default and flips it to `true` whenever
+any of the following holds:
+
+- `_IsPacking == true` (set globally by the `dotnet pack` CLI) or `IsPacking == true`
+- `GeneratePackageOnBuild == true`
+- `ContinuousIntegrationBuild == true`, `CI == true`, or `GITHUB_ACTIONS == true`
+- `StampSourceRevision == true`
+
+`IncludeSourceRevisionInInformationalVersion`, `EnableSourceLink`, and `EnableSourceControlManagerQueries` each
+default to that flag when unset, so callers can still override any of them explicitly with `-p:...`.
+
+- **Local dev and test builds:** `AssemblyInformationalVersionAttribute` carries the bare version (e.g. `0.51.0`) with
+  no `+<git-sha>` suffix, and `CoreCompile` skips every unchanged project after a commit. Measured across an empty
+  commit on `ToolUp.Forge.sln`, post-commit rebuilds dropped from 259/259 projects (`553.43 s`) to 0/256 root-props
+  projects recompiled (only `proofs/oracle/ToolUp.Remoting.Proofs.Oracle` and its 2 test dependants recompiled at
+  `111.11 s` because `proofs/oracle/Directory.Build.props` stops the walk to the root props).
+- **Packed `.nupkg` and CI builds:** `dotnet pack` sets `_IsPacking=true` globally across the project and its
+  `ProjectReference` closure, so packed `.nupkg` DLLs and CI release builds keep exact `+<git-sha>` provenance and
+  SourceLink metadata. To opt in on a local non-pack build or isolated probe, pass `-p:StampSourceRevision=true` or
+  `-p:IncludeSourceRevisionInInformationalVersion=true`.
+
 ## Testing client-tier MVU update functions
 
 Client-tier modules (`ToolUp.Platform.Client`, `ToolUp.AI.Client`, etc.) cannot be exercised by the `.NET` Expecto runners. The blocker is module-level construction of ToolUp.Remoting proxies:
