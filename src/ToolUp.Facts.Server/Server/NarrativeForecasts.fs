@@ -1003,21 +1003,25 @@ module internal ForecastCompute =
                     Name = "st"
                     Fn = AggFn.Sum
                     Of = "t"
+                    Weight = None
                 }
                 {
                     Name = "sy"
                     Fn = AggFn.Sum
                     Of = "y"
+                    Weight = None
                 }
                 {
                     Name = "sty"
                     Fn = AggFn.Sum
                     Of = "ty"
+                    Weight = None
                 }
                 {
                     Name = "stt"
                     Fn = AggFn.Sum
                     Of = "tt"
+                    Weight = None
                 }
             ]
         )
@@ -1094,6 +1098,7 @@ module internal ForecastCompute =
                                     Name = "se"
                                     Fn = AggFn.Sum
                                     Of = "e"
+                                    Weight = None
                                 }
                             ]
                         )
@@ -1115,11 +1120,13 @@ module internal ForecastCompute =
                                     Name = "spe"
                                     Fn = AggFn.Sum
                                     Of = "pe"
+                                    Weight = None
                                 }
                                 {
                                     Name = "zeros"
                                     Fn = AggFn.Count
                                     Of = "pe"
+                                    Weight = None
                                 }
                             ]
                         )

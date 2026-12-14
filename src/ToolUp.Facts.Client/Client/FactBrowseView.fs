@@ -342,7 +342,6 @@ module internal Trees =
     let private note (id: string) (title: string) (detail: string) : Node<Msg> =
         Fuaran.callout id {
             Defaults.callout with
-                Tone = ToneVariant.Default
                 Heading = Some(literal title)
                 Body = literal detail
         }
@@ -350,9 +349,9 @@ module internal Trees =
     let private failure (id: string) (message: string) : Node<Msg> =
         Fuaran.callout id {
             Defaults.callout with
-                Tone = ToneVariant.Critical
                 Body = literal message
         }
+        |> Node.withTone ToneVariant.Critical
 
     let private loading (id: string) : Node<Msg> = Nodes.text id "Loading…"
 
@@ -544,7 +543,7 @@ module internal Trees =
         page "fact-tables" "Fact tables" [
             Nodes.Layout.row "fact-tables-header" [
                 Nodes.heading "fact-tables-heading" 2 "Fact tables"
-                Nodes.Actions.button "refresh-tables" ButtonVariant.Secondary "Refresh" false RefreshTables
+                Nodes.Actions.button "refresh-tables" Fuaran.secondaryButton "Refresh" false RefreshTables
             ]
             match model.MetricFilter with
             | Some metric ->
@@ -552,7 +551,7 @@ module internal Trees =
                     Nodes.text "metric-filter-note" (sprintf "Showing the tables that carry metric '%s'." metric)
                     Nodes.Actions.button
                         "show-all-tables"
-                        ButtonVariant.Tertiary
+                        Fuaran.tertiaryButton
                         "Show all tables"
                         false
                         ClearMetricFilter
@@ -582,16 +581,13 @@ module internal Trees =
     let private standing (listing: FactTableListing) : Node<Msg> =
         let variant =
             match listing.Freshness with
-            | "fresh" -> BadgeVariant.Success
-            | "stale" -> BadgeVariant.Warning
-            | "unavailable" -> BadgeVariant.Critical
-            | _ -> BadgeVariant.Neutral
+            | "fresh" -> ToneVariant.Success
+            | "stale" -> ToneVariant.Warning
+            | "unavailable" -> ToneVariant.Critical
+            | _ -> ToneVariant.Subdued
 
         Nodes.Layout.row "table-standing" [
-            Fuaran.badge "table-freshness" {
-                Label = literal (freshnessText listing.Freshness listing.OverdueBySeconds)
-                Variant = variant
-            }
+            Nodes.badge "table-freshness" variant (freshnessText listing.Freshness listing.OverdueBySeconds)
             Nodes.text
                 "table-rows"
                 (match listing.RowCount with

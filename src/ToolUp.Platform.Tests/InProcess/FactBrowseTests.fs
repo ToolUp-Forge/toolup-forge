@@ -3732,6 +3732,7 @@ module private ViewInputs =
                         Name = "units"
                         Fn = Sum
                         Of = "units"
+                        Weight = None
                     }
                 ]
             )
@@ -3793,7 +3794,12 @@ module private ViewInputs =
                 [ "brand"; FactBrowseSlice.FromColumn; FactBrowseSlice.ToColumn ],
                 [
                     for m in cubeMetrics do
-                        { Name = m; Fn = Sum; Of = m }
+                        {
+                            Name = m
+                            Fn = Sum
+                            Of = m
+                            Weight = None
+                        }
                 ]
             )
             unitRevenue
@@ -5342,7 +5348,13 @@ module private LeadingRollUp =
         let metrics = [ "units"; "revenue" ]
         let period = [ FactBrowseSlice.FromColumn; FactBrowseSlice.ToColumn ]
 
-        let sumOf (metric: string) : Agg = { Name = metric; Fn = Sum; Of = metric }
+        let sumOf (metric: string) : Agg = {
+            Name = metric
+            Fn = Sum
+            Of = metric
+            Weight = None
+        }
+
         let byBrand = GroupBy("brand" :: period, [ sumOf "units" ])
 
         let planned grain pipeline =
@@ -5427,6 +5439,7 @@ module private LeadingRollUp =
                                 Name = "units"
                                 Fn = Mean
                                 Of = "units"
+                                Weight = None
                             }
                         ]
                     )

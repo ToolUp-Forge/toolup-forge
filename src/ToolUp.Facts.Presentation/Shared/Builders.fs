@@ -728,10 +728,10 @@ module Presentation =
                             |> List.mapi (fun i (heading, why) ->
                                 Fuaran.callout (sprintf "%s-refused-%d" panel.Id i) {
                                     Defaults.callout with
-                                        Tone = ToneVariant.Warning
                                         Heading = Some(TextSource.Literal heading)
                                         Body = TextSource.Literal why
-                                })
+                                }
+                                |> Node.withTone ToneVariant.Warning)
                         if not (List.isEmpty panel.Notes) then
                             Fuaran.list (panel.Id + "-notes") panel.Notes
                     ]

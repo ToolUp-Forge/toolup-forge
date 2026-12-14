@@ -1592,37 +1592,49 @@ module FactBrowseSlice =
                         Name = "facts"
                         Fn = Count
                         Of = col "fact_id"
+                        Weight = None
                     }
                     {
                         Name = "subjects"
                         Fn = CountDistinct
                         Of = SubjectColumn
+                        Weight = None
                     }
                     {
                         Name = "comparable"
                         Fn = Count
                         Of = col "rank_asc"
+                        Weight = None
                     }
                     {
                         Name = "withheld"
                         Fn = Count
                         Of = col "withheld"
+                        Weight = None
                     }
                     {
                         Name = "fresh"
                         Fn = Sum
                         Of = "is_fresh"
+                        Weight = None
                     }
                     {
                         Name = "from"
                         Fn = Min
                         Of = FromColumn
+                        Weight = None
                     }
-                    { Name = "to"; Fn = Max; Of = ToColumn }
+                    {
+                        Name = "to"
+                        Fn = Max
+                        Of = ToColumn
+                        Weight = None
+                    }
                     {
                         Name = "total"
                         Fn = Sum
                         Of = col ""
+                        Weight = None
                     }
                 ]
             )

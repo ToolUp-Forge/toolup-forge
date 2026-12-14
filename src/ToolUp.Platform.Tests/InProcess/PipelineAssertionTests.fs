@@ -212,6 +212,7 @@ let private refusalTests =
                             Name = "log_total"
                             Fn = Sum
                             Of = "log_revenue"
+                            Weight = None
                         }
                     ]
                 )
@@ -253,6 +254,7 @@ let private refusalTests =
                             Name = "total"
                             Fn = Sum
                             Of = "revenue"
+                            Weight = None
                         }
                     ]
                 )

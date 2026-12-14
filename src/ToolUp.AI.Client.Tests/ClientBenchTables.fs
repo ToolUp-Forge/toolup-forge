@@ -69,7 +69,7 @@ let benchTree (model: BenchModel) : Fuaran.UI.Types.Node<BenchMsg> =
             Nodes.Layout.row id [
                 Nodes.text (id + "-label") row.Label
                 Nodes.text (id + "-value") (string row.Value)
-                Nodes.Actions.button (id + "-bump") Fuaran.UI.Types.ButtonVariant.Secondary "+" false (Bump i)
+                Nodes.Actions.button (id + "-bump") Fuaran.UI.Fuaran.secondaryButton "+" false (Bump i)
             ]
     ]
 
@@ -93,12 +93,7 @@ let private keptRow =
         Nodes.Layout.row id [
             Nodes.text (Nodes.Ids.child id "label") row.Label
             Nodes.text (Nodes.Ids.child id "value") (string row.Value)
-            Nodes.Actions.button
-                (Nodes.Ids.child id "bump")
-                Fuaran.UI.Types.ButtonVariant.Secondary
-                "+"
-                false
-                (Bump row.Id)
+            Nodes.Actions.button (Nodes.Ids.child id "bump") Fuaran.UI.Fuaran.secondaryButton "+" false (Bump row.Id)
         ])
 
 /// The same table with its rows kept: a dispatch that replaces one row record
@@ -121,7 +116,7 @@ let benchMarkdownTree (model: BenchModel) : Fuaran.UI.Types.Node<BenchMsg> =
             Nodes.Layout.row id [
                 Fuaran.UI.Fuaran.markdown (id + "-label") row.Label
                 Fuaran.UI.Fuaran.markdown (id + "-value") (string row.Value)
-                Nodes.Actions.button (id + "-bump") Fuaran.UI.Types.ButtonVariant.Secondary "+" false (Bump row.Id)
+                Nodes.Actions.button (id + "-bump") Fuaran.UI.Fuaran.secondaryButton "+" false (Bump row.Id)
             ]
     ]
 

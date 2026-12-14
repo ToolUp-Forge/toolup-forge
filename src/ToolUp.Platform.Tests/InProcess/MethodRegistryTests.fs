@@ -214,11 +214,13 @@ let private meanEvaluator: MethodEvaluator = {
                             Name = "mean"
                             Fn = Mean
                             Of = metric
+                            Weight = None
                         }
                         {
                             Name = "rows"
                             Fn = Count
                             Of = FactBrowseSlice.RowColumn
+                            Weight = None
                         }
                     ]
                 )

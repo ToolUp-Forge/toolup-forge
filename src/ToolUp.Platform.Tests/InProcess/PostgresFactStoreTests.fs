@@ -6536,7 +6536,12 @@ module private BrandTotals =
             [ "brand"; FactBrowseSlice.FromColumn; FactBrowseSlice.ToColumn ],
             [
                 for m in bucketMetrics do
-                    { Name = m; Fn = Sum; Of = m }
+                    {
+                        Name = m
+                        Fn = Sum
+                        Of = m
+                        Weight = None
+                    }
             ]
         )
 

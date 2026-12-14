@@ -28,8 +28,8 @@ let private problem (id: string) (text: string) : Node<'Msg> =
     Fuaran.callout id {
         Defaults.callout with
             Body = Nodes.literal text
-            Tone = ToneVariant.Critical
     }
+    |> Node.withTone ToneVariant.Critical
 
 let private banner (msgs: PermissionsAdminMessages) (notice: Notice option) : Node<Msg> list =
     match notice with
@@ -43,10 +43,9 @@ let private banner (msgs: PermissionsAdminMessages) (notice: Notice option) : No
 
 /// A button sending every message of `msgs` in order.
 let private chainButton (id: string) (label: string) (msgs: Msg list) : Node<Msg> =
-    Fuaran.button id {
+    Fuaran.tertiaryButton id {
         Defaults.button with
             Label = Nodes.literal label
-            Variant = ButtonVariant.Tertiary
             OnClick = Action.Chain(List.map Action.dispatch msgs)
     }
 
@@ -64,13 +63,13 @@ let private editActions
     Nodes.Layout.row id [
         Nodes.Actions.button
             (Nodes.Ids.child id "reset")
-            ButtonVariant.Secondary
+            Fuaran.secondaryButton
             msgs.Reset
             (not dirty || inFlight)
             onReset
         Nodes.Actions.button
             (Nodes.Ids.child id "save")
-            ButtonVariant.Primary
+            Fuaran.primaryButton
             (if inFlight then msgs.Saving else saveLabel)
             (inFlight || not dirty)
             onSave
@@ -249,17 +248,14 @@ let private memberRows =
                 Nodes.Actions.button
                     (Nodes.Ids.child id "select")
                     (if context.Selected = Some m.UserId then
-                         ButtonVariant.Primary
+                         Fuaran.primaryButton
                      else
-                         ButtonVariant.Tertiary)
+                         Fuaran.tertiaryButton)
                     (memberLabel context.Self m.UserId)
                     false
                     (SelectMember m.UserId)
                 if hasOverride context.Permissions m.UserId then
-                    Fuaran.badge (Nodes.Ids.child id "override") {
-                        Label = Nodes.literal msgs.OverrideBadge
-                        Variant = BadgeVariant.Brand
-                    }
+                    Nodes.badge (Nodes.Ids.child id "override") ToneVariant.Brand msgs.OverrideBadge
                 if context.Self.UserId = m.UserId then
                     match context.Self.Email with
                     | Some email -> Nodes.text (Nodes.Ids.child id "email") email
@@ -410,9 +406,9 @@ let private modulesTable =
                     Nodes.Actions.button
                         (Nodes.Ids.child id part)
                         (if current = state then
-                             ButtonVariant.Primary
+                             Fuaran.primaryButton
                          else
-                             ButtonVariant.Secondary)
+                             Fuaran.secondaryButton)
                         label
                         (current = state)
                         (SetExposure(moduleName, current, state))

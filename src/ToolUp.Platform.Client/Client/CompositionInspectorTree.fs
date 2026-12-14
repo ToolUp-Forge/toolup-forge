@@ -341,8 +341,8 @@ let private panelBody (msgs: CompositionInspectorMessages) (data: PanelData<'T>)
         Fuaran.callout "inspector-failed" {
             Defaults.callout with
                 Body = Nodes.literal message
-                Tone = ToneVariant.Critical
         }
+        |> Node.withTone ToneVariant.Critical
     | PanelLoaded value -> render value
 
 /// The export bar, at the head of every panel so it sits in the same place on
@@ -354,7 +354,7 @@ let private exportBar (msgs: CompositionInspectorMessages) (panel: InspectorPane
     Nodes.Layout.row "inspector-export-bar" [
         Nodes.Actions.button
             "inspector-export"
-            ButtonVariant.Secondary
+            Fuaran.secondaryButton
             (if inFlight then msgs.Exporting else msgs.ExportJson)
             inFlight
             (ExportRequested panel)
@@ -366,8 +366,8 @@ let private exportBar (msgs: CompositionInspectorMessages) (panel: InspectorPane
         Fuaran.callout "inspector-export-failed" {
             Defaults.callout with
                 Body = Nodes.literal message
-                Tone = ToneVariant.Critical
         }
+        |> Node.withTone ToneVariant.Critical
     | _ -> ()
 ]
 

@@ -140,9 +140,9 @@ let private kind =
                     Nodes.Actions.button
                         (Nodes.Ids.child id "pick")
                         (if context.Kind = value then
-                             ButtonVariant.Primary
+                             Fuaran.primaryButton
                          else
-                             ButtonVariant.Secondary)
+                             Fuaran.secondaryButton)
                         label
                         false
                         (SetKind value)

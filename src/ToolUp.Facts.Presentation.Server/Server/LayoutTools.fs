@@ -1662,10 +1662,12 @@ module LayoutTools =
                         let card =
                             Fuaran.box blockId {
                                 Defaults.box with
-                                    Role = BoxRole.Card
+                                    Role = BoxRole.Section
                                     Heading = Some(TextSource.Literal heading)
                                     Children = [ data ]
                             }
+                            |> Node.withSurface SurfaceRole.Region
+                            |> Node.withAppearance Appearance.Outline
 
                         match target tree blockId placement with
                         | Error e -> return Error e
@@ -2205,9 +2207,11 @@ module LayoutTools =
                         NodeId tabSetId,
                         Fuaran.box id {
                             Defaults.box with
-                                Role = BoxRole.Card
+                                Role = BoxRole.Section
                                 Heading = Some(TextSource.Literal plan.Label)
                         }
+                        |> Node.withSurface SurfaceRole.Region
+                        |> Node.withAppearance Appearance.Outline
                     ))
 
             let relabels =
@@ -2429,28 +2433,41 @@ module LayoutTools =
                     | Some(_, Some key) when requests.ContainsKey key ->
                         let! resolved = resolve session key requests.[key]
 
-                        let op, read =
+                        let ops, read =
                             match resolved with
                             | Ok(resolution, table) ->
-                                TreeOp.ReplaceBinding(
-                                    NodeId n.Id,
-                                    "Source",
-                                    Binding.Transform(TransformSource.Data(Embedded table), [], None)
-                                ),
+                                [
+                                    TreeOp.ReplaceBinding(
+                                        NodeId n.Id,
+                                        "Source",
+                                        Binding.Transform(TransformSource.Data(Embedded table), [], None)
+                                    )
+                                ],
                                 read @ [ resolution ]
                             | Error refusal ->
-                                TreeOp.EditNode(
-                                    NodeId n.Id,
-                                    NodeKind.Callout {
-                                        Defaults.callout with
-                                            Tone = ToneVariant.Warning
-                                            Heading = Some(TextSource.Literal "Not shown")
-                                            Body = TextSource.Literal(LayoutRefusal.describe refusal)
-                                    }
-                                ),
+                                [
+                                    TreeOp.EditNode(
+                                        NodeId n.Id,
+                                        NodeKind.Callout {
+                                            Defaults.callout with
+                                                Heading = Some(TextSource.Literal "Not shown")
+                                                Body = TextSource.Literal(LayoutRefusal.describe refusal)
+                                        }
+                                    )
+                                    TreeOp.PatchStyle(
+                                        NodeId n.Id,
+                                        {
+                                            StyleDelta.empty with
+                                                Tone = Some ToneVariant.Warning
+                                        }
+                                    )
+                                ],
                                 read
 
-                        return! draw rest (Apply.apply op tree |> Result.defaultValue tree) read
+                        let drawn =
+                            ops |> List.fold (fun t op -> Apply.apply op t |> Result.defaultValue t) tree
+
+                        return! draw rest drawn read
                     | _ -> return! draw rest tree read
             }
 

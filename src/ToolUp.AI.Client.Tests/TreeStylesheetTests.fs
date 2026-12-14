@@ -96,11 +96,11 @@ let private surface: Node<Msg> =
             Nodes.heading "settings-heading" 2 "Members"
             Nodes.text "settings-note" "Running text with *no* markup."
             Nodes.Layout.row "actions" [
-                Nodes.Actions.button "primary" ButtonVariant.Primary "Save" false Go
-                Nodes.Actions.button "secondary" ButtonVariant.Secondary "Refresh" false Go
-                Nodes.Actions.button "tertiary" ButtonVariant.Tertiary "Show all" false Go
-                Nodes.Actions.button "destructive" ButtonVariant.Destructive "Remove" false Go
-                Nodes.Actions.button "disabled" ButtonVariant.Primary "Held" true Go
+                Nodes.Actions.button "primary" Fuaran.primaryButton "Save" false Go
+                Nodes.Actions.button "secondary" Fuaran.secondaryButton "Refresh" false Go
+                Nodes.Actions.button "tertiary" Fuaran.tertiaryButton "Show all" false Go
+                Nodes.Actions.button "destructive" Fuaran.destructiveButton "Remove" false Go
+                Nodes.Actions.button "disabled" Fuaran.primaryButton "Held" true Go
             ]
             Nodes.Actions.banner "banner" ToneVariant.Success "Saved." "Dismiss" Go
         ]
@@ -109,24 +109,21 @@ let private surface: Node<Msg> =
             |> List.mapi (fun i tone ->
                 Fuaran.callout $"callout-{i}" {
                     Defaults.callout with
-                        Tone = tone
                         Heading = Some(literal "Heading")
                         Body = literal "Body"
-                })
-        Nodes.Layout.row "badges" [
-            for i, variant in
-                List.indexed [
-                    BadgeVariant.Neutral
-                    BadgeVariant.Brand
-                    BadgeVariant.Success
-                    BadgeVariant.Warning
-                    BadgeVariant.Critical
-                    BadgeVariant.Info
-                ] do
-                Fuaran.badge $"badge-{i}" {
-                    Label = literal "Badge"
-                    Variant = variant
                 }
+                |> Node.withTone tone)
+        Nodes.Layout.row "badges" [
+            for i, tone in
+                List.indexed [
+                    ToneVariant.Subdued
+                    ToneVariant.Brand
+                    ToneVariant.Success
+                    ToneVariant.Warning
+                    ToneVariant.Critical
+                    ToneVariant.Info
+                ] do
+                Fuaran.badge $"badge-{i}" { Label = literal "Badge" } |> Node.withTone tone
         ]
         Fuaran.table "plain-table" {
             Defaults.table with

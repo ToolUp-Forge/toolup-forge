@@ -66,6 +66,7 @@ let private totalsPipeline: Transform list = [
                 Name = "total"
                 Fn = Sum
                 Of = "revenue"
+                Weight = None
             }
         ]
     )

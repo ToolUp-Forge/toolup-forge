@@ -1150,16 +1150,19 @@ module ComputeFitModelProvider =
                                 Name = "mae"
                                 Fn = Mean
                                 Of = "__absolute"
+                                Weight = None
                             }
                             {
                                 Name = "mse"
                                 Fn = Mean
                                 Of = "__squared"
+                                Weight = None
                             }
                             {
                                 Name = "n"
                                 Fn = Count
                                 Of = "__error"
+                                Weight = None
                             }
                         ]
                     )

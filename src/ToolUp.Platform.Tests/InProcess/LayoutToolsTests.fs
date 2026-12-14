@@ -218,14 +218,14 @@ let private seedTreeWith (breakdowns: Rig -> Node<unit> list) (r: Rig) : Node<un
                     Defaults.heading with
                         Text = TextSource.Literal "Daily trade"
                 }
-                container "revenue" BoxRole.Card "Revenue" [ chartFor r "revenue-chart" "revenue-30d" comparison ]
+                container "revenue" BoxRole.Section "Revenue" [ chartFor r "revenue-chart" "revenue-30d" comparison ]
                 container "breakdowns" BoxRole.Group "Breakdowns" (breakdowns r)
             ]
     }
 
 /// The by-site card: the breakdown chart.
 let private bySite (r: Rig) =
-    container "by-site" BoxRole.Card "Revenue by site" [ chartFor r "by-site-chart" "revenue-by-site" breakdown ]
+    container "by-site" BoxRole.Section "Revenue by site" [ chartFor r "by-site-chart" "revenue-by-site" breakdown ]
 
 /// The breakdowns section holds the by-site card.
 let private seedTree (r: Rig) : Node<unit> = seedTreeWith (fun r -> [ bySite r ]) r
@@ -781,7 +781,7 @@ let private tabbable (r: Rig) : Node<unit> =
     seedTreeWith
         (fun r -> [
             bySite r
-            container "by-day" BoxRole.Card "Revenue by day" [ chartFor r "by-day-chart" "revenue-30d" comparison ]
+            container "by-day" BoxRole.Section "Revenue by day" [ chartFor r "by-day-chart" "revenue-30d" comparison ]
         ])
         r
 

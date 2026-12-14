@@ -139,6 +139,7 @@ module ViewRegistry =
         | Fuaran.DB.PipelineRefusal.Operand _ -> "Operand"
         | Fuaran.DB.PipelineRefusal.OperandMisused _ -> "OperandMisused"
         | Fuaran.DB.PipelineRefusal.UnresolvedJoinKey _ -> "UnresolvedJoinKey"
+        | Fuaran.DB.PipelineRefusal.ExpressionTooLarge _ -> "ExpressionTooLarge"
 
     /// The code a view carrying a verb forge does not yet offer is refused
     /// under (`PipelineProfile.notOffered`).

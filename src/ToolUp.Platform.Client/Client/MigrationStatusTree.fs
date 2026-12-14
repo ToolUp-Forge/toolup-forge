@@ -21,19 +21,13 @@ open ToolUp.Platform
 open MigrationStatusUI
 open KeepScoped
 
-let private badge (id: string) (variant: BadgeVariant) (label: string) : Node<'Msg> =
-    Fuaran.badge id {
-        Label = Nodes.literal label
-        Variant = variant
-    }
-
 let private stateBadge (id: string) (msgs: MigrationStatusMessages) (state: MigrationRunState) =
     match state with
-    | MigrationIdle -> badge id BadgeVariant.Neutral msgs.NotYetRun
-    | MigrationInProgress -> badge id BadgeVariant.Brand msgs.InProgressLabel
-    | MigrationComplete -> badge id BadgeVariant.Success msgs.UpToDate
-    | MigrationCompleteWithFailures -> badge id BadgeVariant.Warning msgs.CompletedWithFailures
-    | MigrationChainBlocked _ -> badge id BadgeVariant.Critical msgs.Blocked
+    | MigrationIdle -> Nodes.badge id ToneVariant.Subdued msgs.NotYetRun
+    | MigrationInProgress -> Nodes.badge id ToneVariant.Brand msgs.InProgressLabel
+    | MigrationComplete -> Nodes.badge id ToneVariant.Success msgs.UpToDate
+    | MigrationCompleteWithFailures -> Nodes.badge id ToneVariant.Warning msgs.CompletedWithFailures
+    | MigrationChainBlocked _ -> Nodes.badge id ToneVariant.Critical msgs.Blocked
 
 /// The progress sentence: which version pair, and how far through the scope.
 let private progressText
@@ -139,14 +133,14 @@ let private typeRows =
                 | None ->
                     Nodes.Actions.button
                         (Nodes.Ids.child id "migrate")
-                        ButtonVariant.Secondary
+                        Fuaran.secondaryButton
                         (if row.Triggering then msgs.Migrating else msgs.MigrateNow)
                         row.Triggering
                         (TriggerClicked info.DataTypeId)
                 if failureCount > 0 then
                     Nodes.Actions.button
                         (Nodes.Ids.child id "failures-toggle")
-                        ButtonVariant.Tertiary
+                        Fuaran.tertiaryButton
                         (if row.Expanded then
                              msgs.HideFailures
                          else
@@ -178,7 +172,7 @@ let tree (msgs: MigrationStatusMessages) (model: Model) : Node<Msg> =
                     ]
                     Nodes.Actions.button
                         "migration-refresh"
-                        ButtonVariant.Secondary
+                        Fuaran.secondaryButton
                         (if loading then msgs.Refreshing else msgs.Refresh)
                         loading
                         Refresh

@@ -21,26 +21,20 @@ open ToolUp.Platform
 open HealthMonitorUI
 open KeepScoped
 
-let private badge (id: string) (variant: BadgeVariant) (label: string) : Node<'Msg> =
-    Fuaran.badge id {
-        Label = Nodes.literal label
-        Variant = variant
-    }
-
 /// The three-colour status of a probe or a validator: the same status reads
 /// the same on both tabs.
 let private statusBadge (id: string) (status: string) : Node<'Msg> =
     let variant =
         match status with
         | "Healthy"
-        | "Ok" -> BadgeVariant.Success
+        | "Ok" -> ToneVariant.Success
         | "Degraded"
-        | "Warning" -> BadgeVariant.Warning
+        | "Warning" -> ToneVariant.Warning
         | "Unhealthy"
-        | "Error" -> BadgeVariant.Critical
-        | _ -> BadgeVariant.Neutral
+        | "Error" -> ToneVariant.Critical
+        | _ -> ToneVariant.Subdued
 
-    badge id variant status
+    Nodes.badge id variant status
 
 /// Two children on one line: the first takes the width, the second sits at
 /// the right edge.
@@ -58,13 +52,14 @@ let private card (id: string) (title: string) (aside: Node<'Msg> option) (childr
 
     Fuaran.box id {
         Defaults.box with
-            Role = BoxRole.Card
+            Role = BoxRole.Section
             Children =
                 (match aside with
                  | Some aside -> split (Nodes.Ids.child id "head") heading aside
                  | None -> heading)
                 :: children
     }
+    |> Nodes.Panel.asCard
 
 /// Labels over their values, one column each.
 let private readings (id: string) (pairs: (string * Node<'Msg>) list) : Node<'Msg> =
@@ -110,7 +105,7 @@ let private tabHeader
         ])
         (Nodes.Actions.button
             (Nodes.Ids.child id "refresh")
-            ButtonVariant.Secondary
+            Fuaran.secondaryButton
             (if loading then msgs.Refreshing else label)
             loading
             msg)
@@ -119,8 +114,8 @@ let private failed (id: string) (error: string) : Node<'Msg> =
     Fuaran.callout id {
         Defaults.callout with
             Body = Nodes.literal error
-            Tone = ToneVariant.Critical
     }
+    |> Node.withTone ToneVariant.Critical
 
 // ─── The Live tab's cards ────────────────────────────────────────────
 
@@ -144,15 +139,15 @@ let private degradedCard =
                 Fuaran.callout "health-degraded-help" {
                     Defaults.callout with
                         Body = Nodes.literal msgs.DegradedCapabilitiesHelp
-                        Tone = ToneVariant.Critical
                 }
+                |> Node.withTone ToneVariant.Critical
                 Nodes.Layout.column "health-degraded-list" [
                     for d in context.Shown do
                         let id = Nodes.Ids.keyed "health-degraded" d.Capability
 
                         Fuaran.box id {
                             Defaults.box with
-                                Role = BoxRole.Card
+                                Role = BoxRole.Section
                                 Children = [
                                     split
                                         (Nodes.Ids.child id "head")
@@ -167,6 +162,7 @@ let private degradedCard =
                                     ]
                                 ]
                         }
+                        |> Nodes.Panel.asCard
                 ]
             ]
     )
@@ -206,8 +202,8 @@ let private denialCard =
                         Fuaran.callout "health-denials-help" {
                             Defaults.callout with
                                 Body = Nodes.literal msgs.AIDenialsHelp
-                                Tone = ToneVariant.Warning
                         }
+                        |> Node.withTone ToneVariant.Warning
                     else
                         Nodes.text "health-denials-help" msgs.AIDenialsHelp
 
@@ -231,7 +227,7 @@ let private denialCard =
 
                                     Fuaran.box id {
                                         Defaults.box with
-                                            Role = BoxRole.Card
+                                            Role = BoxRole.Section
                                             Children = [
                                                 split
                                                     (Nodes.Ids.child id "head")
@@ -242,6 +238,7 @@ let private denialCard =
                                                 Nodes.text (Nodes.Ids.child id "reason") d.Reason
                                             ]
                                     }
+                                    |> Nodes.Panel.asCard
                             ]
                 ]
     )
@@ -266,7 +263,10 @@ let private schedulerCard =
                     readings "health-scheduler-readings" [
                         msgs.SchedulerMissed60m,
                         (if hasMiss then
-                             badge "health-scheduler-missed" BadgeVariant.Warning (string view.TickMissedCount60Min)
+                             Nodes.badge
+                                 "health-scheduler-missed"
+                                 ToneVariant.Warning
+                                 (string view.TickMissedCount60Min)
                          else
                              Nodes.text "health-scheduler-missed" (string view.TickMissedCount60Min))
                         msgs.SchedulerLastDrift,

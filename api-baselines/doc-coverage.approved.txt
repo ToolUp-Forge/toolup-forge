@@ -138,7 +138,7 @@ ToolUp.OpenXml 107/298
 ToolUp.OpenXml.Spreadsheet 45/141
 ToolUp.OpenXml.SvgRasterizer.Skia 3/3
 ToolUp.Platform.Build 596/1076
-ToolUp.Platform.Client 2219/5556
+ToolUp.Platform.Client 2220/5557
 ToolUp.Platform.Core 8453/17474
 ToolUp.Platform.Server 3227/5748
 ToolUp.Platform.Server.Audit 403/727
@@ -149,7 +149,7 @@ ToolUp.Platform.Server.Remoting 360/1027
 ToolUp.Platform.Server.Scope 467/837
 ToolUp.Platform.Testing 185/377
 ToolUp.Platform.Transport 48/96
-ToolUp.Platform.UI 156/326
+ToolUp.Platform.UI 158/328
 ToolUp.PublicRendering 692/1181
 ToolUp.RAG.Core 80/130
 ToolUp.RAG.Server 351/623
