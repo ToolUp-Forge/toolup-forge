@@ -190,18 +190,11 @@ let private hasRule (css: string) (className: string) : bool =
 let private KindMarker = "fuaran-kind-"
 
 /// The classes the renderer emits that the reference stylesheet deliberately
-/// carries no rule for, each named. The default value of each semantic-style
-/// axis is the base rule's look, so only the other values have rules; the two
-/// body wrappers are structure the card and callout rules lay out from their
-/// parent. A name here that the stylesheet gains a rule for, or that the
-/// surface stops emitting, fails the second case, so the list cannot go stale.
-let private hookOnly = [
-    "fuaran-tone-default"
-    "fuaran-weight-standard"
-    "fuaran-emphasis-normal"
-    "fuaran-callout-body"
-    "fuaran-card-body"
-]
+/// carries no rule for, each named: the callout's body wrapper is structure
+/// the callout rule lays out from its parent. A name here that the stylesheet
+/// gains a rule for, or that the surface stops emitting, fails the second
+/// case, so the list cannot go stale.
+let private hookOnly = [ "fuaran-callout-body" ]
 
 let tests =
     testList "the tree stylesheet covers a tree surface's classes" [

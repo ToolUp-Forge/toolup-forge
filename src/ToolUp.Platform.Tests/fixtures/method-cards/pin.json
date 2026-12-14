@@ -1,8 +1,8 @@
 {
   "repository": "https://github.com/Fuaran-Data/fuaran-method-cards",
   "package": "Fuaran.MethodCards",
-  "tag": "v0.1.0",
-  "commit": "c3644d37ceb2685e16a4dda98b23da37a72e0c23",
+  "tag": "v0.2.0",
+  "commit": "f52662650ea155465c51a4f61a4b439ed4355c17",
   "source": "card-fixtures",
   "files": [
     {

@@ -612,6 +612,14 @@ let private registrationTests =
                         MeanId,
                         {
                             Name = "CardInvalid"
+                            Remedy = "the default does not match the argument's type"
+                            At = "card.signature.parameters[1].default"
+                        }
+                    )
+                    MethodRegistrationRefusal.CardInvalid(
+                        MeanId,
+                        {
+                            Name = "CardInvalid"
                             Remedy = "the default is outside the admissible range"
                             At = "card.signature.parameters[2].default"
                         }
