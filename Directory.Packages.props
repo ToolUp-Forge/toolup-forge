@@ -20,7 +20,7 @@
          pins above: every Fuaran.Core package it depends on floors at 0.47.1,
          and Fuaran.Compute.DataFrame and Fuaran.Compute.PipelineQuery at
          0.52.0, whose Agg record carries a Weight, so the graph holds one
-         version of each (the FuaranCoResolution row refuses a second). The
+         version of each (the FuaranOneVersionPerFamily row refuses a second). The
          core package only: no provider, session or dialect. -->
     <FuaranDbVersion>0.9.0</FuaranDbVersion>
     <!-- The fuaran-facts repository's pin, for Fuaran.Facts: the Fact kernel,

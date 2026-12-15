@@ -42,6 +42,10 @@ check walks is refused whole.
 
 A `BoxRole.Section` box honours its `Layout`, which a `Card` box ignored.
 
+**Text measurement moves down a package.** `Fuaran.UI.Charts.TextMetrics` is now
+`Fuaran.UI.TextMetrics`, in `Fuaran.UI` itself, with the same members. Code that measures a label
+changes the name it opens.
+
 **The node toolkit follows.** `Nodes.Actions.button` takes the Fuaran button builder where it took a
 `ButtonVariant`: `Nodes.Actions.button id Fuaran.secondaryButton label disabled msg`.
 `Nodes.badge id tone label` and `Nodes.Panel.asCard` (the card surface on any node) are new;
