@@ -1,16 +1,16 @@
-# Forge moves to the Fuaran.Core 0.47.1 line
+# Forge moves to the Fuaran.Core 0.48.0 line
 
 > **Valid as of SDK 0.52.0.** This page records the release it shipped in; it is not rewritten as the API moves.
 
 ## What changes
 
-Forge's Fuaran pins move together, so every restore graph holds one `Fuaran.Core` (0.47.1) and one
-`Fuaran.Compute` (0.52.0):
+Forge's Fuaran pins move together, so every restore graph holds one `Fuaran.Core` (0.48.0) and one
+`Fuaran.Compute` (0.53.0):
 
 | Pin | Was | Now |
 |---|---|---|
-| `Fuaran.Core.*` | 0.46.0 | 0.47.1 |
-| `Fuaran.Compute.*` | 0.50.1 | 0.52.0 |
+| `Fuaran.Core.*` | 0.46.0 | 0.48.0 |
+| `Fuaran.Compute.*` | 0.50.1 | 0.53.0 |
 | `Fuaran.UI` and its tier | 0.113.1 | 0.119.0 |
 | `Fuaran.DB` | 0.7.0 | 0.9.0 |
 | `Fuaran.Facts` | 0.4.1 | 0.4.2 |
@@ -24,6 +24,20 @@ forge's packages changes nothing in its project file.
 
 **An aggregate names its weight.** `Fuaran.Compute.Agg` gains `Weight: string option`, read only by
 the weighted aggregates. A record literal adds `Weight = None`; nothing else moves.
+
+**A match over a column, a cell or a column type covers the 64-bit integer.** `Fuaran.Core.Column`
+gains `ColumnType.Int64Type`, `Cell.Int64` (an `int64`) and the `ColumnData.Int64s` vector. A match
+that names every case stops compiling until it names the new one. A match with a default arm still
+compiles and takes it silently, so search for those. Read the value as the `int64` it is, or as a
+`decimal`; a `float` does not hold every one. Forge's own reads carry it exactly:
+
+- a view's or a slice's series draws it, and `evaluate_pipeline` can assert a column of it;
+- a pipeline block shows its digits, and a page's grid aligns it as a number;
+- a method profile counts it as numeric;
+- a scored frame returns it as `DatasetValue.Int`.
+
+A dataset's own `Int` column still enters a Compute fit as 32-bit integers: a value outside them is
+refused, naming its column.
 
 **A match over a `Fuaran.DB` refusal covers `ExpressionTooLarge`.** `PipelineRefusal`,
 `PolicyRefusal` and `TemplateRegistrationError` each gain the case: an expression past the bounds the

@@ -3047,17 +3047,19 @@ module private ViewSeries =
                 let path =
                     match path with
                     | Str p -> p.Split '>' |> List.ofArray
-                    | _ -> []
+                    | Null -> []
+                    | other -> failtestf "a path cell %A" other
 
                 let from =
                     match from with
                     | Timestamp t -> FactBrowseSlice.parseTimestamp t
-                    | _ -> DateTime.MinValue
+                    | other -> failtestf "a period cell %A" other
 
                 let value =
                     match value with
                     | Decimal d -> Some(FactBrowseSlice.parseDecimal d)
-                    | _ -> None
+                    | Null -> None
+                    | other -> failtestf "a value cell %A" other
 
                 path, from, value)
             |> List.sortBy (fun (p, f, _) -> p, f)

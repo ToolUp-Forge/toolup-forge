@@ -362,6 +362,39 @@ let private draftTests =
         }
     ]
 
+// ─── A 64-bit integer column ────────────────────────────────────────
+
+let private int64Tests =
+    /// Each site's row, with `big` holding `value` where the site's total
+    /// passes `test`, and null elsewhere: a column that reads the revenue
+    /// facts, so its inputs can be named.
+    let withBig (value: int64) (test: BinOp) =
+        perSubject
+        @ [
+            Derive("big", Case([ Binary(test, Col "total", Lit(Cell.Int 0)), Lit(Cell.Int64 value) ], Lit Null))
+        ]
+
+    testList "a 64-bit integer column is asserted exactly" [
+        for value in [ 9007199254740993L; Int64.MinValue; Int64.MaxValue ] do
+            test (sprintf "%d" value) {
+                let w = assertingWorld ()
+
+                Expect.equal
+                    (draftsOf w (assertArgs (withBig value Gt) "big" "site_total" "site")
+                     |> List.map _.Value)
+                    [ scalar (decimal value); scalar (decimal value) ]
+                    "the integer, to its last digit"
+            }
+
+        test "a null in it is a missing value, named by its subject" {
+            let w = assertingWorld ()
+
+            match refusalOf w (assertArgs (withBig Int64.MaxValue Lt) "big" "site_total" "site") with
+            | PipelineRefusal.ValueMissing _ -> ()
+            | other -> failtestf "expected a missing value, got %A" other
+        }
+    ]
+
 // ─── 3. The write ────────────────────────────────────────────────────
 
 /// A committed run rewriting every day of `trade`, with `s1`'s first day
@@ -766,6 +799,7 @@ let tests =
     testList "Phase 1146 — a pipeline result becomes a Computed fact" [
         refusalTests
         draftTests
+        int64Tests
         writeTests
         groundingTests
         endToEndTests

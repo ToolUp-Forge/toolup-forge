@@ -863,6 +863,9 @@ module ComputeFitModelProvider =
             | _ -> unavailable (sprintf "it is not a %s or %s artifact" ArtifactFormat EarlierArtifactFormat)
         | Ok _ -> unavailable "it is not an object"
 
+    /// A figure of a kernel table the provider declares as a float: a
+    /// statistic, or a 32-bit count. A 64-bit integer is not one, because a
+    /// float does not hold every value of it, so it is never converted.
     let private number (cell: Cell) : float option =
         match cell with
         | Float f -> Some f
@@ -872,7 +875,11 @@ module ComputeFitModelProvider =
             match Double.TryParse(digits, NumberStyles.Float, CultureInfo.InvariantCulture) with
             | true, f -> Some f
             | _ -> None
-        | _ -> None
+        | Int64 _
+        | Null
+        | Str _
+        | Date _
+        | Cell.Timestamp _ -> None
 
     /// The summary's figures, where the fit is ungrouped, and the group count.
     let private diagnosticsOf (summary: Table) : Map<string, float> =
@@ -915,9 +922,7 @@ module ComputeFitModelProvider =
         |> Result.bind (fun coefficients ->
             let aliased =
                 List.zip (cells "term" coefficients) (cells "estimate" coefficients)
-                |> List.choose (function
-                    | Str term, Null -> Some term
-                    | _ -> None)
+                |> List.choose CellRead.textWhereNull
 
             if not (List.isEmpty aliased) then
                 Error(ComputeFitRefusal.RankDeficient aliased)
@@ -1004,13 +1009,14 @@ module ComputeFitModelProvider =
 
         match ty, declared with
         | FloatType, _ -> Ok DatasetDType.Float
-        | IntType, _ -> Ok DatasetDType.Int
+        | IntType, _
+        | Int64Type, _ -> Ok DatasetDType.Int
         | BoolType, _ -> Ok DatasetDType.Bool
         | DecimalType, _ -> Ok DatasetDType.Decimal
         | TimestampType _, _ -> Ok DatasetDType.Timestamp
         | StringType, Some c when c.DType = DatasetDType.Categorical -> Ok DatasetDType.Categorical
         | StringType, _ -> Ok DatasetDType.Text
-        | other, _ -> Error(ComputeFitRefusal.ColumnUnsupported(name, ColumnType.tag other))
+        | DateType, _ -> Error(ComputeFitRefusal.ColumnUnsupported(name, ColumnType.tag ty))
 
     let private datasetValue (cell: Cell) (dtype: DatasetDType) : DatasetValue =
         match cell, dtype with
@@ -1018,6 +1024,7 @@ module ComputeFitModelProvider =
         | Float f, _ -> DatasetValue.Float f
         | Int i, DatasetDType.Float -> DatasetValue.Float(float i)
         | Int i, _ -> DatasetValue.Int(int64 i)
+        | Int64 i, _ -> DatasetValue.Int i
         | Bool b, _ -> DatasetValue.Bool b
         | Str s, DatasetDType.Categorical -> DatasetValue.Categorical s
         | Str s, _ -> DatasetValue.Text s

@@ -247,7 +247,14 @@ let private meanEvaluator: MethodEvaluator = {
                         |> List.exists (fun c ->
                             match c with
                             | Int n -> n < minRows
-                            | _ -> true)
+                            | Int64 n -> n < int64 minRows
+                            | Null
+                            | Float _
+                            | Decimal _
+                            | Bool _
+                            | Str _
+                            | Date _
+                            | Timestamp _ -> true)
                     | _ -> true
 
                 if tooFew then

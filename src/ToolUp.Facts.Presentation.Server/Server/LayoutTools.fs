@@ -1324,9 +1324,13 @@ module LayoutTools =
     let private numeric (t: ColumnType) =
         match t with
         | IntType
+        | Int64Type
         | FloatType
         | DecimalType -> true
-        | _ -> false
+        | BoolType
+        | StringType
+        | DateType
+        | TimestampType _ -> false
 
     /// A chart bound to `key`, its axis and series named by the request's
     /// resolved columns: the first column is the axis, the rest the series.

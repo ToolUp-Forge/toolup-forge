@@ -604,16 +604,6 @@ module ViewRegistry =
                     | Some values -> values.[i]
                     | None -> Null
 
-                let text (cell: Cell) =
-                    match cell with
-                    | Str s -> Some s
-                    | _ -> None
-
-                let instant (cell: Cell) =
-                    match cell with
-                    | Timestamp t -> FactBrowseSlice.parseTimestamp t
-                    | _ -> DateTime.MinValue
-
                 let withheldColumn =
                     result.Result.Withheld |> List.tryFind (fun c -> c.Column = request.Metric)
 
@@ -625,22 +615,18 @@ module ViewRegistry =
                             if withheld then
                                 None
                             else
-                                match at request.Metric i with
-                                | Decimal d -> Some(FactBrowseSlice.parseDecimal d)
-                                | Int n -> Some(decimal n)
-                                | Float f -> Some(decimal f)
-                                | _ -> None
+                                CellRead.number (at request.Metric i)
 
                         {
-                            Subject = text (at FactBrowseSlice.SubjectColumn i) |> Option.defaultValue ""
+                            Subject = CellRead.text (at FactBrowseSlice.SubjectColumn i) |> Option.defaultValue ""
                             SubjectPath =
-                                match text (at FactBrowseSlice.PathColumn i) with
+                                match CellRead.text (at FactBrowseSlice.PathColumn i) with
                                 | None
                                 | Some "" -> []
                                 | Some path -> path.Split '>' |> List.ofArray
-                            PeriodFrom = instant (at FactBrowseSlice.FromColumn i)
-                            PeriodTo = instant (at FactBrowseSlice.ToColumn i)
-                            PeriodLabel = text (at FactBrowseSlice.LabelColumn i)
+                            PeriodFrom = CellRead.instant (at FactBrowseSlice.FromColumn i)
+                            PeriodTo = CellRead.instant (at FactBrowseSlice.ToColumn i)
+                            PeriodLabel = CellRead.text (at FactBrowseSlice.LabelColumn i)
                             Value = value
                             Rendering = value |> Option.map (FactBrowseSlice.renderDerived displayFormat)
                             FactId = ""
@@ -1300,29 +1286,19 @@ module ViewRegistry =
         FactBrowseSlice.decode read.Slice
         |> Result.toOption
         |> Option.map (fun source ->
-            let text (cell: Cell) =
-                match cell with
-                | Str s -> s
-                | _ -> ""
-
-            let instant (cell: Cell) =
-                match cell with
-                | Timestamp t -> FactBrowseSlice.parseTimestamp t
-                | _ -> DateTime.MinValue
-
             let paths =
                 PipelineTool.cellsOf FactBrowseSlice.PathColumn source
-                |> List.map text
+                |> List.map (CellRead.text >> Option.defaultValue "")
                 |> Array.ofList
 
             let froms =
                 PipelineTool.cellsOf FactBrowseSlice.FromColumn source
-                |> List.map instant
+                |> List.map CellRead.instant
                 |> Array.ofList
 
             let tos =
                 PipelineTool.cellsOf FactBrowseSlice.ToColumn source
-                |> List.map instant
+                |> List.map CellRead.instant
                 |> Array.ofList
 
             source,
@@ -1347,11 +1323,7 @@ module ViewRegistry =
         sliceRowsAt read subject from until
         |> Option.bind (fun (source, rows) ->
             read.Slice.Metrics
-            |> List.tryPick (fun m ->
-                cellsAt source m.Metric "withheld" rows
-                |> List.tryPick (function
-                    | Str policy -> Some policy
-                    | _ -> None)))
+            |> List.tryPick (fun m -> cellsAt source m.Metric "withheld" rows |> List.tryPick CellRead.text))
 
     /// The published facts behind the point at `subject` over
     /// [`from`, `until`) of the drawn `column`, and whether they are the
@@ -1393,9 +1365,7 @@ module ViewRegistry =
                         |> List.filter (fun m -> PipelineTool.readsMetric m.Metric reads)
                         |> List.collect (fun m ->
                             List.zip (cellsAt source m.Metric "fact_id" rows) (cellsAt source m.Metric "withheld" rows)
-                            |> List.choose (function
-                                | Str id, Null -> Some id
-                                | _ -> None))
+                            |> List.choose CellRead.textWhereNull)
                         |> List.distinct
 
                     facts, List.length facts, true
