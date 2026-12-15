@@ -34,8 +34,8 @@ were built on.
 ## Verify
 
 ```powershell
-dotnet run --project Build.fsproj -- VerifyFuaranCoResolution
-dotnet run --project Build.fsproj -- VerifyFuaranCoBuild
+dotnet run --project Build.fsproj -- VerifyFuaranOneVersionPerFamily
+dotnet run --project Build.fsproj -- VerifyFuaranPublishedConsumerBuild
 ```
 
 ## Rollback

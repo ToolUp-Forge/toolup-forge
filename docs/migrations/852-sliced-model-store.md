@@ -120,7 +120,7 @@ rather than a serialisation, with the same answers.
 
 ## Verification
 
-- `dotnet run --project Build.fsproj -- VerifyFable` — `SlicedStoreTests` (store binding, selector
+- `dotnet run --project Build.fsproj -- VerifyClientTier` — `SlicedStoreTests` (store binding, selector
   scope, shell render scope on both paths, the chrome comparison, the grid compare).
 - `cd src/ToolUp.AI.Client.Tests; NODE_ENV=production node --import ./register-loader.mjs output/Program.js ClientBench --seed 849001`
   — the `render scope` lines and the `renderScopeWholeTree` / `renderScopeSliced` levers.

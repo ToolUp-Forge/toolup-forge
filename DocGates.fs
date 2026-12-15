@@ -2,7 +2,7 @@
 // Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
 
 /// The three documentation gates: `VerifyDocSnippets`, `VerifySourceCitations`
-/// and `VerifyUploadResults`.
+/// and `VerifyBlobResultsChecked`.
 ///
 /// Each gate reads the tree and returns its census and, when it refuses, the
 /// findings and the verdict; its lines go to a `Sink`. The driver
@@ -2924,7 +2924,7 @@ let sourceCitations (sink: Sink) (root: string) : Result<SourceCitationsCensus, 
 
         census)
 
-// ---- VerifyUploadResults: a discarded write result is a build failure ----
+// ---- VerifyBlobResultsChecked: a discarded write result is a build failure ----
 //
 // `IBlobStorage.Upload` returns `Async<Result<string, string>>` and every
 // shipped blob store reports a failed write as `Error`, never as an
@@ -2990,8 +2990,8 @@ let sourceCitations (sink: Sink) (root: string) : Result<SourceCitationsCensus, 
 // and its failure fails the test that reads it. Comment lines are
 // skipped, so prose quoting the pattern is not a finding.
 //
-// Usage: `dotnet run --project Build.fsproj -- VerifyUploadResults`
-//        `… -- VerifyUploadResults --root <dir>` scans `<dir>/src` instead
+// Usage: `dotnet run --project Build.fsproj -- VerifyBlobResultsChecked`
+//        `… -- VerifyBlobResultsChecked --root <dir>` scans `<dir>/src` instead
 //        of this repository's (how the check is shown red on a planted
 //        discard without touching the tree).
 // The result-bearing writes. An upload was the first shape to ship
@@ -3201,17 +3201,17 @@ let uploadSites (files: (string * string array) list) : UploadSite list =
                         site text (UploadShapes.marker.IsMatch line || markedOnCall)
     ])
 
-type UploadResultsCensus = {
+type BlobResultsCheckedCensus = {
     Files: int
     Sites: int
     Marked: int
     Unmarked: int
 }
 
-/// `VerifyUploadResults`, over `<root>/src/**/*.fs` with test projects
+/// `VerifyBlobResultsChecked`, over `<root>/src/**/*.fs` with test projects
 /// excluded; `--root <dir>` scans `<dir>/src` instead (how the check is shown
 /// red on a planted discard without touching the tree).
-let uploadResults (sink: Sink) (root: string) (flags: Flags) : Result<UploadResultsCensus, Refusal> =
+let blobResultsChecked (sink: Sink) (root: string) (flags: Flags) : Result<BlobResultsCheckedCensus, Refusal> =
     settle (fun () ->
         let root =
             match flags.Values.TryFind "--root" with
@@ -3224,7 +3224,7 @@ let uploadResults (sink: Sink) (root: string) (flags: Flags) : Result<UploadResu
             refuse
                 sink
                 []
-                (sprintf "VerifyUploadResults: no `src` directory under %s — nothing to scan is not a pass." root)
+                (sprintf "VerifyBlobResultsChecked: no `src` directory under %s — nothing to scan is not a pass." root)
 
         let files =
             sourceFiles true srcDir
@@ -3241,7 +3241,7 @@ let uploadResults (sink: Sink) (root: string) (flags: Flags) : Result<UploadResu
         }
 
         sink.Trace ""
-        sink.Trace "VerifyUploadResults summary:"
+        sink.Trace "VerifyBlobResultsChecked summary:"
         sink.Trace(sprintf "  source files    : %d (src/**/*.fs, test projects excluded)" census.Files)
 
         sink.Trace(
@@ -3259,14 +3259,14 @@ let uploadResults (sink: Sink) (root: string) (flags: Flags) : Result<UploadResu
                 sink
                 [ for s in unmarked -> sprintf "    %s:%d: %s" s.Rel s.Line s.Text ]
                 (sprintf
-                    "VerifyUploadResults: %d site(s) discard the Result of a result-bearing write — `Upload` / `UploadWithETag` / `Remove` / `SetSecret` / `SetActiveTeam` / `DeleteTeam` / `TriggerOnce`, or a `Delete` (single call or fan-out). A failed write or delete must reach its caller: propagate it (match on the Result; raise where the enclosing signature carries no failure), or — where best-effort is the DESIGN — match the Error and log it at Warn. A discard that must stay a discard says why with `// best-effort-write: <why>` on the line. See docs/platform/storage-write-results.md."
+                    "VerifyBlobResultsChecked: %d site(s) discard the Result of a result-bearing write — `Upload` / `UploadWithETag` / `Remove` / `SetSecret` / `SetActiveTeam` / `DeleteTeam` / `TriggerOnce`, or a `Delete` (single call or fan-out). A failed write or delete must reach its caller: propagate it (match on the Result; raise where the enclosing signature carries no failure), or — where best-effort is the DESIGN — match the Error and log it at Warn. A discard that must stay a discard says why with `// best-effort-write: <why>` on the line. See docs/platform/storage-write-results.md."
                     unmarked.Length)
 
         sink.Trace ""
 
         sink.Trace(
             sprintf
-                "VerifyUploadResults: OK — no unmarked discarded write or delete result (%d marked best-effort)."
+                "VerifyBlobResultsChecked: OK — no unmarked discarded write or delete result (%d marked best-effort)."
                 census.Marked
         )
 

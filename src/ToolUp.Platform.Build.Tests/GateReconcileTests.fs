@@ -162,11 +162,15 @@ let tests =
 
                 let blind =
                     rows
-                    |> List.map (fun r -> if r.Name = "Build" then { r with Reads = [] } else r)
+                    |> List.map (fun r ->
+                        if r.Name = "Platform.Build" then
+                            { r with Reads = [] }
+                        else
+                            r)
 
                 Expect.exists
                     (GateManifest.gateReadsFindings blind (Some(record ())))
-                    (fun f -> f.Contains "`Build`" && f.Contains "tree")
+                    (fun f -> f.Contains "`Platform.Build`" && f.Contains "tree")
                     "a row declaring file reads without reading the tree"
             }
 
@@ -235,11 +239,11 @@ let tests =
             }
 
             test "a record measuring a row the manifest no longer runs is red" {
-                let withoutBuild = rows |> List.filter (fun r -> r.Name <> "Build")
+                let withoutBuild = rows |> List.filter (fun r -> r.Name <> "Platform.Build")
 
                 Expect.exists
                     (fst (GateManifest.timingsFindings withoutBuild here until (Some(record ()))))
-                    (fun f -> f.Contains "`Build`" && f.Contains "no row")
+                    (fun f -> f.Contains "`Platform.Build`" && f.Contains "no row")
                     "a measured row the manifest lacks"
             }
 
@@ -295,7 +299,7 @@ let tests =
 
                 let ownErrors, ownWarnings =
                     GateManifest.timingsFindings
-                        (rows |> List.filter (fun r -> r.Name <> "Build"))
+                        (rows |> List.filter (fun r -> r.Name <> "Platform.Build"))
                         primaryLabel
                         at
                         (Some twoSections)
@@ -318,12 +322,12 @@ let tests =
 
                 let ciErrors, ciWarnings =
                     GateManifest.timingsFindings
-                        (rows |> List.filter (fun r -> r.Name <> "Build"))
+                        (rows |> List.filter (fun r -> r.Name <> "Platform.Build"))
                         "ffffffff"
                         at
                         (Some twoSections)
 
-                Expect.isNonEmpty ciErrors "the primary measures Build, which these rows lack"
+                Expect.isNonEmpty ciErrors "the primary measures Platform.Build, which these rows lack"
 
                 Expect.all
                     (ciErrors @ (ciWarnings |> List.filter (fun w -> w.Contains "14 days")))

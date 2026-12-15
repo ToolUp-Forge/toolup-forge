@@ -47,7 +47,7 @@ pwsh ./dev-scripts/perf-budget-gate.ps1 -SkipServer -SkipLoad
 ```
 
 The shell's first load is unchanged, and the run stops with a named finding if a boot path imports the renderer
-statically. `dotnet run --project Build.fsproj -- VerifyFable` runs the three client-harness cases that pin the
+statically. `dotnet run --project Build.fsproj -- VerifyClientTier` runs the three client-harness cases that pin the
 placeholder in a prerender, hydration keeping the server's node, and a failed chunk recovered by Reload.
 
 ## Rollback

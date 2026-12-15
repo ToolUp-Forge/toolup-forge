@@ -60,8 +60,8 @@
   ],
   "ciOnly": [
     {
-      "leg": "WireTests",
-      "command": "dotnet run --project Build.fsproj -- Gate --run WireTests",
+      "leg": "AI.Wire",
+      "command": "dotnet run --project Build.fsproj -- Gate --run AI.Wire",
       "reads": [
         "src/AIProviders/*/*.Wire.fs",
         "src/ToolUp.AI.Wire.Tests/**",
@@ -70,8 +70,8 @@
       ]
     },
     {
-      "leg": "WireFable",
-      "command": "dotnet run --project Build.fsproj -- Gate --run WireFable",
+      "leg": "AI.Wire.Fable",
+      "command": "dotnet run --project Build.fsproj -- Gate --run AI.Wire.Fable",
       "reads": [
         "src/AIProviders/*/*.Wire.fs",
         "src/ToolUp.AI.Wire.Fable.Tests/**",
@@ -80,8 +80,8 @@
       ]
     },
     {
-      "leg": "WireConformance",
-      "command": "dotnet run --project Build.fsproj -- Gate --run WireConformance",
+      "leg": "AI.Wire.Conformance",
+      "command": "dotnet run --project Build.fsproj -- Gate --run AI.Wire.Conformance",
       "reads": [
         "src/AIProviders/*/*.Wire.fs",
         "src/ToolUp.AI.Wire.Conformance/**",
@@ -90,8 +90,8 @@
       ]
     },
     {
-      "leg": "WireConformanceFable",
-      "command": "dotnet run --project Build.fsproj -- Gate --run WireConformanceFable",
+      "leg": "AI.Wire.Conformance.Fable",
+      "command": "dotnet run --project Build.fsproj -- Gate --run AI.Wire.Conformance.Fable",
       "reads": [
         "src/AIProviders/*/*.Wire.fs",
         "src/ToolUp.AI.Wire.Conformance/**",
@@ -189,8 +189,8 @@
         "Platform/ToolUp.Platform.Tests.InProcess.SparseIndexCompositionTests.tests",
         "Platform/ToolUp.Platform.Tests.InProcess.TrustBoundaryTests.tests",
         "Platform.Remoting/ToolUp.Platform.Tests.InProcess.OpenCoreVocabularyNeutralityTests.tests",
-        "Build",
-        "FuaranCoResolution"
+        "Platform.Build",
+        "FuaranOneVersionPerFamily"
       ]
     }
   ],

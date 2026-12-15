@@ -273,7 +273,7 @@ replacement to carry its own id.
 
 Clause 4 above states the rule; this is the checklist a replacement is held to (Phase 901). The
 `platformsdk-datamanager` template meets every point below, and its own gate (in
-`src/ToolUp.AI.Client.Tests`, run through `VerifyFable`) re-checks the template against it on every
+`src/ToolUp.AI.Client.Tests`, run through `VerifyClientTier`) re-checks the template against it on every
 push — see the template's `ClientView.fs` for what "meeting it" looks like in code.
 
 1. **Declare `ClientModule.withProcessedData`.** Its extractor is a plain `'Model -> ProcessedFileEntry

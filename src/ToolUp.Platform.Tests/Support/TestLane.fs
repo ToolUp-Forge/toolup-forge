@@ -56,7 +56,7 @@ type Lane =
     /// Each pack of the Platform family keeps only the lists named for it
     /// in the file `TOOLUP_TEST_LISTS` points at (written by `Select`); every
     /// other pack runs whole unless the graph source skipped it, and the
-    /// Fable and Samples legs follow the diff. A fail-fast lane, never a
+    /// ClientTier and Samples legs follow the diff. A fail-fast lane, never a
     /// citable one: a ship cites `full`.
     | Affected
     /// The whole suite. The default, and the only lane a ship may cite.
@@ -70,7 +70,7 @@ type Lane =
     | Preflight
     /// The rows that open forge's prose and nothing else: `verify.ps1`'s
     /// steps, the Platform family's lists that read a document
-    /// (`Lists.prose`), the Build pack and the `FuaranCoResolution` leg.
+    /// (`Lists.prose`), the Platform.Build pack and the `FuaranOneVersionPerFamily` leg.
     /// Minutes. It refuses to run for a change outside the paths it covers
     /// (`GateManifest.proseRefusals`), and it is not citable as the gate
     /// until the plane admits a selected lane under a declared policy.
@@ -1714,9 +1714,9 @@ module Selection =
 
         let legNote =
             if m.ClientTierMoved then
-                "Fable leg runs; Samples builds every sample and transpiles the Fable ones"
+                "ClientTier leg runs; Samples builds every sample and transpiles the Fable ones"
             else
-                "Fable leg skipped and Samples builds every sample without transpiling (no client-tier path moved)"
+                "ClientTier leg skipped and Samples builds every sample without transpiling (no client-tier path moved)"
 
         [
             yield "Selection manifest — map: " + mapLine m

@@ -50,7 +50,7 @@ own traffic.
 
 ## Verification
 
-- `dotnet run --project Build.fsproj -- VerifyFable` — the `Phase 855` list in
+- `dotnet run --project Build.fsproj -- VerifyClientTier` — the `Phase 855` list in
   `ToolUp.AI.Client.Tests` drives the real proxy against a scripted `fetch`.
 - The `Phase 855 — the remoting batch route` list in `ToolUp.Platform.Tests` runs the real dispatcher
   behind the real middleware on a TestServer: three audited calls audit three entries; three calls of

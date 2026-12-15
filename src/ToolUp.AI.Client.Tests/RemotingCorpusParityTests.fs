@@ -26,7 +26,7 @@
 /// The phase shard guessed at that project. Checked and refuted twice
 /// over: it compiles `ToolUp.AI.Wire` and three provider wire mappers and
 /// nothing from `ToolUp.Platform.Core`, so the MsgPack reader is not in
-/// it — and `Build.fs`'s `VerifyFable` target drives
+/// it — and `Build.fs`'s `VerifyClientTier` target drives
 /// `src/ToolUp.AI.Client.Tests` and only that, so a pack added there
 /// would be reached by no gate at all. This project's own header calls it
 /// "the estate's ONE Fable-tier test harness"; it pulls
@@ -99,7 +99,7 @@ let tests =
         <| fun () ->
             // The non-vacuity floor. Every case below would pass by
             // doing nothing if this list were empty or the path wrong,
-            // which is the shape `VerifyFable`'s own TAP-count floor
+            // which is the shape `VerifyClientTier`'s own TAP-count floor
             // exists to catch one level up.
             Expect.isTrue
                 (List.length cases > 40)

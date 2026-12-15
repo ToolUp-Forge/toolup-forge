@@ -34,7 +34,7 @@ cached value, then the refreshed one), which is the point. Semantics in full:
 
 ## Verification
 
-- `dotnet run --project Build.fsproj -- VerifyFable` — the `Phase 854` list in
+- `dotnet run --project Build.fsproj -- VerifyClientTier` — the `Phase 854` list in
   `ToolUp.AI.Client.Tests` drives the real proxy and `Cmd.OfRemoting` against a counting
   XMLHttpRequest stub.
 - The `Phase 854 — client read-policy attributes` list in `ToolUp.Platform.Tests` pins

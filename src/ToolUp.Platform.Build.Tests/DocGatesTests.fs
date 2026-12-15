@@ -521,7 +521,7 @@ let private sitesOf (lines: string list) =
     uploadSites [ "src/S.fs", Array.ofList lines ]
 
 let private uploadTests =
-    testList "VerifyUploadResults" [
+    testList "VerifyBlobResultsChecked" [
         test "each result-bearing write discarded on one line is a site" {
             for call in
                 [
@@ -580,7 +580,11 @@ let private uploadTests =
 
             withTree [ "src/A/A.fs", "let! _ = s.Upload(x)\n" ] (fun root ->
                 let sink, _ = collecting ()
-                Expect.stringContains (refusal (uploadResults sink "unused" (flagsAt root))) "discard the Result" "red")
+
+                Expect.stringContains
+                    (refusal (blobResultsChecked sink "unused" (flagsAt root)))
+                    "discard the Result"
+                    "red")
 
             withTree
                 [
@@ -590,7 +594,7 @@ let private uploadTests =
                 (fun root ->
                     let sink, _ = collecting ()
 
-                    match uploadResults sink "unused" (flagsAt root) with
+                    match blobResultsChecked sink "unused" (flagsAt root) with
                     | Ok c -> Expect.equal (c.Files, c.Marked, c.Unmarked) (1, 1, 0) "test projects excluded"
                     | Error r -> failtestf "refused: %s" r.Message)
         }

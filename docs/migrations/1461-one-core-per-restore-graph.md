@@ -40,7 +40,7 @@ sources are those of 0.2.2 and 0.1.1.
 - `dotnet build` of the consumer's solution shows no match naming `StepNotAdmitted`.
 - The consumer's `obj/project.assets.json` lists every `Fuaran.Core.*` package at one version, and every
   `Fuaran.Compute.*` package at one version. In this repository `dotnet run --project Build.fsproj --
-  VerifyFuaranCoResolution` refuses a graph that does not, naming the project, the package and both versions.
+  VerifyFuaranOneVersionPerFamily` refuses a graph that does not, naming the project, the package and both versions.
 
 ## Rollback
 

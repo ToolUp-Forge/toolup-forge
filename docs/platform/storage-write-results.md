@@ -19,7 +19,7 @@ failed memoisation write let a retry re-execute a call the store had claimed to 
 **A write that did not happen reaches its caller.** Every `Upload` result is either propagated or
 handled, and the only discard that survives is one that says why on its own line.
 
-`dotnet run --project Build.fsproj -- VerifyUploadResults` enforces it over production code under
+`dotnet run --project Build.fsproj -- VerifyBlobResultsChecked` enforces it over production code under
 `src/` (test projects excluded — a fixture that seeds a blob is not a store), and CI runs it in the
 `source-citations` job. It knows two shapes of discard, for `….Upload(` and for the conditional
 `….UploadWithETag(`, whose result also carries the precondition, and names each site.
@@ -130,7 +130,7 @@ match undo with
 | Error e -> return Error(SaveFailed(StorageFailure $"… {blobName} could not be removed ({e}) …"))
 ```
 
-**Enforced by default (Phase 971).** `VerifyUploadResults` reports a single-call `Delete` discarded
+**Enforced by default (Phase 971).** `VerifyBlobResultsChecked` reports a single-call `Delete` discarded
 where it is made — one-line `let! _ =`, the call on the next lines, or its own `|> Async.Ignore` —
 with no flag; a call whose result is matched on is not a site. Every remaining site on the tree was
 judged one way or the other first, module by module, and the split is the rule above applied:

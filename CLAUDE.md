@@ -162,7 +162,7 @@ _Full text, with why each boundary is symmetric: [Type erasure boundaries](docs/
 dotnet build ToolUp.Forge.sln                                         # full build
 dotnet run --project Build.fsproj -- VerifyAll                        # every Expecto pack, then the legs
 dotnet run --project src/ToolUp.Forms.Tests/ToolUp.Forms.Tests.fsproj # one pack, while iterating
-dotnet run --project Build.fsproj -- VerifyFable                      # the client-tier Fable harness
+dotnet run --project Build.fsproj -- VerifyClientTier                 # the client-tier Fable harness
 dotnet run --project Build.fsproj -- Pack                             # nupkgs to ../local-nuget-feed
 dotnet run -- Format                                                  # fantomas
 ```
@@ -197,14 +197,14 @@ The lanes, what each runs and what each costs: [`docs/platform/testing-conventio
 | `spdx-headers` | — (CI-only: a shell lint over the Fable-packed sources' headers; no driver target) | — | yes |
 | `fantomas` | — (CI-only: the formatter's own `--check`, which `verify.ps1` also runs) | — | yes |
 | `dco` | — (CI-only: a commit-message lint; PR only, since direct-to-main is this repo's integration path) | — | PR only |
-| `fable-wire-smoke` | WireTests, WireFable | Tree, Node | yes |
-| `ai-wire-conformance` | WireConformance, WireConformanceFable | Tree, Node | yes |
-| `verify-all` | 61 rows, every `Local` row of the full lane: Platform, Platform.Remoting, Platform.Infra, Platform.Config, Platform.Scope, Platform.Jobs, Platform.Audit, Platform.PublicApi, Forms, Scheduling, AIProviders, Stripe, Build, RemotingAnalyzers, Cli, Voice, AICookbooks, Algorithms, AlgorithmProviders, CloudParity, ArtefactSigning, ReportingDocx, ReportingXlsx, DataSources, OpenXml, OpenXmlSpreadsheet, AssetStore, SvgRasterizerSkia, Reporting, Offline, CompanionsIsolation, AIEvaluation, TriageCalibration, Tabular, Classification, DataSubject, ReportingHtmlPdf, Webhooks, JobSchedulers, NotificationChannels, AuditSinks, Storage, Secrets, EmbeddingProviders, EntityStores, TimeSeriesStores, FeatureFlagProviders, Media, GateReconcile, Fable, Samples, Analyzers, ScopeLiterals, ServiceConfigFold, NavRoleFinding, FuaranCoResolution, FuaranCoBuild, FuaranReferences, MergeDrivers, SourceCitations, UploadResults | Tree, Git, Docker, Network, Browser, Node, 108 env var(s) | yes |
+| `fable-wire-smoke` | AI.Wire, AI.Wire.Fable | Tree, Node | yes |
+| `ai-wire-conformance` | AI.Wire.Conformance, AI.Wire.Conformance.Fable | Tree, Node | yes |
+| `verify-all` | 61 rows, every `Local` row of the full lane: Platform, Platform.Remoting, Platform.Infra, Platform.Config, Platform.Scope, Platform.Jobs, Platform.Audit, Platform.PublicApi, Forms, Scheduling, AIProviders, Stripe, Platform.Build, Remoting.Analyzers, Cli, Voice, AICookbooks, Algorithms, AlgorithmProviders, Cloud.Parity, ArtefactSigning, Reporting.Docx, Reporting.Xlsx, DataSources, OpenXml, OpenXml.Spreadsheet, AssetStore, OpenXml.SvgRasterizer.Skia, Reporting, Offline, Companions.Isolation, AI.Evaluation, TriageCalibration, Tabular, Platform.Classification, Platform.DataSubject, Reporting.HtmlPdf, Webhooks, JobSchedulers, NotificationChannels, AuditSinks, Storage, Secrets, EmbeddingProviders, EntityStores, TimeSeriesStores, FeatureFlagProviders, Media, GateReconcile, ClientTier, Samples, Analyzers, ScopeLiterals, ServiceConfigFold, DeprecatedNavGroupFallback, FuaranOneVersionPerFamily, FuaranPublishedConsumerBuild, FuaranRuntimeBinding, MergeDrivers, SourceCitations, BlobResultsChecked | Tree, Git, Docker, Network, Browser, Node, 108 env var(s) | yes |
 | `coverage-map` | — (CI-only: commits the coverage map `verify-all` records on the weekly schedule; no driver target) | — | schedule only; never a check |
-| `cloud-parity` | CloudParity | Tree, Docker, 8 env var(s) | yes |
-| `fable-tier` | Fable | Tree, Node | yes |
+| `cloud-parity` | Cloud.Parity | Tree, Docker, 8 env var(s) | yes |
+| `fable-tier` | ClientTier | Tree, Node | yes |
 | `doc-snippets` | DocSnippets | Tree | yes |
-| `source-citations` | SourceCitations, UploadResults | Tree | yes |
+| `source-citations` | SourceCitations, BlobResultsChecked | Tree | yes |
 | `templates` | Templates, PackagedModuleTemplate, DataPlatformTemplate | Tree, Network, Node | yes |
 | `browser-smoke` | BrowserSmoke | Tree, Node, Browser, 1 env var(s) | yes |
 | `perf-budget` | PerfBudget | Tree, Node | runs; not yet a required check |

@@ -630,7 +630,7 @@ let tests =
                     ] do
                     Expect.equal m.Fired [ { Rule = UnpinnedRule; Path = path } ] (sprintf "%s did not force" path)
 
-            testCase "a client-tier path runs the Fable leg and the sample transpiles"
+            testCase "a client-tier path runs the ClientTier leg and the sample transpiles"
             <| fun () ->
                 Expect.isTrue (selectOver [ "src/ToolUp.Platform.Client/Client/Shell.fs" ] []).ClientTierMoved "client"
                 Expect.isTrue (selectOver [ "samples/HelloWorld/x.fs" ] []).ClientTierMoved "sample"
@@ -720,7 +720,7 @@ let tests =
                     (List.contains "IngestionStatusStreamTests.tests" m.Skipped)
                     "the selected list is skipped"
 
-                Expect.isFalse m.ClientTierMoved "a server change ran the Fable leg"
+                Expect.isFalse m.ClientTierMoved "a server change ran the ClientTier leg"
 
                 Expect.isFalse
                     (System.Text.Json.JsonDocument.Parse(toJson m).RootElement.TryGetProperty("map")

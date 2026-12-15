@@ -29,7 +29,7 @@ open Expecto
 //   2. the NON-VACUITY FLOOR — a lower bound on how many bindings the
 //      reflection sweep found, so a sweep that has silently stopped
 //      finding anything cannot pass check 1 by quantifying over the
-//      empty set (the same reason `VerifyFable` asserts a TAP case
+//      empty set (the same reason `VerifyClientTier` asserts a TAP case
 //      floor rather than reading `node --test`'s exit code);
 //   3. the FALSIFIER — the comparison run over a list that
 //      deliberately omits a binding, asserting it goes red, PAIRED with
