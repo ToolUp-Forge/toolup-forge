@@ -637,7 +637,7 @@ let tests =
                 Expect.isTrue (selectOver [ "src/ToolUp.AI.Wire.Fable.Tests/x.fs" ] []).ClientTierMoved "fable tests"
                 Expect.isFalse (selectOver [ "src/ToolUp.Forms.Server/x.fs"; "docs/a.md" ] []).ClientTierMoved "server"
 
-            testCase "the manifest carries map: none and reads back to itself"
+            testCase "the manifest omits map and forced when absent and reads back to itself"
             <| fun () ->
                 let m =
                     selectOver [ "src/ToolUp.Platform.Tests/InProcess/BetaTests.fs" ] [
@@ -646,7 +646,14 @@ let tests =
                     ]
 
                 let json = toJson m
-                Expect.stringContains json "\"map\": \"none\"" "map"
+                use doc = System.Text.Json.JsonDocument.Parse json
+                let root = doc.RootElement
+                let hasProp (name: string) = root.TryGetProperty(name) |> fst
+                Expect.isFalse (hasProp "map") "map omitted when None"
+                Expect.isFalse (hasProp "forced") "forced omitted when unforced"
+                Expect.equal (root.GetProperty("base").GetString()) "base0" "range base preserved"
+                Expect.equal (root.GetProperty("head").GetString()) "head0" "range head preserved"
+                Expect.stringContains json "\"forcingChecked\": [" "top-level forcingChecked"
                 Expect.stringContains json "\"derived\": []" "derived"
                 Expect.stringContains json "\"kind\": \"selectionManifest\"" "kind"
                 Expect.stringContains json "\"skippedExact\": false" "skippedExact"
@@ -714,7 +721,11 @@ let tests =
                     "the selected list is skipped"
 
                 Expect.isFalse m.ClientTierMoved "a server change ran the Fable leg"
-                Expect.stringContains (toJson m) "\"map\": \"none\"" "map"
+
+                Expect.isFalse
+                    (System.Text.Json.JsonDocument.Parse(toJson m).RootElement.TryGetProperty("map")
+                     |> fst)
+                    "map omitted when None"
 
                 let full = over [ testFile; "Directory.Build.props" ] [ binding ]
                 Expect.isTrue full.Forced "Directory.Build.props did not force the full lane"
@@ -839,7 +850,12 @@ let tests =
                 let m = graphOver [ "src/Umbrella/Server/B1.fs"; "docs/x.md" ]
                 let json = toJson m
                 Expect.stringContains json "\"source\": \"graph\"" "source"
-                Expect.stringContains json "\"map\": \"none\"" "map"
+
+                Expect.isFalse
+                    (System.Text.Json.JsonDocument.Parse(json).RootElement.TryGetProperty("map")
+                     |> fst)
+                    "map omitted when None"
+
                 Expect.equal (ofJson json) (Ok m) "the manifest does not round-trip"
 
             testCase
@@ -1072,6 +1088,7 @@ let tests =
                 let m = fresh [ kbFile ]
                 let json = toJson m
                 Expect.stringContains json (CoverageMap.digestOf syntheticMap) "digest"
+                Expect.stringContains json "\"ageHours\": 24" "ageHours"
                 Expect.stringContains json "\"ageDays\": 1" "age"
                 Expect.stringContains json "\"maxAgeDays\": 14" "bound"
                 Expect.stringContains json "\"derived\": [" "derived"
@@ -1234,5 +1251,100 @@ let tests =
                 Expect.isNone
                     (resolve "ToolUp.Platform.Build.Tests.PureLaneTests.noSuchBinding")
                     "a missing member resolved"
+        ]
+
+        testList "selection manifest wire schema" [
+            testCase "base/head, all four source tokens, forcingChecked, forced object, and unknown-tree map ageHours"
+            <| fun () ->
+                let unforcedWithAllSources =
+                    select {
+                        Base = Some "1111111111111111111111111111111111111111"
+                        Head = Some "2222222222222222222222222222222222222222"
+                        Paths = [ "src/ToolUp.Platform.Tests/InProcess/BetaTests.fs"; kbFile ]
+                        Declared = [ "Platform/ToolUp.Platform.Tests.InProcess.GammaTests.tests" ]
+                        Packs = [ PlatformPack; "Forms" ]
+                        Family = []
+                        Graph = None
+                        Map =
+                            Some {
+                                Map = syntheticMap
+                                Digest = CoverageMap.digestOf syntheticMap
+                                Path = CoverageMap.FileName
+                                Age = Some(System.TimeSpan.FromHours 5.2)
+                                FamilyProjects = []
+                            }
+                        Read = fun p -> Map.tryFind p mapFiles
+                        ListsFile = "selection.lists"
+                        Command = "Select --base a --head b --out m.json"
+                    }
+
+                let unforcedJson = toJson unforcedWithAllSources
+                use unforcedDoc = System.Text.Json.JsonDocument.Parse unforcedJson
+                let uRoot = unforcedDoc.RootElement
+                Expect.equal (uRoot.GetProperty("base").GetString()) "1111111111111111111111111111111111111111" "base"
+                Expect.equal (uRoot.GetProperty("head").GetString()) "2222222222222222222222222222222222222222" "head"
+                Expect.isFalse (uRoot.TryGetProperty("forced") |> fst) "forced omitted when unforced"
+
+                Expect.equal
+                    (uRoot.GetProperty("command").GetString())
+                    "Select --base a --head b --out m.json"
+                    "command"
+
+                let mapEl = uRoot.GetProperty "map"
+                Expect.equal (mapEl.GetProperty("digest").GetString()) (CoverageMap.digestOf syntheticMap) "map digest"
+                Expect.equal (mapEl.GetProperty("ageHours").GetInt32()) 5 "map ageHours"
+                Expect.isGreaterThan (uRoot.GetProperty("forcingChecked").GetArrayLength()) 0 "forcingChecked populated"
+
+                let sources =
+                    [
+                        for el in uRoot.GetProperty("units").EnumerateArray() -> el.GetProperty("source").GetString()
+                    ]
+                    |> set
+
+                Expect.equal
+                    sources
+                    (set [ "declared"; "diffed"; "derived"; "always" ])
+                    "all four canonical source tokens"
+
+                Expect.equal (ofJson unforcedJson) (Ok unforcedWithAllSources) "unforced round-trip"
+
+                let forcedMulti =
+                    select {
+                        Base = None
+                        Head = None
+                        Paths = [ "Build.fs"; "Directory.Build.props" ]
+                        Declared = []
+                        Packs = [ PlatformPack; "Forms" ]
+                        Family = []
+                        Graph = None
+                        Map =
+                            Some {
+                                Map = syntheticMap
+                                Digest = CoverageMap.digestOf syntheticMap
+                                Path = CoverageMap.FileName
+                                Age = None
+                                FamilyProjects = []
+                            }
+                        Read = fun p -> Map.tryFind p mapFiles
+                        ListsFile = "selection.lists"
+                        Command = "Select --paths p.txt --out m.json"
+                    }
+
+                let forcedJson = toJson forcedMulti
+                use forcedDoc = System.Text.Json.JsonDocument.Parse forcedJson
+                let fRoot = forcedDoc.RootElement
+                Expect.equal (fRoot.GetProperty("base").GetString()) "" "paths mode base"
+                Expect.equal (fRoot.GetProperty("head").GetString()) "paths" "paths mode head"
+                let forcedEl = fRoot.GetProperty "forced"
+                Expect.isNonEmpty (forcedEl.GetProperty("rule").GetString()) "forced.rule"
+                Expect.isNonEmpty (forcedEl.GetProperty("path").GetString()) "forced.path"
+
+                Expect.isGreaterThanOrEqual
+                    (fRoot.GetProperty("map").GetProperty("ageHours").GetInt32())
+                    0
+                    "non-negative ageHours even when Age = None"
+
+                Expect.isFalse (forcedJson.Contains ": null") "no JSON null anywhere"
+                Expect.equal (ofJson forcedJson) (Ok forcedMulti) "forced multi round-trip"
         ]
     ]

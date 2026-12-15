@@ -17,11 +17,54 @@ param(
     # Also run the proof leg after the test suites: check the F* models in proofs/ on the pinned
     # prover, re-extract and byte-diff the committed oracles, and run the oracle host
     # (proofs/check.ps1 — opt-in here, on in CI via .github/workflows/proofs.yml).
-    [switch] $Proofs
+    [switch] $Proofs,
+    # Gate lane to run: full (default), selected (requires -Manifest), fast, or preflight.
+    [ValidateSet('full', 'selected', 'fast', 'preflight')]
+    [string] $Lane = 'full',
+    # Path to a SelectionManifest JSON file when -Lane selected is passed.
+    [string] $Manifest = ''
 )
 
 $ErrorActionPreference = 'Stop'
+$callerCwd = (Get-Location).Path
+$laneBound = $PSBoundParameters.ContainsKey('Lane')
+$effectiveLane = if ($laneBound) {
+    $Lane
+}
+elseif (-not [string]::IsNullOrWhiteSpace($env:TOOLUP_TEST_LANE)) {
+    $env:TOOLUP_TEST_LANE.Trim().ToLowerInvariant()
+}
+else {
+    'full'
+}
+
+$manifestFullPath = ''
+if (-not [string]::IsNullOrWhiteSpace($Manifest)) {
+    $manifestFullPath = if ([System.IO.Path]::IsPathRooted($Manifest)) {
+        [System.IO.Path]::GetFullPath($Manifest)
+    }
+    else {
+        [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($callerCwd, $Manifest))
+    }
+}
+
+if ($effectiveLane -eq 'selected') {
+    if ([string]::IsNullOrWhiteSpace($manifestFullPath)) {
+        Write-Error 'verify: -Lane selected requires -Manifest <path>'
+        exit 2
+    }
+    if (-not (Test-Path -LiteralPath $manifestFullPath)) {
+        Write-Error "verify: selection manifest not found: $manifestFullPath"
+        exit 2
+    }
+}
+
 Set-Location $PSScriptRoot
+Write-Host "== verify: gate ($effectiveLane arm)" -ForegroundColor Cyan
+
+# Avoid inheriting or holding stale temp roots in long-lived MSBuild worker nodes.
+$env:MSBUILDDISABLENODEREUSE = '1'
+$env:DOTNET_CLI_USE_MSBUILD_SERVER = '0'
 
 # The run's start, so the gate journal's startedAt (and so gate-timings.json's lane wall clock) covers the
 # restore, format check, headers and solution build below, not only the VerifyAll process. Child-process
@@ -60,7 +103,22 @@ if (-not $SkipFormatCheck) {
 }
 
 Step 'build (ToolUp.Forge.sln)' { dotnet build ToolUp.Forge.sln --nologo }
-Step 'test suites (VerifyAll — eight Expecto packs)' { dotnet run --project Build.fsproj -- VerifyAll }
+if ($effectiveLane -eq 'selected') {
+    Step 'test suites (VerifySelected — manifest selection)' {
+        dotnet run --project Build.fsproj -- VerifySelected --manifest $manifestFullPath
+    }
+}
+else {
+    if ($laneBound) {
+        if ($effectiveLane -eq 'full') {
+            Remove-Item Env:TOOLUP_TEST_LANE -ErrorAction SilentlyContinue
+        }
+        else {
+            $env:TOOLUP_TEST_LANE = $effectiveLane
+        }
+    }
+    Step 'test suites (VerifyAll — eight Expecto packs)' { dotnet run --project Build.fsproj -- VerifyAll }
+}
 if ($Proofs) {
     Step 'proofs (F* check + extraction diff + oracle host)' { pwsh -NoProfile -File ./proofs/check.ps1 }
 }

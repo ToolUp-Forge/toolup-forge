@@ -668,6 +668,7 @@ let gatedTargets (rows: GateLeg<Lane> list) : Set<string> =
     |> List.map target
     |> Set.ofList
     |> Set.add "VerifyAll"
+    |> Set.add "VerifySelected"
 
 /// The job ids a row runs under.
 let jobsOf (row: GateLeg<Lane>) =
