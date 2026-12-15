@@ -1179,3 +1179,57 @@ did: nothing but this gate's own restores ever writes there, so a targeted evict
 ceremony. Both targets print the folder they evicted and every package id (top-level subfolder name)
 that was present before the wipe, so a reader of the gate's own output can tell a cold run from one
 that actually needed it.
+
+## Selected test lane
+
+The `selected` lane turns a change or a file-path prediction into a citable `SelectionManifest` and runs only the test units that selection requires alongside the always-on build, analyzer, and public-API surface checks.
+
+### Selecting a manifest (`tools/select-tests.ps1`)
+
+`tools/select-tests.ps1` wraps `dotnet run --project Build.fsproj -- Select` and parses arguments directly without `[CmdletBinding()]` so `--out` never collides with PowerShell's `-OutVariable`:
+
+```powershell
+# Commit range mode
+pwsh -NoProfile -File tools/select-tests.ps1 --base <base-sha> --head <head-sha> --out selection.json
+
+# Prediction mode over a newline-delimited path list (optional --declared <file>)
+pwsh -NoProfile -File tools/select-tests.ps1 --paths changed-paths.txt --declared declared-units.txt --out selection.json
+```
+
+The emitted manifest is UTF-8 without a BOM and contains no JSON `null` values:
+
+```json
+{
+  "base": "<sha-or-empty-string>",
+  "head": "<sha-or-paths>",
+  "units": [
+    { "unit": "Platform.PublicApi/ToolUp.Platform.Tests.InProcess.PublicApiApprovalTests.tests", "source": "always" }
+  ],
+  "skipped": ["..."],
+  "forcingChecked": ["build-script", "..."],
+  "map": {
+    "digest": "sha256:...",
+    "ageHours": 232
+  },
+  "command": "dotnet run --project Build.fsproj -- Select ..."
+}
+```
+
+- `"base"` and `"head"` are always strings (`""` and `"paths"` in `--paths` mode).
+- `"units[].source"` uses `"declared"`, `"diffed"`, `"derived"`, or `"always"` under the default declared/map selection source.
+- `"forcingChecked"` lists the forcing rules evaluated for the selection.
+- `"forced"` (`{ "rule": "...", "path": "..." }`) is emitted only when a forcing rule fired and omitted otherwise.
+- `"map"` (`{ "digest": "...", "ageHours": <non-negative-int>, ... }`) is emitted only when `test-coverage-map.json` was consulted and omitted otherwise.
+
+### Executing the selected lane (`verify.ps1 -Lane selected`)
+
+Run the selected manifest through the build driver's `VerifySelected` target:
+
+```powershell
+pwsh -NoProfile -File verify.ps1 -Lane selected -Manifest selection.json
+```
+
+`verify.ps1` also accepts `-Lane full` (default), `-Lane fast`, and `-Lane preflight`; when `-Lane` is omitted, `$env:TOOLUP_TEST_LANE` continues to select the lane as before.
+
+- When the manifest's `forced` field is present, `VerifySelected` runs the full lane across every local row.
+- When unforced, `VerifySelected` writes the manifest's `lists` to a run-scoped `.lists` file under `TOOLUP_TEST_LISTS` with `TOOLUP_TEST_LANE=affected`, restricts Expecto packs to the selected units, drops Fable client transpilation and sample transpilation when `legs.fable` is false, and still runs the always-on build, analyzer (`Analyzers`, `ScopeLiterals`, `ServiceConfigFold`, `NavRoleFinding`, `FuaranCoResolution`, `MergeDrivers`, `SourceCitations`, `UploadResults`, `GateReconcile`), and `PublicApiApprovalTests` surface checks.

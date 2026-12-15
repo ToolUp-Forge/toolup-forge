@@ -11,7 +11,7 @@ open ToolUp.Platform.Tests.Contracts
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Testing
 
-// ─── Phase 828 — ILogStore conformance + the SQLite default's own laws ──
+// ─── ILogStore conformance + the SQLite default's own laws ────────────────
 //
 // The `ILogStoreContract` pack is bound TWICE here: to the shipped SQLite
 // store over a temp database file, and to an in-memory fake built on
@@ -54,7 +54,7 @@ type private InMemoryLogStore() =
 
 // ── temp-file plumbing for the SQLite binding ───────────────────────────
 
-let private root = TempDir.create "logstore-828"
+let private root = lazy (TempDir.create "logstore-828")
 
 /// Every store the SQLite binding opened, so the last case in the list can
 /// close the connections and delete the directory. Expecto runs this pack
@@ -67,7 +67,7 @@ let private openStoreAt (path: string) : ILogStore =
     store
 
 let private sqliteFactory () : ILogStore =
-    openStoreAt (Path.Combine(root.Path, Guid.NewGuid().ToString "N", "logs.db"))
+    openStoreAt (Path.Combine(root.Value.Path, Guid.NewGuid().ToString "N", "logs.db"))
 
 let private closeAll () =
     lock opened (fun () ->
@@ -124,7 +124,7 @@ let tests =
 
         testCaseAsync "SqliteLogStore — entries survive closing and reopening the same file"
         <| async {
-            let path = Path.Combine(root.Path, Guid.NewGuid().ToString "N", "durable.db")
+            let path = Path.Combine(root.Value.Path, Guid.NewGuid().ToString "N", "durable.db")
             let first = openStoreAt path
             do! first.Append(line 10.0 "written before the restart")
             (first :?> IDisposable).Dispose()
@@ -185,7 +185,9 @@ let tests =
         testCase "the temp databases are closed and removed"
         <| fun () ->
             closeAll ()
-            (root :> IDisposable).Dispose()
 
-            Expect.isFalse (Directory.Exists root.Path) "no temp database directory is left behind"
+            if root.IsValueCreated then
+                (root.Value :> IDisposable).Dispose()
+
+                Expect.isFalse (Directory.Exists root.Value.Path) "no temp database directory is left behind"
     ]

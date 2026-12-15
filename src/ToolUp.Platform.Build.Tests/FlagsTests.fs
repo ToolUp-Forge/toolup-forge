@@ -43,6 +43,7 @@ let private valued = [
     "--head", "Select"
     "--paths", "Select"
     "--declared", "Select"
+    "--manifest", "VerifySelected"
     "--out", "Select"
     "--release", "RefreshFuaranUiFloors"
     "--ui-version", "VerifyFuaranCoBuild"

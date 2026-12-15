@@ -183,6 +183,7 @@ let driverFlags: FlagSpec =
             "--head"
             "--paths"
             "--declared"
+            "--manifest"
             "--source"
             "--out"
             "--release"

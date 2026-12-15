@@ -71,58 +71,10 @@ let config = {
 //
 // Unset ⇒ `full` ⇒ every `Local` row: the pre-phase gate, unchanged.
 
-/// The `affected` lane's lists file and the selection manifest it names,
-/// read once — `None` in every other lane. An `Error` (no lists file, a
-/// file naming nothing) fails `VerifyAll` before it builds anything.
-let private affectedPlan: Result<TestLane.AffectedPlan, string> option =
-    match TestLane.current with
-    | TestLane.Lane.Affected -> Some(TestLane.readAffectedPlan ())
-    | TestLane.Lane.Pure
-    | TestLane.Lane.Fast
-    | TestLane.Lane.Full
-    | TestLane.Lane.Preflight
-    | TestLane.Lane.Prose -> None
-
-/// The selection manifest the lists file names, when it names a readable one.
-let private affectedManifest =
-    match affectedPlan with
-    | Some(Ok { Manifest = Some(Ok m) }) -> Some m
-    | _ -> None
-
-/// The lane every pack and leg decision below runs on. It is the variable's
-/// lane, except that an `affected` selection a forcing path turned into the
-/// full lane (its lists file keeps `*`) runs every leg as `full` does — the
-/// Platform pack keeps every list from the same file, so the run is whole.
-let private verifyLane =
-    match TestLane.current, affectedPlan with
-    | TestLane.Lane.Affected, Some(Ok plan) when plan.Lists.Everything -> TestLane.Lane.Full
-    | lane, _ -> lane
-
-/// Did client-tier code move, as far as the `affected` lane knows? With no
-/// manifest to say (a lists file written by hand) the answer is yes: a leg
-/// skipped on a guess is the direction that ships a broken client tier.
-let private affectedClientTierMoved =
-    match affectedManifest with
-    | Some m -> m.ClientTierMoved
-    | None -> true
-
-/// How many pack rows this lane runs, for the announcement. `fast` runs
-/// every pack (the slow set it drops is inside the Platform pack and is
-/// that pack's own declaration), `affected` too; `pure` runs the rows
-/// that read nothing; `preflight` runs the one check pack it opts in.
-let private selectedPackCount =
-    manifestData
-    |> List.filter (fun r ->
-        Set.contains Site.Local r.Where
-        && Set.contains verifyLane r.Lanes
-        && (match r.Kind with
-            | LegKind.ExpectoPack _ -> true
-            | LegKind.Body _
-            | LegKind.Script _ -> false))
-    |> List.length
-
 [<EntryPoint>]
 let main args =
+    let callerDir = Directory.GetCurrentDirectory()
+
     // The command line, parsed once against every option a target here reads;
     // an option no target declares is refused by name rather than ignored.
     let flags =
@@ -131,6 +83,34 @@ let main args =
         | Error why ->
             eprintfn "Build.fs: %s" why
             exit 2
+
+    let isSelectedRun = flags.Target = "VerifySelected"
+    let isVerifyGateRun = flags.Target = "VerifyAll" || isSelectedRun
+
+    let selectedManifest: (string * TestLane.Selection.Manifest) option =
+        if not isSelectedRun then
+            None
+        else
+            match Flags.value "--manifest" flags with
+            | None ->
+                eprintfn "VerifySelected: --manifest <path> is required."
+                exit 2
+            | Some rawPath ->
+                let fullPath =
+                    if Path.IsPathRooted rawPath then
+                        Path.GetFullPath rawPath
+                    else
+                        Path.GetFullPath(Path.Combine(callerDir, rawPath))
+
+                if not (File.Exists fullPath) then
+                    eprintfn "VerifySelected: selection manifest %s does not exist." fullPath
+                    exit 2
+                else
+                    match TestLane.Selection.ofJson (File.ReadAllText fullPath) with
+                    | Ok manifest -> Some(fullPath, manifest)
+                    | Error why ->
+                        eprintfn "VerifySelected: %s: %s" fullPath why
+                        exit 2
 
     // Every relative path a target reads or writes (`src/**/*.fsproj`, the
     // feed at `../../local-nuget-feed`) is this repository's, so the working
@@ -152,14 +132,14 @@ let main args =
 
     init args
 
-    // A VerifyAll runs every pack and leg under a temp root of its own: the
-    // children inherit TEMP / TMP / TMPDIR, so a fixture directory a run
-    // leaves behind lands there, where the temp hygiene check below finds it
-    // by family, rather than accumulating in the machine's temp directory
+    // A VerifyAll / VerifySelected runs every pack and leg under a temp root of
+    // its own: the children inherit TEMP / TMP / TMPDIR, so a fixture directory
+    // a run leaves behind lands there, where the temp hygiene check below finds
+    // it by family, rather than accumulating in the machine's temp directory
     // (and a sibling session's directories in that shared root are never
     // mistaken for this run's). The root is deleted when the driver exits.
     let runTempRoot =
-        if flags.Target = "VerifyAll" then
+        if isVerifyGateRun then
             let root =
                 Path.Combine(
                     Path.GetTempPath(),
@@ -181,20 +161,154 @@ let main args =
         else
             None
 
+    match selectedManifest, runTempRoot with
+    | Some(manifestPath, m), _ when m.Forced ->
+        System.Environment.SetEnvironmentVariable(TestLane.VariableName, TestLane.name TestLane.Lane.Full)
+        System.Environment.SetEnvironmentVariable(TestLane.ListsVariableName, null)
+    | Some(manifestPath, m), Some tempRoot ->
+        let lists =
+            if List.isEmpty m.Lists then
+                [
+                    "Platform.PublicApi/ToolUp.Platform.Tests.InProcess.PublicApiApprovalTests.tests"
+                ]
+            else
+                m.Lists
+
+        let listsPath = Path.Combine(tempRoot, "selected.lists")
+
+        File.WriteAllText(
+            listsPath,
+            TestLane.Lists.render
+                (Some manifestPath)
+                (m.Map |> Option.map (fun _ -> TestLane.Selection.mapLine m))
+                false
+                lists
+        )
+
+        System.Environment.SetEnvironmentVariable(TestLane.VariableName, TestLane.name TestLane.Lane.Affected)
+        System.Environment.SetEnvironmentVariable(TestLane.ListsVariableName, listsPath)
+    | _ -> ()
+
+    /// The `affected` lane's lists file and the selection manifest it names,
+    /// read once — `None` in every other lane. An `Error` (no lists file, a
+    /// file naming nothing) fails `VerifyAll` before it builds anything.
+    let affectedPlan: Result<TestLane.AffectedPlan, string> option =
+        match selectedManifest with
+        | Some(_, m) when m.Forced -> None
+        | Some _ -> Some(TestLane.readAffectedPlan ())
+        | None ->
+            match TestLane.current with
+            | TestLane.Lane.Affected -> Some(TestLane.readAffectedPlan ())
+            | TestLane.Lane.Pure
+            | TestLane.Lane.Fast
+            | TestLane.Lane.Full
+            | TestLane.Lane.Preflight
+            | TestLane.Lane.Prose -> None
+
+    /// The selection manifest the lists file names, when it names a readable one.
+    let affectedManifest =
+        match selectedManifest, affectedPlan with
+        | Some(_, m), _ -> Some m
+        | None, Some(Ok { Manifest = Some(Ok m) }) -> Some m
+        | _ -> None
+
+    /// The lane every pack and leg decision below runs on. It is the variable's
+    /// lane, except that an `affected` selection a forcing path turned into the
+    /// full lane (its lists file keeps `*`) runs every leg as `full` does — the
+    /// Platform pack keeps every list from the same file, so the run is whole.
+    let verifyLane =
+        match selectedManifest with
+        | Some(_, m) ->
+            if m.Forced then
+                TestLane.Lane.Full
+            else
+                TestLane.Lane.Affected
+        | None ->
+            match TestLane.current, affectedPlan with
+            | TestLane.Lane.Affected, Some(Ok plan) when plan.Lists.Everything -> TestLane.Lane.Full
+            | lane, _ -> lane
+
+    /// Did client-tier code move, as far as the `affected` lane knows? With no
+    /// manifest to say (a lists file written by hand) the answer is yes: a leg
+    /// skipped on a guess is the direction that ships a broken client tier.
+    let affectedClientTierMoved =
+        match affectedManifest with
+        | Some m -> m.ClientTierMoved
+        | None -> true
+
+    let selectedUnitPacks: Set<string> option =
+        match selectedManifest with
+        | Some(_, m) when not m.Forced ->
+            [
+                for u in m.Units do
+                    if not (u.Unit.StartsWith("leg/", System.StringComparison.Ordinal)) then
+                        match u.Unit.IndexOf '/' with
+                        | i when i > 0 -> yield u.Unit.Substring(0, i)
+                        | _ -> yield TestLane.Selection.PlatformPack
+            ]
+            |> set
+            |> Some
+        | _ -> None
+
+    let rowRunsInVerify (r: GateLeg<TestLane.Lane>) =
+        let graphSkipped =
+            match affectedManifest with
+            | Some m when not m.Forced ->
+                m.Graph
+                |> Option.exists (fun g -> g.Skipped |> List.exists (fun (pack, _) -> pack = r.Name))
+            | _ -> false
+
+        let unitExcluded =
+            match selectedUnitPacks, r.Kind with
+            | Some keepPacks, LegKind.ExpectoPack _ -> not (keepPacks.Contains r.Name)
+            | _ -> false
+
+        let fableSkipped = r.Name = "Fable" && not affectedClientTierMoved
+
+        let effectiveLanes =
+            if fableSkipped || graphSkipped || unitExcluded then
+                Set.remove TestLane.Lane.Affected r.Lanes
+            else
+                r.Lanes
+
+        Set.contains verifyLane effectiveLanes
+
+    /// How many pack rows this lane runs, for the announcement.
+    let selectedPackCount =
+        manifestData
+        |> List.filter (fun r ->
+            Set.contains Site.Local r.Where
+            && rowRunsInVerify r
+            && (match r.Kind with
+                | LegKind.ExpectoPack _ -> true
+                | LegKind.Body _
+                | LegKind.Script _ -> false))
+        |> List.length
+
     // Name the lane once, so a log cannot be mistaken for a
     // full run. Silent under `full`, so the shipping gate's output is
     // byte-for-byte what it was.
-    TestLane.announce (sprintf "VerifyAll will run %d of %d pack(s)" selectedPackCount (List.length config.TestPacks))
+    if isSelectedRun then
+        printfn
+            "VerifySelected (%s): will run %d of %d pack(s)"
+            (TestLane.name verifyLane)
+            selectedPackCount
+            (List.length config.TestPacks)
+    else
+        TestLane.announce (
+            sprintf "VerifyAll will run %d of %d pack(s)" selectedPackCount (List.length config.TestPacks)
+        )
 
     // The `affected` lane says what it did not run, in the gate output,
     // before anything runs — so a log cannot be mistaken for a full run.
-    match affectedPlan with
-    | _ when flags.Target <> "VerifyAll" -> ()
-    | None -> ()
-    | Some(Error why) ->
+    match selectedManifest, affectedPlan with
+    | _ when not isVerifyGateRun -> ()
+    | Some(_, m), _ -> TestLane.Selection.summaryLines m |> List.iter (printfn "%s")
+    | None, None -> ()
+    | None, Some(Error why) ->
         eprintfn "VerifyAll: %s" why
         exit 2
-    | Some(Ok plan) ->
+    | None, Some(Ok plan) ->
         printfn "%s=%s" TestLane.ListsVariableName plan.ListsPath
 
         match plan.Manifest with
@@ -5028,9 +5142,19 @@ let main args =
                     |> Option.exists (fun g -> g.Skipped |> List.exists (fun (pack, _) -> pack = row.Name))
                 | _ -> false
 
-            // The graph source names the packs no changed path reaches: they
+            let unitExcluded =
+                match selectedUnitPacks, row.Kind with
+                | Some keepPacks, LegKind.ExpectoPack _ -> not (keepPacks.Contains row.Name)
+                | _ -> false
+
+            // The graph source names the packs no changed path reaches, and a
+            // selected manifest names only the unit packs to run: skipped rows
             // run nothing under the lane that selected them.
-            if (row.Name = "Fable" && not affectedClientTierMoved) || graphSkipped then
+            if
+                (row.Name = "Fable" && not affectedClientTierMoved)
+                || graphSkipped
+                || unitExcluded
+            then
                 {
                     row with
                         Lanes = Set.remove TestLane.Lane.Affected row.Lanes
@@ -5289,4 +5413,5 @@ let main args =
     // around the whole run, so the build-once step is inside it too. Every
     // other target passes straight through; `TOOLUP_VERIFY_NO_GATE_MUTEX=1`
     // opts out. See `VerifyGate.fs` for the design and its bounds.
-    VerifyGate.around (Directory.GetCurrentDirectory()) args (fun () -> execute args)
+    VerifyGate.around (Directory.GetCurrentDirectory()) args (fun () ->
+        execute (if isSelectedRun then [| "VerifyAll" |] else args))
