@@ -2419,6 +2419,31 @@ module LayoutTools =
 
     // ── The preview ───────────────────────────────────────────────
 
+    /// `table` as a UI document carries it. The wire has no 64-bit integer
+    /// column, and a block holding one is refused when it is read, so each is
+    /// the decimal of its digits.
+    let private forDocument (table: Table) : Table =
+        let columns =
+            List.zip table.Schema table.Columns
+            |> List.map (fun (field, column) ->
+                match column.Data with
+                | ColumnData.Int64s _ ->
+                    let cells =
+                        Column.toCells column
+                        |> List.map (function
+                            | Cell.Int64 i -> Cell.Decimal(string i)
+                            | cell -> cell)
+
+                    match Column.ofCells column.Name DecimalType cells with
+                    | Ok decimals -> Field.create field.Name DecimalType, decimals
+                    | Error _ -> field, column
+                | _ -> field, column)
+
+        {
+            Schema = columns |> List.map fst
+            Columns = columns |> List.map snd
+        }
+
     /// The page as the reader would see it: each request resolved under the
     /// caller's gate and drawn into its node, a request that resolves to
     /// nothing shown as a note naming why. Built with the same apply engine,
@@ -2444,7 +2469,7 @@ module LayoutTools =
                                     TreeOp.ReplaceBinding(
                                         NodeId n.Id,
                                         "Source",
-                                        Binding.Transform(TransformSource.Data(Embedded table), [], None)
+                                        Binding.Transform(TransformSource.Data(Embedded(forDocument table)), [], None)
                                     )
                                 ],
                                 read @ [ resolution ]

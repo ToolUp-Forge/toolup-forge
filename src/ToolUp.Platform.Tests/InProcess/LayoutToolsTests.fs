@@ -403,6 +403,52 @@ let private acceptanceTests =
             Expect.isTrue ((requestsOf after).ContainsKey(keyOf chart)) "the sidecar holds the request"
         }
 
+        test "a pipeline table holding a 64-bit integer previews with every digit, in a block a reader decodes" {
+            let r = seeded ()
+            let past = Fuaran.Compute.ColExpr.Lit(Fuaran.Core.Cell.Decimal "9007199254740993")
+
+            let pipeline = [
+                Fuaran.Compute.Derive("big", Fuaran.Compute.Cast(Fuaran.Core.ColumnType.Int64Type, past))
+                Fuaran.Compute.Project [ "subject", "subject"; "big", "big" ]
+            ]
+
+            let request =
+                PageRequest.Pipeline(
+                    {
+                        TableId = trade.Id
+                        PeriodFrom = day1
+                        PeriodTo = day1.AddDays 3.0
+                        PathPrefix = []
+                        Metrics = [ "revenue" ]
+                        Pipeline = Fuaran.Compute.DataFrameCodec.encodePipeline pipeline
+                        PipelineHash = ""
+                        RunStamp = None
+                    },
+                    []
+                )
+
+            let payload =
+                match PageRequest.toJson request with
+                | Ok text -> text
+                | Error e -> failtest (PageRequestError.describe e)
+
+            let answer =
+                call
+                    r
+                    "owner"
+                    LayoutTool.AddBlock
+                    (pageArgs (sprintf """ "request":%s,"key":"big","title":"Big","into":"breakdowns" """ payload))
+
+            match answer.Parts with
+            | [ BlockPart(node, _) ] ->
+                Expect.stringContains node "9007199254740993" "every digit is in the preview"
+
+                match JsonDecode.decodeNode node with
+                | Ok _ -> ()
+                | Error e -> failtestf "the preview does not decode: %A" e
+            | other -> failtestf "expected one proposed block, got %A (%s)" other answer.Text
+        }
+
         test "comparing against last year instead of last week is a baseline edit, saved under an owner" {
             let r = seeded ()
             let lastDay = day1.AddDays 2.0
