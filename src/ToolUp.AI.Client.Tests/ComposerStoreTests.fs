@@ -124,7 +124,12 @@ let private hydrate (sliced: bool) (report: Hydrated -> unit) : unit =
                 obj.ReferenceEquals(document?getElementById "composer-module", serverModule)
 
             let adoptedRoot = obj.ReferenceEquals(host?firstChild, serverFirst)
-            dispatch.Value(Client.ModuleMsg(ComposerScope.ModuleId, ComposerScope.moduleIncrement ()))
+
+            dispatch.Value(
+                Client.ModuleMsg(
+                    Fuaran.MVU.Composition.toIncarnation ComposerScope.ModuleId 1 (ComposerScope.moduleIncrement ())
+                )
+            )
 
             JS.setTimeout
                 (fun () ->
@@ -250,8 +255,8 @@ let private composerTests =
 
             Expect.isTrue
                 (obj.ReferenceEquals(
-                    first.Shell.ForModule ComposerScope.ModuleId,
-                    again.Shell.ForModule ComposerScope.ModuleId
+                    first.Shell.ForModule(ComposerScope.ModuleId, 1),
+                    again.Shell.ForModule(ComposerScope.ModuleId, 1)
                 ))
                 "so the module's dispatcher is the same function"
 

@@ -33,7 +33,7 @@ let private filters (region: string) : UiStateReport =
     |> UiStateReport.withAction "export" true
 
 let private publish (moduleId: string) (report: UiStateReport) =
-    ModuleStateObserver.publishState (Some(fun (_: obj) -> report)) moduleId (box ())
+    ModuleStateObserver.publishState (Some(fun () -> report)) moduleId (box ())
 
 let private respondLive = InspectActiveModule.respond ModuleStateObserver.tryInspect
 

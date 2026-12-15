@@ -7,9 +7,9 @@ module ToolUp.AI.Client.Tests.ModuleHostTests
 // body that holds its dispatch until the test answers it.
 #nowarn "44"
 
-// The shell hosts every module through one function: `initModule` decides
-// whether a module may init now and addresses its command to it, and
-// `stepModule` delivers an inbound message, initialising first. These drive
+// The shell holds every module as a child of the runtime's composition,
+// which decides whether a module may init now and addresses its command to
+// it, and delivers an inbound message, initialising first. These drive
 // the real `Client.update` under Node, the way the Elmish loop does, and pin
 // the three hosting answers: a late reply reaches the module that asked, a
 // module first reached by an event runs its init command, and an inbound
@@ -74,7 +74,7 @@ let private asker
 let private shellModel (activeId: string) : Client.Model = {
     ActiveModuleId = activeId
     ActivePageRoute = None
-    Hosts = Map.empty
+    Children = ChildrenState.empty
     AccessibleModules = None
     ShowAllModules = false
     ModuleConfigs = Map.empty
@@ -240,7 +240,7 @@ let tests =
             Expect.isNone (stateOf adminId loop) "the refused subscriber was not initialised"
             Expect.equal admitted.Count 1 "the admitted subscriber took the event")
 
-        testCase "a reset re-initialises the module and advances its generation" (fun () ->
+        testCase "a reset re-initialises the module as a new incarnation" (fun () ->
             let modules = [ asker (Pending()) false id askerId ]
             let loop = Loop(ClientConfig.defaults, modules, shellModel askerId)
 
@@ -252,11 +252,11 @@ let tests =
             Expect.equal (stateOf askerId loop |> Option.map _.Updates) (Some 0) "back to its initial state"
 
             Expect.equal
-                (loop.Model.Hosts |> Map.tryFind askerId |> Option.map _.Generation)
-                (Some 1)
-                "the generation, part of the boundary's key, advanced")
+                (ChildrenState.incarnation askerId loop.Model.Children)
+                2
+                "the incarnation, part of the boundary's key, advanced")
 
-        testCase "an Init that throws leaves no host and is reported as a command, not from update" (fun () ->
+        testCase "an Init that throws leaves no state and is reported as a command, not from update" (fun () ->
             let reported = ResizeArray<string>()
 
             let config = {
@@ -283,7 +283,7 @@ let tests =
                     (Client.ModuleSelected askerId)
                     (shellModel otherId)
 
-            Expect.isFalse (next.Hosts |> Map.containsKey askerId) "no host"
+            Expect.isTrue (Client.moduleState askerId next).IsNone "no state"
             Expect.equal reported.Count 0 "update reported nothing itself"
 
             runSteps ignore steps

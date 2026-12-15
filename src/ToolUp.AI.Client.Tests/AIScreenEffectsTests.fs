@@ -37,6 +37,7 @@ let private shape (effect: RemoteEffect<'msg>) : string * string =
     | Await operation -> "await", operation.Method
     | Legacy body -> "legacy", body.Site
     | Fire body -> "signal", body.Site
+    | Child child -> "module", child.Child.Id
 
 let private effects (steps: Step<'msg, RemoteEffect<'msg>> list) : RemoteEffect<'msg> list = Step.effects steps
 

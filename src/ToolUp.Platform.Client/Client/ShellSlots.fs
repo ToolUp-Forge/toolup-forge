@@ -3,7 +3,7 @@
 
 namespace ToolUp.Platform
 
-// ─── Phase 879 — the shell's declared slots ───────────────────────────
+// ─── The shell's declared slots ───────────────────────────────────────
 //
 // The shell used to know every built-in it could inject by name: one
 // hand-written arm per built-in in `prepareModules` placing it and gating
@@ -30,14 +30,13 @@ namespace ToolUp.Platform
 // no-active-team landing). They are NOT slots — none accepts a
 // deployment's own module, and nothing here pretends otherwise — but
 // they interleave with the slots in the sidebar's order, and one table
-// is the only way to state that order once. Phase 1074 gave them one
-// shape, `ClientConfig.Chrome` of `ChromeFill.Off | On cfg`, where each
-// used to be gated by its own `ClientConfig` field and mode type.
+// is the only way to state that order once. They share one shape,
+// `ClientConfig.Chrome` of `ChromeFill.Off | On cfg`.
 //
 // ORDER IS LOAD-BEARING. The sidebar renders groups in first-occurrence
 // order across the composed list, so the order of the rows below is the
 // order the admin groups appear in. It is pinned, over sixteen reference
-// configurations, by the Phase 879 snapshot baselines
+// configurations, by the snapshot baselines
 // (`src/ToolUp.AI.Client.Tests/shell-slot-baselines/`), which were
 // recorded before this table existed.
 
@@ -122,8 +121,10 @@ module ShellSlots =
     /// The module a built-in fills its slot with, under the slot's `label`
     /// (`None` is the built-in's own `Defaults`). The one place the
     /// construction of a built-in is written; each built-in exports the
-    /// `BuiltIn` value this reads.
-    let builtIn (b: BuiltIn<'Model, 'Msg>) (label: ModuleLabel option) : ErasedModule =
+    /// `BuiltIn` value this reads. Inlined because it ends in
+    /// `ClientModule.register`, whose erasure must see the built-in's own
+    /// message type.
+    let inline builtIn (b: BuiltIn<'Model, 'Msg>) (label: ModuleLabel option) : ErasedModule =
         let label = defaultArg label b.Defaults
 
         let module': ClientModule<'Model, 'Msg> =
@@ -400,7 +401,7 @@ module ShellSlots =
         | Slot of ShellSlot
         | Chrome of ShellSlotPosition * (ShellSlotContext -> ErasedModule list)
 
-    /// Phase 1074 — a chrome row: the built-in composed while the row is
+    /// A chrome row: the built-in composed while the row is
     /// `On`, nothing while it is `Off`.
     let private chrome (fillOf: ShellChrome -> ChromeFill<'cfg>) (build: 'cfg -> ErasedModule) (ctx: ShellSlotContext) =
         match fillOf ctx.Config.Chrome with
@@ -417,7 +418,7 @@ module ShellSlots =
           ]
         | _ -> []
 
-    /// Phase 573 — the administration landing leads the admin partition,
+    /// The administration landing leads the admin partition,
     /// and exists only while the Administration area is on.
     let private adminHome =
         chrome _.AdminArea (fun () -> builtIn AdminHome.builtIn None)
@@ -428,7 +429,7 @@ module ShellSlots =
     let private observability =
         chrome _.Observability (fun () -> builtIn ObservabilityUI.builtIn None)
 
-    /// Phase 54e — on by default; the "Platform Management" group's role
+    /// On by default; the "Platform Management" group's role
     /// gate hides it from non-admins, and on `FeatureMode.Disabled` its
     /// API 404s and the panel shows its empty state (GP 13).
     let private tenantLifecycleAdmin =

@@ -787,17 +787,16 @@ module ModuleSurface =
     /// keeps them true.
     let private clientFieldFacets: (string * ModuleSurfaceFacet) list = [
         "Definition", ProvidesFacet
-        "Init", OpaqueFacet
-        "Update", OpaqueFacet
-        "View", OpaqueFacet
-        "PageViews", ProvidesFacet
+        // The module's program as a child of the runtime's composition: its
+        // init, update and view, the processed data, narrative and
+        // inspectable state its view exposes. Functions over module state.
+        "Child", OpaqueFacet
+        "PageRoutes", ProvidesFacet
         "NeedsData", OpaqueFacet
         // Phase 621 — the enumerable half of the data gate. A NEED: the
         // ids name data the module expects some OTHER module to provide.
         "NeedsDataKeys", NeedsFacet
         "DataTypes", ProvidesFacet
-        "ProvidesProcessedData", OpaqueFacet
-        "ProvidesNarrative", OpaqueFacet
         "Config", ProvidesFacet
         "FeatureFlags", NeedsFacet
         "Availability", ProvidesFacet
@@ -817,10 +816,6 @@ module ModuleSurface =
         "ActionKeys", ProvidesFacet
         "Visibility", OpaqueFacet
         "EventSubscriptions", NeedsFacet
-        // Phase 536 — the inspect-state projector. Opaque, like `View`:
-        // a function over module state whose report is a runtime value,
-        // not a declaration a composition reader can enumerate.
-        "InspectState", OpaqueFacet
     ]
 
     let private clientField (name: string) = "client:" + name
@@ -843,13 +838,10 @@ module ModuleSurface =
                         None))
 
         let pageViews =
-            tryProp "PageViews" registration
-            |> Option.bind unwrapOption
-            |> Option.map (fun m ->
-                elements (Some m)
-                |> List.choose (fun kv -> tryString "Key" kv)
-                |> List.map (fun route -> entry (clientField "PageViews") "page-view" route "" None))
-            |> Option.defaultValue []
+            elements (tryProp "PageRoutes" registration)
+            |> List.choose (function
+                | :? string as route -> Some(entry (clientField "PageRoutes") "page-view" route "" None)
+                | _ -> None)
 
         let dataTypes =
             elements (tryProp "DataTypes" registration)
@@ -1018,18 +1010,6 @@ module ModuleSurface =
                     "ActionDecoder is a (actionKey, payloadJson) -> Msg option function — "
                     + "the action keys it accepts are not enumerable"
                     + declaredSuffix "ActionKeys" (declaredStrings "ActionKeys" registration)
-            }
-            {
-                Field = clientField "ProvidesProcessedData"
-                Kind = "processed-data"
-                Count = declared "ProvidesProcessedData"
-                Reason = "an extractor over module state; the entries it yields are runtime values, not declarations"
-            }
-            {
-                Field = clientField "ProvidesNarrative"
-                Kind = "narrative"
-                Count = declared "ProvidesNarrative"
-                Reason = "an extractor over module state and the active page route; produces runtime values"
             }
         ]
 

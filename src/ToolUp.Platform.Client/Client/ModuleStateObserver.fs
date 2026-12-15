@@ -25,7 +25,7 @@ let private log = Logger.forCategory "client.module-state"
 // Model as an `obj`. The companion is responsible for casting back
 // to its known type. A module that wants its state readable without
 // any companion declares a projector via `ClientModule.withInspectState`
-// (Phase 536) — see `publishState` / `tryInspect` below.
+// — see `publishState` / `tryInspect` below.
 //
 // Observer exceptions are swallowed (with a console warning in
 // browsers that have one) — a buggy companion must never break the
@@ -55,7 +55,7 @@ let publish (moduleId: string) (model: obj) =
                 log.Warn $"observer swallowed: {ex.Message}"
             with _ ->
                 ()
-// ─── Inspectable state (Phase 536) ──────────────────────────────
+// ─── Inspectable state ──────────────────────────────────────────
 //
 // The latest `UiStateReport` per module, for modules that declared a
 // projector via `ClientModule.withInspectState`. Kept beside the
@@ -71,18 +71,19 @@ let publish (moduleId: string) (model: obj) =
 
 let private reports = Dictionary<string, Lazy<UiStateReport>>()
 
-/// Phase 536 — the shell's publish point: record the module's latest
-/// inspect-state report (when it declared a projector), then notify
-/// every observer exactly as `publish` does. The report is recorded
-/// first so an observer that reads `tryInspect` sees the new state.
-let publishState (inspect: (obj -> UiStateReport) option) (moduleId: string) (model: obj) =
+/// The shell's publish point: record the module's latest inspect-state
+/// report (when it declared a projector, already over this model), then
+/// notify every observer exactly as `publish` does. The report is
+/// recorded first so an observer that reads `tryInspect` sees the new
+/// state.
+let publishState (inspect: (unit -> UiStateReport) option) (moduleId: string) (model: obj) =
     match inspect with
-    | Some project -> reports[moduleId] <- lazy (project model)
+    | Some project -> reports[moduleId] <- lazy (project ())
     | None -> ()
 
     publish moduleId model
 
-/// Phase 536 — the latest inspect-state report the named module
+/// The latest inspect-state report the named module
 /// published, or `None` when it declares no observable state (never
 /// called `withInspectState`) or has not been updated since the shell
 /// started. A projector that throws is reported as `None`, with a

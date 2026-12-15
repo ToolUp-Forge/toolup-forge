@@ -39,15 +39,11 @@ let private erasedModule (id: string) (name: string) : ErasedModule = {
         Icon = Unchecked.defaultof<ReactElement>
         Pages = []
     }
-    Init = fun _ -> box (), []
-    Update = fun _ state -> state, []
-    View = None
-    PageViews = None
+    Child = Unchecked.defaultof<_>
+    PageRoutes = None
     NeedsData = None
     NeedsDataKeys = None
     DataTypes = []
-    ProvidesProcessedData = None
-    ProvidesNarrative = None
     Config = None
     FeatureFlags = []
     Availability = Always
@@ -62,7 +58,6 @@ let private erasedModule (id: string) (name: string) : ErasedModule = {
     ActionKeys = None
     Visibility = Visibility.visibleToAll
     EventSubscriptions = Map.empty
-    InspectState = None
 }
 
 /// Resolve a registered server module's id the way `addModule` does, so

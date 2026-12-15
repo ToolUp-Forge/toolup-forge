@@ -153,18 +153,14 @@ let private referenceClient () : ErasedModule = {
             }
         ]
     }
-    Init = fun _ -> box (), []
-    Update = fun _ state -> state, []
-    View = None
-    PageViews = None
+    Child = Unchecked.defaultof<_>
+    PageRoutes = None
     NeedsData = Some(fun has -> has "SalesData")
     // Phase 621 — the enumerable half of the gate, declared beside the
     // predicate so the descriptor has a declaration to report rather than
     // only the opaque note.
     NeedsDataKeys = Some [ "SalesData" ]
     DataTypes = []
-    ProvidesProcessedData = None
-    ProvidesNarrative = None
     Config = Some configSchema
     FeatureFlags = [
         {
@@ -190,7 +186,6 @@ let private referenceClient () : ErasedModule = {
     ActionKeys = Some [ "apply-budget" ]
     Visibility = Visibility.visibleToAll
     EventSubscriptions = Map.ofList [ "sales.refreshed", (fun (_: string) -> box ()) ]
-    InspectState = None
 }
 
 /// Phase 621 — the same registration with all three declarations absent.
@@ -211,14 +206,10 @@ let private undeclaredClient () : ErasedModule = {
 /// it.
 type private RegistrationWithNewField = {
     Definition: obj
-    Init: obj
-    Update: obj
-    View: obj
-    PageViews: obj
+    Child: obj
+    PageRoutes: obj
     NeedsData: obj
     DataTypes: obj
-    ProvidesProcessedData: obj
-    ProvidesNarrative: obj
     Config: obj
     FeatureFlags: obj
     Availability: obj
@@ -298,14 +289,10 @@ let tests =
             // produce a label that is missing a declaration.
             let drifted: RegistrationWithNewField = {
                 Definition = null
-                Init = null
-                Update = null
-                View = null
-                PageViews = null
+                Child = null
+                PageRoutes = null
                 NeedsData = null
                 DataTypes = null
-                ProvidesProcessedData = null
-                ProvidesNarrative = null
                 Config = null
                 FeatureFlags = null
                 Availability = null

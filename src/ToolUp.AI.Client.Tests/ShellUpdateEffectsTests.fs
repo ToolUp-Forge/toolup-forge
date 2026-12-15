@@ -104,10 +104,17 @@ let private counterModule (id: string) =
 let private shellModel (activeId: string) (states: (string * obj) list) : Client.Model = {
     ActiveModuleId = activeId
     ActivePageRoute = None
-    Hosts =
-        states
-        |> List.map (fun (id, state) -> id, ({ State = state; Generation = 0 }: ModuleHost))
-        |> Map.ofList
+    Children = {
+        Slots =
+            states
+            |> List.map (fun (id, state) ->
+                id,
+                {
+                    Incarnation = 1
+                    Status = ChildStatus.Ready state
+                })
+            |> Map.ofList
+    }
     AccessibleModules = None
     ShowAllModules = false
     ModuleConfigs = Map.empty
@@ -301,7 +308,7 @@ let private detailOf (loop: ShellLoop) =
     |> Option.map (fun s -> (unbox<ReadModel> s).Detail)
 
 let private homeOf (loop: ShellLoop) =
-    (loop.Model.Hosts |> Map.find homeId).State |> unbox<HomeModel>
+    loop.Model |> Client.moduleState homeId |> Option.get |> unbox<HomeModel>
 
 let private tablesAsked (inFlight: ReadsInFlight) =
     inFlight |> Seq.map fst |> Seq.sort |> List.ofSeq
@@ -364,10 +371,17 @@ let tests =
                 let published = recordPublishes ()
                 let before = shellModel id [ id, box { Count = 0 } ]
 
-                let after, _ = update [ erased ] (Client.ModuleMsg(id, box Increment)) before
+                let after, _ =
+                    update [ erased ] (Client.ModuleMsg(Composition.toIncarnation id 1 (box Increment))) before
+
                 Expect.equal (List.ofSeq published) [] "update itself publishes nothing"
 
-                Client.observeModuleStates [ erased ] (Client.ModuleMsg(id, box Increment)) before.Hosts after
+                Client.observeModuleStates
+                    [ erased ]
+                    (Client.ModuleMsg(Composition.toIncarnation id 1 (box Increment)))
+                    before.Children
+                    after
+
                 Expect.equal (List.ofSeq published) [ id ] "the hook publishes the changed module once")
 
             testCase
@@ -384,7 +398,7 @@ let tests =
                     Client.observeModuleStates
                         [ erased ]
                         (Client.ModuleActionReceived(target, "inc", ""))
-                        before.Hosts
+                        before.Children
                         afterAction
 
                     let afterEvent, _ =
@@ -393,7 +407,7 @@ let tests =
                     Client.observeModuleStates
                         [ erased ]
                         (Client.ModuleEventPublished("test1069.topic", ""))
-                        afterAction.Hosts
+                        afterAction.Children
                         afterEvent
 
                     // An action no decoder accepts leaves the state untouched.
@@ -403,7 +417,7 @@ let tests =
                     Client.observeModuleStates
                         [ erased ]
                         (Client.ModuleActionReceived(target, "unknown", ""))
-                        afterEvent.Hosts
+                        afterEvent.Children
                         afterDropped
 
                     Expect.equal (List.ofSeq published) [ target; target ] "two state changes, two publishes")
@@ -556,7 +570,7 @@ let tests =
                 // What a denied route leaves: the module active, with no state.
                 let denied = ShellLoop(modules, shellModel readId [])
                 denied.Send answerMsg
-                Expect.isTrue denied.Model.Hosts.IsEmpty "a message with no state to land on changes nothing")
+                Expect.isTrue denied.Model.Children.Slots.IsEmpty "a message with no state to land on changes nothing")
 
             testCase "a publish then a navigate opens the table, from a module never opened" (fun () ->
                 let inFlight = ReadsInFlight()
@@ -658,7 +672,7 @@ let tests =
                 loop.Send(Client.ModuleEventPublished(catalogTopic, "wake"))
 
                 let seen =
-                    ((loop.Model.Hosts |> Map.find catalogId).State |> unbox<CatalogModel>).Seen
+                    (loop.Model |> Client.moduleState catalogId |> Option.get |> unbox<CatalogModel>).Seen
 
                 Expect.equal seen.Locale "fr-FR" "the module was initialised under the session's locale"
 

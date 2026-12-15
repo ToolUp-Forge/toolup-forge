@@ -3,7 +3,7 @@
 
 module ToolUp.AI.Client.Tests.DataManagerTemplateProcessedDataTests
 
-// ─── Phase 901 — the data-manager template publishes processed data ───
+// ─── The data-manager template publishes processed data ───────────────
 //
 // `templates/platformsdk-datamanager/MyDataManager` fills the shell's
 // data-manager slot (docs/platform/modules.md, "Replacing a built-in —
@@ -13,8 +13,7 @@ module ToolUp.AI.Client.Tests.DataManagerTemplateProcessedDataTests
 // data module sees only what the filling module provides via
 // `ClientModule.withProcessedData` — so a data-manager replacement that
 // omits it leaves the rest of the shell blind the moment it mounts.
-// Phase 879 wrote that contract and left a comment on the template
-// naming the gap; this phase closes the gap and gates it here.
+// This pack gates that the template declares it.
 //
 // This drives the template's REAL `init` / `update` / `register()`
 // through `ModuleHarness`, exactly as `ModuleViewA11yTests` does for
@@ -41,10 +40,9 @@ module ToolUp.AI.Client.Tests.DataManagerTemplateProcessedDataTests
 // faithful instantiation rather than a stand-in.
 //
 // Go-red proof (recorded here rather than reproduced as a second test):
-// before this phase, `ClientView.register ()` never called
-// `ClientModule.withProcessedData`, so `erased.ProvidesProcessedData`
-// was `None` and the first case below failed with exactly the message
-// it asserts. Removing the `|> ClientModule.withProcessedData _.Processed`
+// without `ClientModule.withProcessedData` in `ClientView.register ()`,
+// the module's view exposes no processed data and the first case below
+// fails with exactly the message it asserts. Removing the `|> ClientModule.withProcessedData _.Processed`
 // line from `ClientView.fs` reproduces that red; restoring it (and
 // keeping `ClientModel.fs`'s `Processed` field / `IngestSucceeded`
 // handling) is what turns this pack green again.
@@ -72,13 +70,21 @@ let private sampleResponse: IngestResponse = {
     Processed = sampleProcessed
 }
 
+/// What the registered module's view exposes as processed data after the
+/// template's `IngestSucceeded`.
+let private publishedAfterIngest () : ProcessedFileEntry list =
+    let harness =
+        (fromUnitInit MyDataManager.ClientModel.init MyDataManager.ClientModel.update)
+            .Dispatch(MyDataManager.ClientModel.Msg.IngestSucceeded sampleResponse)
+
+    let erased = MyDataManager.ClientView.register ()
+    (erased.Child.View(box harness.Model)).ProcessedData()
+
 let tests =
     testList "DataManagerTemplateProcessedData" [
         testCase "register() declares ClientModule.withProcessedData" (fun () ->
-            let erased = MyDataManager.ClientView.register ()
-
-            Expect.isTrue
-                erased.ProvidesProcessedData.IsSome
+            Expect.isFalse
+                (List.isEmpty (publishedAfterIngest ()))
                 "MyDataManager.ClientView.register() does not declare ClientModule.withProcessedData \
                  — once this module fills the data-manager shell slot (SlotFill.External), every \
                  other data module sees NOTHING, because the shell aggregates processed data only \
@@ -86,27 +92,10 @@ let tests =
                  built-in — shell slots\", the data-manager slot contract).")
 
         testCase "the extractor publishes what IngestSucceeded recorded" (fun () ->
-            let harness =
-                (fromUnitInit MyDataManager.ClientModel.init MyDataManager.ClientModel.update)
-                    .Dispatch(MyDataManager.ClientModel.Msg.IngestSucceeded sampleResponse)
-
-            let erased = MyDataManager.ClientView.register ()
-
-            match erased.ProvidesProcessedData with
-            | None -> failwith "unreachable — covered by the case above"
-            | Some getter ->
-                let entries = getter (box harness.Model)
-
-                Expect.isFalse
-                    (List.isEmpty entries)
-                    "MyDataManager declares withProcessedData but it returned no entries after \
-                     IngestSucceeded — the extractor is not reading the field IngestSucceeded \
-                     populates."
-
-                Expect.isTrue
-                    (List.contains sampleProcessed entries)
-                    "MyDataManager published entries that do not match the ProcessedFileEntry the \
-                     (simulated) server returned from Ingest — the client must carry the server's \
-                     envelope through unchanged (ProcessedDataCodec.encode is a server-tier concern; \
-                     the shared/client tier carries no JSON codec of its own).")
+            Expect.isTrue
+                (List.contains sampleProcessed (publishedAfterIngest ()))
+                "MyDataManager published entries that do not match the ProcessedFileEntry the \
+                 (simulated) server returned from Ingest — the client must carry the server's \
+                 envelope through unchanged (ProcessedDataCodec.encode is a server-tier concern; \
+                 the shared/client tier carries no JSON codec of its own).")
     ]

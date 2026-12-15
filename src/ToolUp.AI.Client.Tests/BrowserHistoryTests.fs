@@ -217,7 +217,7 @@ let private settle (config: ClientConfig) (modules: ErasedModule list) (model: C
     let waiting = {
         model with
             InitPhase = Client.Prefetching
-            Hosts = Map.empty
+            Children = ChildrenState.empty
     }
 
     let configs, _ =
@@ -253,7 +253,7 @@ let tests =
                     Expect.equal next.ActivePageRoute (Some page.Route) $"{page.Title}: on the page clicked"
 
                     Expect.isTrue
-                        (inspector.PageViews.Value.ContainsKey page.Route)
+                        (inspector.PageRoutes.Value |> List.contains page.Route)
                         $"{page.Title}: and the route has a view")
 
             testCase "a route the sidebar could not address is refused at registration" (fun () ->
@@ -289,7 +289,7 @@ let tests =
                     |> ClientModule.withId "lone"
                     |> ClientModule.register
 
-                Expect.isTrue registered.PageViews.IsSome "registers as before")
+                Expect.isTrue registered.PageRoutes.IsSome "registers as before")
         ]
 
         testList "the URL" [
@@ -421,7 +421,7 @@ let tests =
                     let model = boot on modules
 
                     Expect.equal model.ActiveModuleId "reports" "the URL's module"
-                    Expect.isTrue (model.Hosts |> Map.containsKey "reports") "initialised"
+                    Expect.isTrue (Client.moduleState "reports" model).IsSome "initialised"
                     Expect.equal (List.ofSeq inits) [ "reports" ] "and only it")
 
             testCase "a URL restores a page, and the first mount keeps it"
@@ -459,7 +459,7 @@ let tests =
                     let model = boot on modules
 
                     Expect.equal model.ActiveModuleId "secret" "the selection moves, so the denial can name it"
-                    Expect.isEmpty (Map.toList model.Hosts) "the module holds no state"
+                    Expect.isEmpty (Map.toList model.Children.Slots) "the module holds no state"
                     Expect.isEmpty (List.ofSeq inits) "and its Init never ran")
 
             testCase "a Back onto such a view is refused the same way"
@@ -473,7 +473,7 @@ let tests =
                     forward browser
 
                     Expect.equal (activeView shell) "secret" "the selection moves"
-                    Expect.isFalse ((shell.Model()).Hosts |> Map.containsKey "secret") "no state"
+                    Expect.isFalse (Client.moduleState "secret" (shell.Model())).IsSome "no state"
                     Expect.isEmpty (List.ofSeq inits) "no Init"
                     shell.Stop())
         ]
@@ -504,7 +504,7 @@ let tests =
                     let waiting = {
                         boot gated modules with
                             InitPhase = Client.Prefetching
-                            Hosts = Map.empty
+                            Children = ChildrenState.empty
                     }
 
                     let configs, _ =
@@ -515,13 +515,13 @@ let tests =
 
                     Expect.equal promoted.InitPhase Client.Ready "promoted with the team still unknown"
                     Expect.equal promoted.ActiveModuleId "reports" "the view is held, not sent to the landing"
-                    Expect.isFalse (promoted.Hosts |> Map.containsKey "reports") "the guard holds its Init back"
+                    Expect.isFalse (Client.moduleState "reports" promoted).IsSome "the guard holds its Init back"
 
                     let withTeam, _ =
                         Client.update gated bus modules (Client.ActiveTeamLoaded(Some "team-1")) promoted
 
                     Expect.equal withTeam.ActiveModuleId "reports" "the URL's view stands"
-                    Expect.isTrue (withTeam.Hosts |> Map.containsKey "reports") "and is mounted now")
+                    Expect.isTrue (Client.moduleState "reports" withTeam).IsSome "and is mounted now")
 
             testCase "a redirect replaces the entry rather than adding one"
             <| fun () ->
@@ -711,7 +711,7 @@ let tests =
 
                     Expect.equal settled.InitPhase Client.Ready "promoted"
                     Expect.equal settled.ActiveModuleId "secret" "the selection moves, so the denial can name it"
-                    Expect.isFalse (settled.Hosts |> Map.containsKey "secret") "the module holds no state"
+                    Expect.isFalse (Client.moduleState "secret" settled).IsSome "the module holds no state"
                     Expect.isFalse (inits.Contains "secret") "and its Init never ran")
 
             for failure in [ "quota"; "denied" ] do

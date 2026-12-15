@@ -167,11 +167,20 @@ let private shellScopeTests =
                     0
                     "NO module render: its state did not move"
 
-        testCase "the chrome's comparison masks Hosts and nothing else" (fun () ->
+        testCase "the chrome's comparison masks Children and nothing else" (fun () ->
             let m: Client.Model = {
                 ActiveModuleId = "m"
                 ActivePageRoute = None
-                Hosts = Map.ofList [ "m", ({ State = box 1; Generation = 0 }: ModuleHost) ]
+                Children = {
+                    Slots =
+                        Map.ofList [
+                            "m",
+                            {
+                                Incarnation = 1
+                                Status = ChildStatus.Ready(box 1)
+                            }
+                        ]
+                }
                 AccessibleModules = None
                 ShowAllModules = false
                 ModuleConfigs = Map.empty
@@ -196,7 +205,14 @@ let private shellScopeTests =
 
             let moduleOnly = {
                 m with
-                    Hosts = m.Hosts |> Map.add "m" { State = box 2; Generation = 0 }
+                    Children = {
+                        Slots =
+                            m.Children.Slots
+                            |> Map.add "m" {
+                                Incarnation = 1
+                                Status = ChildStatus.Ready(box 2)
+                            }
+                    }
             }
 
             let chromeToo = {
@@ -204,7 +220,7 @@ let private shellScopeTests =
                     ShowAllModules = true
             }
 
-            Expect.isTrue (Client.chromeSliceEqual m moduleOnly) "a Hosts-only change is not a chrome change"
+            Expect.isTrue (Client.chromeSliceEqual m moduleOnly) "a Children-only change is not a chrome change"
             Expect.isFalse (Client.chromeSliceEqual m chromeToo) "any other field is"
 
             Expect.isFalse
