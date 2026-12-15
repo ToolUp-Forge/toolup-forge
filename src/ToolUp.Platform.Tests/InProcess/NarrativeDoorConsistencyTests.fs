@@ -1101,5 +1101,163 @@ let private nonVacuityTests =
         }
     ]
 
+// ─── The notes' wording ─────────────────────────────────────────────
+
+let private secretRef = "fact-secret"
+let private costRef = "fact-cost-q1"
+let private headRef = "fact-revenue-q1-r2"
+
+/// A Fact the gate clears and that has been restated, a Fact cleared and
+/// restated with no head to name, a view point and a Fact the gate restricts,
+/// and a figure citing nothing.
+let private noted: Figure list = [
+    {
+        Label = "alpha"
+        Value = "1,101"
+        Reference = Some factRef
+    }
+    {
+        Label = "echo"
+        Value = "5,505"
+        Reference = Some costRef
+    }
+    {
+        Label = "charlie"
+        Value = "3,303"
+        Reference = Some viewRef
+    }
+    {
+        Label = "foxtrot"
+        Value = "6,606"
+        Reference = Some secretRef
+    }
+    {
+        Label = "delta"
+        Value = "4,404"
+        Reference = None
+    }
+]
+
+let private restricting = Map.ofList [ viewRef, policy; secretRef, policy ]
+
+/// The fact tier's lineage-head read reporting `factRef` restated by
+/// `headRef` and `costRef` restated with no head to name.
+let private restating =
+    { new IFactLineageHeads with
+        member _.Superseded(_, factIds) =
+            Map.ofList [ factRef, Some headRef; costRef, None ]
+            |> Map.filter (fun id _ -> List.contains id factIds)
+            |> async.Return
+    }
+
+/// The heading and the line of each callout of the section `id` of
+/// `document`, or `None` when it has no such section.
+let private noteOf (id: string) (document: NarrativeDocument) : (string * string list) option =
+    document.Sections
+    |> List.tryFind (fun section -> section.Id = id)
+    |> Option.map (fun section ->
+        section.Heading,
+        section.Elements
+        |> List.collect (function
+            | Callout(_, spans) -> [
+                spans
+                |> List.map (function
+                    | InlineSpan.Text text -> text
+                    | other -> failtestf "a note line is text, got %A" other)
+                |> String.concat ""
+              ]
+            | _ -> []))
+
+/// The value each `Metric` span of `document` states, by its label.
+let private statedValues (document: NarrativeDocument) : Map<string, string> =
+    document.Sections
+    |> List.collect _.Elements
+    |> List.collect (function
+        | Paragraph spans ->
+            spans
+            |> List.choose (function
+                | Metric(label, value, _) -> Some(label, value)
+                | _ -> None)
+        | _ -> [])
+    |> Map.ofList
+
+/// The English the notes are written in, pinned before the wording moved.
+let private englishWithheld =
+    "Withheld values",
+    [
+        $"Citation {viewRef} — computed, but not disclosable under policy {policy}."
+        $"Fact {secretRef} — computed, but not disclosable under policy {policy}."
+    ]
+
+let private englishRestated =
+    "Restated figures",
+    [
+        $"Fact {factRef} has since been restated; the current figure is Fact {headRef}."
+        $"Fact {costRef} has since been restated."
+    ]
+
+/// The published page's read of `noted` with the lineage heads composed: the
+/// document it served.
+let private servedNoted () : NarrativeDocument =
+    let narratives = InMemoryNarrativeStore() :> INarrativeStore
+    let s = ServiceCollection()
+    s.AddSingleton<INarrativeStore>(narratives) |> ignore
+    s.AddSingleton<ICitationDisclosureGate>(preset restricting) |> ignore
+    s.AddSingleton<IFactLineageHeads>(restating) |> ignore
+    let services = s.BuildServiceProvider() :> IServiceProvider
+
+    let reading = {
+        Document = narrativeOf noted
+        Storage = presetScope
+        Gate = None
+    }
+
+    let tag = "run:doors"
+
+    let id =
+        narratives.PublishTagged(reading.Storage.ScopeId, "Doors", None, reading.Document, [ tag ])
+        |> Async.RunSynchronously
+
+    ignore id
+
+    match
+        PublicationRead.latestNarrativeIn
+            services
+            (Some(scopeOf reading))
+            (audience reading)
+            "reports/latest"
+            tag
+            publicationReader
+        |> Async.RunSynchronously
+    with
+    | PublicationNarrative.Served(_, document, _) -> document
+    | other -> failtestf "the page must serve the narrative, got %A" other
+
+let private wordingTests =
+    testList "the notes' wording" [
+        test "the English the notes are written in is today's, byte for byte" {
+            let document = servedNoted ()
+
+            Expect.equal
+                (noteOf "withheld-values" document
+                 |> Option.map (fun (h, lines) -> h, List.sort lines))
+                (Some englishWithheld)
+                "the withheld-values note"
+
+            Expect.equal
+                (noteOf "restated-figures" document
+                 |> Option.map (fun (h, lines) -> h, List.sort lines))
+                (Some(fst englishRestated, List.sort (snd englishRestated)))
+                "the restated-figures note"
+
+            Expect.equal (statedValues document).["alpha"] "1,101 (restated)" "the restated marker"
+        }
+    ]
+
 let tests =
-    testList "Every narrative door withholds and names alike" [ caseTests; realGateTests; nonVacuityTests ]
+    testList "Every narrative door withholds and names alike" [
+        caseTests
+        realGateTests
+        nonVacuityTests
+        wordingTests
+    ]
