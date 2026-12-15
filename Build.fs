@@ -2679,7 +2679,7 @@ let main args =
     //        the snapshot's release); `… --toolup-version <v>` restores a
     //        PUBLISHED ToolUp release from nuget.org instead of packing the tree
     //        (how a past release is shown red or green).
-    let fuaranCoBuildVersion = "0.0.0-fuarancobuild"
+    let publishedConsumerBuildVersion = "0.0.0-publishedconsumerbuild"
 
     /// Twelve hex digits of this checkout's path: a gate's scratch directory
     /// outside the repository carries it, so two worktrees never share one.
@@ -2690,7 +2690,7 @@ let main args =
         |> System.Convert.ToHexString
         |> _.Substring(0, 12).ToLowerInvariant()
 
-    let fuaranCoBuildRoots = [
+    let publishedConsumerBuildRoots = [
         "src/ToolUp.Facts.Server/ToolUp.Facts.Server.fsproj"
         "src/ToolUp.Facts.Client/ToolUp.Facts.Client.fsproj"
     ]
@@ -2701,10 +2701,10 @@ let main args =
         let ui =
             uiVersion |> Option.defaultValue (readFuaranSnapshot fuaranFloorsFile).Release
 
-        let feedDir = Path.Combine(root, "obj", "fuaran-cobuild-feed")
-        let packages = Path.Combine(root, "obj", "fuaran-cobuild-packages")
+        let feedDir = Path.Combine(root, "obj", "fuaran-publishedconsumerbuild-feed")
+        let packages = Path.Combine(root, "obj", "fuaran-publishedconsumerbuild-packages")
 
-        let scratch = Scratch.root ("toolup-fuaran-cobuild-" + checkoutKey)
+        let scratch = Scratch.root ("toolup-fuaran-publishedconsumerbuild-" + checkoutKey)
 
         // The tool resolver cache is machine-wide (`~/.dotnet/toolResolverCache`)
         // and records the path a local tool was restored to. Restored under this
@@ -2778,7 +2778,7 @@ let main args =
                                         let rel = inc.Value.Replace('\\', Path.DirectorySeparatorChar)
                                         walk (Path.GetFullPath(Path.Combine(Path.GetDirectoryName proj, rel)))
 
-                    for r in fuaranCoBuildRoots do
+                    for r in publishedConsumerBuildRoots do
                         walk (Path.GetFullPath(Path.Combine(root, r)))
 
                     List.ofSeq seen
@@ -2790,14 +2790,14 @@ let main args =
                     Trace.tracefn
                         "▶ VerifyFuaranPublishedConsumerBuild: packing %s @ %s"
                         (Path.GetRelativePath(root, proj))
-                        fuaranCoBuildVersion
+                        publishedConsumerBuildVersion
 
                     Proc.exec
                         "dotnet"
                         [
                             "pack"
                             proj
-                            sprintf "-p:Version=%s" fuaranCoBuildVersion
+                            sprintf "-p:Version=%s" publishedConsumerBuildVersion
                             "-o"
                             feedDir
                             "--nologo"
@@ -2806,7 +2806,7 @@ let main args =
                     |> Proc.ensure
                     |> ignore
 
-                fuaranCoBuildVersion
+                publishedConsumerBuildVersion
 
         // Evict the throwaway version only; the folder is this checkout's own.
         Directory.ensure packages
@@ -2839,7 +2839,7 @@ let main args =
         )
 
         File.WriteAllText(
-            Path.Combine(serverDir, "CoBuild.Server.fsproj"),
+            Path.Combine(serverDir, "PublishedConsumerBuild.Server.fsproj"),
             FuaranOneVersionPerFamily.PublishedConsumerBuild.serverProject toolUp ui
         )
 
@@ -2849,7 +2849,7 @@ let main args =
         )
 
         File.WriteAllText(
-            Path.Combine(clientDir, "CoBuild.Client.fsproj"),
+            Path.Combine(clientDir, "PublishedConsumerBuild.Client.fsproj"),
             FuaranOneVersionPerFamily.PublishedConsumerBuild.clientProject toolUp ui
         )
 

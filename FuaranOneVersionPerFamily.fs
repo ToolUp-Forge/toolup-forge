@@ -794,7 +794,7 @@ module PublishedConsumerBuild =
 
     let serverSource: string =
         String.concat "\n" [
-            "module CoBuild.Server"
+            "module PublishedConsumerBuild.Server"
             ""
             "open Fuaran.UI"
             "open Fuaran.UI.Types"
@@ -826,7 +826,7 @@ module PublishedConsumerBuild =
 
     let clientSource: string =
         String.concat "\n" [
-            "module CoBuild.Client"
+            "module PublishedConsumerBuild.Client"
             ""
             "open Fuaran.UI"
             "open Fuaran.UI.Types"
@@ -853,7 +853,7 @@ module PublishedConsumerBuild =
     /// The server half is run as well as built: .NET binds a member at first call,
     /// so a substrate mismatch the compiler never touched surfaces when the page is
     /// rendered and encoded.
-    let serverAssembly = "bin/Debug/net10.0/CoBuild.Server.dll"
+    let serverAssembly = "bin/Debug/net10.0/PublishedConsumerBuild.Server.dll"
 
     /// Whether a failed step's output is the substrate-mismatch class this probe
     /// exists for, so a red run says so rather than leaving a reader to grep. Three

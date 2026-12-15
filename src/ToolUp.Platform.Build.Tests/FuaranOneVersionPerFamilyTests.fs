@@ -602,13 +602,14 @@ let tests =
                     "no own feed when not packed")
 
             testCase "each half pins the versions it is given and refuses a silent downgrade" (fun () ->
-                let server = PublishedConsumerBuild.serverProject "0.0.0-cobuild" "0.97.0"
+                let server =
+                    PublishedConsumerBuild.serverProject "0.0.0-publishedconsumerbuild" "0.97.0"
 
                 for id in PublishedConsumerBuild.serverPackages do
                     Expect.stringContains server (sprintf "Include=\"%s\"" id) id
 
                 Expect.stringContains server "Version=\"0.97.0\"" "the UI version"
-                Expect.stringContains server "Version=\"0.0.0-cobuild\"" "the ToolUp version"
+                Expect.stringContains server "Version=\"0.0.0-publishedconsumerbuild\"" "the ToolUp version"
                 Expect.stringContains server "NU1605" "a downgrade is an error"
 
                 let client = PublishedConsumerBuild.clientProject "0.35.0" "0.98.1"
