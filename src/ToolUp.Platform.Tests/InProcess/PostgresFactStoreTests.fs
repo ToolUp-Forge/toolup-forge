@@ -907,6 +907,14 @@ let internal joinFilterRows (planJson: string) : int64 =
     doc.RootElement.EnumerateArray()
     |> Seq.sumBy (fun entry -> walk (entry.GetProperty "Plan"))
 
+/// The index lists a probe by `index` may plan: a probe by the primary key
+/// is the same probe through the citation index, keyed (scope, fact_id) too.
+let internal byKey (table: string) (index: string) =
+    if index = table + "_pkey" then
+        [ [ index ]; [ Sql.citationIndexName table ] ]
+    else
+        [ [ index ] ]
+
 /// What a plan of `statement` examined: the indexes it read, the rows its
 /// scans touched, whether one was sequential, and the pages its scans read;
 /// printed, so a failing case shows its plan's figures.
@@ -3077,7 +3085,10 @@ let private liveTests (conn: string) =
 
                 Expect.isFalse analysed "the table's statistics were never gathered"
 
-                let probes = set [ table + "_pkey"; table + "_head_idx" ]
+                // The citation index is keyed (scope, fact_id) as the
+                // primary key is, so a probe through it is the same probe.
+                let probes =
+                    set [ table + "_pkey"; Sql.citationIndexName table; table + "_head_idx" ]
 
                 for (statement, smallPlan), (_, largePlan) in List.zip small large do
                     let smallRows = fst (touchedRows smallPlan)
@@ -3224,7 +3235,10 @@ let private liveTests (conn: string) =
                 let! scope = unseenScope table
                 let ids = [ for _ in 1..200 -> Guid.NewGuid().ToString("N") ]
                 let explain = explainList dataSource scope
-                let probes = set [ table + "_pkey"; table + "_head_idx" ]
+                // The citation index is keyed (scope, fact_id) as the
+                // primary key is, so a probe through it is the same probe.
+                let probes =
+                    set [ table + "_pkey"; Sql.citationIndexName table; table + "_head_idx" ]
 
                 for statement, sql, name in
                     [
@@ -3291,7 +3305,7 @@ let private liveTests (conn: string) =
 
                 for statement, index, indexes, rows, sequential, pages in measured do
                     Expect.isFalse sequential (statement + ": no sequential scan")
-                    Expect.equal indexes [ index ] (statement + ": the index on (scope, key) answers it")
+                    Expect.contains (byKey table index) indexes (statement + ": the index on (scope, key) answers it")
                     Expect.equal rows 1L (statement + ": the one stored row, and no other, is examined")
                     Expect.isLessThanOrEqual pages 10L (statement + ": a few pages, not the scope's")
 
@@ -3461,7 +3475,12 @@ let private liveTests (conn: string) =
 
                 for statement, index, indexes, rows, sequential, pages in measured do
                     Expect.isFalse sequential (statement + ": no sequential scan")
-                    Expect.equal indexes [ index ] (statement + ": the index on (scope, key) finds the row")
+
+                    Expect.contains
+                        (byKey table index)
+                        indexes
+                        (statement + ": the index on (scope, key) finds the row")
+
                     Expect.equal rows 1L (statement + ": the one stored row, and no other, is examined")
                     Expect.isLessThanOrEqual pages 10L (statement + ": a few pages, not the scope's")
 

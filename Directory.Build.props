@@ -1125,6 +1125,7 @@
     <ToolUpStripeVersion>0.3.2</ToolUpStripeVersion>
     <ToolUpWorkflowVersion>0.1.0-alpha</ToolUpWorkflowVersion>
     <ToolUpWebhooksVersion>0.2.0-alpha</ToolUpWebhooksVersion>
+    <ToolUpKnowledgeStoresVersion>0.1.0-alpha</ToolUpKnowledgeStoresVersion>
   </PropertyGroup>
   <PropertyGroup Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(ToolUpProjectRelativePath)', '^src/ToolUp\.Platform\.[^/]*/.*\z|^src/ToolUp\.AI\.[^/]*/.*\z|^src/ToolUp\.Algorithms\.[^/]*/.*\z|^src/ToolUp\.ArtefactSigning/.*\z|^src/ToolUp\.AssetStore/.*\z|^src/ToolUp\.BrandKit/.*\z|^src/ToolUp\.Cli/.*\z|^src/ToolUp\.Client\.ModelViewer/.*\z|^src/ToolUp\.Companions\.Isolation/.*\z|^src/ToolUp\.Facts\.[^/]*/.*\z|^src/ToolUp\.Forms\.[^/]*/.*\z|^src/ToolUp\.Graph\.[^/]*/.*\z|^src/ToolUp\.KnowledgeBase\.[^/]*/.*\z|^src/ToolUp\.Offline\.[^/]*/.*\z|^src/ToolUp\.OpenXml/.*\z|^src/ToolUp\.OpenXml\.[^/]*/.*\z|^src/ToolUp\.PublicRendering/.*\z|^src/ToolUp\.RAG\.[^/]*/.*\z|^src/ToolUp\.Remoting\.[^/]*/.*\z|^src/ToolUp\.Reporting\.[^/]*/.*\z|^src/ToolUp\.Scheduling\.[^/]*/.*\z|^src/ToolUp\.Sdk/.*\z|^src/ToolUp\.Tabular/.*\z|^src/ToolUp\.Voice\.[^/]*/.*\z|^src/Feliz\.[^/]*/.*\z|^src/AI\.Samples/.*\z|^src/AIExtensions/.*\z|^src/AICookbooks/.*\z|^src/ContentAuthoring/.*\z|^src/ExternalCompute/.*\z|^src/InterPlatform/.*\z'))">
     <ToolUpVersionGroup>core</ToolUpVersionGroup>
@@ -1252,6 +1253,9 @@
   <PropertyGroup Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(ToolUpProjectRelativePath)', '^src/Webhooks/.*\z'))">
     <ToolUpVersionGroup>webhooks</ToolUpVersionGroup>
   </PropertyGroup>
+  <PropertyGroup Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(ToolUpProjectRelativePath)', '^src/KnowledgeStores/.*\z'))">
+    <ToolUpVersionGroup>knowledge-stores</ToolUpVersionGroup>
+  </PropertyGroup>
   <PropertyGroup>
     <Version Condition="'$(ToolUpVersionGroup)' == 'ai-providers'">$(ToolUpAIProvidersVersion)</Version>
     <Version Condition="'$(ToolUpVersionGroup)' == 'algorithm-providers'">$(ToolUpAlgorithmProvidersVersion)</Version>
@@ -1294,6 +1298,7 @@
     <Version Condition="'$(ToolUpVersionGroup)' == 'stripe'">$(ToolUpStripeVersion)</Version>
     <Version Condition="'$(ToolUpVersionGroup)' == 'workflow'">$(ToolUpWorkflowVersion)</Version>
     <Version Condition="'$(ToolUpVersionGroup)' == 'webhooks'">$(ToolUpWebhooksVersion)</Version>
+    <Version Condition="'$(ToolUpVersionGroup)' == 'knowledge-stores'">$(ToolUpKnowledgeStoresVersion)</Version>
   </PropertyGroup>
   <PropertyGroup Condition="'$(TOOLUP_RELEASE_PRERELEASE)' != '' And '$(ToolUpVersionGroup)' != '' And '$(ToolUpVersionGroup)' != 'core'">
     <IsPackable>false</IsPackable>

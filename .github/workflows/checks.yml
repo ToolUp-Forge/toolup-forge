@@ -724,7 +724,7 @@ jobs:
           # in the full lane. `dotnet run -- Gate --check` refuses a drift
           # between this number and the manifest, and `Gate --render`
           # rewrites it; a new row moves it without a hand count.
-          EXPECTED_PACKS: 61
+          EXPECTED_PACKS: 62
           # Part of the memory-headroom block above. VerifyAll builds
           # ONCE and then launches each pack's built dll directly, so
           # the per-pack inner builds this originally guarded
@@ -1515,8 +1515,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
+      # PostgreSQL 17 with the pgvector extension, pinned by digest as
+      # compose.parity.yml pins it: the knowledge chunk store's live list
+      # needs the extension, and the fact store's lists run on it unchanged.
       postgres:
-        image: postgres:16
+        image: pgvector/pgvector:pg17@sha256:cf134a767f474095eeba57e0117be8e568e011a63f33fbf252f14c9b760f8e6f
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -1528,6 +1531,7 @@ jobs:
           --health-retries 12
     env:
       TOOLUP_TEST_POSTGRES: Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=postgres
+      TOOLUP_PGVECTOR_CONNECTION_STRING: Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=postgres
     steps:
       - uses: actions/checkout@v6
 
@@ -1549,10 +1553,11 @@ jobs:
       - name: Create empty local-feed dir (CI workaround)
         run: mkdir -p ../../local-nuget-feed
 
-      - name: Build the Platform and CLI packs
+      - name: Build the Platform, CLI and KnowledgeStores packs
         run: |
           dotnet build src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj -c Debug
           dotnet build src/ToolUp.Cli.Tests/ToolUp.Cli.Tests.fsproj -c Debug
+          dotnet build src/KnowledgeStores/Postgres.Tests/ToolUp.KnowledgeStores.Postgres.Tests.fsproj -c Debug
 
       # The built dlls are invoked directly, as `cloud-parity` does: `dotnet
       # run --project` can hang before the suite starts. Each floor is a
@@ -1562,8 +1567,12 @@ jobs:
           # Counted on 2026-12-06: the Platform pack's Postgres lists hold 109
           # cases (the store's contract packs and specifics, and the
           # migration's 10), the CLI pack's 3. Unarmed, each passes none.
+          # Counted on 2026-12-15: the KnowledgeStores pack's live list holds
+          # 57 cases (the vector store, keyword index and scored
+          # pipeline contracts, the pushdown, storage, hybrid and plan cases).
           PLATFORM_MIN_PASSED: 100
           CLI_MIN_PASSED: 3
+          KNOWLEDGE_MIN_PASSED: 57
         run: |
           set -uo pipefail
           status=0
@@ -1588,7 +1597,7 @@ jobs:
             errored=$(printf '%s' "${summary}" | grep -oE '[0-9]+ errored' | grep -oE '[0-9]+')
 
             if [ "${passed}" -lt "${floor}" ]; then
-              echo "::error::The ${name} pack passed ${passed} Postgres case(s); its floor is ${floor}. The live leg did not arm (it fell back to Pending) or a list vanished: check that the service is healthy and TOOLUP_TEST_POSTGRES reached the process."
+              echo "::error::The ${name} pack passed ${passed} Postgres case(s); its floor is ${floor}. The live leg did not arm (it fell back to Pending) or a list vanished: check that the service is healthy and the job's connection variables reached the process."
               status=1
             fi
             if [ "${failed}" -ne 0 ] || [ "${errored}" -ne 0 ]; then
@@ -1599,4 +1608,5 @@ jobs:
 
           run_pack platform src/ToolUp.Platform.Tests/bin/Debug/net10.0/ToolUp.Platform.Tests.dll "PostgresFactStore (live)" "${PLATFORM_MIN_PASSED}"
           run_pack cli src/ToolUp.Cli.Tests/bin/Debug/net10.0/ToolUp.Cli.Tests.dll "the task over a composed provider (live)" "${CLI_MIN_PASSED}"
+          run_pack knowledge src/KnowledgeStores/Postgres.Tests/bin/Debug/net10.0/ToolUp.KnowledgeStores.Postgres.Tests.dll "PostgresKnowledgeChunkStore (live)" "${KNOWLEDGE_MIN_PASSED}"
           exit "${status}"

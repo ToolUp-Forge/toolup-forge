@@ -369,6 +369,14 @@
       "projects": [
         "src/Webhooks/**"
       ]
+    },
+    {
+      "id": "knowledge-stores",
+      "property": "ToolUpKnowledgeStoresVersion",
+      "version": "0.1.0-alpha",
+      "projects": [
+        "src/KnowledgeStores/**"
+      ]
     }
   ]
 }

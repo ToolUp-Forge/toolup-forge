@@ -114,6 +114,7 @@
         <ProjectReference Include="..\ToolUp.Experiments.Server\ToolUp.Experiments.Server.fsproj" ReferenceOutputAssembly="false" />
         <ProjectReference Include="..\ExternalCompute\ToolUp.ExternalCompute.Http\ToolUp.ExternalCompute.Http.fsproj" ReferenceOutputAssembly="false" />
         <ProjectReference Include="..\FactStores\Postgres\PostgresFactStore.fsproj" ReferenceOutputAssembly="false" />
+        <ProjectReference Include="..\KnowledgeStores\Postgres\ToolUp.KnowledgeStores.Postgres.fsproj" ReferenceOutputAssembly="false" />
         <ProjectReference Include="..\ToolUp.Facts.Client\ToolUp.Facts.Client.fsproj" ReferenceOutputAssembly="false" />
         <ProjectReference Include="..\ToolUp.Facts.Core\ToolUp.Facts.Core.fsproj" ReferenceOutputAssembly="false" />
         <ProjectReference Include="..\ToolUp.Facts.Presentation\ToolUp.Facts.Presentation.fsproj" ReferenceOutputAssembly="false" />

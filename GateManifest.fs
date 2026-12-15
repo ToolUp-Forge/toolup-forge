@@ -485,6 +485,14 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
         "src/FeatureFlagProviders/ToolUp.FeatureFlagProviders.Tests/ToolUp.FeatureFlagProviders.Tests.fsproj"
         [ Input.Tree ]
     pack "Media" "src/Media/ToolUp.Media.Tests/ToolUp.Media.Tests.fsproj" [ Input.Tree ]
+    // The knowledge chunk store: its live arm needs a server with pgvector,
+    // which the `postgres-live` job provides.
+    pack
+        "KnowledgeStores"
+        "src/KnowledgeStores/Postgres.Tests/ToolUp.KnowledgeStores.Postgres.Tests.fsproj"
+        (env [ "TOOLUP_PGVECTOR_CONNECTION_STRING" ])
+    |> seed (seconds 10.)
+    |> also (Site.Ci PostgresLiveJob)
 
     // ── The legs `VerifyAll` runs after the packs ──────────────────────
     // Every `*.Tests.fsproj` is a pack row or a named exclusion. Pure file

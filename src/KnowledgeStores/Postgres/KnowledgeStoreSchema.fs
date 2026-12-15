@@ -1,0 +1,531 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
+
+/// The knowledge store's options, its tables and indexes, and the
+/// reconciliation it runs once at construction.
+///
+/// Two tables. `toolup_kb_chunk` holds one row per chunk: its text, its
+/// metadata, a stored `tsvector` generated from the text, and its embedding
+/// as `halfvec(N)` (or `vector(N)`, selectable). The searchable rows are
+/// indexed by partial HNSW, GIN and B-tree indexes that all carry the same
+/// predicate, `is_searchable AND deleted_at IS NULL`, which every search
+/// statement repeats so the planner can use them. `toolup_kb_chunk_citation`
+/// holds one row per reference a chunk cites, in any of the seven citation
+/// kinds, with the table-run watermark columns a reference to a view or a
+/// delegated row carries.
+///
+/// The citation join reads the fact table's `disclosure` and `is_head` for
+/// each cited fact. The covering index on `(scope, fact_id)` carrying both
+/// lets that join answer from the index alone; the fact store builds the same
+/// index, and this module builds it too when the store is composed over a
+/// fact table the fact store migrated earlier.
+module ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema
+
+open System
+open Npgsql
+open ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy
+
+/// What the store does to the schema at construction.
+type KnowledgeSchemaMode =
+    /// Create the extension, the tables and the indexes where absent
+    /// (serialised across processes by an advisory lock), and the fact
+    /// table's citation index where the fact table exists. Needs DDL rights.
+    | AutoMigrate
+    /// Verify the extension and both tables are present and the embedding
+    /// and text-search columns match the options; refuse to start otherwise.
+    /// For a role with no DDL grant, whose schema a migration tool provisions.
+    | VerifyOnly
+
+/// Companion configuration. Start from `KnowledgeStoreOptions.forDimensions`.
+type KnowledgeStoreOptions = {
+    /// The chunk table. Unqualified; validated as a plain SQL identifier,
+    /// since identifiers cannot be parameterised.
+    ChunkTable: string
+    /// The citation-edge table.
+    CitationTable: string
+    /// The fact table the citation join reads (`toolup_facts` by default),
+    /// or `None` for a store composed without the fact tier, whose citations
+    /// are then judged by the disclosure gate alone.
+    FactsTable: string option
+    /// The embedding width every vector written and every query must have.
+    Dimensions: int
+    /// `Halfvec` (the default) halves the index and heap bytes of an
+    /// embedding; `Vector` keeps full single precision.
+    Storage: EmbeddingStorage
+    /// The text-search configuration the stored `tsvector` and every keyword
+    /// query use. Baked into the generated column, so a change needs a new
+    /// table.
+    TextSearchConfiguration: string
+    /// HNSW graph degree.
+    HnswM: int
+    /// HNSW build-time candidate list.
+    HnswEfConstruction: int
+    /// `hnsw.ef_search`, set for each search's own transaction.
+    SearchWidth: int
+    /// How many candidates each leg of a search ranks before the page is cut
+    /// (at least the page size).
+    CandidatePool: int
+    /// The reciprocal-rank-fusion constant of the hybrid search.
+    RrfK: int
+    /// Re-run a dense search exactly, with no index, when the approximate
+    /// index returns a short page, so a selective filter never starves a
+    /// page the slice could fill.
+    ExactFallbackOnShortPage: bool
+    /// The metadata key whose value is the chunk's collection. A filter that
+    /// requires this key is answered through the `(scope, collection_id)`
+    /// index rather than the metadata containment test alone. `None` stores
+    /// no collection.
+    CollectionKey: string option
+    /// Schema reconciliation at construction.
+    SchemaMode: KnowledgeSchemaMode
+    /// Per-command timeout in seconds. `0` inherits the data source's.
+    CommandTimeoutSeconds: int
+}
+
+/// Defaults and validation for `KnowledgeStoreOptions`.
+[<RequireQualifiedAccess>]
+module KnowledgeStoreOptions =
+
+    /// The widest `halfvec` an HNSW index accepts.
+    [<Literal>]
+    let MaxHalfvecIndexDimensions = 4000
+
+    /// The widest `vector` an HNSW index accepts.
+    [<Literal>]
+    let MaxVectorIndexDimensions = 2000
+
+    /// `toolup_kb_chunk` and `toolup_kb_chunk_citation`, `halfvec` storage,
+    /// the `english` configuration, `m = 16`, `ef_construction = 64`,
+    /// `ef_search = 100`, a candidate pool of 64, `k = 60`, the exact
+    /// fallback on, no collection key, citations joined to `toolup_facts`,
+    /// `AutoMigrate`.
+    let forDimensions (dimensions: int) : KnowledgeStoreOptions = {
+        ChunkTable = "toolup_kb_chunk"
+        CitationTable = "toolup_kb_chunk_citation"
+        FactsTable = Some "toolup_facts"
+        Dimensions = dimensions
+        Storage = EmbeddingStorage.Halfvec
+        TextSearchConfiguration = "english"
+        HnswM = 16
+        HnswEfConstruction = 64
+        SearchWidth = 100
+        CandidatePool = 64
+        RrfK = 60
+        ExactFallbackOnShortPage = true
+        CollectionKey = None
+        SchemaMode = AutoMigrate
+        CommandTimeoutSeconds = 0
+    }
+
+    /// A plain unquoted SQL identifier: a leading letter or underscore, then
+    /// ASCII letters, digits or underscores, at most 63 bytes. Every name the
+    /// options carry is interpolated or cast, so this is the injection guard.
+    let isSafeIdentifier (name: string) : bool =
+        not (String.IsNullOrWhiteSpace name)
+        && name.Length <= 63
+        && name |> Seq.forall (fun c -> int c < 128)
+        && (Char.IsLetter name[0] || name[0] = '_')
+        && name |> Seq.forall (fun c -> Char.IsLetterOrDigit c || c = '_')
+
+    /// Bounds-check before any I/O, naming the offending field.
+    let validate (o: KnowledgeStoreOptions) : Result<unit, string> =
+        let maxIndexed =
+            match o.Storage with
+            | EmbeddingStorage.Halfvec -> MaxHalfvecIndexDimensions
+            | EmbeddingStorage.Vector -> MaxVectorIndexDimensions
+
+        let identifiers = [
+            "ChunkTable", Some o.ChunkTable
+            "CitationTable", Some o.CitationTable
+            "FactsTable", o.FactsTable
+            "TextSearchConfiguration", Some o.TextSearchConfiguration
+        ]
+
+        match
+            identifiers
+            |> List.tryFind (fun (_, v) -> v |> Option.exists (isSafeIdentifier >> not))
+        with
+        | Some(field, Some value) ->
+            Error(
+                sprintf
+                    "%s must be a plain SQL identifier (letter or underscore, then letters/digits/underscores, max 63 chars); got '%s'."
+                    field
+                    value
+            )
+        | _ when o.ChunkTable = o.CitationTable -> Error "ChunkTable and CitationTable must name different tables."
+        | _ when o.Dimensions < 1 || o.Dimensions > maxIndexed ->
+            Error(
+                sprintf
+                    "Dimensions must be in 1..%d for %A storage (the HNSW limit); got %d."
+                    maxIndexed
+                    o.Storage
+                    o.Dimensions
+            )
+        | _ when o.HnswM < 2 || o.HnswM > 100 -> Error(sprintf "HnswM must be in 2..100; got %d." o.HnswM)
+        | _ when o.HnswEfConstruction < 2 * o.HnswM || o.HnswEfConstruction > 1000 ->
+            Error(
+                sprintf
+                    "HnswEfConstruction must be in %d..1000 (at least twice HnswM); got %d."
+                    (2 * o.HnswM)
+                    o.HnswEfConstruction
+            )
+        | _ when o.SearchWidth < 1 || o.SearchWidth > 1000 ->
+            Error(sprintf "SearchWidth must be in 1..1000; got %d." o.SearchWidth)
+        | _ when o.CandidatePool < 1 -> Error(sprintf "CandidatePool must be >= 1; got %d." o.CandidatePool)
+        | _ when o.RrfK < 1 -> Error(sprintf "RrfK must be >= 1; got %d." o.RrfK)
+        | _ when o.CommandTimeoutSeconds < 0 ->
+            Error(sprintf "CommandTimeoutSeconds must be >= 0; got %d." o.CommandTimeoutSeconds)
+        | _ when o.CollectionKey |> Option.exists String.IsNullOrWhiteSpace ->
+            Error "CollectionKey, when set, must name a metadata key."
+        | _ -> Ok()
+
+/// The pgvector releases the store's features need.
+[<RequireQualifiedAccess>]
+module ExtensionVersion =
+
+    /// `halfvec` arrived in pgvector 0.7.0.
+    let halfvecSince = Version(0, 7, 0)
+
+    /// `hnsw.iterative_scan` arrived in pgvector 0.8.0.
+    let iterativeScanSince = Version(0, 8, 0)
+
+    /// The leading numeric part of an `extversion` (`0.8.7`, `0.8.0-dev`).
+    let tryParse (extversion: string) : Version option =
+        if String.IsNullOrWhiteSpace extversion then
+            None
+        else
+            let numeric = extversion.Split('-', '+').[0]
+
+            match Version.TryParse numeric with
+            | true, v -> Some v
+            | _ -> None
+
+    /// Whether `extversion` is at least `since`. An unreadable version is not.
+    let atLeast (since: Version) (extversion: string option) : bool =
+        extversion |> Option.bind tryParse |> Option.exists (fun v -> v >= since)
+
+/// The predicate every partial index and every search statement carries.
+[<Literal>]
+let SearchablePredicate = "is_searchable AND deleted_at IS NULL"
+
+/// The DDL, as a function of the options.
+[<RequireQualifiedAccess>]
+module Ddl =
+
+    /// Loads pgvector into the database.
+    [<Literal>]
+    let CreateExtension = "CREATE EXTENSION IF NOT EXISTS vector"
+
+    /// Serialises concurrent migrations from several processes: `CREATE ...
+    /// IF NOT EXISTS` is not race-free on its own.
+    [<Literal>]
+    let MigrationLock = "SELECT pg_advisory_xact_lock(hashtext(@lock_key))"
+
+    /// The chunk table. The keyword vector is generated from the text, so a
+    /// write never sends it and it never disagrees with the text it indexes.
+    /// `doc_id` and `ordinal` are the parsed chunk id; `parent_ordinal` and
+    /// `heading_path` are the structural context a hierarchical chunker
+    /// records (null for a flat chunk); `collection_id` and `origin` are read
+    /// out of the metadata at write time so a filter on them is an indexed
+    /// column test.
+    let chunkTable (o: KnowledgeStoreOptions) : string =
+        $"""CREATE TABLE IF NOT EXISTS {o.ChunkTable} (
+    scope text NOT NULL,
+    chunk_id text NOT NULL,
+    doc_id text NULL,
+    ordinal integer NULL,
+    parent_ordinal integer NULL,
+    heading_path text[] NULL,
+    collection_id text NULL,
+    origin text NULL,
+    content text NOT NULL,
+    metadata jsonb NOT NULL DEFAULT '{{}}'::jsonb,
+    tsv tsvector GENERATED ALWAYS AS (to_tsvector('{o.TextSearchConfiguration}'::regconfig, content)) STORED,
+    embedding {EmbeddingStorage.columnType o.Storage o.Dimensions} NULL,
+    is_searchable boolean NOT NULL DEFAULT true,
+    deleted_at timestamptz NULL,
+    PRIMARY KEY (scope, chunk_id)
+)"""
+
+    /// The HNSW index's name.
+    let hnswIndex (o: KnowledgeStoreOptions) = o.ChunkTable + "_hnsw"
+
+    /// The collection index's name.
+    let collectionIndex (o: KnowledgeStoreOptions) = o.ChunkTable + "_collection_idx"
+
+    /// The chunk table's indexes. Each searchable-row index is partial on
+    /// `SearchablePredicate`; the tombstone index serves `Vacuum`.
+    let chunkIndexes (o: KnowledgeStoreOptions) : string list = [
+        $"CREATE INDEX IF NOT EXISTS {hnswIndex o} ON {o.ChunkTable} USING hnsw (embedding {EmbeddingStorage.cosineOps o.Storage}) WITH (m = {o.HnswM}, ef_construction = {o.HnswEfConstruction}) WHERE {SearchablePredicate}"
+        $"CREATE INDEX IF NOT EXISTS {o.ChunkTable}_tsv_gin ON {o.ChunkTable} USING gin (tsv) WHERE {SearchablePredicate}"
+        $"CREATE INDEX IF NOT EXISTS {collectionIndex o} ON {o.ChunkTable} (scope, collection_id) WHERE {SearchablePredicate}"
+        $"CREATE INDEX IF NOT EXISTS {o.ChunkTable}_metadata_gin ON {o.ChunkTable} USING gin (metadata jsonb_path_ops) WHERE {SearchablePredicate}"
+        $"CREATE INDEX IF NOT EXISTS {o.ChunkTable}_tombstone_idx ON {o.ChunkTable} (scope, deleted_at) WHERE deleted_at IS NOT NULL"
+    ]
+
+    /// The citation-edge table. One row per (chunk, kind, reference); a
+    /// chunk's rows go with it (`ON DELETE CASCADE`). `ref_id` is the
+    /// reference without its kind prefix (a session's is
+    /// `<session id>:<commitment>`). The four watermark columns are set
+    /// together or not at all: a table run's id, its run, its Merkle root and
+    /// the classifications its rows carry.
+    let citationTable (o: KnowledgeStoreOptions) : string =
+        $"""CREATE TABLE IF NOT EXISTS {o.CitationTable} (
+    scope text NOT NULL,
+    chunk_id text NOT NULL,
+    ref_kind text NOT NULL CHECK (ref_kind IN ('fact', 'calc', 'fcst', 'mfact', 'view', 'knowledge', 'session')),
+    ref_id text NOT NULL,
+    table_id text NULL,
+    run_id text NULL,
+    root_hash text NULL,
+    classification_set text[] NULL,
+    PRIMARY KEY (scope, chunk_id, ref_kind, ref_id),
+    CHECK ((table_id IS NULL) = (run_id IS NULL) AND (table_id IS NULL) = (root_hash IS NULL) AND (table_id IS NULL) = (classification_set IS NULL)),
+    FOREIGN KEY (scope, chunk_id) REFERENCES {o.ChunkTable} (scope, chunk_id) ON DELETE CASCADE
+)"""
+
+    /// The fact table's citation index: the citation join's every read of a
+    /// cited fact (its classification and whether it is the head of its
+    /// lineage) is answered from the index, with no heap fetch. Built
+    /// concurrently, so a populated fact table keeps taking writes while it
+    /// builds. The fact store issues the same statement.
+    let factsCitationIndex (factsTable: string) : string =
+        $"CREATE INDEX CONCURRENTLY IF NOT EXISTS {factsTable}_cite_idx ON {factsTable} (scope, fact_id) INCLUDE (disclosure, is_head)"
+
+    /// The fact table's citation index's name.
+    let factsCitationIndexName (factsTable: string) = factsTable + "_cite_idx"
+
+/// The catalogue reads reconciliation runs.
+[<RequireQualifiedAccess>]
+module Probe =
+
+    /// The installed pgvector version, or no row.
+    [<Literal>]
+    let ExtensionVersion =
+        "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
+
+    /// Whether `@table` exists.
+    [<Literal>]
+    let TablePresent = "SELECT to_regclass(@table) IS NOT NULL"
+
+    /// The declared type of column `@column` of `@table`, or no row.
+    [<Literal>]
+    let ColumnType =
+        "SELECT format_type(a.atttypid, a.atttypmod) FROM pg_attribute a WHERE a.attrelid = to_regclass(@table) AND a.attname = @column AND a.attnum > 0 AND NOT a.attisdropped"
+
+    /// The generation expression of column `@column` of `@table`, or no row.
+    [<Literal>]
+    let GeneratedExpression =
+        "SELECT pg_get_expr(d.adbin, d.adrelid) FROM pg_attrdef d JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum WHERE d.adrelid = to_regclass(@table) AND a.attname = @column"
+
+    /// Whether the fact table has the columns the citation join reads.
+    [<Literal>]
+    let FactColumns =
+        "SELECT count(*) = 4 FROM pg_attribute WHERE attrelid = to_regclass(@table) AND attname IN ('scope', 'fact_id', 'disclosure', 'is_head') AND attnum > 0 AND NOT attisdropped"
+
+    /// Whether index `@index` is present and valid. A failed `CONCURRENTLY`
+    /// build leaves one that is present and invalid, which no read uses.
+    [<Literal>]
+    let IndexValid =
+        "SELECT coalesce((SELECT i.indisvalid FROM pg_index i WHERE i.indexrelid = to_regclass(@index)), false)"
+
+/// What reconciliation found, which the store's statements depend on.
+type SchemaState = {
+    /// The installed pgvector version.
+    ExtensionVersion: string
+    /// Whether `hnsw.iterative_scan` may be set (pgvector 0.8.0 on).
+    IterativeScan: bool
+    /// Whether the citation join reads the fact table: it exists and has the
+    /// columns the join reads.
+    FactsJoined: bool
+    /// Whether the fact table's citation index is present and valid, so the
+    /// join reads no heap page.
+    FactsCovered: bool
+}
+
+/// The store's typed refusal: raised at construction when the schema cannot
+/// be reconciled with the options, naming what is wrong and the remedy.
+exception KnowledgeStoreException of message: string
+
+let internal fail (message: string) = raise (KnowledgeStoreException message)
+
+let private scalar (dataSource: NpgsqlDataSource) (sql: string) (bind: NpgsqlCommand -> unit) = async {
+    use cmd = dataSource.CreateCommand sql
+    bind cmd
+    let! value = cmd.ExecuteScalarAsync() |> Async.AwaitTask
+
+    return
+        match value with
+        | null -> None
+        | v when v = box DBNull.Value -> None
+        | v -> Some v
+}
+
+let private param (name: string) (value: obj) (cmd: NpgsqlCommand) =
+    cmd.Parameters.AddWithValue(name, value) |> ignore
+
+let private migrate (dataSource: NpgsqlDataSource) (o: KnowledgeStoreOptions) = async {
+    use! conn = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+    use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
+
+    let exec (sql: string) (bind: NpgsqlCommand -> unit) = async {
+        use cmd = new NpgsqlCommand(sql, conn, tx)
+        cmd.CommandTimeout <- 0
+        bind cmd
+        let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+        return ()
+    }
+
+    let statement sql = async {
+        try
+            do! exec sql ignore
+        with ex ->
+            fail (
+                sprintf
+                    "[KnowledgeStore] Schema migration failed on `%s`: %s. Grant this role DDL rights (and the right to create the vector extension), or provision the schema out of band (the DDL is in the companion README) and compose with SchemaMode = VerifyOnly."
+                    ((sql.Split '\n').[0])
+                    ex.Message
+            )
+    }
+
+    do! exec Ddl.MigrationLock (param "lock_key" ("toolup-kb:" + o.ChunkTable))
+    do! statement Ddl.CreateExtension
+    do! statement (Ddl.chunkTable o)
+
+    for index in Ddl.chunkIndexes o do
+        do! statement index
+
+    do! statement (Ddl.citationTable o)
+    do! tx.CommitAsync() |> Async.AwaitTask
+}
+
+/// Reconcile the schema with `o` and report what the store may rely on.
+/// Raises `KnowledgeStoreException` when the extension is missing or too
+/// old for the storage chosen, a table is missing under `VerifyOnly`, or an
+/// existing table's embedding or keyword column disagrees with the options.
+let reconcile (dataSource: NpgsqlDataSource) (o: KnowledgeStoreOptions) : Async<SchemaState> = async {
+    try
+        let! _ = scalar dataSource "SELECT 1" ignore
+        ()
+    with ex ->
+        fail (
+            sprintf
+                "[KnowledgeStore] Cannot reach the configured PostgreSQL database: %s. Check the connection string, network reachability and credentials."
+                ex.Message
+        )
+
+    match o.SchemaMode with
+    | AutoMigrate -> do! migrate dataSource o
+    | VerifyOnly ->
+        for table in [ o.ChunkTable; o.CitationTable ] do
+            let! present = scalar dataSource Probe.TablePresent (param "table" table)
+
+            if present <> Some(box true) then
+                fail (
+                    sprintf
+                        "[KnowledgeStore] Table '%s' does not exist and SchemaMode = VerifyOnly. Provision it with the DDL in the companion README, or compose with SchemaMode = AutoMigrate."
+                        table
+                )
+
+    let! version = scalar dataSource Probe.ExtensionVersion ignore
+    let version = version |> Option.map string
+
+    match version with
+    | None ->
+        fail
+            "[KnowledgeStore] The pgvector extension is not installed in this database. Install it (CREATE EXTENSION vector) or compose with SchemaMode = AutoMigrate and a role that may create it."
+    | Some v when
+        o.Storage = EmbeddingStorage.Halfvec
+        && not (ExtensionVersion.atLeast ExtensionVersion.halfvecSince (Some v))
+        ->
+        fail (
+            sprintf
+                "[KnowledgeStore] pgvector %s has no halfvec type (it arrived in %O). Upgrade the extension, or compose with Storage = EmbeddingStorage.Vector."
+                v
+                ExtensionVersion.halfvecSince
+        )
+    | Some _ -> ()
+
+    let typeOf (column: string) (sql: string) = async {
+        let! value =
+            scalar dataSource sql (fun cmd ->
+                param "table" o.ChunkTable cmd
+                param "column" column cmd)
+
+        return value |> Option.map string
+    }
+
+    let expected = EmbeddingStorage.columnType o.Storage o.Dimensions
+    let! embedding = typeOf "embedding" Probe.ColumnType
+
+    if embedding <> Some expected then
+        fail (
+            sprintf
+                "[KnowledgeStore] Table '%s' stores its embedding as %s; the options ask for %s. A table cannot change its embedding type or width in place: compose with options that match it, or name a new ChunkTable and re-index into it."
+                o.ChunkTable
+                (embedding |> Option.defaultValue "no column")
+                expected
+        )
+
+    let! keyword = typeOf "tsv" Probe.GeneratedExpression
+    let configured = $"'{o.TextSearchConfiguration}'::regconfig"
+
+    if not (keyword |> Option.exists (fun e -> e.Contains configured)) then
+        fail (
+            sprintf
+                "[KnowledgeStore] Table '%s' generates its keyword vector as %s; the options ask for the '%s' configuration. Compose with the configuration the table was created with, or name a new ChunkTable and re-index into it."
+                o.ChunkTable
+                (keyword |> Option.defaultValue "no generated column")
+                o.TextSearchConfiguration
+        )
+
+    let! factsJoined, factsCovered =
+        match o.FactsTable with
+        | None -> async.Return(false, false)
+        | Some facts -> async {
+            let! columns = scalar dataSource Probe.FactColumns (param "table" facts)
+
+            if columns <> Some(box true) then
+                Diagnostics.Trace.TraceWarning(
+                    sprintf
+                        "[KnowledgeStore] Fact table '%s' is absent or lacks the disclosure and is_head columns: the citation join is off and every citation is judged by the disclosure gate alone. Compose the fact store over it first, or set FactsTable = None."
+                        facts
+                )
+
+                return false, false
+            else
+                if o.SchemaMode = AutoMigrate then
+                    use cmd = dataSource.CreateCommand(Ddl.factsCitationIndex facts)
+                    cmd.CommandTimeout <- 0
+
+                    try
+                        let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+                        ()
+                    with ex ->
+                        Diagnostics.Trace.TraceWarning(
+                            sprintf
+                                "[KnowledgeStore] Building the citation index on '%s' failed: %s. The join reads the heap for each cited fact until it is built (the DDL is in the companion README)."
+                                facts
+                                ex.Message
+                        )
+
+                let! valid = scalar dataSource Probe.IndexValid (param "index" (Ddl.factsCitationIndexName facts))
+                let covered = valid = Some(box true)
+
+                if not covered then
+                    Diagnostics.Trace.TraceWarning(
+                        sprintf
+                            "[KnowledgeStore] Index '%s' is missing, or INVALID after a failed CONCURRENTLY build: the citation join reads a heap page for every cited fact. Build it with the DDL in the companion README (drop an invalid one first)."
+                            (Ddl.factsCitationIndexName facts)
+                    )
+
+                return true, covered
+          }
+
+    return {
+        ExtensionVersion = version |> Option.defaultValue ""
+        IterativeScan = ExtensionVersion.atLeast ExtensionVersion.iterativeScanSince version
+        FactsJoined = factsJoined
+        FactsCovered = factsCovered
+    }
+}

@@ -240,6 +240,8 @@ ToolUp.FactStores.Postgres.ScopeMigrationReport.Skipped : System.Int32 { get }
 ToolUp.FactStores.Postgres.ScopeMigrationReport.SourceFacts : System.Int32 { get }
 ToolUp.FactStores.Postgres.ScopeMigrationReport.TargetFacts : System.Int32 { get }
 ToolUp.FactStores.Postgres.Sql (class)
+ToolUp.FactStores.Postgres.Sql.citationIndex(System.String) : System.String
+ToolUp.FactStores.Postgres.Sql.citationIndexName(System.String) : System.String
 ToolUp.FactStores.Postgres.Sql.clearHeads(System.String) : System.String
 ToolUp.FactStores.Postgres.Sql.copyIn(System.String) : System.String
 ToolUp.FactStores.Postgres.Sql.copyInWithRowColumns(System.String) : System.String
