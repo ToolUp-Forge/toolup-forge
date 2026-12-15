@@ -1344,6 +1344,66 @@ let private servedNoted (acceptLanguage: string option) (deployment: IServiceCol
     | PublicationNarrative.Served(_, document, _) -> document
     | other -> failtestf "the page must serve the narrative, got %A" other
 
+/// A declared publication page's read of `noted`, made while a request
+/// asking for `acceptLanguage` is being served (the platform's
+/// `IHttpContextAccessor` holding it): the document the page serves.
+let private declaredPageNoted (acceptLanguage: string option) : NarrativeDocument =
+    let reading = notedReading acceptLanguage ignore
+    let narratives = InMemoryNarrativeStore() :> INarrativeStore
+    let s = ServiceCollection()
+    s.AddSingleton<INarrativeStore>(narratives) |> ignore
+    withGate reading.Gate s
+    let request = DefaultHttpContext()
+
+    acceptLanguage
+    |> Option.iter (fun header ->
+        request.Request.Headers.AcceptLanguage <- Microsoft.Extensions.Primitives.StringValues header)
+
+    s.AddSingleton<IHttpContextAccessor>(HttpContextAccessor(HttpContext = request))
+    |> ignore
+
+    let services = s.BuildServiceProvider() :> IServiceProvider
+
+    narratives.PublishTagged(
+        reading.Storage.ScopeId,
+        "Doors",
+        None,
+        reading.Document,
+        GroundedNarrativeTags.published "doors" [] None
+    )
+    |> Async.RunSynchronously
+    |> ignore
+
+    let principals =
+        DeclaredPrincipalResolver(
+            ToolUp.Platform.Testing.Fakes.TestSubjectResolver(AuthenticatedUser "svc-publisher"),
+            fun _ -> Some reading.Storage
+        )
+
+    let served: ServedNarrative = {
+        Run = "doors"
+        Capture = None
+        Body = fun _ document -> Narrative document
+        PublishingPrincipal = Some "svc-publisher"
+    }
+
+    match
+        DeclaredPages.narrativeReadIn
+            ServerConfig.defaults
+            (ConsoleLogger.ConsoleLogger() :> ILogger)
+            (Some principals)
+            (Some narratives)
+            services
+            served
+            None
+            (PageAudience.Publication(audience reading))
+            "reports/latest"
+            publicationReader
+        |> Async.RunSynchronously
+    with
+    | Some document -> document
+    | None -> failtest "the declared page must serve the narrative"
+
 /// `note` with its lines sorted, to compare a section against a wording.
 let private sorted (heading: string, lines: string list) = heading, List.sort lines
 
@@ -1427,6 +1487,14 @@ let private wordingTests =
                     (wordingDisagreements (Some header) ignore wording englishWithheld wordings)
                     []
                     $"every door reading for a reader asking for {header} words its note alike"
+        }
+
+        test "the declared page words the withheld note in the locale of the request it serves" {
+            for header, wording in [ Some "fr-FR", frenchWithheld; None, englishWithheld ] do
+                Expect.equal
+                    (noteOf "withheld-values" (declaredPageNoted header) |> Option.map sorted)
+                    (Some(sorted wording))
+                    $"the declared page's note for %A{header}"
         }
 
         test "the page words the restated note and its marker in its reader's locale" {
