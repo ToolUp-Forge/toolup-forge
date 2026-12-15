@@ -197,10 +197,19 @@
   -->
   <PropertyGroup>
     <_ToolUpStampSourceRevision>false</_ToolUpStampSourceRevision>
-    <_ToolUpStampSourceRevision Condition="'$(_IsPacking)' == 'true' Or '$(IsPacking)' == 'true' Or '$(ContinuousIntegrationBuild)' == 'true' Or '$(CI)' == 'true' Or '$(GITHUB_ACTIONS)' == 'true' Or '$(StampSourceRevision)' == 'true' Or '$(GeneratePackageOnBuild)' == 'true'">true</_ToolUpStampSourceRevision>
-    <IncludeSourceRevisionInInformationalVersion Condition="'$(IncludeSourceRevisionInInformationalVersion)' == ''">$(_ToolUpStampSourceRevision)</IncludeSourceRevisionInInformationalVersion>
-    <EnableSourceLink Condition="'$(EnableSourceLink)' == ''">$(IncludeSourceRevisionInInformationalVersion)</EnableSourceLink>
-    <EnableSourceControlManagerQueries Condition="'$(EnableSourceControlManagerQueries)' == ''">$(IncludeSourceRevisionInInformationalVersion)</EnableSourceControlManagerQueries>
+    <_ToolUpStampSourceRevision Condition="'$(_IsPacking)' == 'true' Or '$(IsPacking)' == 'true' Or '$(ContinuousIntegrationBuild)' == 'true' Or '$(CI)' == 'true' Or '$(GITHUB_ACTIONS)' == 'true' Or '$(StampSourceRevision)' == 'true' Or '$(GeneratePackageOnBuild)' == 'true' Or '$(IncludeSourceRevisionInInformationalVersion)' == 'true'">true</_ToolUpStampSourceRevision>
+    <_ToolUpStampSourceRevision Condition="'$(IncludeSourceRevisionInInformationalVersion)' == 'false'">false</_ToolUpStampSourceRevision>
+  </PropertyGroup>
+
+  <!-- Only ever `false`. A stamped build leaves all three unset, because the
+       SDK's own default is not a plain `true`: it keeps SourceLink off in a
+       design-time build. Fable reads its compiler arguments from one, and an
+       explicit `true` here hands it compiler `embed` arguments it takes for source
+       files. -->
+  <PropertyGroup Condition="'$(_ToolUpStampSourceRevision)' != 'true'">
+    <IncludeSourceRevisionInInformationalVersion Condition="'$(IncludeSourceRevisionInInformationalVersion)' == ''">false</IncludeSourceRevisionInInformationalVersion>
+    <EnableSourceLink Condition="'$(EnableSourceLink)' == ''">false</EnableSourceLink>
+    <EnableSourceControlManagerQueries Condition="'$(EnableSourceControlManagerQueries)' == ''">false</EnableSourceControlManagerQueries>
   </PropertyGroup>
 
   <PropertyGroup>
