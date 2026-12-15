@@ -129,6 +129,45 @@ type private QueryingModel() =
                 schema
                 retryPolicy
 
+/// The model for a retrieval turn: it answers at once and records the
+/// system prompt each call was handed.
+type private PromptReadingModel() =
+    let prompts = ConcurrentQueue<string option>()
+    member _.Prompts = List.ofSeq prompts
+
+    interface IAIProvider with
+        member _.Capabilities = {
+            Streaming = false
+            ToolUse = true
+            Vision = false
+            SupportsPromptCaching = false
+            SupportsTriage = false
+            TriageModelId = None
+            ProviderName = "scripted-prompt-reader"
+            Model = "scripted-prompt-reader-model"
+        }
+
+        member _.SendMessage(_messages, _tools, systemPrompt, _onStream, _retryPolicy) = async {
+            prompts.Enqueue systemPrompt
+
+            return
+                Ok {
+                    Content = "Answered."
+                    ToolCalls = []
+                    StopReason = StopReason.EndTurn
+                    Usage = None
+                }
+        }
+
+        member this.SendStructuredMessage(messages, tools, systemPrompt, schema, retryPolicy) =
+            IAIProviderDefaults.sendStructuredViaFallback
+                (this :> IAIProvider)
+                messages
+                tools
+                systemPrompt
+                schema
+                retryPolicy
+
 type private ScriptedFactory(provider: IAIProvider) =
     interface IAIProviderFactory with
         member _.Available = []
@@ -227,10 +266,13 @@ let private awaitTerminal (api: AIAssistantApi) (taskId: Guid) = async {
     return result
 }
 
-/// Submit one chat turn on `ctx` and wait for it to finish.
-let private chatTurn (ctx: HttpContext) =
+/// Submit one chat turn on `ctx` under `config` and wait for it to finish;
+/// the task's terminal status.
+let private submitTurn (config: SystemPromptBuilder.AIAssistantServerConfig option) (ctx: HttpContext) =
     let api =
-        fst (aiAssistantApi None Map.empty (new SSEConnectionManager()) (AIAssistantHandler.AITaskStatusRegistry()) ctx)
+        fst (
+            aiAssistantApi config Map.empty (new SSEConnectionManager()) (AIAssistantHandler.AITaskStatusRegistry()) ctx
+        )
 
     async {
         let! submitted =
@@ -246,13 +288,16 @@ let private chatTurn (ctx: HttpContext) =
             }
 
         match! awaitTerminal api submitted.TaskId with
-        | Some task ->
-            match task.Status with
-            | AITaskFailed reason -> return failtestf "the turn failed: %A" reason
-            | _ -> return ()
+        | Some task -> return task.Status
         | None -> return failtest "the turn did not finish"
     }
     |> Async.RunSynchronously
+
+/// Submit one chat turn on `ctx` with no prompt builder; it must complete.
+let private chatTurn (ctx: HttpContext) =
+    match submitTurn None ctx with
+    | AITaskFailed reason -> failtestf "the turn failed: %A" reason
+    | _ -> ()
 
 /// The fact ids a `query_facts` result returned.
 let private factIdsIn (result: string) : string list =
@@ -262,6 +307,112 @@ let private factIdsIn (result: string) : string list =
         |> Seq.map (fun fact -> fact.GetProperty("factId").GetString())
         |> List.ofSeq
     | _ -> failtestf "query_facts returned no facts array: %s" result
+
+// ─── A chat RAG turn reaches the model through its typed model input ──
+//
+// A live turn with the retrieval builder composed: the passage the model
+// is shown is the full retrieved text inside the boundary markers, under
+// the standing instruction. And a builder that reports a passage admitted
+// for a scope other than the request's stops the turn before any provider
+// call, because the composed prompt may carry what the input refused.
+
+/// A document chunk longer than the Sources panel's 240-character preview.
+let private passageText =
+    "Contracts signed before the merger keep their original retention period of seven years. "
+    |> String.replicate 4
+
+let private documentChunk: VectorMatch = {
+    ChunkId = "doc-7#0"
+    Content = passageText
+    Score = 0.9
+    Scope = VectorScope.Deployment
+    Metadata = Map.ofList [ ChunkMetadata.OriginKey, ChunkOrigin.toMetadataValue ChunkOrigin.Document ]
+}
+
+let private returning (matches: VectorMatch list) : IRetrievalPipeline.IRetrievalPipeline =
+    { new IRetrievalPipeline.IRetrievalPipeline with
+        member _.Retrieve _ _ = async { return matches }
+        member _.Index _ _ _ = async { return () }
+        member _.DeleteByScope _ = async { return () }
+    }
+
+let private configWith
+    (builder: SystemPromptBuilder.SystemPromptBuilder)
+    : SystemPromptBuilder.AIAssistantServerConfig =
+    {
+        Branding = {
+            Name = "Assistant"
+            Icon = ""
+            ShowSidePanel = false
+        }
+        SystemPrompt = Some builder
+        Limits = SystemPromptBuilder.AgentLoopLimits.defaults
+        AISurfaceDerivation = TrustClient
+    }
+
+let private retrievalTurnTests =
+    testList "a chat RAG turn reaches the model through its typed model input" [
+
+        test "the model is shown the full passage inside the boundary markers" {
+            let model = PromptReadingModel()
+            let sp = servicesWith model
+            let team = "team-" + Guid.NewGuid().ToString "N"
+
+            let builder =
+                ToolUp.RAG.RAGPromptBuilder.withRetrieval
+                    RetrievalDefaults.defaults
+                    None
+                    None
+                    (returning [ documentChunk ])
+
+            match submitTurn (Some(configWith builder)) (requestFor sp team "alice") with
+            | AITaskFailed reason -> failtestf "the turn failed: %A" reason
+            | _ -> ()
+
+            match model.Prompts with
+            | Some prompt :: _ ->
+                Expect.stringContains
+                    prompt
+                    (PassageFraming.OpenMarker
+                     + "\n"
+                     + passageText
+                     + "\n"
+                     + PassageFraming.CloseMarker)
+                    "the whole passage, framed"
+
+                Expect.stringContains prompt PassageFraming.Instruction "under the standing instruction"
+            | other -> failtestf "expected the model to be called with a system prompt, got %A" other
+        }
+
+        test "a passage admitted for another scope stops the turn before the model is called" {
+            let model = PromptReadingModel()
+            let sp = servicesWith model
+            let team = "team-" + Guid.NewGuid().ToString "N"
+
+            // A builder that writes a passage into the prompt and reports it
+            // as admitted for a scope the request did not resolve to.
+            let builder: SystemPromptBuilder.SystemPromptBuilder =
+                fun context -> async {
+                    let verdict =
+                        ModelInput.disclosePassage
+                            (TestScope.resolved "some-other-team")
+                            "doc-9#0"
+                            "another team's figures"
+                            None
+                            UntrustedDocument
+
+                    SystemPromptBuilder.PromptGrounding.report context { Facts = []; Passages = [ verdict ] }
+
+                    return "Relevant context:\n\nanother team's figures"
+                }
+
+            match submitTurn (Some(configWith builder)) (requestFor sp team "alice") with
+            | AITaskFailed _ -> ()
+            | other -> failtestf "the turn should have been stopped, it ended %A" other
+
+            Expect.isEmpty model.Prompts "the model was never called"
+        }
+    ]
 
 let tests =
     testList "Phase 990.C — an assistant chat turn's fact tools read the request's scope" [
@@ -305,4 +456,6 @@ let tests =
             | [ result ] -> Expect.isEmpty (factIdsIn result) "an unresolved request reads no team's Facts"
             | other -> failtestf "expected exactly one query_facts result, got %A" other
         }
+
+        retrievalTurnTests
     ]
