@@ -959,7 +959,10 @@ let private renderInTurn
         let api =
             apiFor
                 deps
-                (NarrativeNoteWording.forRequest ctx caller.Access)
+                (NarrativeNoteWording.forReader
+                    services
+                    caller.Access
+                    (NarrativeNoteWording.acceptLanguageOf ctx.Request))
                 gate
                 caller.UserId.Value
                 (inTurnConfig deps template.Format)
@@ -1047,8 +1050,11 @@ let private enqueue
     (values: Map<string, PlaceholderValue>)
     : Async<string> =
     async {
-        let gate = CitationDisclosure.composedIn ctx.RequestServices
-        let wording = NarrativeNoteWording.forRequest ctx caller.Access
+        let services = ctx.RequestServices
+        let gate = CitationDisclosure.composedIn services
+
+        let wording =
+            NarrativeNoteWording.forReader services caller.Access (NarrativeNoteWording.acceptLanguageOf ctx.Request)
 
         let! disclosed = discloseForJob wording gate caller.UserId.Value caller.Scope values
 

@@ -4055,7 +4055,6 @@ ToolUp.Platform.Compose.NarrativeNoteWordingModule (class)
 ToolUp.Platform.Compose.NarrativeNoteWordingModule.acceptLanguageOf(Microsoft.AspNetCore.Http.HttpRequest) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
 ToolUp.Platform.Compose.NarrativeNoteWordingModule.forDeployment(System.IServiceProvider) : ToolUp.Platform.Compose.NarrativeNoteWording
 ToolUp.Platform.Compose.NarrativeNoteWordingModule.forReader(System.IServiceProvider, ToolUp.Platform.AccessContext, Microsoft.FSharp.Core.FSharpOption`1[System.String]) : ToolUp.Platform.Compose.NarrativeNoteWording
-ToolUp.Platform.Compose.NarrativeNoteWordingModule.forRequest(Microsoft.AspNetCore.Http.HttpContext, ToolUp.Platform.AccessContext) : ToolUp.Platform.Compose.NarrativeNoteWording
 ToolUp.Platform.Compose.NarrativeNoteWordingModule.text(ToolUp.Platform.Compose.NarrativeNoteWording, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, System.String]]) : System.String
 ToolUp.Platform.Compose.NarrativeNotifications (class)
 ToolUp.Platform.Compose.NarrativeNotifications.PublishedKey : System.String (literal)

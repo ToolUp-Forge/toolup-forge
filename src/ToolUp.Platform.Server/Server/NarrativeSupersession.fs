@@ -103,11 +103,6 @@ module NarrativeNoteWording =
         | "" -> None
         | header -> Some header
 
-    /// The wording for `reader` of the request `ctx` serves, over the
-    /// request's services (`forReader`).
-    let forRequest (ctx: Microsoft.AspNetCore.Http.HttpContext) (reader: AccessContext) : NarrativeNoteWording =
-        forReader ctx.RequestServices reader (acceptLanguageOf ctx.Request)
-
     /// The wording of a read with no reader in hand, such as a scheduled
     /// run: the deployment's default locale over `services`.
     let forDeployment (services: IServiceProvider) : NarrativeNoteWording =

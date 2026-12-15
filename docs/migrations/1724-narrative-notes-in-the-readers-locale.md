@@ -29,17 +29,16 @@ request they serve, and need no change.
 Build the wording where the reader is known:
 
 ```fsharp skip=fragment
-// A request in hand: the reader's locale from Accept-Language, through the composed ILocaleResolver.
-let wording = NarrativeNoteWording.forRequest ctx access
-
-// A door holding the header itself.
-let wording = NarrativeNoteWording.forReader services access acceptLanguage
+// A request in hand: the reader's locale from its Accept-Language header, through the composed ILocaleResolver,
+// over the services the caller already holds.
+let wording =
+    NarrativeNoteWording.forReader services access (NarrativeNoteWording.acceptLanguageOf ctx.Request)
 
 // A read for no reader, such as a scheduled run: the deployment's default locale.
 let wording = NarrativeNoteWording.forDeployment services
 ```
 
-- **A caller of the report API or the export bundle** passes `forRequest ctx access` where it serves a request, and
+- **A caller of the report API or the export bundle** passes `forReader services access (acceptLanguageOf ctx.Request)` where it serves a request, and
   `forDeployment services` where it does not.
 - **A `ReportSubscriptionJobDeps` record expression** adds `NoteWording = NarrativeNoteWording.forDeployment services`.
 - **A caller of `latestNarrativeIn` / `narrativeByIdIn`** passes `NarrativeNoteWording.acceptLanguageOf ctx.Request`, or

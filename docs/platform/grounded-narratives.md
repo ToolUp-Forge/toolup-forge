@@ -1085,8 +1085,8 @@ default locale. A deployment registers its own translations as a `DeploymentTran
 (`DeploymentTranslations.over myTranslations`, through `ServerApp.addServiceConfig`), merged over the seed; with none
 registered the seed alone is read. The reader's locale is what the composed `ILocaleResolver` (the default
 `LocaleResolver.create ()` when none is) answers for the reader and the request's `Accept-Language` header, and the
-default locale is its answer with no header. `NarrativeNoteWording.forRequest ctx access` builds it for a request,
-`forReader services access acceptLanguage` for a door holding the header, and `forDeployment services` for a read with
+default locale is its answer with no header. `NarrativeNoteWording.forReader services access acceptLanguage` builds it
+for a reader (`acceptLanguageOf request` reads the header off a request), and `forDeployment services` for a read with
 no reader, which reads in the default locale.
 
 | Door | Locale it words its notes in |

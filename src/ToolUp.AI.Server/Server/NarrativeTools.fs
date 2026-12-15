@@ -42,6 +42,9 @@ open ToolUp.Platform.Compose
 // served. Publication is a wider door: `publish_narrative` refuses a
 // narrative any of whose citations is not cleared, naming none of them.
 
+/// The services composed for the tool call's request.
+let private servicesOf (context: ToolContext) : IServiceProvider = context.Request.RequestServices
+
 /// Each reference `document` cites that the door's gate withholds from the
 /// caller at `surface`, with the policy its marker names
 /// (`CitationDisclosure.withheldIn`).
@@ -52,7 +55,7 @@ let private withheldAt
     : Async<(string * string) list> =
     async {
         let gate =
-            CitationDisclosure.composedIn context.Request.RequestServices
+            CitationDisclosure.composedIn (servicesOf context)
             |> Option.map (fun gate -> gate, Some(StorageScopeResolver.ScopeResolution.forRequest context.Request))
 
         let! withheld =
@@ -71,7 +74,13 @@ let private servedToModel (context: ToolContext) (document: NarrativeDocument) =
     let! withheld = withheldAt context FactToolResult document
 
     return
-        CitationDisclosure.withhold (NarrativeNoteWording.forRequest context.Request context.Access) withheld document,
+        CitationDisclosure.withhold
+            (NarrativeNoteWording.forReader
+                (servicesOf context)
+                context.Access
+                (NarrativeNoteWording.acceptLanguageOf context.Request.Request))
+            withheld
+            document,
         withheld
         |> List.map (fun (reference, policyRef) -> {|
             reference = reference

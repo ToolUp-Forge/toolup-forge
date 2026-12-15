@@ -358,11 +358,11 @@ module DeclaredPages =
         }
 
     /// The `Accept-Language` header of the request being served, read through
-    /// the platform's `IHttpContextAccessor` in `services`; `None` off the
-    /// request path (no accessor, no request, or one already completed).
+    /// the platform's `IHttpContextAccessor` composed in `services`; `None` off
+    /// the request path (no accessor, no request, or one already completed).
     let private acceptLanguageIn (services: IServiceProvider) : string option =
-        match services.GetService(typeof<IHttpContextAccessor>) with
-        | :? IHttpContextAccessor as accessor ->
+        match ServiceComposition.tryService<IHttpContextAccessor> services with
+        | Some accessor ->
             match accessor.HttpContext with
             | null -> None
             | ctx ->
@@ -370,7 +370,7 @@ module DeclaredPages =
                     NarrativeNoteWording.acceptLanguageOf ctx.Request
                 with :? ObjectDisposedException ->
                     None
-        | _ -> None
+        | None -> None
 
     /// The narrative read over composed services. A `Publication` page reads the
     /// publishing scope through `PublicationRead`: the audience decides, disclosure

@@ -20,7 +20,8 @@ let api =
 ```
 
 `wording` is what the notes the door writes into a narrative it serves are worded in
-(`NarrativeNoteWording.forRequest ctx access`: the reader's locale, the deployment's translations). A scheduled report
+(`NarrativeNoteWording.forReader services access (NarrativeNoteWording.acceptLanguageOf ctx.Request)`: the reader's
+locale, the deployment's translations). A scheduled report
 reads for no reader and words them in the deployment's default locale (`ReportSubscriptionJobDeps.NoteWording`,
 `NarrativeNoteWording.forDeployment services`); see
 [grounded-narratives.md](grounded-narratives.md#the-notes-are-worded-in-the-readers-locale).
