@@ -11,7 +11,7 @@ Forge's Fuaran pins move together, so every restore graph holds one `Fuaran.Core
 |---|---|---|
 | `Fuaran.Core.*` | 0.46.0 | 0.48.0 |
 | `Fuaran.Compute.*` | 0.50.1 | 0.53.0 |
-| `Fuaran.UI` and its tier | 0.113.1 | 0.119.0 |
+| `Fuaran.UI` and its tier | 0.113.1 | 0.120.0 |
 | `Fuaran.DB` | 0.7.0 | 0.10.0 |
 | `Fuaran.Facts` | 0.4.1 | 0.5.0 |
 | `Fuaran.MethodCards` | 0.1.0 | 0.3.0 |
@@ -35,6 +35,10 @@ compiles and takes it silently, so search for those. Read the value as the `int6
 - a pipeline block shows its digits, and a page's grid aligns it as a number;
 - a method profile counts it as numeric;
 - a scored frame returns it as `DatasetValue.Int`.
+
+A `Fuaran.UI` document does not carry one: a tree that embeds an `int64` column, cast or cell is
+refused when it is decoded. Put the column in as `decimal`, which holds every digit, as forge's layout
+preview does. Data a host hands the renderer itself may hold one, and draws as its digits.
 
 A dataset's own `Int` column still enters a Compute fit as 32-bit integers: a value outside them is
 refused, naming its column.

@@ -42,11 +42,11 @@
   <PropertyGroup>
     <!-- The Fuaran-UI repository's pin, for Fuaran.UI and Fuaran.UI.Charts
          (ToolUp.Facts.Presentation, and InterPlatform's fit-diagnostic
-         charts). 0.119.0 floors Core at 0.47.1 and Compute at 0.52.0 in every
-         package of it that a pin here names, below the pins above. Its styling
+         charts). 0.120.0 floors Core at 0.48.0 and Compute at 0.53.0, the
+         pins above, in every package of it that a pin here names. Its styling
          vocabulary drops ButtonVariant, ButtonSpec.Variant, CalloutSpec.Tone
          and BoxRole.Card (docs/migrations/1651-fuaran-core-0-47-1-line.md). -->
-    <FuaranUIVersion>0.119.0</FuaranUIVersion>
+    <FuaranUIVersion>0.120.0</FuaranUIVersion>
     <!-- The pin for Fuaran.MVU and its React adapter, Fuaran.MVU.React, one
          repository's packages released together: the model-update-view
          runtime the client shell mounts on (ToolUp.Platform.Client). Public:
