@@ -2208,6 +2208,19 @@ ToolUp.Platform.Infra.IUserSchemaStore.Save(System.String, ToolUp.Platform.UserA
 ToolUp.Platform.Infra.IVectorStore (class)
 ToolUp.Platform.Infra.IVectorStore.eraseSubject(ToolUp.Platform.Infra.IVectorStore+IVectorStore, ToolUp.Platform.VectorKnowledgeTypes+VectorScope, System.String, ToolUp.Platform.ErasurePolicy, System.Boolean) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.ErasureSummary, ToolUp.Platform.ErasureError]]
 ToolUp.Platform.Infra.IVectorStore.upsertBatch(ToolUp.Platform.Infra.IVectorStore+IVectorStore, ToolUp.Platform.VectorKnowledgeTypes+VectorScope, Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`3[System.String, System.Single[], ToolUp.Platform.VectorKnowledgeTypes+TextChunk]]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
+ToolUp.Platform.Infra.IVectorStore+FilteredQuery (class)
+ToolUp.Platform.Infra.IVectorStore+FilteredQuery.IsDense : System.Boolean { get }
+ToolUp.Platform.Infra.IVectorStore+FilteredQuery.IsKeyword : System.Boolean { get }
+ToolUp.Platform.Infra.IVectorStore+FilteredQuery.Tag : System.Int32 { get }
+ToolUp.Platform.Infra.IVectorStore+FilteredQuery+Dense (class)
+ToolUp.Platform.Infra.IVectorStore+FilteredQuery+Dense.vector : System.Single[] { get }
+ToolUp.Platform.Infra.IVectorStore+FilteredQuery+Keyword (class)
+ToolUp.Platform.Infra.IVectorStore+FilteredQuery+Keyword.text : System.String { get }
+ToolUp.Platform.Infra.IVectorStore+FilteredQuery+Tags (class)
+ToolUp.Platform.Infra.IVectorStore+FilteredQuery+Tags.Dense : System.Int32 (literal)
+ToolUp.Platform.Infra.IVectorStore+FilteredQuery+Tags.Keyword : System.Int32 (literal)
+ToolUp.Platform.Infra.IVectorStore+IFilteredRetrievalStore (interface)
+ToolUp.Platform.Infra.IVectorStore+IFilteredRetrievalStore.SearchFiltered(ToolUp.Platform.Infra.IVectorStore+RetrievalFilter, ToolUp.Platform.Infra.IVectorStore+FilteredQuery, System.Int32) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VectorKnowledgeTypes+VectorMatch]]]
 ToolUp.Platform.Infra.IVectorStore+IVectorStore (interface)
 ToolUp.Platform.Infra.IVectorStore+IVectorStore.DeleteByScope(ToolUp.Platform.VectorKnowledgeTypes+VectorScope) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
 ToolUp.Platform.Infra.IVectorStore+IVectorStore.DeleteChunk(ToolUp.Platform.VectorKnowledgeTypes+VectorScope, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
@@ -2222,6 +2235,14 @@ ToolUp.Platform.Infra.IVectorStore+IVectorStoreBatch (interface)
 ToolUp.Platform.Infra.IVectorStore+IVectorStoreBatch.UpsertBatch(ToolUp.Platform.VectorKnowledgeTypes+VectorScope, Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`3[System.String, System.Single[], ToolUp.Platform.VectorKnowledgeTypes+TextChunk]]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
 ToolUp.Platform.Infra.IVectorStore+IVectorStoreLocality (interface)
 ToolUp.Platform.Infra.IVectorStore+IVectorStoreLocality.IndexLocality : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IVectorStore+VectorIndexLocality] { get }
+ToolUp.Platform.Infra.IVectorStore+RetrievalFilter (class)
+ToolUp.Platform.Infra.IVectorStore+RetrievalFilter..ctor(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VectorKnowledgeTypes+VectorScope], Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpSet`1[ToolUp.Platform.VectorKnowledgeTypes+ChunkOrigin]])
+ToolUp.Platform.Infra.IVectorStore+RetrievalFilter.AllowedOrigins : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpSet`1[ToolUp.Platform.VectorKnowledgeTypes+ChunkOrigin]] { get }
+ToolUp.Platform.Infra.IVectorStore+RetrievalFilter.RequiredMetadata : Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String] { get }
+ToolUp.Platform.Infra.IVectorStore+RetrievalFilter.SearchScopes : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VectorKnowledgeTypes+VectorScope] { get }
+ToolUp.Platform.Infra.IVectorStore+RetrievalFilterModule (class)
+ToolUp.Platform.Infra.IVectorStore+RetrievalFilterModule.admits(ToolUp.Platform.Infra.IVectorStore+RetrievalFilter, ToolUp.Platform.VectorKnowledgeTypes+VectorMatch) : System.Boolean
+ToolUp.Platform.Infra.IVectorStore+RetrievalFilterModule.ofScopes(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VectorKnowledgeTypes+VectorScope]) : ToolUp.Platform.Infra.IVectorStore+RetrievalFilter
 ToolUp.Platform.Infra.IVectorStore+VectorIndexLocality (class)
 ToolUp.Platform.Infra.IVectorStore+VectorIndexLocality.InProcess : ToolUp.Platform.Infra.IVectorStore+VectorIndexLocality { get }
 ToolUp.Platform.Infra.IVectorStore+VectorIndexLocality.IsInProcess : System.Boolean { get }
