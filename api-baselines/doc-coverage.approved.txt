@@ -143,7 +143,7 @@ ToolUp.Platform.Core 8453/17474
 ToolUp.Platform.Server 3227/5748
 ToolUp.Platform.Server.Audit 403/727
 ToolUp.Platform.Server.Config 439/732
-ToolUp.Platform.Server.Infra 2413/4214
+ToolUp.Platform.Server.Infra 2423/4235
 ToolUp.Platform.Server.Jobs 999/1835
 ToolUp.Platform.Server.Remoting 360/1027
 ToolUp.Platform.Server.Scope 467/837
@@ -152,7 +152,7 @@ ToolUp.Platform.Transport 48/96
 ToolUp.Platform.UI 156/326
 ToolUp.PublicRendering 692/1181
 ToolUp.RAG.Core 80/130
-ToolUp.RAG.Server 351/623
+ToolUp.RAG.Server 352/624
 ToolUp.RAG.StaticCorpus.Build 23/40
 ToolUp.RAG.StaticCorpus.Core 5/19
 ToolUp.RAG.StaticCorpus.Server 7/9

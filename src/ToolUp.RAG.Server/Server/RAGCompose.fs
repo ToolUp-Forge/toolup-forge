@@ -1230,6 +1230,9 @@ let composeRAG (options: RagOptions) (app: ServerApp) : ServerApp =
                 | Some background -> background :> IRetrievalTracer
                 | None -> composedTracer
 
+            let admission =
+                ServiceComposition.tryService<RetrievalAdmission.IRetrievalAdmission> sp
+
             let pipeline: IRetrievalPipeline =
                 // An override (e.g. the static-corpus pipeline) is used
                 // verbatim; the default dense/hybrid `RetrievalPipeline` is
@@ -1250,6 +1253,9 @@ let composeRAG (options: RagOptions) (app: ServerApp) : ServerApp =
                     RetrievalPipeline(
                         vectorStore,
                         cachedEmbedder,
+                        // A registered admission is applied inside the
+                        // pipeline, before any stage ranks the pool.
+                        admission,
                         ?sparseIndex = sparseIndex,
                         options = pipelineOptions,
                         tracer = retrievalTracer,
@@ -1275,19 +1281,18 @@ let composeRAG (options: RagOptions) (app: ServerApp) : ServerApp =
                     )
                     :> IRetrievalPipeline
 
-            // A registered admission narrows what every reader of the
-            // composed pipeline receives; none composes it unchanged.
-            // A caller-supplied pipeline stays owned by the caller: when no
-            // admission wraps it, `RagRuntime.nonOwning` keeps it out of the
-            // DI container's disposal tracking so disposal ownership does not
-            // change depending on whether an admission is registered.
+            // A substituted pipeline is read through a registered admission
+            // at its boundary; forge's own pipeline already applied it above,
+            // so it is not wrapped a second time. A caller-supplied pipeline
+            // stays owned by the caller: when no admission wraps it,
+            // `RagRuntime.nonOwning` keeps it out of the DI container's
+            // disposal tracking so disposal ownership does not change
+            // depending on whether an admission is registered.
             let pipeline =
-                match ServiceComposition.tryService<RetrievalAdmission.IRetrievalAdmission> sp with
-                | Some admission -> RetrievalAdmission.admitting admission pipeline
-                | None ->
-                    match options.RetrievalPipelineOverride with
-                    | Some overridePipeline -> RagRuntime.nonOwning overridePipeline
-                    | None -> pipeline
+                match options.RetrievalPipelineOverride, admission with
+                | Some overridePipeline, Some admission -> RetrievalAdmission.admitting admission overridePipeline
+                | Some overridePipeline, None -> RagRuntime.nonOwning overridePipeline
+                | None, _ -> pipeline
 
             // The Data Manager observer is appended to the app's own
             // observers (e.g. KB's); each fires independently.
@@ -1403,8 +1408,9 @@ let composeRAG (options: RagOptions) (app: ServerApp) : ServerApp =
                 .AddSingleton<IEmbeddingCache>(embeddingCache)
 
         // Every container reader resolves the runtime's pipeline, so a
-        // registered `IRetrievalAdmission` wraps both the default pipeline
-        // and a substituted one. A caller-supplied pipeline is wrapped without
+        // registered `IRetrievalAdmission` governs both the default pipeline
+        // (inside it, before ranking) and a substituted one (at its
+        // boundary). A caller-supplied pipeline is wrapped without
         // `IDisposable`, so the caller keeps owning its disposal and the
         // container never disposes it.
         let s =

@@ -241,6 +241,151 @@ let private refusalOf (action: unit -> unit) : string =
     with :? KnowledgeCollectionRefusedException as refused ->
         refused.Message
 
+let private aiFactory =
+    { new ToolUp.AI.IAIProviderFactory with
+        member _.Available = []
+        member _.PlatformDescriptors = []
+        member _.PlatformDescriptor = None
+
+        member _.Resolve _ =
+            async.Return(Error ToolUp.AI.NoProviderConfigured)
+
+        member _.TryResolveByLabel(_, _) =
+            async.Return(Error ToolUp.AI.NoProviderConfigured)
+
+        member _.BuildPlatform(_, _, _) = None
+    }
+
+let private profile =
+    { new ToolUp.Platform.Providers.IProviderProfile with
+        member _.Get _ = async.Return None
+        member _.Set(_, _) = async.Return(Ok())
+        member _.Clear _ = async.Return()
+        member _.ResolveEntry(_, _, _) = async.Return None
+        member _.SetEntryHealth(_, _, _) = async.Return(Ok())
+    }
+
+/// Every text embeds to the same vector.
+let private constantEmbedder =
+    let unitVec = Array.init 8 (fun i -> if i = 0 then 1.0f else 0.0f)
+
+    { new IEmbeddingProvider with
+        member _.GenerateEmbedding _ = async.Return unitVec
+
+        member _.GenerateEmbeddings texts =
+            async.Return(texts |> Seq.map (fun _ -> unitVec) |> Seq.toArray)
+
+        member _.ProviderId = "stub"
+        member _.ModelId = "constant"
+        member _.Dimensions = 8
+    }
+
+/// Each word hashes to one of 64 dimensions and the vector is L2-normalised,
+/// so cosine similarity tracks word overlap.
+let private lexicalEmbedder =
+    let dims = 64
+
+    let embed (text: string) =
+        let v = Array.zeroCreate<float32> dims
+
+        for word in text.ToLowerInvariant().Split([| ' ' |], StringSplitOptions.RemoveEmptyEntries) do
+            let h = word |> Seq.fold (fun acc c -> (acc * 31 + int c) % 1_000_003) 7
+            v[h % dims] <- v[h % dims] + 1.0f
+
+        let norm = v |> Array.sumBy (fun x -> x * x) |> sqrt
+
+        if norm = 0.0f then
+            v
+        else
+            v |> Array.map (fun x -> x / norm)
+
+    { new IEmbeddingProvider with
+        member _.GenerateEmbedding text = async.Return(embed text)
+
+        member _.GenerateEmbeddings texts =
+            async.Return(texts |> Seq.map embed |> Seq.toArray)
+
+        member _.ProviderId = "stub"
+        member _.ModelId = "lexical"
+        member _.Dimensions = dims
+    }
+
+let private publicFaqCollection (faqHash: string) : KnowledgeCollection = {
+    Id = "public-faq"
+    DisplayName = "Product FAQ"
+    Description = "Public answers."
+    Sources = [
+        KnowledgeCollectionSource.Files [
+            {
+                Source = "knowledge/faq.md"
+                ContentHash = faqHash
+            }
+        ]
+    ]
+    Audience = KnowledgeCollectionAudience.Public
+}
+
+/// The container's `IRetrievalPipeline` for the default pipeline `rag` builds,
+/// with the restricted policies and the public FAQ declared, holding five FAQ
+/// chunks and `restricted` policy chunks that each outrank every FAQ chunk.
+let private defaultPipelineWith (rag: RagOptions) (restricted: int) =
+    let storage = InMemoryBlobStorage() :> IBlobStorage
+
+    let app =
+        ServerApp.empty
+        |> ServerApp.withStorage storage
+        |> withRAG rag
+        |> ServerApp.resolve
+
+    let services =
+        ToolUp.Platform.Tests.Support.TestSubstrate.applyServiceConfig app (ServiceCollection() :> IServiceCollection)
+
+    services.AddSingleton<IBlobStorage>(storage) |> ignore
+
+    register
+        {
+            Collections = [ policies ""; publicFaqCollection "" ]
+            Files = []
+        }
+        services
+    |> ignore
+
+    let sp = services.BuildServiceProvider()
+    let pipeline = sp.GetRequiredService<IRetrievalPipeline>()
+
+    let tagged (collectionId: string) =
+        Map.ofList [
+            KnowledgeTags.metadataKey (KnowledgeCollection.tagOf collectionId), KnowledgeTags.MetadataValue
+        ]
+
+    async {
+        for word in [ "amber"; "birch"; "cedar"; "delta"; "ember" ] do
+            do!
+                pipeline.Index
+                    ("faq-" + word)
+                    {
+                        Content = sprintf "desk limit answers %s shipping notes" word
+                        Metadata = tagged "public-faq"
+                    }
+                    Deployment
+
+        for i in 1..restricted do
+            do!
+                pipeline.Index
+                    (sprintf "policy-%02d" i)
+                    {
+                        Content = "desk limit desk limit"
+                        Metadata = tagged "policies"
+                    }
+                    Deployment
+    }
+    |> Async.RunSynchronously
+
+    sp, pipeline
+
+let private deploymentRequest =
+    RetrievalRequest.create "desk limit" [ Deployment ] 5 Interleaved
+
 let tests =
     testList "Declared knowledge collections" [
         test "a matching file ingests once across two starts" {
@@ -612,61 +757,12 @@ let tests =
         }
 
         test "a substituted pipeline goes through collection admission for every container reader" {
-            let unitVec = Array.init 8 (fun i -> if i = 0 then 1.0f else 0.0f)
-
-            let embedder =
-                { new IEmbeddingProvider with
-                    member _.GenerateEmbedding _ = async.Return unitVec
-
-                    member _.GenerateEmbeddings texts =
-                        async.Return(texts |> Seq.map (fun _ -> unitVec) |> Seq.toArray)
-
-                    member _.ProviderId = "stub"
-                    member _.ModelId = "constant"
-                    member _.Dimensions = 8
-                }
-
-            let aiFactory =
-                { new ToolUp.AI.IAIProviderFactory with
-                    member _.Available = []
-                    member _.PlatformDescriptors = []
-                    member _.PlatformDescriptor = None
-
-                    member _.Resolve _ =
-                        async.Return(Error ToolUp.AI.NoProviderConfigured)
-
-                    member _.TryResolveByLabel(_, _) =
-                        async.Return(Error ToolUp.AI.NoProviderConfigured)
-
-                    member _.BuildPlatform(_, _, _) = None
-                }
-
-            let profile =
-                { new ToolUp.Platform.Providers.IProviderProfile with
-                    member _.Get _ = async.Return None
-                    member _.Set(_, _) = async.Return(Ok())
-                    member _.Clear _ = async.Return()
-                    member _.ResolveEntry(_, _, _) = async.Return None
-                    member _.SetEntryHealth(_, _, _) = async.Return(Ok())
-                }
+            let embedder = constantEmbedder
 
             let policyHash = hashOf (Encoding.UTF8.GetBytes policyText)
             let faqHash = hashOf (Encoding.UTF8.GetBytes faqMarkdown)
 
-            let publicFaq: KnowledgeCollection = {
-                Id = "public-faq"
-                DisplayName = "Product FAQ"
-                Description = "Public answers."
-                Sources = [
-                    KnowledgeCollectionSource.Files [
-                        {
-                            Source = "knowledge/faq.md"
-                            ContentHash = faqHash
-                        }
-                    ]
-                ]
-                Audience = KnowledgeCollectionAudience.Public
-            }
+            let publicFaq = publicFaqCollection faqHash
 
             let restrictedPolicies = policies policyHash
 
@@ -871,43 +967,7 @@ let tests =
         }
 
         test "a substituted pipeline stays owned by its caller and is disposed once at shutdown" {
-            let unitVec = Array.init 8 (fun i -> if i = 0 then 1.0f else 0.0f)
-
-            let embedder =
-                { new IEmbeddingProvider with
-                    member _.GenerateEmbedding _ = async.Return unitVec
-
-                    member _.GenerateEmbeddings texts =
-                        async.Return(texts |> Seq.map (fun _ -> unitVec) |> Seq.toArray)
-
-                    member _.ProviderId = "stub"
-                    member _.ModelId = "constant"
-                    member _.Dimensions = 8
-                }
-
-            let aiFactory =
-                { new ToolUp.AI.IAIProviderFactory with
-                    member _.Available = []
-                    member _.PlatformDescriptors = []
-                    member _.PlatformDescriptor = None
-
-                    member _.Resolve _ =
-                        async.Return(Error ToolUp.AI.NoProviderConfigured)
-
-                    member _.TryResolveByLabel(_, _) =
-                        async.Return(Error ToolUp.AI.NoProviderConfigured)
-
-                    member _.BuildPlatform(_, _, _) = None
-                }
-
-            let profile =
-                { new ToolUp.Platform.Providers.IProviderProfile with
-                    member _.Get _ = async.Return None
-                    member _.Set(_, _) = async.Return(Ok())
-                    member _.Clear _ = async.Return()
-                    member _.ResolveEntry(_, _, _) = async.Return None
-                    member _.SetEntryHealth(_, _, _) = async.Return(Ok())
-                }
+            let embedder = constantEmbedder
 
             for withAdmission in [ true; false ] do
                 let mutable disposeCount = 0
@@ -976,5 +1036,66 @@ let tests =
                     disposeCount
                     1
                     (sprintf "caller disposes the substituted pipeline exactly once (withAdmission=%b)" withAdmission)
+        }
+
+        test "the default pipeline answers an excluded caller from the collections it may read" {
+            let rag =
+                RagOptions.create aiFactory profile lexicalEmbedder
+                |> RagOptions.withoutSparseIndex
+
+            let sp, pipeline = defaultPipelineWith rag 10
+            use _ = sp
+
+            let forAnonymous =
+                pipeline.Retrieve deploymentRequest anonymous |> Async.RunSynchronously |> ids
+
+            Expect.equal
+                (List.sort forAnonymous)
+                [ "faq-amber"; "faq-birch"; "faq-cedar"; "faq-delta"; "faq-ember" ]
+                "ten higher-ranked policy chunks take none of an excluded caller's five slots"
+
+            let forAnalyst =
+                pipeline.Retrieve deploymentRequest (caller [ "analyst" ])
+                |> Async.RunSynchronously
+                |> ids
+
+            Expect.isTrue
+                (forAnalyst |> List.forall _.StartsWith("policy-"))
+                "an admitted analyst reads the higher-ranked policies"
+        }
+
+        test "restricted chunks leave the scores an excluded caller reads unchanged" {
+            let rag = RagOptions.create aiFactory profile lexicalEmbedder
+            let spAlone, alone = defaultPipelineWith rag 0
+            use _ = spAlone
+            let spBeside, beside = defaultPipelineWith rag 2
+            use _ = spBeside
+
+            let read (pipeline: IRetrievalPipeline) =
+                ScoredPool.retrieve RetrievalScoreSpace.Fused pipeline deploymentRequest anonymous
+                |> Async.RunSynchronously
+
+            let withoutPolicies = read alone
+            let besidePolicies = read beside
+
+            Expect.equal besidePolicies.Space RetrievalScoreSpace.Fused "the default composition fuses"
+
+            let scoreAlone =
+                withoutPolicies.Matches |> List.map (fun m -> m.ChunkId, m.Score) |> Map.ofList
+
+            for m in besidePolicies.Matches do
+                Expect.equal (Some m.Score) (scoreAlone.TryFind m.ChunkId) $"{m.ChunkId} scores as it does alone"
+
+            Expect.equal
+                (besidePolicies.Matches |> List.map (fun m -> m.ChunkId, m.Score))
+                (withoutPolicies.Matches |> List.map (fun m -> m.ChunkId, m.Score))
+                "the same FAQ chunks, in the same order, with the same scores"
+
+            let gated (pool: ScoredPool) =
+                pool.Matches
+                |> List.filter (fun m -> RetrievalScoreSpace.admits pool.Space (Some 0.5) m.Score)
+                |> ids
+
+            Expect.equal (gated besidePolicies) (gated withoutPolicies) "a MinScore gate keeps the same chunks"
         }
     ]

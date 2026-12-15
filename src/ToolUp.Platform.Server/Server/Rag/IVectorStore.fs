@@ -14,7 +14,7 @@ open ToolUp.Platform.VectorKnowledgeTypes
 /// before calling any method; direct callers are responsible for their own
 /// access enforcement.
 ///
-/// **Soft-delete contract (Phase 14h).** `DeleteChunk` is a tombstone write
+/// **Soft-delete contract.** `DeleteChunk` is a tombstone write
 /// — it stamps the chunk's metadata with `_deletedAt` (ISO 8601 UTC) but
 /// keeps the underlying entry. `Search` filters tombstoned chunks; `ListChunks`
 /// honours an explicit include-deleted flag for re-embedding workflows;
@@ -24,7 +24,7 @@ open ToolUp.Platform.VectorKnowledgeTypes
 /// the scope-level operation is a configuration-grade reset, not a
 /// recoverable one.
 ///
-/// Satisfies Phase 9c portability rules:
+/// Satisfies the portability rules:
 /// 1. Identity by value — `chunkId: string`, `scope: VectorScope`
 /// 2. Async at every boundary
 /// 3. No callback/supervision hooks
@@ -75,7 +75,7 @@ type IVectorStore =
     /// List the scopes the store currently has chunks for (visible or
     /// tombstoned). Used by `ReembeddingService` to enumerate work after
     /// a model swap; allows the service to operate without requiring the
-    /// composing app to enumerate scopes itself. Since Phase 861 the shipped
+    /// composing app to enumerate scopes itself. The shipped
     /// in-memory stores (`InMemoryVectorStore`, `HnswVectorStore`) lazy-load
     /// scopes but list the persisted ones as well as the loaded ones, so a
     /// cold scope is enumerated after a restart; an implementation that
@@ -83,7 +83,7 @@ type IVectorStore =
     /// scopes it has loaded.
     abstract ListScopes: unit -> Async<VectorScope list>
 
-    /// Phase 9h — GDPR Article 17 erasure surface. Erase (or
+    /// GDPR Article 17 erasure surface. Erase (or
     /// tombstone) every chunk in `scope` whose `Content` or a
     /// `Metadata` value names `subjectUserId`, per `policy`:
     ///
@@ -178,7 +178,7 @@ let eraseSubject
                     }
     }
 
-/// Phase 892 — optional batched write surface, SEPARATE from
+/// Optional batched write surface, SEPARATE from
 /// `IVectorStore` so the core interface gains no member and no existing
 /// implementation (in-tree or downstream) breaks. A store that can write
 /// many chunks in one round-trip implements it beside `IVectorStore`;
@@ -214,7 +214,7 @@ let upsertBatch
             do! store.Upsert scope chunkId vector chunk
       }
 
-/// Phase 963 — where a vector store's searchable index lives, as the store
+/// Where a vector store's searchable index lives, as the store
 /// itself declares it through `IVectorStoreLocality`.
 ///
 /// A new axis, NOT `CompanionCapability.Readiness`. Readiness answers
@@ -239,8 +239,8 @@ type VectorIndexLocality =
     /// to every replica's next search.
     | Shared
 
-/// Phase 963 — optional locality declaration, SEPARATE from `IVectorStore`
-/// (the Phase 892 `IVectorStoreBatch` precedent) so the core interface
+/// Optional locality declaration, SEPARATE from `IVectorStore`
+/// (the `IVectorStoreBatch` precedent) so the core interface
 /// gains no member and no existing implementation, in-tree or downstream,
 /// breaks. A store implements it beside `IVectorStore`; readers reach it
 /// through `VectorIndexLocality.declared`.
@@ -257,14 +257,14 @@ type VectorIndexLocality =
 ///
 /// **Undeclared reads as not in-process** (GP 11): the replica warning
 /// fires only for a store that declares `InProcess`, exactly as it was
-/// silent for an unrecognised store before this phase. A third-party store
+/// silent for an unrecognised store before the declaration existed. A third-party store
 /// that keeps its index in memory opts in to the warning by declaring so.
 type IVectorStoreLocality =
     /// Where this store's searchable index lives: `Some` for a store that
     /// knows, `None` for a decorator over a store that declares nothing.
     abstract IndexLocality: VectorIndexLocality option
 
-/// The probe for the Phase 963 locality declaration.
+/// The probe for the locality declaration.
 [<RequireQualifiedAccess>]
 module VectorIndexLocality =
     /// The locality `store` declares, or `None` when it implements no
@@ -278,3 +278,75 @@ module VectorIndexLocality =
     /// undeclared store is `false` (see `IVectorStoreLocality`).
     let isInProcess (store: IVectorStore) : bool =
         declared store = Some VectorIndexLocality.InProcess
+
+/// The predicates a filtered retrieval honours: the slice of the corpus a
+/// candidate must belong to before anything ranks it. The retrieval
+/// pipeline builds one per request from the authorised scopes, the
+/// request's metadata filter and its origin filter.
+type RetrievalFilter = {
+    /// The scopes searched, already authorised for the caller. A candidate
+    /// outside them is never returned.
+    SearchScopes: VectorScope list
+    /// Strict equality on every pair: a chunk missing a key, or carrying
+    /// another value, is outside the slice. Empty constrains nothing.
+    RequiredMetadata: Map<string, string>
+    /// `Some origins`: a chunk whose `_origin` stamp names an origin outside
+    /// the set is outside the slice; a chunk with no stamp is inside it.
+    /// `None` constrains nothing.
+    AllowedOrigins: Set<ChunkOrigin> option
+}
+
+/// Building and reading a `RetrievalFilter`.
+[<RequireQualifiedAccess>]
+module RetrievalFilter =
+    /// The filter that admits every chunk in `scopes`.
+    let ofScopes (scopes: VectorScope list) : RetrievalFilter = {
+        SearchScopes = scopes
+        RequiredMetadata = Map.empty
+        AllowedOrigins = None
+    }
+
+    /// Whether `m` is inside the slice `filter` names: the reference
+    /// semantics every `IFilteredRetrievalStore` honours.
+    let admits (filter: RetrievalFilter) (m: VectorMatch) : bool =
+        List.contains m.Scope filter.SearchScopes
+        && (filter.RequiredMetadata
+            |> Map.forall (fun key value -> m.Metadata.TryFind key = Some value))
+        && (match filter.AllowedOrigins, m.Metadata.TryFind ChunkMetadata.OriginKey with
+            | Some allowed, Some stamp -> allowed.Contains(ChunkOrigin.fromMetadataValue stamp)
+            | _ -> true)
+
+/// What a filtered retrieval ranks by: a dense vector, for a vector store,
+/// or keyword text, for a keyword index.
+[<RequireQualifiedAccess>]
+type FilteredQuery =
+    | Dense of vector: float32 array
+    | Keyword of text: string
+
+/// Optional pre-filtered candidate retrieval, SEPARATE from `IVectorStore`
+/// and `ISparseIndex` (the `IVectorStoreBatch` precedent) so neither core
+/// interface gains a member. A store that can evaluate a `RetrievalFilter`
+/// where it ranks (a relational store, in its `WHERE` clause ahead of the
+/// nearest-neighbour or full-text top-k) implements it beside the interface
+/// it serves; the retrieval pipeline probes the vector store with `Dense`
+/// queries and the keyword index with `Keyword` queries.
+///
+/// Without it the pipeline searches unfiltered and widens the search until
+/// it holds enough candidates inside the slice, which gives the same
+/// result at the cost of more rows read. With it one call answers. Either
+/// way the pipeline re-applies the filter, the derived-citation disclosure
+/// and any retrieval admission to what comes back, so a store that
+/// under-filters cannot widen what a caller reads.
+///
+/// Portability (GP 12): identity by value, async at the boundary,
+/// stateless, and the scopes travel in the filter, so a call never reads
+/// beyond them.
+type IFilteredRetrievalStore =
+    /// The `topK` best matches for `query` among the chunks inside the slice
+    /// `filter` names (`RetrievalFilter.admits`), in descending score order,
+    /// tombstoned chunks excluded: the same ranking the unfiltered search
+    /// gives that slice. Returns fewer than `topK` only when the slice holds
+    /// fewer. `None` when this store does not answer this kind of query; the
+    /// pipeline then searches unfiltered.
+    abstract SearchFiltered:
+        filter: RetrievalFilter -> query: FilteredQuery -> topK: int -> Async<VectorMatch list option>
