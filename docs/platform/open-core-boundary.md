@@ -266,7 +266,7 @@ tier calls, and the consumer fails to build or run: FS0193 or a `TypeLoadExcepti
 the UI tier's own sources failing in its Fable client. This repository's own build cannot see it,
 because it compiles its Fuaran consumption only against itself.
 
-**The rule** (`dotnet run --project Build.fsproj -- VerifyFuaranCoResolution`, a `VerifyAll` leg
+**The rule** (`dotnet run --project Build.fsproj -- VerifyFuaranOneVersionPerFamily`, a `VerifyAll` leg
 in the fast and full lanes; `FuaranCoResolution.fs`). Fuaran repositories release their packages
 in lockstep, so the rule compares per family (`Fuaran.Core`, `Fuaran.Compute`): the floor pinned
 here against the lowest floor any package of the snapshotted Fuaran.UI release declares in that
@@ -303,7 +303,7 @@ never fetches. Its one writer is `dotnet run --project Build.fsproj -- RefreshFu
 (`--release <v>` for a named release), which reads nuget.org and refuses a version nuget.org does
 not serve. Refresh it when a Fuaran.UI release ships, and commit the file.
 
-**The co-build probe** (`dotnet run --project Build.fsproj -- VerifyFuaranCoBuild`, a `VerifyAll`
+**The co-build probe** (`dotnet run --project Build.fsproj -- VerifyFuaranPublishedConsumerBuild`, a `VerifyAll`
 leg in the full lane). A scratch consumer composing the fact tier (`ToolUp.Facts.Server`,
 `ToolUp.Facts.Client`) beside the snapshotted `Fuaran.UI` and `Fuaran.UI.Renderer.Server` on the
 server and `Fuaran.UI.Renderer` in the client restores, builds on .NET, renders and encodes a page,
@@ -348,7 +348,7 @@ constructor that `Fuaran.Core` 0.45.0 no longer has. Neither gate above sees it:
 rule compares floors with the UI tier's, and the co-build probe compiles and runs only the fact
 tier beside the UI tier.
 
-**The rule** (`dotnet run --project Build.fsproj -- VerifyFuaranReferences`, a `VerifyAll` leg in
+**The rule** (`dotnet run --project Build.fsproj -- VerifyFuaranRuntimeBinding`, a `VerifyAll` leg in
 the full lane; `FuaranReferenceScan.fs`). A scratch project outside the repository references every Fuaran pin of
 `Directory.Packages.props` and restores from nuget.org alone into a package folder private to the
 checkout, so NuGet resolves the graph a consumer composing the pins resolves. Every Fuaran package
@@ -391,7 +391,7 @@ REFUSED Fuaran.DB 0.2.0 (built on Fuaran.Compute 0.44.0, Fuaran.Core 0.42.0): 1 
 
 The remedy is the package's, never this repository's: a release of the refused package built on
 the substrate the pins resolve, or a pin that waits for one. To try a set of versions without moving
-a pin, name them: `dotnet run --project Build.fsproj -- VerifyFuaranReferences Fuaran.DB=0.2.0
+a pin, name them: `dotnet run --project Build.fsproj -- VerifyFuaranRuntimeBinding Fuaran.DB=0.2.0
 Fuaran.Core.*=0.45.0` restores `Fuaran.DB` 0.2.0, then re-pins every `Fuaran.Core` package it
 resolved at 0.45.0 (`Family.*=<version>` lifts a family), and judges that graph.
 

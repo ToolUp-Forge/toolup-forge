@@ -183,6 +183,7 @@ let driverFlags: FlagSpec =
             "--head"
             "--paths"
             "--declared"
+            "--manifest"
             "--source"
             "--out"
             "--release"
@@ -822,7 +823,9 @@ module Runs =
     /// over all of them (`body.runs`), and a lane none of whose runs records
     /// a wall clock carries its body alone; rows are the passing legs of the
     /// green full-lane `VerifyAll` runs, for the rows named in `rowNames`
-    /// (the rows `VerifyAll` runs in the full lane). The section is keyed by
+    /// (the rows `VerifyAll` runs in the full lane), a leg recorded under a
+    /// renamed row's old name counting under its current one
+    /// (`GateManifest.currentRowName`). The section is keyed by
     /// `GateManifest.machineLabel`, never a host name. `Error` when the
     /// journal holds no run of the machine; the section carries no commit
     /// (`FoldedAt`), which the caller stamps.
@@ -886,6 +889,10 @@ module Runs =
                         verifyAll
                         |> List.filter (fun r -> r.Lane = "full")
                         |> List.collect _.Legs
+                        |> List.map (fun l -> {
+                            l with
+                                Name = GateManifest.currentRowName l.Name
+                        })
                         |> List.filter (fun l -> l.Verdict = "pass" && Set.contains l.Name known)
 
                     for name, legs in legs |> List.groupBy _.Name |> List.sortBy fst do

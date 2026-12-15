@@ -56,7 +56,7 @@ type Lane =
     /// Each pack of the Platform family keeps only the lists named for it
     /// in the file `TOOLUP_TEST_LISTS` points at (written by `Select`); every
     /// other pack runs whole unless the graph source skipped it, and the
-    /// Fable and Samples legs follow the diff. A fail-fast lane, never a
+    /// ClientTier and Samples legs follow the diff. A fail-fast lane, never a
     /// citable one: a ship cites `full`.
     | Affected
     /// The whole suite. The default, and the only lane a ship may cite.
@@ -70,7 +70,7 @@ type Lane =
     | Preflight
     /// The rows that open forge's prose and nothing else: `verify.ps1`'s
     /// steps, the Platform family's lists that read a document
-    /// (`Lists.prose`), the Build pack and the `FuaranCoResolution` leg.
+    /// (`Lists.prose`), the Platform.Build pack and the `FuaranOneVersionPerFamily` leg.
     /// Minutes. It refuses to run for a change outside the paths it covers
     /// (`GateManifest.proseRefusals`), and it is not citable as the gate
     /// until the plane admits a selected lane under a declared policy.
@@ -475,6 +475,7 @@ module Selection =
         Path: string
         Digest: string
         Tree: string
+        AgeHours: int
         AgeDays: float option
         MaxAgeDays: int
     }
@@ -1363,6 +1364,10 @@ module Selection =
                     Path = mi.Path
                     Digest = mi.Digest
                     Tree = mi.Map.Tree
+                    AgeHours =
+                        match mi.Age with
+                        | Some a -> max 0 (int (Math.Round a.TotalHours))
+                        | None -> mi.Map.MaxAgeDays * 24 + 1
                     AgeDays = mi.Age |> Option.map (fun a -> Math.Round(a.TotalDays, 1))
                     MaxAgeDays = mi.Map.MaxAgeDays
                 })
@@ -1382,6 +1387,14 @@ module Selection =
             Command = inputs.Command
         }
 
+    let private ruleCovers =
+        [
+            for r in forcingRules -> r.Name, r.Covers
+            yield UnpinnedRule, unpinnedCovers
+            yield! mapRules
+        ]
+        |> Map.ofList
+
     let toJson (m: Manifest) : string =
         use stream = new IO.MemoryStream()
 
@@ -1399,11 +1412,6 @@ module Selection =
                 values |> List.iter (fun (v: string) -> w.WriteStringValue v)
                 w.WriteEndArray()
 
-            let optional (name: string) (value: string option) =
-                match value with
-                | Some v -> w.WriteString(name, v)
-                | None -> w.WriteNull name
-
             let pairs (name: string) (a: string) (b: string) (values: (string * string) list) =
                 w.WriteStartArray name
 
@@ -1417,8 +1425,8 @@ module Selection =
 
             w.WriteStartObject()
             w.WriteString("kind", "selectionManifest")
-            optional "base" m.Base
-            optional "head" m.Head
+            w.WriteString("base", defaultArg m.Base "")
+            w.WriteString("head", defaultArg m.Head "paths")
             strings "paths" m.Paths
             w.WriteString("lane", (if m.Forced then "full" else "affected"))
             pairs "units" "unit" "source" [ for u in m.Units -> u.Unit, sourceName u.Source ]
@@ -1433,10 +1441,19 @@ module Selection =
             strings "unresolvedDerived" m.UnresolvedDerived
             strings "skipped" m.Skipped
             w.WriteBoolean("skippedExact", m.UnresolvedDeclared.IsEmpty && m.UnresolvedDerived.IsEmpty)
-            w.WriteStartObject "forcing"
-            pairs "checked" "rule" "covers" m.Checked
-            pairs "fired" "rule" "path" [ for f in m.Fired -> f.Rule, f.Path ]
-            w.WriteEndObject()
+            strings "forcingChecked" [ for rule, _ in m.Checked -> rule ]
+
+            match m.Fired with
+            | [] -> ()
+            | first :: rest ->
+                w.WriteStartObject "forced"
+                w.WriteString("rule", first.Rule)
+                w.WriteString("path", first.Path)
+                w.WriteEndObject()
+
+                if not rest.IsEmpty then
+                    pairs "forcingFired" "rule" "path" [ for f in m.Fired -> f.Rule, f.Path ]
+
             w.WriteStartObject "legs"
             w.WriteBoolean("fable", m.ClientTierMoved)
             w.WriteBoolean("samplesBuild", true)
@@ -1445,16 +1462,17 @@ module Selection =
             w.WriteEndObject()
 
             match m.Map with
-            | None -> w.WriteString("map", "none")
+            | None -> ()
             | Some s ->
                 w.WriteStartObject "map"
                 w.WriteString("path", s.Path)
                 w.WriteString("digest", s.Digest)
                 w.WriteString("tree", s.Tree)
+                w.WriteNumber("ageHours", s.AgeHours)
 
                 match s.AgeDays with
                 | Some d -> w.WriteNumber("ageDays", d)
-                | None -> w.WriteNull "ageDays"
+                | None -> ()
 
                 w.WriteNumber("maxAgeDays", s.MaxAgeDays)
                 w.WriteEndObject()
@@ -1462,7 +1480,7 @@ module Selection =
             w.WriteString("source", (if m.Graph.IsSome then "graph" else "declared"))
 
             match m.Graph with
-            | None -> w.WriteNull "graph"
+            | None -> ()
             | Some g ->
                 let packs (name: string) (values: (string * int option) list) =
                     w.WriteStartArray name
@@ -1473,7 +1491,7 @@ module Selection =
 
                         match cases with
                         | Some c -> w.WriteNumber("cases", c)
-                        | None -> w.WriteNull "cases"
+                        | None -> ()
 
                         w.WriteEndObject()
 
@@ -1497,24 +1515,39 @@ module Selection =
             use doc = Text.Json.JsonDocument.Parse text
             let root = doc.RootElement
             let prop (name: string) = root.GetProperty name
+
+            let tryProp (name: string) =
+                match root.TryGetProperty name with
+                | true, e -> Some e
+                | _ -> None
+
             let field (e: Text.Json.JsonElement) (name: string) = e.GetProperty(name).GetString()
 
             let optional (name: string) =
-                match prop name with
-                | e when e.ValueKind = Text.Json.JsonValueKind.Null -> None
-                | e -> Some(e.GetString())
+                match tryProp name with
+                | None -> None
+                | Some e when e.ValueKind = Text.Json.JsonValueKind.Null -> None
+                | Some e -> Some(e.GetString())
 
             let strings (e: Text.Json.JsonElement) = [ for x in e.EnumerateArray() -> x.GetString() ]
+
+            let optStrings (name: string) =
+                match tryProp name with
+                | Some e when e.ValueKind = Text.Json.JsonValueKind.Array -> strings e
+                | _ -> []
 
             let pairs (e: Text.Json.JsonElement) (a: string) (b: string) = [
                 for x in e.EnumerateArray() -> field x a, field x b
             ]
 
-            if field root "kind" <> "selectionManifest" then
+            let wrongKind =
+                match tryProp "kind" with
+                | Some k -> k.GetString() <> "selectionManifest"
+                | None -> false
+
+            if wrongKind then
                 Error "not a selection manifest (its kind is not `selectionManifest`)"
             else
-                let forcing = prop "forcing"
-
                 let units = [
                     for unitName, source in pairs (prop "units") "unit" "source" ->
                         match sourceOfName source with
@@ -1522,36 +1555,88 @@ module Selection =
                         | None -> failwithf "unit %s has an unknown source `%s`" unitName source
                 ]
 
+                let baseOpt, headOpt =
+                    match optional "base", optional "head" with
+                    | Some "", Some "paths" -> None, None
+                    | b, h -> b, h
+
+                let checkedRules =
+                    match tryProp "forcingChecked" with
+                    | Some arr when arr.ValueKind = Text.Json.JsonValueKind.Array -> [
+                        for rule in strings arr -> rule, Map.tryFind rule ruleCovers |> Option.defaultValue ""
+                      ]
+                    | _ ->
+                        match tryProp "forcing" with
+                        | Some f -> pairs (f.GetProperty "checked") "rule" "covers"
+                        | None -> []
+
+                let fired =
+                    match tryProp "forcingFired" with
+                    | Some arr when arr.ValueKind = Text.Json.JsonValueKind.Array -> [
+                        for rule, path in pairs arr "rule" "path" -> { Rule = rule; Path = path }
+                      ]
+                    | _ ->
+                        match tryProp "forced" with
+                        | Some e when e.ValueKind = Text.Json.JsonValueKind.Object -> [
+                            {
+                                Rule = field e "rule"
+                                Path = field e "path"
+                            }
+                          ]
+                        | _ ->
+                            match tryProp "forcing" with
+                            | Some f -> [
+                                for rule, path in pairs (f.GetProperty "fired") "rule" "path" ->
+                                    { Rule = rule; Path = path }
+                              ]
+                            | None -> []
+
+                let forced =
+                    match tryProp "lane" with
+                    | Some l -> l.GetString() = "full"
+                    | None -> not fired.IsEmpty
+
+                let lists =
+                    match tryProp "lists" with
+                    | Some arr when arr.ValueKind = Text.Json.JsonValueKind.Array -> strings arr
+                    | _ -> [
+                        for u in units do
+                            if
+                                not (u.Unit.StartsWith("leg/", StringComparison.Ordinal))
+                                && not (u.Unit.EndsWith("/" + RegistrationGuard, StringComparison.Ordinal))
+                                && not (u.Unit.EndsWith("/*", StringComparison.Ordinal))
+                            then
+                                yield u.Unit
+                      ]
+
                 Ok {
-                    Base = optional "base"
-                    Head = optional "head"
-                    Paths = strings (prop "paths")
-                    Forced = field root "lane" = "full"
+                    Base = baseOpt
+                    Head = headOpt
+                    Paths = optStrings "paths"
+                    Forced = forced
                     Units = units
-                    UnresolvedDeclared = strings (prop "unresolvedDeclared")
-                    UnresolvedDerived =
-                        match root.TryGetProperty "unresolvedDerived" with
-                        | true, e -> strings e
-                        | _ -> []
-                    Skipped = strings (prop "skipped")
-                    Checked = pairs (forcing.GetProperty "checked") "rule" "covers"
-                    Fired = [
-                        for rule, path in pairs (forcing.GetProperty "fired") "rule" "path" ->
-                            { Rule = rule; Path = path }
-                    ]
-                    ClientTierMoved = prop("legs").GetProperty("fable").GetBoolean()
+                    UnresolvedDeclared = optStrings "unresolvedDeclared"
+                    UnresolvedDerived = optStrings "unresolvedDerived"
+                    Skipped = optStrings "skipped"
+                    Checked = checkedRules
+                    Fired = fired
+                    ClientTierMoved =
+                        match tryProp "legs" with
+                        | Some l when l.ValueKind = Text.Json.JsonValueKind.Object ->
+                            l.GetProperty("fable").GetBoolean()
+                        | _ -> forced
                     Graph =
                         match root.TryGetProperty "graph" with
                         | true, g when g.ValueKind = Text.Json.JsonValueKind.Object ->
                             let packs (name: string) = [
                                 for x in g.GetProperty(name).EnumerateArray() ->
-                                    let cases = x.GetProperty "cases"
+                                    let caseCount =
+                                        match x.TryGetProperty "cases" with
+                                        | true, cases when cases.ValueKind = Text.Json.JsonValueKind.Number ->
+                                            Some(cases.GetInt32())
+                                        | _ -> None
 
-                                    field x "pack",
-                                    (if cases.ValueKind = Text.Json.JsonValueKind.Null then
-                                         None
-                                     else
-                                         Some(cases.GetInt32()))
+                                    field x "pack", caseCount
                             ]
 
                             Some {
@@ -1561,21 +1646,44 @@ module Selection =
                             }
                         | _ -> None
                     Map =
-                        match prop "map" with
-                        | e when e.ValueKind = Text.Json.JsonValueKind.Object ->
+                        match tryProp "map" with
+                        | Some e when e.ValueKind = Text.Json.JsonValueKind.Object ->
+                            let maxAgeDays =
+                                match e.TryGetProperty "maxAgeDays" with
+                                | true, v when v.ValueKind = Text.Json.JsonValueKind.Number -> v.GetInt32()
+                                | _ -> CoverageMap.MaxAgeDays
+
+                            let ageHours =
+                                match e.TryGetProperty "ageHours" with
+                                | true, v when v.ValueKind = Text.Json.JsonValueKind.Number -> v.GetInt32()
+                                | _ -> maxAgeDays * 24 + 1
+
+                            let path =
+                                match e.TryGetProperty "path" with
+                                | true, v when v.ValueKind = Text.Json.JsonValueKind.String -> v.GetString()
+                                | _ -> CoverageMap.FileName
+
+                            let tree =
+                                match e.TryGetProperty "tree" with
+                                | true, v when v.ValueKind = Text.Json.JsonValueKind.String -> v.GetString()
+                                | _ -> ""
+
+                            let ageDays =
+                                match e.TryGetProperty "ageDays" with
+                                | true, a when a.ValueKind = Text.Json.JsonValueKind.Number -> Some(a.GetDouble())
+                                | _ -> None
+
                             Some {
-                                Path = field e "path"
+                                Path = path
                                 Digest = field e "digest"
-                                Tree = field e "tree"
-                                AgeDays =
-                                    match e.GetProperty "ageDays" with
-                                    | a when a.ValueKind = Text.Json.JsonValueKind.Null -> None
-                                    | a -> Some(a.GetDouble())
-                                MaxAgeDays = e.GetProperty("maxAgeDays").GetInt32()
+                                Tree = tree
+                                AgeHours = ageHours
+                                AgeDays = ageDays
+                                MaxAgeDays = maxAgeDays
                             }
                         | _ -> None
-                    Lists = strings (prop "lists")
-                    ListsFile = field root "listsFile"
+                    Lists = lists
+                    ListsFile = optional "listsFile" |> Option.defaultValue ""
                     Command = field root "command"
                 }
         with ex ->
@@ -1606,9 +1714,9 @@ module Selection =
 
         let legNote =
             if m.ClientTierMoved then
-                "Fable leg runs; Samples builds every sample and transpiles the Fable ones"
+                "ClientTier leg runs; Samples builds every sample and transpiles the Fable ones"
             else
-                "Fable leg skipped and Samples builds every sample without transpiling (no client-tier path moved)"
+                "ClientTier leg skipped and Samples builds every sample without transpiling (no client-tier path moved)"
 
         [
             yield "Selection manifest — map: " + mapLine m

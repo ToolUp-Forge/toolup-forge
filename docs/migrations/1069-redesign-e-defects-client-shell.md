@@ -84,7 +84,7 @@ ToolUp.AI's `AIClientConfig` does this.
 
 ## Verification
 
-- The Fable pack (`dotnet run --project Build.fsproj -- VerifyFable`) runs `ShellUpdateEffectsTests` and the
+- The Fable pack (`dotnet run --project Build.fsproj -- VerifyClientTier`) runs `ShellUpdateEffectsTests` and the
   boot-source table cases in `BootDegradationTests`.
 - The Platform pack's localisation gate and client-toolkit theming contract pin the composed-string sweep, the
   one fallback locale and the absence of `@clerk/` from `src/ToolUp.Platform.Client`.

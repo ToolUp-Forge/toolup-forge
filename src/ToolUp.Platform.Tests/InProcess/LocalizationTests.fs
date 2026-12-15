@@ -95,7 +95,7 @@ let private describeMisses (misses: (string * string * string) list) : string =
 
 /// A lower bound on the number of string leaves the catalog serves.
 ///
-/// A floor rather than an exact count, for the reason `VerifyFable`'s
+/// A floor rather than an exact count, for the reason `VerifyClientTier`'s
 /// case floor is one: adding a catalog field must never need a companion
 /// edit here, and the failure this guards against is the walk COLLAPSING
 /// (a reflection arm that stops recursing, a record probe that returns

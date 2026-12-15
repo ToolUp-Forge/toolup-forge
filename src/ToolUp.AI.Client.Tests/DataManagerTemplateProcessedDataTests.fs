@@ -28,7 +28,7 @@ module ToolUp.AI.Client.Tests.DataManagerTemplateProcessedDataTests
 // template's `Server.fs` / `SharedTypes.fs` compile against a packed
 // SDK; this pack is the client-tier counterpart `templates/README.md`'s
 // "the result builds ... Fable" line asks for, and it runs as part of
-// the same `VerifyFable` / `fable-tier` CI job every other case in this
+// the same `VerifyClientTier` / `fable-tier` CI job every other case in this
 // project already gates on — no separate CI wiring needed.
 //
 // The template's three files are compiled in directly from

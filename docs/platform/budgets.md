@@ -577,7 +577,7 @@ documentation fragments under `docs-snippets/`, which the documentation gates ho
 the code it tests: a view's tests move with the view, so that count may rise while a migration is in
 flight, and is recorded rather than refused.
 
-**The gate.** The `Build` test pack, which `VerifyAll` runs in every lane, holds the committed census
+**The gate.** The `Platform.Build` test pack, which `VerifyAll` runs in every lane, holds the committed census
 against the tree. It is red in both directions. A cell that rose is new Feliz, refused: remove it rather
 than raise the number. A cell that fell is a census that does not record the fall: rewrite it in the same
 change, so every decrease is a line in a reviewed diff and the number never drifts down unnoticed. A

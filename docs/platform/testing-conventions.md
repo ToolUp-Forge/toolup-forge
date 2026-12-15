@@ -253,7 +253,7 @@ Before pushing, run the legs whose reads the change touches, with the leg's own 
 
 - `DocSnippets` compiles every in-scope documentation block, in minutes: run it when a change moves a public signature
   a block may call or edits a fenced block.
-- `WireTests`, `WireFable`, `WireConformance` and `WireConformanceFable` are the wire layer on both hosts; the Fable
+- `AI.Wire`, `AI.Wire.Fable`, `AI.Wire.Conformance` and `AI.Wire.Conformance.Fable` are the wire layer on both hosts; the Fable
   twins need Node.
 - `Templates`, `PackagedModuleTemplate` and `DataPlatformTemplate` need the network, and `Templates` Node too: run
   them when a change touches the templates, the client tier or the package closure the scaffolds restore.
@@ -263,7 +263,7 @@ Before pushing, run the legs whose reads the change touches, with the leg's own 
 `spdx-headers`, `dco` and `coverage-map` have no row (`ciOnlyJobs` in `GateManifest.fs` says why): the first lints the
 Fable-packed sources' headers, the second the commit messages of a PR, the third commits the coverage map on the weekly
 schedule. `fantomas` runs in `verify.ps1` too. The `source-citations` job's two rows, `SourceCitations` and
-`UploadResults`, are not legs: they are `Local` rows of every reading lane and of `preflight`, and the job runs them
+`BlobResultsChecked`, are not legs: they are `Local` rows of every reading lane and of `preflight`, and the job runs them
 again for its early red.
 
 The `postgres-live` job is the other way round: its rows, `Platform` and `Cli`, are `Local`, but the lists it runs are
@@ -274,7 +274,7 @@ starts a `postgres:16` service, sets the variable, and runs each pack's Postgres
 is each pack's count of passed cases against a floor, because an unarmed list and a filter that matches nothing both
 exit 0. Before pushing a change to the store, the migration or a fact contract pack, run the same lists against a
 local database (`src/FactStores/Postgres/README.md`, "Testing"). The job runs on every push and is not yet a required
-check. It is not a `ciOnly` leg, and neither is `cloud-parity` over the `CloudParity` row: each arms, on a row the
+check. It is not a `ciOnly` leg, and neither is `cloud-parity` over the `Cloud.Parity` row: each arms, on a row the
 local lane runs, what that lane leaves Pending without its variable, and the manifest holds no mark that tells such a
 job from one that merely repeats a `Local` row.
 
@@ -364,14 +364,14 @@ What it runs, in order:
    the solution build.
 2. The rows of `GateManifest.rows` that carry `preflight`: `Platform.PublicApi` (the public-API baseline check, a
    one-list pack over every packable project's built surface), `GateReconcile` (with the temp hygiene check),
-   `Fable` (the client tier's Fable compile and its `node:test` run), `Analyzers`, `ScopeLiterals`,
-   `ServiceConfigFold`, `NavRoleFinding`, `FuaranCoResolution`, `SourceCitations` (every comment's API citation
-   resolves against `api-baselines/`) and `UploadResults` (no production line discards a blob write's or delete's
+   `ClientTier` (the client tier's Fable compile and its `node:test` run), `Analyzers`, `ScopeLiterals`,
+   `ServiceConfigFold`, `DeprecatedNavGroupFallback`, `FuaranOneVersionPerFamily`, `SourceCitations` (every comment's API citation
+   resolves against `api-baselines/`) and `BlobResultsChecked` (no production line discards a blob write's or delete's
    result; the rule: [`storage-write-results.md`](storage-write-results.md)).
 
 A row joins the lane by `preflight` in the manifest, and only when it is minutes or less on its own, reads nothing
 beyond the tree, git and the Node toolchain, and is a check rather than a behavioural suite. `Samples` stays out
-(about ten minutes on its own), and so does `FuaranCoBuild` (it restores from the network). Every row in the lane is a
+(about ten minutes on its own), and so does `FuaranPublishedConsumerBuild` (it restores from the network). Every row in the lane is a
 row the full lane and CI's `verify-all` job already run, so the lane cannot drift from them: it selects rows, it
 does not restate them. The one pack it runs, `Platform.PublicApi`, runs whole.
 
@@ -399,7 +399,7 @@ Remove-Item Env:TOOLUP_TEST_LANE
 What it runs:
 
 1. `verify.ps1`'s own steps, which every lane runs. The build packs the root `README.md` beside every project.
-2. The rows that carry `prose` in the manifest. `Build` and the `FuaranCoResolution` leg run whole. `Platform` and
+2. The rows that carry `prose` in the manifest. `Platform.Build` and the `FuaranOneVersionPerFamily` leg run whole. `Platform` and
    `Platform.Remoting` run only their lists in `TestLane.Lists.proseNames`, selected the way the `affected` lane
    selects: the generated-reference checks (`AuditEventRegistryTests`, `ConfigReferenceTests`,
    `TrustBoundaryTests`), the cross-runtime drivers under `docs/interplatform/cross-runtime/`, the RAG API reference
@@ -593,11 +593,11 @@ let allTests =
     TestRegistrationGuard.withGuard (Assembly.GetExecutingAssembly()) 2 registeredTests
 ```
 
-The guard adds three cases: the **subset check** (every `[<Tests>]`-attributed binding reflection finds in the assembly appears somewhere in the registered tree, failing by name), a **non-vacuity floor** on how many bindings the sweep found (so a sweep that has gone blind cannot satisfy the subset check over the empty set — the same reason `VerifyFable` asserts a TAP case floor rather than reading `node --test`'s exit code), and a **falsifier** that runs the comparison over a deliberately-omitted binding and asserts it goes red, paired with the control that it falls silent once that binding is registered. Comparison is by physical identity, not by label, so an unrelated nested test name cannot silence a real omission; wrapping a registered list (`testSequencedGroup`, `testList`) keeps its children's references and is fine.
+The guard adds three cases: the **subset check** (every `[<Tests>]`-attributed binding reflection finds in the assembly appears somewhere in the registered tree, failing by name), a **non-vacuity floor** on how many bindings the sweep found (so a sweep that has gone blind cannot satisfy the subset check over the empty set — the same reason `VerifyClientTier` asserts a TAP case floor rather than reading `node --test`'s exit code), and a **falsifier** that runs the comparison over a deliberately-omitted binding and asserts it goes red, paired with the control that it falls silent once that binding is registered. Comparison is by physical identity, not by label, so an unrelated nested test name cannot silence a real omission; wrapping a registered list (`testSequencedGroup`, `testList`) keeps its children's references and is fine.
 
 A binding that genuinely must not run in the .NET pack — the standing case is a client-tier list whose module body touches Fable `importDefault` dummy code — is declared as a `TestRegistrationGuard.Exemption` with its reason and passed to `withGuardExempting`. The declaration is data the guard reads, not prose beside the list: an exemption naming a binding the assembly no longer carries, or one the pack has since registered, **fails the guard** rather than quietly excusing something.
 
-Three packs (`ToolUp.Stripe.Tests`, `ToolUp.Voice.Tests`, `ToolUp.Cloud.Parity.Tests`) call `runTestsInAssemblyWithCLIArgs` instead — real auto-discovery, where `[<Tests>]` **is** sufficient and this whole class cannot arise. They carry no guard, deliberately. The client-tier Fable harness is a different runner again; its floor lives in `VerifyFable`.
+Three packs (`ToolUp.Stripe.Tests`, `ToolUp.Voice.Tests`, `ToolUp.Cloud.Parity.Tests`) call `runTestsInAssemblyWithCLIArgs` instead — real auto-discovery, where `[<Tests>]` **is** sufficient and this whole class cannot arise. They carry no guard, deliberately. The client-tier Fable harness is a different runner again; its floor lives in `VerifyClientTier`.
 
 ## A companion's tests live in its own pack
 
@@ -745,7 +745,7 @@ fails that pack.
 and the registration guard runs in every lane. The cost: a registration added without its test file changing is not
 diffed. Declare it.
 
-**The legs follow the diff.** The Fable leg runs only when client-tier code moved. Samples builds every sample in every
+**The legs follow the diff.** The `ClientTier` leg runs only when client-tier code moved. Samples builds every sample in every
 lane, and transpiles the Fable ones only when client-tier code moved. Analyzers always runs. "Client-tier" is decided
 conservatively: anything under `samples/`, and any `src/` project not named as server-only, build-only or
 .NET-test-only. A guess can only add minutes, never skip a leg that mattered. A lists file written by hand, with no
@@ -847,6 +847,43 @@ regenerating the census reddens `VerifyAll`. Timings are never compared, because
 Why the census reads a graph build's performance summary, not a binary log or a plain solution build, is in
 [`docs/migrations/1199-build-census.md`](../migrations/1199-build-census.md).
 
+## Incremental non-pack source-revision stamping
+
+Local non-pack, non-CI builds skip git commit-SHA stamping so a commit does not invalidate every project in
+`ToolUp.Forge.sln`. By default, the .NET SDK enables two commit-sensitive compile inputs across every project:
+
+1. `IncludeSourceRevisionInInformationalVersion` (`true` by default) appends `+<git-sha>` to
+   `AssemblyInformationalVersionAttribute` inside generated `*.AssemblyInfo.fs`.
+2. `EnableSourceLink` (`true` by default) writes `obj/.../*.sourcelink.json` containing the current commit URL and passes
+   `--sourcelink:...` into `CoreCompile`.
+
+When either is left enabled on local builds, moving `HEAD` rewrites every project's generated inputs from the bottom
+tier upward and forces a full solution recompile even for a prose or leaf-test commit.
+
+Root `Directory.Build.props` sets `_ToolUpStampSourceRevision` to `false` by default and flips it to `true` whenever
+any of the following holds:
+
+- `_IsPacking == true` (set globally by the `dotnet pack` CLI) or `IsPacking == true`
+- `GeneratePackageOnBuild == true`
+- `ContinuousIntegrationBuild == true`, `CI == true`, or `GITHUB_ACTIONS == true`
+- `StampSourceRevision == true` or `IncludeSourceRevisionInInformationalVersion == true`
+
+While the flag is `false`, `IncludeSourceRevisionInInformationalVersion`, `EnableSourceLink`, and
+`EnableSourceControlManagerQueries` each default to `false` when unset. While it is `true` all three are left unset and
+the SDK's own defaults apply. Root props never sets one to `true`: the SDK keeps SourceLink off in a design-time build,
+Fable reads its compiler arguments from a design-time build, and an explicit `true` passes it `--embed:` arguments that
+it takes for source files. Callers can still override any of them with `-p:...`.
+
+- **Local dev and test builds:** `AssemblyInformationalVersionAttribute` carries the bare version (e.g. `0.51.0`) with
+  no `+<git-sha>` suffix, and `CoreCompile` skips every unchanged project after a commit. Measured across an empty
+  commit on `ToolUp.Forge.sln`, post-commit rebuilds dropped from 259/259 projects (`553.43 s`) to 0/256 root-props
+  projects recompiled (only `proofs/oracle/ToolUp.Remoting.Proofs.Oracle` and its 2 test dependants recompiled at
+  `111.11 s` because `proofs/oracle/Directory.Build.props` stops the walk to the root props).
+- **Packed `.nupkg` and CI builds:** `dotnet pack` sets `_IsPacking=true` globally across the project and its
+  `ProjectReference` closure, so packed `.nupkg` DLLs and CI release builds keep exact `+<git-sha>` provenance and
+  SourceLink metadata. To opt in on a local non-pack build or isolated probe, pass `-p:StampSourceRevision=true` or
+  `-p:IncludeSourceRevisionInInformationalVersion=true`.
+
 ## Testing client-tier MVU update functions
 
 Client-tier modules (`ToolUp.Platform.Client`, `ToolUp.AI.Client`, etc.) cannot be exercised by the `.NET` Expecto runners. The blocker is module-level construction of ToolUp.Remoting proxies:
@@ -925,7 +962,7 @@ The names mislead, so this is written down rather than left to be re-derived fro
 
 | Client tier | Transpiled in CI by | Via |
 |---|---|---|
-| `ToolUp.AI.Client`, `ToolUp.KnowledgeBase.Client` | `fable-tier` | `VerifyFable` → `src/ToolUp.AI.Client.Tests`, which references both |
+| `ToolUp.AI.Client`, `ToolUp.KnowledgeBase.Client` | `fable-tier` | `VerifyClientTier` → `src/ToolUp.AI.Client.Tests`, which references both |
 | `ToolUp.Platform.Client` (+ `Platform.Core`) | `fable-tier` **and** `browser-smoke` | transitively through `ToolUp.AI.Client`; and directly by the browser-smoke fixture |
 | **`ToolUp.Offline.Client`** | **`browser-smoke` only** | `VerifyBrowserSmoke` → `tests/BrowserSmoke/fixture` |
 
@@ -934,7 +971,7 @@ reference `ToolUp.Offline.Client` — the browser-smoke fixture and `samples/Min
 CI job compiles the sample: `cd samples/MinimalClient && dotnet fable -o output` is the developer's
 phase-boundary check, never a gate. `ToolUp.Platform.Client` is the better-covered case and is
 easily misread as the exposed one, because the fixture's own header talks about the client tiers it
-references; `VerifyFable` has driven Platform.Client transitively through
+references; `VerifyClientTier` has driven Platform.Client transitively through
 `ToolUp.AI.Client` since long before the browser gate existed.
 
 Two consequences worth knowing before you change either job:
@@ -943,7 +980,7 @@ Two consequences worth knowing before you change either job:
   stay green**, with eight browser scenarios still passing. `VerifyBrowserSmoke` therefore asserts
   the fixture's compile set before it installs anything, and its failure names this table. Changing
   what the gate covers means editing that list and this section in the same commit.
-- **Widening `VerifyFable` to the offline tier was considered and rejected.** It would compile that
+- **Widening `VerifyClientTier` to the offline tier was considered and rejected.** It would compile that
   tier a second time, in a second job, for a `node:test` pack holding no cases over it — wall-clock
   with no added signal. The sanctioned gate for offline-client transpilation is `browser-smoke`; if
   that job is ever removed or made non-gating, the transpile is re-homed in the same commit.
@@ -1179,3 +1216,57 @@ did: nothing but this gate's own restores ever writes there, so a targeted evict
 ceremony. Both targets print the folder they evicted and every package id (top-level subfolder name)
 that was present before the wipe, so a reader of the gate's own output can tell a cold run from one
 that actually needed it.
+
+## Selected test lane
+
+The `selected` lane turns a change or a file-path prediction into a citable `SelectionManifest` and runs only the test units that selection requires alongside the always-on build, analyzer, and public-API surface checks.
+
+### Selecting a manifest (`tools/select-tests.ps1`)
+
+`tools/select-tests.ps1` wraps `dotnet run --project Build.fsproj -- Select` and parses arguments directly without `[CmdletBinding()]` so `--out` never collides with PowerShell's `-OutVariable`:
+
+```powershell
+# Commit range mode
+pwsh -NoProfile -File tools/select-tests.ps1 --base <base-sha> --head <head-sha> --out selection.json
+
+# Prediction mode over a newline-delimited path list (optional --declared <file>)
+pwsh -NoProfile -File tools/select-tests.ps1 --paths changed-paths.txt --declared declared-units.txt --out selection.json
+```
+
+The emitted manifest is UTF-8 without a BOM and contains no JSON `null` values:
+
+```json
+{
+  "base": "<sha-or-empty-string>",
+  "head": "<sha-or-paths>",
+  "units": [
+    { "unit": "Platform.PublicApi/ToolUp.Platform.Tests.InProcess.PublicApiApprovalTests.tests", "source": "always" }
+  ],
+  "skipped": ["..."],
+  "forcingChecked": ["build-script", "..."],
+  "map": {
+    "digest": "sha256:...",
+    "ageHours": 232
+  },
+  "command": "dotnet run --project Build.fsproj -- Select ..."
+}
+```
+
+- `"base"` and `"head"` are always strings (`""` and `"paths"` in `--paths` mode).
+- `"units[].source"` uses `"declared"`, `"diffed"`, `"derived"`, or `"always"` under the default declared/map selection source.
+- `"forcingChecked"` lists the forcing rules evaluated for the selection.
+- `"forced"` (`{ "rule": "...", "path": "..." }`) is emitted only when a forcing rule fired and omitted otherwise.
+- `"map"` (`{ "digest": "...", "ageHours": <non-negative-int>, ... }`) is emitted only when `test-coverage-map.json` was consulted and omitted otherwise.
+
+### Executing the selected lane (`verify.ps1 -Lane selected`)
+
+Run the selected manifest through the build driver's `VerifySelected` target:
+
+```powershell
+pwsh -NoProfile -File verify.ps1 -Lane selected -Manifest selection.json
+```
+
+`verify.ps1` also accepts `-Lane full` (default), `-Lane fast`, and `-Lane preflight`; when `-Lane` is omitted, `$env:TOOLUP_TEST_LANE` continues to select the lane as before.
+
+- When the manifest's `forced` field is present, `VerifySelected` runs the full lane across every local row.
+- When unforced, `VerifySelected` writes the manifest's `lists` to a run-scoped `.lists` file under `TOOLUP_TEST_LISTS` with `TOOLUP_TEST_LANE=affected`, restricts Expecto packs to the selected units, drops Fable client transpilation and sample transpilation when `legs.fable` is false, and still runs the always-on build, analyzer (`Analyzers`, `ScopeLiterals`, `ServiceConfigFold`, `NavRoleFinding`, `FuaranCoResolution`, `MergeDrivers`, `SourceCitations`, `UploadResults`, `GateReconcile`), and `PublicApiApprovalTests` surface checks.

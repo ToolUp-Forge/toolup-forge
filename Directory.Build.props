@@ -182,6 +182,36 @@
     <ProduceReferenceAssembly>true</ProduceReferenceAssembly>
   </PropertyGroup>
 
+  <!--
+    Local non-pack, non-CI builds skip stamping `+<git-sha>` onto
+    AssemblyInformationalVersionAttribute and skip SourceLink generation.
+    The .NET SDK defaults both IncludeSourceRevisionInInformationalVersion
+    and EnableSourceLink to true, which rewrites every project's generated
+    AssemblyInfo and sourcelink.json on every commit and forces a full
+    solution rebuild even for leaf or prose commits. Packing (`dotnet pack`,
+    which sets _IsPacking=true), CI builds (CI, GITHUB_ACTIONS,
+    ContinuousIntegrationBuild), GeneratePackageOnBuild, or an explicit
+    StampSourceRevision=true / IncludeSourceRevisionInInformationalVersion=true
+    keep commit provenance and SourceLink on every published package and CI
+    build. See docs/platform/testing-conventions.md.
+  -->
+  <PropertyGroup>
+    <_ToolUpStampSourceRevision>false</_ToolUpStampSourceRevision>
+    <_ToolUpStampSourceRevision Condition="'$(_IsPacking)' == 'true' Or '$(IsPacking)' == 'true' Or '$(ContinuousIntegrationBuild)' == 'true' Or '$(CI)' == 'true' Or '$(GITHUB_ACTIONS)' == 'true' Or '$(StampSourceRevision)' == 'true' Or '$(GeneratePackageOnBuild)' == 'true' Or '$(IncludeSourceRevisionInInformationalVersion)' == 'true'">true</_ToolUpStampSourceRevision>
+    <_ToolUpStampSourceRevision Condition="'$(IncludeSourceRevisionInInformationalVersion)' == 'false'">false</_ToolUpStampSourceRevision>
+  </PropertyGroup>
+
+  <!-- Only ever `false`. A stamped build leaves all three unset, because the
+       SDK's own default is not a plain `true`: it keeps SourceLink off in a
+       design-time build. Fable reads its compiler arguments from one, and an
+       explicit `true` here hands it compiler `embed` arguments it takes for source
+       files. -->
+  <PropertyGroup Condition="'$(_ToolUpStampSourceRevision)' != 'true'">
+    <IncludeSourceRevisionInInformationalVersion Condition="'$(IncludeSourceRevisionInInformationalVersion)' == ''">false</IncludeSourceRevisionInInformationalVersion>
+    <EnableSourceLink Condition="'$(EnableSourceLink)' == ''">false</EnableSourceLink>
+    <EnableSourceControlManagerQueries Condition="'$(EnableSourceControlManagerQueries)' == ''">false</EnableSourceControlManagerQueries>
+  </PropertyGroup>
+
   <PropertyGroup>
     <Authors>Andrew J. Willshire</Authors>
     <Company>ToolUp Analytics Ltd (UK)</Company>
