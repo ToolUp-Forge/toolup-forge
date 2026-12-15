@@ -866,10 +866,13 @@ any of the following holds:
 - `_IsPacking == true` (set globally by the `dotnet pack` CLI) or `IsPacking == true`
 - `GeneratePackageOnBuild == true`
 - `ContinuousIntegrationBuild == true`, `CI == true`, or `GITHUB_ACTIONS == true`
-- `StampSourceRevision == true`
+- `StampSourceRevision == true` or `IncludeSourceRevisionInInformationalVersion == true`
 
-`IncludeSourceRevisionInInformationalVersion`, `EnableSourceLink`, and `EnableSourceControlManagerQueries` each
-default to that flag when unset, so callers can still override any of them explicitly with `-p:...`.
+While the flag is `false`, `IncludeSourceRevisionInInformationalVersion`, `EnableSourceLink`, and
+`EnableSourceControlManagerQueries` each default to `false` when unset. While it is `true` all three are left unset and
+the SDK's own defaults apply. Root props never sets one to `true`: the SDK keeps SourceLink off in a design-time build,
+Fable reads its compiler arguments from a design-time build, and an explicit `true` passes it `--embed:` arguments that
+it takes for source files. Callers can still override any of them with `-p:...`.
 
 - **Local dev and test builds:** `AssemblyInformationalVersionAttribute` carries the bare version (e.g. `0.51.0`) with
   no `+<git-sha>` suffix, and `CoreCompile` skips every unchanged project after a commit. Measured across an empty
