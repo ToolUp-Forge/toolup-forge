@@ -117,7 +117,7 @@ neither the knowledge base client nor the assistant client depends on the fact c
 - `dotnet run --project src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj -- --filter-test-list "Phase 895"`
   runs the server pack: the page ceiling over a 100,000-subject table, the browse door, the ranking
   agreement with the population tool, runs and movers, provenance, and the per-run notification.
-- `dotnet run --project Build.fsproj -- VerifyFable` transpiles the client companion and runs its
+- `dotnet run --project Build.fsproj -- VerifyClientTier` transpiles the client companion and runs its
   model and page cases under Node.
 
 ## Rolling back

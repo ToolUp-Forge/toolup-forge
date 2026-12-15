@@ -37,7 +37,7 @@ let private switches = [
 /// Every valued option a forge target reads, with the target that reads it.
 let private valued = [
     "--module", "execute"
-    "--root", "VerifyUploadResults / VerifyScopeLiterals / VerifyServiceConfigFold / VerifyBlobDownloads"
+    "--root", "VerifyBlobResultsChecked / VerifyScopeLiterals / VerifyServiceConfigFold / VerifyBlobDownloads"
     "--assemblies", "MergeBaselines"
     "--base", "Select"
     "--head", "Select"
@@ -46,11 +46,11 @@ let private valued = [
     "--manifest", "VerifySelected"
     "--out", "Select"
     "--release", "RefreshFuaranUiFloors"
-    "--ui-version", "VerifyFuaranCoBuild"
-    "--toolup-version", "VerifyFuaranCoBuild"
-    "--props", "VerifyFuaranCoResolution"
-    "--snapshot", "VerifyFuaranCoResolution"
-    "--boundary", "VerifyFuaranCoResolution"
+    "--ui-version", "VerifyFuaranPublishedConsumerBuild"
+    "--toolup-version", "VerifyFuaranPublishedConsumerBuild"
+    "--props", "VerifyFuaranOneVersionPerFamily"
+    "--snapshot", "VerifyFuaranOneVersionPerFamily"
+    "--boundary", "VerifyFuaranOneVersionPerFamily"
 ]
 
 [<Tests>]

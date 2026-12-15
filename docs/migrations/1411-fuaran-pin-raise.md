@@ -51,7 +51,7 @@ more groups than 0.3.0 did.
 ## Verification
 
 - `dotnet build` of the consumer's solution, with warnings as errors, shows no incomplete match.
-- `dotnet run --project Build.fsproj -- VerifyFuaranCoResolution` passes: every floor is aligned with the
+- `dotnet run --project Build.fsproj -- VerifyFuaranOneVersionPerFamily` passes: every floor is aligned with the
   published `Fuaran.UI` 0.106.0 (`fuaran-ui-floors.json`).
 - The consumer's restore graph lists each `Fuaran.Core.*` package at one version. It did not, at this phase's pins,
   hold every Core package at the same version (see the correction above).

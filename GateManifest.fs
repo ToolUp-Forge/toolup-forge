@@ -32,21 +32,21 @@ open ToolUp.Forge.TestLane
 /// a floor on the row is applied by the fold, never by the body.
 type Bodies = {
     GateReconcile: unit -> Verdict
-    Fable: unit -> Verdict
+    ClientTier: unit -> Verdict
     Samples: unit -> Verdict
     Analyzers: unit -> Verdict
     ScopeLiterals: unit -> Verdict
     ServiceConfigFold: unit -> Verdict
-    NavRoleFinding: unit -> Verdict
-    FuaranCoResolution: unit -> Verdict
-    FuaranCoBuild: unit -> Verdict
-    FuaranReferences: unit -> Verdict
+    DeprecatedNavGroupFallback: unit -> Verdict
+    FuaranOneVersionPerFamily: unit -> Verdict
+    FuaranPublishedConsumerBuild: unit -> Verdict
+    FuaranRuntimeBinding: unit -> Verdict
     MergeDrivers: unit -> Verdict
-    WireFable: unit -> Verdict
-    WireConformanceFable: unit -> Verdict
+    AIWireFable: unit -> Verdict
+    AIWireConformanceFable: unit -> Verdict
     DocSnippets: unit -> Verdict
     SourceCitations: unit -> Verdict
-    UploadResults: unit -> Verdict
+    BlobResultsChecked: unit -> Verdict
     Templates: unit -> Verdict
     PackagedModuleTemplate: unit -> Verdict
     DataPlatformTemplate: unit -> Verdict
@@ -63,21 +63,21 @@ let unbound: Bodies =
 
     {
         GateReconcile = unboundBody
-        Fable = unboundBody
+        ClientTier = unboundBody
         Samples = unboundBody
         Analyzers = unboundBody
         ScopeLiterals = unboundBody
         ServiceConfigFold = unboundBody
-        NavRoleFinding = unboundBody
-        FuaranCoResolution = unboundBody
-        FuaranCoBuild = unboundBody
-        FuaranReferences = unboundBody
+        DeprecatedNavGroupFallback = unboundBody
+        FuaranOneVersionPerFamily = unboundBody
+        FuaranPublishedConsumerBuild = unboundBody
+        FuaranRuntimeBinding = unboundBody
         MergeDrivers = unboundBody
-        WireFable = unboundBody
-        WireConformanceFable = unboundBody
+        AIWireFable = unboundBody
+        AIWireConformanceFable = unboundBody
         DocSnippets = unboundBody
         SourceCitations = unboundBody
-        UploadResults = unboundBody
+        BlobResultsChecked = unboundBody
         Templates = unboundBody
         PackagedModuleTemplate = unboundBody
         DataPlatformTemplate = unboundBody
@@ -367,11 +367,13 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
         ([ Input.Tree; Input.Network ] @ apiKeys @ env [ "AZURE_OPENAI_ENDPOINT" ])
     pack "Stripe" "src/ToolUp.Stripe.Tests/ToolUp.Stripe.Tests.fsproj" [ Input.Tree ]
     pack
-        "Build"
+        "Platform.Build"
         "src/ToolUp.Platform.Build.Tests/ToolUp.Platform.Build.Tests.fsproj"
         ([ Input.Tree; Input.Git ] @ env [ "TOOLUP_APPROVE"; "TOOLUP_APPROVE_API" ])
     |> prose
-    pack "RemotingAnalyzers" "src/ToolUp.Remoting.Analyzers.Tests/ToolUp.Remoting.Analyzers.Tests.fsproj" [ Input.Tree ]
+    pack "Remoting.Analyzers" "src/ToolUp.Remoting.Analyzers.Tests/ToolUp.Remoting.Analyzers.Tests.fsproj" [
+        Input.Tree
+    ]
     pack
         "Cli"
         "src/ToolUp.Cli.Tests/ToolUp.Cli.Tests.fsproj"
@@ -390,45 +392,48 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
     // Every emulator leg is env-gated; the `cloud-parity` job arms the
     // Azurite one and asserts a case floor of its own.
     pack
-        "CloudParity"
+        "Cloud.Parity"
         "src/ToolUp.Cloud.Parity.Tests/ToolUp.Cloud.Parity.Tests.fsproj"
         ([ Input.Tree; Input.Docker ] @ cloudParityEnv)
     |> also (Site.Ci "cloud-parity")
     pack "ArtefactSigning" "src/ToolUp.ArtefactSigning.Tests/ToolUp.ArtefactSigning.Tests.fsproj" [ Input.Tree ]
-    pack "ReportingDocx" "src/Reporting/Docx.Tests/ToolUp.Reporting.Docx.Tests.fsproj" [ Input.Tree ]
-    pack "ReportingXlsx" "src/Reporting/Xlsx.Tests/ToolUp.Reporting.Xlsx.Tests.fsproj" [ Input.Tree ]
+    pack "Reporting.Docx" "src/Reporting/Docx.Tests/ToolUp.Reporting.Docx.Tests.fsproj" [ Input.Tree ]
+    pack "Reporting.Xlsx" "src/Reporting/Xlsx.Tests/ToolUp.Reporting.Xlsx.Tests.fsproj" [ Input.Tree ]
     pack
         "DataSources"
         "src/ToolUp.DataSources.Tests/ToolUp.DataSources.Tests.fsproj"
         ([ Input.Tree; Input.Network ] @ dataSourcesEnv)
     pack "OpenXml" "src/ToolUp.OpenXml.Tests/ToolUp.OpenXml.Tests.fsproj" ([ Input.Tree ] @ env [ "TOOLUP_APPROVE" ])
-    pack "OpenXmlSpreadsheet" "src/ToolUp.OpenXml.Spreadsheet.Tests/ToolUp.OpenXml.Spreadsheet.Tests.fsproj" [
+    pack "OpenXml.Spreadsheet" "src/ToolUp.OpenXml.Spreadsheet.Tests/ToolUp.OpenXml.Spreadsheet.Tests.fsproj" [
         Input.Tree
     ]
     pack "AssetStore" "src/ToolUp.AssetStore.Tests/ToolUp.AssetStore.Tests.fsproj" []
-    pack "SvgRasterizerSkia" "src/SvgRasterizers/Skia.Tests/ToolUp.OpenXml.SvgRasterizer.Skia.Tests.fsproj" [
+    pack "OpenXml.SvgRasterizer.Skia" "src/SvgRasterizers/Skia.Tests/ToolUp.OpenXml.SvgRasterizer.Skia.Tests.fsproj" [
         Input.Tree
     ]
     pack "Reporting" "src/ToolUp.Reporting.Tests/ToolUp.Reporting.Tests.fsproj" []
     pack "Offline" "src/ToolUp.Offline.Tests/ToolUp.Offline.Tests.fsproj" [ Input.Tree ]
     // Every out-of-process case starts a real child through `dotnet exec`.
-    pack "CompanionsIsolation" "src/ToolUp.Companions.Isolation.Tests/ToolUp.Companions.Isolation.Tests.fsproj" [
+    pack "Companions.Isolation" "src/ToolUp.Companions.Isolation.Tests/ToolUp.Companions.Isolation.Tests.fsproj" [
         Input.Tree
     ]
     // The offline self-test pack only; the live replay and judge arms
     // report Pending unless a provider key is set.
-    pack "AIEvaluation" "src/ToolUp.AI.Evaluation/ToolUp.AI.Evaluation.fsproj" ([ Input.Tree ] @ apiKeys)
+    pack "AI.Evaluation" "src/ToolUp.AI.Evaluation/ToolUp.AI.Evaluation.fsproj" ([ Input.Tree ] @ apiKeys)
     pack
         "TriageCalibration"
         "tools/ToolUp.TriageCalibration.Tests/ToolUp.TriageCalibration.Tests.fsproj"
         ([ Input.Tree ] @ env [ "TOOLUP_APPROVE"; "TOOLUP_APPROVE_API" ])
     pack "Tabular" "src/ToolUp.Tabular.Tests/ToolUp.Tabular.Tests.fsproj" [ Input.Tree ]
-    pack "Classification" "src/ToolUp.Platform.Classification.Tests/ToolUp.Platform.Classification.Tests.fsproj" [
+    pack
+        "Platform.Classification"
+        "src/ToolUp.Platform.Classification.Tests/ToolUp.Platform.Classification.Tests.fsproj"
+        [ Input.Tree ]
+    pack "Platform.DataSubject" "src/ToolUp.Platform.DataSubject.Tests/ToolUp.Platform.DataSubject.Tests.fsproj" [
         Input.Tree
     ]
-    pack "DataSubject" "src/ToolUp.Platform.DataSubject.Tests/ToolUp.Platform.DataSubject.Tests.fsproj" [ Input.Tree ]
     pack
-        "ReportingHtmlPdf"
+        "Reporting.HtmlPdf"
         "src/Reporting/HtmlPdf.Tests/ToolUp.Reporting.HtmlPdf.Tests.fsproj"
         ([ Input.Tree; Input.Browser ] @ env [ "PLAYWRIGHT_BROWSERS_PATH" ])
     // A companion family's tests beside the family, building
@@ -487,7 +492,7 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
     leg "GateReconcile" b.GateReconcile everyLane [ Input.Tree ] |> preflight
     // The client-tier `node:test` harness; the `fable-tier` job runs the
     // same recipe on a Node-provisioned runner.
-    leg "Fable" b.Fable readingLanes [ Input.Tree; Input.Node ]
+    leg "ClientTier" b.ClientTier readingLanes [ Input.Tree; Input.Node ]
     |> seed (minutes 1.5)
     |> floor' (Floor.AtLeast 100)
     |> also (Site.Ci "fable-tier")
@@ -503,19 +508,23 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
     |> preflight
     // Prints the modules gated by the deprecated group-name fallback, or
     // "none"; the fallback and this row go together at 1.0.
-    leg "NavRoleFinding" b.NavRoleFinding readingLanes [ Input.Tree ]
+    leg "DeprecatedNavGroupFallback" b.DeprecatedNavGroupFallback readingLanes [ Input.Tree ]
     |> seed (seconds 2.)
     |> preflight
-    leg "FuaranCoResolution" b.FuaranCoResolution readingLanes [ Input.Tree ]
+    leg "FuaranOneVersionPerFamily" b.FuaranOneVersionPerFamily readingLanes [ Input.Tree ]
     |> preflight
     |> prose
     // Restores the published Fuaran.UI from nuget.org and Fable-compiles
     // the fact tier beside it: the full lane only.
-    leg "FuaranCoBuild" b.FuaranCoBuild (set [ Lane.Full ]) [ Input.Tree; Input.Node; Input.Network ]
+    leg "FuaranPublishedConsumerBuild" b.FuaranPublishedConsumerBuild (set [ Lane.Full ]) [
+        Input.Tree
+        Input.Node
+        Input.Network
+    ]
     // Restores every Fuaran pin from nuget.org and binds each resolved Fuaran
     // package's type and member references against the resolved Fuaran
     // assemblies: a pin move is gated here, in the full lane.
-    leg "FuaranReferences" b.FuaranReferences (set [ Lane.Full ]) [ Input.Tree; Input.Network ]
+    leg "FuaranRuntimeBinding" b.FuaranRuntimeBinding (set [ Lane.Full ]) [ Input.Tree; Input.Network ]
     |> seed (seconds 10.)
     leg "MergeDrivers" b.MergeDrivers readingLanes [ Input.Git ]
     // Two textual checks over `src/**`, seconds each and no compile: every
@@ -526,23 +535,25 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
     |> seed (seconds 8.)
     |> also (Site.Ci "source-citations")
     |> preflight
-    leg "UploadResults" b.UploadResults readingLanes [ Input.Tree ]
+    leg "BlobResultsChecked" b.BlobResultsChecked readingLanes [ Input.Tree ]
     |> seed (seconds 1.)
     |> also (Site.Ci "source-citations")
     |> preflight
 
     // ── Rows CI runs and `VerifyAll` does not ──────────────────────────
     // The wire layer on both hosts: the .NET pack and its Fable twin.
-    elsewhere "WireTests" (LegKind.ExpectoPack "src/ToolUp.AI.Wire.Tests/ToolUp.AI.Wire.Tests.fsproj") [
+    elsewhere "AI.Wire" (LegKind.ExpectoPack "src/ToolUp.AI.Wire.Tests/ToolUp.AI.Wire.Tests.fsproj") [
         Site.Ci "fable-wire-smoke"
     ] []
-    elsewhere "WireFable" (LegKind.Body b.WireFable) [ Site.Ci "fable-wire-smoke" ] [ Input.Tree; Input.Node ]
+    elsewhere "AI.Wire.Fable" (LegKind.Body b.AIWireFable) [ Site.Ci "fable-wire-smoke" ] [ Input.Tree; Input.Node ]
     |> floor' (Floor.AtLeast 1)
     // The connector mappers over one corpus, on both hosts.
-    elsewhere "WireConformance" (LegKind.ExpectoPack "src/ToolUp.AI.Wire.Conformance/ToolUp.AI.Wire.Conformance.fsproj") [
-        Site.Ci "ai-wire-conformance"
-    ] []
-    elsewhere "WireConformanceFable" (LegKind.Body b.WireConformanceFable) [ Site.Ci "ai-wire-conformance" ] [
+    elsewhere
+        "AI.Wire.Conformance"
+        (LegKind.ExpectoPack "src/ToolUp.AI.Wire.Conformance/ToolUp.AI.Wire.Conformance.fsproj") [
+            Site.Ci "ai-wire-conformance"
+        ] []
+    elsewhere "AI.Wire.Conformance.Fable" (LegKind.Body b.AIWireConformanceFable) [ Site.Ci "ai-wire-conformance" ] [
         Input.Tree
         Input.Node
     ]
@@ -606,7 +617,7 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
 let exclusions: Gate.Exclusion list = [
     Gate.exclude
         "src/ToolUp.AI.Client.Tests/ToolUp.AI.Client.Tests.fsproj"
-        "Fable-tier node:test harness, not an Expecto pack: run by the Fable leg of VerifyAll (VerifyFable) and the fable-tier CI job."
+        "Fable-tier node:test harness, not an Expecto pack: run by the ClientTier leg of VerifyAll (VerifyClientTier) and the fable-tier CI job."
     Gate.exclude
         "src/ToolUp.AI.Wire.Fable.Tests/ToolUp.AI.Wire.Fable.Tests.fsproj"
         "Fable-host twin of the wire pack, run under node:test after a Fable compile: the checks.yml fable-wire-smoke job runs it."
@@ -918,7 +929,7 @@ let rowReads: (string * string list) list = [
         "spec/**"
     ]
     "Platform.PublicApi", [ "api-baselines/**" ]
-    "Build",
+    "Platform.Build",
     [
         ".github/workflows/checks.yml"
         ".github/workflows/publish-nuget.yml"
@@ -943,7 +954,7 @@ let rowReads: (string * string list) list = [
     // The held counts its scan excuses: the record's `VerifyScopeLiterals` section.
     "ScopeLiterals", [ "gate-exceptions.json" ]
     // The declared Fuaran leads it holds the floors against.
-    "FuaranCoResolution", [ "docs/platform/open-core-boundary.md" ]
+    "FuaranOneVersionPerFamily", [ "docs/platform/open-core-boundary.md" ]
     "Samples", [ "samples/**" ]
     // The surface every citation resolves against.
     "SourceCitations", [ "api-baselines/**" ]
@@ -978,28 +989,28 @@ let ciOnlyCommand (row: GateLeg<Lane>) =
 /// a `Body` row's code sits in the driver among every other target's, so its
 /// list is reviewed by hand rather than seen by the census.
 let ciOnlyReads: (string * string list) list = [
-    "WireTests",
+    "AI.Wire",
     [
         "src/AIProviders/*/*.Wire.fs"
         "src/ToolUp.AI.Wire.Tests/**"
         "src/ToolUp.AI.Wire/**"
         "src/ToolUp.Platform.Tests/Support/TestRegistrationGuard.fs"
     ]
-    "WireFable",
+    "AI.Wire.Fable",
     [
         "src/AIProviders/*/*.Wire.fs"
         "src/ToolUp.AI.Wire.Fable.Tests/**"
         "src/ToolUp.AI.Wire.Tests/*WireFixtures.fs"
         "src/ToolUp.AI.Wire/**"
     ]
-    "WireConformance",
+    "AI.Wire.Conformance",
     [
         "src/AIProviders/*/*.Wire.fs"
         "src/ToolUp.AI.Wire.Conformance/**"
         "src/ToolUp.AI.Wire.Tests/*WireFixtures.fs"
         "src/ToolUp.AI.Wire/**"
     ]
-    "WireConformanceFable",
+    "AI.Wire.Conformance.Fable",
     [
         "src/AIProviders/*/*.Wire.fs"
         "src/ToolUp.AI.Wire.Conformance/**"
@@ -1232,8 +1243,8 @@ let dotnetDefault = [
 //
 // A commit that changes only forge's prose is held to the rows that open
 // prose: `verify.ps1`'s steps (the build packs the root README), the
-// Platform family's lists that read a document, the Build pack and the
-// `FuaranCoResolution` leg. `proseCovers` is what the lane covers, and
+// Platform family's lists that read a document, the Platform.Build pack and the
+// `FuaranOneVersionPerFamily` leg. `proseCovers` is what the lane covers, and
 // `proseFindings` refuses a cover that a row outside the lane also reads,
 // so the lane's verdict over a covered path is the full lane's.
 
@@ -1724,9 +1735,49 @@ let renderTimings (t: Timings) : string =
         ""
     ]
 
+/// Rows that were renamed, old name to current name. The admission journal
+/// and a committed record keep the name a row ran under, so a measurement
+/// taken before a rename is read under the row's current name: the record's
+/// sections when they are parsed, and the journal's legs when they are
+/// folded. An entry can go once no fold window or committed section holds
+/// the old name.
+let renamedRows: (string * string) list = [
+    "Build", "Platform.Build"
+    "Classification", "Platform.Classification"
+    "DataSubject", "Platform.DataSubject"
+    "ReportingDocx", "Reporting.Docx"
+    "ReportingXlsx", "Reporting.Xlsx"
+    "ReportingHtmlPdf", "Reporting.HtmlPdf"
+    "OpenXmlSpreadsheet", "OpenXml.Spreadsheet"
+    "SvgRasterizerSkia", "OpenXml.SvgRasterizer.Skia"
+    "CompanionsIsolation", "Companions.Isolation"
+    "CloudParity", "Cloud.Parity"
+    "RemotingAnalyzers", "Remoting.Analyzers"
+    "AIEvaluation", "AI.Evaluation"
+    "WireTests", "AI.Wire"
+    "WireConformance", "AI.Wire.Conformance"
+    "FuaranCoResolution", "FuaranOneVersionPerFamily"
+    "FuaranCoBuild", "FuaranPublishedConsumerBuild"
+    "FuaranReferences", "FuaranRuntimeBinding"
+    "UploadResults", "BlobResultsChecked"
+    "NavRoleFinding", "DeprecatedNavGroupFallback"
+    "Fable", "ClientTier"
+    "WireFable", "AI.Wire.Fable"
+    "WireConformanceFable", "AI.Wire.Conformance.Fable"
+]
+
+/// A row's current name: `name` itself unless `renamedRows` renamed it.
+let currentRowName (name: string) =
+    renamedRows
+    |> List.tryFind (fst >> (=) name)
+    |> Option.map snd
+    |> Option.defaultValue name
+
 /// One section's members read from `e`. A lane's `body` written before it
 /// carried its own `runs` folded every green run the lane counted, so it
-/// reads the lane's count.
+/// reads the lane's count. A row is read under its current name
+/// (`currentRowName`); where the section holds a row under both its old and
+/// its current name, the current name's figure is kept.
 let private parseSection (e: Text.Json.JsonElement) : TimingsSection =
     let prop (name: string) =
         match e.TryGetProperty name with
@@ -1768,14 +1819,18 @@ let private parseSection (e: Text.Json.JsonElement) : TimingsSection =
                         | _ -> None
                 }
         ]
-        Rows = [
-            for name, v in entries "rows" ->
-                name,
-                {
-                    RowTiming.Median = v.GetProperty("median").GetDouble()
-                    Runs = v.GetProperty("runs").GetInt32()
-                }
-        ]
+        Rows =
+            [
+                for name, v in entries "rows" ->
+                    name,
+                    {
+                        RowTiming.Median = v.GetProperty("median").GetDouble()
+                        Runs = v.GetProperty("runs").GetInt32()
+                    }
+            ]
+            |> List.sortBy (fun (name, _) -> currentRowName name <> name)
+            |> List.map (fun (name, timing) -> currentRowName name, timing)
+            |> List.distinctBy fst
         FoldedAt =
             match e.TryGetProperty "foldedAt" with
             | true, v -> Some(v.GetString())

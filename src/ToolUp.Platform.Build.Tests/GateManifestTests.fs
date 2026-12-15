@@ -93,8 +93,97 @@ let characterisedPureBlock = [
     "  PASS — GateReconcile"
 ]
 
+/// The name a test pack's row carries, derived from its project path: the
+/// project file's name with the leading `ToolUp.` removed and the `Tests`
+/// segment removed wherever it sits, the dots kept.
+let packRowName (project: string) =
+    let stem = Path.GetFileNameWithoutExtension project
+
+    let stem =
+        if stem.StartsWith("ToolUp.", StringComparison.Ordinal) then
+            stem.Substring "ToolUp.".Length
+        else
+            stem
+
+    stem.Split '.' |> Array.filter ((<>) "Tests") |> String.concat "."
+
+/// Pack rows whose name departs from `packRowName`, each with why. A row
+/// that needs a different name is an entry here, never a looser rule.
+let packRowNameExceptions: (string * string) list = []
+
+/// Every test-pack row (in `VerifyAll` and elsewhere) whose name is not the
+/// one its project path derives, naming the row and the expected name.
+let packRowNameFindings (rows: GateLeg<Lane> list) : string list = [
+    for row in rows do
+        match row.Kind with
+        | LegKind.ExpectoPack project ->
+            let expected = packRowName project
+
+            if
+                row.Name <> expected
+                && not (packRowNameExceptions |> List.exists (fst >> (=) row.Name))
+            then
+                sprintf "pack row `%s` runs %s; by the naming rule it is `%s`" row.Name project expected
+        | LegKind.Body _
+        | LegKind.Script _ -> ()
+]
+
 let tests =
     testList "the gate manifest" [
+        test "every test-pack row is named for its project: ToolUp. and the Tests segment removed, dots kept" {
+            match packRowNameFindings rows with
+            | [] -> ()
+            | found -> failtestf "pack rows off the naming rule:\n  %s" (String.concat "\n  " found)
+
+            for name, _ in packRowNameExceptions do
+                Expect.exists rows (fun r -> r.Name = name) (sprintf "the exception `%s` names a row" name)
+        }
+
+        test "the naming rule is red for a misnamed pack row, in VerifyAll and elsewhere" {
+            let misnamed =
+                rows
+                |> List.map (fun r ->
+                    match r.Name with
+                    | "Platform.Build" -> { r with Name = "Build" }
+                    | "AI.Wire" -> { r with Name = "WireTests" }
+                    | _ -> r)
+
+            let found = packRowNameFindings misnamed
+
+            Expect.exists
+                found
+                (fun f -> f.Contains "`Build`" && f.Contains "`Platform.Build`")
+                "a VerifyAll pack row under the old name is red, naming the expected one"
+
+            Expect.exists
+                found
+                (fun f -> f.Contains "`WireTests`" && f.Contains "`AI.Wire`")
+                "a CI-only pack row under the old name is red too"
+
+            Expect.equal
+                (packRowName "src/SvgRasterizers/Skia.Tests/ToolUp.OpenXml.SvgRasterizer.Skia.Tests.fsproj")
+                "OpenXml.SvgRasterizer.Skia"
+                "the project file's name decides, not its folder"
+
+            Expect.equal
+                (packRowName "src/ToolUp.Platform.Tests.Remoting/ToolUp.Platform.Tests.Remoting.fsproj")
+                "Platform.Remoting"
+                "the Tests segment goes wherever it sits"
+        }
+
+        test "every renamed row's old name is no row, and its current name is one" {
+            for old, current in GateManifest.renamedRows do
+                Expect.isFalse
+                    (rows |> List.exists (fun r -> r.Name = old))
+                    (sprintf "`%s` was renamed, and no row carries it" old)
+
+                Expect.isTrue
+                    (rows |> List.exists (fun r -> r.Name = current))
+                    (sprintf "`%s` names a row of the manifest" current)
+
+                Expect.equal (GateManifest.currentRowName old) current (sprintf "`%s` reads as `%s`" old current)
+        }
+
         test "every row names something that exists, has a lane, and no name repeats" {
             Expect.isGreaterThanOrEqual rows.Length 30 "the manifest carries the packs and the legs"
             Expect.equal (rows |> List.map _.Name |> List.distinct |> List.length) rows.Length "row names are unique"
@@ -380,7 +469,7 @@ let tests =
                         "PublishedPackages"
                         "CoreWebVitals"
                         "Platform"
-                        "CloudParity"
+                        "Cloud.Parity"
                     ] do
                     Expect.isFalse
                         (List.contains name legs)

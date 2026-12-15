@@ -494,11 +494,11 @@ let tests =
                     "the prose lane's verdict over a covered path is the full lane's"
             }
 
-            test "a cover a row outside the lane reads is a finding (go-red: the Build pack leaves the lane)" {
+            test "a cover a row outside the lane reads is a finding (go-red: the Platform.Build pack leaves the lane)" {
                 let without =
                     rows
                     |> List.map (fun r ->
-                        if r.Name = "Build" then
+                        if r.Name = "Platform.Build" then
                             {
                                 r with
                                     Lanes = Set.remove TestLane.Lane.Prose r.Lanes
@@ -510,8 +510,8 @@ let tests =
 
                 Expect.exists
                     findings
-                    (fun f -> f.Contains "`CLAUDE.md`" && f.Contains "`Build`")
-                    "CLAUDE.md is read by the Build pack alone, so the lane no longer covers it"
+                    (fun f -> f.Contains "`CLAUDE.md`" && f.Contains "`Platform.Build`")
+                    "CLAUDE.md is read by the Platform.Build pack alone, so the lane no longer covers it"
             }
 
             test "a change to prose is the lane's, and a gate-inert path does not refuse it" {

@@ -50,7 +50,7 @@ revision `Fuaran.Facts` 0.4.0 certifies against.
   errors.
 - Every `obj/project.assets.json` resolves a single `Fuaran.Facts` version (`0.4.0`) beside one `Fuaran.Core`
   (`0.46.0`) and one `Fuaran.Compute` (`0.50.1`). In this repository, `dotnet run --project Build.fsproj --
-  VerifyFuaranCoResolution` checks the solution graphs.
+  VerifyFuaranOneVersionPerFamily` checks the solution graphs.
 
 ## Rollback
 

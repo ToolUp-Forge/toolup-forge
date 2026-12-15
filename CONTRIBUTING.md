@@ -45,7 +45,7 @@ maintenance commitment, and how to sign your work.
    (`<OutputType>Exe</OutputType>` with their own `Program.fs`), so `dotnet test`
    discovers nothing, runs nothing, and exits 0 — a silent false green.
    `VerifyAll` is the aggregator that actually runs every pack. If your change
-   touches client-tier F#, add `dotnet run --project Build.fsproj -- VerifyFable`;
+   touches client-tier F#, add `dotnet run --project Build.fsproj -- VerifyClientTier`;
    see [What CI checks](#what-ci-checks) for the rest.
 7. **Open a pull request** against `main` with a clear description of the
    change and the rationale. Reference any related issues.
@@ -61,7 +61,7 @@ maintainer reads it.
 | Check | What it verifies | Run it locally |
 |---|---|---|
 | `verify-all` | `dotnet build ToolUp.Forge.sln`, then **every Expecto pack** via `VerifyAll` | `dotnet run --project Build.fsproj -- VerifyAll` |
-| `fable-tier` | the AI client tier transpiles under Fable and its `node:test` cases pass | `dotnet run --project Build.fsproj -- VerifyFable` |
+| `fable-tier` | the AI client tier transpiles under Fable and its `node:test` cases pass | `dotnet run --project Build.fsproj -- VerifyClientTier` |
 | `browser-smoke` | eight real-browser scenarios; the compile behind them is the only CI transpile of the Offline client tier | `dotnet run --project Build.fsproj -- VerifyBrowserSmoke` |
 | `fable-wire-smoke` | `ToolUp.AI.Wire` compiles and round-trips on both the .NET and Fable hosts | `dotnet run --project src/ToolUp.AI.Wire.Tests/ToolUp.AI.Wire.Tests.fsproj` |
 | `ai-wire-conformance` | the connector mappers produce identical output on both hosts, over one corpus | `dotnet run --project src/ToolUp.AI.Wire.Conformance/ToolUp.AI.Wire.Conformance.fsproj` |

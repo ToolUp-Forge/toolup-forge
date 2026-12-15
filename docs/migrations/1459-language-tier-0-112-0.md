@@ -48,7 +48,7 @@ Read the producers' `STABILITY.md` entries for the full list: UI 0.108.0 to 0.11
 
 - `dotnet build` of the consumer's solution shows no incomplete match and no `RenderedElement` / `ReactElement`
   mismatch.
-- `dotnet run --project Build.fsproj -- VerifyFuaranCoResolution` reads both families aligned with the published
+- `dotnet run --project Build.fsproj -- VerifyFuaranOneVersionPerFamily` reads both families aligned with the published
   `Fuaran.UI` 0.112.0 (`fuaran-ui-floors.json`), with no lead.
 
 ## Rollback

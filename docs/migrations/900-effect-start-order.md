@@ -62,7 +62,7 @@ with subscriptions that never terminate, and those scripts' verdicts did not mov
 dotnet build src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj
 dotnet src/ToolUp.Platform.Tests/bin/Debug/net10.0/ToolUp.Platform.Tests.dll --filter "ToolUp.Platform.Tests.Phase 789 - the proved dispatch loop as oracle"
 pwsh ./proofs/check.ps1 -Runs 3
-dotnet run --project Build.fsproj -- VerifyFable
+dotnet run --project Build.fsproj -- VerifyClientTier
 ```
 
 ## Rollback

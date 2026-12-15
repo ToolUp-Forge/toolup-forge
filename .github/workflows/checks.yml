@@ -255,11 +255,11 @@ jobs:
       # "fable-wire-smoke"`): the .NET pack, then its Fable twin under
       # node:test with its TAP count read. `Gate --run` builds what the
       # row names and applies the row's floor.
-      - name: Run the WireTests row (.NET host)
-        run: dotnet run --project Build.fsproj -- Gate --run WireTests
+      - name: Run the AI.Wire row (.NET host)
+        run: dotnet run --project Build.fsproj -- Gate --run AI.Wire
 
-      - name: Run the WireFable row (browser host under node:test)
-        run: dotnet run --project Build.fsproj -- Gate --run WireFable
+      - name: Run the AI.Wire.Fable row (browser host under node:test)
+        run: dotnet run --project Build.fsproj -- Gate --run AI.Wire.Fable
 
   # The portability CONFORMANCE gate. Where
   # fable-wire-smoke proves the wire layer compiles + round-trips on each
@@ -293,11 +293,11 @@ jobs:
 
       # The two rows of the gate manifest this job runs (`Where = Ci
       # "ai-wire-conformance"`): the same corpus on each host.
-      - name: Run the WireConformance row (.NET host)
-        run: dotnet run --project Build.fsproj -- Gate --run WireConformance
+      - name: Run the AI.Wire.Conformance row (.NET host)
+        run: dotnet run --project Build.fsproj -- Gate --run AI.Wire.Conformance
 
-      - name: Run the WireConformanceFable row (browser host under node:test)
-        run: dotnet run --project Build.fsproj -- Gate --run WireConformanceFable
+      - name: Run the AI.Wire.Conformance.Fable row (browser host under node:test)
+        run: dotnet run --project Build.fsproj -- Gate --run AI.Wire.Conformance.Fable
 
   # ─── The repo's two real test gates ────────────────────────────────
   #
@@ -377,13 +377,13 @@ jobs:
   # suite's growth and a slow runner, and a hang still fails in an
   # hour and a half. Splitting the job instead was weighed and not
   # taken: its build-heavy legs are `Samples` (median 12.8 minutes,
-  # longest 16.8) and `FuaranCoBuild` (5.9, 7.5), a second job would
+  # longest 16.8) and `FuaranPublishedConsumerBuild` (5.9, 7.5), a second job would
   # pay its own checkout, restore and build of what they reference,
   # and `VerifyAll` has no way to leave a `Local` row to another job.
   #
-  # ── The CloudParity emulator legs are NOT armed IN THIS JOB ─────────
+  # ── The Cloud.Parity emulator legs are NOT armed IN THIS JOB ─────────
   #
-  # `CloudParity` is one of the fourteen packs below, so it RUNS here on
+  # `Cloud.Parity` is one of the fourteen packs below, so it RUNS here on
   # every push — but all nine of its emulator legs (3 seams x 3 clouds)
   # report `pending` in THIS job, because none of the `TOOLUP_PARITY_*`
   # variables is set here and no emulator is booted. Only its 7 always-on
@@ -812,7 +812,7 @@ jobs:
 
   # ─── The armed cloud-parity leg ─────────────────────────────────────
   #
-  # Runs the `CloudParity` pack with the **Azurite** leg armed, so the
+  # Runs the `Cloud.Parity` pack with the **Azurite** leg armed, so the
   # `IBlobStorage` and `IAuditSink` contract packs actually execute
   # against a real Azure Blob implementation on every push. Until now
   # every leg of the cloud-parity matrix was permanently `pending` in CI and
@@ -834,7 +834,7 @@ jobs:
   #      That is the exact "3-pending is the failed-arming signature, not
   #      a pass" trap `compose.parity.yml` and the matrix's own doc both
   #      warn about, and it is why the run below asserts a case FLOOR —
-  #      the same shape as `EXPECTED_PACKS` above and `VerifyFable`'s TAP
+  #      the same shape as `EXPECTED_PACKS` above and `VerifyClientTier`'s TAP
   #      floor. Neither existing test gate is allowed to pass vacuously;
   #      this one should not be either.
   #   2. **`verify-all` has a documented memory-kill history** (the
@@ -847,7 +847,7 @@ jobs:
   #
   # It builds ONE project rather than the solution (~1 min vs ~7), since
   # the pack's dependency closure is Core plus the nine companions it
-  # binds. `CloudParity` still runs inside `verify-all` too, unarmed, so
+  # binds. `Cloud.Parity` still runs inside `verify-all` too, unarmed, so
   # its always-on cases keep gating there and this job's failure modes
   # stay disjoint from that one's.
   cloud-parity:
@@ -882,7 +882,7 @@ jobs:
       - name: Boot Azurite
         run: docker compose -f compose.parity.yml up -d --wait azurite
 
-      - name: Build the CloudParity pack
+      - name: Build the Cloud.Parity pack
         run: dotnet build src/ToolUp.Cloud.Parity.Tests/ToolUp.Cloud.Parity.Tests.fsproj -c Debug
 
       # Invoke the built dll directly, per the finding that
@@ -936,7 +936,7 @@ jobs:
   # under .NET reflection.
   #
   # One command, shared with developers verbatim:
-  # `dotnet run --project Build.fsproj -- VerifyFable`. That target owns
+  # `dotnet run --project Build.fsproj -- VerifyClientTier`. That target owns
   # the tool restore, `npm ci`, the Fable compile and the run, AND
   # asserts the TAP pass/fail counts — `node --test` exits 0 when it
   # matched no tests, so the counts, not the exit status, are the gate.
@@ -972,8 +972,8 @@ jobs:
       - name: Create empty local-feed dir (CI workaround)
         run: mkdir -p ../../local-nuget-feed
 
-      - name: Run the Fable-tier node:test harness (VerifyFable)
-        run: dotnet run --project Build.fsproj -- VerifyFable
+      - name: Run the Fable-tier node:test harness (VerifyClientTier)
+        run: dotnet run --project Build.fsproj -- VerifyClientTier
 
   # ─── The docs gate ─────────────────────────────────────────────────
   #
@@ -988,7 +988,7 @@ jobs:
   #
   # `VerifyDocSnippets` owns extraction, generation, compilation and the
   # verdict, so this job and a developer necessarily run the same thing
-  # — the `VerifyFable` precedent. The scope convention, the closed set
+  # — the `VerifyClientTier` precedent. The scope convention, the closed set
   # of skip reasons, and the baseline's ratchet are documented at
   # `docs-snippets/README.md`; the design rationale is in the target's
   # own header in `Build.fs`.
@@ -1001,7 +1001,7 @@ jobs:
   #      empty corpus — a moved docs folder, a fence parser that stopped
   #      matching — which is indistinguishable from a pass. It fails
   #      below 300 extracted blocks (currently 385). Same shape as
-  #      `VerifyFable`'s TAP case floor and `verify-all`'s pack count.
+  #      `VerifyClientTier`'s TAP case floor and `verify-all`'s pack count.
   #   2. Unattributable compiler errors are a HARNESS fault, never
   #      absorbed as doc drift. If the preamble or the project
   #      references break, the target fails loudly rather than quietly
@@ -1110,8 +1110,8 @@ jobs:
       # the `Result` of a blob `Upload` / `UploadWithETag` unless it carries
       # the `// best-effort-write: <why>` marker. The rule and how to choose:
       # docs/platform/storage-write-results.md.
-      - name: Refuse a discarded upload result (VerifyUploadResults)
-        run: dotnet run --project Build.fsproj -- VerifyUploadResults
+      - name: Refuse a discarded upload result (VerifyBlobResultsChecked)
+        run: dotnet run --project Build.fsproj -- VerifyBlobResultsChecked
 
   # ─── The template-content gate ─────────────────────────────────────
   #
@@ -1348,7 +1348,7 @@ jobs:
       # HelloWorld server build, the harness build, Playwright's Chromium
       # install and the run — one
       # invocation, so this job and a developer necessarily run the same
-      # thing (the VerifyFable precedent).
+      # thing (the VerifyClientTier precedent).
       - name: Run the browser smoke scenarios (VerifyBrowserSmoke)
         run: dotnet run --project Build.fsproj -- VerifyBrowserSmoke
 
