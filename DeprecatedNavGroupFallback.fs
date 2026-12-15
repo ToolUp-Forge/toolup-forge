@@ -17,7 +17,7 @@
 /// one place they are declared, so the finding cannot disagree with the rule
 /// it reports on. FAKE-free and source-linked into the Platform test pack,
 /// where `SidebarVisibilityContractTests` pins its reading against the rule.
-module ToolUp.Forge.NavRoleFinding
+module ToolUp.Forge.DeprecatedNavGroupFallback
 
 open System
 open System.IO

@@ -786,11 +786,11 @@ let navRoleTests =
 
             let rule =
                 System.IO.File.ReadAllText(
-                    System.IO.Path.Combine(root, ToolUp.Forge.NavRoleFinding.sidebarVisibilityPath)
+                    System.IO.Path.Combine(root, ToolUp.Forge.DeprecatedNavGroupFallback.sidebarVisibilityPath)
                 )
 
             let groups =
-                match ToolUp.Forge.NavRoleFinding.platformGroups rule with
+                match ToolUp.Forge.DeprecatedNavGroupFallback.platformGroups rule with
                 | Ok groups -> groups
                 | Error why -> failtest why
 
@@ -814,7 +814,7 @@ let navRoleTests =
                 ]
 
             let read group navRole =
-                ToolUp.Forge.NavRoleFinding.read groups "Legacy.fs" (moduleSource group navRole)
+                ToolUp.Forge.DeprecatedNavGroupFallback.read groups "Legacy.fs" (moduleSource group navRole)
 
             Expect.equal
                 (read "Platform Admin" "" |> Option.map _.ModuleId)
@@ -828,7 +828,7 @@ let navRoleTests =
             Expect.isNone (read "Team Management" "") "a team group is not reliance"
 
             Expect.equal
-                (ToolUp.Forge.NavRoleFinding.render [])
+                (ToolUp.Forge.DeprecatedNavGroupFallback.render [])
                 [
                     "effectiveNavRole fallback: none — every module in the tree declares its nav role."
                 ]
