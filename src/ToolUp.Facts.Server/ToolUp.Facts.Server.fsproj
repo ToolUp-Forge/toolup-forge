@@ -156,6 +156,8 @@
              reads. Before the narrative grounding gate and the compose root,
              which both declare it beside the other fact tools. -->
         <Compile Include="Server\FactTablesTool.fs" />
+        <!-- The typed reads of one kernel cell: every case named, no default arm. -->
+        <Compile Include="Server\CellRead.fs" />
         <!-- Authorised narrative calculations: the declarations, the calculate
              tool (through Fuaran.Compute) and the independent re-derivation the
              gate resolves a calc reference through. After the certificate

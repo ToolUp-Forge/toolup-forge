@@ -77,7 +77,7 @@ let private controls (msgs: UsageDashboardMessages) (model: Model) : Node<Msg> =
         Nodes.Actions.secondary "usage-refresh" msgs.Refresh Refresh
         Nodes.Actions.button
             "usage-export"
-            ButtonVariant.Primary
+            Fuaran.primaryButton
             (if model.Exporting then msgs.Exporting else msgs.ExportCsv)
             model.Exporting
             ExportCsv
@@ -103,8 +103,8 @@ let tree (msgs: UsageDashboardMessages) (model: Model) : Node<Msg> =
             Fuaran.callout "usage-failed" {
                 Defaults.callout with
                     Body = Nodes.literal message
-                    Tone = ToneVariant.Critical
             }
+            |> Node.withTone ToneVariant.Critical
     ]
 
 /// The deferred component `UsageDashboard`'s view mounts.

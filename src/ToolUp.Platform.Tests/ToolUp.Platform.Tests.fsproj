@@ -611,6 +611,7 @@
         <Compile Include="InProcess\ModelledFactQueryToolTests.fs" />
         <Compile Include="InProcess\ForecastAccuracyTests.fs" />
         <Compile Include="InProcess\FactSliceVintageTests.fs" />
+        <Compile Include="InProcess\Int64CellTests.fs" />
         <Compile Include="InProcess\ComputeFitModelProviderTests.fs" />
         <Compile Include="InProcess\ModelProviderRefusalTests.fs" />
         <Compile Include="InProcess\ModelLineRefreshTests.fs" />

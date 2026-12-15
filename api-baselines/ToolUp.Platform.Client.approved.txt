@@ -4348,6 +4348,7 @@ ToolUp.Platform.RemoteEffect (class)
 ToolUp.Platform.RemoteEffect.AwaitKind : System.String (literal)
 ToolUp.Platform.RemoteEffect.CallKind : System.String (literal)
 ToolUp.Platform.RemoteEffect.LegacyKind : System.String (literal)
+ToolUp.Platform.RemoteEffect.ReplyKind : System.String (literal)
 ToolUp.Platform.RemoteEffect.SignalKind : System.String (literal)
 ToolUp.Platform.RemoteEffect.SubscriptionKind : System.String (literal)
 ToolUp.Platform.RemoteEffect.await`3(System.String, Microsoft.FSharp.Core.FSharpFunc`2[a, Microsoft.FSharp.Control.FSharpAsync`1[result]], a, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpResult`2[result, System.Exception], msg]) : ToolUp.Platform.RemoteEffect`1[msg]

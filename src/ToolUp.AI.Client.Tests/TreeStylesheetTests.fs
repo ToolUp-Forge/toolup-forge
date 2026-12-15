@@ -96,11 +96,11 @@ let private surface: Node<Msg> =
             Nodes.heading "settings-heading" 2 "Members"
             Nodes.text "settings-note" "Running text with *no* markup."
             Nodes.Layout.row "actions" [
-                Nodes.Actions.button "primary" ButtonVariant.Primary "Save" false Go
-                Nodes.Actions.button "secondary" ButtonVariant.Secondary "Refresh" false Go
-                Nodes.Actions.button "tertiary" ButtonVariant.Tertiary "Show all" false Go
-                Nodes.Actions.button "destructive" ButtonVariant.Destructive "Remove" false Go
-                Nodes.Actions.button "disabled" ButtonVariant.Primary "Held" true Go
+                Nodes.Actions.button "primary" Fuaran.primaryButton "Save" false Go
+                Nodes.Actions.button "secondary" Fuaran.secondaryButton "Refresh" false Go
+                Nodes.Actions.button "tertiary" Fuaran.tertiaryButton "Show all" false Go
+                Nodes.Actions.button "destructive" Fuaran.destructiveButton "Remove" false Go
+                Nodes.Actions.button "disabled" Fuaran.primaryButton "Held" true Go
             ]
             Nodes.Actions.banner "banner" ToneVariant.Success "Saved." "Dismiss" Go
         ]
@@ -109,24 +109,21 @@ let private surface: Node<Msg> =
             |> List.mapi (fun i tone ->
                 Fuaran.callout $"callout-{i}" {
                     Defaults.callout with
-                        Tone = tone
                         Heading = Some(literal "Heading")
                         Body = literal "Body"
-                })
-        Nodes.Layout.row "badges" [
-            for i, variant in
-                List.indexed [
-                    BadgeVariant.Neutral
-                    BadgeVariant.Brand
-                    BadgeVariant.Success
-                    BadgeVariant.Warning
-                    BadgeVariant.Critical
-                    BadgeVariant.Info
-                ] do
-                Fuaran.badge $"badge-{i}" {
-                    Label = literal "Badge"
-                    Variant = variant
                 }
+                |> Node.withTone tone)
+        Nodes.Layout.row "badges" [
+            for i, tone in
+                List.indexed [
+                    ToneVariant.Subdued
+                    ToneVariant.Brand
+                    ToneVariant.Success
+                    ToneVariant.Warning
+                    ToneVariant.Critical
+                    ToneVariant.Info
+                ] do
+                Fuaran.badge $"badge-{i}" { Label = literal "Badge" } |> Node.withTone tone
         ]
         Fuaran.table "plain-table" {
             Defaults.table with
@@ -193,18 +190,11 @@ let private hasRule (css: string) (className: string) : bool =
 let private KindMarker = "fuaran-kind-"
 
 /// The classes the renderer emits that the reference stylesheet deliberately
-/// carries no rule for, each named. The default value of each semantic-style
-/// axis is the base rule's look, so only the other values have rules; the two
-/// body wrappers are structure the card and callout rules lay out from their
-/// parent. A name here that the stylesheet gains a rule for, or that the
-/// surface stops emitting, fails the second case, so the list cannot go stale.
-let private hookOnly = [
-    "fuaran-tone-default"
-    "fuaran-weight-standard"
-    "fuaran-emphasis-normal"
-    "fuaran-callout-body"
-    "fuaran-card-body"
-]
+/// carries no rule for, each named: the callout's body wrapper is structure
+/// the callout rule lays out from its parent. A name here that the stylesheet
+/// gains a rule for, or that the surface stops emitting, fails the second
+/// case, so the list cannot go stale.
+let private hookOnly = [ "fuaran-callout-body" ]
 
 let tests =
     testList "the tree stylesheet covers a tree surface's classes" [

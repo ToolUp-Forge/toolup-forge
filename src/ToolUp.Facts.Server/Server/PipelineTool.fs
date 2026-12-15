@@ -787,9 +787,7 @@ module PipelineTool =
         |> List.choose (fun m ->
             let policies =
                 cellsOf (FactBrowseSlice.metricColumn m.Metric "withheld") table
-                |> List.choose (function
-                    | Str policy -> Some policy
-                    | _ -> None)
+                |> List.choose CellRead.text
 
             match policies with
             | [] -> None
@@ -851,9 +849,7 @@ module PipelineTool =
             List.zip
                 (cellsOf (FactBrowseSlice.metricColumn m.Metric "fact_id") table)
                 (cellsOf (FactBrowseSlice.metricColumn m.Metric "withheld") table)
-            |> List.choose (function
-                | Str id, Null -> Some id
-                | _ -> None))
+            |> List.choose CellRead.textWhereNull)
         |> List.distinct
 
     /// Each slice held for evaluation, or the first refusal.

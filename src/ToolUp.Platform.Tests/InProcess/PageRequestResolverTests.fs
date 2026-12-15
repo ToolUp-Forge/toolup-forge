@@ -66,6 +66,7 @@ let private totalsPipeline: Transform list = [
                 Name = "total"
                 Fn = Sum
                 Of = "revenue"
+                Weight = None
             }
         ]
     )
@@ -95,7 +96,12 @@ let private numbers (table: Table) : float list = [
             | Cell.Float f -> f
             | Cell.Int n -> float n
             | Cell.Decimal d -> float (Decimal.Parse(d, Globalization.CultureInfo.InvariantCulture))
-            | _ -> ()
+            | Cell.Int64 n -> failtestf "a float does not hold the 64-bit integer %d" n
+            | Cell.Null
+            | Cell.Bool _
+            | Cell.Str _
+            | Cell.Date _
+            | Cell.Timestamp _ -> ()
 ]
 
 /// How many null cells a table holds.

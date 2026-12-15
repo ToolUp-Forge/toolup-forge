@@ -617,18 +617,27 @@ module internal CalculationCompute =
                 | Error e -> Error(EvaluationFailed(name, sprintf "%A" e))
                 | Ok result ->
                     match Table.tryColumn "result" result |> Option.map Column.toCells with
-                    | Some [ Null ] -> Error(ZeroDenominator name)
-                    | Some [ Cell.Decimal digits ] ->
-                        match
-                            Decimal.TryParse(
-                                digits,
-                                NumberStyles.AllowLeadingSign ||| NumberStyles.AllowDecimalPoint,
-                                CultureInfo.InvariantCulture
-                            )
-                        with
-                        | true, value when DecimalText.tryCanonical (text value) = DecimalText.tryCanonical digits ->
-                            Ok value
-                        | _ -> Error(ResultOutOfRange name)
+                    | Some [ cell ] ->
+                        match cell with
+                        | Null -> Error(ZeroDenominator name)
+                        | Cell.Decimal digits ->
+                            match
+                                Decimal.TryParse(
+                                    digits,
+                                    NumberStyles.AllowLeadingSign ||| NumberStyles.AllowDecimalPoint,
+                                    CultureInfo.InvariantCulture
+                                )
+                            with
+                            | true, value when DecimalText.tryCanonical (text value) = DecimalText.tryCanonical digits ->
+                                Ok value
+                            | _ -> Error(ResultOutOfRange name)
+                        | Cell.Int _
+                        | Cell.Int64 _
+                        | Cell.Float _
+                        | Cell.Bool _
+                        | Cell.Str _
+                        | Cell.Date _
+                        | Cell.Timestamp _ -> Error(EvaluationFailed(name, sprintf "unexpected result %A" cell))
                     | other -> Error(EvaluationFailed(name, sprintf "unexpected result %A" other))
 
 module NarrativeCalculations =

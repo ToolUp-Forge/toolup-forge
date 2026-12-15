@@ -166,6 +166,7 @@ let private perSubject: Transform list = [
                 Name = "total"
                 Fn = Sum
                 Of = "revenue"
+                Weight = None
             }
         ]
     )
@@ -722,6 +723,7 @@ let private scripted: (string * Transform list) list = [
                     Name = "days"
                     Fn = Count
                     Of = FactBrowseSlice.RowColumn
+                    Weight = None
                 }
             ]
         )
@@ -757,6 +759,7 @@ let private scripted: (string * Transform list) list = [
                     Name = "days"
                     Fn = Count
                     Of = FactBrowseSlice.RowColumn
+                    Weight = None
                 }
             ]
         )
@@ -822,6 +825,7 @@ let private resampling: Transform list = [
                     Name = "total"
                     Fn = Sum
                     Of = "revenue"
+                    Weight = None
                 }
             ]
             50

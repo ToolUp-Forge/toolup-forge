@@ -666,6 +666,61 @@ let tests =
             | Error e -> failtestf "promotion failed: %s" (PromotionError.describe e)
         }
 
+        testCaseAsync "a 64-bit integer column the pipeline adds is scored as the integers it holds"
+        <| async {
+            for value in Int64CellTests.values do
+                let host = freshHost ()
+                let! training = seed host "training" trainingXs
+                let! holdout = seed host "holdout" holdoutXs
+
+                let literal =
+                    match value with
+                    | Some v -> Derive("big", Lit(Cell.Int64 v))
+                    | None ->
+                        Derive(
+                            "big",
+                            Case([ Binary(Gt, Col "x", Lit(Cell.Float 1000.0)), Lit(Cell.Int64 1L) ], Lit Null)
+                        )
+
+                let! _, artifact = fitAndRegister host training (literal :: linear)
+                let! approved = approve host artifact.CompositeKey.Hash
+                let! outputSchema, rows = scoreRows host approved holdout
+
+                let at = outputSchema.Columns |> List.findIndex (fun c -> c.Name = "big")
+                Expect.equal (List.item at outputSchema.Columns).DType DatasetDType.Int "a dataset integer"
+
+                let expected =
+                    value |> Option.map DatasetValue.Int |> Option.defaultValue DatasetValue.Null
+
+                for row in rows do
+                    Expect.equal (List.item at row.Cells) expected "the integer, to its last digit"
+        }
+
+        testCase "a dataset integer outside 32 bits is refused by its column's name, not narrowed"
+        <| fun () ->
+            let integers: DatasetSchema = {
+                Columns = [
+                    for name, role in [ "y", DatasetColumnRole.Target; "predicted", DatasetColumnRole.Plain ] ->
+                        {
+                            Name = name
+                            DType = DatasetDType.Int
+                            Nullable = true
+                            Role = role
+                        }
+                ]
+            }
+
+            for value in Int64CellTests.values |> List.choose id do
+                let rows: DatasetRow list = [
+                    {
+                        Cells = [ DatasetValue.Int value; DatasetValue.Int 1L ]
+                    }
+                ]
+
+                match ComputeFitModelProvider.evaluateMetricsOf integers rows integers with
+                | Ok metrics -> failtestf "evaluated %d as %A" value metrics
+                | Error reason -> Expect.stringContains reason "'y'" "names the column"
+
         IModelScoreProviderContract.tests ComputeFitModelProvider.Kind scoreSubject
         IModelEvaluationMetricsContract.tests ComputeFitModelProvider.Kind metricsSubject
     ]

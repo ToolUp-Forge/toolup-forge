@@ -210,6 +210,7 @@ module PipelineProfile =
                     Name = "total"
                     Fn = Sum
                     Of = "revenue"
+                    Weight = None
                 }
             ]
         )
@@ -313,6 +314,7 @@ module PipelineProfile =
                         Name = "total"
                         Fn = Sum
                         Of = "revenue"
+                        Weight = None
                     }
                 ]
                 200

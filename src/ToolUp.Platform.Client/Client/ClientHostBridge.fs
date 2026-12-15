@@ -91,7 +91,7 @@ module ClientHostCapabilities =
                 | Error ex -> onError ex)
 
         match RemoteEffect.perform effect with
-        | Fuaran.MVU.Performance.Reply answer -> answer dispatch
+        | Fuaran.MVU.Performance.Reply answer -> answer (fun _ msg -> dispatch msg)
         | Fuaran.MVU.Performance.Signal fire -> fire ()
 
     /// Build the capability bag from a module view's dispatch. The

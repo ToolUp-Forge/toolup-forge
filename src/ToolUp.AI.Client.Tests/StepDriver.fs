@@ -18,7 +18,7 @@ let runStep (dispatch: 'msg -> unit) (step: Step<'msg, RemoteEffect<'msg>>) : un
     | Do effect ->
         match RemoteEffect.perform effect with
         | Performance.Signal fire -> fire ()
-        | Reply answer -> answer dispatch
+        | Reply answer -> answer (fun _ msg -> dispatch msg)
 
 /// Run every step of a list against `dispatch`, in order.
 let runSteps (dispatch: 'msg -> unit) (steps: Step<'msg, RemoteEffect<'msg>> list) : unit =

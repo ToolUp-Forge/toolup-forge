@@ -970,19 +970,27 @@ module internal ForecastCompute =
             columns
             |> List.map (fun column ->
                 match Table.tryColumn column result |> Option.map Column.toCells with
-                | Some [ Null ] -> Ok None
-                | Some [ Cell.Int i ] -> Ok(Some(decimal i))
-                | Some [ Cell.Decimal digits ] ->
-                    match
-                        Decimal.TryParse(
-                            digits,
-                            NumberStyles.AllowLeadingSign ||| NumberStyles.AllowDecimalPoint,
-                            CultureInfo.InvariantCulture
-                        )
-                    with
-                    | true, value when DecimalText.tryCanonical (text value) = DecimalText.tryCanonical digits ->
-                        Ok(Some value)
-                    | _ -> Error(ResultOutOfRange name)
+                | Some [ cell ] ->
+                    match cell with
+                    | Null -> Ok None
+                    | Cell.Int i -> Ok(Some(decimal i))
+                    | Cell.Int64 i -> Ok(Some(decimal i))
+                    | Cell.Decimal digits ->
+                        match
+                            Decimal.TryParse(
+                                digits,
+                                NumberStyles.AllowLeadingSign ||| NumberStyles.AllowDecimalPoint,
+                                CultureInfo.InvariantCulture
+                            )
+                        with
+                        | true, value when DecimalText.tryCanonical (text value) = DecimalText.tryCanonical digits ->
+                            Ok(Some value)
+                        | _ -> Error(ResultOutOfRange name)
+                    | Cell.Float _
+                    | Cell.Bool _
+                    | Cell.Str _
+                    | Cell.Date _
+                    | Cell.Timestamp _ -> Error(EvaluationFailed(name, sprintf "unexpected result %A" cell))
                 | other -> Error(EvaluationFailed(name, sprintf "unexpected result %A" other)))
             |> List.fold
                 (fun acc r ->
@@ -1003,21 +1011,25 @@ module internal ForecastCompute =
                     Name = "st"
                     Fn = AggFn.Sum
                     Of = "t"
+                    Weight = None
                 }
                 {
                     Name = "sy"
                     Fn = AggFn.Sum
                     Of = "y"
+                    Weight = None
                 }
                 {
                     Name = "sty"
                     Fn = AggFn.Sum
                     Of = "ty"
+                    Weight = None
                 }
                 {
                     Name = "stt"
                     Fn = AggFn.Sum
                     Of = "tt"
+                    Weight = None
                 }
             ]
         )
@@ -1094,6 +1106,7 @@ module internal ForecastCompute =
                                     Name = "se"
                                     Fn = AggFn.Sum
                                     Of = "e"
+                                    Weight = None
                                 }
                             ]
                         )
@@ -1115,11 +1128,13 @@ module internal ForecastCompute =
                                     Name = "spe"
                                     Fn = AggFn.Sum
                                     Of = "pe"
+                                    Weight = None
                                 }
                                 {
                                     Name = "zeros"
                                     Fn = AggFn.Count
                                     Of = "pe"
+                                    Weight = None
                                 }
                             ]
                         )
@@ -1350,7 +1365,14 @@ module internal ForecastFit =
                 with
                 | true, value -> Ok value
                 | _ -> Error(ResultOutOfRange name)
-            | other -> Error(EvaluationFailed(name, sprintf "unexpected %s cell %A" column other)))
+            | Null
+            | Cell.Int _
+            | Cell.Int64 _
+            | Cell.Float _
+            | Cell.Bool _
+            | Cell.Str _
+            | Cell.Date _
+            | Cell.Timestamp _ -> Error(EvaluationFailed(name, sprintf "unexpected %s cell %A" column cell)))
         |> List.fold
             (fun acc r ->
                 match acc, r with
@@ -1438,24 +1460,30 @@ module internal ForecastFit =
         let rounded (places: int) (cell: Cell) =
             match cell with
             | Float f when Double.IsFinite f -> Some(Decimal.Round(decimal f, places, MidpointRounding.ToEven))
-            | _ -> None
+            | Float _
+            | Null
+            | Cell.Int _
+            | Cell.Int64 _
+            | Cell.Decimal _
+            | Bool _
+            | Str _
+            | Cell.Date _
+            | Cell.Timestamp _ -> None
 
         run FitOutput.Coefficients
         |> Result.bind (fun coefficients ->
             let aliased =
                 List.zip (cells "term" coefficients) (cells "estimate" coefficients)
-                |> List.choose (function
-                    | Str term, Null -> Some term
-                    | _ -> None)
+                |> List.choose CellRead.textWhereNull
 
             if not (List.isEmpty aliased) then
                 Error(RankDeficient(name, aliased))
             else
                 run FitOutput.Summary
                 |> Result.bind (fun summary ->
-                    match cells "converged" summary with
-                    | [ Bool false ] -> Error(NotConverged name)
-                    | _ ->
+                    if cells "converged" summary = [ Bool false ] then
+                        Error(NotConverged name)
+                    else
                         Ok {
                             Points = Table.rowCount training
                             RSquared = cells "r2" summary |> List.tryHead |> Option.bind (rounded 4)

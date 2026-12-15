@@ -533,13 +533,20 @@ module RemoteEffect =
                 answered.Value <- true
                 deliver msg
 
+    /// The message kind every message the performer hands over is named
+    /// with: a call's reply and a subscription's event alike. Each answering
+    /// kind declares it in its `Replies`.
+    [<Literal>]
+    let ReplyKind = "toolup.reply"
+
     /// The performer: an effect's one reply, delivered through the callback
-    /// it is handed, or none for a signal. A second answer is dropped.
+    /// it is handed under `ReplyKind`, or none for a signal. A second answer
+    /// is dropped.
     let perform (effect: RemoteEffect<'msg>) : Performance<'msg> =
         match effect with
         | Invoke call
-        | Await call -> Reply(fun deliver -> call.Send(once deliver))
-        | Legacy legacy -> Reply(fun deliver -> legacy.Run(once deliver))
+        | Await call -> Reply(fun deliver -> call.Send(once (deliver ReplyKind)))
+        | Legacy legacy -> Reply(fun deliver -> legacy.Run(once (deliver ReplyKind)))
         | Fire signal -> Performance.Signal signal.Run
 
     /// The kind of a remote call.
@@ -569,7 +576,10 @@ module RemoteEffect =
         Classes = Set.empty
         Determinism = Set.ofList determinism
         Answers = FirstParty
-        Replies = []
+        Replies =
+            match shape with
+            | Shape.Signal -> []
+            | _ -> [ ReplyKind ]
     }
 
     /// The kinds the performer registers: one per effect case, and one for
@@ -600,14 +610,14 @@ module RemoteEffect =
 
         {
             Invocation = invocation
-            Perform = fun () -> perform effect
+            Perform = fun _ -> perform effect
         }
 
     /// A subscription as the runtime sees it: its kind, its site label and
     /// how to start it.
     let start (_: ResourceKey) (subscription: Subscription<'msg>) : Started<'msg> = {
         Invocation = local SubscriptionKind subscription.Site
-        Start = subscription.Start
+        Start = fun deliver -> subscription.Start(deliver ReplyKind)
     }
 
     /// The interpreter a component whose effects are `RemoteEffect` values
