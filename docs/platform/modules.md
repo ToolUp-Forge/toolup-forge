@@ -383,17 +383,25 @@ let registerSalesAnalysis () : ErasedModule =
 ```
 
 - Sidebar Id: single-page modules use the module Id; multi-page modules use `"{moduleId}{pageRoute}"` (routes start with `/`, which acts as the separator).
-- `Model.Hosts` is keyed by module Id, NOT by page. Navigation between pages of the same module does not re-initialise; all pages share the same `Model`.
+- `Model.Children` is keyed by module Id, NOT by page. Navigation between pages of the same module does not re-initialise; all pages share the same `Model`.
 - Page-level layout (`SplitPanel | Stacked | FullWidth | Dashboard | Custom`) is the page's choice. Use `Custom` only when the built-in shapes genuinely don't fit, since it bypasses the shell's gutter conventions.
 
 Adding pages doesn't change storage, event, or notification wiring — pages are a presentation concern, not a persistence concern.
 
 ## How the shell hosts a module
 
-The shell keeps one `ModuleHost` per initialised module in `Model.Hosts`, keyed by module id: the
-module's state (`State`, your `'Model`, erased at `ClientModule.register`) and a reset `Generation`.
-A module with no host has not been initialised. `Client.moduleState id model` reads one module's
-state.
+Each module is a child of the `Fuaran.MVU` runtime's composition. The shell's `Model.Children` (the
+runtime's `ChildrenState`) holds one slot per module it has started, keyed by module id: the
+module's status (ready with your `'Model`, or failed) and its incarnation. `ClientModule.register`
+erases your module through the runtime's own erasure, so a message is delivered to your `Update` only
+when it is one of your `'Msg`; any other message is refused as mis-addressed and reported. A module
+with no ready slot has not been initialised. `Client.moduleState id model` reads one module's state.
+
+Every message your view dispatches, and every answer to an effect your module started, names the
+incarnation it belongs to. A reset starts a new incarnation, so an answer to an effect the previous
+incarnation started is dropped rather than delivered to the fresh state. That is not an error and is
+not reported. Two modules that start the same effect start two effects, each answered to its own
+module.
 
 **When your `Init` runs.** One function in the shell calls it, so every path answers the same way:
 
@@ -407,21 +415,22 @@ state.
   initialised, so none of its boot calls go out. A guard input still loading (the platform role, the
   team role, the access response) reads as refused; when it arrives, the active module is
   initialised if it became reachable.
-- **On first use.** Selecting a module initialises it if it has no host. So does an action or a
+- **On first use.** Selecting a module initialises it if it is not ready. So does an action or a
   subscribed event delivered to it while another module is active: its `Init` command and its
   `Update` command both run.
-- **Again after a reset.** A team switch and a locale switch clear every host and re-initialise the
+- **Again after a reset.** A team switch and a locale switch reset every module and re-initialise the
   active module once the boot loads answer again. A sign-in after a signed-out boot re-initialises
   it only if its configs, flags or surface changed. `ResetModule` (the error boundary's Reload)
-  re-initialises one module and advances its host's `Generation`, which remounts the boundary.
+  re-initialises one module as a new incarnation, which remounts the boundary.
 
-An `Init` that throws leaves the module with no host and is reported through `ClientConfig.Composition.OnError`.
+An `Init` that throws leaves the module failed, with no state, and is reported through
+`ClientConfig.Composition.OnError`. The next selection or inbound message tries `Init` again.
 
 **Where your steps go.** Every step your `Init` or `Update` returns, and every dispatch from
-your view, is addressed to your module by id (`Client.ModuleMsg(moduleId, message)`) and reaches
-your `Update` whichever module is active. A reply that lands after the reader navigated away updates
-your module, not the one on screen. A message for a module with no host (a team switch or a reset
-cleared it) is dropped.
+your view, is addressed to your module by id and incarnation (`Client.ModuleMsg`, carrying the
+runtime's `ChildValue`) and reaches your `Update` whichever module is active. A reply that lands
+after the reader navigated away updates your module, not the one on screen. A message for an
+incarnation that is no longer ready (a team switch or a reset replaced it) is dropped.
 
 ## Data type registration
 
@@ -618,8 +627,8 @@ paragraph relies on.
 **What it buys (since Phase 852).** `Client.run` mounts the shell on a model store
 (a `Fuaran.MVU.React.ModelStore` the mount publishes to): the shell's chrome and the active module are two separate React
 boundaries, and each re-renders only when the slice it reads changes **by reference**. The active
-module's boundary reads your module's host from `Model.Hosts`; the shell stores exactly what your
-`update` returned there (`Map.add` leaves every other module's entry the same object). So:
+module's boundary reads your module's slot from `Model.Children`; the runtime stores exactly what your
+`update` returned there (`Map.add` leaves every other module's slot the same object). So:
 
 - a message that changes your state re-renders **your module and nothing else** — the sidebar,
   header, overlays and providers are not rebuilt;
@@ -1037,7 +1046,7 @@ The five laws:
 
 | Law | What it asserts | Why it matters |
 |---|---|---|
-| **Server/client id parity** | `ServerModule.Name` and `ClientModule.Definition.Id` resolve to the same `ComponentId` (Phase 580's `ModuleIdentity.componentIdOf`) | `Name` is an **id token**, not a display name: it is the RBAC permission key, the `ServerConfig.ModuleNames` entry, and the client's `Model.Hosts` map key. An id left unset on the client is derived from the display `Name` with spaces stripped — so a server module called `"Hello World"` and a client module called `"Hello World"` do **not** match. |
+| **Server/client id parity** | `ServerModule.Name` and `ClientModule.Definition.Id` resolve to the same `ComponentId` (Phase 580's `ModuleIdentity.componentIdOf`) | `Name` is an **id token**, not a display name: it is the RBAC permission key, the `ServerConfig.ModuleNames` entry, and the client's `Model.Children` slot key. An id left unset on the client is derived from the display `Name` with spaces stripped — so a server module called `"Hello World"` and a client module called `"Hello World"` do **not** match. |
 | **Wire-`TypeName` uniqueness** | no two of the module's `DataType` / `DataTypeDisplay` registrations share an id | `DataType.Id` *is* the wire `TypeName` its `Process` stamps onto the emitted `ProcessedData`; a repeat collides silently. |
 | **NeedsData satisfiability** | the module's `NeedsData` gate is satisfied by the data types the composition advertises | a gate no composition can satisfy renders the module's empty state forever. |
 | **Action emitter↔decoder coverage** | every `EmitsActions` declaration targeting this module is decoded by this module's `ActionDecoder` | `ActionDeclaration` is an inspection surface, not an enforcement contract — an undeclared decoder drops the action silently. |

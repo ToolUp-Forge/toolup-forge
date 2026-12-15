@@ -359,7 +359,7 @@ module Client =
         /// that formatted a string at `Init` — a column header, a status
         /// label it holds in its own model — is not re-rendered into the
         /// new language by a React re-render, because the string is in its
-        /// state rather than its view. Clearing the hosts and re-initialising
+        /// state rather than its view. Resetting the modules and re-initialising
         /// is the only reset that reaches those.
         | LocaleSwitched of locale: string
         /// Server-driven equivalent of `TeamSwitched None` — fired by
@@ -1364,7 +1364,7 @@ module Client =
     /// Module-derived processed data, plus the boot-prefetched snapshot while
     /// the DataManager module hasn't been mounted yet — so data modules see
     /// uploaded data on load without first visiting the Data Manager page.
-    /// Once the DataManager has a host, its live state (which the
+    /// Once the DataManager is ready, its live state (which the
     /// `computeProcessedData` aggregation already includes) is authoritative
     /// and the prefetched fallback is dropped to avoid stale entries.
     let private resolveProcessedData
@@ -1542,7 +1542,7 @@ module Client =
         model, List.concat (initSteps @ firstEntry)
 
     /// The shell's one reset. A team switch and a locale switch wipe the
-    /// per-scope state (the hosts, the loaded configs, flags and access
+    /// per-scope state (the modules, the loaded configs, flags and access
     /// response, the degradations), return to `Prefetching` and re-issue the
     /// boot sources that reset clears, so the active module is re-initialised
     /// against the new scope once the first-init sources answer. A token
@@ -1778,7 +1778,7 @@ module Client =
                         | Some r -> Some r
                         | None -> defaultPageRoute moduleImpl
 
-                    // During `Prefetching` no module has a host: a click
+                    // During `Prefetching` no module is ready: a click
                     // only moves which module the first init will build.
                     if model.InitPhase = Prefetching then
                         {
@@ -2177,7 +2177,7 @@ module Client =
         // (so SDK-built-ins like `FileManagerUI` / `TeamManagerUI` /
         // `HealthMonitorUI` / `TeamConfigUI` aren't touched — they
         // don't declare `NeedsData`). Modules that haven't been
-        // initialised yet (no host) are skipped — the
+        // initialised yet (not ready) are skipped — the
         // lazy init at `ModuleSelected` already starts from a clean
         // slate.
         let processedDataResets =
@@ -2869,7 +2869,7 @@ module Client =
         // render a skeleton in the content area while keeping sidebar +
         // header chrome live. The active module is unmounted (its `Init`
         // has not run yet); we don't reach `tryFind` below because
-        // no module has a host under the `Prefetching` invariant and the
+        // no module is ready under the `Prefetching` invariant and the
         // existing `Map.find` would crash. `Reprefetching` falls through
         // to the steady-state render — the prior view stays mounted with
         // stale data while new prefetches refresh.
@@ -2915,7 +2915,7 @@ module Client =
                         }
                     )
                 | Some(moduleImpl, SidebarVisibility.NavigationDecision.Permitted) ->
-                    // Permitted but with no host yet: the guard refused
+                    // Permitted but not ready yet: the guard refused
                     // this module while one of its inputs was still
                     // loading, and the arm receiving it has not yet run the
                     // deferred `Init`. A one-render window —

@@ -3121,6 +3121,14 @@ ToolUp.Platform.CellProvenance+ProvenanceLocation+Tags.Computed : System.Int32 (
 ToolUp.Platform.CellProvenance+ProvenanceLocation+Tags.DataObject : System.Int32 (literal)
 ToolUp.Platform.CellProvenance+ProvenanceLocation+Tags.InputField : System.Int32 (literal)
 ToolUp.Platform.CellProvenance+ProvenanceLocation+Tags.Module : System.Int32 (literal)
+ToolUp.Platform.ChildEffectSite (class)
+ToolUp.Platform.ChildEffectSite..ctor(Fuaran.MVU.ChildValue)
+ToolUp.Platform.ChildEffectSite.Child : Fuaran.MVU.ChildValue { get }
+ToolUp.Platform.ChildEffectSite.Equals(System.Object) : System.Boolean
+ToolUp.Platform.ChildEffectSite.GetHashCode() : System.Int32
+ToolUp.Platform.ChildEffect`1 (class)
+ToolUp.Platform.ChildEffect`1..ctor(Fuaran.MVU.ChildValue, Microsoft.FSharp.Core.FSharpFunc`2[Fuaran.MVU.ChildValue, Fuaran.MVU.Handled`1[msg]])
+ToolUp.Platform.ChildEffect`1.Handle : Microsoft.FSharp.Core.FSharpFunc`2[Fuaran.MVU.ChildValue, Fuaran.MVU.Handled`1[msg]] { get }
 ToolUp.Platform.ChromeFill`1 (class)
 ToolUp.Platform.ChromeFill`1.IsOff : System.Boolean { get }
 ToolUp.Platform.ChromeFill`1.IsOn : System.Boolean { get }
@@ -3152,7 +3160,7 @@ ToolUp.Platform.Client.moduleIdentityReport(Microsoft.FSharp.Collections.FSharpL
 ToolUp.Platform.Client.moduleIdentityTable(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ErasedModule]) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ModuleIdentityRow]
 ToolUp.Platform.Client.moduleState(System.String, ToolUp.Platform.Client+Model) : Microsoft.FSharp.Core.FSharpOption`1[System.Object]
 ToolUp.Platform.Client.mountAt`2(System.String, Fuaran.MVU.React.Attach, Fuaran.MVU.React.ModelStore`2[model, Fuaran.MVU.React.ElementView`1[msg]], ToolUp.Platform.Client+ShellProgram`2[model, msg]) : Fuaran.MVU.React.Mounted`6[Microsoft.FSharp.Core.Unit, model, msg, ToolUp.Platform.RemoteEffect`1[msg], ToolUp.Platform.Subscription`1[msg], Fuaran.MVU.React.ElementView`1[msg]]
-ToolUp.Platform.Client.observeModuleStates(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ErasedModule], ToolUp.Platform.Client+Msg, Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.ModuleHost], ToolUp.Platform.Client+Model) : System.Void
+ToolUp.Platform.Client.observeModuleStates(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ErasedModule], ToolUp.Platform.Client+Msg, Fuaran.MVU.ChildrenState, ToolUp.Platform.Client+Model) : System.Void
 ToolUp.Platform.Client.prepareModules(ToolUp.Platform.ClientConfig, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ErasedModule]) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ErasedModule]
 ToolUp.Platform.Client.program(ToolUp.Platform.ClientConfig, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ErasedModule]) : ToolUp.Platform.Client+ShellProgram`2[ToolUp.Platform.Client+Model, ToolUp.Platform.Client+Msg]
 ToolUp.Platform.Client.programOver`3(ToolUp.Platform.ClientConfig, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.Tuple`2[model, Microsoft.FSharp.Collections.FSharpList`1[Fuaran.MVU.Step`2[msg, ToolUp.Platform.RemoteEffect`1[msg]]]]], Microsoft.FSharp.Core.FSharpFunc`2[msg, Microsoft.FSharp.Core.FSharpFunc`2[model, System.Tuple`2[model, Microsoft.FSharp.Collections.FSharpList`1[Fuaran.MVU.Step`2[msg, ToolUp.Platform.RemoteEffect`1[msg]]]]]], Microsoft.FSharp.Core.FSharpFunc`2[model, Microsoft.FSharp.Collections.FSharpMap`2[Fuaran.MVU.ResourceKey, ToolUp.Platform.Subscription`1[msg]]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpFunc`2[msg, Microsoft.FSharp.Core.Unit], stable], Microsoft.FSharp.Core.FSharpFunc`2[model, Microsoft.FSharp.Core.FSharpFunc`2[stable, Fable.React.ReactElement]]) : ToolUp.Platform.Client+ShellProgram`2[model, msg]
@@ -3169,7 +3177,7 @@ ToolUp.Platform.Client.viewWithSignIn(ToolUp.Platform.ClientConfig, Microsoft.FS
 ToolUp.Platform.Client.withModuleStateObserver`3(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ErasedModule], Microsoft.FSharp.Core.FSharpFunc`2[msg, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Client+Msg]], Microsoft.FSharp.Core.FSharpFunc`2[model, ToolUp.Platform.Client+Model], Microsoft.FSharp.Core.FSharpFunc`2[msg, Microsoft.FSharp.Core.FSharpFunc`2[model, System.Tuple`2[model, steps]]], msg, model) : System.Tuple`2[model, steps]
 ToolUp.Platform.Client+Dispatchers (class)
 ToolUp.Platform.Client+Dispatchers.Dispatch : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.Client+Msg, Microsoft.FSharp.Core.Unit] { get }
-ToolUp.Platform.Client+Dispatchers.ForModule(System.String) : Microsoft.FSharp.Core.FSharpFunc`2[System.Object, Microsoft.FSharp.Core.Unit]
+ToolUp.Platform.Client+Dispatchers.ForModule(System.String, System.Int32) : Microsoft.FSharp.Core.FSharpFunc`2[System.Object, Microsoft.FSharp.Core.Unit]
 ToolUp.Platform.Client+ExtraChrome (class)
 ToolUp.Platform.Client+ExtraChrome..ctor(Microsoft.FSharp.Core.FSharpOption`1[Fable.React.ReactElement], Microsoft.FSharp.Core.FSharpOption`1[Fable.React.ReactElement])
 ToolUp.Platform.Client+ExtraChrome.HeaderAction : Microsoft.FSharp.Core.FSharpOption`1[Fable.React.ReactElement] { get }
@@ -3187,7 +3195,7 @@ ToolUp.Platform.Client+InitPhase+Tags.Prefetching : System.Int32 (literal)
 ToolUp.Platform.Client+InitPhase+Tags.Ready : System.Int32 (literal)
 ToolUp.Platform.Client+InitPhase+Tags.Reprefetching : System.Int32 (literal)
 ToolUp.Platform.Client+Model (class)
-ToolUp.Platform.Client+Model..ctor(System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.ModuleHost], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.AccessibleModulesResponse], Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]], Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.FlagValue], SidebarPreferences+UserSidebarPreferences, Microsoft.FSharp.Collections.FSharpList`1[ProcessedDataTypes+ProcessedFileEntry], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.TeamInfo], Microsoft.FSharp.Core.FSharpOption`1[System.String], System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.PlatformRole], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.TeamRole], ToolUp.Platform.ModuleArea, System.Boolean, Microsoft.FSharp.Collections.FSharpSet`1[System.String], ToolUp.Platform.Client+InitPhase, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.BootDegradation+BootDegradation], System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[ProcessedDataTypes+ProcessedFileEntry], ToolUp.Platform.CommandPaletteNav+PaletteState, Microsoft.FSharp.Core.FSharpOption`1[System.String])
+ToolUp.Platform.Client+Model..ctor(System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Fuaran.MVU.ChildrenState, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.AccessibleModulesResponse], Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]], Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.FlagValue], SidebarPreferences+UserSidebarPreferences, Microsoft.FSharp.Collections.FSharpList`1[ProcessedDataTypes+ProcessedFileEntry], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.TeamInfo], Microsoft.FSharp.Core.FSharpOption`1[System.String], System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.PlatformRole], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.TeamRole], ToolUp.Platform.ModuleArea, System.Boolean, Microsoft.FSharp.Collections.FSharpSet`1[System.String], ToolUp.Platform.Client+InitPhase, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.BootDegradation+BootDegradation], System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[ProcessedDataTypes+ProcessedFileEntry], ToolUp.Platform.CommandPaletteNav+PaletteState, Microsoft.FSharp.Core.FSharpOption`1[System.String])
 ToolUp.Platform.Client+Model.AccessibleModules : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.AccessibleModulesResponse] { get }
 ToolUp.Platform.Client+Model.ActiveModuleId : System.String { get }
 ToolUp.Platform.Client+Model.ActivePageRoute : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
@@ -3196,10 +3204,10 @@ ToolUp.Platform.Client+Model.ActiveTeamLoadCompleted : System.Boolean { get }
 ToolUp.Platform.Client+Model.ActiveTeamRole : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.TeamRole] { get }
 ToolUp.Platform.Client+Model.AppAccessRefused : System.Boolean { get }
 ToolUp.Platform.Client+Model.AwaitingFirstInit : Microsoft.FSharp.Collections.FSharpSet`1[System.String] { get }
+ToolUp.Platform.Client+Model.Children : Fuaran.MVU.ChildrenState { get }
 ToolUp.Platform.Client+Model.CommandPalette : ToolUp.Platform.CommandPaletteNav+PaletteState { get }
 ToolUp.Platform.Client+Model.CurrentArea : ToolUp.Platform.ModuleArea { get }
 ToolUp.Platform.Client+Model.Degradations : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.BootDegradation+BootDegradation] { get }
-ToolUp.Platform.Client+Model.Hosts : Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.ModuleHost] { get }
 ToolUp.Platform.Client+Model.InitPhase : ToolUp.Platform.Client+InitPhase { get }
 ToolUp.Platform.Client+Model.LocaleOverride : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Platform.Client+Model.ModuleConfigs : Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]] { get }
@@ -3297,8 +3305,7 @@ ToolUp.Platform.Client+Msg+ModuleEventPublished (class)
 ToolUp.Platform.Client+Msg+ModuleEventPublished.payload : System.String { get }
 ToolUp.Platform.Client+Msg+ModuleEventPublished.topic : System.String { get }
 ToolUp.Platform.Client+Msg+ModuleMsg (class)
-ToolUp.Platform.Client+Msg+ModuleMsg.message : System.Object { get }
-ToolUp.Platform.Client+Msg+ModuleMsg.moduleId : System.String { get }
+ToolUp.Platform.Client+Msg+ModuleMsg.Item : Fuaran.MVU.ChildValue { get }
 ToolUp.Platform.Client+Msg+ModuleSelected (class)
 ToolUp.Platform.Client+Msg+ModuleSelected.Item : System.String { get }
 ToolUp.Platform.Client+Msg+MyTeamsLoaded (class)
@@ -3463,7 +3470,9 @@ ToolUp.Platform.ClientModule.addFeatureFlags`2(Microsoft.FSharp.Collections.FSha
 ToolUp.Platform.ClientModule.addQueryHandlers`2(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ModuleQueryHandler], ToolUp.Platform.ClientModule`2[Model, Msg]) : ToolUp.Platform.ClientModule`2[Model, Msg]
 ToolUp.Platform.ClientModule.addQueryTargets`2(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ModuleQueryTarget], ToolUp.Platform.ClientModule`2[Model, Msg]) : ToolUp.Platform.ClientModule`2[Model, Msg]
 ToolUp.Platform.ClientModule.create`2(ToolUp.Platform.ClientModule+ClientModuleSpec`2[Model, Msg]) : ToolUp.Platform.ClientModule`2[Model, Msg]
+ToolUp.Platform.ClientModule.describe`2(Fuaran.MVU.ChildBody`2[ToolUp.Platform.ClientModuleContext, ToolUp.Platform.ModuleView], ToolUp.Platform.ClientModule`2[Model, Msg]) : ToolUp.Platform.ErasedModule
 ToolUp.Platform.ClientModule.register`2(ToolUp.Platform.ClientModule`2[Model, Msg]) : ToolUp.Platform.ErasedModule
+ToolUp.Platform.ClientModule.toComponent`2(ToolUp.Platform.ClientModule`2[Model, Msg]) : Fuaran.MVU.Component`6[ToolUp.Platform.ClientModuleContext, Model, Msg, ToolUp.Platform.RemoteEffect`1[Msg], Fuaran.MVU.NoResource, ToolUp.Platform.ModuleView]
 ToolUp.Platform.ClientModule.withActionDecoder`2(Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`2[System.String, System.String], Microsoft.FSharp.Core.FSharpOption`1[Msg]], ToolUp.Platform.ClientModule`2[Model, Msg]) : ToolUp.Platform.ClientModule`2[Model, Msg]
 ToolUp.Platform.ClientModule.withActionKeys`2(Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Platform.ClientModule`2[Model, Msg]) : ToolUp.Platform.ClientModule`2[Model, Msg]
 ToolUp.Platform.ClientModule.withArea`2(ToolUp.Platform.ModuleArea, ToolUp.Platform.ClientModule`2[Model, Msg]) : ToolUp.Platform.ClientModule`2[Model, Msg]
@@ -3699,11 +3708,12 @@ ToolUp.Platform.DataTypeDisplayModule.tryDecode`1(ProcessedDataTypes+ProcessedDa
 ToolUp.Platform.DataTypeDisplayModule.typedWith`1(Microsoft.FSharp.Core.FSharpFunc`2[ProcessedDataTypes+ProcessedData, Microsoft.FSharp.Core.FSharpResult`2[T, System.String]], DataManagementTypes+DataTypeInfo, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Collections.FSharpList`1[T], Fable.React.ReactElement]) : ToolUp.Platform.DataTypeDisplay
 ToolUp.Platform.DataTypeDisplayModule.typed`1(DataManagementTypes+DataTypeInfo, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Collections.FSharpList`1[T], Fable.React.ReactElement]) : ToolUp.Platform.DataTypeDisplay
 ToolUp.Platform.ErasedModule (class)
-ToolUp.Platform.ErasedModule..ctor(ToolUp.Platform.ModuleDefinition, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.ClientModuleContext, System.Tuple`2[System.Object, Microsoft.FSharp.Collections.FSharpList`1[Fuaran.MVU.Step`2[System.Object, ToolUp.Platform.RemoteEffect`1[System.Object]]]]], Microsoft.FSharp.Core.FSharpFunc`2[System.Object, Microsoft.FSharp.Core.FSharpFunc`2[System.Object, System.Tuple`2[System.Object, Microsoft.FSharp.Collections.FSharpList`1[Fuaran.MVU.Step`2[System.Object, ToolUp.Platform.RemoteEffect`1[System.Object]]]]]], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.Object, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.RenderContext`1[System.Object], ToolUp.Platform.PageContent]]], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Core.FSharpFunc`2[System.Object, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.RenderContext`1[System.Object], ToolUp.Platform.PageContent]]]], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpFunc`2[System.String, System.Boolean], System.Boolean]], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DataTypeDisplay], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.Object, Microsoft.FSharp.Collections.FSharpList`1[ProcessedDataTypes+ProcessedFileEntry]]], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.Object, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Narrative.NarrativeDocument]]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ModuleConfigSchema], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.FeatureFlag], ToolUp.Platform.ModuleAvailability, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[Toolup.Sidebar+SidebarPlacement], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.NavRole], ToolUp.Platform.ModuleArea, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ModuleQueryHandler], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ModuleQueryTarget]], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`2[System.String, System.String], Microsoft.FSharp.Core.FSharpOption`1[System.Object]]], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.SubjectKind, System.Boolean], Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Core.FSharpFunc`2[System.String, System.Object]], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.Object, ToolUp.Platform.UiStateReport]])
+ToolUp.Platform.ErasedModule..ctor(ToolUp.Platform.ModuleDefinition, Fuaran.MVU.ChildBody`2[ToolUp.Platform.ClientModuleContext, ToolUp.Platform.ModuleView], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpFunc`2[System.String, System.Boolean], System.Boolean]], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DataTypeDisplay], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ModuleConfigSchema], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.FeatureFlag], ToolUp.Platform.ModuleAvailability, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[Toolup.Sidebar+SidebarPlacement], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.NavRole], ToolUp.Platform.ModuleArea, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ModuleQueryHandler], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ModuleQueryTarget]], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`2[System.String, System.String], Microsoft.FSharp.Core.FSharpOption`1[System.Object]]], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.SubjectKind, System.Boolean], Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Core.FSharpFunc`2[System.String, System.Object]])
 ToolUp.Platform.ErasedModule.ActionDecoder : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`2[System.String, System.String], Microsoft.FSharp.Core.FSharpOption`1[System.Object]]] { get }
 ToolUp.Platform.ErasedModule.ActionKeys : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]] { get }
 ToolUp.Platform.ErasedModule.Area : ToolUp.Platform.ModuleArea { get }
 ToolUp.Platform.ErasedModule.Availability : ToolUp.Platform.ModuleAvailability { get }
+ToolUp.Platform.ErasedModule.Child : Fuaran.MVU.ChildBody`2[ToolUp.Platform.ClientModuleContext, ToolUp.Platform.ModuleView] { get }
 ToolUp.Platform.ErasedModule.ClientQueryHandlers : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ModuleQueryHandler] { get }
 ToolUp.Platform.ErasedModule.Config : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ModuleConfigSchema] { get }
 ToolUp.Platform.ErasedModule.DataTypes : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DataTypeDisplay] { get }
@@ -3711,18 +3721,12 @@ ToolUp.Platform.ErasedModule.Definition : ToolUp.Platform.ModuleDefinition { get
 ToolUp.Platform.ErasedModule.EventSubscriptions : Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Core.FSharpFunc`2[System.String, System.Object]] { get }
 ToolUp.Platform.ErasedModule.FeatureFlags : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.FeatureFlag] { get }
 ToolUp.Platform.ErasedModule.Group : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
-ToolUp.Platform.ErasedModule.Init : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.ClientModuleContext, System.Tuple`2[System.Object, Microsoft.FSharp.Collections.FSharpList`1[Fuaran.MVU.Step`2[System.Object, ToolUp.Platform.RemoteEffect`1[System.Object]]]]] { get }
-ToolUp.Platform.ErasedModule.InspectState : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.Object, ToolUp.Platform.UiStateReport]] { get }
 ToolUp.Platform.ErasedModule.NavRole : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.NavRole] { get }
 ToolUp.Platform.ErasedModule.NeedsData : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpFunc`2[System.String, System.Boolean], System.Boolean]] { get }
 ToolUp.Platform.ErasedModule.NeedsDataKeys : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]] { get }
-ToolUp.Platform.ErasedModule.PageViews : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Core.FSharpFunc`2[System.Object, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.RenderContext`1[System.Object], ToolUp.Platform.PageContent]]]] { get }
+ToolUp.Platform.ErasedModule.PageRoutes : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]] { get }
 ToolUp.Platform.ErasedModule.Placement : Microsoft.FSharp.Core.FSharpOption`1[Toolup.Sidebar+SidebarPlacement] { get }
-ToolUp.Platform.ErasedModule.ProvidesNarrative : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.Object, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Narrative.NarrativeDocument]]]] { get }
-ToolUp.Platform.ErasedModule.ProvidesProcessedData : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.Object, Microsoft.FSharp.Collections.FSharpList`1[ProcessedDataTypes+ProcessedFileEntry]]] { get }
 ToolUp.Platform.ErasedModule.QueryTargets : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ModuleQueryTarget]] { get }
-ToolUp.Platform.ErasedModule.Update : Microsoft.FSharp.Core.FSharpFunc`2[System.Object, Microsoft.FSharp.Core.FSharpFunc`2[System.Object, System.Tuple`2[System.Object, Microsoft.FSharp.Collections.FSharpList`1[Fuaran.MVU.Step`2[System.Object, ToolUp.Platform.RemoteEffect`1[System.Object]]]]]] { get }
-ToolUp.Platform.ErasedModule.View : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.Object, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.RenderContext`1[System.Object], ToolUp.Platform.PageContent]]] { get }
 ToolUp.Platform.ErasedModule.Visibility : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.SubjectKind, System.Boolean] { get }
 ToolUp.Platform.ErasedModuleModule (class)
 ToolUp.Platform.ErasedModuleModule.withGroup(System.String, ToolUp.Platform.ErasedModule) : ToolUp.Platform.ErasedModule
@@ -4029,10 +4033,6 @@ ToolUp.Platform.ModuleEvents.subscribe(Microsoft.FSharp.Core.FSharpFunc`2[System
 ToolUp.Platform.ModuleGroupingValidator (class)
 ToolUp.Platform.ModuleGroupingValidator.result(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ErasedModule]) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]
 ToolUp.Platform.ModuleGroupingValidator.validate(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ErasedModule]) : System.Void
-ToolUp.Platform.ModuleHost (class)
-ToolUp.Platform.ModuleHost..ctor(System.Object, System.Int32)
-ToolUp.Platform.ModuleHost.Generation : System.Int32 { get }
-ToolUp.Platform.ModuleHost.State : System.Object { get }
 ToolUp.Platform.ModuleLabel (class)
 ToolUp.Platform.ModuleLabel..ctor(System.String, Fable.React.ReactElement)
 ToolUp.Platform.ModuleLabel.Icon : Fable.React.ReactElement { get }
@@ -4051,9 +4051,15 @@ ToolUp.Platform.ModuleQueryClient+ClientModuleQueryHandler (class)
 ToolUp.Platform.ModuleQueryClient+ClientModuleQueryHandler.typed`2(System.String, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.ModuleQueryContext, Microsoft.FSharp.Core.FSharpFunc`2[TRequest, Microsoft.FSharp.Control.FSharpAsync`1[TResponse]]]) : ToolUp.Platform.ModuleQueryHandler
 ToolUp.Platform.ModuleStateObserver (class)
 ToolUp.Platform.ModuleStateObserver.publish(System.String, System.Object) : System.Void
-ToolUp.Platform.ModuleStateObserver.publishState(Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.Object, ToolUp.Platform.UiStateReport]], System.String, System.Object) : System.Void
+ToolUp.Platform.ModuleStateObserver.publishState(Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, ToolUp.Platform.UiStateReport]], System.String, System.Object) : System.Void
 ToolUp.Platform.ModuleStateObserver.register(Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpFunc`2[System.Object, Microsoft.FSharp.Core.Unit]]) : System.Void
 ToolUp.Platform.ModuleStateObserver.tryInspect(System.String) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.UiStateReport]
+ToolUp.Platform.ModuleView (class)
+ToolUp.Platform.ModuleView..ctor(Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.RenderContext`1[System.Object], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.PageContent]]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Collections.FSharpList`1[ProcessedDataTypes+ProcessedFileEntry]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Narrative.NarrativeDocument]], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, ToolUp.Platform.UiStateReport]])
+ToolUp.Platform.ModuleView.InspectState : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, ToolUp.Platform.UiStateReport]] { get }
+ToolUp.Platform.ModuleView.Narrative : Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Narrative.NarrativeDocument]] { get }
+ToolUp.Platform.ModuleView.Page : Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.RenderContext`1[System.Object], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.PageContent]]] { get }
+ToolUp.Platform.ModuleView.ProcessedData : Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Collections.FSharpList`1[ProcessedDataTypes+ProcessedFileEntry]] { get }
 ToolUp.Platform.NarrativeCommitHandler (class)
 ToolUp.Platform.NarrativeCommitHandler..ctor(Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.Narrative.NarrativeDocument, Microsoft.FSharp.Core.FSharpFunc`2[System.Boolean, Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.NarrativeCommitResult]]])
 ToolUp.Platform.NarrativeCommitHandler.Submit : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.Narrative.NarrativeDocument, Microsoft.FSharp.Core.FSharpFunc`2[System.Boolean, Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.NarrativeCommitResult]]] { get }
@@ -4372,12 +4378,15 @@ ToolUp.Platform.RemoteEffect+Interceptors.setErrorReporter(Microsoft.FSharp.Core
 ToolUp.Platform.RemoteEffect+Interceptors.unregister(ToolUp.Platform.IRemotingInterceptor) : System.Void
 ToolUp.Platform.RemoteEffect`1 (class)
 ToolUp.Platform.RemoteEffect`1.IsAwait : System.Boolean { get }
+ToolUp.Platform.RemoteEffect`1.IsChild : System.Boolean { get }
 ToolUp.Platform.RemoteEffect`1.IsFire : System.Boolean { get }
 ToolUp.Platform.RemoteEffect`1.IsInvoke : System.Boolean { get }
 ToolUp.Platform.RemoteEffect`1.IsLegacy : System.Boolean { get }
 ToolUp.Platform.RemoteEffect`1.Tag : System.Int32 { get }
 ToolUp.Platform.RemoteEffect`1+Await (class)
 ToolUp.Platform.RemoteEffect`1+Await.Item : ToolUp.Platform.RemoteCall`1[msg] { get }
+ToolUp.Platform.RemoteEffect`1+Child (class)
+ToolUp.Platform.RemoteEffect`1+Child.Item : ToolUp.Platform.ChildEffect`1[msg] { get }
 ToolUp.Platform.RemoteEffect`1+Fire (class)
 ToolUp.Platform.RemoteEffect`1+Fire.Item : ToolUp.Platform.SignalEffect { get }
 ToolUp.Platform.RemoteEffect`1+Invoke (class)
@@ -4386,6 +4395,7 @@ ToolUp.Platform.RemoteEffect`1+Legacy (class)
 ToolUp.Platform.RemoteEffect`1+Legacy.Item : Fuaran.MVU.LegacyEffect`1[msg] { get }
 ToolUp.Platform.RemoteEffect`1+Tags (class)
 ToolUp.Platform.RemoteEffect`1+Tags.Await : System.Int32 (literal)
+ToolUp.Platform.RemoteEffect`1+Tags.Child : System.Int32 (literal)
 ToolUp.Platform.RemoteEffect`1+Tags.Fire : System.Int32 (literal)
 ToolUp.Platform.RemoteEffect`1+Tags.Invoke : System.Int32 (literal)
 ToolUp.Platform.RemoteEffect`1+Tags.Legacy : System.Int32 (literal)

@@ -89,7 +89,7 @@ Each module also provides:
 
 Modules define their own strongly-typed Elmish models and messages. The SDK provides `ClientModule<'Model, 'Msg>` for type-safe construction and `ClientModule.register` to erase the types into `ErasedModule` for composition into a heterogeneous list. `box`/`unbox` is contained within three sanctioned boundaries:
 
-1. **`ClientModule.register`** — erases per-module `'Model` / `'Msg` for the heterogeneous module list.
+1. **The runtime's child erasure behind `ClientModule.register`** — erases per-module `'Model` / `'Msg` for the heterogeneous module list. `register` is inline and erases through `Fuaran.MVU`'s `ChildBody.eraseEffects`, which holds the only cast; each module is a child of the runtime's composition, and a message that is not the module's own `'Msg` is refused as mis-addressed.
 2. **Companion-side AI tool registries** — e.g. a controllable-field registry, where the cast is the same module's known type at registration time and the same module's known type at decode time.
 3. **`DataTypeDisplay.RenderSummary`** — every data-producing module necessarily `box`es its summary record server-side (in its `Server.fs`'s `DataType.Process` callback, where the SDK can't know the per-module summary type) and `unbox`es client-side in the module's `RenderSummary: obj list -> ReactElement` callback. The cast is symmetric — same module's known type on both ends — and confined to the registered callbacks.
 
@@ -112,7 +112,7 @@ type PageContent =
     | Custom of ReactElement                                   // escape hatch — shell renders verbatim, no gutter
 ```
 
-The shell emits one sidebar entry per `PageConfig` for multi-page modules (composite Id `"{moduleId}{pageRoute}"` — the route's leading `/` is the separator) and routes page navigation without re-initialising the MVU. Same-module page clicks only update `ActivePageRoute`; cross-module clicks init the new module as usual. `Model.Hosts` remains keyed by module Id — all pages share the same state record, so a selection made on one page is immediately visible to every other page of the same module.
+The shell emits one sidebar entry per `PageConfig` for multi-page modules (composite Id `"{moduleId}{pageRoute}"` — the route's leading `/` is the separator) and routes page navigation without re-initialising the MVU. Same-module page clicks only update `ActivePageRoute`; cross-module clicks init the new module as usual. `Model.Children` remains keyed by module Id — all pages share the same state record, so a selection made on one page is immediately visible to every other page of the same module.
 
 `Custom` is a last resort — prefer `Stacked` or `Dashboard` for anything that can live within the shell's gutter conventions.
 

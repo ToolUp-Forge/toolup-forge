@@ -29,8 +29,8 @@ let register () : ErasedModule =
     |> ClientModule.register
 ```
 
-Three maps, all string-keyed, all host-neutral data (Phase 536,
-`ToolUp.Platform.Client/Client/SDK.ClientTypes.fs`):
+Three maps, all string-keyed, all host-neutral data
+(`ToolUp.Platform.Client/Client/SDK.ClientTypes.fs`):
 
 - **`Fields`** — each field's current value, as a JSON-encoded leaf (a string
   carries its own quotes — `Fable.Core.JS.JSON.stringify` or an equivalent
@@ -49,7 +49,9 @@ panel) could read. `ModuleStateObserver` (`Client/ModuleStateObserver.fs`)
 records the latest report at the shell's own publish points — a `ModuleMsg`
 update, an action dispatch — so `ModuleStateObserver.tryInspect moduleId`
 always answers with the most recent one, or `None` before the module's first
-update.
+update. The shell reads the projection through the module's view as the
+`Fuaran.MVU` runtime's composition holds it (`ModuleView.InspectState`), over
+the module's current state, and projects it only when a reader asks.
 
 ## The companion: `_platform.ui.inspect_active_module`
 
