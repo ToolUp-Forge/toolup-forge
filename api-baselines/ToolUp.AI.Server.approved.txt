@@ -1782,6 +1782,15 @@ ToolUp.AI.SystemPromptBuilder+PromptFragmentModule (class)
 ToolUp.AI.SystemPromptBuilder+PromptFragmentModule.bytes(ToolUp.AI.SystemPromptBuilder+PromptFragment) : System.Int32
 ToolUp.AI.SystemPromptBuilder+PromptFragmentModule.create(System.String, System.String) : ToolUp.AI.SystemPromptBuilder+PromptFragment
 ToolUp.AI.SystemPromptBuilder+PromptFragmentModule.ofLanguageProfile(ToolUp.AI.RegisteredLanguageProfile) : ToolUp.AI.SystemPromptBuilder+PromptFragment
+ToolUp.AI.SystemPromptBuilder+PromptGrounding (class)
+ToolUp.AI.SystemPromptBuilder+PromptGrounding..ctor(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.DisclosedFact], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.PassageVerdict])
+ToolUp.AI.SystemPromptBuilder+PromptGrounding.Facts : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.DisclosedFact] { get }
+ToolUp.AI.SystemPromptBuilder+PromptGrounding.Passages : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.PassageVerdict] { get }
+ToolUp.AI.SystemPromptBuilder+PromptGroundingModule (class)
+ToolUp.AI.SystemPromptBuilder+PromptGroundingModule.empty : ToolUp.AI.SystemPromptBuilder+PromptGrounding { get }
+ToolUp.AI.SystemPromptBuilder+PromptGroundingModule.modelInput(ToolUp.Platform.ResolvedScope, ToolUp.AI.SystemPromptBuilder+PromptContribution, ToolUp.AI.SystemPromptBuilder+PromptGrounding) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.AI.ModelInput, System.String]
+ToolUp.AI.SystemPromptBuilder+PromptGroundingModule.report(ToolUp.AI.SystemPromptBuilder+PromptContext, ToolUp.AI.SystemPromptBuilder+PromptGrounding) : System.Void
+ToolUp.AI.SystemPromptBuilder+PromptGroundingModule.reported(ToolUp.AI.SystemPromptBuilder+PromptContext) : ToolUp.AI.SystemPromptBuilder+PromptGrounding
 ToolUp.AI.SystemPromptBuilder+SystemPromptBuilderModule (class)
 ToolUp.AI.SystemPromptBuilder+SystemPromptBuilderModule.activeModuleContext(ToolUp.AI.SystemPromptBuilder+PromptContext) : Microsoft.FSharp.Control.FSharpAsync`1[System.String]
 ToolUp.AI.SystemPromptBuilder+SystemPromptBuilderModule.compose(Microsoft.FSharp.Collections.FSharpList`1[Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.AI.SystemPromptBuilder+PromptContext, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]], ToolUp.AI.SystemPromptBuilder+PromptContext) : Microsoft.FSharp.Control.FSharpAsync`1[System.String]

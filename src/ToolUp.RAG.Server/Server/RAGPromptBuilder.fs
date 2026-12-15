@@ -1,6 +1,8 @@
 module ToolUp.RAG.RAGPromptBuilder
 
 open ToolUp.Platform
+// Before the vector types, so their `User` / `Team` scope cases win.
+open ToolUp.AI
 open ToolUp.Platform.VectorKnowledgeTypes
 open ToolUp.Platform.Infra.IRetrievalPipeline
 open ToolUp.Platform.Infra.IRetrievalTracer
@@ -42,7 +44,7 @@ module ToolFraming =
     /// The zero value: no tools known / no live-interface awareness. The
     /// back-compat `withRetrieval` and any caller that doesn't thread a
     /// tool list use this, so their behaviour is byte-identical to the
-    /// pre-Phase-14r knowledge-base-first framing.
+    /// knowledge-base-first framing.
     let none = { HasLiveUiTools = false }
 
     /// A tool counts as a "live-interface" tool when it reads or drives
@@ -61,7 +63,7 @@ module ToolFraming =
     /// read persisted data, so the knowledge-base-first framing still
     /// applies to them.
     ///
-    /// The pre-538 third arm matched the tool *name* against the
+    /// An earlier third arm matched the tool *name* against the
     /// `_platform.ui.` prefix. That coupled forge's own framing to a
     /// naming convention forge never emits — a differently-named
     /// live-interface tool silently missed the framing, and a
@@ -122,11 +124,11 @@ let private citationMarker (i: int) =
 
 /// Scope-origin annotation for citation headers. `Platform` matches are
 /// labelled `(from Platform KB)` so the model can distinguish
-/// deployment-curated reference content (Phase 4b's Platform Knowledge
+/// deployment-curated reference content (the Platform Knowledge
 /// Base) from per-team content. Team matches get `(from your team's KB)`.
 /// `Deployment` matches use a generic `(from deployment knowledge)`
-/// label — this scope is reserved for any pre-Phase-4b deployment-wide
-/// content seeded outside Platform KB; same universal-read semantics.
+/// label — this scope is reserved for deployment-wide content seeded
+/// outside the Platform KB; same universal-read semantics.
 let private scopeOriginLabel (scope: VectorScope) =
     match scope with
     | Platform -> "from Platform KB"
@@ -140,7 +142,10 @@ let private scopeOriginLabel (scope: VectorScope) =
 /// cite when it grounds a sentence in the chunk. The scope-origin
 /// suffix in parentheses lets the model qualify its answer with the
 /// authority level of the citation (deployment-curated vs team-private).
-let private formatMatch (index: int) (m: VectorMatch) =
+/// The body is the admitted passage's text as the model is shown it
+/// (`ModelInput.passageText`), the same text the turn's `ModelInput`
+/// records for the chunk.
+let private formatMatch (index: int) (m: VectorMatch, passage: AdmittedPassage) =
     let originLabel = scopeOriginLabel m.Scope
 
     let header =
@@ -148,7 +153,39 @@ let private formatMatch (index: int) (m: VectorMatch) =
         | Some src -> $"{citationMarker index} {src.DocumentName} ({originLabel})"
         | None -> $"{citationMarker index} {originLabel}"
 
-    $"{header}\n{m.Content}"
+    $"{header}\n{ModelInput.passageText passage}"
+
+// ─── Typed grounding ──────────────────────────────────────────────
+
+/// How a chunk's text is framed for the model. Only text the platform
+/// authored is carried verbatim: a committed narrative and the
+/// deployment's own standing context. Everything else — an uploaded
+/// document, a typed note, an indexed conversation, an origin a producer
+/// outside the SDK stamped or none at all — is untrusted.
+let private framingOf (m: VectorMatch) : PassageFraming =
+    match
+        m.Metadata.TryFind ChunkMetadata.OriginKey
+        |> Option.map ChunkOrigin.fromMetadataValue
+    with
+    | Some Narrative
+    | Some AIContext -> PlatformAuthored
+    | _ -> UntrustedDocument
+
+/// The witness for a chunk the pipeline returned. The pipeline's
+/// admission and derived-citation disclosure already decided the chunk is
+/// readable by this caller; a returned chunk is that verdict, recorded
+/// against the scope the request resolved to, never judged again here.
+let private passageOf (scope: ResolvedScope) (m: VectorMatch) : PassageVerdict =
+    ModelInput.disclosePassage scope m.ChunkId m.Content (trySource m |> Option.map _.DocumentName) (framingOf m)
+
+/// The disclosed record of a fact the pipeline returned: the pipeline's
+/// fact stage released only facts the disclosure gate admitted, in the
+/// scope the request resolved to.
+let private disclosedFactOf (scope: ResolvedScope) (m: VectorMatch) =
+    let factId =
+        m.Metadata.TryFind ChunkMetadata.FactIdKey |> Option.defaultValue m.ChunkId
+
+    ModelInput.disclose scope factId m.Content FactDisclosable
 
 // ─── Fact-first framing ───────────────────────────────
 
@@ -180,7 +217,7 @@ let private formatFact (index: int) (m: VectorMatch) =
 
 /// The facts block prepended ahead of any narrative-chunk context. Carries
 /// the instruction contract — numbers are quoted from facts verbatim (the
-/// Phase 523 numeric-fidelity gate enforces it). Empty when no facts
+/// numeric-fidelity gate enforces it). Empty when no facts
 /// resolved, so a clause-less turn's prompt is unchanged (GP 11).
 let private factsBlock (facts: VectorMatch list) =
     if List.isEmpty facts then
@@ -244,11 +281,11 @@ let toRetrievedSource (charLimit: int) (m: VectorMatch) : RetrievedSource =
     // The chunk producer stamps the source character span it
     // derived the chunk from. Three things can go wrong on the way here and
     // all three land in the same place: the key is absent (a producer that
-    // does not know its offsets, or a pre-505 ingest), the JSON does not
+    // does not know its offsets, or an ingest from before spans), the JSON does not
     // deserialise, or it deserialises into a span that is internally
     // inconsistent (negative start, zero width, a `Text` whose length
     // disagrees with the offsets — including the `null` `Text` a legacy
-    // record materialises). Each yields `None`, i.e. the pre-505
+    // record materialises). Each yields `None`, i.e. the
     // chunk-granular citation. A malformed span is never passed through:
     // downstream it would become a highlight over the wrong region, which is
     // worse than no highlight at all.
@@ -281,11 +318,10 @@ let toRetrievedSource (charLimit: int) (m: VectorMatch) : RetrievedSource =
         Origin = origin
         LocationHint = locationHint
         OriginalRef = originalRef
-        // Lineage widening (2026-06-12 audit): scope drives
-        // the Sources-panel authority badge; chunk id is the stable
-        // join key between a source and its citation marker. Both are
-        // always present on a live VectorMatch — `None` exists only
-        // for pre-widening persisted conversation payloads.
+        // Scope drives the Sources-panel authority badge; chunk id is the
+        // stable join key between a source and its citation marker. Both
+        // are always present on a live VectorMatch — `None` exists only
+        // for conversation payloads persisted before the fields existed.
         Scope = Some m.Scope
         ChunkId = Some m.ChunkId
         FactId = factId
@@ -350,8 +386,8 @@ let private emptyRetrievalMessage (toolFraming: ToolFraming) : string =
 /// the historical knowledge-base-first empty message.
 ///
 /// `clausePlanner` is the fact-clause feeder. See
-/// `withRetrievalPlanned` below, which this delegates to with no planner;
-/// the behaviour of this entry point is byte-identical to its pre-708 self.
+/// `withRetrievalPlanned` below, which this delegates to with no planner,
+/// so this entry point never compiles a fact clause.
 let rec withRetrievalToolAware
     (defaults: RetrievalDefaults)
     (telemetry: IRagTelemetry option)
@@ -365,27 +401,26 @@ let rec withRetrievalToolAware
     fun ctx ->
         withRetrievalPlanned defaults telemetry tracer toolFraming None FactClausePlanOptions.disabled pipeline ctx
 
-/// The retrieval builder with the Phase 708 fact-clause feeder attached.
+/// The retrieval builder with the fact-clause feeder attached.
 ///
 /// Everything `withRetrievalToolAware` documents holds; what is added is
 /// one stage in front of the retrieval request. When a deployment composed
-/// the fact tier, `clausePlanner` is the seam over the Phase 560 answer
+/// the fact tier, `clausePlanner` is the seam over the answer
 /// planner: the user's turn is compiled into (subject, metric, period)
 /// clauses, and the first resolvable one populates
 /// `RetrievalRequest.FactClause`, so a question naming registered
 /// vocabulary gets its facts **pushed** into the prompt — ahead of the
 /// chunks, at score 1.0, under the verbatim-quoting contract — without a
-/// tool round-trip. This is the production feeder the Phase 522 push path
-/// never had; before it, every non-test request left the field `None` and
-/// the whole path was dormant.
+/// tool round-trip. Without it, every non-test request leaves the field
+/// `None` and the push path is dormant.
 ///
 /// Three properties are load-bearing:
 ///
 /// - **Dormant without the substrate (GP 13).** No planner, or
 ///   `Enabled = false`, and not a single line below runs: the request is
 ///   the one `withRetrievalToolAware` always built, no telemetry is
-///   recorded, and the composition is byte-for-byte its pre-708 self.
-/// - **Bounded, and it degrades rather than fails (708.B).** The compile
+///   recorded, and the composition is byte-for-byte the planner-less one.
+/// - **Bounded, and it degrades rather than fails.** The compile
 ///   can cost a provider round-trip and it sits in front of retrieval,
 ///   which sits in front of the answering call — so an unbounded compile
 ///   stalls the user's whole turn. It runs under
@@ -400,7 +435,7 @@ let rec withRetrievalToolAware
 ///
 /// The plan id lands in `ctx.PlannedAnswerId` so the answer's provenance
 /// recording names the plan computed here instead of recompiling the same
-/// question (560.D).
+/// question.
 and withRetrievalPlanned
     (defaults: RetrievalDefaults)
     (telemetry: IRagTelemetry option)
@@ -416,7 +451,7 @@ and withRetrievalPlanned
         | Some query ->
             // A team caller reads Platform + Deployment + its own team scope;
             // a non-team caller reads Platform + Deployment + its own *user*
-            // scope. The `User` leg is the GAP-1 fix: a non-team caller's own
+            // scope. The `User` leg matters: a non-team caller's own
             // uploads live in `User ctx.Access.UserId`, not the shared
             // `Deployment` scope, so `authorisedScopes` admits only the
             // caller's own chunks and never another user's.
@@ -489,10 +524,10 @@ and withRetrievalPlanned
                     OriginFilter = defaults.OriginFilter
                     // The clause the planner produced, or
                     // `None` on every turn that planned nothing, which is
-                    // byte-identical to every request built before 708.
+                    // byte-identical to a request built with no planner.
                     //
                     // The FIRST clause, because `RetrievalRequest` carries
-                    // one: Phase 522 shaped the field as a single
+                    // one: the field is shaped as a single
                     // (subject, metric, period) query and the resolver
                     // seam answers exactly that. A multi-triple question
                     // therefore pushes its leading triple and leaves the
@@ -507,29 +542,27 @@ and withRetrievalPlanned
                     FactScope = ctx.Scope
                     // The metadata-equality scope for this
                     // turn. This is the wiring that makes `Filters` reachable
-                    // from the prompt path at all: 502.A taught the default
-                    // pipeline to HONOUR the field, but this builder
-                    // constructs its own `RetrievalRequest` and left it
-                    // `None`, so the AI panel and every deployment composing
-                    // RAG could not scope a query however much the
-                    // pipeline was willing to. The deployment-level bound
+                    // from the prompt path at all: the default pipeline
+                    // honours the field, but this builder constructs its
+                    // own `RetrievalRequest`, so without it the AI panel and
+                    // every deployment composing RAG could not scope a
+                    // query. The deployment-level bound
                     // (`RetrievalDefaults.Filters`, set via
                     // `RagOptions.withRetrievalFilters`) and the per-request
                     // one (`PromptContext.RetrievalFilters`, arriving from
                     // `AIMessageRequest`) merge here, deployment winning any
                     // shared key. Both `None` ⇒ `None`, so an unscoped turn
-                    // is byte-identical to its pre-502.D request (GP 11).
+                    // is byte-identical to an unfiltered request (GP 11).
                     Filters = RetrievalDefaults.mergeFilters defaults.Filters ctx.RetrievalFilters
                     ActiveModule = ctx.ActiveModule
                     // The prior turns, forwarded so a composed
                     // `IQueryRewriter` can resolve a follow-up query against
                     // them. This is the wiring that makes `History` a live
-                    // field rather than a documented one: before 506 nothing
-                    // populated it and no stage read it, so a multi-turn
-                    // conversation retrieved as a sequence of unrelated
-                    // first turns. `None` on an empty list keeps a
+                    // field rather than a documented one: without it a
+                    // multi-turn conversation retrieves as a sequence of
+                    // unrelated first turns. `None` on an empty list keeps a
                     // first-turn (or conversation-store-less) request
-                    // byte-identical to its pre-506 shape — the pipeline's
+                    // byte-identical to a history-less one — the pipeline's
                     // rewrite stage matches on `Some (_ :: _)`, so an empty
                     // `Some []` would read the same, but sending `None`
                     // keeps the request value itself unchanged too.
@@ -603,6 +636,29 @@ and withRetrievalPlanned
 
                     do! t.Miss miss ctx.Access
 
+            // Each surviving chunk with the witness it carries to the turn's
+            // model input. A chunk whose witness is refused (one with no
+            // chunk id, which could be neither cited nor audited) is shown
+            // to neither the model nor the Sources panel.
+            let admitted =
+                chunks
+                |> List.choose (fun m ->
+                    match passageOf ctx.Scope m with
+                    | PassageAdmitted passage as verdict -> Some(m, passage, verdict)
+                    | PassageRefused _ -> None)
+
+            let passages = admitted |> List.map (fun (m, passage, _) -> m, passage)
+            let chunks = passages |> List.map fst
+
+            // The typed record of what this prompt is grounded on, reported
+            // beside the text so the turn assembles its `ModelInput` from
+            // it: each pushed fact with its disclosure, each passage with
+            // its admission, both for the scope the request resolved to.
+            PromptGrounding.report ctx {
+                Facts = rawFacts |> List.map (disclosedFactOf ctx.Scope)
+                Passages = admitted |> List.map (fun (_, _, verdict) -> verdict)
+            }
+
             // Sources panel: facts first (they lead the answer), then the
             // surviving chunks — the same order the prompt presents them.
             ctx.RetrievedSources.Value <- (rawFacts @ chunks) |> List.map (toRetrievedSource defaults.SnippetCharLimit)
@@ -616,7 +672,15 @@ and withRetrievalPlanned
                     if List.isEmpty chunks then
                         ""
                     else
-                        let formattedChunks = chunks |> List.mapi formatMatch |> String.concat "\n\n"
+                        let formattedChunks = passages |> List.mapi formatMatch |> String.concat "\n\n"
+
+                        // The standing instruction leads the passages
+                        // whenever one of them is framed as untrusted.
+                        let instruction =
+                            if passages |> List.exists (fun (_, p) -> p.Framing = UntrustedDocument) then
+                                PassageFraming.Instruction + "\n\n"
+                            else
+                                ""
 
                         let hasPlatform =
                             chunks
@@ -642,7 +706,7 @@ and withRetrievalPlanned
                             | true, false -> "Relevant context from the Platform KB"
                             | false, _ -> "Relevant context from your knowledge base"
 
-                        $"{preamble}:\n\n{formattedChunks}"
+                        $"{preamble}:\n\n{instruction}{formattedChunks}"
 
                 // Facts lead, narrative context follows. Either block may be
                 // empty (facts-only or chunks-only); join with a blank line

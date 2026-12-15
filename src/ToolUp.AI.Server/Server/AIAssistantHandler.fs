@@ -1141,8 +1141,10 @@ type private TurnRequest = {
     Surface: AISurface
     /// What the prompt builder contributed.
     Contribution: SystemPromptBuilder.PromptContribution
-    /// The turn's model input, built from the contribution.
-    Input: ModelInput
+    /// The turn's model input, assembled from the contribution and the
+    /// grounding its builders reported, or the refusal that stops the turn
+    /// before anything reaches a provider.
+    Input: Result<ModelInput, string>
     /// The background context the turn runs on, with its own DI scope.
     Background: HttpContext
     /// The request's access, for the ownership gate.
@@ -1151,22 +1153,11 @@ type private TurnRequest = {
     Emit: AIStreamEvent -> unit
 }
 
-/// The turn's model input: the composed prompt verbatim as one block, so
-/// rendering reproduces it byte for byte, and each retrieved source as a
-/// chunk carrying `NotGated` until a gate result is supplied.
-let private modelInputOf (contribution: SystemPromptBuilder.PromptContribution) : ModelInput =
-    contribution.RetrievedSources
-    |> List.fold
-        (fun input (s: RetrievedSource) ->
-            ModelInput.addChunk
-                {
-                    ChunkId = s.DocumentId
-                    Text = s.Snippet
-                    GateResult = NotGated
-                    Source = Some s.DocumentName
-                }
-                input)
-        (ModelInput.ofSystemPrompt "SystemPromptBuilder" contribution.SystemPrompt [])
+/// What the client is told when the turn's model input refused something
+/// its builders reported: the turn stopped, and nothing was sent.
+[<Literal>]
+let private ModelInputRefusedReason =
+    "The turn was stopped before reaching the model: its retrieved context did not pass the model-input boundary."
 
 let aiAssistantApi
     (config: SystemPromptBuilder.AIAssistantServerConfig option)
@@ -1552,19 +1543,27 @@ let aiAssistantApi
 
     let limits = SystemPromptBuilder.AIAssistantServerConfig.limits config
 
-    /// The prompt builder's contribution for `request`. The builder sees the
-    /// resolved access context plus the active module the client reported,
-    /// so platform, team and module layers all contribute per request.
-    let contributePrompt (request: AIMessageRequest) : Async<SystemPromptBuilder.PromptContribution> = async {
-        // Prior turns for the query-rewrite stage, read only when a builder
-        // will run; no I/O on the request path otherwise.
-        let! history =
-            match promptBuilder with
-            | Some _ -> loadPromptHistory canSeeStoredConversation scope.ScopeId request.ConversationId
-            | None -> async.Return []
+    /// The prompt builder's contribution for `request`, and the turn's model
+    /// input assembled from it. The builder sees the resolved access context
+    /// plus the active module the client reported, so platform, team and
+    /// module layers all contribute per request. The model input is built
+    /// from the contribution and the grounding its builders reported, under
+    /// the one scope the request resolved to — the scope the builders read
+    /// under.
+    let contributePrompt
+        (request: AIMessageRequest)
+        : Async<SystemPromptBuilder.PromptContribution * Result<ModelInput, string>> =
+        async {
+            // Prior turns for the query-rewrite stage, read only when a builder
+            // will run; no I/O on the request path otherwise.
+            let! history =
+                match promptBuilder with
+                | Some _ -> loadPromptHistory canSeeStoredConversation scope.ScopeId request.ConversationId
+                | None -> async.Return []
 
-        return!
-            SystemPromptBuilder.PromptContribution.collect promptBuilder {
+            let resolvedScope = ScopeResolution.forRequest ctx
+
+            let context: SystemPromptBuilder.PromptContext = {
                 Access = accessContext
                 ActiveModule = request.ActiveModule
                 ActivePage = request.ActivePage
@@ -1579,10 +1578,20 @@ let aiAssistantApi
                 RetrievedSources = ref []
                 ShortCircuit = ref None
                 PlannedAnswerId = ref None
-                Scope = ScopeResolution.forRequest ctx
+                Scope = resolvedScope
                 Services = ctx.RequestServices
             }
-    }
+
+            let! contribution = SystemPromptBuilder.PromptContribution.collect promptBuilder context
+
+            let input =
+                SystemPromptBuilder.PromptGrounding.modelInput
+                    resolvedScope
+                    contribution
+                    (SystemPromptBuilder.PromptGrounding.reported context)
+
+            return contribution, input
+        }
 
     /// Record a refused append on the audit trail: one `BeaconRejected` row,
     /// `Surface = "submit"`, whichever surface fired the gate.
@@ -1960,7 +1969,7 @@ let aiAssistantApi
 
     /// Run an admitted turn on `provider`: the history, the user's turn on
     /// the conversation substrate, the plan, and the completion.
-    let runAdmitted (turn: TurnRequest) (provider: IAIProvider) (cancel: CancellationToken) = async {
+    let runAdmitted (turn: TurnRequest) (input: ModelInput) (provider: IAIProvider) (cancel: CancellationToken) = async {
         let conversationId = turn.Request.ConversationId
 
         match! loadHistory conversationId with
@@ -2004,7 +2013,7 @@ let aiAssistantApi
                     turn.Surface
                     turn.Request.ActiveModule
                     turn.Request.ActivePage
-                    turn.Input
+                    input
                     (AgentCallBudget.ofLimits limits)
                     limits
                     turn.Emit
@@ -2022,11 +2031,20 @@ let aiAssistantApi
         match! admitTurn turn with
         | Error failure -> return Error failure
         | Ok() ->
-            turn.Emit(TaskStatusChanged(turn.TaskId, InProgress))
+            match turn.Input with
+            | Error refusal ->
+                // The composed prompt may carry what the model input
+                // refused, so nothing of the turn reaches a provider. The
+                // refusal names scopes and chunk ids: the operator reads it,
+                // the client is told only that the turn was stopped.
+                logger.Warn $"AI turn {turn.TaskId} stopped at the model-input boundary: {refusal}"
+                return Error(TurnFailure.Faulted(InvalidOperationException ModelInputRefusedReason))
+            | Ok input ->
+                turn.Emit(TaskStatusChanged(turn.TaskId, InProgress))
 
-            match! resolveProvider turn with
-            | Error failure -> return Error failure
-            | Ok provider -> return! runAdmitted turn provider cancel
+                match! resolveProvider turn with
+                | Error failure -> return Error failure
+                | Ok provider -> return! runAdmitted turn input provider cancel
     }
 
     /// Run one turn to its outcome, and render the outcome once.
@@ -2155,7 +2173,7 @@ let aiAssistantApi
 
                 taskRegistry.Register(scope.Container, userId, task, task.CreatedAt)
 
-                let! contribution = contributePrompt request
+                let! contribution, input = contributePrompt request
 
                 // A background context with its own DI scope: the request's
                 // HttpContext is disposed after this response.
@@ -2166,7 +2184,7 @@ let aiAssistantApi
                     Request = request
                     Surface = surface
                     Contribution = contribution
-                    Input = modelInputOf contribution
+                    Input = input
                     Background = background
                     // Captured now: the gate runs on the background scope,
                     // after the request's own services are gone.
