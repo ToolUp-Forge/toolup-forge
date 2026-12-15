@@ -18,27 +18,26 @@
     <FuaranCoreVersion>0.48.0</FuaranCoreVersion>
     <FuaranComputeVersion>0.53.0</FuaranComputeVersion>
     <!-- The Fuaran-DB repository's pin, for Fuaran.DB (the dataset model and
-         its pipeline check; ToolUp.Facts.Server only). 0.9.0 is built on the
+         its pipeline check; ToolUp.Facts.Server only). 0.10.0 is built on the
          pins above: every Fuaran.Core package it depends on floors at 0.48.0,
          and Fuaran.Compute.DataFrame and Fuaran.Compute.PipelineQuery at
          0.53.0, whose Agg record carries a Weight, so the graph holds one
          version of each (the FuaranOneVersionPerFamily row refuses a second). The
          core package only: no provider, session or dialect. -->
-    <FuaranDbVersion>0.9.0</FuaranDbVersion>
+    <FuaranDbVersion>0.10.0</FuaranDbVersion>
     <!-- The fuaran-facts repository's pin, for Fuaran.Facts: the Fact kernel,
          its identity rule, codec, laws, definitions and rendering standard,
          which ToolUp.Platform.Core and ToolUp.Facts.Core build on. Public: a
-         release on nuget.org. 0.4.2 reads the Fact wire specification v1 at
+         release on nuget.org. 0.5.0 reads the Fact wire specification v1 at
          revision 1.5, as 0.4.1 did, on Fuaran.Core.Text and Fuaran.Core.Unit
-         floored at 0.47.1, which the Core pin above satisfies. -->
-    <FuaranFactsVersion>0.4.2</FuaranFactsVersion>
+         floored at the Core pin above. -->
+    <FuaranFactsVersion>0.5.0</FuaranFactsVersion>
     <!-- The fuaran-method-cards repository's pin, for Fuaran.MethodCards: the
          method card specification's card type, codec, rules and hash, which
          ToolUp.Facts.Core's method registry reads cards as. Public: a release
-         on nuget.org. 0.2.0 floors Fuaran.Core.Wire and
-         Fuaran.Core.ContentAddress at 0.47.1 and Fuaran.Facts at 0.4.2,
-         which the pins here satisfy. -->
-    <FuaranMethodCardsVersion>0.2.0</FuaranMethodCardsVersion>
+         on nuget.org. 0.3.0 floors Fuaran.Core.Wire,
+         Fuaran.Core.ContentAddress and Fuaran.Facts at the pins here. -->
+    <FuaranMethodCardsVersion>0.3.0</FuaranMethodCardsVersion>
   </PropertyGroup>
   <PropertyGroup>
     <!-- The Fuaran-UI repository's pin, for Fuaran.UI and Fuaran.UI.Charts
@@ -51,12 +50,12 @@
     <!-- The pin for Fuaran.MVU and its React adapter, Fuaran.MVU.React, one
          repository's packages released together: the model-update-view
          runtime the client shell mounts on (ToolUp.Platform.Client). Public:
-         releases on nuget.org. 0.4.0 depends on Fuaran.MVU.Kernel 0.4.0,
+         releases on nuget.org. 0.5.0 depends on Fuaran.MVU.Kernel 0.5.0,
          FSharp.Core 10.1.300 and Fuaran.Core.Function and
-         Fuaran.Core.AiSurface 0.47.1; the adapter adds
+         Fuaran.Core.AiSurface 0.48.0; the adapter adds
          Fable.Core 5.0.0 and Fable.React.Types 18.4.0. The pins above satisfy
          all of them, so no other pin moves with it. -->
-    <FuaranMvuVersion>0.4.0</FuaranMvuVersion>
+    <FuaranMvuVersion>0.5.0</FuaranMvuVersion>
   </PropertyGroup>
   <!--
     The Paket -> CPM migration (2026-05-08). Versions are

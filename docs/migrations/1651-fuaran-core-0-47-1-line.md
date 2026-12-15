@@ -12,10 +12,10 @@ Forge's Fuaran pins move together, so every restore graph holds one `Fuaran.Core
 | `Fuaran.Core.*` | 0.46.0 | 0.48.0 |
 | `Fuaran.Compute.*` | 0.50.1 | 0.53.0 |
 | `Fuaran.UI` and its tier | 0.113.1 | 0.119.0 |
-| `Fuaran.DB` | 0.7.0 | 0.9.0 |
-| `Fuaran.Facts` | 0.4.1 | 0.4.2 |
-| `Fuaran.MethodCards` | 0.1.0 | 0.2.0 |
-| `Fuaran.MVU`, `Fuaran.MVU.React` | 0.2.0 | 0.4.0 |
+| `Fuaran.DB` | 0.7.0 | 0.10.0 |
+| `Fuaran.Facts` | 0.4.1 | 0.5.0 |
+| `Fuaran.MethodCards` | 0.1.0 | 0.3.0 |
+| `Fuaran.MVU`, `Fuaran.MVU.React` | 0.2.0 | 0.5.0 |
 
 A consumer that pins any of these itself raises it to the same version; one that takes them through
 forge's packages changes nothing in its project file.
@@ -77,6 +77,6 @@ match RemoteEffect.perform effect with
 | Reply answer -> answer (fun _kind msg -> dispatch msg)
 ```
 
-A consumer with an interpreter of its own reads `Fuaran.MVU`'s release notes for 0.3.0 and 0.4.0:
+A consumer with an interpreter of its own reads `Fuaran.MVU`'s release notes for 0.3.0 and 0.4.0 (0.5.0 raises its floors only):
 `Handled.Perform` is handed a `Placement`, `Started.Start` a `Deliver<'msg>`, `Fuel` gains `Parked`
 and `Refusals`, `DrainBuffer.Push` returns `bool`, and `HarnessOptions` gains `ReplyKind`.
