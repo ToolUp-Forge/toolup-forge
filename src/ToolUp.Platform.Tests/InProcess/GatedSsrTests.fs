@@ -33,6 +33,14 @@ open ToolUp.Platform.Audit
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Testing
 
+/// The wording a read with no reader's locale is worded in: the SDK's seed in
+/// its default locale.
+let private defaultWording: NarrativeNoteWording = {
+    Translations = DeploymentTranslations.sdk.Translations
+    Locale = I18nDefaults.defaultFallback
+    Fallback = I18nDefaults.defaultFallback
+}
+
 // ─── Gated / tenant-scoped / audience-targeted SSR ───────────────────
 //
 // Four layers:
@@ -1686,6 +1694,7 @@ let private publicationUnitTests =
 
             let read gate access =
                 PublicationRead.latestNarrative
+                    defaultWording
                     store
                     gate
                     (Some events)
@@ -1774,6 +1783,7 @@ let private publicationUnitTests =
 
             let read gate id access =
                 PublicationRead.narrativeById
+                    defaultWording
                     store
                     gate
                     (Some events)
@@ -1871,6 +1881,7 @@ let private publicationUnitTests =
             for case, id in [ "the reader's own scope", own; "another publishing scope", otherTeam ] do
                 match!
                     PublicationRead.narrativeById
+                        defaultWording
                         store
                         None
                         (Some events)
@@ -1898,6 +1909,7 @@ let private publicationUnitTests =
 
             match!
                 PublicationRead.narrativeById
+                    defaultWording
                     store
                     None
                     None
@@ -1930,6 +1942,7 @@ let private publicationUnitTests =
                     "run:board"
                     (string stored)
                     publicationReader
+                    None
             with
             | PublicationNarrative.Served(_, doc, _) -> Expect.equal doc.Title "Stored" "the stored narrative"
             | other -> failtestf "expected Served, got %A" other
@@ -1945,6 +1958,7 @@ let private publicationUnitTests =
                     "run:board"
                     (string stored)
                     publicationReader
+                    None
             with
             | PublicationNarrative.NothingPublished -> ()
             | other -> failtestf "no store composed, got %A" other
@@ -1979,7 +1993,17 @@ let private publicationApi (store: INarrativeStore) (events: IEventStore) : IPub
             | "reports/latest" ->
                 let shell = mkPage slug (PageAudience.Publication boardAudience)
 
-                match! PublicationRead.latestNarrative store None (Some events) boardAudience slug "run:board" ctx with
+                match!
+                    PublicationRead.latestNarrative
+                        defaultWording
+                        store
+                        None
+                        (Some events)
+                        boardAudience
+                        slug
+                        "run:board"
+                        ctx
+                with
                 | PublicationNarrative.Served(_, doc, _) ->
                     return
                         Some {

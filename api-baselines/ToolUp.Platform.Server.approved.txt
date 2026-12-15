@@ -772,7 +772,7 @@ ToolUp.Platform.Compose.CitationDisclosure.ungated(ToolUp.Platform.Narrative.Nar
 ToolUp.Platform.Compose.CitationDisclosure.verdictFor(Microsoft.FSharp.Collections.FSharpMap`2[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef, ToolUp.Platform.Compose.CitationVerdict], ToolUp.Platform.Narrative.NarrativeFacts+CitationRef) : ToolUp.Platform.Compose.CitationVerdict
 ToolUp.Platform.Compose.CitationDisclosure.withSessions(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Compose.ISessionCitationVerifier], ToolUp.Platform.Compose.ICitationDisclosureGate) : ToolUp.Platform.Compose.ICitationDisclosureGate
 ToolUp.Platform.Compose.CitationDisclosure.withheldIn(Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[ToolUp.Platform.Compose.ICitationDisclosureGate, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ResolvedScope]]], System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, System.Collections.Generic.IEnumerable`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`3[System.String, ToolUp.Platform.Compose.CitationVerdict, System.String]]]
-ToolUp.Platform.Compose.CitationDisclosure.withhold(Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, System.String]], ToolUp.Platform.Narrative.NarrativeDocument) : ToolUp.Platform.Narrative.NarrativeDocument
+ToolUp.Platform.Compose.CitationDisclosure.withhold(ToolUp.Platform.Compose.NarrativeNoteWording, Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, System.String]], ToolUp.Platform.Narrative.NarrativeDocument) : ToolUp.Platform.Narrative.NarrativeDocument
 ToolUp.Platform.Compose.CitationVerdict (class)
 ToolUp.Platform.Compose.CitationVerdict.Disclosable : ToolUp.Platform.Compose.CitationVerdict { get }
 ToolUp.Platform.Compose.CitationVerdict.IsDisclosable : System.Boolean { get }
@@ -2047,6 +2047,13 @@ ToolUp.Platform.Compose.DeploymentReadinessReport.buildReport(ToolUp.Platform.Se
 ToolUp.Platform.Compose.DeploymentReadinessReport.deploymentReadinessApi(ToolUp.Platform.ServerConfig, Microsoft.AspNetCore.Http.HttpContext) : ToolUp.Platform.IDeploymentReadinessApi
 ToolUp.Platform.Compose.DeploymentReadinessReport.liveInterfaceFromManifest(Microsoft.FSharp.Collections.FSharpList`1[System.String]) : ToolUp.Platform.DeploymentReadiness+LiveInterfaceSummary
 ToolUp.Platform.Compose.DeploymentReadinessReport.registerManifestLiveInterface(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.Extensions.DependencyInjection.IServiceCollection) : Microsoft.Extensions.DependencyInjection.IServiceCollection
+ToolUp.Platform.Compose.DeploymentTranslations (class)
+ToolUp.Platform.Compose.DeploymentTranslations..ctor(Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Collections.FSharpMap`2[ToolUp.Platform.LocaleCode, System.String]])
+ToolUp.Platform.Compose.DeploymentTranslations.Translations : Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Collections.FSharpMap`2[ToolUp.Platform.LocaleCode, System.String]] { get }
+ToolUp.Platform.Compose.DeploymentTranslationsModule (class)
+ToolUp.Platform.Compose.DeploymentTranslationsModule.composedIn(System.IServiceProvider) : ToolUp.Platform.Compose.DeploymentTranslations
+ToolUp.Platform.Compose.DeploymentTranslationsModule.over(Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Collections.FSharpMap`2[ToolUp.Platform.LocaleCode, System.String]]) : ToolUp.Platform.Compose.DeploymentTranslations
+ToolUp.Platform.Compose.DeploymentTranslationsModule.sdk : ToolUp.Platform.Compose.DeploymentTranslations { get }
 ToolUp.Platform.Compose.DeploymentVerificationEvidence (class)
 ToolUp.Platform.Compose.DeploymentVerificationEvidence.create(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Compose.BootSealIntegrity], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Compose.GroundingContinuityIntegrity], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Compose.LedgerIntegrity, System.String]]]], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Compose.CertificateIssuanceIntegrity, System.String]]]], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Compose.AnswerJoinIntegrity, System.String]]]]) : ToolUp.Platform.Compose.IDeploymentVerificationEvidence
 ToolUp.Platform.Compose.DeploymentVerificationEvidence.egressOf(ToolUp.Platform.Compose.IDeploymentVerificationEvidence) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Compose.EgressIntegrity]
@@ -4039,6 +4046,17 @@ ToolUp.Platform.Compose.NarrativeGroundingCertificate.Digest : System.String { g
 ToolUp.Platform.Compose.NarrativeGroundingCertificate.IssuedAt : System.DateTimeOffset { get }
 ToolUp.Platform.Compose.NarrativeGroundingCertificate.KeyId : System.String { get }
 ToolUp.Platform.Compose.NarrativeGroundingCertificate.Root : System.String { get }
+ToolUp.Platform.Compose.NarrativeNoteWording (class)
+ToolUp.Platform.Compose.NarrativeNoteWording..ctor(Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Collections.FSharpMap`2[ToolUp.Platform.LocaleCode, System.String]], ToolUp.Platform.LocaleCode, ToolUp.Platform.LocaleCode)
+ToolUp.Platform.Compose.NarrativeNoteWording.Fallback : ToolUp.Platform.LocaleCode { get }
+ToolUp.Platform.Compose.NarrativeNoteWording.Locale : ToolUp.Platform.LocaleCode { get }
+ToolUp.Platform.Compose.NarrativeNoteWording.Translations : Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Collections.FSharpMap`2[ToolUp.Platform.LocaleCode, System.String]] { get }
+ToolUp.Platform.Compose.NarrativeNoteWordingModule (class)
+ToolUp.Platform.Compose.NarrativeNoteWordingModule.acceptLanguageOf(Microsoft.AspNetCore.Http.HttpRequest) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
+ToolUp.Platform.Compose.NarrativeNoteWordingModule.forDeployment(System.IServiceProvider) : ToolUp.Platform.Compose.NarrativeNoteWording
+ToolUp.Platform.Compose.NarrativeNoteWordingModule.forReader(System.IServiceProvider, ToolUp.Platform.AccessContext, Microsoft.FSharp.Core.FSharpOption`1[System.String]) : ToolUp.Platform.Compose.NarrativeNoteWording
+ToolUp.Platform.Compose.NarrativeNoteWordingModule.forRequest(Microsoft.AspNetCore.Http.HttpContext, ToolUp.Platform.AccessContext) : ToolUp.Platform.Compose.NarrativeNoteWording
+ToolUp.Platform.Compose.NarrativeNoteWordingModule.text(ToolUp.Platform.Compose.NarrativeNoteWording, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, System.String]]) : System.String
 ToolUp.Platform.Compose.NarrativeNotifications (class)
 ToolUp.Platform.Compose.NarrativeNotifications.PublishedKey : System.String (literal)
 ToolUp.Platform.Compose.NarrativeNotifications.ScopeResetKey : System.String (literal)
@@ -4088,9 +4106,8 @@ ToolUp.Platform.Compose.NarrativeSettingsModule.create(Microsoft.FSharp.Collecti
 ToolUp.Platform.Compose.NarrativeSettingsModule.key(Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, System.String]]) : System.String
 ToolUp.Platform.Compose.NarrativeSettingsModule.ofPairs(Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, System.String]]) : ToolUp.Platform.Compose.NarrativeSettings
 ToolUp.Platform.Compose.NarrativeSupersession (class)
-ToolUp.Platform.Compose.NarrativeSupersession.StaleMarker : System.String (literal)
 ToolUp.Platform.Compose.NarrativeSupersession.findStaleNarratives(ToolUp.Platform.Compose.INarrativeStore, System.String, System.Int32, Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String]]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.Compose.NarrativeEntryInfo, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+StaleNarrativeFlag]]]]
-ToolUp.Platform.Compose.NarrativeSupersession.flag(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+StaleNarrativeFlag], ToolUp.Platform.Narrative.NarrativeDocument) : ToolUp.Platform.Narrative.NarrativeDocument
+ToolUp.Platform.Compose.NarrativeSupersession.flag(ToolUp.Platform.Compose.NarrativeNoteWording, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+StaleNarrativeFlag], ToolUp.Platform.Narrative.NarrativeDocument) : ToolUp.Platform.Narrative.NarrativeDocument
 ToolUp.Platform.Compose.NarrativeSupersession.staleIn(ToolUp.Platform.Compose.IFactLineageHeads, ToolUp.Platform.ResolvedScope, Microsoft.FSharp.Collections.FSharpSet`1[System.String], ToolUp.Platform.Narrative.NarrativeDocument) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+StaleNarrativeFlag]]
 ToolUp.Platform.Compose.NoOpHostedTreeUsageExport (class)
 ToolUp.Platform.Compose.NoOpHostedTreeUsageExport..ctor()

@@ -19,6 +19,14 @@ open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Infra.Metrics
 
+/// The wording a read with no reader's locale is worded in: the SDK's seed in
+/// its default locale.
+let private defaultWording: ToolUp.Platform.Compose.NarrativeNoteWording = {
+    Translations = ToolUp.Platform.Compose.DeploymentTranslations.sdk.Translations
+    Locale = I18nDefaults.defaultFallback
+    Fallback = I18nDefaults.defaultFallback
+}
+
 // ─── Disclosure egress: export door + webhook contract ───────────────
 //
 // Extends the retrieval-door enforcement to the next enumerable doors: the
@@ -109,6 +117,7 @@ let private templates = [ markdownTemplate; htmlTemplate ]
 
 let private ungatedApi () : IReportApi =
     ReportApiHandler.create
+        defaultWording
         "user-1"
         (FixedTemplateStore templates :> IReportTemplateStore)
         (ReportingCompose.buildDefaultRegistry ())
@@ -119,6 +128,7 @@ let private ungatedApi () : IReportApi =
 
 let private gatedApi (gate: IFactDisclosureGate) : IReportApi =
     ReportApiHandler.createWithDisclosureGate
+        defaultWording
         (ToolUp.Platform.Compose.CitationDisclosure.ofFactGate gate)
         "user-1"
         (FixedTemplateStore templates :> IReportTemplateStore)

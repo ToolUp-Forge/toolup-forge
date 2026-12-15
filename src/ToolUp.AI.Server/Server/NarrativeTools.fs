@@ -71,7 +71,7 @@ let private servedToModel (context: ToolContext) (document: NarrativeDocument) =
     let! withheld = withheldAt context FactToolResult document
 
     return
-        CitationDisclosure.withhold withheld document,
+        CitationDisclosure.withhold (NarrativeNoteWording.forRequest context.Request context.Access) withheld document,
         withheld
         |> List.map (fun (reference, policyRef) -> {|
             reference = reference

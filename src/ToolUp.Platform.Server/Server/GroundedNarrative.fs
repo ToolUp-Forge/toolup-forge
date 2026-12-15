@@ -389,27 +389,28 @@ module CitationDisclosure =
         | CitationVerdict.SessionVerifierUncomposed -> "no-session-verifier"
         | CitationVerdict.Disclosable -> "disclosable"
 
-    /// The "Withheld values" section appended to a redacted document: it notes
-    /// each withheld reference (a Fact by its id, any other citation as the
-    /// narrative writes it, with the policy and the canonical refusal wording)
-    /// without ever carrying the value.
-    let private withheldNote (withheld: (string * string) list) : NarrativeSection = {
+    /// The "Withheld values" section appended to a redacted document, worded
+    /// in `wording` (`sdk.narrative.withheld.*`): it notes each withheld
+    /// reference (a Fact by its id, any other citation as the narrative
+    /// writes it, with the policy that withholds it) without ever carrying
+    /// the value.
+    let private withheldNote (wording: NarrativeNoteWording) (withheld: (string * string) list) : NarrativeSection = {
         Id = "withheld-values"
-        Heading = "Withheld values"
+        Heading = NarrativeNoteWording.text wording "sdk.narrative.withheld.heading" []
         Subheading = None
         Elements =
             withheld
             |> List.map (fun (reference, policyRef) ->
-                let noun =
+                let key =
                     match NarrativeFacts.CitationRef.tryParse reference with
-                    | Some(NarrativeFacts.CitationRef.Fact _) -> "Fact"
-                    | _ -> "Citation"
+                    | Some(NarrativeFacts.CitationRef.Fact _) -> "sdk.narrative.withheld.fact"
+                    | _ -> "sdk.narrative.withheld.citation"
 
                 Callout(
                     Notice,
                     [
                         InlineSpan.Text(
-                            sprintf "%s %s — %s." noun reference (FactDisclosureVerdict.refusalText policyRef)
+                            NarrativeNoteWording.text wording key [ "reference", reference; "policy", policyRef ]
                         )
                     ]
                 ))
@@ -417,10 +418,15 @@ module CitationDisclosure =
 
     /// `document` with each withheld `(reference, policyRef)` redacted to the
     /// policy-naming marker (`NarrativeFacts.redactDeniedFacts`) and the
-    /// "Withheld values" note appended. Withholding nothing returns `document`
-    /// unchanged. Every door that serves a narrative with its refused
-    /// citations withheld and named builds the marker and the note here.
-    let withhold (withheld: (string * string) list) (document: NarrativeDocument) : NarrativeDocument =
+    /// "Withheld values" note appended, worded in `wording`. Withholding
+    /// nothing returns `document` unchanged. Every door that serves a
+    /// narrative with its refused citations withheld and named builds the
+    /// marker and the note here.
+    let withhold
+        (wording: NarrativeNoteWording)
+        (withheld: (string * string) list)
+        (document: NarrativeDocument)
+        : NarrativeDocument =
         match withheld with
         | [] -> document
         | withheld ->
@@ -428,7 +434,7 @@ module CitationDisclosure =
 
             {
                 redacted with
-                    Sections = redacted.Sections @ [ withheldNote withheld ]
+                    Sections = redacted.Sections @ [ withheldNote wording withheld ]
             }
 
 /// A grounding certificate issued over a published grounded narrative: the

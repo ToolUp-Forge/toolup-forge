@@ -127,12 +127,13 @@ let internal withheldRefs
 /// withholding. A document citing nothing never consults a gate and is
 /// returned unchanged either way.
 let internal exportDoor
+    (wording: NarrativeNoteWording)
     (disclosure: (ICitationDisclosureGate * string * ToolUp.Platform.ResolvedScope) option)
     (document: NarrativeDocument)
     : Async<NarrativeDocument> =
     async {
         let! withheld = withheldRefs disclosure FactExport (NarrativeFacts.factRefs document)
-        return CitationDisclosure.withhold withheld document
+        return CitationDisclosure.withhold wording withheld document
     }
 
 /// The export door with `gate` engaged: every citation in `document`, of
@@ -148,12 +149,13 @@ let internal exportDoor
 /// until they do not. `NarrativeExportBundle` calls THIS door — the
 /// bundle is an export surface, not a side door.
 let applyExportDisclosure
+    (wording: NarrativeNoteWording)
     (gate: ICitationDisclosureGate)
     (principal: string)
     (scope: ToolUp.Platform.ResolvedScope)
     (document: NarrativeDocument)
     : Async<NarrativeDocument> =
-    exportDoor (Some(gate, principal, scope)) document
+    exportDoor wording (Some(gate, principal, scope)) document
 
 /// Does this renderer expand a narrative into the output format's own
 /// structures, for THIS format?
@@ -241,12 +243,13 @@ let private resolveThrough
 /// this routing is how one door becomes two doors that agree until they
 /// do not.
 let resolveValuesFor
+    (wording: NarrativeNoteWording)
     (disclosure: (ICitationDisclosureGate * string * ToolUp.Platform.ResolvedScope) option)
     (renderer: IReportRenderer)
     (format: TemplateFormat)
     (values: Map<string, PlaceholderValue>)
     : Async<Map<string, PlaceholderValue>> =
-    resolveThrough (exportDoor disclosure) renderer format values
+    resolveThrough (exportDoor wording disclosure) renderer format values
 
 /// Shared handler body — `principal` is the resolved caller every
 /// template write is recorded under; `door` is the export door every
@@ -338,6 +341,7 @@ let private createCore
 /// alongside `scopeId` (both are per-caller); every template save and
 /// delete is recorded under it.
 let create
+    (wording: NarrativeNoteWording)
     (principal: string)
     (templateStore: IReportTemplateStore)
     (registry: RendererRegistry)
@@ -346,7 +350,7 @@ let create
     (config: ReportApiConfig)
     (scopeId: string)
     : IReportApi =
-    createCore principal (exportDoor None) templateStore registry storeBlob auditOnRender config scopeId
+    createCore principal (exportDoor wording None) templateStore registry storeBlob auditOnRender config scopeId
 
 /// `create` with the export door engaged: every citation a `NarrativeValue`
 /// placeholder carries, of every kind, is judged through the supplied
@@ -358,6 +362,7 @@ let create
 /// `CitationDisclosure.composedIn` reads it from a deployment's services,
 /// else wraps a composed `IFactDisclosureGate` that judges Facts alone.
 let createWithDisclosureGate
+    (wording: NarrativeNoteWording)
     (gate: ICitationDisclosureGate)
     (principal: string)
     (templateStore: IReportTemplateStore)
@@ -369,7 +374,7 @@ let createWithDisclosureGate
     : IReportApi =
     createCore
         principal
-        (exportDoor (Some(gate, principal, scope)))
+        (exportDoor wording (Some(gate, principal, scope)))
         templateStore
         registry
         storeBlob

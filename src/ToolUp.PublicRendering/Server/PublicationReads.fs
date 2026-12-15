@@ -248,6 +248,7 @@ module PublicationRead =
     /// The read behind `latestNarrative` and `narrativeById`, finding the
     /// narrative by `lookup`.
     let internal read
+        (wording: NarrativeNoteWording)
         (lookup: NarrativeLookup)
         (store: INarrativeStore)
         (disclosure: (ICitationDisclosureGate * ResolvedScope option) option)
@@ -300,6 +301,7 @@ module PublicationRead =
 
                     let document =
                         CitationDisclosure.withhold
+                            wording
                             (withheld
                              |> List.map (fun (reference, verdict) -> reference, CitationDisclosure.markerRef verdict))
                             entry.Document
@@ -341,6 +343,7 @@ module PublicationRead =
     ///    the page handler records its own refusal
     ///    (`PublicationAudit.pageRow`).
     let latestNarrative
+        (wording: NarrativeNoteWording)
         (store: INarrativeStore)
         (disclosure: (ICitationDisclosureGate * ResolvedScope option) option)
         (events: IEventStore option)
@@ -349,7 +352,7 @@ module PublicationRead =
         (tag: string)
         (reader: AccessContext)
         : Async<PublicationNarrative> =
-        read (NarrativeLookup.Latest tag) store disclosure events audience slug reader
+        read wording (NarrativeLookup.Latest tag) store disclosure events audience slug reader
 
     /// The narrative stored under `id` in `audience.PublishingScope`, when
     /// it carries `tag`, for `reader` on the page `slug`: the read
@@ -361,6 +364,7 @@ module PublicationRead =
     /// well-formed all answer `NothingPublished`, audited alike, so the
     /// answer never says which it was.
     let narrativeById
+        (wording: NarrativeNoteWording)
         (store: INarrativeStore)
         (disclosure: (ICitationDisclosureGate * ResolvedScope option) option)
         (events: IEventStore option)
@@ -370,7 +374,7 @@ module PublicationRead =
         (id: string)
         (reader: AccessContext)
         : Async<PublicationNarrative> =
-        read (NarrativeLookup.ById(tag, id)) store disclosure events audience slug reader
+        read wording (NarrativeLookup.ById(tag, id)) store disclosure events audience slug reader
 
     /// `narrative` with each Fact citation it serves whose fact `heads`
     /// reports superseded in `publishing` flagged stale
@@ -381,6 +385,7 @@ module PublicationRead =
     /// no flag. `publishing` is the resolved publishing scope the read judged
     /// disclosure in.
     let flagStale
+        (wording: NarrativeNoteWording)
         (heads: IFactLineageHeads)
         (publishing: ResolvedScope)
         (narrative: PublicationNarrative)
@@ -391,7 +396,8 @@ module PublicationRead =
                 let! flags =
                     NarrativeSupersession.staleIn heads publishing (withheld |> List.map fst |> Set.ofList) document
 
-                return PublicationNarrative.Served(id, NarrativeSupersession.flag flags document, withheld), flags
+                return
+                    PublicationNarrative.Served(id, NarrativeSupersession.flag wording flags document, withheld), flags
             | other -> return other, []
         }
 
@@ -406,8 +412,10 @@ module PublicationRead =
         (slug: string)
         (lookup: NarrativeLookup)
         (reader: AccessContext)
+        (acceptLanguage: string option)
         : Async<PublicationNarrative> =
         let events = PublicationAudit.eventsIn services
+        let wording = NarrativeNoteWording.forReader services reader acceptLanguage
 
         let disclosure =
             CitationDisclosure.composedIn services
@@ -415,11 +423,11 @@ module PublicationRead =
 
         match services.GetService(typeof<INarrativeStore>) with
         | :? INarrativeStore as store -> async {
-            let! narrative = read lookup store disclosure events audience slug reader
+            let! narrative = read wording lookup store disclosure events audience slug reader
 
             match services.GetService(typeof<IFactLineageHeads>), publishing with
             | :? IFactLineageHeads as heads, Some publishing when publishing.ScopeId = audience.PublishingScope ->
-                let! flagged, _ = flagStale heads publishing narrative
+                let! flagged, _ = flagStale wording heads publishing narrative
                 return flagged
             | _ -> return narrative
           }
@@ -457,8 +465,9 @@ module PublicationRead =
         (slug: string)
         (tag: string)
         (reader: AccessContext)
+        (acceptLanguage: string option)
         : Async<PublicationNarrative> =
-        readIn services publishing audience slug (NarrativeLookup.Latest tag) reader
+        readIn services publishing audience slug (NarrativeLookup.Latest tag) reader acceptLanguage
 
     /// `narrativeById` over the services composed in `services`, as
     /// `latestNarrativeIn` is `latestNarrative` over them.
@@ -470,8 +479,9 @@ module PublicationRead =
         (tag: string)
         (id: string)
         (reader: AccessContext)
+        (acceptLanguage: string option)
         : Async<PublicationNarrative> =
-        readIn services publishing audience slug (NarrativeLookup.ById(tag, id)) reader
+        readIn services publishing audience slug (NarrativeLookup.ById(tag, id)) reader acceptLanguage
 
 /// The reader roles a publishing scope's publications declare,
 /// read off the pages the content API lists. The platform's publication

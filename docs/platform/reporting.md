@@ -16,8 +16,14 @@ let registry =
     |> ReportingCompose.withRenderer myPdfRenderer    // sub-companion renderers
 
 let api =
-    ReportApiHandler.createWithDisclosureGate gate principal templateStore registry storeBlob audit config scopeId
+    ReportApiHandler.createWithDisclosureGate wording gate principal templateStore registry storeBlob audit config scopeId
 ```
+
+`wording` is what the notes the door writes into a narrative it serves are worded in
+(`NarrativeNoteWording.forRequest ctx access`: the reader's locale, the deployment's translations). A scheduled report
+reads for no reader and words them in the deployment's default locale (`ReportSubscriptionJobDeps.NoteWording`,
+`NarrativeNoteWording.forDeployment services`); see
+[grounded-narratives.md](grounded-narratives.md#the-notes-are-worded-in-the-readers-locale).
 
 `IReportApi.Render` resolves the template, **routes** its format (below),
 resolves any `NarrativeValue` placeholders through the `FactExport`
@@ -201,13 +207,13 @@ pairing, in one call:
 
 ```fsharp skip=fragment
 // With no gate composed: every cited figure is withheld, as at every door.
-let! bundle = NarrativeExportBundle.create renderer document
+let! bundle = NarrativeExportBundle.create wording renderer document
 
 // With a citation gate composed: the document goes through the SAME
 // `FactExport` door a rendered report goes through, and the artifacts are
 // paired with the disclosed document.
 let! bundle =
-    NarrativeExportBundle.createWithDisclosureGate gate principal renderer scopeId document
+    NarrativeExportBundle.createWithDisclosureGate wording gate principal renderer scopeId document
 
 bundle.Document        // the (disclosed) document
 bundle.Charts          // Map<"chart:N", ChartArtifact>
