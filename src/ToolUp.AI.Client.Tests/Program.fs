@@ -78,6 +78,7 @@ let allTests =
         ShellUpdateEffectsTests.tests
         BootSourcesTests.tests
         ModuleHostTests.tests
+        ModuleCompositionTests.tests
         BrowserHistoryTests.tests
         // Shell slots: the prepared module list and the
         // built-ins' admin tiles over reference configurations, pinned by

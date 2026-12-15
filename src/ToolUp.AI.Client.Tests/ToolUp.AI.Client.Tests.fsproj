@@ -121,6 +121,7 @@
         <Compile Include="ShellUpdateEffectsTests.fs" />
         <Compile Include="BootSourcesTests.fs" />
         <Compile Include="ModuleHostTests.fs" />
+        <Compile Include="ModuleCompositionTests.fs" />
         <Compile Include="BrowserHistoryTests.fs" />
         <!-- The prepared module list and the built-ins' admin
              tiles over reference configurations, pinned by baselines
