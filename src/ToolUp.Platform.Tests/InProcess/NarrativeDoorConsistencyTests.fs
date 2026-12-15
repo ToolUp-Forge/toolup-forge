@@ -1599,6 +1599,49 @@ let private wordingTests =
                     (withheldValues english)
                     $"the inline marker replacing a withheld value for {header}"
         }
+
+        test "the locale the notes read in is one the translations hold, and none for the default's wording" {
+            let wordedIn (deployment: IServiceCollection -> unit) (header: string option) =
+                let services = ServiceCollection()
+                deployment services
+
+                NarrativeNoteWording.forReader (services.BuildServiceProvider()) (AccessContexts.user reader) header
+                |> NarrativeNoteWording.wordedIn
+
+            let partial: Translations =
+                Map.ofList [
+                    "sdk.narrative.restated.heading", Map.ofList [ LocaleCode.create "de", "Neu angegeben" ]
+                ]
+
+            let expectations = [
+                ignore, None, None, "no header"
+                ignore, Some "en-GB,en;q=0.9", None, "the default locale's regional variant"
+                ignore, Some "xx-YY", None, "a made-up locale"
+                ignore, Some "es-ES", None, "a locale the translations do not word"
+                ignore, Some "fr-CA", Some "fr", "a French variant reads the French table"
+                ignore, Some "FR", Some "fr", "the table's spelling, not the header's"
+                composingGerman, Some "de-AT", Some "de", "a deployment's own third locale"
+                defaultingToFrench, Some "fr", None, "the default locale where that is French"
+                defaultingToFrench, Some "en", Some "en", "English where the default is French"
+            ]
+
+            for deployment, header, expected, label in expectations do
+                Expect.equal (wordedIn deployment header) expected label
+
+            let partly =
+                wordedIn
+                    (fun s ->
+                        s.AddSingleton<DeploymentTranslations>(DeploymentTranslations.over partial)
+                        |> ignore)
+                    (Some "de")
+
+            match partly with
+            | Some keyed ->
+                let locales = keyed.Split ','
+                Expect.contains locales "de" "the key the deployment words in German"
+                Expect.contains locales "en" "the keys it does not, in the default locale"
+            | None -> failtest "a partly German wording is not the default's"
+        }
     ]
 
 let tests =

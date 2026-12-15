@@ -1094,8 +1094,18 @@ no reader, which reads in the default locale.
 | The report API, the chart export bundle | the `wording` its caller hands it |
 | The reporting AI tool, in the turn and as its background job | the requesting reader's, read when the request is served |
 | The scheduled report's file | the deployment's default locale (`ReportSubscriptionJobDeps.NoteWording`) |
-| The published page, latest and by id | the reader's: `latestNarrativeIn` / `narrativeByIdIn` take the `Accept-Language` header, and `DeclaredPages` reads it from the request being served |
+| The published page, latest and by id | the reader's: `latestNarrativeIn` / `narrativeByIdIn` take the `Accept-Language` header, and `DeclaredPages` reads the render's (`RenderLanguage.acceptLanguageIn`): the request being served, carried as a value through every render the page handler runs |
 | The assistant's `get_narrative` and `get_narrative_section` | the requesting reader's |
+
+With a render cache composed, a `Publication` page's render is cached and coalesced per locale its notes read in, so
+a cached page is served only to a request whose notes read alike. A request whose notes read as the default locale's
+(a locale the translations do not word included) reads and writes the partition's key as before; any other is keyed by
+the locale the translations word its notes in (`NarrativeNoteWording.wordedIn`), never by the header itself, as the
+key's content version `notes:<locale>`, so the entries are as few as the table's locales. A page that words no notes,
+and every page in the shared anonymous partition (no anonymous request is admitted to a `Publication` page), keeps one
+entry for every locale. The stale-while-revalidate refresh renders in the language of the request that found the entry
+stale, carried as a value (`RenderLanguage.carrying`), never read from a request that has ended, and `PurgeSlug` purges
+every locale of a slug.
 
 A key the reader's locale does not word falls back as the catalogue falls back: to the locale's language, then to the
 default locale, then to the key itself, so a note is never dropped and never blank. A deployment requiring a third

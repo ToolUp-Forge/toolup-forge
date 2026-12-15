@@ -4,7 +4,8 @@
 /// Public rendering keeps one principal's page to that principal: a
 /// non-public response is never cacheable by a shared cache, a refused cold
 /// miss renders and stores nothing, a render never lands in another
-/// principal's cache partition, the in-memory render cache is bounded, a
+/// principal's cache partition, a cached page's notes read in the locale of
+/// the request it is served to, the in-memory render cache is bounded, a
 /// JSON-LD payload cannot close its script element, and a preview link
 /// reads in its own scope under the page's audience.
 module ToolUp.Platform.Tests.InProcess.PublicRenderingIsolationTests
@@ -17,6 +18,7 @@ open System.Threading.Tasks
 open Expecto
 open Microsoft.AspNetCore.Http
 open Microsoft.Extensions.DependencyInjection
+open Microsoft.Extensions.Primitives
 open Giraffe
 open Giraffe.ViewEngine
 open ToolUp.Platform
@@ -123,7 +125,16 @@ let private deployment (counter: RenderCounter) (pages: PublicPage list) : Deplo
     Conditional = None
 }
 
-let private serve (d: Deployment) (accessContext: AccessContext) (slug: string) : Served =
+/// Serve `slug` to `accessContext` carrying `acceptLanguage`, with the
+/// request held by `accessor` for exactly as long as the request runs, as the
+/// host holds it.
+let private serveWith
+    (accessor: IHttpContextAccessor option)
+    (acceptLanguage: string option)
+    (d: Deployment)
+    (accessContext: AccessContext)
+    (slug: string)
+    : Served =
     let services = ServiceCollection()
     services.AddSingleton<AccessContext>(accessContext) |> ignore
 
@@ -142,11 +153,19 @@ let private serve (d: Deployment) (accessContext: AccessContext) (slug: string) 
     let ctx = DefaultHttpContext()
     ctx.RequestServices <- services.BuildServiceProvider()
     ctx.Request.Path <- PathString("/" + slug)
+
+    acceptLanguage
+    |> Option.iter (fun header -> ctx.Request.Headers["Accept-Language"] <- StringValues header)
+
     ctx.Response.Body <- new MemoryStream()
     let finalFunc: HttpFunc = fun c -> Task.FromResult(Some c)
+    accessor |> Option.iter (fun a -> a.HttpContext <- ctx)
 
-    (PublicPageHandler.handler d.Api d.Layouts finalFunc ctx).GetAwaiter().GetResult()
-    |> ignore
+    try
+        (PublicPageHandler.handler d.Api d.Layouts finalFunc ctx).GetAwaiter().GetResult()
+        |> ignore
+    finally
+        accessor |> Option.iter (fun a -> a.HttpContext <- null)
 
     ctx.Response.Body.Seek(0L, SeekOrigin.Begin) |> ignore
 
@@ -156,6 +175,9 @@ let private serve (d: Deployment) (accessContext: AccessContext) (slug: string) 
         Vary = ctx.Response.Headers["Vary"].ToString()
         Body = (new StreamReader(ctx.Response.Body)).ReadToEnd()
     }
+
+let private serve (d: Deployment) (accessContext: AccessContext) (slug: string) : Served =
+    serveWith None None d accessContext slug
 
 let private expectPrincipalBound (served: Served) (label: string) =
     Expect.equal served.CacheControl "private, no-store" $"{label}: no cache may keep it"
@@ -366,6 +388,281 @@ let private partitionTests =
             let anonymous = serve d anon "report"
             Expect.equal anonymous.Status 401 "anonymous is refused"
             Expect.isFalse (anonymous.Body.Contains "Title-report") "no reader render reaches the anonymous visitor"
+        }
+    ]
+
+// ─── A cached page's notes read in the request's locale ──────────────
+
+/// The request-scoped services a page's own content read is composed over,
+/// and the renders it has made.
+type private NotedSite = {
+    Accessor: IHttpContextAccessor
+    Root: IServiceProvider
+    Renders: int ref
+}
+
+let private notedSite () : NotedSite =
+    let accessor = HttpContextAccessor() :> IHttpContextAccessor
+    let services = ServiceCollection()
+    services.AddSingleton<IHttpContextAccessor>(accessor) |> ignore
+
+    {
+        Accessor = accessor
+        Root = services.BuildServiceProvider()
+        Renders = ref 0
+    }
+
+/// A page that words its note as a published narrative does, in the
+/// language of the render (`RenderLanguage.acceptLanguageIn`) over the
+/// deployment's wording, numbered by render. `hold` runs before the wording
+/// is read, so a test can keep a render waiting until its request has ended.
+let private notedApi (site: NotedSite) (audience: PageAudience) (hold: int -> Async<unit>) : IPublicContentApi =
+    { new IPublicContentApi with
+        member _.GetPage _ = async { return None }
+        member _.ListPages _ = async { return [] }
+
+        member this.ListPagesPublic(now, prefix) =
+            PublicContentApi.defaultListPagesPublic this now prefix
+
+        member _.GetCollection _ = async { return [] }
+
+        member _.GetPageInContext(slug, reader) = async {
+            let render = Threading.Interlocked.Increment(&site.Renders.contents)
+            do! hold render
+
+            let wording =
+                NarrativeNoteWording.forReader site.Root reader (RenderLanguage.acceptLanguageIn site.Root)
+
+            let note = NarrativeNoteWording.text wording "sdk.narrative.withheld.heading" []
+
+            return
+                Some {
+                    mkPage slug audience [ "cache", "60" ] with
+                        Title = $"{note} #{render}"
+                }
+        }
+    }
+
+let private noHold (_: int) = async.Return()
+
+/// A render cache observed from outside: every key and document stored, and
+/// optionally every entry read as expired, or nothing ever read.
+type private ObservedCache(inner: IRenderCache, expired: bool, forgetful: bool) =
+    let stored = ConcurrentQueue<RenderKey * string>()
+
+    /// Each distinct key stored, in the order first stored.
+    member _.Keys = stored |> Seq.map fst |> Seq.distinct |> List.ofSeq
+
+    /// Every document stored, in order.
+    member _.Documents = stored |> Seq.map snd |> List.ofSeq
+
+    interface IRenderCache with
+        member _.TryGet key = async {
+            if forgetful then
+                return None
+            else
+                let! entry = inner.TryGet key
+
+                return
+                    entry
+                    |> Option.map (fun e ->
+                        if expired then
+                            {
+                                e with
+                                    ExpiresAt = DateTimeOffset.MinValue
+                            }
+                        else
+                            e)
+        }
+
+        member _.Set key page policy =
+            stored.Enqueue(key, page.Html)
+            inner.Set key page policy
+
+        member _.Invalidate key = inner.Invalidate key
+
+    interface IRenderCacheInvalidation with
+        member _.PurgeSlug slug =
+            (inner :?> IRenderCacheInvalidation).PurgeSlug slug
+
+let private observed () =
+    ObservedCache(InMemoryRenderCache.create (), false, false)
+
+let private teamReader (userId: string) = {
+    AccessContexts.teamMember userId "t1" with
+        TokenRoles = [ "reader" ]
+}
+
+let private amira = teamReader "amira"
+let private bruno = teamReader "bruno"
+
+/// The partition both team readers cache under.
+let private teamPartition =
+    (AccessContext.configScope amira |> Option.get).Container
+
+let private English = "Withheld values"
+let private French = "Valeurs retenues"
+
+let private notedDeployment (site: NotedSite) (hold: int -> Async<unit>) (cache: ObservedCache) = {
+    deployment (RenderCounter()) [] with
+        Api = notedApi site publicationAudience hold
+        Cache = Some(cache :> IRenderCache)
+        Settings = Some cacheable
+}
+
+let private noteLocaleTests =
+    testList "a cached page's notes read in the locale of the request served" [
+        test "two readers of one partition in two locales each read the notes in their own" {
+            let site = notedSite ()
+            let cache = observed ()
+            let d = notedDeployment site noHold cache
+
+            let serveIn header reader =
+                serveWith (Some site.Accessor) (Some header) d reader "report"
+
+            let english = serveIn "en-GB" amira
+            let french = serveIn "fr-FR,fr;q=0.9" bruno
+            let englishAgain = serveIn "en" bruno
+            let frenchAgain = serveIn "fr" amira
+
+            Expect.equal [ english.Status; french.Status ] [ 200; 200 ] "both readers are served"
+            Expect.stringContains english.Body $"{English} #1" "the first reader renders in English"
+            Expect.stringContains french.Body $"{French} #2" "the second renders for itself, in French"
+            Expect.stringContains englishAgain.Body $"{English} #1" "an English reader is served the English render"
+            Expect.stringContains frenchAgain.Body $"{French} #2" "a French reader is served the French render"
+            Expect.equal site.Renders.Value 2 "one render per locale, each then served from the cache"
+        }
+
+        test "two misses in two locales do not share a flight" {
+            let site = notedSite ()
+
+            let d = {
+                notedDeployment site noHold (ObservedCache(InMemoryRenderCache.create (), false, true)) with
+                    Settings = Some cacheableByDefault
+                    Coalescer = Some(StickyCoalescer() :> IRenderCoalescer)
+            }
+
+            let serveIn header =
+                serveWith (Some site.Accessor) (Some header) d amira "report"
+
+            let english = serveIn "en"
+            let french = serveIn "fr"
+            let englishAgain = serveIn "en-US"
+
+            Expect.stringContains english.Body $"{English} #1" "the English miss renders"
+            Expect.stringContains french.Body $"{French} #2" "the French miss is a flight of its own"
+            Expect.stringContains englishAgain.Body $"{English} #1" "an English miss shares the English flight"
+        }
+
+        test "a stale refresh renders in the locale of the entry it refreshes" {
+            let site = notedSite ()
+            let release = TaskCompletionSource<unit>()
+
+            let hold render =
+                if render = 2 then
+                    Async.AwaitTask release.Task
+                else
+                    async.Return()
+
+            let cache = ObservedCache(InMemoryRenderCache.create (), true, false)
+            let d = notedDeployment site hold cache
+
+            let serveIn header =
+                serveWith (Some site.Accessor) (Some header) d bruno "report"
+
+            Expect.stringContains (serveIn "fr").Body $"{French} #1" "the cold miss renders in French"
+            Expect.stringContains (serveIn "fr").Body $"{French} #1" "the stale render is served"
+
+            // The request has ended and its context is gone; only now may the
+            // refresh it started read its language.
+            release.SetResult()
+
+            let refreshed =
+                Seq.initInfinite (fun _ ->
+                    Threading.Thread.Sleep 20
+                    cache.Documents |> List.tryFind (fun html -> html.Contains "#2"))
+                |> Seq.take 500
+                |> Seq.tryPick id
+
+            match refreshed with
+            | Some html -> Expect.stringContains html $"{French} #2" "the refresh renders in the entry's locale"
+            | None -> failtest "the refresh never stored its render"
+        }
+
+        test "a locale the deployment does not word adds no entry" {
+            let site = notedSite ()
+            let cache = observed ()
+            let d = notedDeployment site noHold cache
+
+            let serveIn header =
+                serveWith (Some site.Accessor) (Some header) d amira "report"
+
+            let madeUp = serveIn "xx-YY"
+            let english = serveIn "en"
+
+            Expect.stringContains madeUp.Body $"{English} #1" "an unworded locale reads the default locale's notes"
+            Expect.stringContains english.Body $"{English} #1" "and shares its entry"
+            Expect.equal cache.Keys [ RenderKey.forKey "report" teamPartition "" ] "one entry, the default's"
+        }
+
+        test "a request in the default locale keeps today's key" {
+            let site = notedSite ()
+            let cache = observed ()
+            let d = notedDeployment site noHold cache
+
+            for header in [ None; Some "en-GB"; Some "en" ] do
+                serveWith (Some site.Accessor) header d amira "report" |> ignore
+
+            Expect.equal cache.Keys [ RenderKey.forKey "report" teamPartition "" ] "the partition's key, byte for byte"
+            Expect.equal site.Renders.Value 1 "every default-locale request reads the one entry"
+        }
+
+        test "a purge of the slug purges every locale" {
+            let site = notedSite ()
+            let cache = observed ()
+            let d = notedDeployment site noHold cache
+
+            let serveIn header =
+                serveWith (Some site.Accessor) (Some header) d amira "report"
+
+            serveIn "en" |> ignore
+            serveIn "fr" |> ignore
+            Expect.equal (List.length cache.Keys) 2 "each locale holds its own entry"
+
+            (cache :> IRenderCacheInvalidation).PurgeSlug "report" |> Async.RunSynchronously
+
+            for key in cache.Keys do
+                let held = (cache :> IRenderCache).TryGet key |> Async.RunSynchronously
+                Expect.isNone held $"{key.ContentVersion} purged"
+
+            Expect.stringContains (serveIn "en").Body $"{English} #3" "English renders again"
+            Expect.stringContains (serveIn "fr").Body $"{French} #4" "French renders again"
+        }
+
+        test "a page that words no notes is one entry for every locale" {
+            let counter = RenderCounter()
+            let site = notedSite ()
+            let cache = observed ()
+
+            let d = {
+                deployment counter [ mkPage "about" PageAudience.Public [ "cache", "60" ] ] with
+                    Cache = Some(cache :> IRenderCache)
+                    Settings = Some cacheable
+            }
+
+            for header in [ "en"; "fr"; "de" ] do
+                for reader in [ anon; amira ] do
+                    Expect.equal (serveWith (Some site.Accessor) (Some header) d reader "about").Status 200 "served"
+
+            Expect.equal counter.Count 2 "one render per partition, whatever the locale"
+
+            Expect.equal
+                cache.Keys
+                [
+                    RenderKey.forKey "about" "public" ""
+                    RenderKey.forKey "about" teamPartition ""
+                ]
+                "the shared partition and the team's, unvaried"
         }
     ]
 
@@ -688,6 +985,7 @@ let tests =
         headerTests
         coldMissTests
         partitionTests
+        noteLocaleTests
         boundTests
         jsonLdTests
         previewTests

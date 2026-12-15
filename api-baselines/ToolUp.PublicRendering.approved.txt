@@ -922,6 +922,9 @@ ToolUp.PublicRendering.RenderKey.Slug : System.String { get }
 ToolUp.PublicRendering.RenderKeyModule (class)
 ToolUp.PublicRendering.RenderKeyModule.forKey(System.String, System.String, System.String) : ToolUp.PublicRendering.RenderKey
 ToolUp.PublicRendering.RenderKeyModule.forPublic(System.String) : ToolUp.PublicRendering.RenderKey
+ToolUp.PublicRendering.RenderLanguage (class)
+ToolUp.PublicRendering.RenderLanguage.acceptLanguageIn(System.IServiceProvider) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
+ToolUp.PublicRendering.RenderLanguage.carrying`1(Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Control.FSharpAsync`1[T]) : Microsoft.FSharp.Control.FSharpAsync`1[T]
 ToolUp.PublicRendering.RenderMetrics (class)
 ToolUp.PublicRendering.RenderMetrics.AgentBingbot : System.String (literal)
 ToolUp.PublicRendering.RenderMetrics.AgentGooglebot : System.String (literal)

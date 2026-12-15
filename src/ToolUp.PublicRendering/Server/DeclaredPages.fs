@@ -5,7 +5,6 @@ namespace ToolUp.PublicRendering
 
 open System
 open Giraffe.ViewEngine
-open Microsoft.AspNetCore.Http
 open ToolUp.Platform
 open ToolUp.Platform.Config
 open ToolUp.Platform.Infra
@@ -357,25 +356,10 @@ module DeclaredPages =
             | _ -> return None
         }
 
-    /// The `Accept-Language` header of the request being served, read through
-    /// the platform's `IHttpContextAccessor` composed in `services`; `None` off
-    /// the request path (no accessor, no request, or one already completed).
-    let private acceptLanguageIn (services: IServiceProvider) : string option =
-        match ServiceComposition.tryService<IHttpContextAccessor> services with
-        | Some accessor ->
-            match accessor.HttpContext with
-            | null -> None
-            | ctx ->
-                try
-                    NarrativeNoteWording.acceptLanguageOf ctx.Request
-                with :? ObjectDisposedException ->
-                    None
-        | None -> None
-
     /// The narrative read over composed services. A `Publication` page reads the
     /// publishing scope through `PublicationRead`: the audience decides, disclosure
     /// is re-checked and the read is audited, and its notes are worded in the
-    /// locale of the request being served (`acceptLanguageIn`), the deployment's
+    /// locale of the render (`RenderLanguage.acceptLanguageIn`), the deployment's
     /// default locale with none. Any other page reads the reader's own
     /// scope once its audience admits the reader. A page whose capture holds a
     /// stored id reads that one narrative of its run on the same two paths
@@ -406,7 +390,7 @@ module DeclaredPages =
                         slug
                         lookup
                         reader
-                        (acceptLanguageIn services)
+                        (RenderLanguage.acceptLanguageIn services)
                 with
                 | PublicationNarrative.Served(_, document, _) -> return Some document
                 | _ -> return None

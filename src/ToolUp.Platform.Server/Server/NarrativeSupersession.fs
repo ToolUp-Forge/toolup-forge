@@ -96,6 +96,44 @@ module NarrativeNoteWording =
             Fallback = fallback
         }
 
+    /// Where the notes `wording` words read otherwise than in the deployment's
+    /// default locale, the locale they read in: for each note key (the
+    /// catalogue's `sdk.narrative.*` family), the first locale the
+    /// translations hold whose text is the one the wording reads, joined with
+    /// commas when the keys read in more than one. `None` when every note reads
+    /// as it does in the default locale, as a locale the translations do not
+    /// word does. Only a locale the translations hold is ever named, never the
+    /// reader's own, so the answers are as few as the table's locales, and two
+    /// wordings with the same answer word every note alike.
+    let wordedIn (wording: NarrativeNoteWording) : string option =
+        let keys =
+            wording.Translations
+            |> Map.keys
+            |> Seq.filter _.StartsWith("sdk.narrative.", StringComparison.Ordinal)
+            |> List.ofSeq
+
+        let readIn (locale: LocaleCode) : string option list =
+            keys
+            |> List.map (fun key ->
+                match
+                    Translations.tryLookup wording.Translations locale (Some wording.Fallback) key,
+                    Map.tryFind key wording.Translations
+                with
+                | Some text, Some perLocale ->
+                    perLocale
+                    |> Map.tryFindKey (fun _ worded -> worded = text)
+                    |> Option.map LocaleCode.value
+                | _ -> None)
+
+        let read = readIn wording.Locale
+
+        if read = readIn wording.Fallback then
+            None
+        else
+            match List.distinct read with
+            | [ Some single ] -> Some single
+            | _ -> read |> List.map (Option.defaultValue "-") |> String.concat "," |> Some
+
     /// The `Accept-Language` header `request` carries; `None` when it carries
     /// none.
     let acceptLanguageOf (request: Microsoft.AspNetCore.Http.HttpRequest) : string option =

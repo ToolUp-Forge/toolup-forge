@@ -226,6 +226,48 @@ module internal NarrativeLookup =
             | None -> return None
     }
 
+/// The `Accept-Language` a render carries as a value (`RenderLanguage.carrying`).
+type private CarriedLanguage = { AcceptLanguage: string option }
+
+/// The language a page render words its notes for: the `Accept-Language` of
+/// the request it renders for. The page handler carries it as a value through
+/// every render it runs, so a render that outlives its request (a
+/// stale-while-revalidate refresh) words its notes for that request, never
+/// for whichever request the host has since recycled the context for (GP 7).
+[<RequireQualifiedAccess>]
+module RenderLanguage =
+    let private carried = System.Threading.AsyncLocal<CarriedLanguage option>()
+
+    /// Run `work` with `acceptLanguage` as the language of every render in it.
+    let carrying (acceptLanguage: string option) (work: Async<'T>) : Async<'T> = async {
+        let previous = carried.Value
+        carried.Value <- Some { AcceptLanguage = acceptLanguage }
+
+        try
+            return! work
+        finally
+            carried.Value <- previous
+    }
+
+    /// The `Accept-Language` of the render in hand: the one it carries
+    /// (`carrying`), else the request being served, read through the
+    /// platform's `IHttpContextAccessor` composed in `services`; `None` off
+    /// the request path (no accessor, no request, or one already completed).
+    let acceptLanguageIn (services: IServiceProvider) : string option =
+        match carried.Value with
+        | Some render -> render.AcceptLanguage
+        | None ->
+            match ServiceComposition.tryService<Microsoft.AspNetCore.Http.IHttpContextAccessor> services with
+            | Some accessor ->
+                match accessor.HttpContext with
+                | null -> None
+                | ctx ->
+                    try
+                        NarrativeNoteWording.acceptLanguageOf ctx.Request
+                    with :? ObjectDisposedException ->
+                        None
+            | None -> None
+
 module PublicationRead =
 
     /// The policy ref every citation is withheld under when no gate is

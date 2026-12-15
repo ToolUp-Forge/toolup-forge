@@ -24,6 +24,24 @@ nothing new and whose default locale is English, reads the same bytes as before.
 `DeclaredPages`, the reporting AI tool and the assistant's narrative tools build the wording themselves from the
 request they serve, and need no change.
 
+## The render cache
+
+With a render cache composed (`withRenderCache`), a `Publication` page's render is cached and coalesced per locale its
+notes read in. `IRenderCache`, `IRenderCacheInvalidation`, `IRenderCoalescer` and `RenderKey` do not change, and a
+custom cache needs nothing new:
+
+- A request whose notes read as the deployment's default locale's, including one in a locale the translations do not
+  word, reads and writes the partition's key exactly as before (content version `""`).
+- Any other request reads and writes that key with the content version `notes:<locale>`, where the locale is one the
+  deployment's translations word the notes in (`NarrativeNoteWording.wordedIn`), never the request's header, so the
+  entries are bounded by the table's locales.
+- A page that is not a `Publication` page, and the shared anonymous partition, keep one entry for every locale.
+- `PurgeSlug` still purges every locale of a slug. **An exact `IRenderCache.Invalidate` of a `Publication` page's
+  `(slug, scope, "")` key no longer reaches its other locales**: purge the slug instead.
+- Every render the page handler runs carries the request's language as a value, the stale-while-revalidate refresh
+  included. A deployment's own `IPublicContentApi` that words content per locale reads it with
+  `RenderLanguage.acceptLanguageIn services`.
+
 ## What to change
 
 Build the wording where the reader is known:
