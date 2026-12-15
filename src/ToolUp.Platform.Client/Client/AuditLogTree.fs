@@ -62,7 +62,7 @@ let private filterBar (msgs: AuditLogMessages) (model: Model) (dispatch: Msg -> 
             Nodes.Actions.secondary "audit-refresh" msgs.Refresh Refresh
             Nodes.Actions.button
                 "audit-export"
-                ButtonVariant.Primary
+                Fuaran.primaryButton
                 (if model.Exporting then msgs.Exporting else msgs.ExportCsv)
                 (model.Exporting || List.isEmpty model.Events)
                 ExportCsv
@@ -100,7 +100,7 @@ let private eventRow (expanded: bool) (msgs: AuditLogMessages) (event: AuditEven
                         Nodes.text (Nodes.Ids.child id "summary-text") event.Summary
                         Nodes.Actions.button
                             (Nodes.Ids.child id "toggle")
-                            ButtonVariant.Tertiary
+                            Fuaran.tertiaryButton
                             (if expanded then msgs.HideDetail else msgs.ShowDetail)
                             false
                             (ToggleDetail event.Id)
@@ -152,7 +152,7 @@ let private events (msgs: AuditLogMessages) (model: Model) : Node<Msg> =
                 | Some _ ->
                     Nodes.Actions.button
                         "audit-load-more"
-                        ButtonVariant.Secondary
+                        Fuaran.secondaryButton
                         (if model.LoadingMore then msgs.Loading else msgs.LoadMore)
                         model.LoadingMore
                         LoadMore
@@ -174,8 +174,8 @@ let tree (msgs: AuditLogMessages) (model: Model) (dispatch: Msg -> unit) : Node<
             Fuaran.callout "audit-failed" {
                 Defaults.callout with
                     Body = Nodes.literal error
-                    Tone = ToneVariant.Critical
             }
+            |> Node.withTone ToneVariant.Critical
         | Remote.NotAsked
         | Remote.Loading -> Nodes.text "audit-loading" msgs.Loading
         | Remote.Reloading()

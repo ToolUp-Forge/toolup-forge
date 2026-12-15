@@ -21,18 +21,12 @@ open ToolUp.Platform.DataSubjectRequestApi
 open DataSubjectRequestAdminUI
 open KeepScoped
 
-let private badge (id: string) (variant: BadgeVariant) (label: string) : Node<'Msg> =
-    Fuaran.badge id {
-        Label = Nodes.literal label
-        Variant = variant
-    }
-
 /// One handler of a preview or a run: its name on the left, what it did or
 /// would do on the right.
 let private handlerRow (id: string) (name: string) (outcome: Node<'Msg>) : Node<'Msg> =
     Fuaran.box id {
         Defaults.box with
-            Role = BoxRole.Card
+            Role = BoxRole.Section
             Children = [
                 Fuaran.box (Nodes.Ids.child id "grid") {
                     Defaults.box with
@@ -41,6 +35,7 @@ let private handlerRow (id: string) (name: string) (outcome: Node<'Msg>) : Node<
                 }
             ]
     }
+    |> Nodes.Panel.asCard
 
 /// The subject, team and reason, shared by both flows. The catalog names each
 /// by its placeholder alone, so a label only assistive technology reads names
@@ -59,14 +54,14 @@ let private subjectFields (msgs: DataSubjectRequestAdminMessages) (model: Model)
 /// inert while any call is.
 let private submit
     (id: string)
-    (variant: ButtonVariant)
+    (style: string -> ButtonSpec<Msg> -> Node<Msg>)
     (label: string)
     (busyLabel: string)
     (mine: bool)
     (model: Model)
     msg
     =
-    Nodes.Actions.button id variant (if mine then busyLabel else label) (model.Busy <> Idle) msg
+    Nodes.Actions.button id style (if mine then busyLabel else label) (model.Busy <> Idle) msg
 
 // ─── Export ──────────────────────────────────────────────────────────
 
@@ -97,7 +92,7 @@ let private exportTab (msgs: DataSubjectRequestAdminMessages) (model: Model) (di
         Nodes.Layout.column "dsr-export-actions" [
             submit
                 "dsr-export-submit"
-                ButtonVariant.Primary
+                Fuaran.primaryButton
                 msgs.RequestExport
                 msgs.Exporting
                 (model.Busy = RunningExport)
@@ -166,7 +161,7 @@ let private previewPanel =
                             ]
                             Nodes.Actions.button
                                 "dsr-preview-cancel"
-                                ButtonVariant.Secondary
+                                Fuaran.secondaryButton
                                 msgs.Cancel
                                 (context.Busy = RunningConfirm)
                                 CancelPreview
@@ -190,7 +185,7 @@ let private previewPanel =
                     Nodes.text "dsr-preview-footnote" msgs.ConfirmIrreversibleFootnote
                     Nodes.Actions.button
                         "dsr-preview-confirm-erase"
-                        ButtonVariant.Destructive
+                        Fuaran.destructiveButton
                         (if context.Busy = RunningConfirm then
                              msgs.Confirming
                          else
@@ -234,12 +229,15 @@ let private runSummaryPanel =
                         let outcomeBadge =
                             match outcome with
                             | Ok s ->
-                                badge
+                                Nodes.badge
                                     (Nodes.Ids.child id "outcome")
-                                    BadgeVariant.Success
+                                    ToneVariant.Success
                                     (msgs.HandlerRecordsAffected s.RecordsAffected)
                             | Error err ->
-                                badge (Nodes.Ids.child id "outcome") BadgeVariant.Critical (ErasureError.toMessage err)
+                                Nodes.badge
+                                    (Nodes.Ids.child id "outcome")
+                                    ToneVariant.Critical
+                                    (ErasureError.toMessage err)
 
                         handlerRow id name outcomeBadge
                 ]
@@ -255,7 +253,7 @@ let private eraseTab (msgs: DataSubjectRequestAdminMessages) (model: Model) (dis
             Nodes.Layout.column "dsr-erase-actions" [
                 submit
                     "dsr-erase-preview"
-                    ButtonVariant.Primary
+                    Fuaran.primaryButton
                     msgs.PreviewErase
                     msgs.Previewing
                     (model.Busy = RunningPreview)

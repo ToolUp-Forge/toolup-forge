@@ -38,9 +38,9 @@ let private roleButtons
             Nodes.Actions.button
                 (Nodes.Ids.keyed id name)
                 (if role = selected then
-                     ButtonVariant.Primary
+                     Fuaran.primaryButton
                  else
-                     ButtonVariant.Secondary)
+                     Fuaran.secondaryButton)
                 name
                 false
                 (onPick role)
@@ -59,8 +59,8 @@ let private failure (id: string) (error: string option) : Node<Msg> list =
         Fuaran.callout id {
             Defaults.callout with
                 Body = Nodes.literal text
-                Tone = ToneVariant.Critical
         }
+        |> Node.withTone ToneVariant.Critical
       ]
     | None -> []
 
@@ -221,7 +221,7 @@ let private addMember
         // Inert while a previous add is in flight, so a double click cannot fire two requests.
         Nodes.Actions.button
             "add-member-submit"
-            ButtonVariant.Primary
+            Fuaran.primaryButton
             (if model.AddMemberSubmitting then
                  msgs.Inviting
              else
@@ -292,7 +292,7 @@ let private transfer
                 Nodes.Actions.secondary "transfer-back" msgs.Back (send TransferOwnership.BackToPick)
                 Nodes.Actions.button
                     "transfer-confirm"
-                    ButtonVariant.Primary
+                    Fuaran.primaryButton
                     (if state.Submitting then
                          msgs.Transferring
                      else
@@ -316,7 +316,7 @@ let private teamDetails (msgs: TeamManagerMessages) (teamId: string) (model: Mod
 
     Nodes.Layout.column "team-details" [
         Nodes.Layout.row "team-details-crumbs" [
-            Nodes.Actions.button "team-details-back" ButtonVariant.Tertiary msgs.BreadcrumbMyTeams false BackToMyTeams
+            Nodes.Actions.button "team-details-back" Fuaran.tertiaryButton msgs.BreadcrumbMyTeams false BackToMyTeams
             Nodes.text "team-details-team" (teamNameOf model teamId)
             if canManage then
                 Nodes.Layout.row "team-details-actions" [
@@ -419,7 +419,7 @@ let private expiredRows =
                 ]
                 Nodes.Actions.button
                     (Nodes.Ids.child id "reissue")
-                    ButtonVariant.Secondary
+                    Fuaran.secondaryButton
                     (if inFlight then msgs.Reissuing else msgs.Reissue)
                     inFlight
                     (ReissueExpiredInvite(context.TeamId, entry.InviteeEmail, entry.Role))
@@ -466,7 +466,7 @@ let private revokeByEmail (msgs: TeamManagerMessages) (state: RevokeByEmail.Mode
             // The catalog has no "Revoking…" string: the confirm label doubles as the busy label.
             Nodes.Actions.button
                 "revoke-by-email-confirm"
-                ButtonVariant.Destructive
+                Fuaran.destructiveButton
                 msgs.RevokeInvite
                 state.Submitting
                 (send RevokeByEmail.Confirm)
@@ -478,7 +478,7 @@ let private pendingInvites (msgs: TeamManagerMessages) (teamId: string) (model: 
 
     Nodes.Layout.column "pending" [
         Nodes.Layout.row "pending-crumbs" [
-            Nodes.Actions.button "pending-back" ButtonVariant.Tertiary msgs.BreadcrumbMembers false (SelectTeam teamId)
+            Nodes.Actions.button "pending-back" Fuaran.tertiaryButton msgs.BreadcrumbMembers false (SelectTeam teamId)
             Nodes.text "pending-team" (teamNameOf model teamId)
             Nodes.text "pending-page" msgs.PendingInvites
         ]

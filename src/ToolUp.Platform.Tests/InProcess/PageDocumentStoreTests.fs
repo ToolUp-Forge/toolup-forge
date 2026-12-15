@@ -204,7 +204,7 @@ let private foldTests =
             let card (id: string) (label: string) (children: Node<unit> list) =
                 Fuaran.box id {
                     Defaults.box with
-                        Role = BoxRole.Card
+                        Role = BoxRole.Section
                         Heading = Some(TextSource.Literal label)
                         Children = children
                 }

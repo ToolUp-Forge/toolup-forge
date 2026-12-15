@@ -90,11 +90,13 @@ module PipelineFixtures =
                     Name = "total"
                     Fn = Sum
                     Of = "revenue"
+                    Weight = None
                 }
                 {
                     Name = "days"
                     Fn = Count
                     Of = FactBrowseSlice.RowColumn
+                    Weight = None
                 }
             ]
         )
@@ -113,6 +115,7 @@ module PipelineFixtures =
                     Name = "net_total"
                     Fn = Sum
                     Of = "net"
+                    Weight = None
                 }
             ]
         )

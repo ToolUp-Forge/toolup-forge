@@ -356,6 +356,7 @@ module MethodTool =
         match columnType with
         | DecimalType
         | IntType
+        | Int64Type
         | FloatType -> Level.Numeric
         | BoolType -> Level.Binary
         | DateType
@@ -380,10 +381,7 @@ module MethodTool =
                             Table.tryColumn field.Name table
                             |> Option.map Column.toCells
                             |> Option.defaultValue []
-                            |> List.filter (fun c ->
-                                match c with
-                                | Null -> true
-                                | _ -> false)
+                            |> List.filter CellRead.isNull
                             |> List.length
 
                         ({

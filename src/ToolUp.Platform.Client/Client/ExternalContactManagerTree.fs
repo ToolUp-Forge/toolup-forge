@@ -19,12 +19,6 @@ open ToolUp.Platform
 open ExternalContactManagerUI
 open KeepScoped
 
-let private badge (id: string) (variant: BadgeVariant) (label: string) : Node<'Msg> =
-    Fuaran.badge id {
-        Label = Nodes.literal label
-        Variant = variant
-    }
-
 /// A contact's consents, channel first. A record decoded without the map
 /// reads as one with no consent.
 let private consents (contact: ExternalContact) : (string * OptInRecord) list =
@@ -74,13 +68,13 @@ let private contactRows =
                 ]
                 Nodes.Table.cell (Nodes.Ids.child id "consent") [
                     if List.isEmpty channels then
-                        badge (Nodes.Ids.child id "no-consent") BadgeVariant.Neutral msgs.NoConsent
+                        Nodes.badge (Nodes.Ids.child id "no-consent") ToneVariant.Subdued msgs.NoConsent
                     else
                         Nodes.Layout.row (Nodes.Ids.child id "channels") [
                             for channel, _ in channels ->
-                                badge
+                                Nodes.badge
                                     (Nodes.Ids.keyed (Nodes.Ids.child id "channel") channel)
-                                    BadgeVariant.Success
+                                    ToneVariant.Success
                                     channel
                         ]
                 ]
@@ -118,7 +112,7 @@ let private formPanel (msgs: ExternalContactMessages) (busy: bool) (form: Contac
         field "tags" msgs.FieldTags msgs.PlaceholderTags form.Tags (fun f v -> { f with Tags = v })
         field "notes" msgs.FieldNotes msgs.PlaceholderNotes form.Notes (fun f v -> { f with Notes = v })
         Nodes.Layout.row "contact-form-actions" [
-            Nodes.Actions.button "contact-form-save" ButtonVariant.Primary msgs.SaveContact busy SubmitForm
+            Nodes.Actions.button "contact-form-save" Fuaran.primaryButton msgs.SaveContact busy SubmitForm
             Nodes.Actions.secondary "contact-form-cancel" msgs.Cancel CancelForm
         ]
     ]
@@ -148,7 +142,7 @@ let private consentList =
 
                         Fuaran.box id {
                             Defaults.box with
-                                Role = BoxRole.Card
+                                Role = BoxRole.Section
                                 Children = [
                                     Fuaran.box (Nodes.Ids.child id "grid") {
                                         Defaults.box with
@@ -168,6 +162,7 @@ let private consentList =
                                     }
                                 ]
                         }
+                        |> Nodes.Panel.asCard
                 ]
     )
 
@@ -199,7 +194,7 @@ let private consentPanel
                 (SetOptInSource >> dispatch)
             Nodes.Actions.button
                 "consent-record-submit"
-                ButtonVariant.Primary
+                Fuaran.primaryButton
                 msgs.RecordConsent
                 (model.Busy || System.String.IsNullOrWhiteSpace model.OptIn.Source)
                 (RecordOptIn contact.Id)

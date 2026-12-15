@@ -24,15 +24,9 @@ let private callout (id: string) (tone: ToneVariant) (heading: string option) (b
     Fuaran.callout id {
         Defaults.callout with
             Body = Nodes.literal body
-            Tone = tone
             Heading = heading |> Option.map Nodes.literal
     }
-
-let private badge (id: string) (variant: BadgeVariant) (label: string) : Node<'Msg> =
-    Fuaran.badge id {
-        Label = Nodes.literal label
-        Variant = variant
-    }
+    |> Node.withTone tone
 
 /// The list's filter: a checkbox chip sending `msg` when it is toggled. A chip
 /// whose change carries a message dispatches it and writes no filter store.
@@ -50,7 +44,7 @@ let private filter (id: string) (label: string) (value: bool) (msg: Msg) : Node<
 let private listRow (id: string) (children: Node<'Msg> list) : Node<'Msg> =
     Fuaran.box id {
         Defaults.box with
-            Role = BoxRole.Card
+            Role = BoxRole.Section
             Children = [
                 Fuaran.box (Nodes.Ids.child id "grid") {
                     Defaults.box with
@@ -59,6 +53,7 @@ let private listRow (id: string) (children: Node<'Msg> list) : Node<'Msg> =
                 }
             ]
     }
+    |> Nodes.Panel.asCard
 
 // ─── The principal rows ──────────────────────────────────────────────
 
@@ -102,9 +97,9 @@ let private principalRows =
                     Nodes.Layout.row (Nodes.Ids.child id "title") [
                         Nodes.text (Nodes.Ids.child id "name") primary
                         if p.TeamLess then
-                            badge (Nodes.Ids.child id "team-less") BadgeVariant.Warning msgs.TeamLessBadge
+                            Nodes.badge (Nodes.Ids.child id "team-less") ToneVariant.Warning msgs.TeamLessBadge
                         if p.HasUserScopeData then
-                            badge (Nodes.Ids.child id "has-data") BadgeVariant.Neutral msgs.HasDataBadge
+                            Nodes.badge (Nodes.Ids.child id "has-data") ToneVariant.Subdued msgs.HasDataBadge
                     ]
                     match secondary with
                     | Some email -> Nodes.text (Nodes.Ids.child id "email") email
@@ -148,11 +143,11 @@ let private previewRows =
                 Nodes.Table.cell (Nodes.Ids.child id "hook") [ Nodes.text (Nodes.Ids.child id "name") item.HookName ]
                 Nodes.Table.cell (Nodes.Ids.child id "affects") [
                     if not item.HasPreview then
-                        badge (Nodes.Ids.child id "count") BadgeVariant.Neutral msgs.NoPreviewBadge
+                        Nodes.badge (Nodes.Ids.child id "count") ToneVariant.Subdued msgs.NoPreviewBadge
                     elif item.WouldAffect = 0 then
-                        badge (Nodes.Ids.child id "count") BadgeVariant.Success "0"
+                        Nodes.badge (Nodes.Ids.child id "count") ToneVariant.Success "0"
                     else
-                        badge (Nodes.Ids.child id "count") BadgeVariant.Warning (string item.WouldAffect)
+                        Nodes.badge (Nodes.Ids.child id "count") ToneVariant.Warning (string item.WouldAffect)
                 ]
                 Nodes.Table.cell (Nodes.Ids.child id "detail") [
                     Nodes.text (Nodes.Ids.child id "detail-text") item.Detail
@@ -176,11 +171,11 @@ let private outcomeRows =
             let result, detail =
                 match outcome.Result with
                 | LifecycleHookResult.Completed ->
-                    badge (Nodes.Ids.child id "result-badge") BadgeVariant.Success msgs.OutcomeCompleted, ""
+                    Nodes.badge (Nodes.Ids.child id "result-badge") ToneVariant.Success msgs.OutcomeCompleted, ""
                 | LifecycleHookResult.Skipped reason ->
-                    badge (Nodes.Ids.child id "result-badge") BadgeVariant.Warning msgs.OutcomeSkipped, reason
+                    Nodes.badge (Nodes.Ids.child id "result-badge") ToneVariant.Warning msgs.OutcomeSkipped, reason
                 | LifecycleHookResult.Failed error ->
-                    badge (Nodes.Ids.child id "result-badge") BadgeVariant.Critical msgs.OutcomeFailed, error
+                    Nodes.badge (Nodes.Ids.child id "result-badge") ToneVariant.Critical msgs.OutcomeFailed, error
 
             Nodes.Table.row id (outcomeColumns msgs) [
                 Nodes.Table.cell (Nodes.Ids.child id "hook") [ Nodes.text (Nodes.Ids.child id "name") outcome.HookName ]
@@ -196,13 +191,13 @@ let private summary
     : Node<Msg> list =
     [
         Nodes.Layout.row "offboard-counts" [
-            badge
+            Nodes.badge
                 "offboard-completed"
-                BadgeVariant.Success
+                ToneVariant.Success
                 (msgs.CompletedCount(LifecycleSummary.completedCount result))
-            badge "offboard-skipped" BadgeVariant.Warning (msgs.SkippedCount(LifecycleSummary.skippedCount result))
-            badge "offboard-failed" BadgeVariant.Critical (msgs.FailedCount(LifecycleSummary.failedCount result))
-            badge "offboard-elapsed" BadgeVariant.Neutral (sprintf "%d ms" (int result.TotalElapsedMs))
+            Nodes.badge "offboard-skipped" ToneVariant.Warning (msgs.SkippedCount(LifecycleSummary.skippedCount result))
+            Nodes.badge "offboard-failed" ToneVariant.Critical (msgs.FailedCount(LifecycleSummary.failedCount result))
+            Nodes.badge "offboard-elapsed" ToneVariant.Subdued (sprintf "%d ms" (int result.TotalElapsedMs))
         ]
         match archive with
         | Some a ->
@@ -277,7 +272,7 @@ let private offboard
     let submit =
         Nodes.Actions.button
             "offboard-submit"
-            ButtonVariant.Destructive
+            Fuaran.destructiveButton
             (primaryLabel msgs state)
             state.Busy
             SubmitOffboard
@@ -290,7 +285,7 @@ let private offboard
                 cancel
                 Nodes.Actions.button
                     "offboard-preview"
-                    ButtonVariant.Secondary
+                    Fuaran.secondaryButton
                     msgs.PreviewImpact
                     state.Busy
                     RequestPreview
@@ -329,7 +324,7 @@ let private offboard
                         (SetOffboardToken >> dispatch)
                     Nodes.Actions.button
                         "offboard-token-request"
-                        ButtonVariant.Secondary
+                        Fuaran.secondaryButton
                         msgs.RequestToken
                         state.Busy
                         RequestToken
@@ -366,7 +361,7 @@ let tree (msgs: PlatformUsersMessages) (model: Model) (dispatch: Msg -> unit) : 
         | None -> ()
         Nodes.Layout.row "principals-filter" [
             filter "principals-team-less" msgs.TeamLessOnly model.TeamLessOnly ToggleTeamLessOnly
-            Nodes.Actions.button "principals-refresh" ButtonVariant.Tertiary msgs.Refresh false LoadPrincipals
+            Nodes.Actions.button "principals-refresh" Fuaran.tertiaryButton msgs.Refresh false LoadPrincipals
         ]
         match model.Principals with
         | None -> Nodes.text "principals-loading" msgs.LoadingPrincipals

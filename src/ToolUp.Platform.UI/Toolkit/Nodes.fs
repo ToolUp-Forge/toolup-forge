@@ -53,6 +53,10 @@ module Nodes =
                 Text = literal value
         }
 
+    /// A badge reading `label` in `tone`: a status, a state or a severity.
+    let badge (id: string) (tone: ToneVariant) (label: string) : Node<'Msg> =
+        Fuaran.badge id { Label = literal label } |> Node.withTone tone
+
     /// The layout shapes.
     [<RequireQualifiedAccess>]
     module Layout =
@@ -179,6 +183,13 @@ module Nodes =
     [<RequireQualifiedAccess>]
     module Panel =
 
+        /// The card's surface on `node`: a bounded region's ground with an
+        /// outline.
+        let asCard (node: Node<'Msg>) : Node<'Msg> =
+            node
+            |> Node.withSurface SurfaceRole.Region
+            |> Node.withAppearance Appearance.Outline
+
         /// A headed card, the panel shape of a settings surface: its heading at
         /// level 2 (`<id>-title`), then the children. The heading is a heading
         /// node, not the box's `Heading` slot, which renders a `<header>` and
@@ -186,9 +197,10 @@ module Nodes =
         let card (id: string) (title: string) (children: Node<'Msg> list) : Node<'Msg> =
             Fuaran.box id {
                 Defaults.box with
-                    Role = BoxRole.Card
+                    Role = BoxRole.Section
                     Children = heading (Ids.child id "title") 2 title :: children
             }
+            |> asCard
 
         /// A titled group inside a panel: its title at heading level 3, then
         /// the children in a column.
@@ -202,27 +214,35 @@ module Nodes =
     [<RequireQualifiedAccess>]
     module Actions =
 
-        /// A button sending `msg`, inert while `disabled`.
-        let button (id: string) (variant: ButtonVariant) (label: string) (disabled: bool) (msg: 'Msg) : Node<'Msg> =
-            Fuaran.button id {
+        /// A button sending `msg`, inert while `disabled`, built by `style`:
+        /// one of Fuaran's styled button builders (`Fuaran.primaryButton`,
+        /// `secondaryButton`, `tertiaryButton`, `destructiveButton`), or
+        /// `Fuaran.button` for the host's default treatment.
+        let button
+            (id: string)
+            (style: string -> ButtonSpec<'Msg> -> Node<'Msg>)
+            (label: string)
+            (disabled: bool)
+            (msg: 'Msg)
+            : Node<'Msg> =
+            style id {
                 Defaults.button with
                     Label = literal label
-                    Variant = variant
                     OnClick = Action.dispatch msg
                     Disabled = if disabled then Some(Binding.Static(Some true)) else None
             }
 
         /// The page's main action.
         let primary (id: string) (label: string) (msg: 'Msg) : Node<'Msg> =
-            button id ButtonVariant.Primary label false msg
+            button id Fuaran.primaryButton label false msg
 
         /// The quiet companion of `primary` (cancel, back, refresh).
         let secondary (id: string) (label: string) (msg: 'Msg) : Node<'Msg> =
-            button id ButtonVariant.Secondary label false msg
+            button id Fuaran.secondaryButton label false msg
 
         /// An action that removes or revokes something.
         let danger (id: string) (label: string) (msg: 'Msg) : Node<'Msg> =
-            button id ButtonVariant.Destructive label false msg
+            button id Fuaran.destructiveButton label false msg
 
         /// A banner with a dismiss button. `Callout` carries no dismiss action
         /// of its own, so dismissal routes through the module's `update`.
@@ -237,9 +257,9 @@ module Nodes =
                 Fuaran.callout (Ids.child id "body") {
                     Defaults.callout with
                         Body = literal body
-                        Tone = tone
                 }
-                button (Ids.child id "dismiss") ButtonVariant.Tertiary dismissLabel false onDismiss
+                |> Node.withTone tone
+                button (Ids.child id "dismiss") Fuaran.tertiaryButton dismissLabel false onDismiss
             ]
 
     /// The page's title row: the title at heading level 1 and the page's

@@ -188,19 +188,10 @@ module PipelineAssertion =
         | BoolType -> "boolean"
         | DateType -> "date"
         | TimestampType _ -> "instant"
-        | other -> sprintf "%A" other
-
-    let private numberOf (cell: Cell) : decimal option =
-        match cell with
-        | Decimal text -> Some(Decimal.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture))
-        | Int i -> Some(decimal i)
-        | Float f -> Some(decimal f)
-        | _ -> None
-
-    let private textOf (cell: Cell) : string option =
-        match cell with
-        | Str s -> Some s
-        | _ -> None
+        | IntType -> "integer"
+        | Int64Type -> "64-bit integer"
+        | FloatType -> "float"
+        | DecimalType -> "decimal"
 
     let private orRefuse (refusal: PipelineRefusal) (value: 'T option) : Result<'T, PipelineRefusal> =
         match value with
@@ -243,8 +234,12 @@ module PipelineAssertion =
                 match field.Type with
                 | DecimalType
                 | IntType
+                | Int64Type
                 | FloatType -> Ok()
-                | other -> Error(PipelineRefusal.AssertedColumnNotNumeric(column, typeName other))
+                | BoolType
+                | StringType
+                | DateType
+                | TimestampType _ -> Error(PipelineRefusal.AssertedColumnNotNumeric(column, typeName field.Type))
 
             do!
                 require
@@ -297,12 +292,12 @@ module PipelineAssertion =
 
             let sliceKeys =
                 PipelineTool.cellsOf walked.Copies[key] source
-                |> List.map textOf
+                |> List.map CellRead.text
                 |> Array.ofList
 
             let slicePaths =
                 PipelineTool.cellsOf FactBrowseSlice.PathColumn source
-                |> List.map textOf
+                |> List.map CellRead.text
                 |> Array.ofList
 
             // Per slice row, the admitted facts of the metrics the column reads.
@@ -315,9 +310,7 @@ module PipelineAssertion =
                         List.zip
                             (PipelineTool.cellsOf (FactBrowseSlice.metricColumn m "fact_id") source)
                             (PipelineTool.cellsOf (FactBrowseSlice.metricColumn m "withheld") source)
-                        |> List.map (function
-                            | Str id, Null -> Some id
-                            | _ -> None)
+                        |> List.map CellRead.textWhereNull
                         |> Array.ofList)
 
                 Array.init (Table.rowCount source) (fun i -> perMetric |> List.choose (fun cells -> cells[i]))
@@ -326,7 +319,7 @@ module PipelineAssertion =
 
             let rowOf (keyCell: Cell) (valueCell: Cell) : Result<SpecFactRow, PipelineRefusal> = result {
                 let! keyValue =
-                    textOf keyCell
+                    CellRead.text keyCell
                     |> orRefuse (
                         PipelineRefusal.SubjectKeyUnresolved(
                             sprintf "a row's '%s' is empty, so it names no subject" key
@@ -351,7 +344,7 @@ module PipelineAssertion =
                 }
 
                 let named = Fact.subjectRendering subject
-                let! value = numberOf valueCell |> orRefuse (PipelineRefusal.ValueMissing named)
+                let! value = CellRead.number valueCell |> orRefuse (PipelineRefusal.ValueMissing named)
 
                 let inputs =
                     (if local then rows else everyRow)

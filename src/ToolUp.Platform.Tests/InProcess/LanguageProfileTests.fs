@@ -33,7 +33,7 @@ let private pilotProfile: LanguageProfile =
     |> LanguageProfile.withKind "Box" [ "children"; "heading"; "layout"; "role" ]
     |> LanguageProfile.withKind "Heading" [ "level"; "text" ]
     |> LanguageProfile.withKind "Markdown" [ "text" ]
-    |> LanguageProfile.withKind "Callout" [ "body"; "heading"; "tone" ]
+    |> LanguageProfile.withKind "Callout" [ "body"; "heading" ]
     |> LanguageProfile.withKind "Chart" [ "kind"; "source"; "title"; "xField"; "yFields" ]
     |> LanguageProfile.withKind "DataGrid" [ "columns"; "rowKeyField"; "source" ]
 
@@ -424,12 +424,12 @@ let grammarTests =
         }
 
         test "a block the decoder refuses is refused with its reason" {
-            let noRole =
-                """{"id":"card","kind":{"$type":"Box","children":[],"layout":{"$type":"Auto"}}}"""
+            let noLayout =
+                """{"id":"card","kind":{"$type":"Box","children":[],"role":"Group"}}"""
 
-            match refusedBlock (registered pilotProfile) noRole with
+            match refusedBlock (registered pilotProfile) noLayout with
             | [ ComposedBlockRefusal.Decode reason ] ->
-                Expect.stringContains reason "role" "the decoder names the field"
+                Expect.stringContains reason "layout" "the decoder names the field"
             | other -> failwithf "expected one decode refusal, got %A" other
         }
     ]

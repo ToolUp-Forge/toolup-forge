@@ -214,11 +214,13 @@ let private meanEvaluator: MethodEvaluator = {
                             Name = "mean"
                             Fn = Mean
                             Of = metric
+                            Weight = None
                         }
                         {
                             Name = "rows"
                             Fn = Count
                             Of = FactBrowseSlice.RowColumn
+                            Weight = None
                         }
                     ]
                 )
@@ -245,7 +247,14 @@ let private meanEvaluator: MethodEvaluator = {
                         |> List.exists (fun c ->
                             match c with
                             | Int n -> n < minRows
-                            | _ -> true)
+                            | Int64 n -> n < int64 minRows
+                            | Null
+                            | Float _
+                            | Decimal _
+                            | Bool _
+                            | Str _
+                            | Date _
+                            | Timestamp _ -> true)
                     | _ -> true
 
                 if tooFew then
@@ -606,6 +615,14 @@ let private registrationTests =
                 [
                     MethodRegistrationRefusal.DefaultDoesNotFit(MeanId, "minRows", "it is not a integer")
                     MethodRegistrationRefusal.ParameterNameReserved(MeanId, "table")
+                    MethodRegistrationRefusal.CardInvalid(
+                        MeanId,
+                        {
+                            Name = "CardInvalid"
+                            Remedy = "the default does not match the argument's type"
+                            At = "card.signature.parameters[1].default"
+                        }
+                    )
                     MethodRegistrationRefusal.CardInvalid(
                         MeanId,
                         {

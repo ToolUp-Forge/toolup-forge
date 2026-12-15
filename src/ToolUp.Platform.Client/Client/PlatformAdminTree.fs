@@ -27,15 +27,15 @@ let private noticeOf (id: string) (notice: Notice option) : Node<'Msg> list =
         Fuaran.callout id {
             Defaults.callout with
                 Body = Nodes.literal text
-                Tone = ToneVariant.Critical
         }
+        |> Node.withTone ToneVariant.Critical
       ]
     | Some(Notice.Info text) -> [
         Fuaran.callout id {
             Defaults.callout with
                 Body = Nodes.literal text
-                Tone = ToneVariant.Info
         }
+        |> Node.withTone ToneVariant.Info
       ]
     | None -> []
 
@@ -92,13 +92,13 @@ let assignConfirm
         Nodes.Layout.row "assign-confirm-actions" [
             Nodes.Actions.button
                 "assign-confirm-cancel"
-                ButtonVariant.Secondary
+                Fuaran.secondaryButton
                 msgs.Cancel
                 state.InFlight
                 (send AssignConfirm.Cancel)
             Nodes.Actions.button
                 "assign-confirm-confirm"
-                ButtonVariant.Primary
+                Fuaran.primaryButton
                 msgs.GrantConfirm
                 state.InFlight
                 (send AssignConfirm.Confirm)
@@ -120,13 +120,13 @@ let deleteTeamConfirm
         Nodes.Layout.row "delete-team-confirm-actions" [
             Nodes.Actions.button
                 "delete-team-confirm-cancel"
-                ButtonVariant.Secondary
+                Fuaran.secondaryButton
                 msgs.Cancel
                 state.InFlight
                 (send ConfirmDeleteTeam.Cancel)
             Nodes.Actions.button
                 "delete-team-confirm-confirm"
-                ButtonVariant.Destructive
+                Fuaran.destructiveButton
                 msgs.DeleteTeam
                 state.InFlight
                 (send ConfirmDeleteTeam.Confirm)
@@ -266,21 +266,21 @@ let private teamRows =
                         if team.Archived then
                             Nodes.Actions.button
                                 (Nodes.Ids.child id "restore")
-                                ButtonVariant.Secondary
+                                Fuaran.secondaryButton
                                 msgs.Restore
                                 pending
                                 (SetTeamArchived(team.TeamId, false))
 
                             Nodes.Actions.button
                                 (Nodes.Ids.child id "delete")
-                                ButtonVariant.Destructive
+                                Fuaran.destructiveButton
                                 msgs.Delete
                                 pending
                                 (RequestDeleteTeam team.TeamId)
                         else
                             Nodes.Actions.button
                                 (Nodes.Ids.child id "archive")
-                                ButtonVariant.Secondary
+                                Fuaran.secondaryButton
                                 msgs.Archive
                                 pending
                                 (SetTeamArchived(team.TeamId, true))
@@ -344,9 +344,9 @@ let private createTeam (msgs: PlatformAdminMessages) (self: Caller) (model: Mode
             Nodes.Actions.button
                 "create-team-owner-self"
                 (if ownerIsSelf then
-                     ButtonVariant.Primary
+                     Fuaran.primaryButton
                  else
-                     ButtonVariant.Secondary)
+                     Fuaran.secondaryButton)
                 (if ownerIsSelf then msgs.SelfChecked else msgs.SelfUnchecked)
                 false
                 UseSelfAsTeamOwner
@@ -362,7 +362,7 @@ let private createTeam (msgs: PlatformAdminMessages) (self: Caller) (model: Mode
                 Nodes.text "create-team-owner-confirm" (msgs.OwnerConfirm label)
         Nodes.Actions.button
             "create-team-submit"
-            ButtonVariant.Primary
+            Fuaran.primaryButton
             (if model.CreateTeamInFlight then
                  msgs.Creating
              else

@@ -142,7 +142,12 @@ let private rowsOf (spec: ChartSpec<'Msg>) : Row list =
                     | Cell.Date s
                     | Cell.Str s -> box s
                     | Cell.Float f -> box f
-                    | other -> box other)
+                    | Cell.Null
+                    | Cell.Int _
+                    | Cell.Int64 _
+                    | Cell.Decimal _
+                    | Cell.Bool _
+                    | Cell.Timestamp _ -> failtestf "a chart column holds %A" (List.item i cells))
                 |> Map.ofList
         ]
     | other -> failtestf "the chart is not drawn from an embedded table: %A" other

@@ -768,6 +768,7 @@ let private registeredTests =
         ModelledFactQueryToolTests.tests
         ForecastAccuracyTests.tests
         FactSliceVintageTests.tests
+        Int64CellTests.tests
         ComputeFitModelProviderTests.tests
         ModelProviderRefusalTests.tests
         ModelLineRefreshTests.tests

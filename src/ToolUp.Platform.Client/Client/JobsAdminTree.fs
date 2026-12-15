@@ -26,12 +26,6 @@ open KeepScoped
 let private formatTime (time: DateTime) =
     sprintf "%04d-%02d-%02d %02d:%02d:%02d UTC" time.Year time.Month time.Day time.Hour time.Minute time.Second
 
-let private badge (id: string) (variant: BadgeVariant) (label: string) : Node<'Msg> =
-    Fuaran.badge id {
-        Label = Nodes.literal label
-        Variant = variant
-    }
-
 let private standingLabel (msgs: JobsAdminMessages) (standing: JobStanding) =
     match standing with
     | JobStanding.PermanentlyFailed -> msgs.StandingPermanentlyFailed
@@ -44,26 +38,26 @@ let private standingLabel (msgs: JobsAdminMessages) (standing: JobStanding) =
 let private standingBadge (id: string) (msgs: JobsAdminMessages) (standing: JobStanding) =
     let variant =
         match standing with
-        | JobStanding.PermanentlyFailed -> BadgeVariant.Critical
-        | JobStanding.FailingWillRetry -> BadgeVariant.Warning
-        | JobStanding.InProgress -> BadgeVariant.Brand
-        | JobStanding.Succeeded -> BadgeVariant.Success
+        | JobStanding.PermanentlyFailed -> ToneVariant.Critical
+        | JobStanding.FailingWillRetry -> ToneVariant.Warning
+        | JobStanding.InProgress -> ToneVariant.Brand
+        | JobStanding.Succeeded -> ToneVariant.Success
         | JobStanding.AttemptCancelled
-        | JobStanding.NotYetRun -> BadgeVariant.Neutral
+        | JobStanding.NotYetRun -> ToneVariant.Subdued
 
-    badge id variant (standingLabel msgs standing)
+    Nodes.badge id variant (standingLabel msgs standing)
 
 let private attemptBadge (id: string) (msgs: JobsAdminMessages) (reading: AttemptReading) =
     let variant, label =
         match reading with
-        | AttemptReading.PermanentlyFailed -> BadgeVariant.Critical, msgs.StandingPermanentlyFailed
-        | AttemptReading.Failed -> BadgeVariant.Warning, msgs.AttemptFailed
-        | AttemptReading.InProgress -> BadgeVariant.Brand, msgs.StandingInProgress
-        | AttemptReading.RetryPending -> BadgeVariant.Brand, msgs.AttemptRetryPending
-        | AttemptReading.Succeeded -> BadgeVariant.Success, msgs.StandingSucceeded
-        | AttemptReading.Cancelled -> BadgeVariant.Neutral, msgs.StandingAttemptCancelled
+        | AttemptReading.PermanentlyFailed -> ToneVariant.Critical, msgs.StandingPermanentlyFailed
+        | AttemptReading.Failed -> ToneVariant.Warning, msgs.AttemptFailed
+        | AttemptReading.InProgress -> ToneVariant.Brand, msgs.StandingInProgress
+        | AttemptReading.RetryPending -> ToneVariant.Brand, msgs.AttemptRetryPending
+        | AttemptReading.Succeeded -> ToneVariant.Success, msgs.StandingSucceeded
+        | AttemptReading.Cancelled -> ToneVariant.Subdued, msgs.StandingAttemptCancelled
 
-    badge id variant label
+    Nodes.badge id variant label
 
 /// A failure's reason: the label, then what the scheduler recorded.
 let private reason (id: string) (msgs: JobsAdminMessages) (error: string) : Node<'Msg> =
@@ -187,7 +181,7 @@ let private jobRows =
                 | JobStatus.Active -> ()
                 Nodes.Actions.button
                     (Nodes.Ids.child id "toggle")
-                    ButtonVariant.Tertiary
+                    Fuaran.tertiaryButton
                     (if row.Expanded then
                          msgs.HideAttempts
                      else
@@ -222,7 +216,7 @@ let private jobRows =
                 | RerunOffer.Offered ->
                     Nodes.Actions.button
                         (Nodes.Ids.child id "rerun")
-                        ButtonVariant.Secondary
+                        Fuaran.secondaryButton
                         msgs.RerunButton
                         inFlight
                         (RerunRequested job.JobId)
@@ -288,7 +282,7 @@ let tree (msgs: JobsAdminMessages) (model: Model) : Node<Msg> =
                     ]
                     Nodes.Actions.button
                         "jobs-refresh"
-                        ButtonVariant.Secondary
+                        Fuaran.secondaryButton
                         (if loading then msgs.Refreshing else msgs.Refresh)
                         loading
                         Refresh
@@ -306,8 +300,8 @@ let tree (msgs: JobsAdminMessages) (model: Model) : Node<Msg> =
             Fuaran.callout "jobs-failed" {
                 Defaults.callout with
                     Body = Nodes.literal message
-                    Tone = ToneVariant.Critical
             }
+            |> Node.withTone ToneVariant.Critical
         | Remote.Reloading jobs
         | Remote.Loaded jobs -> jobsTable msgs model jobs
         match model.Confirming |> Option.bind (findJob model) with

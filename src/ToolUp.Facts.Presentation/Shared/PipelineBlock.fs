@@ -241,6 +241,7 @@ module PipelineBlock =
     let cellText (cell: Cell) : string =
         match cell with
         | Cell.Int i -> string i
+        | Cell.Int64 i -> string i
         | Cell.Float f -> string f
         | Cell.Bool b -> if b then "true" else "false"
         | Cell.Str s -> s
