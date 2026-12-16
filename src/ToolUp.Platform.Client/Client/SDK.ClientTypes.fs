@@ -667,6 +667,11 @@ type ClientModule<'Model, 'Msg> = {
     /// result into `obj`. Construct via `withEventSubscription`.
     /// Default `Map.empty`.
     EventSubscriptions: Map<string, string -> 'Msg>
+    /// What the module listens to, as a function of its model: each
+    /// subscription under a key of the module's own. The shell starts and
+    /// stops them as the model lists them while the module is live. Set via
+    /// `ClientModule.withResources`. Default: none.
+    Resources: 'Model -> Map<ResourceKey, Subscription<'Msg>>
     /// Phase 536 — pure `'Model -> UiStateReport` projection declaring
     /// the module's live UI state. See `ErasedModule.InspectState`; set
     /// via `ClientModule.withInspectState`. Default `None`.
@@ -2469,11 +2474,11 @@ module ClientConfig =
 
 module ClientModule =
     /// The module as a runtime component: its `Init` over the shell's
-    /// context, its `Update`, no resources of its own, and a view that is a
-    /// `ModuleView` over its typed model.
+    /// context, its `Update`, the subscriptions its model lists, and a view
+    /// that is a `ModuleView` over its typed model.
     let toComponent
         (m: ClientModule<'Model, 'Msg>)
-        : Component<ClientModuleContext, 'Model, 'Msg, RemoteEffect<'Msg>, NoResource, ModuleView> =
+        : Component<ClientModuleContext, 'Model, 'Msg, RemoteEffect<'Msg>, Subscription<'Msg>, ModuleView> =
         let page (model: 'Model) (route: string option) (ctx: RenderContext<obj>) : PageContent option =
             let ctx = RenderContext.map box ctx
 
@@ -2483,7 +2488,7 @@ module ClientModule =
                 Some(view model ctx)
             | _ -> m.View |> Option.map (fun view -> view model ctx)
 
-        Component.plain m.Init m.Update (fun _ -> Map.empty) (fun model -> {
+        Component.plain m.Init m.Update m.Resources (fun model -> {
             Page = page model
             ProcessedData =
                 fun () ->
@@ -2549,7 +2554,7 @@ module ClientModule =
     /// the module's own message type on both hosts; a generic function
     /// that calls it must be inlined too.
     let inline register (m: ClientModule<'Model, 'Msg>) : ErasedModule =
-        describe (ChildBody.eraseEffects RemoteEffect.handle (toComponent m)) m
+        describe (ChildBody.erase RemoteEffect.handle RemoteEffect.start (toComponent m)) m
 
     /// Adapter for modules that do not need a `ClientModuleContext`.
     /// Lets an existing `unit -> 'Model * Step<'Msg, RemoteEffect<'Msg>> list` init slot into the
@@ -2619,6 +2624,7 @@ module ClientModule =
         ActionKeys = None
         Visibility = Visibility.visibleToAll
         EventSubscriptions = Map.empty
+        Resources = fun _ -> Map.empty
         // Phase 536 — no projector: the module declares no inspectable
         // state and the shell never projects it (GP 13).
         InspectState = None
@@ -2710,6 +2716,25 @@ module ClientModule =
         (m: ClientModule<'Model, 'Msg>)
         : ClientModule<'Model, 'Msg> =
         { m with InspectState = Some project }
+
+    /// Declare what the module listens to (a timer, a browser listener, a
+    /// stream), as a function of its model: each `Subscription` under a key
+    /// of the module's own. The shell starts a subscription when the
+    /// module's model lists it, and stops it when the model no longer does,
+    /// when the module stops being live (another module is opened, or the
+    /// caller may no longer reach it) or when its state is reset; it starts
+    /// again from the fresh model. A subscription whose label changes under
+    /// one key is restarted; one whose label is unchanged keeps running, so
+    /// the label must carry everything the subscription depends on. The keys
+    /// are the module's own: two modules that use one key hold two
+    /// subscriptions. Its events reach the module's `Update` as messages,
+    /// in order with every other message. **Sets** the listing: a later call
+    /// replaces it.
+    let withResources
+        (resources: 'Model -> Map<ResourceKey, Subscription<'Msg>>)
+        (m: ClientModule<'Model, 'Msg>)
+        : ClientModule<'Model, 'Msg> =
+        { m with Resources = resources }
 
     /// Attach client-side `ModuleQueryBus` handlers to a strongly-typed
     /// `ClientModule` before erasure. Each handler answers one

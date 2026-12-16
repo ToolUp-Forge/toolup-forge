@@ -844,7 +844,8 @@ let tests =
             // Every composer lists the shell's resources and updates through
             // `Client.update`, so it takes both halves.
             let composed =
-                Client.resources on |> Component.prefixResources "shell" (Subscription.map Wrap)
+                Client.resources on bus [] (boot ClientConfig.defaults [])
+                |> Component.prefixResources "shell" (Subscription.map Wrap)
 
             Expect.isTrue
                 (composed |> Map.containsKey (ResourceKey [ "shell"; "browser-history" ]))

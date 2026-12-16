@@ -291,6 +291,9 @@
              asserts it. -->
         <Compile Include="ComposerScope.fs" />
         <Compile Include="ComposerStoreTests.fs" />
+        <!-- A module's resources through the shell's listing (after
+             ComposerScope.fs, whose shell model it starts from). -->
+        <Compile Include="ModuleResourcesTests.fs" />
         <!-- The browser runtime, measured. MinimalClient's entry
              module is COMPILED IN so its transpiled output sits beside the
              harness; nothing in this pack references it, so no test imports

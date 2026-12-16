@@ -4651,11 +4651,17 @@ module Client =
         @ browserHistory
 
     /// The shell's resources: each of `subscriptions` under its site label.
-    /// They do not depend on the model, so the runtime starts each once.
-    let resources (config: ClientConfig) : Map<ResourceKey, Subscription<Msg>> =
-        subscriptions config
-        |> List.map (fun subscription -> ResourceKey.constant subscription.Site, subscription)
-        |> Map.ofList
+    let resources
+        (config: ClientConfig)
+        (queryBus: IModuleQueryBus)
+        (modules: ErasedModule list)
+        : Model -> Map<ResourceKey, Subscription<Msg>> =
+        let own =
+            subscriptions config
+            |> List.map (fun subscription -> ResourceKey.constant subscription.Site, subscription)
+            |> Map.ofList
+
+        fun _ -> own
 
     /// A shell-hosting application ready to mount: the component, the
     /// interpreter its effects and subscriptions run through, and the
@@ -4830,7 +4836,6 @@ module Client =
 
         let allModules = prepareModules config modules
         let queryBus = buildQueryBus allModules
-        let shellResources = resources config
 
         // AuthUI gating is driven by ClientConfig.Auth.AuthUI — default
         // NoAuthUI is pass-through, so DEBUG and RELEASE behave the
@@ -4839,7 +4844,7 @@ module Client =
             config
             (init config queryBus allModules)
             (withModuleStateObserver allModules Some id (update config queryBus allModules))
-            (fun _ -> shellResources)
+            (resources config queryBus allModules)
             dispatchers
             (fun model stable -> shellView config allModules emptyChrome model stable)
 
