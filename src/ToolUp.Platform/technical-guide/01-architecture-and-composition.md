@@ -138,14 +138,14 @@ A module that renders several pages calls `ClientModule.withPages` instead of `w
 // `register` is inline: the runtime's erasure tests a message against the
 // module's own `'Msg`, and under Fable that test needs the concrete type.
 let inline register (m: ClientModule<'Model, 'Msg>) : ErasedModule =
-    describe (ChildBody.eraseEffects RemoteEffect.handle (toComponent m)) m
+    describe (ChildBody.erase RemoteEffect.handle RemoteEffect.start (toComponent m)) m
 ```
 
-`toComponent` is the module as a runtime component: its `Init` over the shell's `ClientModuleContext`, its `Update`, no resources of its own, and a view that is a `ModuleView` over the typed model (the page for a route, the processed data, the narrative and the inspectable state). `describe` checks that the module renders something and copies the declarative fields (`NeedsData`, `DataTypes`, `Config`, `FeatureFlags`, `Group`, `Area`, …) across; `PageRoutes` lists the routes of a multi-page module.
+`toComponent` is the module as a runtime component: its `Init` over the shell's `ClientModuleContext`, its `Update`, the subscriptions its model lists (`ClientModule.withResources`, none by default), and a view that is a `ModuleView` over the typed model (the page for a route, the processed data, the narrative and the inspectable state). `describe` checks that the module renders something and copies the declarative fields (`NeedsData`, `DataTypes`, `Config`, `FeatureFlags`, `Group`, `Area`, …) across; `PageRoutes` lists the routes of a multi-page module.
 
 `Init` takes a `ClientModuleContext` — the shell hands each module its persisted config and platform identity at init time, and `ClientModule.withUnitInit` adapts a plain `unit -> 'Model * Step<'Msg, RemoteEffect<'Msg>> list` into that shape (which is what `create` does for you). A single-page module sets `View`, a multi-page module calls `withPages`; `register` rejects a module that does neither.
 
-The one cast is the runtime's: `ChildBody.eraseEffects` recovers the module's `'Msg` from an erased message, and a message that is not one is refused as mis-addressed, never cast blindly. Module code never sees type erasure. The shell program holds the modules as children of the runtime's composition (`Model.Children`), delivering each message to the module and incarnation it names and rendering the active module's view.
+The one cast is the runtime's: `ChildBody.erase` recovers the module's `'Msg` from an erased message, and a message that is not one is refused as mis-addressed, never cast blindly. Module code never sees type erasure. The shell program holds the modules as children of the runtime's composition (`Model.Children`), delivering each message to the module and incarnation it names, rendering the active module's view and listing that module's subscriptions beside its own.
 
 **Why not use a DU for messages?** A discriminated union like `type Msg = Module1Msg of Module1.Msg | Module2Msg of Module2.Msg` would couple the shell to every module at compile time. The type-erased approach means the shell only knows about `ErasedModule` — it never names a module.
 

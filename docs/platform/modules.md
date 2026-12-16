@@ -432,6 +432,55 @@ runtime's `ChildValue`) and reaches your `Update` whichever module is active. A 
 after the reader navigated away updates your module, not the one on screen. A message for an
 incarnation that is no longer ready (a team switch or a reset replaced it) is dropped.
 
+## What a module listens to — resources
+
+A timer, a browser listener or a stream is a `Subscription` your model lists, never a React effect hook
+in your view. Declare the listing with `ClientModule.withResources`, a function from your `'Model` to a
+map of your own keys:
+
+```fsharp skip=fragment
+let clock: Subscription<Msg> =
+    Subscription(
+        "hello-world.clock",
+        fun dispatch ->
+            let timer = Fable.Core.JS.setInterval (fun () -> dispatch Tick) 1000
+
+            { new System.IDisposable with
+                member _.Dispose() = Fable.Core.JS.clearInterval timer
+            }
+    )
+
+let resources (_: Model) : Map<ResourceKey, Subscription<Msg>> =
+    Map.ofList [ ResourceKey.constant "clock", clock ]
+
+ClientModule.create { … } |> ClientModule.withView view |> ClientModule.withResources resources
+```
+
+The HelloWorld sample's module (`samples/HelloWorld/HelloWorld.Module`) holds exactly this clock. The
+shell lists your subscriptions beside its own and the runtime starts and stops them:
+
+- **While your module is live.** A module is live while it is the one the shell shows: the active
+  module, past the boot prefetch, not replaced by the no-active-team surface, one the caller may reach,
+  and ready. The shell mounts no other module's view, so a subscription runs exactly while your page is
+  on screen, as an effect hook in your view did. A module that is left keeps its state and stops
+  listening; on return its listing starts again from that state.
+- **As your model lists them.** A key that appears starts its subscription and a key that goes stops
+  it. A subscription is compared by its label, so a subscription relisted under the same key with the
+  same label keeps running, and one whose label changed under a key is restarted. **The label is the
+  identity: put everything the subscription depends on in it** (`"prices." + symbol`, not `"prices"`).
+- **Per incarnation.** A reset (a team switch, a locale switch, the error boundary's Reload) stops
+  everything the old state listed and starts what the fresh state lists. An event from a subscription
+  reaches the incarnation that listed it, through your `Update`, in order with every other message.
+- **Under your module's id.** The shell lists your keys under your module's id, so two modules that use
+  the same key hold two subscriptions. A composer that embeds the shell lists them too, under its own
+  prefix, and they still start through your module.
+
+A listing function that throws lists nothing for your module (so what it was running stops) and is
+reported through `ClientConfig.Composition.OnElmishError` with your module's id; the shell's own
+subscriptions and every other module's are kept. `EventSubscriptions` is unchanged: it is the event
+bus's routing table, not a resource. A module that needs no listener writes nothing; its listing is
+empty.
+
 ## Data type registration
 
 Modules that handle file data declare `DataType` records in `Server.fs`. Each `DataType` has:
@@ -688,8 +737,9 @@ composition root over `Client.view` / `Client.viewWithSignIn` (GP 11) — apart 
 boundary above, which holds there too. A custom composer that wraps the shell in a model of its own
 opts in the way the AI composer does: create a `Fuaran.MVU.React.ModelStore` per run, build
 `Client.shellStore store _.Shell`, render the shell with `Client.viewSlicedOver shell config modules
-chrome model.Shell shellDispatchers`, list the shell's subscriptions as its own resources
-(`Client.resources config`, lifted with `Subscription.map`), and mount with `Client.mountAt
+chrome model.Shell shellDispatchers`, list the shell's resources as its own, read from its model
+(`Client.resources config queryBus modules model.Shell`, each lifted with `Subscription.map` under a
+prefix of yours, which lists the live module's subscriptions as well as the shell's), and mount with `Client.mountAt
 "elmish-app" Fresh store`. Pass a `chrome` record and a `Client.Dispatchers` set that keep their
 identity from render to render: build the program with `Client.programOver`, whose `build` makes the
 set once per mount — `Client.dispatchers (ShellMsg >> dispatch)` there, never inline in the view —
