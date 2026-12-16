@@ -3,6 +3,7 @@
 
 module KnowledgeBaseView
 
+open Fuaran.MVU
 open Feliz
 open Toolup.UIToolkit
 open ToolUp.Platform
@@ -1114,6 +1115,9 @@ let private AIContextPanel (model: Model) (dispatch: Msg -> unit) =
             body
         ]
     ]
+
+/// What the module listens to, as a function of its model.
+let internal resources (_: Model) : Map<ResourceKey, Subscription<Msg>> = Map.empty
 
 // ─── Per-page views ───────────────────────────────────────────────
 

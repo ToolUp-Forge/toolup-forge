@@ -186,6 +186,10 @@ let allTests =
         // as its model lists them while it is live, in the plain shell and
         // in the chat composer.
         ModuleResourcesTests.tests
+        // Forge's own modules list their timers and listeners from their
+        // model; last, so the notification stream it joins disturbs no
+        // earlier case.
+        BuiltInResourcesTests.tests
     ]
 
 // `output/Program.js ClientBench` runs the browser-runtime

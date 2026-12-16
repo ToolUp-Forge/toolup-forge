@@ -985,6 +985,10 @@ let private body (msgs: ObservabilityMessages) (model: Model) (dispatch: Msg -> 
 
     Html.div [ prop.className "flex flex-col h-full"; prop.children [ content ] ]
 
+/// What the module listens to, as a function of its model.
+let internal resources (_: Model) : Map<ResourceKey, Subscription<Msg>> = Map.empty
+
+
 let private view (model: Model) (ctx: RenderContext<Msg>) : PageContent =
     PageContent.FullWidth(body ctx.Messages.Observability model ctx.Dispatch)
 

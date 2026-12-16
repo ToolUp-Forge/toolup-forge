@@ -842,6 +842,57 @@ let private scenarios = [
         Expect.stringEnds download.SuggestedFilename "rules.json" "the Rules panel's JSON, downloaded"
     })
 
+    shellScenario
+        "the HelloWorld clock counts while its module is open, and carries on from its count on return"
+        (fun page -> async {
+            let clock = "[data-testid='hello-world-clock']"
+
+            // The clock's count, read off "Open for N s"; -1 while it is not drawn.
+            let seconds () = async {
+                let! text = innerTextOf page clock
+
+                match text.Split ' ' with
+                | [| "Open"; "for"; n; "s" |] -> return int n
+                | _ -> return -1
+            }
+
+            do! openFromRail page "Debug" "HelloWorld"
+
+            do!
+                wait "the module's clock, listed from its model, to count past one" (fun () -> async {
+                    let! n = seconds ()
+                    return n >= 2
+                })
+
+            let! kept = seconds ()
+
+            do! openFromRail page "Team Management" "_sdk.TeamManager"
+
+            do!
+                wait "the team manager to take the page from the clock" (fun () -> async {
+                    let! clocks = count page clock
+                    let! text = innerTextOf page (node "team-manager")
+                    return clocks = 0 && text.Contains "Hello World team"
+                })
+
+            do! openFromRail page "Debug" "HelloWorld"
+
+            do!
+                wait "the clock to be drawn again" (fun () -> async {
+                    let! n = seconds ()
+                    return n >= 0
+                })
+
+            let! back = seconds ()
+            Expect.isGreaterThanOrEqual back kept "the module kept its count while it was left"
+
+            do!
+                wait "the clock to carry on counting from it" (fun () -> async {
+                    let! n = seconds ()
+                    return n > back
+                })
+        })
+
     shellScenario "the command palette opens on Ctrl+K, narrows on a query and navigates" (fun page -> async {
         let input = "[data-toolup-palette='input']"
         let rows = "[data-toolup-palette='results'] [data-toolup-palette-index]"

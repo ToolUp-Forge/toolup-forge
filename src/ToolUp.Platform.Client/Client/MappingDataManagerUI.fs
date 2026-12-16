@@ -2167,6 +2167,10 @@ let private FilesOrWizardPanel
         ]
     ]
 
+/// What the module listens to, as a function of its model.
+let internal resources (_: Model) : Map<ResourceKey, Subscription<Msg>> = Map.empty
+
+
 let private view (displays: DataTypeDisplay list) (model: Model) (ctx: RenderContext<Msg>) : PageContent =
     let msgs = ctx.Messages.MappingDataManager
     PageContent.SplitPanel(ImportPanel msgs model ctx.Dispatch, FilesOrWizardPanel msgs displays model ctx.Dispatch)

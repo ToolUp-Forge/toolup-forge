@@ -119,7 +119,7 @@ let private listening (log: Log) (id: string) (boot: (string * string) list) : E
 let private noBus = Unchecked.defaultof<IModuleQueryBus>
 
 /// The shell ready, `activeId` active and no module initialised.
-let private shellModel (activeId: string) : Client.Model = {
+let shellModel (activeId: string) : Client.Model = {
     ComposerScope.shellModel0 () with
         ActiveModuleId = activeId
         Children = ChildrenState.empty
@@ -138,7 +138,7 @@ let private configWith (reported: ResizeArray<ErrorContext>) = {
 
 /// The plain shell over `modules` on a runtime, listing the modules'
 /// resources as `Client.resources` does.
-let private shell (modules: ErasedModule list) (reported: ResizeArray<ErrorContext>) (start: Client.Model) =
+let shell (modules: ErasedModule list) (reported: ResizeArray<ErrorContext>) (start: Client.Model) =
     let config = configWith reported
     let listing = Client.resources config noBus modules
 
@@ -156,7 +156,7 @@ let private shell (modules: ErasedModule list) (reported: ResizeArray<ErrorConte
     atCaseEnd (fun () -> runtime.Terminate())
     runtime
 
-let private send (runtime: Runtime<unit, Client.Model, Client.Msg, _, _, _>) (msg: Client.Msg) =
+let send (runtime: Runtime<unit, Client.Model, Client.Msg, _, _, _>) (msg: Client.Msg) =
     runtime.Dispatch(msg, User "test") |> ignore
 
 /// The token store `UserSession.getAuthToken` reads, held by the case: empty

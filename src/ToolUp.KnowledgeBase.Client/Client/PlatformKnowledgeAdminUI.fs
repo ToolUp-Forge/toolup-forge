@@ -306,6 +306,10 @@ let private AdminPanel (msgs: KnowledgeAdminMessages) (model: Model) (dispatch: 
         prop.children [ uploadPanel msgs model dispatch; documentsPanel msgs model dispatch ]
     ]
 
+/// What the module listens to, as a function of its model.
+let internal resources (_: Model) : Map<ResourceKey, Subscription<Msg>> = Map.empty
+
+
 let private view (model: Model) (ctx: RenderContext<Msg>) : PageContent =
     PageContent.SplitPanel(AdminPanel ctx.Messages.KnowledgeBase.Admin model ctx.Dispatch, Html.none)
 

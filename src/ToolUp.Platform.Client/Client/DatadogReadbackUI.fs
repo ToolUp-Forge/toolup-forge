@@ -504,6 +504,10 @@ let private body (msgs: DatadogReadbackMessages) (model: Model) (dispatch: Msg -
         prop.children [ tabBar msgs model dispatch; content ]
     ]
 
+/// What the module listens to, as a function of its model.
+let internal resources (_: Model) : Map<ResourceKey, Subscription<Msg>> = Map.empty
+
+
 let private view (model: Model) (ctx: RenderContext<Msg>) : PageContent =
     PageContent.FullWidth(body ctx.Messages.DatadogReadback model ctx.Dispatch)
 

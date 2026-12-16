@@ -36,6 +36,7 @@ module ToolUp.Facts.Client.FactBrowseView
 // client nor the conversation panel imports this package.
 
 open System
+open Fuaran.MVU
 open Feliz
 open Fable.SimpleJson
 open ToolUp.Platform
@@ -1031,6 +1032,9 @@ let RowsPage (model: Model) (dispatch: Msg -> unit) =
             factPanel model.Fact dispatch
         ]
     ]
+
+/// What the module listens to, as a function of its model.
+let internal resources (_: Model) : Map<ResourceKey, Subscription<Msg>> = Map.empty
 
 // ─── Module ──────────────────────────────────────────────────────────
 
