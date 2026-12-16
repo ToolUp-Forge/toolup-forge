@@ -1532,6 +1532,7 @@ jobs:
     env:
       TOOLUP_TEST_POSTGRES: Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=postgres
       TOOLUP_PGVECTOR_CONNECTION_STRING: Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=postgres
+      TOOLUP_PG_FULLTEXT_CONNECTION_STRING: Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=postgres
     steps:
       - uses: actions/checkout@v6
 
@@ -1573,6 +1574,11 @@ jobs:
           PLATFORM_MIN_PASSED: 100
           CLI_MIN_PASSED: 3
           KNOWLEDGE_MIN_PASSED: 67
+          # Counted on 2026-12-16, in the Platform pack: the full-text keyword
+          # index (its contracts, lifecycle and cross-index erasure) holds 53 cases
+          # armed, the pgvector store 87.
+          FULLTEXT_MIN_PASSED: 53
+          PGVECTOR_MIN_PASSED: 87
         run: |
           set -uo pipefail
           status=0
@@ -1607,6 +1613,8 @@ jobs:
           }
 
           run_pack platform src/ToolUp.Platform.Tests/bin/Debug/net10.0/ToolUp.Platform.Tests.dll "PostgresFactStore (live)" "${PLATFORM_MIN_PASSED}"
+          run_pack fulltext src/ToolUp.Platform.Tests/bin/Debug/net10.0/ToolUp.Platform.Tests.dll "PostgresFullTextIndex" "${FULLTEXT_MIN_PASSED}"
+          run_pack pgvector src/ToolUp.Platform.Tests/bin/Debug/net10.0/ToolUp.Platform.Tests.dll "PgvectorVectorStore" "${PGVECTOR_MIN_PASSED}"
           run_pack cli src/ToolUp.Cli.Tests/bin/Debug/net10.0/ToolUp.Cli.Tests.dll "the task over a composed provider (live)" "${CLI_MIN_PASSED}"
           run_pack knowledge src/KnowledgeStores/Postgres.Tests/bin/Debug/net10.0/ToolUp.KnowledgeStores.Postgres.Tests.dll "PostgresKnowledgeChunkStore (live)" "${KNOWLEDGE_MIN_PASSED}"
           exit "${status}"

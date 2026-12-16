@@ -309,19 +309,23 @@ let tests =
                 rows
                 |> List.filter (fun r -> Set.contains (Site.Ci GateManifest.PostgresLiveJob) r.Where)
 
-            // Each row and the connection variable that arms its lists.
+            // Each row and the connection variables that arm its lists.
             let arms = [
                 "Platform", "TOOLUP_TEST_POSTGRES"
+                "Platform", "TOOLUP_PGVECTOR_CONNECTION_STRING"
+                "Platform", "TOOLUP_PG_FULLTEXT_CONNECTION_STRING"
                 "Cli", "TOOLUP_TEST_POSTGRES"
                 "KnowledgeStores.Postgres", "TOOLUP_PGVECTOR_CONNECTION_STRING"
             ]
 
-            Expect.equal (mine |> List.map _.Name) (List.map fst arms) "the three packs that host the Postgres lists"
+            Expect.equal
+                (mine |> List.map _.Name)
+                (arms |> List.map fst |> List.distinct)
+                "the three packs that host the Postgres lists"
 
             for r in mine do
-                let variable = arms |> List.find (fst >> (=) r.Name) |> snd
-
-                Expect.contains r.Reads (Input.Env variable) (sprintf "row `%s` reads %s" r.Name variable)
+                for _, variable in arms |> List.filter (fst >> (=) r.Name) do
+                    Expect.contains r.Reads (Input.Env variable) (sprintf "row `%s` reads %s" r.Name variable)
 
             match PublishedSmoke.jobBlock GateManifest.PostgresLiveJob checks with
             | None -> failtest "checks.yml declares no postgres-live job"
