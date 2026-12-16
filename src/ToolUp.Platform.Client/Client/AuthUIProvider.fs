@@ -45,6 +45,17 @@ module AuthUIProvider =
     /// to surface what is wired.
     let snapshot () : (string * AuthUIHandler) list = handlers |> Map.toList
 
+    /// Whether `gate` puts the sign-in UI in front of the shell. It does for
+    /// every subject kind but `AnonymousKind` and `ClaimBearerKind`, under
+    /// every `AuthUIMode` but `NoAuthUI`; where it does, a signed-out caller
+    /// sees the sign-in screen and nothing of the shell.
+    let gates (authUI: AuthUIMode) (subjectKind: SubjectKind) : bool =
+        match subjectKind, authUI with
+        | AnonymousKind, _
+        | ClaimBearerKind, _
+        | _, NoAuthUI -> false
+        | _ -> true
+
     /// Wrap `shell` with the sign-in handler that matches `authUI`.
     ///
     /// Phase 66 Stream B.8 — gates on resolved `SubjectKind` rather
@@ -71,12 +82,11 @@ module AuthUIProvider =
     /// GP 12 — this is UI shape only; server-side
     /// `SurfaceEnforcementMiddleware` is the authoritative gate.
     let gate (authUI: AuthUIMode) (subjectKind: SubjectKind) (shell: ReactElement) : ReactElement =
-        match subjectKind, authUI with
-        | AnonymousKind, _ -> shell
-        | ClaimBearerKind, _ -> shell
-        | _, NoAuthUI -> shell
-        | _, CustomAuthUI cfg -> cfg.Wrap shell
-        | _, ProviderAuthUI(tag, cfg) ->
+        match authUI with
+        | _ when not (gates authUI subjectKind) -> shell
+        | NoAuthUI -> shell
+        | CustomAuthUI cfg -> cfg.Wrap shell
+        | ProviderAuthUI(tag, cfg) ->
             // Phase 494 — the vendor-neutral case: dispatch on the
             // caller-supplied tag, exactly as the tag-fixed arms below
             // do for their hardcoded tags. The `obj` payload is handed
@@ -93,7 +103,7 @@ module AuthUIProvider =
                      NoAuthUI / a different provider."
                     tag
                     tag
-        | _, OidcAuthUI cfg ->
+        | OidcAuthUI cfg ->
             match Map.tryFind "oidc" handlers with
             | Some h -> h (box cfg) shell
             | None ->
@@ -103,7 +113,7 @@ module AuthUIProvider =
                      `ToolUp.AuthProviders.OidcRegister.handler` from the OidcClient companion \
                      to ClientConfig.Composition.Handlers.AuthUIHandlers, or set ClientConfig.Auth.AuthUI to \
                      NoAuthUI / a different provider."
-        | _, PasskeyAuthUI cfg ->
+        | PasskeyAuthUI cfg ->
             // Phase 443 — WebAuthn / passkey. Same tag-dispatch shape as
             // OidcAuthUI (protocol-named case).
             match Map.tryFind "passkey" handlers with

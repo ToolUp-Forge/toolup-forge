@@ -161,7 +161,20 @@ let private send (runtime: Runtime<unit, Client.Model, Client.Msg, _, _, _>) (ms
 
 /// The token store `UserSession.getAuthToken` reads, held by the case: empty
 /// until `holdToken`, and the page's own store put back by `restoreTokens`.
-[<Emit("""(() => { const w = (globalThis.window = globalThis.window || {}); const saved = w.localStorage; const held = { token: null, restore: () => { w.localStorage = saved; } }; w.localStorage = { getItem: (k) => k === 'toolup-auth-token' ? held.token : null, setItem: () => {}, removeItem: () => {} }; return held; })()""")>]
+[<Emit("""(() => {
+    const w = (globalThis.window = globalThis.window || {});
+    const saved = Object.getOwnPropertyDescriptor(w, 'localStorage');
+    const held = {
+        token: null,
+        restore: () => { if (saved) Object.defineProperty(w, 'localStorage', saved); else delete w.localStorage; },
+    };
+    Object.defineProperty(w, 'localStorage', {
+        configurable: true,
+        writable: true,
+        value: { getItem: (k) => k === 'toolup-auth-token' ? held.token : null, setItem: () => {}, removeItem: () => {} },
+    });
+    return held;
+})()""")>]
 let private installTokenStore () : obj = jsNative
 
 [<Emit("$0.token = $1")>]

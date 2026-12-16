@@ -1146,6 +1146,30 @@ module Client =
                 elmishLog.Error("OnElmishError sink raised", Some ex)
         | None -> elmishLog.Error(ctx.Message, Some ctx.Exception)
 
+    /// Whether the deployment wants a sign-in and this reader has not done one.
+    ///
+    /// A dev composition root that sets `DevDefaultUserId` ships a stable
+    /// header identity (X-User-Id) that the boot loaders attach via
+    /// `UserSession.withRequestHeaders`, so they succeed against a
+    /// header-auth-accepting server even with no JWT. That identity counts like
+    /// a token: without it a no-JWT dev build skips the team / role / config
+    /// loaders entirely, so the shell never learns the caller's active team —
+    /// and the no-team gate (`NoActiveTeamLandingFill.Module`) would then
+    /// mis-classify every dev user as teamless. Production (real OIDC) always
+    /// has a token, so this only changes the no-JWT dev path.
+    let private isSignedOut (config: ClientConfig) : bool =
+        ClientConfig.requiresAnyAuth config
+        && UserSession.getAuthToken () |> Option.isNone
+        && config.Auth.DevDefaultUserId |> Option.isNone
+
+    /// Whether the sign-in UI stands in front of the whole shell: the caller
+    /// has not signed in, and `AuthUIProvider.gate` puts a sign-in screen in
+    /// front of the shell for this deployment and subject kind. It reads the
+    /// held token, so a sign-out shows on the next model.
+    let private showsSignInSurface (config: ClientConfig) (model: Model) : bool =
+        isSignedOut config
+        && AuthUIProvider.gates config.Auth.AuthUI (ClientConfig.resolveSubjectKind model.ActiveTeamId config)
+
     /// Whether the shell shows its built-in no-active-team surface in place
     /// of the active module: a team-scoped deployment whose active-team
     /// fetch has answered with no team, and no landing module configured.
@@ -1156,14 +1180,18 @@ module Client =
         && (ClientConfig.ownNoActiveTeamLandingModuleId config).IsNone
 
     /// Whether module `moduleId` is live: it is the module the shell shows.
-    /// That is the active module, past the prefetch, not replaced by the
-    /// no-active-team surface, and one the caller may reach. The shell mounts
-    /// no other module's view, so a live module's resources run exactly while
-    /// its view is on screen; the composition lists them once its state is
-    /// ready. A module that is left keeps its state and lists nothing.
+    /// That is the active module, past the prefetch, with the shell itself on
+    /// screen (neither the app refusal nor the sign-in UI in front of it), not
+    /// replaced by the no-active-team surface, and one the caller may reach.
+    /// The shell mounts no other module's view, so a live module's resources
+    /// run exactly while its view is on screen; the composition lists them
+    /// once its state is ready. A module that is left keeps its state and
+    /// lists nothing.
     let private moduleIsLive (config: ClientConfig) (modules: ErasedModule list) (model: Model) (moduleId: string) =
         moduleId = model.ActiveModuleId
         && model.InitPhase <> Prefetching
+        && not model.AppAccessRefused
+        && not (showsSignInSurface config model)
         && not (showsNoActiveTeamSurface config model)
         && (match tryFind modules moduleId with
             | Some m -> canNavigateToModule config model m
@@ -1449,22 +1477,6 @@ module Client =
         match dataManagerModuleId config with
         | Some dmId when ChildrenState.isReady dmId children -> derived
         | _ -> derived @ prefetched
-
-    /// Whether the deployment wants a sign-in and this reader has not done one.
-    ///
-    /// A dev composition root that sets `DevDefaultUserId` ships a stable
-    /// header identity (X-User-Id) that the boot loaders attach via
-    /// `UserSession.withRequestHeaders`, so they succeed against a
-    /// header-auth-accepting server even with no JWT. That identity counts like
-    /// a token: without it a no-JWT dev build skips the team / role / config
-    /// loaders entirely, so the shell never learns the caller's active team —
-    /// and the no-team gate (`NoActiveTeamLandingFill.Module`) would then
-    /// mis-classify every dev user as teamless. Production (real OIDC) always
-    /// has a token, so this only changes the no-JWT dev path.
-    let private isSignedOut (config: ClientConfig) : bool =
-        ClientConfig.requiresAnyAuth config
-        && UserSession.getAuthToken () |> Option.isNone
-        && config.Auth.DevDefaultUserId |> Option.isNone
 
     let init (_config: ClientConfig) (queryBus: IModuleQueryBus) (modules: ErasedModule list) () =
         // Phase 6g.C: publish the registered module list so companion
@@ -4722,7 +4734,10 @@ module Client =
     /// model, so the runtime starts each once; a model whose live module
     /// lists nothing is answered with the same map, so a listing with no
     /// module resources costs a lookup. `modules` is the list `update` is
-    /// handed.
+    /// handed. Apply it to the configuration once and keep the function
+    /// (`let shell = Client.resources config queryBus modules`, then
+    /// `fun outer -> shell outer.Shell`): applied inside a per-model lambda it
+    /// builds the shell's own map again on every message.
     let resources
         (config: ClientConfig)
         (queryBus: IModuleQueryBus)

@@ -2721,9 +2721,10 @@ module ClientModule =
     /// stream), as a function of its model: each `Subscription` under a key
     /// of the module's own. The shell starts a subscription when the
     /// module's model lists it, and stops it when the model no longer does,
-    /// when the module stops being live (another module is opened, or the
-    /// caller may no longer reach it) or when its state is reset; it starts
-    /// again from the fresh model. A subscription whose label changes under
+    /// when the module stops being live (another module is opened, the
+    /// caller may no longer reach it, or the sign-in screen or the app
+    /// refusal stands in front of the shell) or when its state is reset; it
+    /// starts again from the fresh model. A subscription whose label changes under
     /// one key is restarted; one whose label is unchanged keeps running, so
     /// the label must carry everything the subscription depends on. The keys
     /// are the module's own: two modules that use one key hold two
