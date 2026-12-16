@@ -68,6 +68,11 @@ let private restoreStore (prior: obj) : unit = jsNative
 })()""")>]
 let private ensureEventSource () : unit = jsNative
 
+/// How many `EventSource`s the run has opened, where the recording stub that
+/// counts them is installed; -1 where it is not.
+[<Emit("(globalThis.EventSource && globalThis.EventSource.instances) ? globalThis.EventSource.instances.length : -1")>]
+let private eventSourceCount () : int = jsNative
+
 /// Run a step list against a recording dispatch.
 let private record (steps: Step<'msg, RemoteEffect<'msg>> list) : 'msg list =
     let dispatched = ResizeArray<'msg>()
@@ -421,6 +426,49 @@ let tests =
                         afterDropped
 
                     Expect.equal (List.ofSeq published) [ target; target ] "two state changes, two publishes")
+        ]
+
+        testList "the notification stream follows the server's answer (Phase 1442)" [
+            let info (notificationsMounted: bool) : PlatformInfo = {
+                RequiresAuth = false
+                FileManagementMounted = false
+                NotificationsMounted = notificationsMounted
+            }
+
+            testCase
+                "platform info that says 'not served' keeps the stream closed, through a signal, not inline"
+                (fun () ->
+                    ensureEventSource ()
+                    NotificationClient.reset ()
+
+                    let _, steps =
+                        update [] (Client.PlatformInfoLoaded(info false)) (shellModel "m1" [])
+
+                    record steps |> ignore
+
+                    let before = eventSourceCount ()
+                    let unsubscribe = NotificationClient.subscribe ignore
+
+                    try
+                        Expect.equal (eventSourceCount ()) before "no stream for a deployment that serves none"
+                    finally
+                        unsubscribe ())
+
+            testCase "platform info that says 'served' opens it for a subscriber, when the signal runs" (fun () ->
+                let before = eventSourceCount ()
+                let unsubscribe = NotificationClient.subscribe ignore
+
+                try
+                    let _, steps = update [] (Client.PlatformInfoLoaded(info true)) (shellModel "m1" [])
+                    Expect.equal (eventSourceCount ()) before "update opens nothing inline"
+
+                    record steps |> ignore
+
+                    if before >= 0 then
+                        Expect.equal (eventSourceCount ()) (before + 1) "the signal opens it"
+                finally
+                    unsubscribe ()
+                    NotificationClient.reset ())
         ]
 
         testList "toasts" [

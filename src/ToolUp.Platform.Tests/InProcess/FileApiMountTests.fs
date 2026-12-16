@@ -61,22 +61,31 @@ let private stubDataType (id: string) : DataType = {
 }
 
 /// The route list exactly as `compose` mounts it: the real
-/// `buildRouteHandlers` over `ServerConfig.defaults` with only the data
-/// types varied.
-let private composedRouter (dataTypes: DataType list) : HttpHandler list =
-    let handlers =
+/// `buildRouteHandlers` over `config`, the composition's handlers, its data
+/// types and its notification mode.
+let private composedRouterWith
+    (config: ServerConfig)
+    (handlers: HttpHandler list)
+    (dataTypes: DataType list)
+    (notifications: NotificationMode)
+    : HttpHandler list =
+    let built =
         BuildRouteHandlers.buildRouteHandlers
-            ServerConfig.defaults
-            []
+            config
+            handlers
             dataTypes
             ComposeExtensions.empty
             []
             None
-            NoNotifications
+            notifications
             None
             None
 
-    [ handlers.Router [] ]
+    [ built.Router [] ]
+
+/// The route list over `ServerConfig.defaults` with only the data types varied.
+let private composedRouter (dataTypes: DataType list) : HttpHandler list =
+    composedRouterWith ServerConfig.defaults [] dataTypes NoNotifications
 
 /// A logger that drops everything — the remoting error handler resolves one,
 /// and a mounted-but-unprovisioned file API (no store registered here) must
@@ -91,7 +100,7 @@ let private silentLogger =
 
 /// POST each remoting path against one fresh host; returns status and body
 /// per path, in order.
-let private postAll (routes: HttpHandler list) (paths: string list) = async {
+let private postAllWith (register: IServiceCollection -> unit) (routes: HttpHandler list) (paths: string list) = async {
     use host =
         Host
             .CreateDefaultBuilder()
@@ -100,7 +109,8 @@ let private postAll (routes: HttpHandler list) (paths: string list) = async {
                     .UseTestServer()
                     .ConfigureServices(fun services ->
                         services.AddGiraffe() |> ignore
-                        services.AddSingleton<ILogger>(silentLogger) |> ignore)
+                        services.AddSingleton<ILogger>(silentLogger) |> ignore
+                        register services)
                     .Configure(fun (app: IApplicationBuilder) ->
                         // A mounted file API reaches its handler, which fails
                         // here for want of a store; the error handler turns that
@@ -129,6 +139,9 @@ let private postAll (routes: HttpHandler list) (paths: string list) = async {
     return List.ofArray results
 }
 
+/// POST each remoting path against one fresh host with no further services.
+let private postAll (routes: HttpHandler list) (paths: string list) = postAllWith ignore routes paths
+
 let private platformInfoPath = "/api/PlatformInfoApi/GetPlatformInfo"
 let private listFilesPath = "/api/FileManagementApi/ListFiles"
 let private sessionInfoPath = "/api/FileManagementApi/GetSessionInfo"
@@ -147,6 +160,7 @@ let private observe (dataTypes: DataType list) = async {
         let info: PlatformInfo = {
             RequiresAuth = root.GetProperty("RequiresAuth").GetBoolean()
             FileManagementMounted = root.GetProperty("FileManagementMounted").GetBoolean()
+            NotificationsMounted = root.GetProperty("NotificationsMounted").GetBoolean()
         }
 
         let routeMounted =
@@ -279,4 +293,160 @@ let tests =
                     disarm ()
             }
         ]
+    ]
+
+// ─── Phase 1442 — the stream and module APIs, advertised from their mount ───
+//
+// The same claim as above, for the two surfaces Phase 1442 adds: the
+// notification stream (one predicate mounts it and fills
+// `PlatformInfo.NotificationsMounted`), and the typed module APIs (what
+// `ServerModule.withGuardedApi` mounts is what `AccessibleModulesResponse.ServedApis`
+// names, to a caller who may open the module, and only where no handler the
+// composition cannot read could serve a route too).
+
+/// A typed module API the probe module serves.
+type ProbeLibraryApi = {
+    [<AllowAnonymous>]
+    ListProbes: unit -> Async<string list>
+}
+
+let private probeApi: ProbeLibraryApi = {
+    ListProbes = fun () -> async { return [] }
+}
+
+let private notificationsPath = "/api/notifications"
+let private accessiblePath = "/api/AccessibilityApi/GetAccessibleModules"
+let private probePath = "/api/ProbeLibraryApi/ListProbes"
+
+/// What a client sees of the notification stream for a notification mode:
+/// the advertisement, and whether the route resolves at all.
+let private observeNotifications (mode: NotificationMode) = async {
+    let! results = postAll (composedRouterWith ServerConfig.defaults [] [] mode) [ platformInfoPath; notificationsPath ]
+
+    match results with
+    | [ (infoStatus, infoBody); (streamStatus, _) ] ->
+        Expect.equal infoStatus HttpStatusCode.OK "PlatformInfoApi is always mounted and ungated"
+        use doc = JsonDocument.Parse infoBody
+        return doc.RootElement.GetProperty("NotificationsMounted").GetBoolean(), streamStatus <> HttpStatusCode.NotFound
+    | other -> return failtestf "expected two responses, got %A" other
+}
+
+/// `ServedApis` as the wire carries an option of a string list.
+let private servedApisOf (root: JsonElement) : string list option =
+    let names (array: JsonElement) =
+        array.EnumerateArray() |> Seq.map _.GetString() |> List.ofSeq
+
+    match root.GetProperty("ServedApis") with
+    | value when value.ValueKind = JsonValueKind.Null -> None
+    | value when value.ValueKind = JsonValueKind.Array -> Some(names value)
+    | value when value.ValueKind = JsonValueKind.Object && value.TryGetProperty("Fields") |> fst ->
+        Some(names (value.GetProperty("Fields").[0]))
+    | other -> failtestf "unexpected ServedApis shape: %s" (other.GetRawText())
+
+/// A composition of the probe module, through the real `ServerApp.addModule`:
+/// with or without its typed API, and with or without a handler the
+/// composition cannot read. Returns what the accessible-modules answer names
+/// and whether the probe API's route resolves.
+let private observeModuleApis (config: ServerConfig) (withApi: bool) (withOpaque: bool) = async {
+    let probe =
+        ServerModule.create "Probe"
+        |> fun m ->
+            if withApi then
+                m |> ServerModule.withGuardedApi (fun _ -> probeApi)
+            else
+                m
+        |> fun m ->
+            if withOpaque then
+                m |> ServerModule.withHandlers [ route "/probe/raw" >=> text "raw" ]
+            else
+                m
+
+    let app = ServerApp.empty |> ServerApp.addModule probe
+    let served = ServerApp.servedModuleApis app.ModuleClassifiedRoutes []
+
+    let config = {
+        config with
+            ModuleNames = app.ModuleNames
+    }
+
+    let register (services: IServiceCollection) =
+        services.AddSingleton<PlatformApiHandler.ServedModuleApis>(served) |> ignore
+
+    let! results =
+        postAllWith register (composedRouterWith config app.Handlers [] NoNotifications) [ accessiblePath; probePath ]
+
+    match results with
+    | [ (accessStatus, accessBody); (probeStatus, _) ] ->
+        Expect.equal accessStatus HttpStatusCode.OK "AccessibilityApi is always mounted"
+        use doc = JsonDocument.Parse accessBody
+        return servedApisOf doc.RootElement, probeStatus <> HttpStatusCode.NotFound
+    | other -> return failtestf "expected two responses, got %A" other
+}
+
+[<Tests>]
+let servedSurfaceTests =
+    testList "Phase 1442 — the shell calls only the APIs its deployment mounts" [
+
+        test "the server predicate for the stream is 'notifications are on'" {
+            Expect.isFalse (BuildRouteHandlers.notificationsMounted NoNotifications) "off"
+            Expect.isFalse (BuildRouteHandlers.notificationsMounted NoNotificationsExplicit) "explicitly off"
+            Expect.isTrue (BuildRouteHandlers.notificationsMounted InMemoryNotifications) "on"
+        }
+
+        testAsync "the stream: the advertisement equals the mount, off and on" {
+            for mode in [ NoNotifications; NoNotificationsExplicit; InMemoryNotifications ] do
+                let! advertised, mounted = observeNotifications mode
+                Expect.equal advertised mounted (sprintf "%A: PlatformInfo says what the router mounts" mode)
+
+            let! off, _ = observeNotifications NoNotifications
+            let! on, _ = observeNotifications InMemoryNotifications
+            Expect.isFalse off "off: not served"
+            Expect.isTrue on "on: served"
+        }
+
+        testAsync "module APIs: a guarded API is named where it is mounted, and none is named where none is" {
+            let! named, mounted = observeModuleApis ServerConfig.defaults true false
+            Expect.isTrue mounted "the guarded API's route resolves"
+            Expect.equal named (Some [ "ProbeLibraryApi" ]) "and the answer names it"
+
+            let! namedNone, mountedNone = observeModuleApis ServerConfig.defaults false false
+            Expect.isFalse mountedNone "no API, no route"
+            Expect.equal namedNone (Some []) "and the answer is a definite 'none'"
+        }
+
+        testAsync "module APIs: where a handler the composition cannot read is mounted, the answer is 'not known'" {
+            let! named, _ = observeModuleApis ServerConfig.defaults false true
+            Expect.isNone named "an opaque handler could serve any route: not known, so the client asks"
+
+            let! namedWithApi, mounted = observeModuleApis ServerConfig.defaults true true
+            Expect.isTrue mounted "the guarded API still resolves"
+            Expect.isNone namedWithApi "and the answer is still 'not known'"
+        }
+
+        testAsync "module APIs: a signed-out caller of a deployment that requires sign-in learns none" {
+            let signInRequired = {
+                ServerConfig.defaults with
+                    Surfaces = [ SurfaceProfile.individual ]
+            }
+
+            let! named, _ = observeModuleApis signInRequired true false
+            Expect.isNone named "nothing about the deployment's module APIs before sign-in"
+        }
+
+        test "module APIs: a caller learns only the APIs of modules they may open" {
+            let served: PlatformApiHandler.ServedModuleApis = {
+                ByModule = [ "Open", [ "OpenApi" ]; "Closed", [ "ClosedApi" ] ]
+                Opaque = false
+            }
+
+            Expect.equal
+                (PlatformApiHandler.ServedModuleApis.answerFor [ "Open" ] served)
+                (Some [ "OpenApi" ])
+                "the closed module's API is never reported"
+
+            Expect.equal
+                (PlatformApiHandler.ServedModuleApis.answerFor [ "Open" ] { served with Opaque = true })
+                None
+                "opaque: not known"
+        }
     ]

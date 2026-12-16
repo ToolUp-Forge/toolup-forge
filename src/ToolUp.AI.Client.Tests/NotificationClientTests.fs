@@ -228,4 +228,63 @@ let tests =
 
                 // Leave the singleton quiescent for any later test module.
                 NotificationClient.reset ())
+
+        // Phase 1442 — the stream follows the server's answer. Each case
+        // counts from the instances already made, and the last leaves the
+        // answer at `Served`, which opens exactly as a fresh tab does.
+        testCase
+            "while the shell waits for the server's answer, a subscriber opens nothing and still hears local notices"
+            (fun () ->
+                let before = instanceCount ()
+                let heard = ResizeArray<NotificationEnvelope>()
+                NotificationClient.setServerStream NotificationClient.ServerStream.Awaited
+                let dispose = NotificationClient.subscribe heard.Add
+
+                Expect.equal (instanceCount ()) before "nothing is requested while the answer is not in"
+                publish (Notification.DataRefreshed("Things", "local"))
+                Expect.equal heard.Count 1 "a local notice still reaches the subscriber"
+
+                NotificationClient.setServerStream NotificationClient.ServerStream.Assumed
+
+                Expect.equal
+                    (instanceCount ())
+                    (before + 1)
+                    "an answer that could not be read opens the stream as today"
+
+                dispose ()
+                NotificationClient.reset ())
+
+        testCase "the answer 'served' opens the stream for a subscriber that waited" (fun () ->
+            let before = instanceCount ()
+            NotificationClient.setServerStream NotificationClient.ServerStream.Awaited
+            let dispose = NotificationClient.subscribe ignore
+
+            Expect.equal (instanceCount ()) before "waiting"
+            NotificationClient.setServerStream NotificationClient.ServerStream.Served
+            Expect.equal (instanceCount ()) (before + 1) "served: opened once"
+
+            dispose ()
+            NotificationClient.reset ())
+
+        testCase "the answer 'not served' never opens it, on a reconnect, a new subscriber or a later wait" (fun () ->
+            let before = instanceCount ()
+            let heard = ResizeArray<NotificationEnvelope>()
+            NotificationClient.setServerStream NotificationClient.ServerStream.NotServed
+            let dispose = NotificationClient.subscribe heard.Add
+
+            NotificationClient.reconnect ()
+            let second = NotificationClient.subscribe ignore
+            NotificationClient.setServerStream NotificationClient.ServerStream.Awaited
+            NotificationClient.setServerStream NotificationClient.ServerStream.Assumed
+
+            Expect.equal (instanceCount ()) before "no request to a server that serves no stream"
+            publish (Notification.DataRefreshed("Things", "local"))
+            Expect.equal heard.Count 1 "a local notice still reaches the subscriber"
+
+            NotificationClient.setServerStream NotificationClient.ServerStream.Served
+            Expect.equal (instanceCount ()) (before + 1) "a later answer that it is served opens it"
+
+            second ()
+            dispose ()
+            NotificationClient.reset ())
     ]

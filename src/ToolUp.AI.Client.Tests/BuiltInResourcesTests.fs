@@ -271,9 +271,27 @@ let private platformRefreshed =
 
 let private teamRefreshed = Notification.DataRefreshed("KnowledgeBase", "team")
 
+/// A module context carrying the shell's served-API answer: `None` is "not
+/// known", `Some names` the route type names this deployment serves.
+let private servingContext (served: string list option) : ClientModuleContext = {
+    ClientModuleContext.empty with
+        ServedApis = served
+}
+
+/// The platform library's route type name, as the server records it.
+let private platformLibrary = "IPlatformKnowledgeApi"
+
+/// A reply that says the deployment has no such route.
+let private notFound: exn =
+    ToolUp.Remoting.Client.ProxyRequestException({ StatusCode = 404; ResponseBody = "" }, "Not Found", "")
+
+/// A reply that failed for another reason.
+let private serverError: exn =
+    ToolUp.Remoting.Client.ProxyRequestException({ StatusCode = 500; ResponseBody = "" }, "boom", "")
+
 let private knowledgeAdminTests =
     testList "Platform knowledge admin" [
-        let m0, _ = PlatformKnowledgeAdminUI.init ()
+        let m0, _ = PlatformKnowledgeAdminUI.init ClientModuleContext.empty
 
         testCase "a fresh model lists the library-refreshed listener" (fun () ->
             Expect.equal
@@ -288,6 +306,49 @@ let private knowledgeAdminTests =
                     notify teamRefreshed))
                 [ PlatformKnowledgeAdminUI.RefreshDocs ]
                 "one re-read")
+
+        testCase "where the deployment serves no platform library, it neither reads nor listens (Phase 1442)" (fun () ->
+            let m, steps = PlatformKnowledgeAdminUI.init (servingContext (Some []))
+
+            Expect.isEmpty steps "no first read"
+            Expect.equal m.Library ApiServed.NotServed "the module knows there is none"
+            Expect.isEmpty (keysOf (PlatformKnowledgeAdminUI.resources m)) "no listener")
+
+        testCase "where it serves one, it reads and listens as before (Phase 1442)" (fun () ->
+            let m, steps =
+                PlatformKnowledgeAdminUI.init (servingContext (Some [ platformLibrary ]))
+
+            Expect.equal steps.Length 1 "the first read"
+            Expect.equal m.Library ApiServed.Served "served"
+            Expect.equal (keysOf (PlatformKnowledgeAdminUI.resources m)) [ [ "library-refreshed" ] ] "the listener")
+
+        testCase
+            "where it is not known, a 404 to the first read means none, shown plainly and never asked again (Phase 1442)"
+            (fun () ->
+                let m, steps = PlatformKnowledgeAdminUI.init ClientModuleContext.empty
+
+                Expect.equal steps.Length 1 "the first read, as today"
+                Expect.equal m.Library ApiServed.NotKnown "not known"
+
+                let reply = PlatformKnowledgeAdminUI.docsAnswer (Error notFound)
+                Expect.equal reply PlatformKnowledgeAdminUI.LibraryNotServed "a 404 is an answer, not a failure"
+
+                let after, next = PlatformKnowledgeAdminUI.update reply m
+                Expect.isEmpty next "no further request"
+                Expect.equal after.Library ApiServed.NotServed "none here"
+                Expect.equal after.Documents Remote.NotAsked "not an error, and nothing to load"
+                Expect.isEmpty (keysOf (PlatformKnowledgeAdminUI.resources after)) "the listener is dropped"
+
+                let refreshed, again =
+                    PlatformKnowledgeAdminUI.update PlatformKnowledgeAdminUI.RefreshDocs after
+
+                Expect.isEmpty again "a refresh asks nothing of a deployment that has none"
+                Expect.equal refreshed.Library ApiServed.NotServed "still none")
+
+        testCase "any other failure of the first read is still an error (Phase 1442)" (fun () ->
+            match PlatformKnowledgeAdminUI.docsAnswer (Error serverError) with
+            | PlatformKnowledgeAdminUI.DocsLoaded(Error _) -> ()
+            | other -> failtestf "a 500 is an error, got %A" other)
 
         testCase "the built-in declares its listing" (fun () ->
             Expect.equal
@@ -339,6 +400,47 @@ let private knowledgeBaseTests =
                 (keysOf (KnowledgeBaseView.resources failed))
                 [ [ "documents" ]; [ "platform-library" ] ]
                 "both, after the failure as before it")
+
+        testCase
+            "where the deployment serves no platform library, the module lists only its documents (Phase 1442)"
+            (fun () ->
+                let m, steps = ClientModel.init (servingContext (Some []))
+
+                Expect.equal m.PlatformLibrary ApiServed.NotServed "the module knows there is none"
+                Expect.equal (keysOf (KnowledgeBaseView.resources m)) [ [ "documents" ] ] "no library listener"
+                Expect.equal steps [ Then(ClientModel.LoadAIContext(Start())) ] "and no library read")
+
+        testCase "where it serves one, both listeners, as before (Phase 1442)" (fun () ->
+            let m, _ = ClientModel.init (servingContext (Some [ platformLibrary ]))
+
+            Expect.equal m.PlatformLibrary ApiServed.Served "served"
+
+            Expect.equal (keysOf (KnowledgeBaseView.resources m)) [ [ "documents" ]; [ "platform-library" ] ] "both")
+
+        testCase
+            "where it is not known, a 404 means none: shown plainly, never as an error, and not asked again (Phase 1442)"
+            (fun () ->
+                Expect.equal m0.PlatformLibrary ApiServed.NotKnown "an empty context does not know"
+
+                let reply = ClientModel.platformDocumentsAnswer (Error notFound)
+                Expect.equal reply ClientModel.PlatformLibraryNotServed "a 404 is an answer, not a failure"
+
+                let after, next = ClientModel.update reply m0
+                Expect.isEmpty next "no further request"
+                Expect.equal after.PlatformLibrary ApiServed.NotServed "none here"
+                Expect.isNone after.PlatformDocsLoadError "not an error"
+                Expect.equal (keysOf (KnowledgeBaseView.resources after)) [ [ "documents" ] ] "the listener is dropped"
+
+                let reloaded, again =
+                    ClientModel.update (ClientModel.LoadPlatformDocuments(Start())) after
+
+                Expect.isEmpty again "a reload asks nothing of a deployment that has none"
+                Expect.isFalse reloaded.PlatformDocsLoading "and shows no spinner")
+
+        testCase "any other failure of the library read is still an error (Phase 1442)" (fun () ->
+            match ClientModel.platformDocumentsAnswer (Error serverError) with
+            | ClientModel.PlatformDocumentsLoadFailed _ -> ()
+            | other -> failtestf "a 500 is an error, got %A" other)
     ]
 
 let private factBrowseTests =
