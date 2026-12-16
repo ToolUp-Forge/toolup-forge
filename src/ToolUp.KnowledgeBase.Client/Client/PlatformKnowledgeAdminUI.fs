@@ -294,15 +294,10 @@ let private adminPanel (msgs: KnowledgeAdminMessages) (model: Model) (dispatch: 
 /// list. The admin who acts reloads locally (`loadDocs ()` in `update`);
 /// this covers the cross-session case.
 let private libraryRefreshed: Subscription<Msg> =
-    Subscription(
-        "platform-knowledge-admin.library-refreshed",
-        fun dispatch ->
-            NotificationClient.subscribe (fun envelope ->
-                match envelope.Notification with
-                | Notification.DataRefreshed("PlatformKnowledgeBase", _) -> dispatch RefreshDocs
-                | _ -> ())
-            |> FsReact.createDisposable
-    )
+    NotificationClient.listen "platform-knowledge-admin.library-refreshed" (fun envelope ->
+        match envelope.Notification with
+        | Notification.DataRefreshed("PlatformKnowledgeBase", _) -> Some RefreshDocs
+        | _ -> None)
 
 /// What the module listens to: the library refresh, while the module is
 /// open.

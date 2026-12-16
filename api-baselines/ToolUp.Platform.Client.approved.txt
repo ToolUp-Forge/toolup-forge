@@ -4126,6 +4126,8 @@ ToolUp.Platform.NotAuthorisedMode+Tags (class)
 ToolUp.Platform.NotAuthorisedMode+Tags.CustomNotAuthorised : System.Int32 (literal)
 ToolUp.Platform.NotAuthorisedMode+Tags.DefaultNotAuthorised : System.Int32 (literal)
 ToolUp.Platform.NotificationClient (class)
+ToolUp.Platform.NotificationClient.listenCustom`2(System.String, System.String, Microsoft.FSharp.Core.FSharpFunc`2[payload, msg]) : ToolUp.Platform.Subscription`1[msg]
+ToolUp.Platform.NotificationClient.listen`1(System.String, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.NotificationEnvelope, Microsoft.FSharp.Core.FSharpOption`1[msg]]) : ToolUp.Platform.Subscription`1[msg]
 ToolUp.Platform.NotificationClient.onConnectionOpened(Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.Unit]) : Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.Unit]
 ToolUp.Platform.NotificationClient.publishLocal(ToolUp.Platform.NotificationEnvelope) : System.Void
 ToolUp.Platform.NotificationClient.reconnect() : System.Void
