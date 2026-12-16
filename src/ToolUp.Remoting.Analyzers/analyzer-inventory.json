@@ -493,6 +493,7 @@
       "rule": "TUA003",
       "reason": "Compose-time factories probe the extension and migrate once before the store is handed out.",
       "sites": {
+        "src/KnowledgeStores/Postgres/PostgresKnowledgeChunkStore.fs": 2,
         "src/VectorStores/Pgvector/PgvectorVectorStore.fs": 2
       }
     },

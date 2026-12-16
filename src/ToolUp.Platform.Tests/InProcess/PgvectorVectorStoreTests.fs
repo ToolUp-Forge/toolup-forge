@@ -12,6 +12,7 @@ open ToolUp.Platform.Infra
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Testing
+open ToolUp.Platform.Tests.Contracts
 
 // ─── Phase 507 — Pgvector IVectorStore test pack ─────────────────────
 //
@@ -1689,6 +1690,21 @@ let private phase968LiveTests (connectionString: string) =
                 create connectionString options (Some Logger.silent) |> ignore)
     ]
 
+/// A fresh table per case; each open is a new store over it, so the batch
+/// pack's reopen reads back what an earlier instance wrote.
+let private batchHarness (connectionString: string) () : IVectorStoreBatchContract.VectorStoreHarness =
+    let options = {
+        PgvectorOptions.forDimensions 8 with
+            Table = freshTableName ()
+    }
+
+    {
+        Dimensions = options.Dimensions
+        Open = fun () -> create connectionString options (Some Logger.silent)
+        Close = fun store -> (store :?> IDisposable).Dispose()
+        Dispose = fun () -> dropTable connectionString options.Table
+    }
+
 let private liveTests (connectionString: string) =
     let makeStore = makeStoreWith connectionString 8
 
@@ -1959,6 +1975,7 @@ let private liveTests (connectionString: string) =
                 dropTable connectionString table
         }
 
+        IVectorStoreBatchContract.tests "PgvectorVectorStore" (batchHarness connectionString)
         phase892LiveTests connectionString
         phase939LiveTests connectionString
         phase964LiveTests connectionString

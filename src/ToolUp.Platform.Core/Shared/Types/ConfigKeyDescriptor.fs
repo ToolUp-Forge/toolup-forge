@@ -3331,7 +3331,7 @@ let keys: ConfigKey list = [
     {
         EnvVar = Names.pgvectorConnectionString
         Description =
-            "Test- and benchmark-only: PostgreSQL (pgvector) connection string; when set, arms the live pgvector legs of the vector-store pack and the RAG load benchmark."
+            "Test- and benchmark-only: PostgreSQL (pgvector) connection string; when set, arms the live pgvector legs of the vector-store and knowledge-store packs and the RAG load benchmark."
         Kind = ConfigKeyKind.StringKey None
         IsSecret = true
         Category = ToolingCategory

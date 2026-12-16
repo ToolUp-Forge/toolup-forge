@@ -903,4 +903,55 @@ let tests =
                         Some(sprintf "%s: %s %s" case.Name (ex.GetType().Name) ex.Message))
 
             Expect.isEmpty threw (sprintf "the extracted model threw:\n  %s" (String.concat "\n  " threw))
+
+        testCase "a passage the witness admits is the model's add_chunk of a passing chunk"
+        <| fun () ->
+            // `tryAddChunk` sits in front of `addChunk`, which the model
+            // proves `add_chunk_preserves_admissible` over. So the
+            // differential is: every passage it admits becomes exactly the
+            // chunk the model's `add_chunk` would carry with a passing gate,
+            // and every passage it refuses leaves both values untouched.
+            let scope = ToolUp.Platform.ResolvedScope.anonymous
+
+            let verdicts = [
+                ModelInput.disclosePassage scope "c-1" "a document passage" (Some "a.pdf") UntrustedDocument
+                ModelInput.disclosePassage scope "c-2" "a committed narrative" None PlatformAuthored
+                ModelInput.disclosePassage scope "" "unnamed" None UntrustedDocument
+                PassageRefused("c-3", "withheld")
+                PassageAdmitted {
+                    ChunkId = "c-4"
+                    Text = "admitted elsewhere"
+                    Source = None
+                    Framing = UntrustedDocument
+                    Scope = "elsewhere"
+                }
+            ]
+
+            let production, model =
+                verdicts
+                |> List.fold
+                    (fun (input, proved) verdict ->
+                        match ModelInput.tryAddChunk scope verdict input with
+                        | Ok next ->
+                            let added = List.last next.Chunks
+                            next, Proved.add_chunk (toModelChunk added) proved
+                        | Error _ -> input, proved)
+                    (ModelInput.empty, Proved.empty)
+
+            Expect.equal
+                (production.Chunks |> List.map _.ChunkId)
+                [ "c-1"; "c-2" ]
+                "only the two passages admitted for this scope entered"
+
+            Expect.equal
+                (production.Chunks |> List.map toModelChunk)
+                model.input_chunks
+                "production's chunks are the model's, field for field"
+
+            Expect.isFalse (Proved.has_failed_gates model) "the model sees no failed gate"
+            Expect.isFalse (ModelInput.hasFailedGates production) "and neither does production"
+
+            Expect.isTrue
+                (production.Chunks |> List.forall (fun c -> c.GateResult = GatePassed))
+                "every admitted passage carries a passing gate, never NotGated"
     ]

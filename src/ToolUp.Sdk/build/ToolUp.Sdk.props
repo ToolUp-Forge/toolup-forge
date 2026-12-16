@@ -152,6 +152,7 @@
     <ToolUpHostsVersion Condition="'$(ToolUpHostsVersion)' == ''">0.39.14</ToolUpHostsVersion>
     <ToolUpIngestionQueuesVersion Condition="'$(ToolUpIngestionQueuesVersion)' == ''">0.39.13</ToolUpIngestionQueuesVersion>
     <ToolUpJobSchedulersVersion Condition="'$(ToolUpJobSchedulersVersion)' == ''">0.40.6</ToolUpJobSchedulersVersion>
+    <ToolUpKnowledgeStoresVersion Condition="'$(ToolUpKnowledgeStoresVersion)' == ''">0.1.0-alpha</ToolUpKnowledgeStoresVersion>
     <ToolUpMediaVersion Condition="'$(ToolUpMediaVersion)' == ''">0.39.13</ToolUpMediaVersion>
     <ToolUpMetricsVersion Condition="'$(ToolUpMetricsVersion)' == ''">0.39.13</ToolUpMetricsVersion>
     <ToolUpModelProvidersVersion Condition="'$(ToolUpModelProvidersVersion)' == ''">0.39.13</ToolUpModelProvidersVersion>
@@ -288,6 +289,7 @@
     <PackageVersion Include="ToolUp.KnowledgeBase.Client" Version="$(ToolUpSdkVersion)" />
     <PackageVersion Include="ToolUp.KnowledgeBase.Core" Version="$(ToolUpSdkVersion)" />
     <PackageVersion Include="ToolUp.KnowledgeBase.Server" Version="$(ToolUpSdkVersion)" />
+    <PackageVersion Include="ToolUp.KnowledgeStores.Postgres" Version="$(ToolUpKnowledgeStoresVersion)" />
     <PackageVersion Include="ToolUp.Media.CloudTranscode" Version="$(ToolUpMediaVersion)" />
     <PackageVersion Include="ToolUp.Media.FFmpeg" Version="$(ToolUpMediaVersion)" />
     <PackageVersion Include="ToolUp.MediaLibrary" Version="$(ToolUpMediaVersion)" />

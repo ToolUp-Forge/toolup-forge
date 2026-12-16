@@ -90,6 +90,7 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS toolup_facts_span_idx ON toolup_facts (s
 CREATE TABLE IF NOT EXISTS toolup_facts_taint (scope text NOT NULL, fact_id text NOT NULL, node text NOT NULL, PRIMARY KEY (scope, fact_id));
 ALTER TABLE toolup_facts ADD COLUMN IF NOT EXISTS disclosure text NULL;
 ALTER TABLE toolup_facts ADD COLUMN IF NOT EXISTS period_label text NULL;
+CREATE INDEX CONCURRENTLY IF NOT EXISTS toolup_facts_cite_idx ON toolup_facts (scope, fact_id) INCLUDE (disclosure, is_head);
 ```
 
 **The row read's columns.** `disclosure` (`Disclosure.toString` of the
@@ -192,6 +193,20 @@ table any release wrote reads correctly.
 - **It costs a write nothing measurable** and the table 0.4% (1.2 MB over
   175,200 rows, because B-tree deduplication stores each scope, metric and
   period length once; 7.1 MB if every period's length were distinct).
+
+**The citation index.** `toolup_facts_cite_idx` keys each fact by its scope
+and id and carries its `disclosure` and `is_head`: what a citation join reads
+of a cited fact, so the join (`ToolUp.KnowledgeStores.Postgres`'s hybrid
+search) is an index-only scan with no heap fetch. It names the row read's
+`disclosure` column, so `AutoMigrate` builds it after adding that column, and
+`CONCURRENTLY`, so a populated table keeps taking writes while it builds. A
+build that fails is reported through `Trace` and the store starts: the join
+then reads each cited fact from the heap. A `VerifyOnly` deployment builds it
+out of band with the statement above; the knowledge store builds the same
+index under the same name when it is composed over the fact table, so
+whichever starts first builds it. It is keyed as the primary key is, so the
+planner may answer a lookup by id through either; both probe one row by key,
+and each write maintains one more B-tree.
 
 `payload` is the fact exactly as `BlobFactStore` serialises it; every other
 column is a projection of that payload, written in the same row. Valid and

@@ -342,6 +342,18 @@ module Sql =
         $"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS period_label text NULL"
     ]
 
+    /// The name of the index a citation join reads.
+    let citationIndexName (table: string) = table + "_cite_idx"
+
+    /// The index a citation join reads a cited fact through: keyed by the
+    /// fact's scope and id, carrying its classification and whether it is
+    /// still the head of its lineage, so the join reads no heap page. It
+    /// names the row read's `disclosure` column, so it is built after that
+    /// column exists, and concurrently, so a populated table keeps taking
+    /// writes while it builds.
+    let citationIndex (table: string) =
+        $"CREATE INDEX CONCURRENTLY IF NOT EXISTS {citationIndexName table} ON {table} (scope, fact_id) INCLUDE (disclosure, is_head)"
+
     /// How many of the row read's two columns the table `@table` has.
     let internal rowColumnCount =
         "SELECT count(*)::int FROM pg_attribute WHERE attrelid = to_regclass(@table) AND attname IN ('disclosure', 'period_label') AND attnum > 0 AND NOT attisdropped"
@@ -2547,6 +2559,20 @@ module PostgresFactStore =
             | _ -> async.Return present
 
         let rowColumns = present = 2
+
+        if rowColumns && options.SchemaMode = AutoMigrate then
+            try
+                use cmd = Sql.schemaCommand dataSource (Sql.citationIndex options.Table)
+                let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+                ()
+            with ex ->
+                Diagnostics.Trace.TraceWarning(
+                    sprintf
+                        "[PostgresFactStore] Index '%s' on table '%s' could not be built (%s): a citation join reads each cited fact from the table's heap. Build it with the DDL in the companion README (drop an invalid one first) and restart."
+                        (Sql.citationIndexName options.Table)
+                        options.Table
+                        ex.Message
+                )
 
         if not rowColumns then
             Diagnostics.Trace.TraceWarning(

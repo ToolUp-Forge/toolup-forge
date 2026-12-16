@@ -9,12 +9,12 @@ Feliz.AgGrid 66/695
 Feliz.AgGrid.Enterprise 45/667
 InterPlatform 1708/3097
 ToolUp.AI.Client 190/793
-ToolUp.AI.Core 519/1102
+ToolUp.AI.Core 540/1139
 ToolUp.AI.McpHost 142/245
 ToolUp.AI.SampleClientTool.Client 1/2
 ToolUp.AI.SampleClientTool.Core 4/12
 ToolUp.AI.SampleClientTool.Server 3/4
-ToolUp.AI.Server 1174/1940
+ToolUp.AI.Server 1181/1949
 ToolUp.AI.UiAwareness.Client 6/8
 ToolUp.AI.UiAwareness.Core 6/7
 ToolUp.AI.UiAwareness.Server 6/9
@@ -91,7 +91,7 @@ ToolUp.EntityStores.Postgres 11/17
 ToolUp.Experiments.Core 9/41
 ToolUp.Experiments.Server 5/10
 ToolUp.ExternalCompute.Http 100/144
-ToolUp.FactStores.Postgres 159/253
+ToolUp.FactStores.Postgres 161/255
 ToolUp.Facts.Client 53/123
 ToolUp.Facts.Core 713/1330
 ToolUp.Facts.Presentation 178/279
@@ -117,6 +117,7 @@ ToolUp.JobSchedulers.Quartz 34/43
 ToolUp.KnowledgeBase.Client 58/396
 ToolUp.KnowledgeBase.Core 216/497
 ToolUp.KnowledgeBase.Server 336/584
+ToolUp.KnowledgeStores.Postgres 123/189
 ToolUp.Media.CloudTranscode 2/3
 ToolUp.Media.FFmpeg 13/33
 ToolUp.MediaLibrary 279/658
