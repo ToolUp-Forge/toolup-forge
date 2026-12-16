@@ -17,6 +17,14 @@ open ToolUp.Platform.Audit
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Jobs
 
+/// The wording a read with no reader's locale is worded in: the SDK's seed in
+/// its default locale.
+let private defaultWording: NarrativeNoteWording = {
+    Translations = DeploymentTranslations.sdk.Translations
+    Locale = I18nDefaults.defaultFallback
+    Fallback = I18nDefaults.defaultFallback
+}
+
 module CitationGates = ToolUp.Platform.Tests.CitationGates
 
 // ─── The Docx narrative egress path, through the handler ─────────────
@@ -173,6 +181,7 @@ let private apiOver (renderer: IReportRenderer) (gate: ICitationDisclosureGate o
     match gate with
     | Some gate ->
         ReportApiHandler.createWithDisclosureGate
+            defaultWording
             gate
             "operator"
             templates
@@ -181,7 +190,16 @@ let private apiOver (renderer: IReportRenderer) (gate: ICitationDisclosureGate o
             audit
             ReportApiConfig.defaults
             (resolvedShard scopeId)
-    | None -> ReportApiHandler.create "operator" templates registry storeBlob audit ReportApiConfig.defaults scopeId
+    | None ->
+        ReportApiHandler.create
+            defaultWording
+            "operator"
+            templates
+            registry
+            storeBlob
+            audit
+            ReportApiConfig.defaults
+            scopeId
 
 let private renderThroughApi (api: IReportApi) (values: Map<string, PlaceholderValue>) =
     match api.Render(anchorTemplate.Id, values) |> Async.RunSynchronously with
@@ -308,6 +326,7 @@ let private digestRun (document: NarrativeDocument) (disclosure: (ICitationDiscl
             Disclosure = disclosure
             PublicBaseUrl = None
             Audiences = None
+            NoteWording = defaultWording
         }
 
     let result =
@@ -359,6 +378,7 @@ let private ungatedMarkdownApi () =
     templates.Seed(scopeId, markdownAnchor)
 
     ReportApiHandler.create
+        defaultWording
         "operator"
         templates
         (ReportingCompose.buildDefaultRegistry ())
@@ -417,6 +437,7 @@ let private gatedMarkdownApi (gate: ICitationDisclosureGate) (principal: string)
     templates.Seed(scopeId, markdownAnchor)
 
     ReportApiHandler.createWithDisclosureGate
+        defaultWording
         gate
         principal
         templates

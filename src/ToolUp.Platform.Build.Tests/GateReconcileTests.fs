@@ -272,9 +272,13 @@ let tests =
             }
 
             test "every finding names the section it read: this machine's, or the primary when it has none" {
-                let section = snd (parsed ()).Sections.Head
+                // The primary is the section with the most green full-lane runs, not the first listed.
+                let primaryLabel, section =
+                    match GateManifest.primarySection (parsed ()) with
+                    | Some primary -> primary
+                    | None -> failtest "gate-timings.json has a primary section"
+
                 let other = "00000000"
-                let primaryLabel = fst (parsed ()).Sections.Head
 
                 let twoSections =
                     GateManifest.renderTimings {

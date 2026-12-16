@@ -21,6 +21,14 @@ open ToolUp.Platform.Narrative
 open ToolUp.Platform.VectorKnowledgeTypes
 open ToolUp.Platform.Infra
 
+/// The wording a read with no reader's locale is worded in: the SDK's seed in
+/// its default locale.
+let private defaultWording: ToolUp.Platform.Compose.NarrativeNoteWording = {
+    Translations = ToolUp.Platform.Compose.DeploymentTranslations.sdk.Translations
+    Locale = I18nDefaults.defaultFallback
+    Fallback = I18nDefaults.defaultFallback
+}
+
 module CitationGates = ToolUp.Platform.Tests.CitationGates
 
 // ─── The deck-export seam ────────────────────────────────────────────
@@ -141,6 +149,7 @@ let private deckRendererClaimingPptx =
 let private renderThrough (registry: RendererRegistry) (format: TemplateFormat) = async {
     let api =
         ReportApiHandler.create
+            defaultWording
             "user-647"
             (storeWith (templateOf format))
             registry
@@ -731,6 +740,7 @@ let bundleTests =
 
             let bundle =
                 NarrativeExportBundle.createWithDisclosureGate
+                    defaultWording
                     (ToolUp.Platform.Compose.CitationDisclosure.ofFactGate gate)
                     "principal-650"
                     svgRenderer
@@ -766,6 +776,7 @@ let bundleTests =
 
             let gated =
                 NarrativeExportBundle.createWithDisclosureGate
+                    defaultWording
                     (ToolUp.Platform.Compose.CitationDisclosure.ofFactGate gate)
                     "principal-650"
                     svgRenderer
@@ -783,7 +794,8 @@ let bundleTests =
             // Nothing can clear a citation for export with no gate composed,
             // so the bundle carries no cited figure, as every other door.
             let bundle =
-                NarrativeExportBundle.create svgRenderer factDocument |> Async.RunSynchronously
+                NarrativeExportBundle.create defaultWording svgRenderer factDocument
+                |> Async.RunSynchronously
 
             Expect.isFalse
                 (metricValues bundle.Document |> List.contains "1200000")
@@ -804,7 +816,8 @@ let bundleTests =
             let plain = bundleDocument
 
             let bundle =
-                NarrativeExportBundle.create svgRenderer plain |> Async.RunSynchronously
+                NarrativeExportBundle.create defaultWording svgRenderer plain
+                |> Async.RunSynchronously
 
             Expect.equal
                 bundle
@@ -822,6 +835,7 @@ let bundleTests =
 
                 let bundle =
                     NarrativeExportBundle.createWithDisclosureGate
+                        defaultWording
                         gate
                         "principal-other"
                         svgRenderer
@@ -848,6 +862,7 @@ let bundleTests =
 
                 let bundle =
                     NarrativeExportBundle.createWithDisclosureGate
+                        defaultWording
                         gate
                         "principal-650"
                         svgRenderer
@@ -871,6 +886,7 @@ let bundleTests =
             for kind, citation in CitationGates.nonFactKinds do
                 let bundle =
                     NarrativeExportBundle.createWithDisclosureGate
+                        defaultWording
                         gate
                         "principal-650"
                         svgRenderer
@@ -888,6 +904,7 @@ let bundleTests =
 
             let bundle =
                 NarrativeExportBundle.createWithDisclosureGate
+                    defaultWording
                     gate
                     "principal-650"
                     svgRenderer

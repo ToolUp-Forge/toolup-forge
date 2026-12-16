@@ -211,14 +211,38 @@ type RemoteEffect<'msg> =
     /// cases above in the module's own message type.
     | Child of ChildEffect<'msg>
 
+/// The identity of a subscription: its site label and, for a module's
+/// subscription as the shell lists it, the module, the incarnation that
+/// listed it and the module's own subscription. A non-generic base, so
+/// equality is one type test that both hosts honour.
+[<AllowNullLiteral>]
+type SubscriptionSite(site: string, child: ChildValue option) =
+    inherit LegacySite(site)
+
+    /// The module that listed the subscription, its incarnation and its own
+    /// subscription; `None` for a subscription the shell lists itself.
+    member _.Child = child
+
+    override _.Equals(other: obj) =
+        match other with
+        | :? SubscriptionSite as that -> site = that.Site && child = that.Child
+        | _ -> false
+
+    override _.GetHashCode() = hash site
+
 /// A long-lived source of messages the model lists as a resource (a
 /// browser event listener, a notification stream, a heartbeat): the runtime
 /// starts it when its key appears in the model's resources and stops it when
 /// the key goes. Compared by its site label, as a `LegacyEffect` is, so a
-/// relisted subscription under the same label keeps running.
+/// relisted subscription under the same label keeps running: the label must
+/// carry everything the subscription depends on. A module's subscription as
+/// the shell lists it is compared by its module and incarnation as well.
 [<Sealed>]
-type Subscription<'msg>(site: string, start: ('msg -> unit) -> System.IDisposable) =
-    inherit LegacySite(site)
+type Subscription<'msg> internal (site: string, child: ChildValue option, start: ('msg -> unit) -> System.IDisposable) =
+    inherit SubscriptionSite(site, child)
+
+    /// A source listed under `site`, started by `start`.
+    new(site: string, start: ('msg -> unit) -> System.IDisposable) = Subscription(site, None, start)
 
     /// Start the source; every message it emits goes through the callback,
     /// and the returned handle stops it.
@@ -228,10 +252,22 @@ type Subscription<'msg>(site: string, start: ('msg -> unit) -> System.IDisposabl
 [<RequireQualifiedAccess>]
 module Subscription =
 
-    /// A child's subscription in its parent's message type; the site label,
-    /// and so the identity, is kept.
+    /// A child's subscription in its parent's message type; the site label
+    /// and the module, and so the identity, are kept.
     let map (f: 'a -> 'b) (subscription: Subscription<'a>) : Subscription<'b> =
-        Subscription(subscription.Site, (fun emit -> subscription.Start(f >> emit)))
+        Subscription(subscription.Site, subscription.Child, (fun emit -> subscription.Start(f >> emit)))
+
+    /// A module's subscription as the shell lists it: compared by the
+    /// module, the incarnation that listed it and the module's own
+    /// subscription, and started by `start`, the shell's interpretation of
+    /// it, whatever key a host program lists it under.
+    let internal ofChild (child: ChildValue) (start: ('msg -> unit) -> System.IDisposable) : Subscription<'msg> =
+        let site =
+            match child.Value with
+            | :? LegacySite as own -> own.Site
+            | _ -> child.Id
+
+        Subscription(site, Some child, start)
 
 /// The effect shape's constructors, the interceptor registry and the
 /// performer.

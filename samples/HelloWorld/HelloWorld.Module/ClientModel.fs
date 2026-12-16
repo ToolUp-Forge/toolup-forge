@@ -9,6 +9,8 @@ open HelloWorld.Module.SharedTypes
 type Model = {
     Input: string
     LastResponse: string option
+    /// Seconds the page has been open, counted by the module's clock.
+    SecondsOpen: int
 #if DEBUG
     /// Phase 12c verification — when true, the view throws during
     /// render. Toggled by a Debug-only button. The boundary should
@@ -23,6 +25,7 @@ type Msg =
     | SubmitEcho of string
     | EchoSucceeded of EchoResponse
     | EchoFailed of string
+    | Tick
 #if DEBUG
     | TriggerThrow
 #endif
@@ -31,6 +34,7 @@ let init () : Model * Step<Msg, RemoteEffect<Msg>> list =
     {
         Input = ""
         LastResponse = None
+        SecondsOpen = 0
 #if DEBUG
         ShouldThrow = false
 #endif
@@ -66,6 +70,32 @@ let update (msg: Msg) (model: Model) : Model * Step<Msg, RemoteEffect<Msg>> list
                 LastResponse = Some(sprintf "Error: %s" err)
         },
         []
+    | Tick ->
+        {
+            model with
+                SecondsOpen = model.SecondsOpen + 1
+        },
+        []
 #if DEBUG
     | TriggerThrow -> { model with ShouldThrow = true }, []
 #endif
+
+/// The module's clock, held as a resource: one `Tick` a second while the
+/// page is open. The shell starts it when the page opens and stops it when
+/// another module is opened or the module is reset; its ticks reach
+/// `update` like any other message. The label is the subscription's
+/// identity, so it names everything the clock depends on (here, nothing).
+let clock: Subscription<Msg> =
+    Subscription(
+        "hello-world.clock",
+        fun dispatch ->
+            let timer = Fable.Core.JS.setInterval (fun () -> dispatch Tick) 1000
+
+            { new System.IDisposable with
+                member _.Dispose() = Fable.Core.JS.clearInterval timer
+            }
+    )
+
+/// What the module listens to: its clock, always.
+let resources (_: Model) : Map<ResourceKey, Subscription<Msg>> =
+    Map.ofList [ ResourceKey.constant "clock", clock ]

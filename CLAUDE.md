@@ -150,7 +150,7 @@ This rule retires when the upstream packages ship nullness annotations.
 
 ## Type erasure boundaries
 
-Type erasure (`box`/`unbox`) is contained in these sanctioned boundaries inside forge: (1) the runtime's child erasure behind `ClientModule.register` (`Fuaran.MVU`'s `ChildBody.eraseEffects`, which `register` calls inline and which holds the only cast); (2) `DataTypeDisplay.RenderSummary`, closed by Phase 817; (3) narrative `Component` block renderers; (4) `GridApiRegistry`; (5) `EntityStore` registrations; (6) `AuthUIProvider` handler dispatch; (7) `IDataMigrator.Migrate`; (8) `RemoteStream.subscribe`; (9) `ErasedCodec`; (10) `GeneratedDispatchRegistry`; (11) `GeneratedProxies`; (12) the job dispatcher's boxed statuses and the `LongRunning` bridges.
+Type erasure (`box`/`unbox`) is contained in these sanctioned boundaries inside forge: (1) the runtime's child erasure behind `ClientModule.register` (`Fuaran.MVU`'s `ChildBody.erase`, which `register` calls inline and which holds the only cast); (2) `DataTypeDisplay.RenderSummary`, closed by Phase 817; (3) narrative `Component` block renderers; (4) `GridApiRegistry`; (5) `EntityStore` registrations; (6) `AuthUIProvider` handler dispatch; (7) `IDataMigrator.Migrate`; (8) `RemoteStream.subscribe`; (9) `ErasedCodec`; (10) `GeneratedDispatchRegistry`; (11) `GeneratedProxies`; (12) the job dispatcher's boxed statuses and the `LongRunning` bridges.
 
 Fable/JS interop boxing (React dependency arrays, `isNull (box x)` probes, erased-type coercions in the AG Grid bindings) and `HttpContext.Items` stamps are idiomatic interop, not domain erasure, and don't count against this list. Module code outside these boundaries never sees type erasure.
 

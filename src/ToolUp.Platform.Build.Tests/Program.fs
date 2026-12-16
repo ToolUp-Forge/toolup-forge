@@ -88,8 +88,8 @@ let private registeredTests =
         // KillStaleProcesses stops only the esbuild under the
         // project's own node_modules; a decoy elsewhere survives. Real processes.
         StaleEsbuildTests.tests
-        FuaranCoResolutionTests.tests
-        FuaranReferenceScanTests.tests
+        FuaranOneVersionPerFamilyTests.tests
+        FuaranRuntimeBindingTests.tests
         GateManifestTests.tests
         // Every test project in the solution or on disk is a
         // VerifyAll pack or a named exclusion (the GateReconcile leg's go-red proof).

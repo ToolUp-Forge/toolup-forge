@@ -498,7 +498,7 @@ let tests =
                             Seconds = 884.8
                         }
                         {
-                            Name = "FuaranCoBuild"
+                            Name = "FuaranPublishedConsumerBuild"
                             Verdict = "pending"
                             Cases = None
                             Seconds = 0.2
