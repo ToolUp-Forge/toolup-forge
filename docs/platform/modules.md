@@ -463,9 +463,12 @@ shell lists your subscriptions beside its own and the runtime starts and stops t
   module, past the boot prefetch, with the shell itself on screen (not a signed-out caller behind the
   sign-in UI, which `NoAuthUI`, anonymous and claim-bearer callers never meet, and not the app refusal),
   not replaced by the no-active-team surface, one the caller may reach, and ready. A token arriving
-  shows the module and starts its subscriptions; a sign-out stops them at the next message. The shell mounts no other module's view, so a subscription runs exactly while your page is
-  on screen, as an effect hook in your view did. A module that is left keeps its state and stops
-  listening; on return its listing starts again from that state.
+  shows the module and starts its subscriptions; a sign-out stops them at the next message. The shell
+  mounts no other module's view, so a subscription runs while your page is the one on screen, as an
+  effect hook in your view did. One case differs: if your view throws, the error panel takes its place
+  and your subscriptions keep running behind it until the user presses Reload, which resets the module,
+  or leaves. A module that is left keeps its state and stops listening; on return its listing starts
+  again from that state.
 - **As your model lists them.** A key that appears starts its subscription and a key that goes stops
   it. A subscription is compared by its label, so a subscription relisted under the same key with the
   same label keeps running, and one whose label changed under a key is restarted. **The label is the

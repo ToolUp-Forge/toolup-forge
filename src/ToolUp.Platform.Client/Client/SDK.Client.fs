@@ -1184,9 +1184,9 @@ module Client =
     /// screen (neither the app refusal nor the sign-in UI in front of it), not
     /// replaced by the no-active-team surface, and one the caller may reach.
     /// The shell mounts no other module's view, so a live module's resources
-    /// run exactly while its view is on screen; the composition lists them
-    /// once its state is ready. A module that is left keeps its state and
-    /// lists nothing.
+    /// run while its page is on screen (its error panel included, until Reload
+    /// resets it); the composition lists them once its state is ready. A module
+    /// that is left keeps its state and lists nothing.
     let private moduleIsLive (config: ClientConfig) (modules: ErasedModule list) (model: Model) (moduleId: string) =
         moduleId = model.ActiveModuleId
         && model.InitPhase <> Prefetching
