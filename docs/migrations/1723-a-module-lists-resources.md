@@ -6,7 +6,9 @@
 
 A module can declare what it listens to (a timer, a browser listener, a stream) as a function of its
 model, `ClientModule.withResources`, and the shell starts and stops each `Subscription` as the model lists
-it while the module is live: the module the shell shows. Its events reach the module's `update` in order
+it while the module is live: the module the shell shows, which is the active module, ready and one the
+caller may reach, with neither the sign-in UI nor the app refusal in front of the shell and no
+no-active-team surface in its place. Its events reach the module's `update` in order
 with every other message, a reset restarts them from the fresh state, and a test drives them without a
 browser. A module built with `ClientModule.create` and the `with…` functions compiles unchanged and
 listens to nothing.
@@ -59,7 +61,7 @@ does not name.
 
 | Was | Now |
 |---|---|
-| `Client.resources config` (a map) | `Client.resources config queryBus modules` (a function of the shell's model): list it from your model, `fun outer -> Client.resources config queryBus modules outer.Shell`, lifted with `Subscription.map` under your prefix |
+| `Client.resources config` (a map) | `Client.resources config queryBus modules` (a function of the shell's model). Apply it once, `let shell = Client.resources config queryBus modules`, and list from your model with `fun outer -> shell outer.Shell`, lifted with `Subscription.map` under your prefix; applied inside that function it builds the shell's own map again on every message |
 | `Component.plain … (fun _ -> resources) …` over the shell | the function above, so the live module's subscriptions start and stop with your model |
 | `ClientModule.toComponent` resources `NoResource` | `Subscription<'Msg>`; `register` erases through `ChildBody.erase` |
 | `Subscription` inherits `LegacySite` | it inherits `SubscriptionSite` (itself a `LegacySite`), which adds `Child`: the module, incarnation and module subscription a shell-listed module subscription carries |

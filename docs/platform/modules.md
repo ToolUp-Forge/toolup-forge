@@ -460,8 +460,10 @@ The HelloWorld sample's module (`samples/HelloWorld/HelloWorld.Module`) holds ex
 shell lists your subscriptions beside its own and the runtime starts and stops them:
 
 - **While your module is live.** A module is live while it is the one the shell shows: the active
-  module, past the boot prefetch, not replaced by the no-active-team surface, one the caller may reach,
-  and ready. The shell mounts no other module's view, so a subscription runs exactly while your page is
+  module, past the boot prefetch, with the shell itself on screen (not a signed-out caller behind the
+  sign-in UI, which `NoAuthUI`, anonymous and claim-bearer callers never meet, and not the app refusal),
+  not replaced by the no-active-team surface, one the caller may reach, and ready. A token arriving
+  shows the module and starts its subscriptions; a sign-out stops them at the next message. The shell mounts no other module's view, so a subscription runs exactly while your page is
   on screen, as an effect hook in your view did. A module that is left keeps its state and stops
   listening; on return its listing starts again from that state.
 - **As your model lists them.** A key that appears starts its subscription and a key that goes stops
@@ -738,8 +740,11 @@ boundary above, which holds there too. A custom composer that wraps the shell in
 opts in the way the AI composer does: create a `Fuaran.MVU.React.ModelStore` per run, build
 `Client.shellStore store _.Shell`, render the shell with `Client.viewSlicedOver shell config modules
 chrome model.Shell shellDispatchers`, list the shell's resources as its own, read from its model
-(`Client.resources config queryBus modules model.Shell`, each lifted with `Subscription.map` under a
-prefix of yours, which lists the live module's subscriptions as well as the shell's), and mount with `Client.mountAt
+(apply `Client.resources config queryBus modules` once, outside the per-model function, as `let shell
+= Client.resources config queryBus modules`, then list `fun outer -> shell outer.Shell`, each lifted
+with `Subscription.map` under a prefix of yours; it lists the live module's subscriptions as well as the
+shell's, and applied inside the per-model function it builds the shell's own map again on every
+message), and mount with `Client.mountAt
 "elmish-app" Fresh store`. Pass a `chrome` record and a `Client.Dispatchers` set that keep their
 identity from render to render: build the program with `Client.programOver`, whose `build` makes the
 set once per mount — `Client.dispatchers (ShellMsg >> dispatch)` there, never inline in the view —
