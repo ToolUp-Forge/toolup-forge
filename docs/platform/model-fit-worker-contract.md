@@ -335,6 +335,16 @@ evaluation as a worker's; the key's spec hash is the pipeline's `sha256:` conten
 Reach for a worker when the model is something the kernel cannot express. The composition and the refusals are in
 [`../migrations/1221-compute-fit-provider.md`](../migrations/1221-compute-fit-provider.md).
 
+**Integer columns.** A dataset integer is 64-bit, and the kernel computes with 32-bit integers. An integer column the
+pipeline reads (one that any step names, the fit's target and weights included) becomes a 32-bit kernel column, and a
+value outside 32 bits in it refuses the fit or the score by the column's name (`ComputeFitRefusal.ValueOutOfRange`):
+declare that column as a decimal to carry larger values. An integer column no step reads, such as an order number, a
+database key or a millisecond timestamp, is carried as a 64-bit kernel column in the fit and in the score alike, and the
+scored frame returns each of its values exactly. Which columns are read is decided from the pipeline, never from the
+values. Keeping or renaming a column with `Project` names it, so it is read. A step that may see a column without naming
+it counts every column as read: a step that compares whole rows (`Distinct`, `Union`, `Intersect`, `Except`), a `Sort`
+whose key is a parameter, and any step of a pipeline whose functions do not expand.
+
 ## See also
 
 - [`external-compute.md`](external-compute.md) — the dispatcher seam, the handle, and the outcome vocabulary this contract rides on.
