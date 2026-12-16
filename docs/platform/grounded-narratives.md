@@ -895,8 +895,9 @@ lookups flag each such citation stale, after the disclosure judgement above and 
 (plan D4). The fact tier registers `IFactLineageHeads` with its store: of the Facts a served narrative cites, it names
 each that is no longer the head of its lineage in the publishing scope, and the head that superseded it, read through
 the store's existing supersession chain. `PublicationRead.flagStale` asks it about every Fact citation the read served,
-and `NarrativeSupersession.flag` marks each superseded one: the span keeps its stated value with `(restated)` appended,
-and a "Restated figures" note names the fact and, by id, the fact that now states the figure. The other citations are
+and `NarrativeSupersession.flag` marks each superseded one: the span keeps its stated value with ` (restated)` appended,
+and a "Restated figures" note names the fact and, by id, the fact that now states the figure. The marker and the note
+are worded in the reader's locale ([below](#the-notes-are-worded-in-the-readers-locale)); the English is shown here. The other citations are
 untouched and the narrative is still served. `flagStale` returns the flags beside the narrative
 (`NarrativeFacts.StaleNarrativeFlag`, one per superseded citation), and the `…In` reads a declared page uses apply it
 whenever `IFactLineageHeads` is composed and the publishing scope resolved; with no fact tier composed nothing is known
@@ -1032,7 +1033,8 @@ named, and the narrative is still served:
 
 - its value is replaced by the marker `[not disclosable under policy P]`;
 - the "Withheld values" note appended to the narrative lists it, as `Fact <id> — computed, but not disclosable under
-  policy P.` or `Citation <reference> — …`, never with its value;
+  policy P.` or `Citation <reference> — …` in English, worded in the reader's locale
+  ([below](#the-notes-are-worded-in-the-readers-locale)), never with its value;
 - where the door answers in a typed form, the answer carries the same entries: `PublicationNarrative.Served` carries
   each withheld reference with its verdict, and the assistant's answers a `withheld` list of `reference`,
   `policyRef` and `status`.
@@ -1067,6 +1069,49 @@ turns it red, naming that door. Migrations:
 [`1645`](../migrations/1645-ai-narrative-tools-judge-every-citation-kind.md),
 [`1673`](../migrations/1673-assistant-narrative-tools-withhold-and-name.md),
 [`1674`](../migrations/1674-published-pages-withhold-and-name.md).
+
+### The notes are worded in the reader's locale
+
+The "Withheld values" note, the "Restated figures" note and the marker appended to a restated figure are worded through
+the message catalogue, under the keys `sdk.narrative.withheld.*` and `sdk.narrative.restated.*` that
+`I18nDefaults.sdkTranslations` seeds in English and French. A value goes into a line by the catalogue's `{name}`
+placeholders (`ApiError.applyPlaceholders`), so a translation may place them in any order. What is withheld or
+flagged, the section ids (`withheld-values`, `restated-figures`) and the marker replacing a withheld value
+(`[not disclosable under policy P]`) do not change with the locale, and neither does `FactDisclosureVerdict.refusalText`,
+which the assistant's typed `status` and the other refusal surfaces read.
+
+Every door is handed a `NarrativeNoteWording`: the deployment's translations, the reader's locale and the deployment's
+default locale. A deployment registers its own translations as a `DeploymentTranslations` singleton
+(`DeploymentTranslations.over myTranslations`, through `ServerApp.addServiceConfig`), merged over the seed; with none
+registered the seed alone is read. The reader's locale is what the composed `ILocaleResolver` (the default
+`LocaleResolver.create ()` when none is) answers for the reader and the request's `Accept-Language` header, and the
+default locale is its answer with no header. `NarrativeNoteWording.forReader services access acceptLanguage` builds it
+for a reader (`acceptLanguageOf request` reads the header off a request), and `forDeployment services` for a read with
+no reader, which reads in the default locale.
+
+| Door | Locale it words its notes in |
+|---|---|
+| The report API, the chart export bundle | the `wording` its caller hands it |
+| The reporting AI tool, in the turn and as its background job | the requesting reader's, read when the request is served |
+| The scheduled report's file | the deployment's default locale (`ReportSubscriptionJobDeps.NoteWording`) |
+| The published page, latest and by id | the reader's: `latestNarrativeIn` / `narrativeByIdIn` take the `Accept-Language` header, and `DeclaredPages` reads the render's (`RenderLanguage.acceptLanguageIn`): the request being served, carried as a value through every render the page handler runs |
+| The assistant's `get_narrative` and `get_narrative_section` | the requesting reader's |
+
+With a render cache composed, a `Publication` page's render is cached and coalesced per locale its notes read in, so
+a cached page is served only to a request whose notes read alike. A request whose notes read as the default locale's
+(a locale the translations do not word included) reads and writes the partition's key as before; any other is keyed by
+the locale the translations word its notes in (`NarrativeNoteWording.wordedIn`), never by the header itself, as the
+key's content version `notes:<locale>`, so the entries are as few as the table's locales. A page that words no notes,
+and every page in the shared anonymous partition (no anonymous request is admitted to a `Publication` page), keeps one
+entry for every locale. The stale-while-revalidate refresh renders in the language of the request that found the entry
+stale, carried as a value (`RenderLanguage.carrying`), never read from a request that has ended, and `PurgeSlug` purges
+every locale of a slug.
+
+A key the reader's locale does not word falls back as the catalogue falls back: to the locale's language, then to the
+default locale, then to the key itself, so a note is never dropped and never blank. A deployment requiring a third
+locale and auditing coverage with `I18nCoverage.validator` under `FailOnMissing` is refused at preflight, naming each
+`sdk.narrative.*` key it does not word. The migration is
+[`1724`](../migrations/1724-narrative-notes-in-the-readers-locale.md).
 
 ## Projections: the tables a report draws (Phase 1136)
 

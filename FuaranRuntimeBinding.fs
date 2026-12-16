@@ -71,7 +71,7 @@
 /// runtime). Compiled into the build driver and source-linked into
 /// `ToolUp.Platform.Build.Tests`, so the gate and its go-red proofs run one
 /// implementation. Nothing here fetches: the driver restores, this file reads.
-module ToolUp.Forge.FuaranReferenceScan
+module ToolUp.Forge.FuaranRuntimeBinding
 
 open System
 open System.Collections.Generic
@@ -80,7 +80,7 @@ open System.Reflection
 open System.Reflection.Metadata
 open System.Reflection.PortableExecutable
 open System.Text.Json
-open ToolUp.Forge.FuaranCoResolution
+open ToolUp.Forge.FuaranOneVersionPerFamily
 
 // ─── Names and signatures, spelt the way the runtime spells them ─────────────
 

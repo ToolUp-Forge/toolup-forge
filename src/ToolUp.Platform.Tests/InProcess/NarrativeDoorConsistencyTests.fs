@@ -170,6 +170,21 @@ type private Reading = {
     Document: NarrativeDocument
     Storage: StorageScope
     Gate: ICitationDisclosureGate option
+    /// The reader's `Accept-Language`; `None`: the read carries no locale.
+    AcceptLanguage: string option
+    /// What the deployment composes besides the gate: its translations, its
+    /// locale resolver, the fact tier's lineage heads.
+    Deployment: IServiceCollection -> unit
+}
+
+/// A reading of `document` in `storage` under `gate`, carrying no locale, by
+/// a deployment that composes nothing else.
+let private readingOf (document: NarrativeDocument) (storage: StorageScope) (gate: ICitationDisclosureGate option) = {
+    Document = document
+    Storage = storage
+    Gate = gate
+    AcceptLanguage = None
+    Deployment = ignore
 }
 
 let private scopeOf (reading: Reading) : ResolvedScope =
@@ -184,6 +199,21 @@ let private storageFor (scopeId: string) : StorageScope = {
 let private withGate (gate: ICitationDisclosureGate option) (s: IServiceCollection) =
     gate
     |> Option.iter (fun g -> s.AddSingleton<ICitationDisclosureGate>(g) |> ignore)
+
+/// The services a door with no services of its own resolves its reader's
+/// wording over: what the reading's deployment composes.
+let private deploymentOf (reading: Reading) : IServiceProvider =
+    let s = ServiceCollection()
+    reading.Deployment s
+    s.BuildServiceProvider() :> IServiceProvider
+
+/// The reader, as a door's caller resolves it.
+let private readerAccess (reading: Reading) : AccessContext =
+    AccessContexts.forSubject (TeamMember(reader, reading.Storage.ScopeId))
+
+/// The wording a door's caller resolves for the reader of `reading`.
+let private readerWording (reading: Reading) : NarrativeNoteWording =
+    NarrativeNoteWording.forReader (deploymentOf reading) (readerAccess reading) reading.AcceptLanguage
 
 // ─── Shared report fixtures ─────────────────────────────────────────
 
@@ -235,6 +265,9 @@ type private Door = {
     Name: string
     Surfaces: FactEgressSurface list
     CarriesNote: bool
+    /// Whether the door reads for a reader whose locale it holds; a scheduled
+    /// run reads for none, in the deployment's default locale.
+    ReadsLocale: bool
     Read: Reading -> Async<string * (string * string) list option>
 }
 
@@ -247,6 +280,7 @@ let private reportApi (reading: Reading) = async {
         match reading.Gate with
         | Some gate ->
             ReportApiHandler.createWithDisclosureGate
+                (readerWording reading)
                 gate
                 reader
                 templates
@@ -257,6 +291,7 @@ let private reportApi (reading: Reading) = async {
                 (scopeOf reading)
         | None ->
             ReportApiHandler.create
+                (readerWording reading)
                 reader
                 templates
                 registry
@@ -344,6 +379,7 @@ let private scheduledRun (reading: Reading) = async {
         Disclosure = reading.Gate |> Option.map (fun gate -> gate, reader)
         PublicBaseUrl = None
         Audiences = None
+        NoteWording = NarrativeNoteWording.forDeployment (deploymentOf reading)
     }
 
     let scopeId = reading.Storage.ScopeId
@@ -422,8 +458,14 @@ let private exportBundle (reading: Reading) = async {
     let! bundle =
         match reading.Gate with
         | Some gate ->
-            NarrativeExportBundle.createWithDisclosureGate gate reader renderer (scopeOf reading) reading.Document
-        | None -> NarrativeExportBundle.create renderer reading.Document
+            NarrativeExportBundle.createWithDisclosureGate
+                (readerWording reading)
+                gate
+                reader
+                renderer
+                (scopeOf reading)
+                reading.Document
+        | None -> NarrativeExportBundle.create (readerWording reading) renderer reading.Document
 
     return NarrativeMarkdown.render bundle.Document, None
 }
@@ -470,6 +512,11 @@ let private signedIn (services: IServiceProvider) (reading: Reading) : HttpConte
     AccessContexts.stampSubject ctx.Items (TeamMember(reader, reading.Storage.ScopeId))
     AccessContexts.stampPermissions ctx.Items []
     ctx.Items[AIConsentDispatch.ItemsKeys.ConversationId] <- box (Guid.NewGuid())
+
+    reading.AcceptLanguage
+    |> Option.iter (fun header ->
+        ctx.Request.Headers.AcceptLanguage <- Microsoft.Extensions.Primitives.StringValues header)
+
     ctx :> HttpContext
 
 /// The reporting AI tool's `render_report` with the narrative as its
@@ -506,6 +553,7 @@ let private reportingTool (deferred: bool) (reading: Reading) = async {
     s.AddSingleton<INotificationChannel>(silentChannel) |> ignore
     s.AddSingleton<IJobScheduler>(scheduler) |> ignore
     withGate reading.Gate s
+    reading.Deployment s
     let services = s.BuildServiceProvider() :> IServiceProvider
 
     let! id = narratives.Publish(reading.Storage.ScopeId, "Doors", None, reading.Document)
@@ -565,6 +613,7 @@ let private pageRead (byId: bool) (publishing: ResolvedScope option) (reading: R
     let s = ServiceCollection()
     s.AddSingleton<INarrativeStore>(narratives) |> ignore
     withGate reading.Gate s
+    reading.Deployment s
     let services = s.BuildServiceProvider() :> IServiceProvider
     let tag = "run:doors"
 
@@ -580,6 +629,7 @@ let private pageRead (byId: bool) (publishing: ResolvedScope option) (reading: R
                 tag
                 (string id)
                 publicationReader
+                reading.AcceptLanguage
         else
             PublicationRead.latestNarrativeIn
                 services
@@ -588,6 +638,7 @@ let private pageRead (byId: bool) (publishing: ResolvedScope option) (reading: R
                 "reports/latest"
                 tag
                 publicationReader
+                reading.AcceptLanguage
 
     match outcome with
     | PublicationNarrative.Served(_, document, withheld) ->
@@ -607,6 +658,7 @@ let private assistant (tool: string) (args: Guid -> string) (reading: Reading) =
     let s = ServiceCollection()
     s.AddSingleton<INarrativeStore>(narratives) |> ignore
     withGate reading.Gate s
+    reading.Deployment s
     let services = s.BuildServiceProvider() :> IServiceProvider
 
     let! id = narratives.Publish(reading.Storage.ScopeId, "Doors", None, reading.Document)
@@ -644,12 +696,14 @@ let private doors: Door list = [
         Name = "the report API"
         Surfaces = [ FactExport ]
         CarriesNote = true
+        ReadsLocale = true
         Read = reportApi
     }
     {
         Name = "the scheduled report's file"
         Surfaces = [ FactExport; FactEmail ]
         CarriesNote = true
+        ReadsLocale = false
         Read =
             fun reading -> async {
                 let! file, _ = scheduledRun reading
@@ -660,6 +714,7 @@ let private doors: Door list = [
         Name = "the scheduled report's e-mail digest"
         Surfaces = [ FactExport; FactEmail ]
         CarriesNote = false
+        ReadsLocale = false
         Read =
             fun reading -> async {
                 let! _, email = scheduledRun reading
@@ -670,42 +725,49 @@ let private doors: Door list = [
         Name = "the chart export bundle"
         Surfaces = [ FactExport ]
         CarriesNote = true
+        ReadsLocale = true
         Read = exportBundle
     }
     {
         Name = "the reporting AI tool, in the turn"
         Surfaces = [ FactExport ]
         CarriesNote = true
+        ReadsLocale = true
         Read = reportingTool false
     }
     {
         Name = "the reporting AI tool, as a background job"
         Surfaces = [ FactExport ]
         CarriesNote = true
+        ReadsLocale = true
         Read = reportingTool true
     }
     {
         Name = "the published page, latest"
         Surfaces = [ FactNarrativePublication ]
         CarriesNote = true
+        ReadsLocale = true
         Read = fun reading -> pageRead false (Some(scopeOf reading)) reading
     }
     {
         Name = "the published page, by id"
         Surfaces = [ FactNarrativePublication ]
         CarriesNote = true
+        ReadsLocale = true
         Read = fun reading -> pageRead true (Some(scopeOf reading)) reading
     }
     {
         Name = "the assistant's get_narrative"
         Surfaces = [ FactToolResult ]
         CarriesNote = true
+        ReadsLocale = true
         Read = assistantRead "get_narrative" (sprintf """{"id":"%O"}""")
     }
     {
         Name = "the assistant's get_narrative_section"
         Surfaces = [ FactToolResult ]
         CarriesNote = true
+        ReadsLocale = true
         Read = assistantRead "get_narrative_section" (sprintf """{"id":"%O","sectionId":"s1"}""")
     }
 ]
@@ -738,11 +800,7 @@ let private runFamily (composed: Composed) (storage: StorageScope) (figures: Fig
             | Preset restricted -> Some(recording asked (preset restricted))
             | Real gate -> Some(recording asked gate)
 
-        let reading = {
-            Document = narrativeOf figures
-            Storage = storage
-            Gate = gate
-        }
+        let reading = readingOf (narrativeOf figures) storage gate
 
         let served, typed = door.Read reading |> Async.RunSynchronously
 
@@ -857,11 +915,7 @@ let private caseTests =
                 Expect.isNonEmpty run.Asked $"{run.Door} asked its gate"
 
             Expect.isTrue
-                (listed {
-                    Document = narrativeOf mixed
-                    Storage = presetScope
-                    Gate = Some(preset (Map.ofList [ viewRef, policy ]))
-                })
+                (listed (readingOf (narrativeOf mixed) presetScope (Some(preset (Map.ofList [ viewRef, policy ])))))
                 "list_narratives lists the narrative whatever it withholds"
         }
 
@@ -902,21 +956,13 @@ let private caseTests =
             |> ignore
 
             Expect.isTrue
-                (listed {
-                    Document = narrativeOf mixed
-                    Storage = presetScope
-                    Gate = None
-                })
+                (listed (readingOf (narrativeOf mixed) presetScope None))
                 "list_narratives lists it with no gate composed"
         }
 
         test
             "a page whose publishing scope does not resolve serves the narrative, every citation withheld as unresolved" {
-            let reading = {
-                Document = narrativeOf mixed
-                Storage = presetScope
-                Gate = Some(preset Map.empty)
-            }
+            let reading = readingOf (narrativeOf mixed) presetScope (Some(preset Map.empty))
 
             for byId in [ false; true ] do
                 let served, typed = pageRead byId None reading |> Async.RunSynchronously
@@ -1101,5 +1147,507 @@ let private nonVacuityTests =
         }
     ]
 
+// ─── The notes' wording ─────────────────────────────────────────────
+
+let private secretRef = "fact-secret"
+let private costRef = "fact-cost-q1"
+let private headRef = "fact-revenue-q1-r2"
+
+/// A Fact the gate clears and that has been restated, a Fact cleared and
+/// restated with no head to name, a view point and a Fact the gate restricts,
+/// and a figure citing nothing.
+let private noted: Figure list = [
+    {
+        Label = "alpha"
+        Value = "1,101"
+        Reference = Some factRef
+    }
+    {
+        Label = "echo"
+        Value = "5,505"
+        Reference = Some costRef
+    }
+    {
+        Label = "charlie"
+        Value = "3,303"
+        Reference = Some viewRef
+    }
+    {
+        Label = "foxtrot"
+        Value = "6,606"
+        Reference = Some secretRef
+    }
+    {
+        Label = "delta"
+        Value = "4,404"
+        Reference = None
+    }
+]
+
+let private restricting = Map.ofList [ viewRef, policy; secretRef, policy ]
+
+/// The fact tier's lineage-head read reporting `factRef` restated by
+/// `headRef` and `costRef` restated with no head to name.
+let private restating =
+    { new IFactLineageHeads with
+        member _.Superseded(_, factIds) =
+            Map.ofList [ factRef, Some headRef; costRef, None ]
+            |> Map.filter (fun id _ -> List.contains id factIds)
+            |> async.Return
+    }
+
+/// The heading and the line of each callout of the section `id` of
+/// `document`, or `None` when it has no such section.
+let private noteOf (id: string) (document: NarrativeDocument) : (string * string list) option =
+    document.Sections
+    |> List.tryFind (fun section -> section.Id = id)
+    |> Option.map (fun section ->
+        section.Heading,
+        section.Elements
+        |> List.collect (function
+            | Callout(_, spans) -> [
+                spans
+                |> List.map (function
+                    | InlineSpan.Text text -> text
+                    | other -> failtestf "a note line is text, got %A" other)
+                |> String.concat ""
+              ]
+            | _ -> []))
+
+/// The value each `Metric` span of `document` states, by its label.
+let private statedValues (document: NarrativeDocument) : Map<string, string> =
+    document.Sections
+    |> List.collect _.Elements
+    |> List.collect (function
+        | Paragraph spans ->
+            spans
+            |> List.choose (function
+                | Metric(label, value, _) -> Some(label, value)
+                | _ -> None)
+        | _ -> [])
+    |> Map.ofList
+
+/// The English the notes are written in, pinned before the wording moved.
+let private englishWithheld =
+    "Withheld values",
+    [
+        $"Citation {viewRef} — computed, but not disclosable under policy {policy}."
+        $"Fact {secretRef} — computed, but not disclosable under policy {policy}."
+    ]
+
+let private englishRestated =
+    "Restated figures",
+    [
+        $"Fact {factRef} has since been restated; the current figure is Fact {headRef}."
+        $"Fact {costRef} has since been restated."
+    ]
+
+/// The French the SDK seeds the notes in.
+let private frenchWithheld =
+    "Valeurs retenues",
+    [
+        $"Citation {viewRef} — calculée, mais non divulgable selon la politique {policy}."
+        $"Fait {secretRef} — calculé, mais non divulgable selon la politique {policy}."
+    ]
+
+let private frenchRestated =
+    "Chiffres retraités",
+    [
+        $"Le fait {factRef} a depuis été retraité ; le chiffre actuel est le fait {headRef}."
+        $"Le fait {costRef} a depuis été retraité."
+    ]
+
+/// A deployment's own third locale, German, the SDK does not seed. Its
+/// wording places the values in another order than the English does.
+let private german: Translations =
+    let de text =
+        Map.ofList [ LocaleCode.create "de", text ]
+
+    Map.ofList [
+        "sdk.narrative.withheld.heading", de "Zurückgehaltene Werte"
+        "sdk.narrative.withheld.fact", de "Nach Richtlinie {policy} nicht offenlegbar: Fakt {reference}."
+        "sdk.narrative.withheld.citation", de "Nach Richtlinie {policy} nicht offenlegbar: Zitat {reference}."
+        "sdk.narrative.restated.marker", de " (neu angegeben)"
+        "sdk.narrative.restated.heading", de "Neu angegebene Zahlen"
+        "sdk.narrative.restated.withHead", de "Aktuell ist Fakt {head}; Fakt {fact} wurde inzwischen neu angegeben."
+        "sdk.narrative.restated.noHead", de "Fakt {fact} wurde inzwischen neu angegeben."
+    ]
+
+let private germanWithheld =
+    "Zurückgehaltene Werte",
+    [
+        $"Nach Richtlinie {policy} nicht offenlegbar: Fakt {secretRef}."
+        $"Nach Richtlinie {policy} nicht offenlegbar: Zitat {viewRef}."
+    ]
+
+let private germanRestated =
+    "Neu angegebene Zahlen",
+    [
+        $"Aktuell ist Fakt {headRef}; Fakt {factRef} wurde inzwischen neu angegeben."
+        $"Fakt {costRef} wurde inzwischen neu angegeben."
+    ]
+
+/// A deployment composing its German over the SDK's seed.
+let private composingGerman (s: IServiceCollection) =
+    s.AddSingleton<DeploymentTranslations>(DeploymentTranslations.over german)
+    |> ignore
+
+/// A deployment whose default locale is French.
+let private defaultingToFrench (s: IServiceCollection) =
+    s.AddSingleton<ILocaleResolver>(ToolUp.Platform.Config.LocaleResolver.DefaultLocaleResolver LocaleCode.fr)
+    |> ignore
+
+/// A deployment composing the fact tier's lineage heads.
+let private restatingHeads (s: IServiceCollection) =
+    s.AddSingleton<IFactLineageHeads>(restating) |> ignore
+
+/// A reading of `noted` under the gate restricting it, by a reader asking
+/// for `acceptLanguage`, of a deployment composing `deployment`.
+let private notedReading (acceptLanguage: string option) (deployment: IServiceCollection -> unit) = {
+    readingOf (narrativeOf noted) presetScope (Some(preset restricting)) with
+        AcceptLanguage = acceptLanguage
+        Deployment = deployment
+}
+
+/// The published page's read of `noted` with the lineage heads composed, by
+/// a reader asking for `acceptLanguage`, of a deployment that composes
+/// `deployment` besides: the document it served.
+let private servedNoted (acceptLanguage: string option) (deployment: IServiceCollection -> unit) : NarrativeDocument =
+    let reading =
+        notedReading acceptLanguage (fun s ->
+            restatingHeads s
+            deployment s)
+
+    let narratives = InMemoryNarrativeStore() :> INarrativeStore
+    let s = ServiceCollection()
+    s.AddSingleton<INarrativeStore>(narratives) |> ignore
+    withGate reading.Gate s
+    reading.Deployment s
+    let services = s.BuildServiceProvider() :> IServiceProvider
+    let tag = "run:doors"
+
+    narratives.PublishTagged(reading.Storage.ScopeId, "Doors", None, reading.Document, [ tag ])
+    |> Async.RunSynchronously
+    |> ignore
+
+    match
+        PublicationRead.latestNarrativeIn
+            services
+            (Some(scopeOf reading))
+            (audience reading)
+            "reports/latest"
+            tag
+            publicationReader
+            reading.AcceptLanguage
+        |> Async.RunSynchronously
+    with
+    | PublicationNarrative.Served(_, document, _) -> document
+    | other -> failtestf "the page must serve the narrative, got %A" other
+
+/// A declared publication page's read of `noted`, made while a request
+/// asking for `acceptLanguage` is being served (the platform's
+/// `IHttpContextAccessor` holding it): the document the page serves.
+let private declaredPageNoted (acceptLanguage: string option) : NarrativeDocument =
+    let reading = notedReading acceptLanguage ignore
+    let narratives = InMemoryNarrativeStore() :> INarrativeStore
+    let s = ServiceCollection()
+    s.AddSingleton<INarrativeStore>(narratives) |> ignore
+    withGate reading.Gate s
+    let request = DefaultHttpContext()
+
+    acceptLanguage
+    |> Option.iter (fun header ->
+        request.Request.Headers.AcceptLanguage <- Microsoft.Extensions.Primitives.StringValues header)
+
+    s.AddSingleton<IHttpContextAccessor>(HttpContextAccessor(HttpContext = request))
+    |> ignore
+
+    let services = s.BuildServiceProvider() :> IServiceProvider
+
+    narratives.PublishTagged(
+        reading.Storage.ScopeId,
+        "Doors",
+        None,
+        reading.Document,
+        GroundedNarrativeTags.published "doors" [] None
+    )
+    |> Async.RunSynchronously
+    |> ignore
+
+    let principals =
+        DeclaredPrincipalResolver(
+            ToolUp.Platform.Testing.Fakes.TestSubjectResolver(AuthenticatedUser "svc-publisher"),
+            fun _ -> Some reading.Storage
+        )
+
+    let served: ServedNarrative = {
+        Run = "doors"
+        Capture = None
+        Body = fun _ document -> Narrative document
+        PublishingPrincipal = Some "svc-publisher"
+    }
+
+    match
+        DeclaredPages.narrativeReadIn
+            ServerConfig.defaults
+            (ConsoleLogger.ConsoleLogger() :> ILogger)
+            (Some principals)
+            (Some narratives)
+            services
+            served
+            None
+            (PageAudience.Publication(audience reading))
+            "reports/latest"
+            publicationReader
+        |> Async.RunSynchronously
+    with
+    | Some document -> document
+    | None -> failtest "the declared page must serve the narrative"
+
+/// `note` with its lines sorted, to compare a section against a wording.
+let private sorted (heading: string, lines: string list) = heading, List.sort lines
+
+/// Where a door carrying the note departs from its wording when `noted` is
+/// read by a reader asking for `acceptLanguage` of a deployment composing
+/// `deployment`: a door reading its reader's locale is expected to word the
+/// note as `reader`, a door reading for no reader as `deployed`. A line is
+/// missing, or a line of another wording in `others` is present. Empty:
+/// every door words its note alike.
+let private wordingDisagreements
+    (acceptLanguage: string option)
+    (deployment: IServiceCollection -> unit)
+    (reader: string * string list)
+    (deployed: string * string list)
+    (others: (string * string list) list)
+    : string list =
+    [
+        for door in doors |> List.filter _.CarriesNote do
+            let served, _ =
+                door.Read(notedReading acceptLanguage deployment) |> Async.RunSynchronously
+
+            let text = plain served
+            let heading, lines = if door.ReadsLocale then reader else deployed
+
+            for line in heading :: lines do
+                if not (text.Contains line) then
+                    $"{door.Name} did not write \"{line}\""
+
+            for otherHeading, otherLines in others do
+                if (otherHeading, otherLines) <> (heading, lines) then
+                    for line in otherLines do
+                        if text.Contains line then
+                            $"{door.Name} wrote \"{line}\" of another wording"
+    ]
+
+let private wordingTests =
+    testList "the notes' wording" [
+        test "the English the notes are written in is today's, byte for byte" {
+            let document = servedNoted None ignore
+
+            Expect.equal
+                (noteOf "withheld-values" document |> Option.map sorted)
+                (Some(sorted englishWithheld))
+                "the withheld-values note"
+
+            Expect.equal
+                (noteOf "restated-figures" document |> Option.map sorted)
+                (Some(sorted englishRestated))
+                "the restated-figures note"
+
+            Expect.equal (statedValues document).["alpha"] "1,101 (restated)" "the restated marker"
+        }
+
+        test "the seed's English withheld line is the disclosure verdict's refusal" {
+            let line key reference =
+                NarrativeNoteWording.text
+                    {
+                        Translations = DeploymentTranslations.sdk.Translations
+                        Locale = LocaleCode.en
+                        Fallback = LocaleCode.en
+                    }
+                    key
+                    [ "reference", reference; "policy", policy ]
+
+            Expect.equal
+                (line "sdk.narrative.withheld.fact" secretRef)
+                $"Fact {secretRef} — {FactDisclosureVerdict.refusalText policy}."
+                "the Fact line embeds the refusal unchanged"
+
+            Expect.equal
+                (line "sdk.narrative.withheld.citation" viewRef)
+                $"Citation {viewRef} — {FactDisclosureVerdict.refusalText policy}."
+                "the Citation line embeds the refusal unchanged"
+        }
+
+        test "every door words the withheld note in its reader's locale, English and French alike" {
+            let wordings = [ englishWithheld; frenchWithheld ]
+
+            for header, wording in [ "en-GB", englishWithheld; "fr-FR,fr;q=0.9", frenchWithheld ] do
+                Expect.equal
+                    (wordingDisagreements (Some header) ignore wording englishWithheld wordings)
+                    []
+                    $"every door reading for a reader asking for {header} words its note alike"
+        }
+
+        test "the declared page words the withheld note in the locale of the request it serves" {
+            for header, wording in [ Some "fr-FR", frenchWithheld; None, englishWithheld ] do
+                Expect.equal
+                    (noteOf "withheld-values" (declaredPageNoted header) |> Option.map sorted)
+                    (Some(sorted wording))
+                    $"the declared page's note for %A{header}"
+        }
+
+        test "the page words the restated note and its marker in its reader's locale" {
+            for header, wording, marker in
+                [ "en", englishRestated, " (restated)"; "fr-CA", frenchRestated, " (retraité)" ] do
+                let document = servedNoted (Some header) ignore
+
+                Expect.equal
+                    (noteOf "restated-figures" document |> Option.map sorted)
+                    (Some(sorted wording))
+                    $"the restated-figures note for {header}"
+
+                Expect.equal (statedValues document).["alpha"] ("1,101" + marker) $"the marker for {header}"
+        }
+
+        test "a read carrying no locale reads the deployment's default locale's wording, at every door" {
+            Expect.equal
+                (wordingDisagreements None defaultingToFrench frenchWithheld frenchWithheld [ englishWithheld ])
+                []
+                "a deployment defaulting to French words every door's note in French"
+
+            Expect.equal
+                (wordingDisagreements None ignore englishWithheld englishWithheld [ frenchWithheld ])
+                []
+                "the SDK's default locale is English"
+
+            let document = servedNoted None defaultingToFrench
+
+            Expect.equal
+                (noteOf "restated-figures" document |> Option.map sorted)
+                (Some(sorted frenchRestated))
+                "the page's restated note, in the deployment's default locale"
+        }
+
+        test "a deployment's own third-locale wording reaches the note at every door" {
+            Expect.equal
+                (wordingDisagreements (Some "de-DE") composingGerman germanWithheld englishWithheld [
+                    englishWithheld
+                    frenchWithheld
+                    germanWithheld
+                ])
+                []
+                "a door reading for a German reader words its note in the deployment's German"
+
+            let document = servedNoted (Some "de") composingGerman
+
+            Expect.equal
+                (noteOf "restated-figures" document |> Option.map sorted)
+                (Some(sorted germanRestated))
+                "the page's restated note, in the deployment's German, its values reordered"
+
+            Expect.equal (statedValues document).["alpha"] "1,101 (neu angegeben)" "the deployment's marker"
+        }
+
+        test "a locale the catalogue does not word falls back to the deployment's default locale, never blank" {
+            Expect.equal
+                (wordingDisagreements (Some "es-ES") ignore englishWithheld englishWithheld [ frenchWithheld ])
+                []
+                "an unworded locale reads the English"
+
+            Expect.equal
+                (wordingDisagreements (Some "es-ES") defaultingToFrench frenchWithheld frenchWithheld [
+                    englishWithheld
+                ])
+                []
+                "an unworded locale reads the deployment's default locale"
+
+            let partial: Translations =
+                Map.ofList [
+                    "sdk.narrative.restated.heading", Map.ofList [ LocaleCode.create "de", "Neu angegeben" ]
+                ]
+
+            let document =
+                servedNoted (Some "de") (fun s ->
+                    s.AddSingleton<DeploymentTranslations>(DeploymentTranslations.over partial)
+                    |> ignore)
+
+            Expect.equal
+                (noteOf "restated-figures" document |> Option.map sorted)
+                (Some(sorted ("Neu angegeben", snd englishRestated)))
+                "a key the deployment's locale does not word reads the default locale's line"
+        }
+
+        test "what is withheld and flagged, the section ids and the inline marker do not move with the locale" {
+            let shape (document: NarrativeDocument) =
+                document.Sections |> List.map _.Id,
+                (noteOf "withheld-values" document |> Option.map (snd >> List.length)),
+                (noteOf "restated-figures" document |> Option.map (snd >> List.length))
+
+            let english = servedNoted None ignore
+
+            for header in [ "fr"; "de" ] do
+                let other = servedNoted (Some header) composingGerman
+                Expect.equal (shape other) (shape english) $"the sections and notes for {header}"
+
+                let withheldValues (document: NarrativeDocument) =
+                    statedValues document
+                    |> Map.filter (fun label _ -> label = "charlie" || label = "foxtrot")
+
+                Expect.equal
+                    (withheldValues other)
+                    (withheldValues english)
+                    $"the inline marker replacing a withheld value for {header}"
+        }
+
+        test "the locale the notes read in is one the translations hold, and none for the default's wording" {
+            let wordedIn (deployment: IServiceCollection -> unit) (header: string option) =
+                let services = ServiceCollection()
+                deployment services
+
+                NarrativeNoteWording.forReader (services.BuildServiceProvider()) (AccessContexts.user reader) header
+                |> NarrativeNoteWording.wordedIn
+
+            let partial: Translations =
+                Map.ofList [
+                    "sdk.narrative.restated.heading", Map.ofList [ LocaleCode.create "de", "Neu angegeben" ]
+                ]
+
+            let expectations = [
+                ignore, None, None, "no header"
+                ignore, Some "en-GB,en;q=0.9", None, "the default locale's regional variant"
+                ignore, Some "xx-YY", None, "a made-up locale"
+                ignore, Some "es-ES", None, "a locale the translations do not word"
+                ignore, Some "fr-CA", Some "fr", "a French variant reads the French table"
+                ignore, Some "FR", Some "fr", "the table's spelling, not the header's"
+                composingGerman, Some "de-AT", Some "de", "a deployment's own third locale"
+                defaultingToFrench, Some "fr", None, "the default locale where that is French"
+                defaultingToFrench, Some "en", Some "en", "English where the default is French"
+            ]
+
+            for deployment, header, expected, label in expectations do
+                Expect.equal (wordedIn deployment header) expected label
+
+            let partly =
+                wordedIn
+                    (fun s ->
+                        s.AddSingleton<DeploymentTranslations>(DeploymentTranslations.over partial)
+                        |> ignore)
+                    (Some "de")
+
+            match partly with
+            | Some keyed ->
+                let locales = keyed.Split ','
+                Expect.contains locales "de" "the key the deployment words in German"
+                Expect.contains locales "en" "the keys it does not, in the default locale"
+            | None -> failtest "a partly German wording is not the default's"
+        }
+    ]
+
 let tests =
-    testList "Every narrative door withholds and names alike" [ caseTests; realGateTests; nonVacuityTests ]
+    testList "Every narrative door withholds and names alike" [
+        caseTests
+        realGateTests
+        nonVacuityTests
+        wordingTests
+    ]

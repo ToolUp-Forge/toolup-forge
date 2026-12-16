@@ -642,6 +642,12 @@
     <!-- ToolUp.DataSources.Snowflake — Snowflake's own ADO.NET
          provider; Apache-2.0. -->
     <PackageVersion Include="Snowflake.Data" Version="6.0.0" />
+    <!-- 10.0.16 is the first 10.0.x outside GHSA-jhxf-6qff-p2jg (high),
+         which covers [10.0.0, 10.0.15]. Snowflake.Data brings 10.0.2
+         transitively (through Microsoft.IdentityModel.Tokens), and this
+         solution does not pin transitives, so DataSources.Snowflake
+         references it directly to lift it here. -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <!-- TEST-ONLY. `ToolUp.Cli.Tests` parses the YAML that
          `toolup k8s emit` writes and asserts over the document tree, so
          the gate measures the emitted structure rather than its text. No

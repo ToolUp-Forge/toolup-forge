@@ -9,12 +9,12 @@
 /// composing both failed with FS0193. The 0.97.0 and 0.98.1 floors below are the
 /// published nuspecs' own. Every passing case has a twin that goes red, because a
 /// rule that returns no refusals at all satisfies every green case on its own.
-module ToolUp.Platform.Build.Tests.FuaranCoResolutionTests
+module ToolUp.Platform.Build.Tests.FuaranOneVersionPerFamilyTests
 
 open System
 open System.IO
 open Expecto
-open ToolUp.Forge.FuaranCoResolution
+open ToolUp.Forge.FuaranOneVersionPerFamily
 
 let private coreIds = [
     "Fuaran.Core.Column"
@@ -166,7 +166,7 @@ let private graphOf (json: string) =
 
 [<Tests>]
 let tests =
-    testList "FuaranCoResolution" [
+    testList "FuaranOneVersionPerFamily" [
 
         testList "one substrate version per restore graph" [
             testCase "a graph holding each family at one version passes" (fun () ->
@@ -592,47 +592,54 @@ let tests =
 
         testList "the co-build probe's scaffold" [
             testCase "the feed is the probe's own packs plus nuget.org, nothing inherited" (fun () ->
-                let config = CoBuild.nugetConfig (Some "C:/feed")
+                let config = PublishedConsumerBuild.nugetConfig (Some "C:/feed")
                 Expect.stringContains config "<clear />" "inherited sources are cleared"
                 Expect.stringContains config "C:/feed" "own packs"
                 Expect.stringContains config "https://api.nuget.org/v3/index.json" "nuget.org"
-                Expect.isFalse ((CoBuild.nugetConfig None).Contains "own-packs") "no own feed when not packed")
+
+                Expect.isFalse
+                    ((PublishedConsumerBuild.nugetConfig None).Contains "own-packs")
+                    "no own feed when not packed")
 
             testCase "each half pins the versions it is given and refuses a silent downgrade" (fun () ->
-                let server = CoBuild.serverProject "0.0.0-cobuild" "0.97.0"
+                let server =
+                    PublishedConsumerBuild.serverProject "0.0.0-publishedconsumerbuild" "0.97.0"
 
-                for id in CoBuild.serverPackages do
+                for id in PublishedConsumerBuild.serverPackages do
                     Expect.stringContains server (sprintf "Include=\"%s\"" id) id
 
                 Expect.stringContains server "Version=\"0.97.0\"" "the UI version"
-                Expect.stringContains server "Version=\"0.0.0-cobuild\"" "the ToolUp version"
+                Expect.stringContains server "Version=\"0.0.0-publishedconsumerbuild\"" "the ToolUp version"
                 Expect.stringContains server "NU1605" "a downgrade is an error"
 
-                let client = CoBuild.clientProject "0.35.0" "0.98.1"
+                let client = PublishedConsumerBuild.clientProject "0.35.0" "0.98.1"
 
-                for id in CoBuild.clientPackages do
+                for id in PublishedConsumerBuild.clientPackages do
                     Expect.stringContains client (sprintf "Include=\"%s\"" id) id)
 
             testCase "the FS0193 class is recognised, and an ordinary error is not" (fun () ->
                 let fs0193 =
                     "error FS0193: The module/namespace 'Fuaran.Core' from compilation unit 'Fuaran.Core.Column' did not contain the namespace, module or type 'Row'"
 
-                Expect.isTrue (CoBuild.isSubstrateMismatch fs0193) "FS0193"
+                Expect.isTrue (PublishedConsumerBuild.isSubstrateMismatch fs0193) "FS0193"
 
                 Expect.isTrue
-                    (CoBuild.isSubstrateMismatch
+                    (PublishedConsumerBuild.isSubstrateMismatch
                         @".\output\fable_modules\Fuaran.UI.0.97.0\Generated.fs(2048,27): (2048,32) error FSHARP: The value, namespace, type or module 'Canon' is not defined.")
                     "a published Fuaran package's own source failing under Fable"
 
                 Expect.isTrue
-                    (CoBuild.isSubstrateMismatch
+                    (PublishedConsumerBuild.isSubstrateMismatch
                         "Unhandled exception. System.MissingMethodException: Method not found: 'System.String Fuaran.Core.Wire.Canon.render(JVal)'.")
                     "a member missing at run time"
 
                 Expect.isFalse
-                    (CoBuild.isSubstrateMismatch @".\output\fable_modules\Feliz.2.9.0\Html.fs(1,1): error FSHARP: x")
+                    (PublishedConsumerBuild.isSubstrateMismatch
+                        @".\output\fable_modules\Feliz.2.9.0\Html.fs(1,1): error FSHARP: x")
                     "an error in a non-Fuaran package is not this class"
 
-                Expect.isFalse (CoBuild.isSubstrateMismatch "error FS0039: The value 'x' is not defined") "FS0039")
+                Expect.isFalse
+                    (PublishedConsumerBuild.isSubstrateMismatch "error FS0039: The value 'x' is not defined")
+                    "FS0039")
         ]
     ]

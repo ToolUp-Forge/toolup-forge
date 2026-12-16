@@ -54,6 +54,14 @@ open ToolUp.Platform.Audit
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Testing
 
+/// The wording a read with no reader's locale is worded in: the SDK's seed in
+/// its default locale.
+let private defaultWording: NarrativeNoteWording = {
+    Translations = DeploymentTranslations.sdk.Translations
+    Locale = I18nDefaults.defaultFallback
+    Fallback = I18nDefaults.defaultFallback
+}
+
 // ─── Fixtures ────────────────────────────────────────────────────────
 
 let private north = "north"
@@ -2011,6 +2019,7 @@ let private publicationReadTests =
 
             let! outcome =
                 ToolUp.PublicRendering.PublicationRead.latestNarrative
+                    defaultWording
                     store
                     None
                     (Some events)
@@ -2045,6 +2054,7 @@ let private publicationReadTests =
 
             match!
                 ToolUp.PublicRendering.PublicationRead.latestNarrative
+                    defaultWording
                     store
                     None
                     (Some events)
@@ -2086,6 +2096,7 @@ let private publicationReadTests =
 
             let read denied =
                 ToolUp.PublicRendering.PublicationRead.latestNarrative
+                    defaultWording
                     store
                     (Some(CitationDisclosure.ofFactGate (gate denied), Some(teamScope north)))
                     None
@@ -2218,6 +2229,7 @@ let private bothLookups (provider: IServiceProvider) (reader: AccessContext) = a
             "reports/latest"
             "run:board"
             reader
+            None
 
     let! byId =
         ToolUp.PublicRendering.PublicationRead.narrativeByIdIn
@@ -2228,6 +2240,7 @@ let private bothLookups (provider: IServiceProvider) (reader: AccessContext) = a
             "run:board"
             id
             reader
+            None
 
     return [ "latest", latest; "by id", byId ]
 }
@@ -2428,6 +2441,7 @@ let private citationKindTests =
                     "reports/latest"
                     "run:board"
                     boardReader
+                    None
 
             expectWithheld
                 [ "latest", outcome ]
@@ -2677,14 +2691,17 @@ let private staleCitationTests =
             let served =
                 ToolUp.PublicRendering.PublicationNarrative.Served(Guid.NewGuid(), document, [])
 
-            let! current, noFlags = ToolUp.PublicRendering.PublicationRead.flagStale heads (teamScope north) served
+            let! current, noFlags =
+                ToolUp.PublicRendering.PublicationRead.flagStale defaultWording heads (teamScope north) served
+
             Expect.isEmpty noFlags "a narrative citing no superseded fact carries no flag"
             Expect.equal current served "and is served unchanged"
 
             commitSource w north [ row "sku-1" 120m 10m; row "sku-2" 50m 5m ]
             let head = (northRevenue w "sku-1").FactId
 
-            let! _, flags = ToolUp.PublicRendering.PublicationRead.flagStale heads (teamScope north) served
+            let! _, flags =
+                ToolUp.PublicRendering.PublicationRead.flagStale defaultWording heads (teamScope north) served
 
             Expect.equal
                 flags
@@ -2698,6 +2715,7 @@ let private staleCitationTests =
 
             let! untouched, none =
                 ToolUp.PublicRendering.PublicationRead.flagStale
+                    defaultWording
                     heads
                     (teamScope north)
                     ToolUp.PublicRendering.PublicationNarrative.NothingPublished
@@ -2739,6 +2757,7 @@ let private staleCitationTests =
 
             let! _, flags =
                 ToolUp.PublicRendering.PublicationRead.flagStale
+                    defaultWording
                     heads
                     (teamScope north)
                     (ToolUp.PublicRendering.PublicationNarrative.Served(
