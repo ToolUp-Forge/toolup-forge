@@ -1073,15 +1073,18 @@ let private AIContextPanel (model: Model) (dispatch: Msg -> unit) =
 /// live, so starting covers an opening, a return and a reset alike: the
 /// re-read a page used to make when it was drawn.
 let private reloading (label: string) (reload: Msg) (refreshes: Notification -> bool) : Subscription<Msg> =
+    let listener =
+        NotificationClient.listen label (fun envelope ->
+            if refreshes envelope.Notification then
+                Some reload
+            else
+                None)
+
     Subscription(
         label,
         fun dispatch ->
             dispatch reload
-
-            NotificationClient.subscribe (fun envelope ->
-                if refreshes envelope.Notification then
-                    dispatch reload)
-            |> FsReact.createDisposable
+            listener.Start dispatch
     )
 
 /// The team's documents: `IngestNarrative` and every other commit publish

@@ -480,6 +480,26 @@ shell lists your subscriptions beside its own and the runtime starts and stops t
   the same key hold two subscriptions. A composer that embeds the shell lists them too, under its own
   prefix, and they still start through your module.
 
+A listener for notices is one call beside the clock. `NotificationClient.listen` takes the label and a
+function from each delivered notice to your message, `None` for a notice it does not want;
+`NotificationClient.listenCustom` takes the label, a custom notice's key and a function from its decoded
+payload, never decodes a notice under another key, and drops one whose payload does not decode:
+
+```fsharp skip=fragment
+let refreshed: Subscription<Msg> =
+    NotificationClient.listen "orders.refreshed" (fun envelope ->
+        match envelope.Notification with
+        | Notification.DataRefreshed("Orders", _) -> Some Reload
+        | _ -> None)
+
+let shipped: Subscription<Msg> =
+    NotificationClient.listenCustom "orders.shipped" "Orders.Shipped" (fun (notice: ShippedNotice) ->
+        Shipped notice.OrderId)
+```
+
+Write a `Subscription` by hand instead when starting it does more than listen: a timer, a browser
+listener, or a listener that sends a message as it starts, as the next paragraph does.
+
 **A module with pages listens while any of its pages is open.** Which page is on screen is the shell's,
 not your model's, so a listing cannot say "only on this page": a listener one page needs is listed for
 the module, and runs while any of its pages is open. A page that re-read its data each time it was drawn

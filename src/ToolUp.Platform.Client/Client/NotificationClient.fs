@@ -417,6 +417,42 @@ let subscribe (handler: NotificationEnvelope -> unit) : unit -> unit =
                 Handlers = state.Handlers |> List.filter (fun (hid, _) -> hid <> id)
         }
 
+/// A module's listener for notices: a `Subscription` under `label` that
+/// sends the message `pick` makes of each notice delivered to this tab,
+/// and nothing for a notice `pick` answers `None`. The label is the
+/// subscription's identity, so it carries everything `pick` depends on.
+/// Write a `Subscription` by hand instead when starting it does more than
+/// listen, such as sending a message first.
+let listen (label: string) (pick: NotificationEnvelope -> 'msg option) : Subscription<'msg> =
+    Subscription(
+        label,
+        fun dispatch ->
+            let dispose = subscribe (pick >> Option.iter dispatch)
+
+            { new IDisposable with
+                member _.Dispose() = dispose ()
+            }
+    )
+
+/// A module's listener for one custom notice: a `Subscription` under
+/// `label` that decodes the JSON payload of each `CustomNotification`
+/// carrying `key` and sends the message `toMsg` makes of it. A notice
+/// under another key is never decoded, and one whose payload does not
+/// decode is dropped; the listener hears the next. Inline so the payload's
+/// type is known where the decode is written.
+let inline listenCustom (label: string) (key: string) (toMsg: 'payload -> 'msg) : Subscription<'msg> =
+    listen label (fun envelope ->
+        match envelope.Notification with
+        | Notification.CustomNotification(noticeKey, json) when noticeKey = key ->
+            let payload =
+                try
+                    Some(Json.parseAs<'payload> json)
+                with _ ->
+                    None
+
+            Option.map toMsg payload
+        | _ -> None)
+
 /// Dispatch a locally-synthesised envelope to every registered handler
 /// as though it had arrived from the server. Used by the shell's
 /// `ModuleAction` router to pop a "Results available in {module}" toast
