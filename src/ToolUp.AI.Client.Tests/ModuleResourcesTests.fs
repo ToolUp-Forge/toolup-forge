@@ -44,6 +44,9 @@ type private Log() =
 let private firstId = "_testres.first"
 let private secondId = "_testres.second"
 
+/// An active id no module has, so selecting a module opens it.
+let private noneId = "_testres.none"
+
 /// A module that listens under each key of its model to a subscription
 /// labelled with the key's value, starting from `boot`. Its action decoder
 /// takes `listen` (`key=label`), `forget` (`key`) and `break`, after which
@@ -192,7 +195,7 @@ let tests =
             let reported = ResizeArray<ErrorContext>()
 
             let runtime =
-                shell [ listening log firstId [ "a", "one"; "b", "two" ] ] reported (shellModel firstId)
+                shell [ listening log firstId [ "a", "one"; "b", "two" ] ] reported (shellModel noneId)
 
             send runtime (Client.ModuleSelected firstId)
             Expect.equal (log.Count(firstId + ":one start")) 1 "a started"
@@ -212,7 +215,7 @@ let tests =
 
             let modules = [ listening log firstId both; listening log secondId both ]
             let config = configWith reported
-            let runtime = shell modules reported (shellModel firstId)
+            let runtime = shell modules reported (shellModel noneId)
 
             send runtime (Client.ModuleSelected firstId)
 
@@ -274,7 +277,7 @@ let tests =
             ]
 
             let config = configWith reported
-            let runtime = shell modules reported (shellModel firstId)
+            let runtime = shell modules reported (shellModel noneId)
 
             send runtime (Client.ModuleSelected firstId)
             log.Emitters[firstId + ":one"]"kept"
@@ -321,8 +324,8 @@ let tests =
             let modules = [ listening log firstId [ "a", "one" ] ]
             let config = configWith reported
             let listing = Client.resources config noBus modules
-            let runtime = shell modules reported (shellModel firstId)
-            let before = listing (shellModel firstId)
+            let runtime = shell modules reported (shellModel noneId)
+            let before = listing (shellModel noneId)
 
             send runtime (Client.ModuleSelected firstId)
             let after = listing runtime.Model
@@ -349,7 +352,7 @@ let tests =
                 let reported = ResizeArray<ErrorContext>()
                 let modules = [ listening log firstId [ "a", "one" ] ]
                 let config = configWith reported
-                let runtime = shell modules reported (shellModel firstId)
+                let runtime = shell modules reported (shellModel noneId)
 
                 send runtime (Client.ModuleSelected firstId)
                 send runtime (act firstId "break" "")

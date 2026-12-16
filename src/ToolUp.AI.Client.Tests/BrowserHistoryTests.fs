@@ -844,7 +844,9 @@ let tests =
             // Every composer lists the shell's resources and updates through
             // `Client.update`, so it takes both halves.
             let composed =
-                Client.resources on bus [] (boot ClientConfig.defaults [])
+                let modules = [ singlePage "home" (ResizeArray()) ]
+
+                Client.resources on bus modules (boot ClientConfig.defaults modules)
                 |> Component.prefixResources "shell" (Subscription.map Wrap)
 
             Expect.isTrue

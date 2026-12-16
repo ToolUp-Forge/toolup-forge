@@ -1132,6 +1132,64 @@ module Client =
     // go (pinned to the incarnation that issued them). Every path that
     // initialises a module or hands it a message goes through it.
 
+    let private elmishLog = Logger.forCategory "client.elmish"
+
+    /// Hand a runtime error to `ClientConfig.Composition.OnElmishError`,
+    /// else the `client.elmish` logger. A throwing sink is logged, never
+    /// raised.
+    let private reportRuntimeError (config: ClientConfig) (ctx: ErrorContext) : unit =
+        match config.Composition.OnElmishError with
+        | Some sink ->
+            try
+                sink ctx
+            with ex ->
+                elmishLog.Error("OnElmishError sink raised", Some ex)
+        | None -> elmishLog.Error(ctx.Message, Some ctx.Exception)
+
+    /// Whether the shell shows its built-in no-active-team surface in place
+    /// of the active module: a team-scoped deployment whose active-team
+    /// fetch has answered with no team, and no landing module configured.
+    let private showsNoActiveTeamSurface (config: ClientConfig) (model: Model) : bool =
+        ClientConfig.hasTeamScope config
+        && model.ActiveTeamLoadCompleted
+        && model.ActiveTeamId.IsNone
+        && (ClientConfig.ownNoActiveTeamLandingModuleId config).IsNone
+
+    /// Whether module `moduleId` is live: it is the module the shell shows.
+    /// That is the active module, past the prefetch, not replaced by the
+    /// no-active-team surface, and one the caller may reach. The shell mounts
+    /// no other module's view, so a live module's resources run exactly while
+    /// its view is on screen; the composition lists them once its state is
+    /// ready. A module that is left keeps its state and lists nothing.
+    let private moduleIsLive (config: ClientConfig) (modules: ErasedModule list) (model: Model) (moduleId: string) =
+        moduleId = model.ActiveModuleId
+        && model.InitPhase <> Prefetching
+        && not (showsNoActiveTeamSurface config model)
+        && (match tryFind modules moduleId with
+            | Some m -> canNavigateToModule config model m
+            | None -> false)
+
+    /// A module's own listing, a throw contained to it: it lists nothing,
+    /// so what it was running stops, and the throw is reported against the
+    /// module. The shell's own resources and every other module's are kept.
+    let private containedListing (config: ClientConfig) (m: ErasedModule) : ChildBody<ClientModuleContext, ModuleView> = {
+        m.Child with
+            Resources =
+                fun model ->
+                    try
+                        m.Child.Resources model
+                    with ex ->
+                        reportRuntimeError config {
+                            Phase = ErrorPhase.Subscription m.Definition.Id
+                            ModuleId = Some m.Definition.Id
+                            CorrelationId = None
+                            Message = "Error listing the module's resources: " + m.Definition.Id
+                            Exception = ex
+                        }
+
+                        Map.empty
+    }
+
     /// Report a module whose `Init` threw, as a command.
     let private reportInitFailure
         (config: ClientConfig)
@@ -1154,14 +1212,25 @@ module Client =
         Composition<ClientModuleContext, Model, Msg, RemoteEffect<Msg>, Subscription<Msg>, ModuleView>
 
     /// The composition over a module list: one child per module, each using
-    /// the shell's own effect kinds. A module's effect carries the
-    /// composition's interpretation of it, so it reaches its performer
-    /// however far the shell's effects are mapped into a composer's.
+    /// the shell's own effect kinds. A module's effect and a module's
+    /// subscription each carry the composition's interpretation of it, so
+    /// it reaches its performer however far the shell's effects are mapped
+    /// into a composer's, and a subscription starts through its module under
+    /// whatever key a composer lists the shell's resources.
     let private composeModules (config: ClientConfig, queryBus: IModuleQueryBus, modules: ErasedModule list) =
         let interpreted = ref (RemoteEffect.interpreter<Msg>)
 
         let rec handle (child: ChildValue) : Handled<Msg> =
             interpreted.Value.Effect(RemoteEffect.Child(ChildEffect(child, handle)))
+
+        // Started under the module's own id, the key the composition's
+        // interpreter routes a module's resource by.
+        let rec subscriptionOf (child: ChildValue) : Subscription<Msg> =
+            Subscription.ofChild child (fun emit ->
+                let started =
+                    interpreted.Value.Resource (ResourceKey.constant child.Id) (subscriptionOf child)
+
+                started.Start(fun _ msg -> emit msg))
 
         let hostKinds = RemoteEffect.kinds |> List.map _.Id
 
@@ -1178,13 +1247,15 @@ module Client =
                         function
                         | RemoteEffect.Child effect -> Some effect.Child
                         | _ -> None
-                    Resource = fun child -> invalidOp (sprintf "module %s lists no resources" child.Id)
-                    TryResource = fun _ -> None
+                    Resource = subscriptionOf
+                    TryResource = _.Child
                 }
                 Registrations =
                     modules
                     |> List.map (fun m ->
-                        ChildRegistration.ofBody (ChildManifest.usingHost m.Definition.Id hostKinds) m.Child)
+                        ChildRegistration.ofBody
+                            (ChildManifest.usingHost m.Definition.Id hostKinds)
+                            (containedListing config m))
                 Get = _.Children
                 Set = fun children model -> { model with Children = children }
                 Flags = buildContext config queryBus
@@ -2877,12 +2948,7 @@ module Client =
             match model.InitPhase with
             | Prefetching -> Custom(Toolup.UIToolkit.Layout.loadingIndicator config.Shell.LoadingIndicator)
             | Ready
-            | Reprefetching when
-                ClientConfig.hasTeamScope config
-                && model.ActiveTeamLoadCompleted
-                && model.ActiveTeamId.IsNone
-                && (ClientConfig.ownNoActiveTeamLandingModuleId config).IsNone
-                ->
+            | Reprefetching when showsNoActiveTeamSurface config model ->
                 // No active team in a team-scoped deployment, the active-team
                 // fetch has resolved (no flash before teams load), and the
                 // consumer configured no landing module. Render the built-in
@@ -4650,7 +4716,13 @@ module Client =
         ]
         @ browserHistory
 
-    /// The shell's resources: each of `subscriptions` under its site label.
+    /// The shell's resources, read from its model: each of `subscriptions`
+    /// under its site label, and the live module's own (`moduleIsLive`),
+    /// each under the module's id. The shell's own do not depend on the
+    /// model, so the runtime starts each once; a model whose live module
+    /// lists nothing is answered with the same map, so a listing with no
+    /// module resources costs a lookup. `modules` is the list `update` is
+    /// handed.
     let resources
         (config: ClientConfig)
         (queryBus: IModuleQueryBus)
@@ -4661,7 +4733,16 @@ module Client =
             |> List.map (fun subscription -> ResourceKey.constant subscription.Site, subscription)
             |> Map.ofList
 
-        fun _ -> own
+        let composition = compositionOf config queryBus modules
+        let live = moduleIsLive config modules
+
+        fun model ->
+            let listed = Composition.resources composition live model
+
+            if listed.IsEmpty then
+                own
+            else
+                Map.fold (fun all key subscription -> Map.add key subscription all) own listed
 
     /// A shell-hosting application ready to mount: the component, the
     /// interpreter its effects and subscriptions run through, and the
@@ -4749,17 +4830,7 @@ module Client =
         (build: Dispatch<'msg> -> 'stable)
         (view: 'model -> 'stable -> ReactElement)
         : ShellProgram<'model, 'msg> =
-        let elmishLog = Logger.forCategory "client.elmish"
-
-        let elmishReporter (ctx: ErrorContext) =
-            match config.Composition.OnElmishError with
-            | Some sink ->
-                try
-                    sink ctx
-                with ex ->
-                    // A throwing sink must not crash the reporter.
-                    elmishLog.Error("OnElmishError sink raised", Some ex)
-            | None -> elmishLog.Error(ctx.Message, Some ctx.Exception)
+        let elmishReporter = reportRuntimeError config
 
         let traceLog = Logger.forCategory "client.elmish.trace"
 
