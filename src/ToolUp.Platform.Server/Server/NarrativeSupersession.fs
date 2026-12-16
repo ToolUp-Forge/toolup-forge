@@ -3,9 +3,148 @@
 
 namespace ToolUp.Platform.Compose
 
+open System
 open ToolUp.Platform
 
 open ToolUp.Platform.Narrative
+
+/// A deployment's merged translations on the server: the SDK's seed
+/// (`I18nDefaults.sdkTranslations`) with every table the deployment adds over
+/// it, the server-side counterpart of the table the client's `I18n.provider`
+/// mounts. A deployment registers one in its services
+/// (`ServerApp.addServiceConfig`) to word what the server writes for a reader
+/// in its own locales; with none registered the seed alone is read (GP 11).
+/// The same table is the one the translation-coverage validator
+/// (`I18nCoverage.validator`) audits.
+type DeploymentTranslations = {
+    /// The seed with the deployment's tables merged over it.
+    Translations: Translations
+}
+
+/// Building and reading `DeploymentTranslations`.
+[<RequireQualifiedAccess>]
+module DeploymentTranslations =
+    /// `translations` merged over the SDK's seed (`Translations.merge`): the
+    /// deployment's wording wins per key and locale, and a key it does not
+    /// word keeps the seed's.
+    let over (translations: Translations) : DeploymentTranslations = {
+        Translations = Translations.merge I18nDefaults.sdkTranslations translations
+    }
+
+    /// The SDK's seed alone: what a deployment registering none reads.
+    let sdk: DeploymentTranslations = over Translations.empty
+
+    /// The translations registered in `services`, else `sdk`.
+    let composedIn (services: IServiceProvider) : DeploymentTranslations =
+        ServiceComposition.tryService<DeploymentTranslations> services
+        |> Option.defaultValue sdk
+
+/// What the notes a door writes into a narrative it serves are worded in:
+/// the deployment's translations, the reader's locale, and the locale a key
+/// the reader's locale does not word falls back to (the deployment's default
+/// locale), exactly as the catalogue's lookup falls back
+/// (`Translations.lookupOrKey`: the locale, its language, the fallback, then
+/// the key itself), so a note is never dropped and never blank.
+type NarrativeNoteWording = {
+    /// The deployment's merged translations.
+    Translations: Translations
+    /// The reader's locale.
+    Locale: LocaleCode
+    /// The deployment's default locale.
+    Fallback: LocaleCode
+}
+
+/// Building `NarrativeNoteWording` for a door, and wording a note line.
+[<RequireQualifiedAccess>]
+module NarrativeNoteWording =
+    /// The text `key` reads in the wording's locale, each `{name}`
+    /// placeholder replaced by its value (`ApiError.applyPlaceholders`, the
+    /// catalogue's placeholder convention), so a translation may place the
+    /// values in any order.
+    let text (wording: NarrativeNoteWording) (key: TranslationKey) (values: (string * string) list) : string =
+        ApiError.applyPlaceholders
+            (Translations.lookupOrKey wording.Translations wording.Locale (Some wording.Fallback) key)
+            (Map.ofList values)
+
+    let private resolverIn (services: IServiceProvider) : ILocaleResolver =
+        ServiceComposition.tryService<ILocaleResolver> services
+        |> Option.defaultWith ToolUp.Platform.Config.LocaleResolver.create
+
+    /// The wording for `reader` over the translations and the locale resolver
+    /// composed in `services` (`DeploymentTranslations.composedIn`; the
+    /// SDK's default resolver when none is). The reader's locale is the
+    /// resolver's answer for `reader` and the request's `Accept-Language`
+    /// header (`None`: no request in hand); the fallback is its answer for
+    /// `reader` with no header, which for the default resolver is the
+    /// deployment's default locale. No platform-config snapshot reaches a
+    /// door, so the resolver is handed an empty one.
+    let forReader
+        (services: IServiceProvider)
+        (reader: AccessContext)
+        (acceptLanguage: string option)
+        : NarrativeNoteWording =
+        let resolver = resolverIn services
+        let fallback = resolver.Resolve(Map.empty, reader, None)
+
+        {
+            Translations = (DeploymentTranslations.composedIn services).Translations
+            Locale =
+                match acceptLanguage with
+                | Some header when not (String.IsNullOrWhiteSpace header) ->
+                    resolver.Resolve(Map.empty, reader, Some header)
+                | _ -> fallback
+            Fallback = fallback
+        }
+
+    /// Where the notes `wording` words read otherwise than in the deployment's
+    /// default locale, the locale they read in: for each note key (the
+    /// catalogue's `sdk.narrative.*` family), the first locale the
+    /// translations hold whose text is the one the wording reads, joined with
+    /// commas when the keys read in more than one. `None` when every note reads
+    /// as it does in the default locale, as a locale the translations do not
+    /// word does. Only a locale the translations hold is ever named, never the
+    /// reader's own, so the answers are as few as the table's locales, and two
+    /// wordings with the same answer word every note alike.
+    let wordedIn (wording: NarrativeNoteWording) : string option =
+        let keys =
+            wording.Translations
+            |> Map.keys
+            |> Seq.filter _.StartsWith("sdk.narrative.", StringComparison.Ordinal)
+            |> List.ofSeq
+
+        let readIn (locale: LocaleCode) : string option list =
+            keys
+            |> List.map (fun key ->
+                match
+                    Translations.tryLookup wording.Translations locale (Some wording.Fallback) key,
+                    Map.tryFind key wording.Translations
+                with
+                | Some text, Some perLocale ->
+                    perLocale
+                    |> Map.tryFindKey (fun _ worded -> worded = text)
+                    |> Option.map LocaleCode.value
+                | _ -> None)
+
+        let read = readIn wording.Locale
+
+        if read = readIn wording.Fallback then
+            None
+        else
+            match List.distinct read with
+            | [ Some single ] -> Some single
+            | _ -> read |> List.map (Option.defaultValue "-") |> String.concat "," |> Some
+
+    /// The `Accept-Language` header `request` carries; `None` when it carries
+    /// none.
+    let acceptLanguageOf (request: Microsoft.AspNetCore.Http.HttpRequest) : string option =
+        match request.Headers.AcceptLanguage.ToString() with
+        | "" -> None
+        | header -> Some header
+
+    /// The wording of a read with no reader in hand, such as a scheduled
+    /// run: the deployment's default locale over `services`.
+    let forDeployment (services: IServiceProvider) : NarrativeNoteWording =
+        forReader services (AccessContext.unresolved "NarrativeNoteWording") None
 
 /// The fact tier's lineage-head read, for a door serving a narrative: which
 /// of the facts it cites are no longer the head of their lineage. Filled by
@@ -114,44 +253,56 @@ module NarrativeSupersession =
                         document
         }
 
-    /// The marker a door appends to the stated value of a `Metric` span whose
-    /// fact has been superseded.
-    [<Literal>]
-    let StaleMarker = " (restated)"
+    /// The "Restated figures" section appended to a flagged document, worded
+    /// in `wording` (`sdk.narrative.restated.*`): it notes each superseded
+    /// fact the document cites and, when known, the fact that now states the
+    /// figure, by id, never by value.
+    let private restatedNote
+        (wording: NarrativeNoteWording)
+        (flags: NarrativeFacts.StaleNarrativeFlag list)
+        : NarrativeSection =
+        {
+            Id = "restated-figures"
+            Heading = NarrativeNoteWording.text wording "sdk.narrative.restated.heading" []
+            Subheading = None
+            Elements =
+                flags
+                |> List.map (fun flag ->
+                    let text =
+                        match flag.SupersededByFactId with
+                        | Some head ->
+                            NarrativeNoteWording.text wording "sdk.narrative.restated.withHead" [
+                                "fact", flag.SupersededFactId
+                                "head", head
+                            ]
+                        | None ->
+                            NarrativeNoteWording.text wording "sdk.narrative.restated.noHead" [
+                                "fact", flag.SupersededFactId
+                            ]
 
-    /// The "Restated figures" section appended to a flagged document: it
-    /// notes each superseded fact the document cites and, when known, the
-    /// fact that now states the figure, by id, never by value.
-    let private restatedNote (flags: NarrativeFacts.StaleNarrativeFlag list) : NarrativeSection = {
-        Id = "restated-figures"
-        Heading = "Restated figures"
-        Subheading = None
-        Elements =
-            flags
-            |> List.map (fun flag ->
-                let text =
-                    match flag.SupersededByFactId with
-                    | Some head ->
-                        sprintf
-                            "Fact %s has since been restated; the current figure is Fact %s."
-                            flag.SupersededFactId
-                            head
-                    | None -> sprintf "Fact %s has since been restated." flag.SupersededFactId
+                    Callout(Notice, [ InlineSpan.Text text ]))
+        }
 
-                Callout(Notice, [ InlineSpan.Text text ]))
-    }
-
-    /// `document` with each citation `flags` names flagged stale: the span's
-    /// stated value marked (`StaleMarker`, `NarrativeFacts.markStale`) and the
+    /// `document` with each citation `flags` names flagged stale, worded in
+    /// `wording`: the span's stated value marked
+    /// (`sdk.narrative.restated.marker`, `NarrativeFacts.markStale`) and the
     /// "Restated figures" note appended. The narrative is still served, and no
     /// flag returns `document` unchanged.
-    let flag (flags: NarrativeFacts.StaleNarrativeFlag list) (document: NarrativeDocument) : NarrativeDocument =
+    let flag
+        (wording: NarrativeNoteWording)
+        (flags: NarrativeFacts.StaleNarrativeFlag list)
+        (document: NarrativeDocument)
+        : NarrativeDocument =
         match flags with
         | [] -> document
         | flags ->
-            let marked = NarrativeFacts.markStale StaleMarker flags document
+            let marked =
+                NarrativeFacts.markStale
+                    (NarrativeNoteWording.text wording "sdk.narrative.restated.marker" [])
+                    flags
+                    document
 
             {
                 marked with
-                    Sections = marked.Sections @ [ restatedNote flags ]
+                    Sections = marked.Sections @ [ restatedNote wording flags ]
             }

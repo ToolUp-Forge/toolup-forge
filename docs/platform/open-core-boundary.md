@@ -267,7 +267,7 @@ the UI tier's own sources failing in its Fable client. This repository's own bui
 because it compiles its Fuaran consumption only against itself.
 
 **The rule** (`dotnet run --project Build.fsproj -- VerifyFuaranOneVersionPerFamily`, a `VerifyAll` leg
-in the fast and full lanes; `FuaranCoResolution.fs`). Fuaran repositories release their packages
+in the fast and full lanes; `FuaranOneVersionPerFamily.fs`). Fuaran repositories release their packages
 in lockstep, so the rule compares per family (`Fuaran.Core`, `Fuaran.Compute`): the floor pinned
 here against the lowest floor any package of the snapshotted Fuaran.UI release declares in that
 family.
@@ -349,7 +349,7 @@ rule compares floors with the UI tier's, and the co-build probe compiles and run
 tier beside the UI tier.
 
 **The rule** (`dotnet run --project Build.fsproj -- VerifyFuaranRuntimeBinding`, a `VerifyAll` leg in
-the full lane; `FuaranReferenceScan.fs`). A scratch project outside the repository references every Fuaran pin of
+the full lane; `FuaranRuntimeBinding.fs`). A scratch project outside the repository references every Fuaran pin of
 `Directory.Packages.props` and restores from nuget.org alone into a package folder private to the
 checkout, so NuGet resolves the graph a consumer composing the pins resolves. Every Fuaran package
 in that graph, pinned or transitive, is scanned: each type and member reference its assemblies make

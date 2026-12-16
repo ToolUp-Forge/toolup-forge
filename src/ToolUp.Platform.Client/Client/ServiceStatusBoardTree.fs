@@ -10,7 +10,7 @@
 /// replaces that section's summary and leaves the other five the objects they
 /// were, so each panel is kept whole on its summary and its own flags
 /// (collapsed, refreshing, changed): one section's refresh builds that panel
-/// alone. A section whose severity changed fades its Nodes.badge in.
+/// alone. A section whose severity changed fades its badge in.
 module internal ServiceStatusBoardTree
 
 open Fuaran.UI

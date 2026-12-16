@@ -1081,6 +1081,7 @@ type ToolUp.Platform DeployPlaneDepsValidator ToolUp.Platform.Jobs
 type ToolUp.Platform DeployPlanner ToolUp.Platform.Infra
 type ToolUp.Platform DeployRecords ToolUp.Platform.Infra
 type ToolUp.Platform DeploymentReadinessReport ToolUp.Platform.Compose
+type ToolUp.Platform DeploymentTranslations ToolUp.Platform.Compose
 type ToolUp.Platform DeploymentVerificationEvidence ToolUp.Platform.Compose
 type ToolUp.Platform DeploymentVerificationReport ToolUp.Platform.Compose
 type ToolUp.Platform DescriptorError ToolUp.Platform.Compose
@@ -1718,6 +1719,7 @@ type ToolUp.Platform NarrativeEntryInfo ToolUp.Platform.Compose
 type ToolUp.Platform NarrativeGroundingCertificate ToolUp.Platform.Compose
 type ToolUp.Platform NarrativeId ToolUp.Platform.Compose
 type ToolUp.Platform NarrativeIngestOutcome ToolUp.Platform.Infra
+type ToolUp.Platform NarrativeNoteWording ToolUp.Platform.Compose
 type ToolUp.Platform NarrativeNotifications ToolUp.Platform.Compose
 type ToolUp.Platform NarrativePublishOutcome ToolUp.Platform.Compose
 type ToolUp.Platform NarrativePublisher ToolUp.Platform.Compose
