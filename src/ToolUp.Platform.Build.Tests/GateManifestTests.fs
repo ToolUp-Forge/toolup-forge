@@ -205,7 +205,7 @@ let tests =
 
         test "the pack view is the Local pack rows, and a row that reads nothing is in the pure lane" {
             let packs = Gate.packs rows
-            Expect.equal packs.Length 48 "forty-eight packs run locally"
+            Expect.equal packs.Length 49 "forty-nine packs run locally"
 
             for row in rows do
                 match row.Kind with
@@ -309,25 +309,37 @@ let tests =
                 rows
                 |> List.filter (fun r -> Set.contains (Site.Ci GateManifest.PostgresLiveJob) r.Where)
 
-            Expect.equal (mine |> List.map _.Name) [ "Platform"; "Cli" ] "the two packs that host the Postgres lists"
+            // Each row and the connection variable that arms its lists.
+            let arms = [
+                "Platform", "TOOLUP_TEST_POSTGRES"
+                "Cli", "TOOLUP_TEST_POSTGRES"
+                "KnowledgeStores.Postgres", "TOOLUP_PGVECTOR_CONNECTION_STRING"
+            ]
+
+            Expect.equal (mine |> List.map _.Name) (List.map fst arms) "the three packs that host the Postgres lists"
 
             for r in mine do
-                Expect.contains
-                    r.Reads
-                    (Input.Env "TOOLUP_TEST_POSTGRES")
-                    (sprintf "row `%s` reads the connection" r.Name)
+                let variable = arms |> List.find (fst >> (=) r.Name) |> snd
+
+                Expect.contains r.Reads (Input.Env variable) (sprintf "row `%s` reads %s" r.Name variable)
 
             match PublishedSmoke.jobBlock GateManifest.PostgresLiveJob checks with
             | None -> failtest "checks.yml declares no postgres-live job"
             | Some block ->
                 let body = String.concat "\n" block
 
+                for variable in arms |> List.map snd |> List.distinct do
+                    Expect.stringContains
+                        body
+                        (variable + ":")
+                        (sprintf "the job sets %s, or the lists it arms are Pending" variable)
+
+                // The pgvector image is a PostgreSQL server with the extension
+                // installed; its tag names the PostgreSQL major.
                 Expect.stringContains
                     body
-                    "TOOLUP_TEST_POSTGRES:"
-                    "the job sets the connection, or every list is Pending"
-
-                Expect.stringContains body "image: postgres:" "the connection names a PostgreSQL service"
+                    "image: pgvector/pgvector:pg"
+                    "the connection names a PostgreSQL service that carries pgvector"
         }
 
         test "a Pending verdict is never counted as a pass" {

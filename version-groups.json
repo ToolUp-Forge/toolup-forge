@@ -5,7 +5,7 @@
     {
       "id": "core",
       "property": "ToolUpSdkVersion",
-      "version": "0.52.0",
+      "version": "0.52.1",
       "lockstep": true,
       "projects": [
         "src/ToolUp.Platform.*/**",
@@ -368,6 +368,14 @@
       "version": "0.2.0-alpha",
       "projects": [
         "src/Webhooks/**"
+      ]
+    },
+    {
+      "id": "knowledge-stores",
+      "property": "ToolUpKnowledgeStoresVersion",
+      "version": "0.1.0-alpha",
+      "projects": [
+        "src/KnowledgeStores/**"
       ]
     }
   ]
