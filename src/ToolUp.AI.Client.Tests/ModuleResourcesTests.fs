@@ -14,6 +14,7 @@ module ToolUp.AI.Client.Tests.ModuleResourcesTests
 // is pinned beside them.
 
 open System
+open Fable.Core
 open Fuaran.MVU
 open Feliz
 open ToolUp.Platform
@@ -157,6 +158,28 @@ let private shell (modules: ErasedModule list) (reported: ResizeArray<ErrorConte
 
 let private send (runtime: Runtime<unit, Client.Model, Client.Msg, _, _, _>) (msg: Client.Msg) =
     runtime.Dispatch(msg, User "test") |> ignore
+
+/// The token store `UserSession.getAuthToken` reads, held by the case: empty
+/// until `holdToken`, and the page's own store put back by `restoreTokens`.
+[<Emit("""(() => { const w = (globalThis.window = globalThis.window || {}); const saved = w.localStorage; const held = { token: null, restore: () => { w.localStorage = saved; } }; w.localStorage = { getItem: (k) => k === 'toolup-auth-token' ? held.token : null, setItem: () => {}, removeItem: () => {} }; return held; })()""")>]
+let private installTokenStore () : obj = jsNative
+
+[<Emit("$0.token = $1")>]
+let private holdToken (tokens: obj) (token: string) : unit = jsNative
+
+[<Emit("$0.restore()")>]
+let private restoreTokens (tokens: obj) : unit = jsNative
+
+/// A deployment whose callers sign in, with no team scope, under `authUI`.
+let private signedInConfig (reported: ResizeArray<ErrorContext>) (authUI: AuthUIMode) = {
+    configWith reported with
+        Surfaces = Surfaces.individual
+        Auth.AuthUI = authUI
+}
+
+/// The module keys a listing holds.
+let private moduleKeys (listing: Map<ResourceKey, Subscription<Client.Msg>>) =
+    listing |> Map.toList |> List.map fst |> List.filter (isModuleKey [])
 
 let private act id action payload =
     Client.ModuleActionReceived(id, action, payload)
@@ -317,6 +340,89 @@ let tests =
                 (Client.resources config noBus modules denied
                  |> Map.filter (fun key _ -> isModuleKey [] key))
                 "a module the caller may no longer reach lists nothing")
+
+        testCase
+            "a signed-out caller behind a sign-in gate: the module lists nothing until the token arrives"
+            (fun () ->
+                let tokens = installTokenStore ()
+                atCaseEnd (fun () -> restoreTokens tokens)
+                let log = Log()
+                let reported = ResizeArray<ErrorContext>()
+                let modules = [ listening log firstId [ "a", "one" ] ]
+                let config = signedInConfig reported (CustomAuthUI { Wrap = fun _ -> Html.none })
+                let listing = Client.resources config noBus modules
+
+                let signedOut =
+                    Client.update config noBus modules (Client.ModuleSelected firstId) (shellModel noneId)
+                    |> fst
+
+                Expect.isTrue (stateIn firstId signedOut).IsSome "the module was opened behind the gate"
+
+                Expect.isEmpty
+                    (moduleKeys (listing signedOut))
+                    "the gate shows its sign-in screen, so it lists nothing"
+
+                Expect.equal
+                    (listing signedOut |> Map.toList |> List.map fst)
+                    (Client.subscriptions config
+                     |> List.map (_.Site >> ResourceKey.constant)
+                     |> List.sort)
+                    "the shell still lists its own"
+
+                holdToken tokens "a-token"
+
+                let signedIn =
+                    Client.update config noBus modules Client.AuthTokenAcquired signedOut |> fst
+
+                Expect.equal
+                    (moduleKeys (listing signedIn))
+                    [ ResourceKey [ firstId; "a" ] ]
+                    "the token arriving shows the module, and it lists"
+
+                holdToken tokens null
+
+                Expect.isEmpty
+                    (moduleKeys (
+                        listing {
+                            signedIn with
+                                ShowAllModules = signedIn.ShowAllModules
+                        }
+                    ))
+                    "signed out again, the next model lists nothing")
+
+        testCase "a signed-out caller with no sign-in gate is shown the module, and it lists" (fun () ->
+            let tokens = installTokenStore ()
+            atCaseEnd (fun () -> restoreTokens tokens)
+            let log = Log()
+            let reported = ResizeArray<ErrorContext>()
+            let modules = [ listening log firstId [ "a", "one" ] ]
+            let config = signedInConfig reported NoAuthUI
+
+            let signedOut =
+                Client.update config noBus modules (Client.ModuleSelected firstId) (shellModel noneId)
+                |> fst
+
+            Expect.equal
+                (moduleKeys (Client.resources config noBus modules signedOut))
+                [ ResourceKey [ firstId; "a" ] ]
+                "NoAuthUI passes the shell through, so the module is on screen")
+
+        testCase "a refused app stops every module's subscriptions" (fun () ->
+            let log = Log()
+            let reported = ResizeArray<ErrorContext>()
+
+            let runtime =
+                shell [ listening log firstId [ "a", "one" ] ] reported (shellModel noneId)
+
+            send runtime (Client.ModuleSelected firstId)
+            Expect.equal (log.Count(firstId + ":one start")) 1 "the module listens"
+
+            send runtime Client.PublicationReaderRefused
+
+            Expect.equal
+                (log.Count(firstId + ":one stop"))
+                1
+                "the refusal replaces the whole shell, so the module stops")
 
         testCase "the shell's own resources are unaffected" (fun () ->
             let log = Log()
