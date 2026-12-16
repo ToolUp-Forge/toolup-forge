@@ -3,7 +3,7 @@
   "machine": "Microsoft Windows 10.0.26300 X64, 16 logical processors",
   "measuredAt": "2026-11-12T10:54:38Z",
   "wallSeconds": 248,
-  "totalCompileSeconds": 2359.7,
+  "totalCompileSeconds": 2366.9,
   "command": "dotnet build ToolUp.Forge.sln -graph --no-incremental -nologo -v:q -flp:PerformanceSummary;Verbosity=quiet;LogFile=<log>",
   "projects": [
     {
@@ -123,7 +123,7 @@
       "compileSeconds": 19.1,
       "evaluationSeconds": 0.3,
       "lines": 79248,
-      "fanIn": 164,
+      "fanIn": 166,
       "fanOut": 2
     },
     {
@@ -251,7 +251,7 @@
       "compileSeconds": 15,
       "evaluationSeconds": 0.1,
       "lines": 3627,
-      "fanIn": 4,
+      "fanIn": 5,
       "fanOut": 4
     },
     {
@@ -267,7 +267,7 @@
       "compileSeconds": 14.7,
       "evaluationSeconds": 0.2,
       "lines": 11537,
-      "fanIn": 6,
+      "fanIn": 7,
       "fanOut": 5
     },
     {
@@ -339,7 +339,7 @@
       "compileSeconds": 12.7,
       "evaluationSeconds": 0.2,
       "lines": 64343,
-      "fanIn": 115,
+      "fanIn": 117,
       "fanOut": 8
     },
     {
@@ -1548,7 +1548,7 @@
       "evaluationSeconds": 0.1,
       "lines": 3415,
       "fanIn": 0,
-      "fanOut": 192
+      "fanOut": 193
     },
     {
       "project": "src/ToolUp.Platform.Server.Audit/ToolUp.Platform.Server.Audit.fsproj",
@@ -1871,6 +1871,14 @@
       "fanOut": 5
     },
     {
+      "project": "src/KnowledgeStores/Postgres.Tests/ToolUp.KnowledgeStores.Postgres.Tests.fsproj",
+      "compileSeconds": 3.8,
+      "evaluationSeconds": 0.1,
+      "lines": 3237,
+      "fanIn": 0,
+      "fanOut": 5
+    },
+    {
       "project": "src/Secrets/HashiCorpVault/HashiCorpVault.fsproj",
       "compileSeconds": 3.8,
       "evaluationSeconds": 0.1,
@@ -1909,6 +1917,14 @@
       "lines": 458,
       "fanIn": 0,
       "fanOut": 1
+    },
+    {
+      "project": "src/KnowledgeStores/Postgres/ToolUp.KnowledgeStores.Postgres.fsproj",
+      "compileSeconds": 3.4,
+      "evaluationSeconds": 0.1,
+      "lines": 2008,
+      "fanIn": 2,
+      "fanOut": 2
     },
     {
       "project": "src/ToolUp.AI.Wire.Fable.Tests/ToolUp.AI.Wire.Fable.Tests.fsproj",
