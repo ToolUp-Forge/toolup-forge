@@ -64,7 +64,7 @@ type PaletteModuleFacts = {
     /// that declares pages, including the single-page ones the sidebar
     /// renders as leaves; `hasPageViews` is what decides the shape.
     Pages: PalettePageFacts list
-    /// `ErasedModule.PageViews.IsSome` — whether the module registered
+    /// `ErasedModule.PageRoutes.IsSome` — whether the module registered
     /// per-page views via `ClientModule.withPages`. Together with the
     /// page count this reproduces the sidebar's nesting rule exactly.
     HasPageViews: bool
