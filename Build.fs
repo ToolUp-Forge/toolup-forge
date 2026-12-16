@@ -2442,7 +2442,7 @@ let main args =
     // a floor ahead of the UI tier's across a breaking boundary lifts every
     // consumer composing both onto a substrate its UI tier was not compiled for,
     // and nothing in this repository's own build can see it. The rule lives in
-    // FuaranCoResolution.fs (pure, proved offline in ToolUp.Platform.Build.Tests);
+    // FuaranOneVersionPerFamily.fs (pure, proved offline in ToolUp.Platform.Build.Tests);
     // its three inputs are committed files, so the gate never fetches:
     //
     // - `Directory.Packages.props` — the pins;
@@ -2458,16 +2458,16 @@ let main args =
     let fuaranFloorsFile = Path.Combine(__SOURCE_DIRECTORY__, "fuaran-ui-floors.json")
 
     let readFuaranSnapshot (path: string) =
-        match FuaranCoResolution.snapshotOfJson (File.ReadAllText path) with
+        match FuaranOneVersionPerFamily.snapshotOfJson (File.ReadAllText path) with
         | Ok s -> s
         | Error e -> failwithf "%s: %s" path e
 
     let runVerifyFuaranOneVersionPerFamily (propsPath: string) (snapshotPath: string) (boundaryPath: string) : int =
         let inputs =
             match
-                FuaranCoResolution.pinsOfPackagesProps (File.ReadAllText propsPath),
-                FuaranCoResolution.snapshotOfJson (File.ReadAllText snapshotPath),
-                FuaranCoResolution.leadsOfMarkdown (File.ReadAllText boundaryPath)
+                FuaranOneVersionPerFamily.pinsOfPackagesProps (File.ReadAllText propsPath),
+                FuaranOneVersionPerFamily.snapshotOfJson (File.ReadAllText snapshotPath),
+                FuaranOneVersionPerFamily.leadsOfMarkdown (File.ReadAllText boundaryPath)
             with
             | Ok pins, Ok snapshot, Ok leads -> Ok(pins, snapshot, leads)
             | pins, snapshot, leads ->
@@ -2490,17 +2490,19 @@ let main args =
 
             1
         | Ok(pins, snapshot, leads) ->
-            let verdicts = FuaranCoResolution.evaluate pins snapshot leads
+            let verdicts = FuaranOneVersionPerFamily.evaluate pins snapshot leads
             Trace.tracefn ""
             Trace.tracefn "VerifyFuaranOneVersionPerFamily: against the published Fuaran.UI %s" snapshot.Release
 
             for v in verdicts do
-                match FuaranCoResolution.severity v with
-                | FuaranCoResolution.Pass -> Trace.tracefn "  ok      %s" (FuaranCoResolution.describe v)
-                | FuaranCoResolution.Warning -> Trace.traceImportant ("  warning " + FuaranCoResolution.describe v)
-                | FuaranCoResolution.Refusal -> Trace.traceError ("  REFUSED " + FuaranCoResolution.describe v)
+                match FuaranOneVersionPerFamily.severity v with
+                | FuaranOneVersionPerFamily.Pass -> Trace.tracefn "  ok      %s" (FuaranOneVersionPerFamily.describe v)
+                | FuaranOneVersionPerFamily.Warning ->
+                    Trace.traceImportant ("  warning " + FuaranOneVersionPerFamily.describe v)
+                | FuaranOneVersionPerFamily.Refusal ->
+                    Trace.traceError ("  REFUSED " + FuaranOneVersionPerFamily.describe v)
 
-            match FuaranCoResolution.refusals verdicts with
+            match FuaranOneVersionPerFamily.refusals verdicts with
             | [] ->
                 Trace.tracefn
                     "VerifyFuaranOneVersionPerFamily: OK — every Fuaran floor resolves beside the published UI tier."
@@ -2529,7 +2531,7 @@ let main args =
                 if not (File.Exists assets) then
                     Error(sprintf "%s: %s does not exist; restore the solution first" name assets)
                 else
-                    match FuaranCoResolution.graphsOfAssets (File.ReadAllText assets) with
+                    match FuaranOneVersionPerFamily.graphsOfAssets (File.ReadAllText assets) with
                     | Error e -> Error(sprintf "%s: %s" assets e)
                     | Ok graphs ->
                         for framework, graph in graphs do
@@ -2539,7 +2541,7 @@ let main args =
                                 else
                                     name
 
-                            for mixed in FuaranCoResolution.mixedFamilies label graph do
+                            for mixed in FuaranOneVersionPerFamily.mixedFamilies label graph do
                                 Ok mixed
         ]
 
@@ -2548,13 +2550,13 @@ let main args =
             Trace.tracefn
                 "VerifyFuaranOneVersionPerFamily: OK — every restore graph of the %d solution projects holds one version of each of %s."
                 projects.Length
-                (String.concat " and " FuaranCoResolution.substrateFamilies)
+                (String.concat " and " FuaranOneVersionPerFamily.substrateFamilies)
 
             0
         | found ->
             for f in found do
                 match f with
-                | Ok mixed -> Trace.traceError ("  REFUSED " + FuaranCoResolution.describeMixed mixed)
+                | Ok mixed -> Trace.traceError ("  REFUSED " + FuaranOneVersionPerFamily.describeMixed mixed)
                 | Error e -> Trace.traceError ("  REFUSED " + e)
 
             Trace.traceError (
@@ -2615,17 +2617,17 @@ let main args =
             | None -> failwithf "RefreshFuaranUiFloors: nuget.org does not list %s." id
 
         let release =
-            match FuaranCoResolution.chooseRelease (Flags.value "--release" flags) (index "Fuaran.UI") with
+            match FuaranOneVersionPerFamily.chooseRelease (Flags.value "--release" flags) (index "Fuaran.UI") with
             | Ok r -> r
             | Error e -> failwith ("RefreshFuaranUiFloors: " + e)
 
         let packages =
-            FuaranCoResolution.uiTierPackages
+            FuaranOneVersionPerFamily.uiTierPackages
             |> List.map (fun id ->
                 let lower = id.ToLowerInvariant()
 
                 match get (sprintf "%s%s/%s/%s.nuspec" registry lower release lower) with
-                | Some nuspec -> id, FuaranCoResolution.floorsOfNuspec nuspec
+                | Some nuspec -> id, FuaranOneVersionPerFamily.floorsOfNuspec nuspec
                 | None ->
                     failwithf
                         "RefreshFuaranUiFloors: %s %s is not published; the tier releases together, so the snapshot is not written."
@@ -2633,12 +2635,12 @@ let main args =
                         release)
             |> Map.ofList
 
-        let snapshot: FuaranCoResolution.UiSnapshot = {
+        let snapshot: FuaranOneVersionPerFamily.UiSnapshot = {
             Release = release
             Packages = packages
         }
 
-        let json = FuaranCoResolution.snapshotToJson snapshot registry
+        let json = FuaranOneVersionPerFamily.snapshotToJson snapshot registry
 
         let previous =
             if File.Exists fuaranFloorsFile then
@@ -2677,7 +2679,7 @@ let main args =
     //        the snapshot's release); `… --toolup-version <v>` restores a
     //        PUBLISHED ToolUp release from nuget.org instead of packing the tree
     //        (how a past release is shown red or green).
-    let fuaranCoBuildVersion = "0.0.0-fuarancobuild"
+    let publishedConsumerBuildVersion = "0.0.0-publishedconsumerbuild"
 
     /// Twelve hex digits of this checkout's path: a gate's scratch directory
     /// outside the repository carries it, so two worktrees never share one.
@@ -2688,7 +2690,7 @@ let main args =
         |> System.Convert.ToHexString
         |> _.Substring(0, 12).ToLowerInvariant()
 
-    let fuaranCoBuildRoots = [
+    let publishedConsumerBuildRoots = [
         "src/ToolUp.Facts.Server/ToolUp.Facts.Server.fsproj"
         "src/ToolUp.Facts.Client/ToolUp.Facts.Client.fsproj"
     ]
@@ -2699,10 +2701,10 @@ let main args =
         let ui =
             uiVersion |> Option.defaultValue (readFuaranSnapshot fuaranFloorsFile).Release
 
-        let feedDir = Path.Combine(root, "obj", "fuaran-cobuild-feed")
-        let packages = Path.Combine(root, "obj", "fuaran-cobuild-packages")
+        let feedDir = Path.Combine(root, "obj", "fuaran-publishedconsumerbuild-feed")
+        let packages = Path.Combine(root, "obj", "fuaran-publishedconsumerbuild-packages")
 
-        let scratch = Scratch.root ("toolup-fuaran-cobuild-" + checkoutKey)
+        let scratch = Scratch.root ("toolup-fuaran-publishedconsumerbuild-" + checkoutKey)
 
         // The tool resolver cache is machine-wide (`~/.dotnet/toolResolverCache`)
         // and records the path a local tool was restored to. Restored under this
@@ -2736,7 +2738,10 @@ let main args =
             let output = result.StdOut + result.StdErr
             printfn "%s" output
 
-            if result.ExitCode <> 0 && FuaranCoResolution.CoBuild.isSubstrateMismatch output then
+            if
+                result.ExitCode <> 0
+                && FuaranOneVersionPerFamily.PublishedConsumerBuild.isSubstrateMismatch output
+            then
                 Trace.traceError (
                     sprintf
                         "VerifyFuaranPublishedConsumerBuild: the FS0193 class — the fact tier at %s beside the published Fuaran.UI %s resolves a Fuaran substrate one side was not compiled against."
@@ -2773,7 +2778,7 @@ let main args =
                                         let rel = inc.Value.Replace('\\', Path.DirectorySeparatorChar)
                                         walk (Path.GetFullPath(Path.Combine(Path.GetDirectoryName proj, rel)))
 
-                    for r in fuaranCoBuildRoots do
+                    for r in publishedConsumerBuildRoots do
                         walk (Path.GetFullPath(Path.Combine(root, r)))
 
                     List.ofSeq seen
@@ -2785,14 +2790,14 @@ let main args =
                     Trace.tracefn
                         "▶ VerifyFuaranPublishedConsumerBuild: packing %s @ %s"
                         (Path.GetRelativePath(root, proj))
-                        fuaranCoBuildVersion
+                        publishedConsumerBuildVersion
 
                     Proc.exec
                         "dotnet"
                         [
                             "pack"
                             proj
-                            sprintf "-p:Version=%s" fuaranCoBuildVersion
+                            sprintf "-p:Version=%s" publishedConsumerBuildVersion
                             "-o"
                             feedDir
                             "--nologo"
@@ -2801,7 +2806,7 @@ let main args =
                     |> Proc.ensure
                     |> ignore
 
-                fuaranCoBuildVersion
+                publishedConsumerBuildVersion
 
         // Evict the throwaway version only; the folder is this checkout's own.
         Directory.ensure packages
@@ -2828,25 +2833,34 @@ let main args =
             use doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText manifest)
             doc.RootElement.GetProperty("tools").GetProperty("fable").GetProperty("version").GetString()
 
-        File.WriteAllText(Path.Combine(scratch, "nuget.config"), FuaranCoResolution.CoBuild.nugetConfig ownFeed)
-
         File.WriteAllText(
-            Path.Combine(serverDir, "CoBuild.Server.fsproj"),
-            FuaranCoResolution.CoBuild.serverProject toolUp ui
+            Path.Combine(scratch, "nuget.config"),
+            FuaranOneVersionPerFamily.PublishedConsumerBuild.nugetConfig ownFeed
         )
 
-        File.WriteAllText(Path.Combine(serverDir, "Program.fs"), FuaranCoResolution.CoBuild.serverSource)
-
         File.WriteAllText(
-            Path.Combine(clientDir, "CoBuild.Client.fsproj"),
-            FuaranCoResolution.CoBuild.clientProject toolUp ui
+            Path.Combine(serverDir, "PublishedConsumerBuild.Server.fsproj"),
+            FuaranOneVersionPerFamily.PublishedConsumerBuild.serverProject toolUp ui
         )
 
-        File.WriteAllText(Path.Combine(clientDir, "App.fs"), FuaranCoResolution.CoBuild.clientSource)
+        File.WriteAllText(
+            Path.Combine(serverDir, "Program.fs"),
+            FuaranOneVersionPerFamily.PublishedConsumerBuild.serverSource
+        )
+
+        File.WriteAllText(
+            Path.Combine(clientDir, "PublishedConsumerBuild.Client.fsproj"),
+            FuaranOneVersionPerFamily.PublishedConsumerBuild.clientProject toolUp ui
+        )
+
+        File.WriteAllText(
+            Path.Combine(clientDir, "App.fs"),
+            FuaranOneVersionPerFamily.PublishedConsumerBuild.clientSource
+        )
 
         File.WriteAllText(
             Path.Combine(clientDir, ".config", "dotnet-tools.json"),
-            FuaranCoResolution.CoBuild.toolManifest fableVersion
+            FuaranOneVersionPerFamily.PublishedConsumerBuild.toolManifest fableVersion
         )
 
         Trace.tracefn
@@ -2862,7 +2876,7 @@ let main args =
                     | 0 -> run serverDir "dotnet" [ "build"; "--no-restore"; "--nologo"; "-v:q" ]
                     | code -> code)
                 Aggregate.leg "server: render and encode a page" (fun () ->
-                    run serverDir "dotnet" [ FuaranCoResolution.CoBuild.serverAssembly ])
+                    run serverDir "dotnet" [ FuaranOneVersionPerFamily.PublishedConsumerBuild.serverAssembly ])
                 Aggregate.leg "client: restore and build on .NET" (fun () ->
                     match run clientDir "dotnet" [ "restore"; "--nologo" ] with
                     | 0 -> run clientDir "dotnet" [ "build"; "--no-restore"; "--nologo"; "-v:q" ]
@@ -2897,7 +2911,7 @@ let main args =
     // resolved against the Fuaran assemblies the graph resolves. A pinned
     // package built on an older substrate compiles beside a newer one and
     // fails only when it runs; this refuses it at the gate, naming the
-    // reference. The rule is FuaranReferenceScan.fs (pure, proved offline in
+    // reference. The rule is FuaranRuntimeBinding.fs (pure, proved offline in
     // ToolUp.Platform.Build.Tests); this target restores and reads.
     //
     // A scratch project outside the repository references every Fuaran pin of
@@ -2919,20 +2933,25 @@ let main args =
         let request =
             match args with
             | [] ->
-                FuaranCoResolution.pinsOfPackagesProps (
+                FuaranOneVersionPerFamily.pinsOfPackagesProps (
                     File.ReadAllText(Path.Combine(root, "Directory.Packages.props"))
                 )
                 |> Result.map (fun pins -> {
-                    FuaranReferenceScan.Packages = pins
-                    FuaranReferenceScan.Lifts = []
+                    FuaranRuntimeBinding.Packages = pins
+                    FuaranRuntimeBinding.Lifts = []
                 })
-            | args -> FuaranReferenceScan.requestOf args
+            | args -> FuaranRuntimeBinding.requestOf args
 
-        let restore (refs: FuaranCoResolution.Pin list) =
+        let restore (refs: FuaranOneVersionPerFamily.Pin list) =
             Shell.deleteDir scratch
             Directory.ensure scratch
-            File.WriteAllText(Path.Combine(scratch, "nuget.config"), FuaranCoResolution.CoBuild.nugetConfig None)
-            File.WriteAllText(Path.Combine(scratch, "Scan.fsproj"), FuaranReferenceScan.restoreProject refs)
+
+            File.WriteAllText(
+                Path.Combine(scratch, "nuget.config"),
+                FuaranOneVersionPerFamily.PublishedConsumerBuild.nugetConfig None
+            )
+
+            File.WriteAllText(Path.Combine(scratch, "Scan.fsproj"), FuaranRuntimeBinding.restoreProject refs)
 
             let result =
                 Proc.execWith
@@ -2952,7 +2971,7 @@ let main args =
                     sprintf "the restore of %d package(s) failed (exit %d), printed above" refs.Length result.ExitCode
                 )
             else
-                FuaranReferenceScan.packagesOfAssets
+                FuaranRuntimeBinding.packagesOfAssets
                     "net10.0"
                     (File.ReadAllText(Path.Combine(scratch, "obj", "project.assets.json")))
 
@@ -2965,7 +2984,7 @@ let main args =
                     if List.isEmpty request.Lifts then
                         Ok(folder, first)
                     else
-                        restore (FuaranReferenceScan.lifted request first)))
+                        restore (FuaranRuntimeBinding.lifted request first)))
 
         try
             match resolved with
@@ -2975,10 +2994,10 @@ let main args =
             | Ok(folder, resolved) ->
                 let fuaran =
                     resolved
-                    |> List.filter (fun p -> (FuaranCoResolution.familyOf p.Id).IsSome)
+                    |> List.filter (fun p -> (FuaranOneVersionPerFamily.familyOf p.Id).IsSome)
                     |> List.sortBy _.Id
 
-                let dir (p: FuaranReferenceScan.ResolvedPackage) = Path.Combine(folder, p.Path)
+                let dir (p: FuaranRuntimeBinding.ResolvedPackage) = Path.Combine(folder, p.Path)
 
                 let images = [
                     for p in fuaran do
@@ -2988,26 +3007,26 @@ let main args =
 
                 let owners =
                     images
-                    |> List.map (fun (p, bytes) -> FuaranReferenceScan.assemblyNameOf bytes, p)
+                    |> List.map (fun (p, bytes) -> FuaranRuntimeBinding.assemblyNameOf bytes, p)
                     |> Map.ofList
 
-                let ix = FuaranReferenceScan.index (images |> List.map snd)
+                let ix = FuaranRuntimeBinding.index (images |> List.map snd)
 
                 let verdicts = [
                     for p in fuaran do
                         let nuspec = Path.Combine(dir p, p.Id.ToLowerInvariant() + ".nuspec")
 
-                        let verdict: FuaranReferenceScan.PackageVerdict = {
+                        let verdict: FuaranRuntimeBinding.PackageVerdict = {
                             Package = p
                             BuiltOn =
                                 if File.Exists nuspec then
-                                    FuaranCoResolution.floorsOfNuspec (File.ReadAllText nuspec)
+                                    FuaranOneVersionPerFamily.floorsOfNuspec (File.ReadAllText nuspec)
                                 else
                                     Map.empty
                             Reports = [
                                 for owner, bytes in images do
                                     if owner = p then
-                                        FuaranReferenceScan.scan ix FuaranReferenceScan.isFuaranAssembly bytes
+                                        FuaranRuntimeBinding.scan ix FuaranRuntimeBinding.isFuaranAssembly bytes
                             ]
                         }
 
@@ -3022,20 +3041,22 @@ let main args =
                     images.Length
 
                 for v in verdicts do
-                    if FuaranReferenceScan.isRefused v then
-                        Trace.traceError ("  REFUSED " + FuaranReferenceScan.describeVerdict v)
+                    if FuaranRuntimeBinding.isRefused v then
+                        Trace.traceError ("  REFUSED " + FuaranRuntimeBinding.describeVerdict v)
 
                         for r in v.Reports do
                             for f in r.Findings do
-                                Trace.traceError ("          " + FuaranReferenceScan.describeFinding owners.TryFind v f)
+                                Trace.traceError (
+                                    "          " + FuaranRuntimeBinding.describeFinding owners.TryFind v f
+                                )
                     else
-                        Trace.tracefn "  ok      %s" (FuaranReferenceScan.describeVerdict v)
+                        Trace.tracefn "  ok      %s" (FuaranRuntimeBinding.describeVerdict v)
 
                     for r in v.Reports do
                         for u in r.Unverified do
                             Trace.tracefn "          unverified: %s: %s" r.Assembly u
 
-                match verdicts |> List.filter FuaranReferenceScan.isRefused with
+                match verdicts |> List.filter FuaranRuntimeBinding.isRefused with
                 | [] ->
                     Trace.tracefn
                         "VerifyFuaranRuntimeBinding: OK — every Fuaran reference of every resolved Fuaran package binds."
@@ -5088,7 +5109,7 @@ let main args =
         DeprecatedNavGroupFallback =
             fun () ->
                 Trace.tracefn "▶ VerifyAll: DeprecatedNavGroupFallback (modules gated by the group-name fallback)"
-                NavRoleFinding.leg (Trace.tracefn "%s") __SOURCE_DIRECTORY__
+                DeprecatedNavGroupFallback.leg (Trace.tracefn "%s") __SOURCE_DIRECTORY__
         FuaranOneVersionPerFamily =
             fun () ->
                 Trace.tracefn "▶ VerifyAll: FuaranOneVersionPerFamily (Fuaran floors beside the published Fuaran.UI)"

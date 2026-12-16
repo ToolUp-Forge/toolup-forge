@@ -12,7 +12,7 @@
 /// nothing satisfies every green case on its own. The last list scans real F#
 /// compiler output (the assemblies beside this pack) against the `FSharp.Core` they
 /// run on: a scan that reports a reference the runtime binds fails there.
-module ToolUp.Platform.Build.Tests.FuaranReferenceScanTests
+module ToolUp.Platform.Build.Tests.FuaranRuntimeBindingTests
 
 open System
 open System.Collections.Generic
@@ -22,8 +22,8 @@ open System.Reflection.Metadata
 open System.Reflection.Metadata.Ecma335
 open System.Reflection.PortableExecutable
 open Expecto
-open ToolUp.Forge.FuaranCoResolution
-open ToolUp.Forge.FuaranReferenceScan
+open ToolUp.Forge.FuaranOneVersionPerFamily
+open ToolUp.Forge.FuaranRuntimeBinding
 
 // ─── A metadata-only assembly, built in memory ───────────────────────────────
 
@@ -404,7 +404,7 @@ let private refused kind (refs: Ref list) =
 
 [<Tests>]
 let tests =
-    testList "FuaranReferenceScan" [
+    testList "FuaranRuntimeBinding" [
 
         testList "a constructor the release removed (the Fuaran.DB break)" [
             testCase "the old constructor is reported, named as the runtime names it" (fun () ->

@@ -46,7 +46,7 @@
 /// `ToolUp.Platform.Build.Tests`, so the gate and its go-red proofs run one
 /// implementation. The snapshot is read from a committed file and refreshed by a
 /// named target; nothing here fetches.
-module ToolUp.Forge.FuaranCoResolution
+module ToolUp.Forge.FuaranOneVersionPerFamily
 
 open System
 open System.Text.Json
@@ -747,7 +747,7 @@ let describeMixed (m: MixedGraph) : string =
 /// The scratch consumer the co-build probe restores, builds and Fable-compiles:
 /// the fact tier beside the published Fuaran-UI renderers, server and client, the
 /// shape that failed. Pure text, so the probe's inputs are checked offline.
-module CoBuild =
+module PublishedConsumerBuild =
 
     /// The ToolUp packages the consumer composes, each beside its Fuaran-UI half.
     let serverPackages = [ "ToolUp.Facts.Server"; "Fuaran.UI"; "Fuaran.UI.Renderer.Server" ]
@@ -794,7 +794,7 @@ module CoBuild =
 
     let serverSource: string =
         String.concat "\n" [
-            "module CoBuild.Server"
+            "module PublishedConsumerBuild.Server"
             ""
             "open Fuaran.UI"
             "open Fuaran.UI.Types"
@@ -826,7 +826,7 @@ module CoBuild =
 
     let clientSource: string =
         String.concat "\n" [
-            "module CoBuild.Client"
+            "module PublishedConsumerBuild.Client"
             ""
             "open Fuaran.UI"
             "open Fuaran.UI.Types"
@@ -853,7 +853,7 @@ module CoBuild =
     /// The server half is run as well as built: .NET binds a member at first call,
     /// so a substrate mismatch the compiler never touched surfaces when the page is
     /// rendered and encoded.
-    let serverAssembly = "bin/Debug/net10.0/CoBuild.Server.dll"
+    let serverAssembly = "bin/Debug/net10.0/PublishedConsumerBuild.Server.dll"
 
     /// Whether a failed step's output is the substrate-mismatch class this probe
     /// exists for, so a red run says so rather than leaving a reader to grep. Three
