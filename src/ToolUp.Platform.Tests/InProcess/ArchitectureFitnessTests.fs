@@ -1629,14 +1629,18 @@ let private viewSourceTests =
                     ""
                     "let private Closer () ="
                     "    React.useEffectOnce (fun () -> Browser.Dom.document.addEventListener (\"keydown\", ignore))"
+                    ""
+                    "let private Watcher (dispatch: Msg -> unit) ="
+                    "    React.useEffectOnce (fun () -> (NotificationClient.listen \"m.w\" pick).Start dispatch)"
+                    "    React.useEffectOnce (fun () -> (NotificationClient.listenCustom \"m.c\" Key Got).Start dispatch)"
                 ]
 
-            Expect.equal (viewSourceSites planted) [ 4; 12; 20 ] "each hook that starts one"
+            Expect.equal (viewSourceSites planted) [ 4; 12; 20; 23; 24 ] "each hook that starts one"
 
             Expect.equal
                 (viewSourceFindings [] [ "src/M.fs", planted ])
                 [
-                    for line in [ 4; 12; 20 ] ->
+                    for line in [ 4; 12; 20; 23; 24 ] ->
                         sprintf
                             "src/M.fs:%d — a view's effect hook starts a timer, a listener or a subscription of its own. List it from the module's model with ClientModule.withResources, or name the file as an exception with its reason."
                             line
@@ -1661,6 +1665,7 @@ let private viewSourceTests =
                     "let private Later () ="
                     "    React.useEffectOnce (fun () -> focus ())"
                     "let notifications = NotificationClient.subscribe ignore"
+                    "let private refreshed = NotificationClient.listen \"m.refreshed\" pick"
                 ]
 
             Expect.equal (viewSourceSites clean) [] "nothing is started in a hook"

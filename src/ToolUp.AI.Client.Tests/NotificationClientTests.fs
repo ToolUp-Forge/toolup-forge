@@ -23,6 +23,7 @@ module ToolUp.AI.Client.Tests.NotificationClientTests
 
 open Fable.Core
 open Fable.Core.JsInterop
+open Fable.SimpleJson
 open ToolUp.Platform
 open ToolUp.AI.Client.Tests.NodeTest
 
@@ -92,6 +93,15 @@ let private tokenKey = "toolup-auth-token"
 
 [<Literal>]
 let private tokenUserIdKey = "toolup-token-user-id"
+
+/// A custom notice's payload, decoded by a listener under Fable.
+type ProbePayload = { Name: string; Count: int }
+
+let private publish (notification: Notification) =
+    NotificationClient.publishLocal (NotificationEnvelope.create "notification-client-tests" notification)
+
+let private probe (key: string) (payload: ProbePayload) =
+    publish (Notification.CustomNotification(key, Json.serialize payload))
 
 let tests =
     installBrowserStubs ()
@@ -167,4 +177,55 @@ let tests =
                 dispose ()
                 disposeSubscription <- None
             | None -> ())
+
+        testCase
+            "a listener turns a matching notice into its message, any other into nothing, and stops when disposed"
+            (fun () ->
+                let got = ResizeArray<string>()
+
+                let listener =
+                    NotificationClient.listen "notification-client-tests.refreshed" (fun envelope ->
+                        match envelope.Notification with
+                        | Notification.DataRefreshed("Things", scope) -> Some scope
+                        | _ -> None)
+
+                Expect.equal listener.Site "notification-client-tests.refreshed" "the label is the author's"
+
+                let running = listener.Start got.Add
+                publish (Notification.DataRefreshed("Things", "first"))
+                publish (Notification.DataRefreshed("Other", "unrelated"))
+                publish (Notification.CustomNotification("Things", "{}"))
+                publish (Notification.DataRefreshed("Things", "second"))
+                running.Dispose()
+                publish (Notification.DataRefreshed("Things", "after"))
+
+                Expect.equal (List.ofSeq got) [ "first"; "second" ] "the matching notices, until disposed")
+
+        testCase
+            "a custom-notice listener decodes its payload, drops a malformed one, hears the next and ignores another key"
+            (fun () ->
+                let got = ResizeArray<ProbePayload>()
+
+                let listener =
+                    NotificationClient.listenCustom "notification-client-tests.probe" "Tests.Probe" id
+
+                Expect.equal listener.Site "notification-client-tests.probe" "the label is the author's"
+
+                let running = listener.Start got.Add
+                probe "Tests.Probe" { Name = "one"; Count = 1 }
+                publish (Notification.CustomNotification("Tests.Probe", "{not json"))
+                probe "Other.Key" { Name = "other"; Count = 9 }
+                probe "Tests.Probe" { Name = "two"; Count = 2 }
+                running.Dispose()
+                probe "Tests.Probe" { Name = "late"; Count = 3 }
+
+                Expect.equal
+                    (List.ofSeq got)
+                    [ { Name = "one"; Count = 1 }; { Name = "two"; Count = 2 } ]
+                    "each well-formed notice under its key, decoded as its record, until disposed"
+
+                Expect.equal (got |> Seq.sumBy _.Count) 3 "the decoded payload is the record, not a bare object"
+
+                // Leave the singleton quiescent for any later test module.
+                NotificationClient.reset ())
     ]
