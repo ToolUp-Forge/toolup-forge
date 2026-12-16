@@ -1571,7 +1571,6 @@ let private phase972Tests =
         }
     ]
 
-[<Tests>]
 // ─── A view starts no timer, listener or subscription of its own ─────
 
 /// The seven module views that moved their sources to their models.
@@ -1703,6 +1702,7 @@ let private viewSourceTests =
         }
     ]
 
+[<Tests>]
 let tests =
     testList "Phase 174 — architecture-fitness gate" [
         directionTests

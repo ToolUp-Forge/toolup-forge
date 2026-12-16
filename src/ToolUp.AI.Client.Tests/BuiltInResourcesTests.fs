@@ -331,19 +331,14 @@ let private knowledgeBaseTests =
                 ]
                 "the start's read, then the refresh's")
 
-        testCase "a library the deployment does not serve is not listened to once its read failed" (fun () ->
+        testCase "a failed read of the library does not stop its listener, so the next opening reads again" (fun () ->
             let failed =
-                fst (ClientModel.update (ClientModel.PlatformDocumentsLoadFailed "404") m0)
-
-            Expect.equal (keysOf (KnowledgeBaseView.resources failed)) [ [ "documents" ] ] "the documents only"
-
-            let reloaded =
-                fst (ClientModel.update (ClientModel.LoadPlatformDocuments(Finished [])) failed)
+                fst (ClientModel.update (ClientModel.PlatformDocumentsLoadFailed "down") m0)
 
             Expect.equal
-                (keysOf (KnowledgeBaseView.resources reloaded))
+                (keysOf (KnowledgeBaseView.resources failed))
                 [ [ "documents" ]; [ "platform-library" ] ]
-                "listened to again once it answers")
+                "both, after the failure as before it")
     ]
 
 let private factBrowseTests =

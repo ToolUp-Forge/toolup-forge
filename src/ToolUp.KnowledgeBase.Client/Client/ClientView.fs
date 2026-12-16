@@ -1099,16 +1099,15 @@ let private platformLibraryListener =
         | Notification.DataRefreshed("PlatformKnowledgeBase", _) -> true
         | _ -> false)
 
-/// What the module listens to, whatever page is open: its documents, and
-/// the platform library until a read of it fails. A deployment that does
-/// not serve the platform library answers the first read with a failure,
-/// and the module then stops asking until a read (the page's Reload)
-/// succeeds.
-let internal resources (model: Model) : Map<ResourceKey, Subscription<Msg>> =
+/// What the module listens to, whatever page is open and whatever the model:
+/// its documents and the platform library. A failed read stops neither, so
+/// the next opening or refresh notice reads again; a deployment that does
+/// not serve the platform library answers each opening's read with a
+/// failure, shown on that library's page only.
+let internal resources (_: Model) : Map<ResourceKey, Subscription<Msg>> =
     Map.ofList [
         ResourceKey.constant "documents", documentsListener
-        if model.PlatformDocsLoadError.IsNone then
-            ResourceKey.constant "platform-library", platformLibraryListener
+        ResourceKey.constant "platform-library", platformLibraryListener
     ]
 
 // ─── Per-page views ───────────────────────────────────────────────
