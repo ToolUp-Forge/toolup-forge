@@ -1171,8 +1171,19 @@ let private liveTests (connectionString: string) =
         Dispose = ignore
     }
 
+    // Each open is a new store over the same tables, so the pack's reopen
+    // reads back what an earlier instance wrote.
+    let batchHarness (options: KnowledgeStoreOptions) () : IVectorStoreBatchContract.VectorStoreHarness = {
+        Dimensions = options.Dimensions
+        Open = fun () -> createWithDataSource (live.Force().DataSource) options :> IVectorStore
+        Close = fun store -> (store :?> IDisposable).Dispose()
+        Dispose = ignore
+    }
+
     testList LiveList [
         IVectorStoreContract.tests "PostgresKnowledgeChunkStore" (fun _ -> live.Force().H8 :> IVectorStore)
+        IVectorStoreBatchContract.tests "PostgresKnowledgeChunkStore (halfvec)" (batchHarness h8Options)
+        IVectorStoreBatchContract.tests "PostgresKnowledgeChunkStore (vector)" (batchHarness v8Options)
         ISparseIndexContract.tests "PostgresKnowledgeChunkStore" harness
         ISparseIndexBatchContract.tests "PostgresKnowledgeChunkStore" harness
         ISparseIndexLifecycleContract.tests "PostgresKnowledgeChunkStore" harness

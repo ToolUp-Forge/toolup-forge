@@ -488,7 +488,7 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
     // The knowledge chunk store: its live arm needs a server with pgvector,
     // which the `postgres-live` job provides.
     pack
-        "KnowledgeStores"
+        "KnowledgeStores.Postgres"
         "src/KnowledgeStores/Postgres.Tests/ToolUp.KnowledgeStores.Postgres.Tests.fsproj"
         (env [ "TOOLUP_PGVECTOR_CONNECTION_STRING" ])
     |> seed (seconds 10.)

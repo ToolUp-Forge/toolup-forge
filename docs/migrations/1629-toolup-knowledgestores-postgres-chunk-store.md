@@ -44,7 +44,11 @@ of this index with `Heap Fetches: 0`, and the dense candidates an `Index Scan` o
 
 **CI.** The `postgres-live` job runs `pgvector/pgvector:pg17`, pinned by the digest `compose.parity.yml` pins, in
 place of `postgres:16`, sets `TOOLUP_PGVECTOR_CONNECTION_STRING` beside `TOOLUP_TEST_POSTGRES`, and runs the new
-pack's `PostgresKnowledgeChunkStore (live)` list with a floor of 57 passed.
+pack's `PostgresKnowledgeChunkStore (live)` list (gate row `KnowledgeStores.Postgres`) with a floor of 67 passed.
+
+**Batch writes have a contract pack.** `IVectorStoreBatchContract` pins what `IVectorStoreBatch` promises: a batch
+leaves the store as the same upserts made one at a time would. It is bound to the pgvector store and to this store
+(halfvec and vector storage); a third-party vector store that implements the seam can bind it the same way.
 
 ## What to do
 

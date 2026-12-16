@@ -1553,7 +1553,7 @@ jobs:
       - name: Create empty local-feed dir (CI workaround)
         run: mkdir -p ../../local-nuget-feed
 
-      - name: Build the Platform, CLI and KnowledgeStores packs
+      - name: Build the Platform, CLI and KnowledgeStores.Postgres packs
         run: |
           dotnet build src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj -c Debug
           dotnet build src/ToolUp.Cli.Tests/ToolUp.Cli.Tests.fsproj -c Debug
@@ -1567,12 +1567,12 @@ jobs:
           # Counted on 2026-12-06: the Platform pack's Postgres lists hold 109
           # cases (the store's contract packs and specifics, and the
           # migration's 10), the CLI pack's 3. Unarmed, each passes none.
-          # Counted on 2026-12-15: the KnowledgeStores pack's live list holds
-          # 57 cases (the vector store, keyword index and scored
+          # Counted on 2026-12-16: the KnowledgeStores.Postgres pack's live list holds
+          # 67 cases (the vector store, batch write, keyword index and scored
           # pipeline contracts, the pushdown, storage, hybrid and plan cases).
           PLATFORM_MIN_PASSED: 100
           CLI_MIN_PASSED: 3
-          KNOWLEDGE_MIN_PASSED: 57
+          KNOWLEDGE_MIN_PASSED: 67
         run: |
           set -uo pipefail
           status=0

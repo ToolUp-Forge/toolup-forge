@@ -14,6 +14,7 @@
         <Compile Include="..\..\ToolUp.Platform.Tests\TestSupport\AccessContexts.fs" Link="TestSupport\AccessContexts.fs" />
         <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\InMemoryBlobStorage.fs" Link="Contracts\InMemoryBlobStorage.fs" />
         <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IVectorStoreContract.fs" Link="Contracts\IVectorStoreContract.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IVectorStoreBatchContract.fs" Link="Contracts\IVectorStoreBatchContract.fs" />
         <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\ISparseIndexContract.fs" Link="Contracts\ISparseIndexContract.fs" />
         <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\ISparseIndexBatchContract.fs" Link="Contracts\ISparseIndexBatchContract.fs" />
         <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\ISparseIndexLifecycleContract.fs" Link="Contracts\ISparseIndexLifecycleContract.fs" />

@@ -177,6 +177,6 @@ of the scope whose text or metadata holds the subject, tombstones included; `IVe
 ## Testing
 
 `ToolUp.KnowledgeStores.Postgres.Tests` runs the structural tests with no database, and the live tests against the
-server `TOOLUP_PGVECTOR_CONNECTION_STRING` names (Pending without it): the vector store, keyword index and scored
-pipeline contracts, the filter pushdown laws, halfvec and vector parity, the hybrid statement's citation join, and
+server `TOOLUP_PGVECTOR_CONNECTION_STRING` names (Pending without it): the vector store, batch write (for halfvec and
+vector storage), keyword index and scored pipeline contracts, the filter pushdown laws, halfvec and vector parity, the hybrid statement's citation join, and
 its plans read with `EXPLAIN` after `VACUUM ANALYZE`.
