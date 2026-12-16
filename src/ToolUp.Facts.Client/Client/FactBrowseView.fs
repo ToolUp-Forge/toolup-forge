@@ -733,8 +733,8 @@ let private showingTable (dispatch: Msg -> unit) (msg: Msg) =
     | _ -> ()
 
 /// The Tables page's tree, lowered: one row per declared table and its
-/// standing, and the table select. `TablesPage` adds the per-run
-/// notification subscription.
+/// standing, and the table select. `TablesPage` adds the output-visibility
+/// notice.
 let tablesView (model: Model) (dispatch: Msg -> unit) =
     Html.div [
         prop.className "p-6"
@@ -746,26 +746,9 @@ let tablesView (model: Model) (dispatch: Msg -> unit) =
         ]
     ]
 
-/// The Tables page: `tablesView`, refreshed by the per-run notification.
-[<ReactComponent>]
+/// The Tables page: `tablesView` under the team's output-visibility notice.
+/// The module's run-committed listener (`resources`) refreshes it.
 let TablesPage (model: Model) (dispatch: Msg -> unit) =
-    // The per-run notification: refresh standing when a run commits.
-    // Nothing subscribes per fact — there is no per-fact signal.
-    React.useEffectOnce (fun () ->
-        let dispose =
-            NotificationClient.subscribe (fun envelope ->
-                match envelope.Notification with
-                | Notification.CustomNotification(key, payloadJson) when
-                    key = FactBrowseLinks.RunCommittedNotificationKey
-                    ->
-                    try
-                        dispatch (RunCommitted(Json.parseAs<FactTableRunNotice> payloadJson))
-                    with _ ->
-                        ()
-                | _ -> ())
-
-        FsReact.createDisposable (fun () -> dispose ()))
-
     Html.div [
         prop.children [
             // Who in the team sees restricted output, for every member who
@@ -1033,8 +1016,30 @@ let RowsPage (model: Model) (dispatch: Msg -> unit) =
         ]
     ]
 
-/// What the module listens to, as a function of its model.
-let internal resources (_: Model) : Map<ResourceKey, Subscription<Msg>> = Map.empty
+/// A run's notice, when `envelope` is one: `None` for any other notice and
+/// for one whose payload does not parse, which is dropped.
+let private runNotice (envelope: NotificationEnvelope) : FactTableRunNotice option =
+    match envelope.Notification with
+    | Notification.CustomNotification(key, payloadJson) when key = FactBrowseLinks.RunCommittedNotificationKey ->
+        try
+            Some(Json.parseAs<FactTableRunNotice> payloadJson)
+        with _ ->
+            None
+    | _ -> None
+
+/// The per-run notice: refresh standing when a run commits. Nothing
+/// listens per fact; there is no per-fact signal.
+let private runCommitted: Subscription<Msg> =
+    Subscription(
+        "fact-browse.run-committed",
+        fun dispatch ->
+            NotificationClient.subscribe (runNotice >> Option.iter (RunCommitted >> dispatch))
+            |> FsReact.createDisposable
+    )
+
+/// What the module listens to, whatever page is open: the per-run notice.
+let internal resources (_: Model) : Map<ResourceKey, Subscription<Msg>> =
+    Map.ofList [ ResourceKey.constant "run-committed", runCommitted ]
 
 // ─── Module ──────────────────────────────────────────────────────────
 
@@ -1069,6 +1074,7 @@ let create (label: ModuleLabel option) : ErasedModule =
         page FactBrowseLinks.TableRoute "Table" ToolUp.Platform.Icons.interconnected TablePage
         page FactBrowseLinks.RowsRoute "Rows" ToolUp.Platform.Icons.target RowsPage
     ]
+    |> ClientModule.withResources resources
     |> ClientModule.withEventSubscription FactBrowseLinks.OpenTableTopic OpenTable
     |> ClientModule.withEventSubscription FactBrowseLinks.OpenMetricTopic FilterByMetric
     |> ClientModule.withEventSubscription FactBrowseLinks.OpenFactTopic OpenFact

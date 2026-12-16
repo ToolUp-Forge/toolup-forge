@@ -423,30 +423,22 @@ let private metricChart
         ]
     ]
 
-[<Emit("setInterval($0, $1)")>]
-let private setInterval (callback: unit -> unit) (milliseconds: int) : int = jsNative
-
-[<Emit("clearInterval($0)")>]
-let private clearInterval (handle: int) : unit = jsNative
-
 [<Literal>]
 let private AutoRefreshMs = 30000
 
-/// Owns the 30-second chart re-read. A component of its own, mounted
-/// only while the metrics tab is rendered, so the timer's lifetime IS
-/// the tab's: leaving the tab unmounts it and clears the interval, and
-/// a module the operator is not looking at polls nothing. Renders
-/// nothing.
-[<ReactComponent>]
-let private MetricsAutoRefresh (dispatch: Msg -> unit) =
-    React.useEffectOnce (fun () ->
-        let handle = setInterval (fun () -> dispatch RefreshMetrics) AutoRefreshMs
+/// The 30-second chart re-read, listed only while the metrics tab is drawn:
+/// leaving the tab or the module stops it, so a module the operator is not
+/// looking at polls nothing.
+let private metricsRefresh: Subscription<Msg> =
+    Subscription(
+        sprintf "datadog-readback.metrics-refresh.%dms" AutoRefreshMs,
+        fun dispatch ->
+            let handle = JS.setInterval (fun () -> dispatch RefreshMetrics) AutoRefreshMs
 
-        { new IDisposable with
-            member _.Dispose() = clearInterval handle
-        })
-
-    Html.none
+            { new IDisposable with
+                member _.Dispose() = JS.clearInterval handle
+            }
+    )
 
 let private keyMetricsTabView (msgs: DatadogReadbackMessages) (model: Model) (dispatch: Msg -> unit) =
     let anyLoading =
@@ -455,7 +447,6 @@ let private keyMetricsTabView (msgs: DatadogReadbackMessages) (model: Model) (di
     Html.div [
         prop.className "p-4 flex flex-col gap-3"
         prop.children [
-            MetricsAutoRefresh dispatch
             Html.div [
                 prop.className "flex items-center justify-between"
                 prop.children [
@@ -504,8 +495,13 @@ let private body (msgs: DatadogReadbackMessages) (model: Model) (dispatch: Msg -
         prop.children [ tabBar msgs model dispatch; content ]
     ]
 
-/// What the module listens to, as a function of its model.
-let internal resources (_: Model) : Map<ResourceKey, Subscription<Msg>> = Map.empty
+/// What the module listens to: the chart re-read while the metrics tab is
+/// drawn, which is whenever it is the active tab.
+let internal resources (model: Model) : Map<ResourceKey, Subscription<Msg>> =
+    match model.ActiveTab with
+    | KeyMetricsTab -> Map.ofList [ ResourceKey.constant "metrics-refresh", metricsRefresh ]
+    | MonitorsTab
+    | RecentErrorsTab -> Map.empty
 
 
 let private view (model: Model) (ctx: RenderContext<Msg>) : PageContent =
@@ -551,5 +547,5 @@ let builtIn (config: DatadogReadbackConfig) : BuiltIn<Model, Msg> = {
     Init = fun _ -> init config ()
     Update = update
     View = BuiltInView.Page view
-    Extend = id
+    Extend = ClientModule.withResources resources
 }

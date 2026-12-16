@@ -1,11 +1,12 @@
 # Browser smoke harness
 
-The repo's real-browser verification tier. Twelve scenarios over five pages: two contexts
+The repo's real-browser verification tier. Twenty-six scenarios, among them: two contexts
 co-editing one document, an edit made with the link down that queues and then applies,
 the team manager's invite dialog clicked inside and on its backdrop, the command
 palette opened through its public component and narrowed by a query, and the shell itself,
 run as the HelloWorld sample serves it, with the team manager, the module-visibility editor,
-Platform Management and the command palette opened from its own navigation.
+Platform Management and the command palette opened from its own navigation, and the HelloWorld
+module's clock, a subscription its model lists, left and returned to.
 
 ```powershell
 dotnet run --project Build.fsproj -- VerifyBrowserSmoke

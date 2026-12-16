@@ -83,9 +83,9 @@ type Model = {
     AIContextSaveError: string option
 
     // ── Platform Library (read-only view of the Platform Knowledge Base) ──
-    /// Cross-team documents the Platform Admin has curated. Loaded on
-    /// first visit to the Platform Library page; refreshed on subsequent
-    /// visits + on `DataRefreshed("PlatformKnowledgeBase", _)` notifications.
+    /// Cross-team documents the Platform Admin has curated. Read when the
+    /// module opens and on `DataRefreshed("PlatformKnowledgeBase", _)`
+    /// notifications.
     /// Writes happen exclusively through the separate `_sdk.PlatformKnowledgeAdmin`
     /// module (gated on `canModifyPlatformConfig`) — this list is read-only
     /// here so non-admin users get transparent visibility into the shared
@@ -245,7 +245,7 @@ let init (ctx: ClientModuleContext) : Model * Step<Msg, RemoteEffect<Msg>> list 
         VersionHistory = None
         Messages = ctx.Messages.KnowledgeBase
      },
-     [ Then(LoadDocuments(Start())); Then(LoadAIContext(Start())) ])
+     [ Then(LoadAIContext(Start())) ])
 
 let private hasNonTerminal (docs: KnowledgeDocument list) =
     docs |> List.exists (fun d -> not (IngestionStatus.isTerminal d.Status))

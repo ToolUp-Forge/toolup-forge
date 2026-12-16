@@ -1384,7 +1384,7 @@ type Msg =
     | RetryIngestionMsg of fileName: string
     | RetryIngestionDone of Result<unit, string>
     /// The server-side session store this tab was talking to is gone. Same
-    /// event, same subscriber component and same posture as
+    /// event, same listener and same posture as
     /// `FileManagerUI.SessionStoreCleared`: drop the file-derived state
     /// rather than refetch it. The in-flight mapping wizard goes with it
     /// — it is holding a file the server no longer has, so leaving it
@@ -1837,33 +1837,6 @@ let private ingestionBadge (msgs: MappingDataManagerMessages) (status: FileInges
         ]
     | FileIngestionStatus.NotIngested -> Html.none
 
-/// Owns the live-update subscription for ingestion-status badges
-/// (renders nothing). Mirrors KB's `KbStatusBanner` `useEffectOnce`
-/// subscribe/dispose lifecycle.
-[<ReactComponent>]
-let private IngestionStatusSubscriber (dispatch: Msg -> unit) =
-    React.useEffectOnce (fun () ->
-        let dispose =
-            NotificationClient.subscribe (fun envelope ->
-                match envelope.Notification with
-                | Notification.CustomNotification(key, json) when key = DataManagerIngestionStatusKey ->
-                    try
-                        let update = Json.parseAs<DataManagerIngestionUpdate> json
-                        dispatch (IngestionStatusChanged(update.FileName, update.Status))
-                    with _ ->
-                        ()
-                | _ -> ())
-
-        // Rides the same mount as the ingestion subscription;
-        // see `FileManagerUI`'s twin.
-        let disposeReset = SessionEpoch.subscribe (fun _ -> dispatch SessionStoreCleared)
-
-        FsReact.createDisposable (fun () ->
-            dispose ()
-            disposeReset ()))
-
-    Html.none
-
 /// Status-filter dropdown over the file list.
 let private filterLabel (msgs: MappingDataManagerMessages) =
     function
@@ -2140,11 +2113,6 @@ let private FilesOrWizardPanel
 
     Html.div [
         prop.children [
-            // Owns the ingestion-status live-update subscription (renders
-            // nothing); mounted unconditionally so it subscribes even
-            // while the wizard is open or the list is empty.
-            IngestionStatusSubscriber dispatch
-
             match model.Wizard with
             | Some w -> Wizard.view msgs displays model.AllowedTypeIds w (WizardMsg >> dispatch)
             | None -> Layout.Panel.panel msgs.ImportedFilesPanelTitle [ filesView msgs displays model dispatch ]
@@ -2167,8 +2135,12 @@ let private FilesOrWizardPanel
         ]
     ]
 
-/// What the module listens to, as a function of its model.
-let internal resources (_: Model) : Map<ResourceKey, Subscription<Msg>> = Map.empty
+let private listeners =
+    FileManagerUI.fileListListeners IngestionStatusChanged SessionStoreCleared
+
+/// What the module listens to: the file manager's two file-list listeners,
+/// whatever the model, the wizard open or not.
+let internal resources (_: Model) : Map<ResourceKey, Subscription<Msg>> = listeners
 
 
 let private view (displays: DataTypeDisplay list) (model: Model) (ctx: RenderContext<Msg>) : PageContent =
@@ -2201,5 +2173,7 @@ let builtIn (displays: DataTypeDisplay list) (config: DataManagerConfig) : Built
     Init = init
     Update = update displays
     View = BuiltInView.Page(view displays)
-    Extend = ToolUp.Platform.ClientModule.withProcessedData _.ProcessedData
+    Extend =
+        ToolUp.Platform.ClientModule.withProcessedData _.ProcessedData
+        >> ToolUp.Platform.ClientModule.withResources resources
 }

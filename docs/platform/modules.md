@@ -480,6 +480,16 @@ shell lists your subscriptions beside its own and the runtime starts and stops t
   the same key hold two subscriptions. A composer that embeds the shell lists them too, under its own
   prefix, and they still start through your module.
 
+**A module with pages listens while any of its pages is open.** Which page is on screen is the shell's,
+not your model's, so a listing cannot say "only on this page": a listener one page needs is listed for
+the module, and runs while any of its pages is open. A page that re-read its data each time it was drawn
+does that read when the listener starts instead: send the reload from the subscription's start
+(`fun dispatch -> dispatch Reload; …`). The shell starts it each time the module becomes live, so it
+covers an opening, a return to the module and a reset alike. A timer that belongs to one tab, where the
+tab is in your model, is listed under exactly the condition your view draws that tab under; read both
+from one predicate. The Knowledge Base, the fact browse module and the two metrics tabs of the
+observability modules are written this way.
+
 A listing function that throws lists nothing for your module (so what it was running stops) and is
 reported through `ClientConfig.Composition.OnElmishError` with your module's id; the shell's own
 subscriptions and every other module's are kept. `EventSubscriptions` is unchanged: it is the event

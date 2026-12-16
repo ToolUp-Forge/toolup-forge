@@ -282,36 +282,35 @@ let private documentsPanel (msgs: KnowledgeAdminMessages) (model: Model) (dispat
 
     Html.div [ prop.className "flex flex-col gap-3"; prop.children [ headerRow; listBody ] ]
 
-/// Hosts the admin body inside a React component so the panel can
-/// subscribe to the platform-wide `DataRefreshed("PlatformKnowledgeBase",
-/// _)` fan-out. Without this, an admin watching the list in one tab
-/// wouldn't see another admin's upload / delete / promote until they
-/// clicked Refresh. The publisher (the admin doing the action) reloads
-/// the list locally via `loadDocs ()` in `step`; this subscription
-/// covers the cross-session case.
-[<ReactComponent>]
-let private AdminPanel (msgs: KnowledgeAdminMessages) (model: Model) (dispatch: Msg -> unit) =
-
-    React.useEffectOnce (fun () ->
-        let dispose =
-            NotificationClient.subscribe (fun envelope ->
-                match envelope.Notification with
-                | Notification.DataRefreshed("PlatformKnowledgeBase", _) -> dispatch RefreshDocs
-                | _ -> ())
-
-        FsReact.createDisposable (fun () -> dispose ()))
-
+/// The admin body: the upload panel over the document list.
+let private adminPanel (msgs: KnowledgeAdminMessages) (model: Model) (dispatch: Msg -> unit) =
     Html.div [
         prop.className "p-4 flex flex-col gap-4 h-full overflow-y-auto"
         prop.children [ uploadPanel msgs model dispatch; documentsPanel msgs model dispatch ]
     ]
 
-/// What the module listens to, as a function of its model.
-let internal resources (_: Model) : Map<ResourceKey, Subscription<Msg>> = Map.empty
+/// The platform-wide `DataRefreshed("PlatformKnowledgeBase", _)` fan-out:
+/// another admin's upload, delete or promote, in any session, re-reads the
+/// list. The admin who acts reloads locally (`loadDocs ()` in `update`);
+/// this covers the cross-session case.
+let private libraryRefreshed: Subscription<Msg> =
+    Subscription(
+        "platform-knowledge-admin.library-refreshed",
+        fun dispatch ->
+            NotificationClient.subscribe (fun envelope ->
+                match envelope.Notification with
+                | Notification.DataRefreshed("PlatformKnowledgeBase", _) -> dispatch RefreshDocs
+                | _ -> ())
+            |> FsReact.createDisposable
+    )
 
+/// What the module listens to: the library refresh, while the module is
+/// open.
+let internal resources (_: Model) : Map<ResourceKey, Subscription<Msg>> =
+    Map.ofList [ ResourceKey.constant "library-refreshed", libraryRefreshed ]
 
 let private view (model: Model) (ctx: RenderContext<Msg>) : PageContent =
-    PageContent.SplitPanel(AdminPanel ctx.Messages.KnowledgeBase.Admin model ctx.Dispatch, Html.none)
+    PageContent.SplitPanel(adminPanel ctx.Messages.KnowledgeBase.Admin model ctx.Dispatch, Html.none)
 
 // ─── Module registration ─────────────────────────────────────────────
 
@@ -345,5 +344,5 @@ let builtIn: BuiltIn<Model, Msg> = {
     Init = fun _ -> init ()
     Update = update
     View = BuiltInView.Page view
-    Extend = id
+    Extend = ClientModule.withResources resources
 }
