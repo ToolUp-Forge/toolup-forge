@@ -132,6 +132,39 @@ let private validatorTests =
 
             let result = v.Validate() |> Async.RunSynchronously
             Expect.equal result ValidationResult.Ok "en-only SDK surface is complete"
+
+        testCase "a third locale without the narrative notes' wording is refused, naming each missing key"
+        <| fun _ ->
+            let narrativeKeys = [
+                "sdk.narrative.withheld.heading"
+                "sdk.narrative.withheld.fact"
+                "sdk.narrative.withheld.citation"
+                "sdk.narrative.restated.marker"
+                "sdk.narrative.restated.heading"
+                "sdk.narrative.restated.withHead"
+                "sdk.narrative.restated.noHead"
+            ]
+
+            let german = LocaleCode.create "de"
+
+            let otherwiseWorded =
+                I18nCoverage.sdkRequiredKeys
+                |> List.filter (fun key -> not (List.contains key narrativeKeys))
+                |> List.map (fun key -> key, Map.ofList [ german, $"[de] {key}" ])
+                |> Map.ofList
+                |> Translations.merge I18nDefaults.sdkTranslations
+
+            let v =
+                I18nCoverage.validator otherwiseWorded [ LocaleCode.en; german ] FailOnMissing
+                |> Option.get
+
+            match v.Validate() |> Async.RunSynchronously with
+            | ValidationResult.Error msg ->
+                for key in narrativeKeys do
+                    Expect.stringContains msg $"key '{key}' missing in locale(s): de" $"names {key}"
+
+                Expect.isFalse (msg.Contains "sdk.shell.") "names only the narrative notes' keys"
+            | other -> failtestf "expected Error, got %A" other
     ]
 
 let private pseudoLocaleTests =

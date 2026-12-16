@@ -90,6 +90,33 @@ let sdkTranslations: Translations =
             LocaleCode.en, "No files uploaded yet."
             LocaleCode.fr, "Aucun fichier n'a encore été téléversé."
         ]
+
+        // ─── Notes a narrative door writes into a narrative it serves ───
+        "sdk.narrative.withheld.heading",
+        withLocales [ LocaleCode.en, "Withheld values"; LocaleCode.fr, "Valeurs retenues" ]
+        "sdk.narrative.withheld.fact",
+        withLocales [
+            LocaleCode.en, "Fact {reference} — computed, but not disclosable under policy {policy}."
+            LocaleCode.fr, "Fait {reference} — calculé, mais non divulgable selon la politique {policy}."
+        ]
+        "sdk.narrative.withheld.citation",
+        withLocales [
+            LocaleCode.en, "Citation {reference} — computed, but not disclosable under policy {policy}."
+            LocaleCode.fr, "Citation {reference} — calculée, mais non divulgable selon la politique {policy}."
+        ]
+        "sdk.narrative.restated.marker", withLocales [ LocaleCode.en, " (restated)"; LocaleCode.fr, " (retraité)" ]
+        "sdk.narrative.restated.heading",
+        withLocales [ LocaleCode.en, "Restated figures"; LocaleCode.fr, "Chiffres retraités" ]
+        "sdk.narrative.restated.withHead",
+        withLocales [
+            LocaleCode.en, "Fact {fact} has since been restated; the current figure is Fact {head}."
+            LocaleCode.fr, "Le fait {fact} a depuis été retraité ; le chiffre actuel est le fait {head}."
+        ]
+        "sdk.narrative.restated.noHead",
+        withLocales [
+            LocaleCode.en, "Fact {fact} has since been restated."
+            LocaleCode.fr, "Le fait {fact} a depuis été retraité."
+        ]
     ]
 
 /// Resolve a stock `ErrorCode` to its SDK `TranslationKey`. Used by

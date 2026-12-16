@@ -64,6 +64,14 @@ open ToolUp.Platform.Audit
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Testing
 
+/// The wording a read with no reader's locale is worded in: the SDK's seed in
+/// its default locale.
+let private defaultWording: NarrativeNoteWording = {
+    Translations = DeploymentTranslations.sdk.Translations
+    Locale = I18nDefaults.defaultFallback
+    Fallback = I18nDefaults.defaultFallback
+}
+
 // ── The subscription substrate, over the shipped scheduler ────────
 
 let private silentChannel =
@@ -176,6 +184,7 @@ type private World(producers: ReportProducerRegistry) =
         Disclosure = None
         PublicBaseUrl = None
         Audiences = None
+        NoteWording = defaultWording
     }
 
     let apiDeps: ReportSubscriptionApiHandler.ReportSubscriptionApiDeps = {

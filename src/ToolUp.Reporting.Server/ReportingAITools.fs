@@ -237,6 +237,9 @@ type private Caller = {
     Anonymous: bool
     Permissions: ModulePermissions
     ConversationId: Guid option
+    /// The principal the middleware stamped, the reader the notes are worded
+    /// for.
+    Access: AccessContext
 }
 
 let private callerOf (ctx: HttpContext) : Caller =
@@ -272,6 +275,7 @@ let private callerOf (ctx: HttpContext) : Caller =
         Anonymous = AccessContext.isAnonymous access || resolvedUser = "anonymous"
         Permissions = access.ModulePermissions
         ConversationId = conversationId
+        Access = access
     }
 
 /// The `[<RequiresClaim "scope">]` rule `IReportApi` applies, plus an
@@ -893,6 +897,7 @@ let private assembleValues
 /// uses, with the disclosure gate engaged when one is composed.
 let private apiFor
     (deps: ReportingAIToolDeps)
+    (wording: NarrativeNoteWording)
     (gate: ICitationDisclosureGate option)
     (principal: string)
     (config: ReportApiConfig)
@@ -902,6 +907,7 @@ let private apiFor
     match gate with
     | Some g ->
         ReportApiHandler.createWithDisclosureGate
+            wording
             g
             principal
             deps.Templates
@@ -910,7 +916,16 @@ let private apiFor
             audit
             config
             scope
-    | None -> ReportApiHandler.create principal deps.Templates deps.Renderers deps.StoreBlob audit config scope.ScopeId
+    | None ->
+        ReportApiHandler.create
+            wording
+            principal
+            deps.Templates
+            deps.Renderers
+            deps.StoreBlob
+            audit
+            config
+            scope.ScopeId
 
 /// The in-turn render config: text formats inline up to the budget,
 /// binary formats always to blob.
@@ -942,7 +957,17 @@ let private renderInTurn
         let audit = auditChain deps events caller.UserId.Value caller.ConversationId None
 
         let api =
-            apiFor deps gate caller.UserId.Value (inTurnConfig deps template.Format) audit caller.Scope
+            apiFor
+                deps
+                (NarrativeNoteWording.forReader
+                    services
+                    caller.Access
+                    (NarrativeNoteWording.acceptLanguageOf ctx.Request))
+                gate
+                caller.UserId.Value
+                (inTurnConfig deps template.Format)
+                audit
+                caller.Scope
 
         let! outcome = api.Render(template.Id, values)
 
@@ -992,6 +1017,7 @@ let private renderInTurn
 /// renders what this returns without judging it again, so the door runs
 /// once.
 let private discloseForJob
+    (wording: NarrativeNoteWording)
     (gate: ICitationDisclosureGate option)
     (principal: string)
     (scope: ResolvedScope)
@@ -999,7 +1025,7 @@ let private discloseForJob
     : Async<Map<string, PlaceholderValue>> =
     async {
         let door =
-            ReportApiHandler.exportDoor (gate |> Option.map (fun g -> g, principal, scope))
+            ReportApiHandler.exportDoor wording (gate |> Option.map (fun g -> g, principal, scope))
 
         let! resolved =
             values
@@ -1024,8 +1050,13 @@ let private enqueue
     (values: Map<string, PlaceholderValue>)
     : Async<string> =
     async {
-        let gate = CitationDisclosure.composedIn ctx.RequestServices
-        let! disclosed = discloseForJob gate caller.UserId.Value caller.Scope values
+        let services = ctx.RequestServices
+        let gate = CitationDisclosure.composedIn services
+
+        let wording =
+            NarrativeNoteWording.forReader services caller.Access (NarrativeNoteWording.acceptLanguageOf ctx.Request)
+
+        let! disclosed = discloseForJob wording gate caller.UserId.Value caller.Scope values
 
         let registration: JobRegistration = {
             ScopeId = caller.ScopeId

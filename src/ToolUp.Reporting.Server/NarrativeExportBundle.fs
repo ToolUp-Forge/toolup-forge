@@ -39,10 +39,15 @@ open ToolUp.Platform.Compose
 /// `createWithDisclosureGate` runs, and the artifacts are paired with that
 /// document. A document citing nothing is bundled exactly as
 /// `ChartExportBundle.ofDocument` bundles it.
-let create (renderer: ChartArtifactRenderer) (document: NarrativeDocument) : Async<ChartExportBundle> = async {
-    let! disclosed = ReportApiHandler.exportDoor None document
-    return ChartExportBundle.ofDocument renderer disclosed
-}
+let create
+    (wording: NarrativeNoteWording)
+    (renderer: ChartArtifactRenderer)
+    (document: NarrativeDocument)
+    : Async<ChartExportBundle> =
+    async {
+        let! disclosed = ReportApiHandler.exportDoor wording None document
+        return ChartExportBundle.ofDocument renderer disclosed
+    }
 
 /// Pair a document with its rendered chart artifacts, with the export door
 /// engaged.
@@ -59,6 +64,7 @@ let create (renderer: ChartArtifactRenderer) (document: NarrativeDocument) : Asy
 /// A document citing nothing never consults the gate, so the async is the
 /// only cost it pays.
 let createWithDisclosureGate
+    (wording: NarrativeNoteWording)
     (gate: ICitationDisclosureGate)
     (principal: string)
     (renderer: ChartArtifactRenderer)
@@ -66,6 +72,6 @@ let createWithDisclosureGate
     (document: NarrativeDocument)
     : Async<ChartExportBundle> =
     async {
-        let! disclosed = ReportApiHandler.applyExportDisclosure gate principal scope document
+        let! disclosed = ReportApiHandler.applyExportDisclosure wording gate principal scope document
         return ChartExportBundle.ofDocument renderer disclosed
     }

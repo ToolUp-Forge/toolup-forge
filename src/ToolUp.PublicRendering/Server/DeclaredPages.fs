@@ -358,7 +358,9 @@ module DeclaredPages =
 
     /// The narrative read over composed services. A `Publication` page reads the
     /// publishing scope through `PublicationRead`: the audience decides, disclosure
-    /// is re-checked and the read is audited. Any other page reads the reader's own
+    /// is re-checked and the read is audited, and its notes are worded in the
+    /// locale of the render (`RenderLanguage.acceptLanguageIn`), the deployment's
+    /// default locale with none. Any other page reads the reader's own
     /// scope once its audience admits the reader. A page whose capture holds a
     /// stored id reads that one narrative of its run on the same two paths
     /// (`PublicationRead.narrativeByIdIn`'s read for a publication). A page answers
@@ -380,7 +382,16 @@ module DeclaredPages =
             | PageAudience.Publication publication ->
                 let! publishing = publishingScope logger principals served publication
 
-                match! PublicationRead.readIn services publishing publication slug lookup reader with
+                match!
+                    PublicationRead.readIn
+                        services
+                        publishing
+                        publication
+                        slug
+                        lookup
+                        reader
+                        (RenderLanguage.acceptLanguageIn services)
+                with
                 | PublicationNarrative.Served(_, document, _) -> return Some document
                 | _ -> return None
             | _ ->

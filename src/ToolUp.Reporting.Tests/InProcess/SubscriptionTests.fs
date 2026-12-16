@@ -14,6 +14,14 @@ open ToolUp.Platform.Config
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 
+/// The wording a read with no reader's locale is worded in: the SDK's seed in
+/// its default locale.
+let private defaultWording: NarrativeNoteWording = {
+    Translations = DeploymentTranslations.sdk.Translations
+    Locale = I18nDefaults.defaultFallback
+    Fallback = I18nDefaults.defaultFallback
+}
+
 // ─── Scheduled report subscriptions ──────────────────────────────────
 //
 // The four behaviours a subscription promises — cron
@@ -314,6 +322,7 @@ type private World
                 ToolUp.Platform.Compose.CitationDisclosure.ofFactGate gate, principal)
         PublicBaseUrl = publicBaseUrl
         Audiences = audiences
+        NoteWording = defaultWording
     }
 
     member _.ApiDeps: ReportSubscriptionApiHandler.ReportSubscriptionApiDeps = {
