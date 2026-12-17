@@ -1141,9 +1141,8 @@ let accessibilityApiHandler (config: ServerConfig) =
                     // principal (DI bypassed, or a resolution fault before
                     // the first stamp) is answered under
                     // `AccessContext.unresolved`, which grants no module, so
-                    // the navigation lists none. `ServedApis` below answers
-                    // differently on purpose: it follows the route guard,
-                    // which serves a request with no principal.
+                    // the navigation lists none, and `ServedApis` below names
+                    // none: the route guard refuses such a request.
                     let accessCtx =
                         AccessContext.tryResolve ctx.RequestServices
                         |> Option.defaultWith (fun () -> AccessContext.unresolved "PlatformApiHandler")
@@ -1198,11 +1197,8 @@ let accessibilityApiHandler (config: ServerConfig) =
                             // The route guard's own predicate, on the principal
                             // the guard reads: navigation exposure is not an
                             // authorization boundary, so it does not filter.
-                            // With no principal the guard admits, so this does.
                             let admits moduleName =
-                                match AccessContext.tryResolve ctx.RequestServices with
-                                | Some resolved -> AccessContext.canAccessModule moduleName resolved
-                                | None -> true
+                                AccessContext.canAccessModule moduleName accessCtx
 
                             match ctx.RequestServices.GetService(typeof<ServedModuleApis>) with
                             | :? ServedModuleApis as served -> ServedModuleApis.answerFor admits served
