@@ -380,9 +380,9 @@ type SseAuthMode =
 /// guard.
 ///
 ///   * `NoSecurityHardening` (default, GP 13) — neither middleware
-///     stamps anything and the `/api/csrf-token` route is not
-///     mounted. A deployment on the default retains today's
-///     behaviour exactly.
+///     stamps anything and the `/api/csrf-token` route answers
+///     `204 No Content` (no token, no cookie): tokens are not in use,
+///     so the client attaches none and does not warn.
 ///   * `DefaultSecurityHardening` — aggregated CSP header on every
 ///     response; CSRF token required on state-changing `/api/*`
 ///     requests. `style-src` keeps `'unsafe-inline'` so Feliz /

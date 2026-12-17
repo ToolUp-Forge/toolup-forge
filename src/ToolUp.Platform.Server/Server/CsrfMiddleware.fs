@@ -52,8 +52,10 @@ open ToolUp.Platform.Config
 // less embed flow). Phase 66 Stream A.6 — peer-bearer routes flow
 // through the same `SurfaceRequirement` lens via the bridge
 // registry built in `SDK.Server.fs`. `NoSecurityHardening`
-// (default) makes the whole middleware a passthrough and the route
-// is not mounted, so a stock deployment is unchanged (GP 13).
+// (default) makes the whole middleware a passthrough, and the token
+// route answers `204 No Content` with no token and no cookie: the
+// client reads that as "tokens are not in use here" and neither
+// attaches a header nor warns. Nothing is checked differently (GP 13).
 
 module Csrf =
 
@@ -134,6 +136,20 @@ module Csrf =
                 ctx.Response.ContentType <- "application/json; charset=utf-8"
                 do! ctx.Response.WriteAsync(sprintf "{\"Token\":\"%s\"}" token)
                 return! next ctx
+        }
+
+    /// `GET /api/csrf-token` on a deployment without security hardening:
+    /// `204 No Content`, no body, no cookie, not cached. It says tokens
+    /// are not in use here, so the client neither attaches one nor warns
+    /// that it has none. It changes no check: `CsrfMiddleware` decides
+    /// from the posture alone, exactly as before.
+    let notInUseRoute: HttpHandler =
+        GET
+        >=> route TokenPath
+        >=> fun next ctx -> task {
+            ctx.Response.StatusCode <- 204
+            ctx.Response.Headers["Cache-Control"] <- "no-store"
+            return! next ctx
         }
 
     /// True when this request must carry a valid CSRF token. Phase

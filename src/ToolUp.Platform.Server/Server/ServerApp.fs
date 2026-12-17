@@ -2477,7 +2477,7 @@ module ServerApp =
     /// Set the HTTP-surface hardening mode. Shorthand for
     /// `{ app with Config.SecurityHardening = mode }`. `NoSecurityHardening`
     /// (the default) leaves `CspMiddleware` / `CsrfMiddleware` inert and
-    /// unmounts `/api/csrf-token`; `DefaultSecurityHardening` /
+    /// `/api/csrf-token` answers 204 (tokens not in use); `DefaultSecurityHardening` /
     /// `StrictSecurityHardening` opt the deployment in. The aggregated
     /// CSP reflects whatever `ICspContributor`s are registered, so a
     /// deployment that adds an AI / OIDC companion gets the right
