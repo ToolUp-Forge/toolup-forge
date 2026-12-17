@@ -10,9 +10,9 @@ module ToolUp.Platform.Tests.InProcess.GuardedApiNoPrincipalTests
 // asked for the user) and lets the request continue with NO principal
 // stamped. The surface gate then judges it as a fresh anonymous session, so
 // on a deployment that admits anonymous callers to a module's routes the
-// request reaches the module's guarded API. The module gate must refuse it
-// (403, the gate's own refusal), never serve it unchecked: a request with no
-// principal has had no module permission read for it.
+// request reaches the module's guarded API. The module gate refuses it (403,
+// the gate's own refusal): a request with no principal has had no module
+// permission read for it.
 //
 // Driven through the real request pipeline: the real middleware, the real
 // surface gate, the real scoped `AccessContext` factory and the module's

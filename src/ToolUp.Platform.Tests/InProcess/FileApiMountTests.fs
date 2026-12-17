@@ -3,7 +3,7 @@
 
 module ToolUp.Platform.Tests.InProcess.FileApiMountTests
 
-// ─── Phase 1046 — the client calls the file API only where the server mounts it ───
+// ─── The client calls the file API only where the server mounts it ───
 //
 // The server mounts `FileManagementApi` only when some composed module
 // declares a data type, and the client shell used to call it whenever its
@@ -295,9 +295,9 @@ let tests =
         ]
     ]
 
-// ─── Phase 1442 — the stream and module APIs, advertised from their mount ───
+// ─── The stream and module APIs, advertised from their mount ───
 //
-// The same claim as above, for the two surfaces Phase 1442 adds: the
+// The same claim as above, for two more surfaces: the
 // notification stream (one predicate mounts it and fills
 // `PlatformInfo.NotificationsMounted`), and the typed module APIs (what
 // `ServerModule.withGuardedApi` mounts is what `AccessibleModulesResponse.ServedApis`
@@ -394,17 +394,23 @@ let private probeModule (withApi: bool) (withOpaque: bool) =
         else
             m
 
-/// A composition of the probe module, through the real `ServerApp.addModule`.
-/// Returns what the accessible-modules answer names and whether the probe
-/// API's route resolves.
-let private observeModuleApis (config: ServerConfig) (withApi: bool) (withOpaque: bool) = async {
-    let! named, (probeStatus, _) =
-        ServerApp.empty
-        |> ServerApp.addModule (probeModule withApi withOpaque)
-        |> observeComposition config ignore
+/// A composition of the probe module, through the real `ServerApp.addModule`,
+/// observed by the caller `register` stamps. Returns what the
+/// accessible-modules answer names and whether the probe API's route resolves.
+let private observeModuleApis
+    (config: ServerConfig)
+    (register: IServiceCollection -> unit)
+    (withApi: bool)
+    (withOpaque: bool)
+    =
+    async {
+        let! named, (probeStatus, _) =
+            ServerApp.empty
+            |> ServerApp.addModule (probeModule withApi withOpaque)
+            |> observeComposition config register
 
-    return named, probeStatus <> HttpStatusCode.NotFound
-}
+        return named, probeStatus <> HttpStatusCode.NotFound
+    }
 
 /// The probe module with its API, observed by a caller whose `AccessContext`
 /// is `access`.
@@ -415,6 +421,11 @@ let private observeAs (access: AccessContext) =
 
 let private teamMember (permissions: ModulePermissions) =
     AccessContext.ofSubject permissions (TeamMember("member", "team"))
+
+/// Stamps a member with every module as the caller.
+let private asMember (services: IServiceCollection) =
+    services.AddSingleton<AccessContext>(teamMember ModulePermissions.Unrestricted)
+    |> ignore
 
 /// A platform administrator viewing a team that hides the probe module from
 /// its navigation.
@@ -527,20 +538,20 @@ let servedSurfaceTests =
         }
 
         testAsync "module APIs: a guarded API is named where it is mounted, and none is named where none is" {
-            let! named, mounted = observeModuleApis ServerConfig.defaults true false
+            let! named, mounted = observeModuleApis ServerConfig.defaults asMember true false
             Expect.isTrue mounted "the guarded API's route resolves"
             Expect.equal named (Some [ "ProbeLibraryApi" ]) "and the answer names it"
 
-            let! namedNone, mountedNone = observeModuleApis ServerConfig.defaults false false
+            let! namedNone, mountedNone = observeModuleApis ServerConfig.defaults asMember false false
             Expect.isFalse mountedNone "no API, no route"
             Expect.equal namedNone (Some []) "and the answer is a definite 'none'"
         }
 
         testAsync "module APIs: where a handler the composition cannot read is mounted, the answer is 'not known'" {
-            let! named, _ = observeModuleApis ServerConfig.defaults false true
+            let! named, _ = observeModuleApis ServerConfig.defaults asMember false true
             Expect.isNone named "an opaque handler could serve any route: not known, so the client asks"
 
-            let! namedWithApi, mounted = observeModuleApis ServerConfig.defaults true true
+            let! namedWithApi, mounted = observeModuleApis ServerConfig.defaults asMember true true
             Expect.isTrue mounted "the guarded API still resolves"
             Expect.isNone namedWithApi "and the answer is still 'not known'"
         }
@@ -551,8 +562,18 @@ let servedSurfaceTests =
                     Surfaces = [ SurfaceProfile.individual ]
             }
 
-            let! named, _ = observeModuleApis signInRequired true false
+            let! named, _ = observeModuleApis signInRequired ignore true false
             Expect.isNone named "nothing about the deployment's module APIs before sign-in"
+        }
+
+        testAsync "module APIs: a request with no principal is not named the API, and the route refuses it" {
+            let! named, probe =
+                ServerApp.empty
+                |> ServerApp.addModule (probeModule true false)
+                |> observeComposition ServerConfig.defaults ignore
+
+            Expect.isTrue (refused probe) "no module permission was read for it"
+            Expect.equal named (Some []) "and the answer does not name it"
         }
 
         testAsync "module APIs: an admin viewing a team that hides the hosting module is named the API" {
@@ -581,7 +602,10 @@ let servedSurfaceTests =
         }
 
         testAsync "tiers: a Knowledge Base deployment with the library is named it, and the tier's own APIs" {
-            let! named, _ = knowledgeBaseDeployment true |> observeComposition ServerConfig.defaults ignore
+            let! named, _ =
+                knowledgeBaseDeployment true
+                |> observeComposition ServerConfig.defaults asMember
+
             Expect.isSome named "known"
             Expect.contains named.Value libraryApi "the library"
             Expect.contains named.Value "AISettingsApi" "a tier API, named by its record type"
@@ -620,7 +644,7 @@ let servedSurfaceTests =
                 ServerApp.empty
                 |> ServerApp.addModule (probeModule true false)
                 |> ServerApp.withBuildIdentity
-                |> observeComposition ServerConfig.defaults ignore
+                |> observeComposition ServerConfig.defaults asMember
 
             Expect.equal named (Some [ "ProbeLibraryApi" ]) "forge's own route serves no remoting API"
         }
