@@ -598,6 +598,7 @@
         <Compile Include="InProcess\LineageDurabilityTests.fs" />
         <Compile Include="InProcess\AuditCallSiteFireAndForgetTests.fs" />
         <Compile Include="InProcess\FileApiMountTests.fs" />
+        <Compile Include="InProcess\CsrfTokenRouteTests.fs" />
         <Compile Include="InProcess\GuardedApiRefusalStatusTests.fs" />
         <Compile Include="InProcess\GuardedApiNoPrincipalTests.fs" />
         <Compile Include="InProcess\RemotingFaultEnvelopeTests.fs" />

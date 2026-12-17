@@ -86,8 +86,8 @@ type SecurityPosture = {
     SecurityHeaders: Map<string, string>
     /// Phase 9j — opt-in companion-aware HTTP hardening. Default
     /// `NoSecurityHardening` (GP 13): `CspMiddleware` / `CsrfMiddleware`
-    /// no-op and `/api/csrf-token` is not mounted, so a stock
-    /// deployment behaves exactly as before. `DefaultSecurityHardening`
+    /// no-op and `/api/csrf-token` answers 204 (tokens not in use), so a
+    /// stock deployment checks nothing it did not. `DefaultSecurityHardening`
     /// stamps an auto-generated `Content-Security-Policy` aggregated
     /// from every registered `ICspContributor` and enforces a
     /// per-session CSRF token on state-changing `/api/*` requests.

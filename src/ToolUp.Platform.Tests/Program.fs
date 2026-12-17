@@ -736,6 +736,7 @@ let private registeredTests =
         AuditCallSiteFireAndForgetTests.tests
         FileApiMountTests.tests
         FileApiMountTests.servedSurfaceTests
+        CsrfTokenRouteTests.tests
         GuardedApiRefusalStatusTests.tests
         GuardedApiNoPrincipalTests.tests
         RemotingFaultEnvelopeTests.tests

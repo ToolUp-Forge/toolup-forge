@@ -182,6 +182,7 @@ let allTests =
         // A rendered link carries only a safe scheme: chat markdown and the
         // client narrative renderer render a refused URL as text.
         MarkdownLinkTests.tests
+        CsrfClientTests.tests
         // What a module listens to, held as resources: started and stopped
         // as its model lists them while it is live, in the plain shell and
         // in the chat composer.
