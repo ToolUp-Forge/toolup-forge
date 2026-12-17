@@ -11900,9 +11900,10 @@ ToolUp.Platform.PlatformAdminRevokedPayload..ctor(System.String, ToolUp.Platform
 ToolUp.Platform.PlatformAdminRevokedPayload.Actor : System.String { get }
 ToolUp.Platform.PlatformAdminRevokedPayload.TargetUserId : ToolUp.Platform.UserId { get }
 ToolUp.Platform.PlatformInfo (class)
-ToolUp.Platform.PlatformInfo..ctor(System.Boolean, System.Boolean, System.Boolean)
+ToolUp.Platform.PlatformInfo..ctor(System.Boolean, System.Boolean, System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[System.Boolean])
 ToolUp.Platform.PlatformInfo.FileManagementMounted : System.Boolean { get }
 ToolUp.Platform.PlatformInfo.NotificationsMounted : System.Boolean { get }
+ToolUp.Platform.PlatformInfo.PresenceServed : Microsoft.FSharp.Core.FSharpOption`1[System.Boolean] { get }
 ToolUp.Platform.PlatformInfo.RequiresAuth : System.Boolean { get }
 ToolUp.Platform.PlatformInfoApi (class)
 ToolUp.Platform.PlatformInfoApi..ctor(Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.PlatformInfo]])
