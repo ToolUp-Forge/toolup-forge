@@ -605,8 +605,8 @@ type internal DelegateTableStore(storage: IBlobStorage) =
     // keyed by the run's identity AND its content digest — immutable once
     // committed, so a cache entry can never go stale. A handful of entries:
     // the current run of each hot table. Every cache
-    // here is a `BoundedMemoIndex`, so at the cap the oldest entry goes and
-    // the rest stay — a ninth table never empties the other eight.
+    // here is a `BoundedMemoIndex`, so at its bound one entry goes and the
+    // rest stay — a ninth table never empties the other eight.
     let CacheCap = 8
 
     let cache =
@@ -639,10 +639,12 @@ type internal DelegateTableStore(storage: IBlobStorage) =
         BoundedMemoIndex<string * string * string, FactTablePeriodEntry list>(8 * CacheCap, ignore)
 
     // Blocks, by name: a name carries the range's generation, so a cached
-    // block never goes stale. A year meets at most seven ranges, so this holds
-    // a year's series of two subjects; a block is at most a few hundred rows.
+    // block never goes stale. Each is weighed by its stored bytes and the
+    // cache evicts the block read longest ago, so a read over a table's whole
+    // history finds every block it met the time before. The bound is
+    // `BlockCacheStoredBytes`, below.
     let blockCache =
-        BoundedMemoIndex<string * string, DelegateBlock>(2 * CacheCap, ignore)
+        BoundedMemoIndex<string * string, DelegateBlock * int64>(DelegateTableStore.BlockCacheStoredBytes, snd, ignore)
 
     let indexPrefix (tableId: string) = sprintf "%sindex/%s/" root tableId
 
@@ -674,6 +676,24 @@ type internal DelegateTableStore(storage: IBlobStorage) =
                     sprintf "the head of table '%s' names neither periods nor a period index" head.Current.Run.TableId
                 )
             )
+
+    /// The most a decoded block occupies in memory per byte it is stored
+    /// in. Measured over five years of daily rows of one table, a decoded
+    /// block occupies about 3.6 times its stored bytes when its texts repeat
+    /// (a day's date) and 3.3 times when every row carries a long text of its
+    /// own, each block within two per cent of the others; four covers both.
+    static member DecodedPerStoredByte = 4.0
+
+    /// The bound on the blocks held decoded, in stored bytes: 16 MiB, so at
+    /// most 64 MiB decoded, at `DecodedPerStoredByte`. One store holds one
+    /// cache for every table and scope it reads, and a composition builds one
+    /// store, so this is the process's bound. A block of the measured shape
+    /// (four subjects, about two months of daily rows, two metrics) is about
+    /// 77 KB stored, and one subject's five years meet 29 of them, 2.2 MB: the
+    /// bound holds seven such histories, of any tables and scopes, or about
+    /// two hundred blocks. A block heavier than the bound is read and
+    /// answered but not held, and evicts nothing.
+    static member BlockCacheStoredBytes = 16L * 1024L * 1024L
 
     /// The layout's root, under which the latest-run pointers sit.
     member _.Root = root
@@ -1116,14 +1136,18 @@ type internal DelegateTableStore(storage: IBlobStorage) =
             let name = DelegateBlocks.name (this.BlocksPrefix tableId) range bucket
 
             match blockCache.TryGet((scopeId, name)) with
-            | Some held -> return Ok(Some held)
+            | Some(held, _) -> return Ok(Some held)
             | None ->
-                match! FactTableBlobIo.tryGet<DelegateBlock> storage scopeId name with
+                match! FactTableBlobIo.tryDownload storage scopeId name with
                 | Error e -> return Error(FactTableWriteError.describe e)
-                | Ok(Some held) when DelegateBlocks.copies range bucket held ->
-                    blockCache.Set((scopeId, name), held)
-                    return Ok(Some held)
-                | Ok _ -> return Ok None
+                | Ok None -> return Ok None
+                | Ok(Some bytes) ->
+                    match FactTableBlobIo.deserialize<DelegateBlock> name bytes with
+                    | Error e -> return Error(FactTableWriteError.describe e)
+                    | Ok held when DelegateBlocks.copies range bucket held ->
+                        blockCache.Set((scopeId, name), (held, int64 bytes.Length))
+                        return Ok(Some held)
+                    | Ok _ -> return Ok None
         }
 
     /// Keep what a commit wrote of its index, so the reads after it do not

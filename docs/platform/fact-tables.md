@@ -1102,8 +1102,19 @@ the commit's own reads, never reads a block.
 **What it costs.** The call reads what a read of the whole table reads, once, and writes a block a
 bucket a range: at 500 subjects a day that is 125 blocks a 64-day range. It reads no range whose blocks
 are all there, so a call after each load copies the ranges that load touched. No commit reads or writes
-a block, so a commit costs exactly what it cost before. The decorator holds 16 blocks (a year's series
-of two subjects; a block is at most a few hundred rows, so at most a few MB a process).
+a block, so a commit costs exactly what it cost before.
+
+**The blocks a read holds.** The decorator keeps the blocks it has decoded, weighed by their stored
+bytes, up to 16 MiB stored, and evicts the block read longest ago, so a read over a subject's whole
+history finds every block the same read met before and decodes none. A decoded block occupies about 3.6
+times its stored bytes when its texts repeat and 3.3 times when every row carries a long text of its
+own, so the bound is at most 64 MiB of memory. One decorator keeps one such cache for every table and
+scope it reads, and a composition builds one, so it is the process's bound. At the measured shape (a
+block of four subjects over about two months of days, two metrics, about 77 KB stored) one subject's
+five years meet 29 blocks, 2.2 MB stored, and three and a half years 21: the bound holds seven such
+histories, of any tables and scopes. A block heavier than the whole bound is read and answered but not
+held, and evicts nothing. A read of one subject's five years, warm, went from re-decoding all 29 blocks
+(about 100 ms) to decoding none (about 45 ms), in memory. There is no setting.
 
 **When it runs, and what it leaves.** A host calls it after a load, or on a schedule; nothing composes it
 by default, and a table it never passed over reads as it always did. A call that stops part-way leaves
