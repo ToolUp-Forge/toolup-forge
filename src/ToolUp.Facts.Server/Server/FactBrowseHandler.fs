@@ -1066,7 +1066,8 @@ module FactBrowseHandler =
     /// The periods the population of a drill-down covers: the page's own
     /// `Population.PeriodFrom` and `PeriodTo`, refused where the page is
     /// refused. A store that records the coverage of the current population
-    /// answers it without the ranking (`IFactCoverageRead`); every other
+    /// answers it without the ranking (`IFactCoverageRead`, through any
+    /// decorator above it); every other
     /// question is answered by reading the page.
     let queryCoverage
         (deps: FactBrowseDeps)
@@ -1084,11 +1085,9 @@ module FactBrowseHandler =
             }
 
             let! recorded = async {
-                match request.AsOfDay, declared deps request.TableId, deps.Store with
-                | None, Ok table, (:? IFactCoverageRead as store) when
-                    List.contains request.Metric (FactTableDefinition.metrics table)
-                    ->
-                    return! store.Coverage(scope, pageQuery deps table request 1 None)
+                match request.AsOfDay, declared deps request.TableId with
+                | None, Ok table when List.contains request.Metric (FactTableDefinition.metrics table) ->
+                    return! FactCoverageRead.over deps.Store scope (pageQuery deps table request 1 None)
                 | _ -> return None
             }
 

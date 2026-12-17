@@ -1343,7 +1343,9 @@ answered there only when the head shows every row holding a comparable value in 
 because the head's coverage is every row's and the population's is only those rows'. Every other read
 (a prefix, a day named, a column some rows lack, a table stored before its rows were kept by period, a
 store that is not delegated) is answered by reading the page, so its answer is the page's by
-construction. A fault in a blob the head read does not open (a run record, a provenance, a chunk) does
+construction. The coverage-narrative decorator (`FactsComposeOptions.CoverageNarratives`) composed above
+the delegated store forwards the read to it, so a host that composes both pays the same. A fault in a
+blob the head read does not open (a run record, a provenance, a chunk) does
 not refuse the coverage read; a fault in the head or its index root does.
 
 **What the ranking page costs.** The page itself must read every value of the population, since a

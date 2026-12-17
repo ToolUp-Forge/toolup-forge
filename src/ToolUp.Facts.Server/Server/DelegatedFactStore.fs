@@ -2359,17 +2359,6 @@ module internal DelegateBuckets =
             else
                 None
 
-/// The periods a population read covers, read from what a store records
-/// rather than from the population: the `PeriodFrom` and `PeriodTo` of the
-/// summary `IFactStore.QueryPopulation` answers the same query with.
-type internal IFactCoverageRead =
-    /// `Some` the covered range (`Some None` for an empty population), exactly
-    /// as the population read would report it, when the store can answer
-    /// without reading the population; `None` when it cannot, and the
-    /// population read is the answer. Never a refusal: a query the population
-    /// read refuses, or a read that fails, is answered `None`.
-    abstract Coverage: ResolvedScope * PopulationQuery -> Async<(DateTime * DateTime) option option>
-
 /// The `IFactStore` decorator a delegated metric is read through. A
 /// delegated metric's point and population reads are pushed down to
 /// its table and the rows returned are minted as ordinary facts; every

@@ -6356,9 +6356,108 @@ module private CoveredDay =
             }
         ]
 
+    /// The fact tier as a host composes it over `t`'s storage: the default
+    /// store, the delegated tables, and the coverage-narrative decorator
+    /// above them when `narrated`. Each call is a new container, so nothing
+    /// a previous one read is cached.
+    let composedOver (t: Table) (narrated: bool) : ServiceProvider =
+        let app =
+            {
+                ServerApp.empty with
+                    Config = {
+                        ServerConfig.defaults with
+                            Stores = {
+                                ServerConfig.defaults.Stores with
+                                    FactStore = FeatureMode.Enabled
+                            }
+                    }
+            }
+            |> FactsCompose.withOptions {
+                FactsComposeOptions.defaults with
+                    FactTableWriter = true
+                    DelegateFacts = [ TableId ]
+                    CoverageNarratives =
+                        if narrated then
+                            Some(CoverageNarrative.CoverageNarrativeOptions.everyScope "reader")
+                        else
+                            None
+            }
+            |> FactBrowseHandler.withFactBrowse
+
+        let services = ServiceCollection() :> IServiceCollection
+        services.AddSingleton<IBlobStorage>(t.Storage) |> ignore
+        services.AddSingleton<IEventStore>(t.Events) |> ignore
+        services.AddSingleton<IMetricRegistry>(registry) |> ignore
+
+        services.AddSingleton<IFactTableRegistry>(registryOf t.History DelegateFact.Destination)
+        |> ignore
+
+        services.AddSingleton<ILogger>(
+            { new ILogger with
+                member _.Debug _ = ()
+                member _.Info _ = ()
+                member _.Warn _ = ()
+                member _.Error(_, _) = ()
+            }
+        )
+        |> ignore
+
+        match ServerApp.serviceConfig app with
+        | Some configure -> configure services |> ignore
+        | None -> failtest "the composed fact tier registers its services"
+
+        services.BuildServiceProvider()
+
+    /// A delegated table delivered for `days` days through the composed writer.
+    let deliveredComposed (narrated: bool) (days: int) : Table =
+        let t, _ = tableWith true FactTableHistoryMode.AppendByRun
+        use provider = composedOver t narrated
+        let writer = provider.GetRequiredService<IFactTableWriter>()
+
+        for n in 1..days do
+            deliver t writer n (rowsOf n)
+
+        t
+
+    let composedTests =
+        testList "through the composition a host builds" [
+            for narrated in [ false; true ] do
+                test (
+                    sprintf
+                        "the latest covered day costs the same at 14 days and at 365 (%s)"
+                        (if narrated then
+                             "with coverage narratives"
+                         else
+                             "delegated tables alone")
+                ) {
+                    let costAt (days: int) =
+                        let t = deliveredComposed narrated days
+                        use provider = composedOver t narrated
+
+                        let deps =
+                            FactBrowseHandler.factBrowseDeps (DefaultHttpContext(RequestServices = provider))
+                            |> Option.defaultWith (fun () -> failtest "the composition holds the browse dependencies")
+
+                        t.Storage.Reset()
+
+                        match
+                            FactBrowseHandler.queryCoverage deps t.Scope "reader" latest
+                            |> Async.RunSynchronously
+                        with
+                        | Ok c -> Expect.equal c.PeriodTo (Some(dayStart (days + 1))) "the day after the last delivered"
+                        | Error e -> failtestf "coverage at %d days: %s" days e
+
+                        Expect.equal t.Storage.Counts [ "get:heads", 1; "get:index", 1 ] "the head and its index root"
+                        t.Storage.Total
+
+                    Expect.equal (costAt 14) (costAt 365) "flat"
+                }
+        ]
+
     let tests =
         testList "the latest covered day of a delegated table" [
             costTests
+            composedTests
             rankingTests
             disclosureTests
             correctnessTests
