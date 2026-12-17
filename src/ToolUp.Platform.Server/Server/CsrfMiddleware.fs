@@ -15,7 +15,7 @@ open ToolUp.Platform.Scope.SurfaceEnforcement
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Config
 
-// ─── Phase 9j — CSRF / cross-origin POST guard ───────────────────────
+// ─── CSRF / cross-origin POST guard ──────────────────────────────────
 //
 // **Stateless signed double-submit.** `GET /api/csrf-token` mints a
 // random nonce sealed by ASP.NET DataProtection with a bounded
@@ -49,7 +49,7 @@ open ToolUp.Platform.Config
 // (anonymous flows have no logged-in session to carry the token)
 // or `ClaimBearerKind` (share-token flows are HMAC-gated already;
 // requiring a session-bound CSRF nonce on top breaks the cookie-
-// less embed flow). Phase 66 Stream A.6 — peer-bearer routes flow
+// less embed flow). Peer-bearer routes flow
 // through the same `SurfaceRequirement` lens via the bridge
 // registry built in `SDK.Server.fs`. `NoSecurityHardening`
 // (default) makes the whole middleware a passthrough, and the token
@@ -138,8 +138,8 @@ module Csrf =
                 return! next ctx
         }
 
-    /// True when this request must carry a valid CSRF token. Phase
-    /// 66 Stream A.6 — the carve-out is derived from
+    /// True when this request must carry a valid CSRF token. The
+    /// carve-out is derived from
     /// `SurfaceRequirementRegistry`: routes whose admit set contains
     /// `AnonymousKind` or `ClaimBearerKind` skip CSRF (no session to
     /// bind the nonce against; share-token flows are HMAC-gated). The

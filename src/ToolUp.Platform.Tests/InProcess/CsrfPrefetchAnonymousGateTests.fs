@@ -81,7 +81,7 @@ let tests =
 
             // Defence-in-depth: even if a future edit reshuffled the gate
             // into a form the exact-line check missed, an unguarded second
-            // call site would surface here. The Phase 9j / 13a docstrings
+            // call site would surface here. Doc comments
             // legitimately reference `CsrfClient.prefetch` as historical
             // context; the line-by-line scan strips those commented lines
             // first.
