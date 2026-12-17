@@ -20,7 +20,7 @@
         <Compile Include="InProcess\ModuleBindingTrustResolverTests.fs" />
         <Compile Include="InProcess\BindingRevocationContractTests.fs" />
         <Compile Include="InProcess\ModuleSbomManifestTests.fs" />
-        <!-- Phase 589 — certified-surface stamp: the module's ModuleSurface
+        <!-- Certified-surface stamp: the module's ModuleSurface
              projected canonically, signed, and re-derived at compose. After the
              SBOM tests, whose minting shape it mirrors. -->
         <Compile Include="InProcess\ModuleCertificationTests.fs" />
@@ -31,9 +31,9 @@
              deploy-record pack, whose sealer it verifies through. -->
         <Compile Include="InProcess\PublicKeyArtefactVerifierTests.fs" />
         <Compile Include="InProcess\ApplicationKeyedSigningTests.fs" />
-        <!-- Phase 972 — the three cloud-KMS signers classify a faulted KMS call (KeyUnavailable). -->
+        <!-- The three cloud-KMS signers classify a faulted KMS call (KeyUnavailable). -->
         <Compile Include="InProcess\KmsProviderExceptionTests.fs" />
-        <!-- Phase 722 — the unregistered-[<Tests>]-list guard, source-linked from
+        <!-- The unregistered-[<Tests>]-list guard, source-linked from
              ToolUp.Platform.Tests so there is one implementation. -->
         <Compile Include="..\ToolUp.Platform.Tests\Support\TestRegistrationGuard.fs" Link="Support\TestRegistrationGuard.fs" />
         <Compile Include="Program.fs" />
@@ -41,7 +41,7 @@
     <ItemGroup>
         <ProjectReference Include="..\ToolUp.Platform.Core\ToolUp.Platform.Core.fsproj" />
         <ProjectReference Include="..\ToolUp.ArtefactSigning\ArtefactSigning.fsproj" />
-        <!-- Phase 972 — the cloud-KMS signer companions, driven over their real SDK client types. -->
+        <!-- The cloud-KMS signer companions, driven over their real SDK client types. -->
         <ProjectReference Include="..\ArtefactSigning\AwsKms\AwsKmsArtefactSigning.fsproj" />
         <ProjectReference Include="..\ArtefactSigning\AzureKeyVault\AzureKeyVaultArtefactSigning.fsproj" />
         <ProjectReference Include="..\ArtefactSigning\GoogleCloudKms\GoogleCloudKmsArtefactSigning.fsproj" />
