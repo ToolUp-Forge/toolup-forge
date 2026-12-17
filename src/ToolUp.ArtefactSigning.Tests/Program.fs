@@ -23,6 +23,7 @@ let private registeredTests =
         SigningProviderConformanceTests.tests
         DeployRecordSealingTests.tests
         PublicKeyArtefactVerifierTests.tests
+        DsseEnvelopeSigningTests.tests
         ApplicationKeyedSigningTests.tests
         KmsProviderExceptionTests.tests
     ]
