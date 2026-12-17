@@ -2637,15 +2637,22 @@ module PostgresFactStore =
 
         new PostgresFactStore(dataSource, options, events, registry, clock, true, spanBounded, rowColumns)
 
-/// The `PostgresFactStore` a composition serves its facts from, recorded
-/// when the composed fact store resolves it, whatever decorates it. A
-/// composition holding this with no store recorded composed PostgreSQL and
-/// serves its facts from another store.
-type internal PostgresFactStoreServed() =
-    let mutable served: PostgresFactStore option = None
+/// The `PostgresFactStore` a composition composed, built on first use, and
+/// whether the composed fact store serves facts from it, whatever decorates
+/// it. A composition holding this whose store was never served composed
+/// PostgreSQL and serves its facts from another store.
+type internal PostgresFactStoreServed(build: unit -> PostgresFactStore) =
+    let store = lazy (build ())
+    let mutable served = false
 
-    member _.Record(store: PostgresFactStore) = served <- Some store
-    member _.Store = served
+    /// The store, recorded as the one the composed fact store serves from.
+    member _.Serve() =
+        served <- true
+        store.Value
+
+    /// The store facts are served from, when the composed fact store
+    /// resolved it.
+    member _.Store = if served then Some store.Value else None
 
 /// Composition for `PostgresFactStore`.
 module PostgresFactStoreCompose =
@@ -2678,24 +2685,26 @@ module PostgresFactStoreCompose =
         (app: ServerApp)
         : ServerApp =
         let store (sp: IServiceProvider) =
-            let registry =
-                match sp.GetService(typeof<Grounding.IMetricRegistry>) with
-                | :? Grounding.IMetricRegistry as r -> Some r
-                | _ -> None
+            sp.GetRequiredService<PostgresFactStoreServed>().Serve() :> IFactStore
 
-            let built =
-                PostgresFactStore.create
-                    connectionString
-                    options
-                    (sp.GetRequiredService<IEventStore>())
-                    registry
-                    (fun () -> DateTime.UtcNow)
+        // The store, and the record an operator task reads to reach it
+        // through any decorator composed over it (`FactsMigrateTask`).
+        let register (services: IServiceCollection) =
+            services.AddSingleton<PostgresFactStoreServed>(
+                Func<IServiceProvider, PostgresFactStoreServed>(fun sp ->
+                    PostgresFactStoreServed(fun () ->
+                        let registry =
+                            match sp.GetService(typeof<Grounding.IMetricRegistry>) with
+                            | :? Grounding.IMetricRegistry as r -> Some r
+                            | _ -> None
 
-            match sp.GetService(typeof<PostgresFactStoreServed>) with
-            | :? PostgresFactStoreServed as served -> served.Record built
-            | _ -> ()
-
-            built :> IFactStore
+                        PostgresFactStore.create
+                            connectionString
+                            options
+                            (sp.GetRequiredService<IEventStore>())
+                            registry
+                            (fun () -> DateTime.UtcNow)))
+            )
 
         let composed =
             app
@@ -2704,14 +2713,10 @@ module PostgresFactStoreCompose =
                     StoreImplementation = Some(FactStoreReplacement.create "postgres" store)
             }
 
-        // The record an operator task reads to reach this store through any
-        // decorator composed over it (`FactsMigrateTask`).
         match composed.Config.Stores.FactStore with
         | FeatureMode.Disabled -> composed
         | FeatureMode.Enabled ->
             composed
             |> ServerApp.addContribution (
-                Contribution.service (ComponentId.forCompanionSlot "ToolUp.FactStores.Postgres") (fun services ->
-                    Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton<PostgresFactStoreServed> services
-                    services)
+                Contribution.service (ComponentId.forCompanionSlot "ToolUp.FactStores.Postgres") register
             )
