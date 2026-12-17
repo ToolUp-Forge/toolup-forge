@@ -55,7 +55,7 @@ type TeamMembership = {
 /// Platform info returned to the client.
 type PlatformInfo = {
     RequiresAuth: bool
-    /// Phase 1046 — whether this deployment mounts `FileManagementApi`.
+    /// Whether this deployment mounts `FileManagementApi`.
     /// The server mounts it only when some module declares a data type
     /// (`BuildRouteHandlers.fileManagementMounted`), and it advertises
     /// that same answer here, so the client shell never calls an API the
@@ -63,6 +63,12 @@ type PlatformInfo = {
     /// filled by a module that does not use forge's file API boots with
     /// no snapshot load and no session-epoch check.
     FileManagementMounted: bool
+    /// Whether this deployment mounts the notification stream
+    /// (`/api/notifications`). The server mounts it only when notifications
+    /// are on (`BuildRouteHandlers.notificationsMounted`) and advertises that
+    /// same answer here, so a shell that holds its stream until it has this
+    /// answer never opens one on a server that serves none.
+    NotificationsMounted: bool
 }
 
 /// Phase 5f — who may call `TeamApi.CreateTeam` on a `Team` /
@@ -183,7 +189,7 @@ type DirectAddIdentityProof =
 type AccessibleModulesResponse = {
     Managed: string list
     Accessible: string list
-    /// Phase 637 — the resolved module-visibility profile for this
+    /// The resolved module-visibility profile for this
     /// caller, or `None` when the deployment declares none (the default;
     /// GP 11).
     ///
@@ -203,6 +209,27 @@ type AccessibleModulesResponse = {
     /// re-curate), and the route guard renders a different denial for
     /// each. Folding them would collapse both to "not exposed to team".
     VisibilityProfile: ModuleVisibilityResolution option
+    /// The typed module and tier APIs this deployment serves to this
+    /// caller, by route type name (the API record's type name, as in
+    /// `/api/<name>/<method>`): every API a module records through
+    /// `ServerModule.withGuardedApi` whose route guard admits the caller (its
+    /// module permission, not the team's navigation exposure), and every API
+    /// a composed tier mounts. The platform's own APIs, mounted in every
+    /// deployment (`TeamApi`, `AccessibilityApi` and the like), are not
+    /// listed.
+    ///
+    /// `Some names` is a definite answer: a module or tier API not named is
+    /// not served to this caller, and a client makes no request for it.
+    /// `None` is "not known": the deployment composes a route handler the
+    /// server cannot read (`ServerModule.withHandlers`, or a handler of its
+    /// own in `ServerApp.Handlers`, `ComposeExtensions.Handlers` or a
+    /// `Routes` contribution), which could serve any route, or composed its routes without the fluent root,
+    /// or the caller is not signed in to a deployment that requires it. A
+    /// client then asks, as it always did.
+    ///
+    /// It rides this response for the reason `VisibilityProfile` does: it is
+    /// answered per caller, after sign-in, and changes on the same events.
+    ServedApis: string list option
 }
 
 /// Platform-level info: mode, auth posture. Always-on, no auth

@@ -441,7 +441,8 @@ module CompositionManifest =
         match kind with
         | Service _ -> "service"
         | Staged _ -> "staged"
-        | Routes _ -> "routes"
+        | Routes _
+        | DescribedRoutes _ -> "routes"
         | Validator check -> "validator:" + check.Name
         | Middleware(MiddlewarePosition.Pre, _) -> "middleware:pre"
         | Middleware(MiddlewarePosition.Post, _) -> "middleware:post"

@@ -333,10 +333,13 @@ module LiveSessionsCompose =
 
         {
             app with
-                Extensions.Handlers =
-                    app.Extensions.Handlers
-                    @ [
-                        LiveSessionHandler.handler app.Config.SecurityPosture.SseAuthMode options host
-                    ]
+                Extensions =
+                    ComposeExtensions.addHandlers
+                        [
+                            DescribedHandler.route (
+                                LiveSessionHandler.handler app.Config.SecurityPosture.SseAuthMode options host
+                            )
+                        ]
+                        app.Extensions
         }
         |> ServerApp.addServiceConfig registerHost

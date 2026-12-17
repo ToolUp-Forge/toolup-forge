@@ -85,9 +85,7 @@ let withContentAdmin (app: ServerApp) : ServerApp =
 
     let baseExt = app.Extensions
 
-    let mergedExt: ComposeExtensions = {
-        baseExt with
-            Handlers = baseExt.Handlers @ [ handler ]
-    }
+    let mergedExt =
+        ComposeExtensions.addHandlers [ DescribedHandler.api<IContentAdminApi> handler ] baseExt
 
     { app with Extensions = mergedExt }

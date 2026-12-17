@@ -13,7 +13,7 @@
 // message is a FUNCTION field; it is left pointing at the English message until you
 // replace it with a lambda of the shape its comment names.
 //
-// Leaves: 1531 (223 parameterised).
+// Leaves: 1532 (223 parameterised).
 
 module ToolUp.Platform.Localization.Skeleton
 
@@ -2930,6 +2930,8 @@ let catalog (c: MessageCatalog) : MessageCatalog = {
                         ReloadTooltip = "Re-fetch the Platform KB content from the server."
                         // en: "No Platform Knowledge Base content yet. Platform Admins can add cross-team reference material from the Platform Admin section."
                         EmptyState = "No Platform Knowledge Base content yet. Platform Admins can add cross-team reference material from the Platform Admin section."
+                        // en: "No Platform Library is available here."
+                        NotServed = "No Platform Library is available here."
                 }
                 List = {
                     c.KnowledgeBase.List with

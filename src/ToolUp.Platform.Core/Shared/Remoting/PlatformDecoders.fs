@@ -297,14 +297,16 @@ module PlatformDecoders =
 
     /// Generated decoder for `AccessibleModulesResponse` — one combinator per field or case, read off the type's own shape.
     let accessibleModulesResponse: Decoder<AccessibleModulesResponse> =
-        Decode.succeed (fun managed accessible visibilityProfile -> ({
+        Decode.succeed (fun managed accessible visibilityProfile servedApis -> ({
             Managed = managed
             Accessible = accessible
             VisibilityProfile = visibilityProfile
+            ServedApis = servedApis
         }: AccessibleModulesResponse))
         |> Decode.apply (Decode.field "Managed" 0 (Decode.list Decode.asString))
         |> Decode.apply (Decode.field "Accessible" 1 (Decode.list Decode.asString))
         |> Decode.apply (Decode.field "VisibilityProfile" 2 (Decode.option moduleVisibilityResolution))
+        |> Decode.apply (Decode.field "ServedApis" 3 (Decode.option (Decode.list Decode.asString)))
 
     /// Generated decoder for `DataManagementTypes.ColumnType` — one combinator per field or case, read off the type's own shape.
     let columnType: Decoder<DataManagementTypes.ColumnType> =
@@ -2883,12 +2885,14 @@ module PlatformDecoders =
 
     /// Generated decoder for `PlatformInfo` — one combinator per field or case, read off the type's own shape.
     let platformInfo: Decoder<PlatformInfo> =
-        Decode.succeed (fun requiresAuth fileManagementMounted -> ({
+        Decode.succeed (fun requiresAuth fileManagementMounted notificationsMounted -> ({
             RequiresAuth = requiresAuth
             FileManagementMounted = fileManagementMounted
+            NotificationsMounted = notificationsMounted
         }: PlatformInfo))
         |> Decode.apply (Decode.field "RequiresAuth" 0 Decode.asBool)
         |> Decode.apply (Decode.field "FileManagementMounted" 1 Decode.asBool)
+        |> Decode.apply (Decode.field "NotificationsMounted" 2 Decode.asBool)
 
     /// Generated decoder for `TeamMembership` — one combinator per field or case, read off the type's own shape.
     let teamMembership: Decoder<TeamMembership> =

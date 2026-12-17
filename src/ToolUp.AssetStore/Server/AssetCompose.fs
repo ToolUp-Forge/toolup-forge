@@ -452,7 +452,12 @@ let private composeAssetStore (companion: AssetStoreCompanionOptions) (app: Serv
         let uploadHandler = AssetUploadHandler.uploadHandler options
 
         app
-        |> ServerApp.addContribution (Contribution.routes assetStoreCompanion [ uploadHandler; assetApiHandler ])
+        |> ServerApp.addContribution (
+            Contribution.describedRoutes assetStoreCompanion [
+                DescribedHandler.route uploadHandler
+                DescribedHandler.api<IAssetApi> assetApiHandler
+            ]
+        )
         |> ServerApp.addContribution (Contribution.service assetStoreCompanion assetStoreServiceConfig)
         |> ServerApp.withAuditEvents (AuditEventFamily.registration AssetAuditEvents.AssetAuditEvent.family)
 

@@ -185,7 +185,27 @@ type ClientModuleContext = {
     /// locale switch re-initialises every module with the new catalog.
     /// `ClientModuleContext.empty` carries `MessageCatalog.english`.
     Messages: MessageCatalog
+    /// The typed module and tier APIs the deployment serves to
+    /// this user, by route type name, from the shell's accessible-modules
+    /// answer (`AccessibleModulesResponse.ServedApis`): `None` when that is
+    /// not known. The platform's own always-mounted APIs are not listed. A
+    /// module asks `ClientModuleContext.serves` before it reads or listens to
+    /// an API its deployment may not mount.
+    ServedApis: string list option
 }
+
+/// Whether the deployment serves an API, as a module's context
+/// knows it.
+[<RequireQualifiedAccess>]
+type ApiServed =
+    /// The deployment serves it to this user.
+    | Served
+    /// It does not: make no request for it. Answered for module and
+    /// tier APIs only; never ask about a platform API mounted in every
+    /// deployment.
+    | NotServed
+    /// Not known: ask, as before, and read a 404 as `NotServed`.
+    | NotKnown
 
 /// No-op `IModuleQueryBus` used by `ClientModuleContext.empty` and
 /// anywhere else that needs a context stub without a real bus. Every
@@ -211,4 +231,15 @@ module ClientModuleContext =
         OnTeamSwitched = None
         OnAccessibleModulesChanged = None
         Messages = MessageCatalog.english
+        ServedApis = None
     }
+
+    /// Whether the deployment serves the module or tier API whose
+    /// route type name is `apiName` (`nameof` the API record), as `ctx` knows
+    /// it. The platform's own always-mounted APIs (`TeamApi` and the like)
+    /// are never listed, so this answers `NotServed` for them: do not ask.
+    let serves (apiName: string) (ctx: ClientModuleContext) : ApiServed =
+        match ctx.ServedApis with
+        | None -> ApiServed.NotKnown
+        | Some names when List.contains apiName names -> ApiServed.Served
+        | Some _ -> ApiServed.NotServed

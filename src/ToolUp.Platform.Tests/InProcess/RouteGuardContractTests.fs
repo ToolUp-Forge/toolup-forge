@@ -94,6 +94,7 @@ let private marketingHidden: AccessibleModulesResponse = {
     Accessible = [ "Sales" ]
     // Phase 637 — this pack is about stages 1-4; the visibility profile is unconfigured, so stage 0 is inert.
     VisibilityProfile = None
+    ServedApis = None
 }
 
 let private allExposed: AccessibleModulesResponse = {
@@ -101,6 +102,7 @@ let private allExposed: AccessibleModulesResponse = {
     Accessible = managed
     // Phase 637 — this pack is about stages 1-4; the visibility profile is unconfigured, so stage 0 is inert.
     VisibilityProfile = None
+    ServedApis = None
 }
 
 // ─── Subjects ─────────────────────────────────────────────────────────

@@ -122,16 +122,19 @@ let private recordAudit (ctx: HttpContext) (auditLog: IAuditLog) : string -> Aud
 /// it can decide whether to render a login affordance.
 ///
 /// `fileManagementMounted` is the SAME answer the route composition used
-/// to decide whether to mount `FileManagementApi` (Phase 1046 —
-/// `BuildRouteHandlers.fileManagementMounted`), passed in rather than
+/// to decide whether to mount `FileManagementApi`
+/// (`BuildRouteHandlers.fileManagementMounted`), passed in rather than
 /// re-derived so the advertisement cannot disagree with the mount.
-let platformInfoApiHandler (config: ServerConfig) (fileManagementMounted: bool) =
+/// `notificationsMounted` is the stream's answer, on the same terms
+/// (`BuildRouteHandlers.notificationsMounted`).
+let platformInfoApiHandler (config: ServerConfig) (fileManagementMounted: bool) (notificationsMounted: bool) =
     makeApi (fun (_: HttpContext) -> {
         GetPlatformInfo =
             fun () -> async {
                 return {
                     RequiresAuth = DeploymentConfig.requiresAnyAuth config
                     FileManagementMounted = fileManagementMounted
+                    NotificationsMounted = notificationsMounted
                 }
             }
     })
@@ -1059,7 +1062,47 @@ let computeAccessibleModules
         // final value on every deployment leaving
         // `ServerConfig.ModuleVisibility = NoModuleVisibility` (GP 11).
         VisibilityProfile = None
+        // What the composition serves is read from DI by the
+        // handler (`ServedModuleApis`); `None` is "not known", the honest
+        // value for a caller of this pure function.
+        ServedApis = None
     }
+
+/// The typed APIs a composition serves, as the fluent root composed them:
+/// each module's `ServerModule.withGuardedApi` route types and the APIs its
+/// described application-level handlers serve (`DescribedHandler`), by route
+/// type name, and whether any route handler the composition cannot read is
+/// mounted (a module's `withHandlers`, or an extension handler or `Routes`
+/// contribution appended without a description), which could serve any
+/// route. Registered in DI by
+/// `ServerApp`; a composition built without it registers none, and the answer
+/// is then "not known".
+type internal ServedModuleApis = {
+    /// Each module's name, with the route type names its guarded APIs serve.
+    ByModule: (string * string list) list
+    /// The route type names of the APIs the composition's own described
+    /// application-level handlers serve (a tier's APIs), which no module
+    /// guard gates.
+    AppApis: string list
+    /// Whether a handler the composition cannot read is mounted.
+    Opaque: bool
+}
+
+module internal ServedModuleApis =
+    /// What a caller learns: the APIs of the modules whose route guard admits
+    /// it (`admits`, the guard's own predicate) and the application-level
+    /// APIs, or `None` ("not known") where an opaque handler could serve a
+    /// route too.
+    let answerFor (admits: string -> bool) (served: ServedModuleApis) : string list option =
+        if served.Opaque then
+            None
+        else
+            (served.ByModule
+             |> List.filter (fun (moduleName, _) -> admits moduleName)
+             |> List.collect snd)
+            @ served.AppApis
+            |> List.distinct
+            |> Some
 
 /// Attach a resolved module-visibility profile to an accessible-modules
 /// response (Phase 637).
@@ -1137,9 +1180,34 @@ let accessibilityApiHandler (config: ServerConfig) =
                                 ModuleVisibilityResolver.resolveFor store config.ModuleNames accessCtx
                             | _ -> async { return None }
 
-                    return
+                    let response =
                         computeAccessibleModules config accessCtx noActiveTeamInTeamMode isPlatformAdmin
                         |> withVisibilityProfile visibility
+
+                    // The module APIs this caller may use. A
+                    // signed-out caller of a deployment that requires sign-in
+                    // learns none; nor does any caller of a composition that
+                    // registered no answer.
+                    let servedApis =
+                        if DeploymentConfig.requiresAnyAuth config && AccessContext.isAnonymous accessCtx then
+                            None
+                        else
+                            // The route guard's own predicate, on the principal
+                            // the guard reads: navigation exposure is not an
+                            // authorization boundary, so it does not filter.
+                            let admits moduleName =
+                                match AccessContext.tryResolve ctx.RequestServices with
+                                | Some resolved -> AccessContext.canAccessModule moduleName resolved
+                                | None -> true
+
+                            match ctx.RequestServices.GetService(typeof<ServedModuleApis>) with
+                            | :? ServedModuleApis as served -> ServedModuleApis.answerFor admits served
+                            | _ -> None
+
+                    return {
+                        response with
+                            ServedApis = servedApis
+                    }
                 }
         })
 

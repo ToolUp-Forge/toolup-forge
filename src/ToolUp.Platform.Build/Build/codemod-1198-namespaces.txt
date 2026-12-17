@@ -149,6 +149,7 @@ case ToolUp.Platform Delivered ToolUp.Platform.Jobs
 case ToolUp.Platform Denied ToolUp.Platform.Compose
 case ToolUp.Platform Derived ToolUp.Platform.Compose
 case ToolUp.Platform DerivedFrom ToolUp.Platform.Infra
+case ToolUp.Platform DescribedRoutes ToolUp.Platform.Compose
 case ToolUp.Platform DescriptorSchemaMigration ToolUp.Platform.Compose
 case ToolUp.Platform DescriptorSchemaRejected ToolUp.Platform.Compose
 case ToolUp.Platform DescriptorTooNew ToolUp.Platform.Compose
@@ -1084,6 +1085,7 @@ type ToolUp.Platform DeploymentReadinessReport ToolUp.Platform.Compose
 type ToolUp.Platform DeploymentTranslations ToolUp.Platform.Compose
 type ToolUp.Platform DeploymentVerificationEvidence ToolUp.Platform.Compose
 type ToolUp.Platform DeploymentVerificationReport ToolUp.Platform.Compose
+type ToolUp.Platform DescribedHandler ToolUp.Platform.Compose
 type ToolUp.Platform DescriptorError ToolUp.Platform.Compose
 type ToolUp.Platform DescriptorHole ToolUp.Platform.Compose
 type ToolUp.Platform DescriptorMigrationError ToolUp.Platform.Compose

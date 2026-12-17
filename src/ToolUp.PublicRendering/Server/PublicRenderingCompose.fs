@@ -1864,7 +1864,11 @@ let composePublicRendering (options: PublicRenderingOptions) (app: ServerApp) : 
             @ [ previewHandler; pageHandler ]
 
         appWithEntity
-        |> ServerApp.addContribution (Contribution.routes publicRenderingCompanion publicRenderingHandlers)
+        |> ServerApp.addContribution (
+            Contribution.describedRoutes
+                publicRenderingCompanion
+                (publicRenderingHandlers |> List.map DescribedHandler.route)
+        )
         |> ServerApp.addContribution (Contribution.service publicRenderingCompanion publicRenderingServiceConfig)
         |> ServerApp.withCompanionMarker "ToolUp.PublicRendering"
 

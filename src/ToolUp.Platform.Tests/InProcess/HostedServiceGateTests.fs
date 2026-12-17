@@ -26,7 +26,7 @@ open ToolUp.Platform.Jobs
 open ToolUp.Platform.Audit
 open ToolUp.Platform.Compose
 
-let private stubAiFactory =
+let internal stubAiFactory =
     { new ToolUp.AI.IAIProviderFactory with
         member _.Available = []
         member _.PlatformDescriptors = []
@@ -36,7 +36,7 @@ let private stubAiFactory =
         member _.BuildPlatform(_, _, _) = None
     }
 
-let private stubProviderProfile =
+let internal stubProviderProfile =
     { new ToolUp.Platform.Providers.IProviderProfile with
         member _.Get _ = async { return None }
         member _.Set(_, _) = async { return Ok() }
@@ -45,7 +45,7 @@ let private stubProviderProfile =
         member _.SetEntryHealth(_, _, _) = async { return Ok() }
     }
 
-let private embedder =
+let internal embedder =
     { new IEmbeddingProvider with
         member _.GenerateEmbedding _ = async { return Array.zeroCreate 8 }
 

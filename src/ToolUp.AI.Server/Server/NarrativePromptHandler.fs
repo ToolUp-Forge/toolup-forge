@@ -745,6 +745,6 @@ let withPromptAdmin (app: ServerApp) : ServerApp =
 
     {
         app with
-            Extensions.Handlers = app.Extensions.Handlers @ [ makeApi narrativePromptApi ]
+            Extensions = ComposeExtensions.addHandlers [ DescribedHandler.makeApi narrativePromptApi ] app.Extensions
     }
     |> ServerApp.addServiceConfig register

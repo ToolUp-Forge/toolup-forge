@@ -706,7 +706,12 @@ let composeForms (options: FormsOptions) (app: ServerApp) : ServerApp =
     //    claim_bearer_not_admitted`; only valid share-token
     //    bearers pass through.
     withEntities
-    |> ServerApp.addContribution (Contribution.routes formsCompanion [ formsApiHandler; publicFormsApiHandler ])
+    |> ServerApp.addContribution (
+        Contribution.describedRoutes formsCompanion [
+            DescribedHandler.api<IFormApi> formsApiHandler
+            DescribedHandler.api<IPublicFormApi> publicFormsApiHandler
+        ]
+    )
     |> ServerApp.addContribution (Contribution.service formsCompanion formsServiceConfig)
     |> ServerApp.withCompanionMarker "ToolUp.Forms"
 

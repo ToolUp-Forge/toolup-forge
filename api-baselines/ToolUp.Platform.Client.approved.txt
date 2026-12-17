@@ -4132,9 +4132,25 @@ ToolUp.Platform.NotificationClient.onConnectionOpened(Microsoft.FSharp.Core.FSha
 ToolUp.Platform.NotificationClient.publishLocal(ToolUp.Platform.NotificationEnvelope) : System.Void
 ToolUp.Platform.NotificationClient.reconnect() : System.Void
 ToolUp.Platform.NotificationClient.reset() : System.Void
+ToolUp.Platform.NotificationClient.setServerStream(ToolUp.Platform.NotificationClient+ServerStream) : System.Void
 ToolUp.Platform.NotificationClient.subscribe(Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.NotificationEnvelope, Microsoft.FSharp.Core.Unit]) : Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.Unit]
 ToolUp.Platform.NotificationClient+EventSource (interface)
 ToolUp.Platform.NotificationClient+EventSource.close() : System.Void
+ToolUp.Platform.NotificationClient+ServerStream (class)
+ToolUp.Platform.NotificationClient+ServerStream.Assumed : ToolUp.Platform.NotificationClient+ServerStream { get }
+ToolUp.Platform.NotificationClient+ServerStream.Awaited : ToolUp.Platform.NotificationClient+ServerStream { get }
+ToolUp.Platform.NotificationClient+ServerStream.IsAssumed : System.Boolean { get }
+ToolUp.Platform.NotificationClient+ServerStream.IsAwaited : System.Boolean { get }
+ToolUp.Platform.NotificationClient+ServerStream.IsNotServed : System.Boolean { get }
+ToolUp.Platform.NotificationClient+ServerStream.IsServed : System.Boolean { get }
+ToolUp.Platform.NotificationClient+ServerStream.NotServed : ToolUp.Platform.NotificationClient+ServerStream { get }
+ToolUp.Platform.NotificationClient+ServerStream.Served : ToolUp.Platform.NotificationClient+ServerStream { get }
+ToolUp.Platform.NotificationClient+ServerStream.Tag : System.Int32 { get }
+ToolUp.Platform.NotificationClient+ServerStream+Tags (class)
+ToolUp.Platform.NotificationClient+ServerStream+Tags.Assumed : System.Int32 (literal)
+ToolUp.Platform.NotificationClient+ServerStream+Tags.Awaited : System.Int32 (literal)
+ToolUp.Platform.NotificationClient+ServerStream+Tags.NotServed : System.Int32 (literal)
+ToolUp.Platform.NotificationClient+ServerStream+Tags.Served : System.Int32 (literal)
 ToolUp.Platform.OAuth1aCredentialUIHelpers (class)
 ToolUp.Platform.OAuth1aCredentialUIHelpers.credentialForm(ToolUp.Platform.OAuth1aCredentialUIHelpers+OAuth1aCredentialFormProps) : Fable.React.ReactElement
 ToolUp.Platform.OAuth1aCredentialUIHelpers.credentialFormWith(ToolUp.Platform.OAuth1aCredentialMessages, ToolUp.Platform.OAuth1aCredentialUIHelpers+OAuth1aCredentialFormProps) : Fable.React.ReactElement

@@ -2451,6 +2451,7 @@ module FactBrowseHandler =
         | FeatureMode.Enabled ->
             {
                 app with
-                    Extensions.Handlers = app.Extensions.Handlers @ [ handler ]
+                    Extensions =
+                        ComposeExtensions.addHandlers [ DescribedHandler.api<IFactBrowseApi> handler ] app.Extensions
             }
             |> ServerApp.addServiceConfig decorateWriter

@@ -212,7 +212,8 @@ let private activeView (shell: Running) =
     let model = shell.Model()
     BrowserHistory.viewId model.ActiveModuleId model.ActivePageRoute
 
-/// The configs and flags pair arriving, which promotes a shell waiting on them.
+/// The first-init gates arriving (the access response, then the configs and
+/// flags pair), which promotes a shell waiting on them.
 let private settle (config: ClientConfig) (modules: ErasedModule list) (model: Client.Model) =
     let waiting = {
         model with
@@ -220,8 +221,11 @@ let private settle (config: ClientConfig) (modules: ErasedModule list) (model: C
             Children = ChildrenState.empty
     }
 
+    let access, _ =
+        Client.update config bus modules (Client.AccessibleModulesLoaded None) waiting
+
     let configs, _ =
-        Client.update config bus modules (Client.ConfigsLoaded Map.empty) waiting
+        Client.update config bus modules (Client.ConfigsLoaded Map.empty) access
 
     fst (Client.update config bus modules (Client.FlagsLoaded Map.empty) configs)
 
@@ -499,16 +503,19 @@ let tests =
                 withBrowser "#/reports" (fun _ ->
                     let modules = gatedModules ()
 
-                    // The race the hold exists for: the configs and flags pair
-                    // promotes the shell before the active-team fetch answers.
+                    // The race the hold exists for: the first-init gates
+                    // promote the shell before the active-team fetch answers.
                     let waiting = {
                         boot gated modules with
                             InitPhase = Client.Prefetching
                             Children = ChildrenState.empty
                     }
 
+                    let access, _ =
+                        Client.update gated bus modules (Client.AccessibleModulesLoaded None) waiting
+
                     let configs, _ =
-                        Client.update gated bus modules (Client.ConfigsLoaded Map.empty) waiting
+                        Client.update gated bus modules (Client.ConfigsLoaded Map.empty) access
 
                     let promoted, _ =
                         Client.update gated bus modules (Client.FlagsLoaded Map.empty) configs

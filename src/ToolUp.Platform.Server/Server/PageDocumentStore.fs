@@ -1511,7 +1511,10 @@ module PageDocumentStoreCompose =
             else
                 {
                     app with
-                        Extensions.Handlers = app.Extensions.Handlers @ [ PageDocumentRoute.handler ]
+                        Extensions =
+                            ComposeExtensions.addHandlers
+                                [ DescribedHandler.route PageDocumentRoute.handler ]
+                                app.Extensions
                 }
 
         mounted |> ServerApp.addContribution (Contribution.service componentId register)

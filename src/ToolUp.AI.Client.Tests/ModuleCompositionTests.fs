@@ -163,6 +163,7 @@ let private excluding (id: string) : AccessibleModulesResponse = {
             ExcludedEntryIds = []
             ContributingScopes = [ FlagScope.Platform ]
         }
+    ServedApis = None
 }
 
 /// The shell's program over `modules`, mounted on a runtime, with every error

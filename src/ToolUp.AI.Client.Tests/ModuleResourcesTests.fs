@@ -346,6 +346,7 @@ let tests =
                                     ExcludedEntryIds = []
                                     ContributingScopes = [ FlagScope.Platform ]
                                 }
+                            ServedApis = None
                         }
             }
 

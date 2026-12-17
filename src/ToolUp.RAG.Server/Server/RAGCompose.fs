@@ -1849,11 +1849,12 @@ let composeRAG (options: RagOptions) (app: ServerApp) : ServerApp =
     // `[ "AI"; "RAG" ]` declaration.
     let baseExt = aiComposed.Extensions
 
-    let mergedExt: ComposeExtensions = {
-        baseExt with
-            Handlers = baseExt.Handlers @ ragHandlers
-            NotificationConsumers = baseExt.NotificationConsumers @ [ "RAG" ]
-    }
+    let mergedExt: ComposeExtensions =
+        {
+            baseExt with
+                NotificationConsumers = baseExt.NotificationConsumers @ [ "RAG" ]
+        }
+        |> ComposeExtensions.addHandlers (ragHandlers |> List.map DescribedHandler.route)
 
     let withValidators =
         ragValidators

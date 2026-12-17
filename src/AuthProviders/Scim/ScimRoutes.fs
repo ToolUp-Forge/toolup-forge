@@ -528,4 +528,6 @@ let withScim (config: ScimConfig) (app: ServerApp) : ServerApp =
     app
     |> ServerApp.withCompanion
         scimCompanion
-        (ServerApp.addContribution (Contribution.routes scimCompanion [ routes config ]))
+        (ServerApp.addContribution (
+            Contribution.describedRoutes scimCompanion [ DescribedHandler.route (routes config) ]
+        ))

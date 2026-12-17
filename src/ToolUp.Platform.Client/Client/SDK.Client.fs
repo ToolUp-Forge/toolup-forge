@@ -955,6 +955,11 @@ module Client =
         else
             None
 
+    /// The module APIs the deployment serves to this user, as the shell's
+    /// accessible-modules answer names them.
+    let private servedApis (model: Model) : string list option =
+        model.AccessibleModules |> Option.bind _.ServedApis
+
     let private buildContext
         (config: ClientConfig)
         (queryBus: IModuleQueryBus)
@@ -975,6 +980,7 @@ module Client =
             // clears every module state, so each module is re-initialised
             // through here with the new language's catalog.
             Messages = resolveCatalog config model.LocaleOverride model.PlatformConfig
+            ServedApis = servedApis model
         }
 
     // ─── Phase 569 — the route guard's shared inputs ──────────────────
@@ -1410,6 +1416,7 @@ module Client =
             && prior.ModuleConfigs = model.ModuleConfigs
             && prior.PlatformConfig = model.PlatformConfig
             && prior.ResolvedFlags = model.ResolvedFlags
+            && servedApis prior = servedApis model
 
         if unchanged then
             { model with InitPhase = Ready }, []
@@ -1797,7 +1804,21 @@ module Client =
                     else
                         []
 
-                model, List.concat fileLoads
+                // The stream follows the server's own mount
+                // decision, as the file API does; a signal, so `update`
+                // stays free of the client's ambient state.
+                let streamAnswer =
+                    if info.NotificationsMounted then
+                        NotificationClient.ServerStream.Served
+                    else
+                        NotificationClient.ServerStream.NotServed
+
+                let streamStep =
+                    RemoteEffect.signal ("NotificationClient.setServerStream " + string streamAnswer) (fun () ->
+                        NotificationClient.setServerStream streamAnswer)
+                    |> Do
+
+                model, List.concat fileLoads @ [ streamStep ]
 
             // Phase 567 — the two-surface area switcher fires through the
             // same onSelect as modules; its reserved ids flip the rendered
@@ -1896,14 +1917,20 @@ module Client =
                 | None -> model, []
 
             | AccessibleModulesLoaded accessible ->
-                // A route-guard input landed; mount the active module if it
-                // made it reachable.
-                {
+                let updated = {
                     model with
                         AccessibleModules = accessible
                         Degradations = BootDegradation.remove BootSources.Key.Permissions model.Degradations
                 }
-                |> fun m -> openModule composition m.ActiveModuleId m
+
+                // The first init waits for this answer, because a
+                // module's context carries the APIs it names. Once the module
+                // is up, a later answer is a route-guard input only: mount the
+                // active module if it made it reachable.
+                if model.AwaitingFirstInit.Contains BootSources.Key.Permissions then
+                    onSourceLoaded _config queryBus modules BootSources.Key.Permissions model updated
+                else
+                    openModule composition updated.ActiveModuleId updated
 
             | RefreshAccessibleModules -> model, bootLoads.Permissions
 
@@ -2050,12 +2077,28 @@ module Client =
                         Degradations = BootDegradation.add (degradationEntry source error) model.Degradations
                 }
 
+                // A platform info that could not be read must not
+                // silence notifications: the stream opens as it did before the
+                // shell waited for the answer (a later successful read applies).
+                let streamSteps =
+                    if source = BootSources.Key.PlatformInfo then
+                        [
+                            RemoteEffect.signal "NotificationClient.setServerStream Assumed" (fun () ->
+                                NotificationClient.setServerStream NotificationClient.ServerStream.Assumed)
+                            |> Do
+                        ]
+                    else
+                        []
+
                 // A failure is an answer: a source the first init waits for
                 // must still release it, or the shell would hold the
                 // `Prefetching` skeleton for good.
-                match BootSources.tryFind source bootSources with
-                | Some row when row.GatesFirstInit -> onSourceLoaded _config queryBus modules source updated updated
-                | _ -> updated, []
+                let released, steps =
+                    match BootSources.tryFind source bootSources with
+                    | Some row when row.GatesFirstInit -> onSourceLoaded _config queryBus modules source updated updated
+                    | _ -> updated, []
+
+                released, steps @ streamSteps
 
             | RetryBootLoad source ->
                 // Optimistic clear — a re-failure re-adds via
@@ -4566,6 +4609,12 @@ module Client =
 
                     let hasTokenNow () =
                         UserSession.getAuthToken () |> Option.isSome
+
+                    // Hold the stream until the server says whether
+                    // it serves one (`PlatformInfoLoaded`), so a deployment
+                    // that serves none is never asked; a read that fails opens
+                    // it as before. Ahead of the sign-in gate, which stays.
+                    NotificationClient.setServerStream NotificationClient.ServerStream.Awaited
 
                     if not needsAuth || hasTokenNow () then
                         subscribeNow ()

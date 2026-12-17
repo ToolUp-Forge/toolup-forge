@@ -55,7 +55,9 @@ let private composePasskey (config: PasskeyConfig) (app: ServerApp) : ServerApp 
     app
     |> ServerApp.withAuth (PasskeyAuthProvider(config) :> IAuthProvider)
     |> ServerApp.withConfigValidator (PasskeyConfigValidator(config) :> ConfigValidation.IConfigValidator)
-    |> ServerApp.addContribution (Contribution.routes passkeyCompanion [ PasskeyHost.routes ])
+    |> ServerApp.addContribution (
+        Contribution.describedRoutes passkeyCompanion [ DescribedHandler.route PasskeyHost.routes ]
+    )
     |> ServerApp.addContribution (Contribution.service passkeyCompanion runtimeServiceConfig)
     |> ServerApp.withAuditEvents (AuditEventFamily.registration PasskeyAuditEvents.PasskeyAuditEvent.family)
 
