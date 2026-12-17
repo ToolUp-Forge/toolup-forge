@@ -1519,8 +1519,10 @@ FactTableRunOptions.none
 ```
 
 The run commits exactly as any other, and its period counts as held. The delivery trigger fires nothing for its
-commit and logs at Warning, per run the table names, that the run was opened as a history load. A tolerance trigger
-does not ask about a table the unit moved only through history runs, and says so the same way; in a unit that also
+commit. It logs one Warning when a load of a table begins, naming the runs the table names, and one Information line
+per commit after that, so a load of years of days warns once; the next commit of the table that is not a history load
+ends the load, and a later load warns again. A tolerance trigger does not ask about a table the unit moved only
+through history runs, and logs it the same way; in a unit that also
 delivered a run unmarked, it asks about that run's table as it always has. The newest period delivered after the
 load fires as any new period does, and so does a correction of the last period the load brought, since the
 correction is not marked. The writer keeps the mark on the run's record (`RunOptions.History`), which the trigger

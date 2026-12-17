@@ -6419,6 +6419,54 @@ module internal CommitUnit =
 
                         Some pending
 
+/// How a trigger logs the commits of a history load (Phase 1539): one Warning when
+/// a load of a table begins, and one Information line per commit the load brings.
+/// A load of a table runs from the first commit a history load brought to the next
+/// commit of the table that was not one, which ends it. A load of years of daily
+/// periods therefore warns once, not once per day and run.
+type internal HistoryLoadLog(logger: ILogger, source: string) =
+    let loads =
+        System.Collections.Concurrent.ConcurrentDictionary<struct (string * string), int>()
+
+    /// A commit of `table` in scope `scopeId` that a history load brought, for
+    /// which `runKeys` enqueue nothing; `reason` says why.
+    member _.Loaded(scopeId: string, table: string, runKeys: string list, reason: string) =
+        let keys = runKeys |> List.map (sprintf "'%s'") |> String.concat ", "
+        let commits = loads.AddOrUpdate(struct (scopeId, table), 1, (fun _ n -> n + 1))
+
+        if commits = 1 then
+            logger.Warn(
+                sprintf
+                    "[%s] a history load of table '%s' began: run %s enqueue nothing for its commits until a commit of the table that is not a history load, and each of its commits is logged at Information"
+                    source
+                    table
+                    keys
+            )
+
+        logger.Info(
+            sprintf
+                "[%s] run %s on a commit of table '%s': %s, so nothing fired (commit %d of the load)"
+                source
+                keys
+                table
+                reason
+                commits
+        )
+
+    /// A commit of `table` in scope `scopeId` that no history load brought: it
+    /// ends the table's load, if one was under way.
+    member _.Delivered(scopeId: string, table: string) =
+        match loads.TryRemove(struct (scopeId, table)) with
+        | true, commits ->
+            logger.Info(
+                sprintf
+                    "[%s] a delivery of table '%s' ended the load before it, which brought %d commit(s)"
+                    source
+                    table
+                    commits
+            )
+        | _ -> ()
+
 /// The firing rule of `FactsComposeOptions.DeliveryTrigger`, and the decoration.
 module DeliveryTrigger =
 
@@ -6522,9 +6570,10 @@ module DeliveryTrigger =
     /// `inner`, enqueueing the runs `runsFor` names for a committed table. A run
     /// opened with options fires once per delivery, per `firing`, when its unit
     /// completes; one opened with none fires per commit; one opened as a history
-    /// load fires nothing, and says so as a refusal does. Every refusal on the
-    /// path is logged at Warning with the run key and the table, and none of them
-    /// reaches the commit, whose result is `inner`'s.
+    /// load fires nothing, and says so once at Warning when the load begins and at
+    /// Information per commit (`HistoryLoadLog`). Every refusal on the path is
+    /// logged at Warning with the run key and the table, and none of them reaches
+    /// the commit, whose result is `inner`'s.
     let decorate
         (runsFor: string -> string list)
         (scheduler: unit -> ToolUp.Platform.Jobs.IJobScheduler option)
@@ -6537,6 +6586,7 @@ module DeliveryTrigger =
             logger.Warn(sprintf "[DeliveryTrigger] run '%s' on a commit of table '%s': %s" runKey table reason)
 
         let enqueue = CommitUnit.enqueue scheduler refused
+        let history = HistoryLoadLog(logger, "DeliveryTrigger")
 
         /// The unit of work has completed, under the scope the platform resolved
         /// for it: each run fires at most once per delivery.
@@ -6590,8 +6640,16 @@ module DeliveryTrigger =
                 | Some({ Record = record; Standing = standing }: FactTableRunObservation) ->
                     let options = FactTableRunOptions.ofRun record.Options
 
+                    if not options.History then
+                        history.Delivered(scope.ScopeId, table)
+
                     if options.History then
-                        refusedAll (sprintf "run '%s' was opened as a history load, so nothing fired" runId)
+                        history.Loaded(
+                            scope.ScopeId,
+                            table,
+                            runs,
+                            sprintf "run '%s' was opened as a history load" runId
+                        )
                     elif FactTableRunOptions.isNone options then
                         match
                             CommitUnit.httpContext accessor

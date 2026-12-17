@@ -67,7 +67,7 @@ ToolUp.Facts.FactChainEntry.Method : System.String { get }
 ToolUp.Facts.FactChainEntry.Rendering : System.String { get }
 ToolUp.Facts.FactChainEntry.Supersedes : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Facts.FactDetailView (class)
-ToolUp.Facts.FactDetailView..ctor(ToolUp.Facts.FactRowView, System.String, System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactChainEntry], System.Int32)
+ToolUp.Facts.FactDetailView..ctor(ToolUp.Facts.FactRowView, System.String, System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactChainEntry], System.Int32, System.Boolean)
 ToolUp.Facts.FactDetailView.Chain : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactChainEntry] { get }
 ToolUp.Facts.FactDetailView.ChainWithheldCount : System.Int32 { get }
 ToolUp.Facts.FactDetailView.Disclosure : System.String { get }
@@ -77,6 +77,7 @@ ToolUp.Facts.FactDetailView.Metric : System.String { get }
 ToolUp.Facts.FactDetailView.ResultRef : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Facts.FactDetailView.Row : ToolUp.Facts.FactRowView { get }
 ToolUp.Facts.FactDetailView.RunId : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Facts.FactDetailView.Superseded : System.Boolean { get }
 ToolUp.Facts.FactDetailView.TableId : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Facts.FactDetailView.TriggerRef : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Facts.FactMethodCount (class)

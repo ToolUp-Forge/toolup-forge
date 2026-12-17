@@ -454,16 +454,19 @@ module FactBrowseHandler =
         |> List.sortBy fst
         |> List.map (fun (policyRef, count) -> { PolicyRef = policyRef; Count = count })
 
-    let private freshnessOf (staleness: StalenessPolicy) (now: DateTime) (asOf: DateTime) : string =
-        match Freshness.deriveAt staleness (Instant.ofDateTime asOf) true (Instant.ofDateTime now) with
+    /// A fact's freshness under its metric's staleness policy; `isCurrent` is
+    /// whether it is its lineage's head, which an `UntilSuperseded` metric
+    /// reads as fresh and a superseded fact never is.
+    let private freshnessOf (staleness: StalenessPolicy) (now: DateTime) (asOf: DateTime) (isCurrent: bool) : string =
+        match Freshness.deriveAt staleness (Instant.ofDateTime asOf) isCurrent (Instant.ofDateTime now) with
         | FactFreshness.Fresh -> "fresh"
         | FactFreshness.Stale _ -> "stale"
 
-    let private rowOf (deps: FactBrowseDeps) (now: DateTime) (rank: int) (fact: Fact) : FactRowView =
+    let private rowOf (deps: FactBrowseDeps) (now: DateTime) (rank: int) (isCurrent: bool) (fact: Fact) : FactRowView =
         let metric = fact.Metric |> fun (MetricRef m) -> m
 
         let freshness =
-            freshnessOf (stalenessOf deps metric) now (Instant.toDateTime fact.AsOf)
+            freshnessOf (stalenessOf deps metric) now (Instant.toDateTime fact.AsOf) isCurrent
 
         {
             Rank = rank
@@ -972,7 +975,7 @@ module FactBrowseHandler =
                 let rows =
                     disclosure.Disclosable
                     |> List.filter (fst >> inWindow)
-                    |> List.map (fun (rank, fact) -> rowOf deps now rank fact)
+                    |> List.map (fun (rank, fact) -> rowOf deps now rank true fact)
 
                 let withheld =
                     result.Ranked
@@ -1082,6 +1085,11 @@ module FactBrowseHandler =
                         let visible, hidden =
                             steps |> List.partition (fun f -> verdictFor f.FactId = FactDisclosable)
 
+                        // Read over the whole chain, withheld steps included: a
+                        // fact a later one supersedes is not current, whether or
+                        // not the viewer may see the later one.
+                        let superseded = steps |> List.exists (fun f -> f.Supersedes = Some fact.FactId)
+
                         let run = tableRunOf fact.Evidence.TriggerRef
 
                         let tableId =
@@ -1094,7 +1102,7 @@ module FactBrowseHandler =
 
                         return
                             Ok {
-                                Row = rowOf deps now 0 fact
+                                Row = rowOf deps now 0 (not superseded) fact
                                 Metric = metric
                                 Disclosure = Disclosure.toString fact.Disclosure
                                 Method = Fact.methodIdentity fact.Method
@@ -1113,6 +1121,7 @@ module FactBrowseHandler =
                                         Supersedes = f.Supersedes
                                     })
                                 ChainWithheldCount = List.length hidden
+                                Superseded = superseded
                             }
         }
 
@@ -1890,7 +1899,7 @@ module FactBrowseHandler =
                                 Rendering = if policy.IsSome then None else Some(render head.Value)
                                 FactId = head.FactId
                                 AsOf = head.AsOf
-                                Freshness = freshnessOf staleness now head.AsOf
+                                Freshness = freshnessOf staleness now head.AsOf true
                                 Withheld = policy.IsSome
                             }
 
@@ -2075,7 +2084,7 @@ module FactBrowseHandler =
                                         | None -> Some(render h.Value)
                                         | Some _ -> None
                                     AsOf = h.AsOf
-                                    Freshness = freshnessOf staleness now h.AsOf
+                                    Freshness = freshnessOf staleness now h.AsOf true
                                     WithheldPolicy = policy
                                     RankDescending = descending.TryFind i
                                     RankAscending = ascending.TryFind i

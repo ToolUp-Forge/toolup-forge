@@ -407,6 +407,9 @@ type FactDetailView = {
     Chain: FactChainEntry list
     /// Chain steps withheld from the viewer.
     ChainWithheldCount: int
+    /// Whether a later fact in the chain supersedes this one: the fact is
+    /// not its lineage's head, and its freshness reads accordingly.
+    Superseded: bool
 }
 
 // ─── The series read ─────────────────────────────────────────────────
