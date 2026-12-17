@@ -1,6 +1,6 @@
 # forge composition profile
 
-This folder publishes **forge's composition profile**, `server-app-host` 8.15: the vocabulary a composition carries when
+This folder publishes **forge's composition profile**, `server-app-host` 8.16: the vocabulary a composition carries when
 forge is the evaluator it reduces to. It is a profile of the
 [App-composition wire specification](https://github.com/Fuaran-Build/fuaran-app-composition-specification), format
 version 1, which registers it in its §8.5 and names this folder as its home. forge is the evaluator Fuaran app
@@ -91,6 +91,9 @@ rule as an error, `print-config` marks it and names the default that replaces a 
 a refused start ends with code 78 on every operating system. No composition changes.
 8.15 has a JSON check print its document and nothing else at every log level, the start-up logging on the error
 stream, and adds the `health` check, which asks a running host whether it is ready. No composition changes.
+8.16 lets a composition select the signer of its grounding certificates (`artefactSigner`), over a fact tier and once.
+It carries no key: a local run signs with a development key and any other names its key in a setting, or does not
+start. Every 8.15 composition is unchanged.
 
 ## Licence
 

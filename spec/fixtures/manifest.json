@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "8.15",
+  "profileVersion": "8.16",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -3659,6 +3659,40 @@
       "file": "profile-server-app-host/environment-no-demand.json",
       "sha256": "91b984480ac9009e65d985aac00fee870392b553c1c0e4323fd8efd5c5eb744a",
       "description": "A composition that selects companions and a fact tier and none of the environment profile's selectors (section P9.1): a job scheduler, an audit sink, and the fact tier on its default blob backend. A contract resolved for it from environment-profile.json carries no demand a selector decides, only the cache demand whose condition is a setting's value, and still carries every setting, since no setting is selected."
+    },
+    {
+      "id": "profile-server-app-host/artefact-signer",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/artefact-signer.json",
+      "sha256": "e284490351ac5ee6636cd4c34fa80ce382584f252384b7fb70c4a183f5b7bce3",
+      "description": "A composition that selects the signer of its grounding certificates (8.16, section P2.3) over the fact tier the FactStore setting composes, so section P4.124 is met, and selects it once, so section P4.125 is. It names a key-management signer and carries no key, key id or key address: the setting TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY carries the key, and a local loopback run with it unset signs with an in-process development key. Synthetic: no application's composition is copied. An emitter that drops the selection's empty children or writes the token in another case fails it."
+    },
+    {
+      "id": "profile-server-app-host/reject-artefact-signer-without-tier",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-artefact-signer-without-tier.json",
+      "sha256": "eeac760d24147c4577e60aec20036cbbab4b3703abc0f77e13a0cdc7f23d1061",
+      "reject": "artefact-signer-without-tier",
+      "detect": "profile",
+      "description": "A signer selected in a composition whose FactStore setting composes no fact tier (section P4.124): no grounding certificate is issued, so the selection would read as a host whose reports are signed when it signs nothing. The signer is selected once, so the vector exhibits this class and no other. The same selection with the fact tier composed stands here."
+    },
+    {
+      "id": "profile-server-app-host/reject-artefact-signer-duplicate",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-artefact-signer-duplicate.json",
+      "sha256": "6364d9cba6aed3350f89ee20322e3983b7a053bf5925acea6e92f0bcb9ad2a20",
+      "reject": "artefact-signer-duplicate",
+      "detect": "profile",
+      "description": "Two signers selected over a fact tier (section P4.125): a host signs its certificates with one signer, the last composed, so the other would sign nothing and a reader could not tell which signs. Either selection alone stands here."
     }
   ]
 }

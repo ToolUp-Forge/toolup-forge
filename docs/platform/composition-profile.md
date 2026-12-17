@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 8.15**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 8.16**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -396,6 +396,17 @@ running host's readiness endpoint at the address its own settings bind and exits
 data states it as `health` and `health-json`, with `needs` `running`. The migration note is
 [`docs/migrations/1713-json-checks-print-only-their-document.md`](../migrations/1713-json-checks-print-only-their-document.md).
 
+8.16 lets a composition select the signer of its grounding certificates (§P2.3, §P4.124, §P4.125): the slot
+`artefactSigner`, whose `impl` names one of forge's four signers, the in-process `DefaultArtefactSigner` or the AWS KMS,
+Azure Key Vault or Google Cloud KMS signer, registered as the host's `IArtefactSigner` service. A composition carries no
+key: a local loopback run with `TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY` unset signs with an in-process development key
+whichever signer is selected, and any other run names its key there and is refused at start without it. An evaluator
+composes the in-process signer when the setting is unset and the selected signer over the named key otherwise, as an
+instance, once. Two classes are new: a signer selected with no fact tier is `artefact-signer-without-tier`, and a second
+signer is `artefact-signer-duplicate`. No runtime type changes, and a composition that selects no signer keeps its
+verdict and its meaning. The migration note is
+[`docs/migrations/1738-a-composition-selects-the-signer-of-its-grounding-certificates.md`](../migrations/1738-a-composition-selects-the-signer-of-its-grounding-certificates.md).
+
 ## How the check works
 
 `CompositionProfileSurfaceTests`, in the Platform test pack that `verify.ps1` runs, is the profile's §P7 gate. It is a
@@ -416,6 +427,7 @@ set of checks, each a pure function that returns the disagreements it finds:
 | Narrative knowledge | A vector §P4.98 or §P4.99 would refuse that does not say so, a vector refused under one of those classes that meets its rule or also fails the other or §P4.24's `knowledgeReads` clause, either rule with no vector refused under it, no `narrative-malformed` vector failing that clause, or no accepted vectors carrying a narrative reading an `authenticated` collection inside the deployment, one reading a `public` collection at a surface that leaves it, one reading none, and one reading an `uploads` collection. Forge executes both rules and the clause over the vectors, as it does the template rules, reading a narrative's readers from its surface, its page's audience and any digest that emails it. |
 | Narrative pages and addresses | A vector §P4.23 or §P4.24's `address` clause would refuse that does not say so, a vector refused under one of §P4.23's four classes that meets that rule, fails it under another of them or also fails the clause, a `narrative-malformed` vector that fails §P4.23, a fault §P4.23 names that no vector refused under its class exhibits, a fault of the clause (an address outside the grammar, a capture or a dated page beside no address) that no `narrative-malformed` vector exhibits, or no accepted vectors carrying a narrative that selects its page's narrative by a capture, one published under an address beside no page, and one served on a latest, a dated and a permalink page over one run. Forge executes §P4.23 and the clause over the vectors, as it does the knowledge rules, over every page a narrative serves in either form, and reduces each page to the `ServedNarrative.Capture` the surface binding gives its form. |
 | Answer gates | A vector §P2.28, §P4.101 or §P4.102 would refuse that does not say so, a vector refused under one of those that meets it or also fails another of the three, an answer-gate vector refused as `token-unregistered` whose mode is registered, any of the three with no vector refused under it or either class not listed by the registry, or no accepted vector carrying a gate that verifies. Forge executes the mode vocabulary and both rules over the vectors, as it does the stored-page rules. |
+| Signers | A vector §P4.124 or §P4.125 would refuse that does not say so, a vector refused under one of them that meets it or also fails the other, either with no vector refused under it or not listed by the registry, the `artefactSigner` token not registered, or no accepted vector selecting one signer. Only a selection under the root's `serverConfig` is judged: one anywhere else is `containment-invalid`. Forge executes both rules over the vectors, as it does the answer-gate rules. |
 | Navigation | A vector §P4.110, or §P4.74's `navigation` clause, would refuse that does not say so, a vector refused under one of them, while carrying a `navigation`, that meets it or also fails the other, either with no vector refused under it, `ui-control-navigation-ungranted` not listed by the registry, or no accepted vector opening a unit from anywhere. Forge executes both rules over the vectors, as it does the answer-gate rules. |
 | Declassification routines | A vector §P2.30–§P2.32 or §P4.115–§P4.119 would refuse that does not say so, a vector refused under one of those that meets it or also fails another, any of the six with no vector refused under it or a class not listed by the registry, or no accepted vector carrying a routine that names both a party and a version, or one declaring a budget with its epoch. Forge executes the three vocabularies and the five rules over the vectors, as it does the answer-gate rules, reading a routine's accepting scopes against the contributor scopes of the policies the composition's units declare. |
 | Learning loops | A vector §P4.111 or §P4.112 would refuse that does not say so, a vector refused under one of them that meets it or also fails the other, either with no vector refused under it or not listed by the registry, or no accepted vector carrying a learning loop. Forge executes both rules over the vectors, as it does the answer-gate rules. |
@@ -433,7 +445,10 @@ The registry's tokens are wire spellings (`blobStorage`), not forge names (`IBlo
 directions:
 
 - **Registry to forge.** Every registered base and layer resolves to the forge type or builder the binding names.
-  Every registered slot names a forge companion interface. Every registered setting names a `ServerConfig` field, or a
+  Every registered slot names a forge companion interface: a public interface of `ToolUp.Platform.Core` or the server
+  tier, or one the check admits by its assembly and its own name. One is admitted, `IArtefactSigner` in
+  `ToolUp.ArtefactSigning`, which a signer is registered as and no field of `ServerApp` holds; another interface of
+  that assembly bound to a slot fails the check. Every registered setting names a `ServerConfig` field, or a
   builder where forge has no field. Every value a setting registers under the `enum` grammar is a case of that
   field's union.
 - **forge to registry.** Every slot `ComposableSurface.slots ()` reflects, every setting
