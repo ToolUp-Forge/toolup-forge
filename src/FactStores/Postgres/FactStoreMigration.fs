@@ -1977,14 +1977,21 @@ module FactsMigrateTask =
     /// Build the source and target from a composed provider and run. The
     /// source is the composed store when it is a `BlobFactStore`, else one
     /// built over the composed `IBlobStorage` with the defaults the fact
-    /// tier composes it with; the target is the composed `IFactStore` when
-    /// it is a `PostgresFactStore`.
+    /// tier composes it with. The target is the composed `IFactStore` when it
+    /// is a `PostgresFactStore`, else the one
+    /// `PostgresFactStoreCompose.withPostgresFactStore` recorded the composed
+    /// store serving from, behind whatever decorates it (delegated tables,
+    /// coverage narratives). A PostgreSQL store composed and not served from
+    /// is refused, naming the store that is, before anything is read.
     let runComposed (sp: IServiceProvider) (args: string list) : Async<string * int> = async {
         match parse args with
         | Error problem -> return sprintf "facts-migrate: %s\n%s\n" problem usage, 2
         | Ok request ->
             let events = sp.GetRequiredService<IEventStore>()
+            // Resolving the composed store records the PostgreSQL store it
+            // serves from, so the record is read after it.
             let composed = tryService<IFactStore> sp
+            let composedPostgres = tryService<PostgresFactStoreServed> sp
 
             let source =
                 match composed with
@@ -2000,14 +2007,27 @@ module FactsMigrateTask =
             let target =
                 match composed with
                 | Some(:? PostgresFactStore as table) -> Some table
-                | _ -> None
+                | _ -> composedPostgres |> Option.bind _.Store
 
-            let! scopes =
-                match request.Scopes with
-                | FactsMigrateScopes.Named named -> async { return named }
-                | FactsMigrateScopes.All -> listScopes sp
+            match composedPostgres, target with
+            | Some _, None ->
+                let servedBy =
+                    composed
+                    |> Option.map (fun store -> store.GetType().Name)
+                    |> Option.defaultValue "none"
 
-            return! run source target events request scopes
+                return
+                    sprintf
+                        "facts-migrate: a Postgres fact store is composed, and the composed fact store (%s) does not serve facts from it: a store composed after it replaces it. Compose the PostgreSQL store as the one facts are served from, then run again; nothing was read or written\n"
+                        servedBy,
+                    2
+            | _ ->
+                let! scopes =
+                    match request.Scopes with
+                    | FactsMigrateScopes.Named named -> async { return named }
+                    | FactsMigrateScopes.All -> listScopes sp
+
+                return! run source target events request scopes
     }
 
     /// The registered task.

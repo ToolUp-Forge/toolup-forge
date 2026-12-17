@@ -2637,6 +2637,16 @@ module PostgresFactStore =
 
         new PostgresFactStore(dataSource, options, events, registry, clock, true, spanBounded, rowColumns)
 
+/// The `PostgresFactStore` a composition serves its facts from, recorded
+/// when the composed fact store resolves it, whatever decorates it. A
+/// composition holding this with no store recorded composed PostgreSQL and
+/// serves its facts from another store.
+type internal PostgresFactStoreServed() =
+    let mutable served: PostgresFactStore option = None
+
+    member _.Record(store: PostgresFactStore) = served <- Some store
+    member _.Store = served
+
 /// Composition for `PostgresFactStore`.
 module PostgresFactStoreCompose =
 
@@ -2673,12 +2683,35 @@ module PostgresFactStoreCompose =
                 | :? Grounding.IMetricRegistry as r -> Some r
                 | _ -> None
 
-            PostgresFactStore.create connectionString options (sp.GetRequiredService<IEventStore>()) registry (fun () ->
-                DateTime.UtcNow)
-            :> IFactStore
+            let built =
+                PostgresFactStore.create
+                    connectionString
+                    options
+                    (sp.GetRequiredService<IEventStore>())
+                    registry
+                    (fun () -> DateTime.UtcNow)
 
-        app
-        |> FactsCompose.withOptions {
-            FactsComposeOptions.defaults with
-                StoreImplementation = Some(FactStoreReplacement.create "postgres" store)
-        }
+            match sp.GetService(typeof<PostgresFactStoreServed>) with
+            | :? PostgresFactStoreServed as served -> served.Record built
+            | _ -> ()
+
+            built :> IFactStore
+
+        let composed =
+            app
+            |> FactsCompose.withOptions {
+                FactsComposeOptions.defaults with
+                    StoreImplementation = Some(FactStoreReplacement.create "postgres" store)
+            }
+
+        // The record an operator task reads to reach this store through any
+        // decorator composed over it (`FactsMigrateTask`).
+        match composed.Config.Stores.FactStore with
+        | FeatureMode.Disabled -> composed
+        | FeatureMode.Enabled ->
+            composed
+            |> ServerApp.addContribution (
+                Contribution.service (ComponentId.forCompanionSlot "ToolUp.FactStores.Postgres") (fun services ->
+                    Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton<PostgresFactStoreServed> services
+                    services)
+            )
