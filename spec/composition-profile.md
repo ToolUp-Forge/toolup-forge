@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.15.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.16.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P9 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.15 |
+| Profile version | 8.16 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -798,6 +798,19 @@ answers otherwise, and 3, `inconclusive`, when no host answers (§P9.4). No toke
 changes: every 8.14 composition encodes byte for byte as before and is valid at 8.15 with the same verdict and the same
 meaning. A reader that skipped log lines before a JSON check's document reads the document from the first line.
 
+**8.15 → 8.16 lets a composition select the signer of its grounding certificates, additively.** Until 8.16 a host
+signed its grounding certificates with whatever signer its application's root composed by hand, and the composition had
+no word for it: a reader could not tell a host that signs from one that does not, and an evaluator could not compose the
+signer for it. 8.16 registers the token `artefactSigner` in §P2.3, the host's detached signatures, by which its grounding
+certificates are signed, and states which key a local run and a deployment each sign with and what an evaluator does
+for both to hold (§P2.3). Two rules and their classes are added: a signer is selected only over a fact tier (§P4.124,
+`artefact-signer-without-tier`), and at most once (§P4.125, `artefact-signer-duplicate`). The slot demands no dependency
+(§P9.3). A composition never carries a key, a key id or a key address: the setting
+`TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY` carries the key, as it has since 8.9, and selecting a signer gives a deployment
+no key. The environment profile's data gains no setting and no demand. It is additive: a composition valid at 8.15
+selects no signer, since the token was unregistered there, so it encodes byte for byte as before and is valid at 8.16
+with the same verdict and the same meaning, and its host signs, or does not, as before.
+
 ## §P2. Token vocabularies
 
 ### §P2.1 `appRoot.base` — **closed**
@@ -839,9 +852,42 @@ A token outside this set is `token-unregistered`.
 | `jobScheduler` | Deferred and recurring work. |
 | `dataSource` | External data retrieval. |
 | `transactionalSink` | Out-of-band delivery of a message to a named recipient (email, SMS, push, a messaging app). Not `notificationChannel`, which is a publish-and-subscribe transport. |
+| `artefactSigner` | The host's detached signatures, by which its grounding certificates are signed (8.16). |
 
 A token outside this set is `token-unregistered`. `companionSelection.impl` is opaque and this
 profile registers nothing for it (core §2.3).
+
+**`artefactSigner`** says that the host signs its grounding certificates, and with which signer. Its `impl` is opaque,
+as every slot's is. forge ships four signers, and each reduces to one builder: the in-process signer,
+`DefaultArtefactSigner.create` in `ToolUp.ArtefactSigning`, which keeps its key pair in the composed secret store and
+provisions it under its key id on first use (`ApplicationSigning.inProcess` describes it as a provider); and the three
+key-management signers, `AwsKmsArtefactSigner.create` in `ToolUp.ArtefactSigning.AwsKms`,
+`AzureKeyVaultArtefactSigner.create` in `ToolUp.ArtefactSigning.AzureKeyVault` and `GoogleCloudKmsArtefactSigner.create`
+in `ToolUp.ArtefactSigning.GoogleCloudKms`, each over a key the service holds and never releases. The signer is
+registered as the host's `IArtefactSigner` service. The fact tier's certificate issuer resolves it, and with none
+composed refuses every certificate, as before; a fact tier's signed publication resolves the same service, so a
+composition that selects a signer and publishes signed facts signs both with it. An `impl` naming no signer the
+evaluator ships fails the build and is never refused on read (core §5.3). A signer stands only over a fact tier
+(§P4.124), and a composition selects at most one (§P4.125).
+
+**Which key.** A composition never carries a key, a key id or a key address, and **selecting a signer does not give a
+deployment a key.** The key is the setting `TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY` (§P9.2), as it has been since 8.9:
+
+- A local loopback run that leaves the setting unset signs with an in-process development key, whichever signer the
+  composition selects. It reaches no key-management service, and the key pair is provisioned in the composed secret
+  store on first use.
+- Any other run names its key in the setting, and **its start is refused without one**: a host whose fact tier signs
+  with a composed signer does not start outside a local loopback run with the setting unset or blank. In any run, a
+  host whose named key is not the key its signer reports does not start (§P9.2, §P9.6).
+
+An evaluator does three things for both to hold. Where the setting is unset when the host starts, it composes the
+in-process signer over a development key id of its own choosing in place of the signer `impl` names; where the setting
+is set, it composes the signer `impl` names over the key the setting names, so that the signer reports that key. It
+registers the signer as an instance, not through a factory, since forge's start-up check (`grounding-certificate-signer`)
+compares the key a signer reports with the setting only for an instance and judges a factory's signer by its presence
+alone. And it composes one signer. The check then refuses the in-process signer's start outside a local loopback run,
+so a deployment that forgot the setting is refused rather than signing with a development key. forge's runtime makes no
+substitution of its own: its check refuses a start, and the composition root decides which signer is composed.
 
 ### §P2.4 `moduleRef.view` — **closed**
 
@@ -4074,6 +4120,23 @@ does not carry, so its link could name no value, while the permalink page names 
 subscription whose `producer` names no `reportProducer`, or whose producer's
 `narrative` names no `groundedNarrative`, is §P4.46's, and is not also refused here. Refused once per subscription.
 
+### §P4.124 A signer signs over a fact tier — `artefact-signer-without-tier`
+
+A `companionSelection` whose `slot` is `artefactSigner` is admissible only in a composition whose `FactStore` setting
+(§P2.5) is `EnabledFactStore` (8.16). The signer signs the grounding certificates the fact tier issues, and without a
+fact tier no certificate is issued: the selection would read as a host whose reports are signed when it signs nothing.
+The rule refuses rather than reports, because a composition naming a signer that can sign nothing reads as signed and
+is not, as §P4.102 holds of a gate that can verify nothing. Refused once, however many signers the composition selects.
+A selection anywhere but under the root's `serverConfig` is `containment-invalid` (§P4.1) and is judged neither here nor
+by §P4.125.
+
+### §P4.125 A composition selects one signer — `artefact-signer-duplicate`
+
+A composition carries at most one `companionSelection` whose `slot` is `artefactSigner` (8.16). A host signs its
+certificates with one signer, the last one composed, so a second selection names a signer that signs nothing, and a
+reader could not tell which of the two does. Two selections in a composition §P4.124 refuses are not also refused here.
+Refused once.
+
 ## §P5. Extension
 
 This profile registers no extension declaration of its own. The core registry (core §7.4) applies
@@ -4576,20 +4639,20 @@ A selector names a slot, never the implementation composed in it (§P2.3 registe
 demands a dependency only when every implementation the host ships for it reaches one. `aiProvider` and
 `transactionalSink` do: each provider calls a model a third party runs, and each sink hands a message to a delivery
 service. The other slots demand nothing. `jobScheduler` runs in the process. `embeddingProvider`, `vectorStore`,
-`auditSink` and `metricsSink` each have an implementation that runs in the process (the local embedder, the in-memory
-and graph vector stores, the audit sinks that write to the host's own stores, the in-process meters) beside ones that reach a
-service, and a slot selector cannot tell them apart. `authProvider` reaches an identity provider when the composition
+`auditSink`, `metricsSink` and `artefactSigner` each have an implementation that runs in the process (the local
+embedder, the in-memory and graph vector stores, the audit sinks that write to the host's own stores, the in-process
+meters, the in-process signer) beside ones that reach a service, and a slot selector cannot tell them apart. `authProvider` reaches an identity provider when the composition
 signs users in through one, and no dependency kind of format 0.2 names an identity provider.
 
 The shared cache is chosen by a setting's value, not by a selection: a deployment that sets `TOOLUP_DISTRIBUTED_LOCK` to
 the backend the shipped `production-multi-instance` configuration profile selects needs one, reached through
 `TOOLUP_REDIS_CONNECTION`. A condition reads the setting's own value, so a deployment that takes the lock from that
 configuration profile (§P9.6) and does not set it itself is not seen by the condition. The key
-`TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY` names is no demand either. It is held where the signer the
-application's root composes holds it: a `keyStore` for a key-management signer, whose key never leaves it, and the
-composed secret store for the in-process signer. No selector of §P9.1 selects a signer, which is the root's composition
-and no companion slot, and the fact tier that signs is composed with the in-process signer in a local run, so a demand
-selected by the fact tier would state a key store that run does not need.
+`TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY` names is no demand either. It is held where the composed signer holds it:
+a `keyStore` for a key-management signer, whose key never leaves it, and the composed secret store for the in-process
+signer. A composition selects its signer by `slot:artefactSigner` (§P2.3), and a local loopback run signs with the
+in-process signer whichever signer the composition selects, so a demand the slot or the fact tier selected would state
+a key store that run does not need.
 
 ### §P9.4 The host's checks
 
