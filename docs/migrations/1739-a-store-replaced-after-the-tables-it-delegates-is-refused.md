@@ -23,6 +23,11 @@ tables and the order that works. The same holds for the obsolete builders (`with
 order that composer's documentation gave, started, and every read of `sku-sales` answered nothing.
 **Now:** the same composition is refused at start, naming `DelegateFacts`, `'sku-sales'` and the order that works.
 
+A second call that declares `DelegateFacts` (the record field, or the obsolete `withDelegateFacts` twice) is refused
+too, with `InvalidDeclaration("FactsComposeOptions.DelegateFacts", reason)` naming both sets of tables. **Before:** such
+a composition started and then hung at the first resolution of the fact store, because the second delegated store
+resolved itself as its own inner store. **Now:** it is refused at start.
+
 ## Adopting it
 
 Compose the replacement before the fields that decorate the store:
@@ -39,3 +44,4 @@ enabledApp
 or set `StoreImplementation` in the same record as `DelegateFacts`, where the composition orders them itself. A host
 that delegates no table and composes no coverage narrative sees no difference, in either order. A composition that
 declared the delegated tables both before and after its replacement is refused too: declare them once, after it.
+A composition that declared `DelegateFacts` in two calls puts every table in one list in one call.

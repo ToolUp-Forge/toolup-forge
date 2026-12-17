@@ -1323,6 +1323,10 @@ every read of a delegated table would answer nothing. The replacement therefore 
   `InvalidDeclaration("FactsComposeOptions.StoreImplementation", …)` when the composition's registrations are applied,
   naming the fields, the delegated tables and the order that works. It is refused even when a later call declares the
   same tables again, and whatever the replacement's backend.
+- **Delegated tables are declared once.** A second call that declares `DelegateFacts` is refused with
+  `InvalidDeclaration("FactsComposeOptions.DelegateFacts", …)`, naming both sets of tables: the composition holds one
+  delegated store, which its writer, its walks and a coherence sweep all read. Put every delegated table in one list in
+  one call. `CoverageNarratives` may be declared again; each declaration decorates the store before it.
 - **The working order composes and reads as before.** The replacement, then the decorations:
 
 ```fsharp skip=fragment

@@ -1786,6 +1786,15 @@ module FactsCompose =
                 fields
         )
 
+    /// The decorations already composed over the fact store, in order.
+    let private decorationsIn (services: IServiceCollection) : FactStoreDecoration list =
+        services
+        |> Seq.choose (fun d ->
+            match d.IsKeyedService, d.ServiceType = typeof<FactStoreDecoration> with
+            | false, true -> Some(d.ImplementationInstance :?> FactStoreDecoration)
+            | _ -> None)
+        |> List.ofSeq
+
     /// Removes every `IFactStore` registration made before it and registers
     /// the replacement, renaming the backend marker the blob store's
     /// multi-replica scale guard reads, so the guard stands down. Refused
@@ -1794,14 +1803,7 @@ module FactsCompose =
     let private applyStoreImplementation (replacement: FactStoreReplacement) (app: ServerApp) =
         app
         |> contribute (fun s ->
-            match
-                s
-                |> Seq.choose (fun d ->
-                    match d.IsKeyedService, d.ServiceType = typeof<FactStoreDecoration> with
-                    | false, true -> Some(d.ImplementationInstance :?> FactStoreDecoration)
-                    | _ -> None)
-                |> List.ofSeq
-            with
+            match decorationsIn s with
             | [] -> ()
             | decorations -> ServiceComposition.refuse (replacedAfter decorations)
 
@@ -1825,6 +1827,13 @@ module FactsCompose =
     // always did. A composition that never calls this is byte-for-byte
     // unchanged (GP 11 / GP 13).
 
+    let private delegatedTables (tableIds: string list) : string =
+        tableIds
+        |> List.distinct
+        |> List.map (sprintf "'%s'")
+        |> String.concat ", "
+        |> sprintf "the delegated tables %s"
+
     let private registerDelegateFacts (tableIds: string list) (services: IServiceCollection) : IServiceCollection =
         match
             ServiceComposition.captureDescriptor<IFactStore> services
@@ -1835,6 +1844,23 @@ module FactsCompose =
         // composition defect far more clearly than a decorator would.
         | None -> services
         | Some resolveInner ->
+            // One delegated store per composition: its walks, its writer and
+            // a coherence sweep each resolve the one `DelegatedFactStore`, so
+            // a second would stand over the first and the first's registrations
+            // would resolve the second.
+            match decorationsIn services |> List.tryFind (fun d -> d.Field = "DelegateFacts") with
+            | Some earlier ->
+                ServiceComposition.refuse (
+                    CompositionRefusal.InvalidDeclaration(
+                        "FactsComposeOptions.DelegateFacts",
+                        sprintf
+                            "%s are already delegated by an earlier call, and %s would be a second delegated store over the first; declare every delegated table in one list in one call"
+                            earlier.Holds
+                            (delegatedTables tableIds)
+                    )
+                )
+            | None -> ()
+
             let resolveWriter =
                 ServiceComposition.captureDescriptor<IFactTableWriter> services
                 |> Option.map _.Resolve
@@ -1858,12 +1884,7 @@ module FactsCompose =
             services.AddSingleton<FactStoreDecoration>(
                 {
                     Field = "DelegateFacts"
-                    Holds =
-                        tableIds
-                        |> List.distinct
-                        |> List.map (sprintf "'%s'")
-                        |> String.concat ", "
-                        |> sprintf "the delegated tables %s"
+                    Holds = delegatedTables tableIds
                 }
             )
             |> ignore
@@ -1914,7 +1935,8 @@ module FactsCompose =
     /// read of a delegated metric is answered from the table, minting as
     /// ordinary facts only the rows it returns. It decorates the composed store
     /// and writer, so it applies after the store's replacement and the default
-    /// writer; a replacement composed by a later call is refused. Tables bound
+    /// writer; a replacement composed by a later call is refused, and so is a
+    /// second delegation: every table goes in one list in one call. Tables bound
     /// here are held by the delegate writer, and every other table is handed
     /// to the writer that composed it.
     let private applyDelegateFacts (tableIds: string list) (app: ServerApp) =

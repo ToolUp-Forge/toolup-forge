@@ -2549,6 +2549,128 @@ let private replacementOrderTests =
 
 #warnon "44"
 
+/// Runs `f` on the pool with a time limit, so a composition that hangs at
+/// first resolution fails the test instead of the pack.
+let private withinTime (label: string) (f: unit -> 'T) : 'T =
+    let task = Threading.Tasks.Task.Run(fun () -> f ())
+
+    let finished =
+        try
+            task.Wait(TimeSpan.FromSeconds 30.0)
+        with :? AggregateException as e ->
+            Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerException).Throw()
+            false
+
+    if finished then
+        task.Result
+    else
+        failtestf "%s did not finish in 30 s: the composition hangs at first resolution" label
+
+let private expectDelegationRefused (refusal: CompositionRefusal) (names: string list) =
+    match refusal with
+    | CompositionRefusal.InvalidDeclaration(builder, reason) ->
+        Expect.equal builder "FactsComposeOptions.DelegateFacts" "the second delegation is the field refused"
+
+        for name in names do
+            Expect.stringContains reason name "the refusal names both sets of tables"
+
+        Expect.stringContains reason "one list" "and the fix"
+    | other -> failtestf "expected the second delegation refused, got %A" other
+
+let private coverage =
+    FactsCompose.withOptions {
+        FactsComposeOptions.defaults with
+            CoverageNarratives = Some(CoverageNarrative.CoverageNarrativeOptions.everyScope "reader")
+    }
+
+#nowarn "44"
+
+let private delegationTwiceTests =
+    testList "DelegateFacts declared in two calls" [
+        test "two calls with different tables are refused, naming both" {
+            withinTime "different tables" (fun () ->
+                refusalOf (fun store ->
+                    enabledApp ()
+                    |> replacingWith "test" store
+                    |> delegating [ "sku-sales" ]
+                    |> delegating [ "other-sales" ]))
+            |> fun refusal -> expectDelegationRefused refusal [ "sku-sales"; "other-sales" ]
+        }
+
+        test "two calls with the same table are refused" {
+            withinTime "the same table" (fun () ->
+                refusalOf (fun store ->
+                    enabledApp ()
+                    |> replacingWith "test" store
+                    |> delegating [ "sku-sales" ]
+                    |> delegating [ "sku-sales" ]))
+            |> fun refusal -> expectDelegationRefused refusal [ "sku-sales" ]
+        }
+
+        test "two calls with no replacement before them are refused" {
+            withinTime "no replacement" (fun () ->
+                refusalOf (fun _ -> enabledApp () |> delegating [ "sku-sales" ] |> delegating [ "other-sales" ]))
+            |> fun refusal -> expectDelegationRefused refusal [ "sku-sales"; "other-sales" ]
+        }
+
+        test "the obsolete builder twice is refused" {
+            withinTime "the obsolete builder twice" (fun () ->
+                refusalOf (fun store ->
+                    enabledApp ()
+                    |> FactsCompose.withFactStoreImplementation "test" (fun _ -> store)
+                    |> FactsCompose.withDelegateFacts [ "sku-sales" ]
+                    |> FactsCompose.withDelegateFacts [ "other-sales" ]))
+            |> fun refusal -> expectDelegationRefused refusal [ "sku-sales"; "other-sales" ]
+        }
+
+        test "one list in one call composes and reads back" {
+            withinTime "one list" (fun () ->
+                readsBack (fun store -> enabledApp () |> replacingWith "test" store |> delegating [ "sku-sales" ]))
+        }
+
+        test "coverage narratives between two delegations: the second delegation is refused" {
+            withinTime "coverage between delegations" (fun () ->
+                refusalOf (fun store ->
+                    enabledApp ()
+                    |> replacingWith "test" store
+                    |> delegating [ "sku-sales" ]
+                    |> coverage
+                    |> delegating [ "other-sales" ]))
+            |> fun refusal -> expectDelegationRefused refusal [ "sku-sales"; "other-sales" ]
+        }
+
+        test "delegation, then coverage narratives, composes and reads back" {
+            withinTime "delegation then coverage" (fun () ->
+                readsBack (fun store ->
+                    enabledApp ()
+                    |> replacingWith "test" store
+                    |> delegating [ "sku-sales" ]
+                    |> coverage))
+        }
+
+        test "coverage narratives declared twice resolve without hanging" {
+            withinTime "coverage twice" (fun () ->
+                let storage = InMemoryBlobStorage() :> IBlobStorage
+                let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+                let store =
+                    BlobFactStore.createWithRegistryAndClock storage events (Some registry) (tickingClock ())
+
+                let sp =
+                    enabledApp ()
+                    |> replacingWith "test" store
+                    |> coverage
+                    |> coverage
+                    |> providerOf storage events
+
+                Expect.isFalse
+                    (obj.ReferenceEquals(sp.GetRequiredService<IFactStore>(), store))
+                    "the composed store is a decorator over the replacement")
+        }
+    ]
+
+#warnon "44"
+
 /// The PostgreSQL companion's composer in both orders, live. One Pending case
 /// without `TOOLUP_TEST_POSTGRES`, never Failed.
 let private livePostgresReplacementOrderTests =
@@ -2640,4 +2762,5 @@ let tests =
         taintIndexTests
         replacementOrderTests
         livePostgresReplacementOrderTests
+        delegationTwiceTests
     ]
