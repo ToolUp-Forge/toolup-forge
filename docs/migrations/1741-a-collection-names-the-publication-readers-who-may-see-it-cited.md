@@ -5,7 +5,7 @@
 **Status:** additive in the profile, narrowing at the runtime. The composition profile moves to `server-app-host` 8.18.
 One optional member, one compose step and one start-up check are added. A composition valid at 8.17 encodes byte for
 byte as before and keeps its verdict. One runtime behaviour narrows: a passage of an `Authenticated` knowledge
-collection is now withheld from a reader admitted only by a publication, where it was shown. Ships in the release after
+collection is now withheld from a reader admitted only by a publication, where it was shown. Ships in
 0.53.0.
 
 **Affected:** a deployment that publishes narratives citing a knowledge collection on `Publication` pages; an evaluator
