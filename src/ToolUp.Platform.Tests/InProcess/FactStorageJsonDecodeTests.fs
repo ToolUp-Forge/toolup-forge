@@ -999,3 +999,228 @@ let tests =
                 figure (shape + ", the reader") reader
                 printfn "  %-52s %7.2f times as fast" (shape + ", median over median") (before / after)
     ]
+
+// ─── The id migration's read of a legacy fact ────────────────────────
+
+/// The id migration's read as it stood before it read a confidence: its
+/// fallback through the stored-document options.
+let private migrationReadBefore (text: string) : Result<Fact, Refusal> =
+    match FactStoreCodec.read text with
+    | Ok f -> Ok f
+    | Error _ when not (isNull text) && text.Contains "\"FactId\"" ->
+        try
+            Ok(JsonSerializer.Deserialize<Fact>(text, FactStorageJson.options))
+        with ex ->
+            Error(Refusal.make RefusalClass.ShapeInvalid "$" ex.Message)
+    | Error refusal -> Error refusal
+
+/// What a store makes of a stored text the migration read answers: a fact
+/// awaiting migration, a fact read with no id to move it to (it faults
+/// where it is next read), or a refusal; with the fact rendered (it may
+/// hold a null) and its confidence apart, or the refusal's text.
+type private Answer = {
+    Kind: string
+    Fact: string
+    Confidence: (string * string option) option
+    Refusal: string
+}
+
+let private answered (read: string -> Result<Fact, Refusal>) (text: string) : Answer =
+    match read text with
+    | Ok f ->
+        let kind =
+            try
+                if Fact.computeFor f <> f.FactId then
+                    "awaits migration"
+                else
+                    "reads"
+            with :? NullReferenceException ->
+                "no id"
+
+        {
+            Kind = kind
+            Fact = sprintf "%A" { f with Confidence = None }
+            Confidence =
+                f.Confidence
+                |> Option.map (fun c -> (if isNull (box c.Value) then "null" else c.Value.Text), c.Basis)
+            Refusal = ""
+        }
+    | Error refusal -> {
+        Kind = "refused"
+        Fact = ""
+        Confidence = None
+        Refusal = Refusal.describe refusal
+      }
+
+/// The kernel equivalence proof's saved scalar, which carries a confidence,
+/// held under its pre-canonical id.
+let private legacyScalar () =
+    let saved =
+        savedFacts ()
+        |> List.find (fun s -> s.Contains "\"Confidence\":{\"Value\":0.9,\"Basis\":null}")
+
+    let fact =
+        match FactStoreCodec.read saved with
+        | Ok f -> f
+        | Error refusal -> failtestf "the saved fact reads: %s" (Refusal.describe refusal)
+
+    saved.Replace(fact.FactId, Contracts.IFactStoreContract.legacyFactId fact)
+
+let private confidence0 = "\"Confidence\":{\"Value\":0.9,\"Basis\":null}"
+
+let private withConfidence (value: string) (text: string) =
+    text.Replace(confidence0, sprintf "\"Confidence\":{\"Value\":%s,\"Basis\":null}" value)
+
+let private validConfidences = [
+    "0.9"
+    "0.90"
+    "0.9000"
+    "0.0000001"
+    "0.1234567890123456789012345678"
+    "7922816251426433759354395033.5"
+]
+
+/// A legacy fact damaged in a member other than its confidence, and what
+/// the migration read made of it before, where that has moved.
+let private damages: (string * (string -> string)) list =
+    let swap (a: string) (b: string) (text: string) =
+        if text.Contains a then
+            text.Replace(a, b)
+        else
+            failtestf "the saved fact holds no %s" a
+
+    [
+        "undamaged", id
+        "a value changed", swap "{\"Scalar\":1234.50}" "{\"Scalar\":1234.51}"
+        "a value of the wrong type", swap "{\"Scalar\":1234.50}" "{\"Scalar\":\"1234.50\"}"
+        "a value of an unknown case", swap "{\"Scalar\":1234.50}" "{\"Scalar2\":1}"
+        "the value missing", swap "\"Value\":{\"Scalar\":1234.50}," ""
+        "the subject missing", swap "\"Subject\":{\"Hierarchy\":\"area\",\"Path\":[\"west\",\"harbour\"]}," ""
+        "a path that is a string", swap "\"Path\":[\"west\",\"harbour\"]" "\"Path\":\"west\""
+        "the metric missing", swap "\"Metric\":{\"MetricRef\":\"throughput\"}," ""
+        "the method missing", swap "\"Method\":{\"Computed\":[\"op.sum\",\"v1\",\"p0\"]}," ""
+        "a method of an unknown case", swap "{\"Computed\":[\"op.sum\",\"v1\",\"p0\"]}" "{\"Guessed\":\"x\"}"
+        "an as-of that is not a time", swap "\"AsOf\":\"2026-04-02T06:30:00.5000000Z\"" "\"AsOf\":\"yesterday\""
+        "an as-of with an offset",
+        swap "\"AsOf\":\"2026-04-02T06:30:00.5000000Z\"" "\"AsOf\":\"2026-04-02T06:30:00.5+01:00\""
+        "a supersession that is not an id", swap "\"Supersedes\":null" "\"Supersedes\":\"legacy-7\""
+        "the disclosure missing", swap ",\"Disclosure\":\"Surfaceable\"" ""
+        "a disclosure of an unknown case", swap "\"Disclosure\":\"Surfaceable\"" "\"Disclosure\":\"Public\""
+        "an id that is a number",
+        (fun text -> Text.RegularExpressions.Regex.Replace(text, "\"FactId\":\"[0-9a-f]{64}\"", "\"FactId\":7"))
+        "cut short", (fun text -> text.Substring(0, text.Length - 1))
+    ]
+
+/// The fault a store reports for the text, held under the id it states.
+let private faultOf (text: string) =
+    let found =
+        match FactStoreCodec.read text with
+        | Error refusal -> refusal
+        | Ok _ -> failtest "a verifying read refuses a legacy id"
+
+    try
+        match FactIdMigrationRead.fault "read" "held-under" text found with
+        | FactStoreError.StorageFault _ -> "awaits migration"
+        | FactStoreError.IntegrityFault _ -> "damaged"
+        | other -> FactStoreError.describe other
+    with ex ->
+        "raises " + ex.GetType().Name
+
+let legacyTests =
+    testList "FactStorageJson legacy fact for the id migration" [
+
+        testCase "a numeric confidence no longer decides what a legacy fact is answered as"
+        <| fun () ->
+            let legacy = legacyScalar ()
+            let without = legacy.Replace(confidence0, "\"Confidence\":null")
+            let mutable moved = []
+
+            for name, damage in damages do
+                let plain = damage without
+                let before = answered migrationReadBefore plain
+                let after = answered FactIdMigrationRead.read plain
+
+                // Without a confidence, a fact read before reads the same
+                // now, unless it had no id: then it is refused.
+                if before.Kind = "no id" then
+                    Expect.equal after.Kind "refused" (name + ": a fact with no id is refused")
+                    moved <- name :: moved
+                else
+                    Expect.equal after before (name + ", without a confidence: as before")
+
+                let fault = faultOf plain
+
+                Expect.equal
+                    fault
+                    (if after.Kind = "awaits migration" then
+                         "awaits migration"
+                     else
+                         "damaged")
+                    (name + ": its fault")
+
+                for value in validConfidences do
+                    let text = damage (withConfidence value legacy)
+                    let label = sprintf "%s, confidence %s" name value
+
+                    Expect.equal
+                        (answered migrationReadBefore text).Kind
+                        "refused"
+                        (label + ": before, every confidence was refused")
+
+                    let read = answered FactIdMigrationRead.read text
+                    Expect.equal read.Kind after.Kind (label + ": answered as the confidence-free fact")
+                    Expect.equal (faultOf text) fault (label + ": the confidence-free fact's fault")
+
+                    if read.Kind <> "refused" then
+                        Expect.equal read.Fact after.Fact (label + ": the same fact")
+                        Expect.equal read.Confidence (Some(value, None)) (label + ": the confidence's text, exactly")
+
+            // A missing member the id is made of: the fact read before with
+            // no id, and a fault raised where it was next read.
+            Expect.equal
+                (List.rev moved)
+                [ "the subject missing"; "the metric missing"; "the method missing" ]
+                "the cases that moved, from no id to refused"
+
+        testCase "a confidence that is not a number token is answered as before"
+        <| fun () ->
+            let legacy = legacyScalar ()
+
+            for shape in
+                [
+                    "\"Confidence\":{\"Value\":\"0.9\",\"Basis\":null}"
+                    "\"Confidence\":{\"Value\":null,\"Basis\":null}"
+                    "\"Confidence\":{\"Value\":{},\"Basis\":null}"
+                    "\"Confidence\":{\"Value\":[0.9],\"Basis\":null}"
+                    "\"Confidence\":{\"Value\":true,\"Basis\":null}"
+                    "\"Confidence\":{\"Basis\":null}"
+                    "\"Confidence\":\"0.9\""
+                    "\"Confidence\":0.9"
+                    "\"Confidence\":[0.9]"
+                ] do
+                let text = legacy.Replace(confidence0, shape)
+                Expect.equal (answered FactIdMigrationRead.read text) (answered migrationReadBefore text) shape
+
+        testCase "a number token the kernel refuses as a decimal is still refused, and the fact damaged"
+        <| fun () ->
+            let legacy = legacyScalar ()
+
+            for value in
+                [
+                    "1E-7"
+                    "1e-7"
+                    "9.0E-1"
+                    "-0"
+                    "0.12345678901234567890123456789"
+                    "79228162514264337593543950336"
+                ] do
+                let text = withConfidence value legacy
+                Expect.equal (answered FactIdMigrationRead.read text).Kind "refused" (value + ": refused")
+                Expect.equal (faultOf text) "damaged" (value + ": damaged")
+
+            // A number the kernel reads, beside a basis that is not a string:
+            // refused now for its basis, as before for its number.
+            let text = legacy.Replace(confidence0, "\"Confidence\":{\"Value\":0.9,\"Basis\":7}")
+            Expect.equal (answered FactIdMigrationRead.read text).Kind "refused" "a basis that is a number: refused"
+            Expect.equal (faultOf text) "damaged" "a basis that is a number: damaged"
+    ]

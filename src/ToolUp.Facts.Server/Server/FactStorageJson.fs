@@ -413,6 +413,34 @@ module internal FactStorageJson =
         o.Converters.Insert(0, FactValueMapConverter())
         o
 
+    /// A confidence's value in the legacy saved shape: a JSON number token,
+    /// its text kept exactly. Any other token is read by the platform
+    /// converter `general`, as it was before, null included.
+    type private LegacyQuantityConverter(general: JsonConverter<DecimalText>) =
+        inherit JsonConverter<DecimalText>()
+
+        override _.HandleNull = true
+
+        override _.Read(reader: byref<Utf8JsonReader>, t: Type, o: JsonSerializerOptions) =
+            match reader.TokenType with
+            | JsonTokenType.Number -> number &reader
+            | JsonTokenType.Null when not general.HandleNull -> Unchecked.defaultof<DecimalText>
+            | _ -> general.Read(&reader, t, o)
+
+        override _.Write(writer: Utf8JsonWriter, value: DecimalText, o: JsonSerializerOptions) =
+            general.Write(writer, value, o)
+
+    /// `options`, reading a confidence's value as the legacy saved shape
+    /// writes it: for the id migration's read of a legacy fact
+    /// (`FactIdMigrationRead.read`) alone. Nothing is written through it.
+    let legacyFactOptions: JsonSerializerOptions =
+        let general =
+            options.GetConverter typeof<DecimalText> :?> JsonConverter<DecimalText>
+
+        let o = JsonSerializerOptions options
+        o.Converters.Insert(0, LegacyQuantityConverter general)
+        o
+
 /// The one read of a stored fact that does not verify its id: the export an
 /// id migration plans from. A fact stored under an id an earlier identity
 /// rule minted (before the canonical frame) is in the legacy saved shape and
@@ -424,15 +452,30 @@ module FactIdMigrationRead =
 
     /// The fact a stored text holds: through `FactStoreCodec.read` when it
     /// reads, else — for the legacy saved shape only — as stored, its id
-    /// unverified.
+    /// unverified (a confidence's value read as that shape writes it,
+    /// `FactStorageJson.legacyFactOptions`).
     let read (text: string) : Result<Fact, Refusal> =
         match FactStoreCodec.read text with
         | Ok f -> Ok f
         | Error _ when not (isNull text) && text.Contains "\"FactId\"" ->
-            try
-                Ok(JsonSerializer.Deserialize<Fact>(text, FactStorageJson.options))
-            with ex ->
-                Error(Refusal.make RefusalClass.ShapeInvalid "$" ex.Message)
+            let refused why =
+                Error(Refusal.make RefusalClass.ShapeInvalid "$" why)
+
+            match
+                (try
+                    Ok(JsonSerializer.Deserialize<Fact>(text, FactStorageJson.legacyFactOptions))
+                 with ex ->
+                     Error ex.Message)
+            with
+            | Error why -> refused why
+            | Ok f ->
+                // A fact missing a member its id is made of has no id to be
+                // re-keyed to: refused here, not a fault where it is next read.
+                try
+                    Fact.computeFor f |> ignore
+                    Ok f
+                with :? NullReferenceException ->
+                    refused "a member the fact's id is made of is missing"
         | Error refusal -> Error refusal
 
     /// Whether a stored text the verifying read refuses is a fact the id
