@@ -6,7 +6,6 @@ namespace ToolUp.Hosts.GoogleCloudFunctions
 open System.Threading.Tasks
 open Microsoft.AspNetCore.Http
 open Google.Cloud.Functions.Framework
-open ToolUp.Platform
 open ToolUp.Platform.Compose
 
 // ─── ToolUp.Hosts.GoogleCloudFunctions — GCF adapter ─────────────────
@@ -111,12 +110,15 @@ open ToolUp.Platform.Compose
 //
 // **`HttpContext.RequestServices` ownership.** The Functions
 // Framework populates `RequestServices` with the GCF host's own DI
-// scope. SDK middleware that resolves services per-request (logger
-// lookup, metrics sink, `IConfigStore`) needs the SDK's own service
-// provider; `bridge` swaps the field to `IServerHost.App.Services`
-// before invoking. The original scope is not restored after the call
-// — the `HttpContext` is owned by the framework's per-invocation
-// pipeline and disposed after `HandleAsync` returns.
+// scope. `IServerHost.Invoke` runs the SDK pipeline in a request scope
+// of the SDK's own container, then puts the framework's scope back
+// before it returns: the `HttpContext` is the framework's.
+//
+// **The caller's address.** `Connection.RemoteIpAddress` on the
+// framework's context is the Cloud Run front end, the same for every
+// caller. The caller's address arrives in the `X-Forwarded-For` header
+// the front end appends, which the pipeline reads when
+// `TrustForwardedHeaders` is on.
 
 [<AbstractClass; Sealed>]
 type GoogleCloudFunctionHost =
@@ -125,22 +127,15 @@ type GoogleCloudFunctionHost =
     /// configured request pipeline. Called per cloud invocation from
     /// the consumer's `IHttpFunction.HandleAsync` implementation.
     ///
-    /// Swaps `HttpContext.RequestServices` to `IServerHost.App.Services`
-    /// so SDK middleware that resolves DI services per-request (logger
-    /// lookup, metrics sink, `IConfigStore`, etc.) gets the same
-    /// singletons DI hands out to long-running Kestrel hosts. The
-    /// underlying `HttpRequest` / `HttpResponse` streams are reused —
-    /// the framework reads the response back to the cloud after
-    /// `HandleAsync` returns.
+    /// `IServerHost.Invoke` resolves the SDK's services from a request
+    /// scope of its own container for the call, and gives the framework
+    /// back its `RequestServices` when it returns. The underlying
+    /// `HttpRequest` / `HttpResponse` streams are reused — the framework
+    /// reads the response back to the cloud after `HandleAsync` returns.
     ///
     /// Throws `System.InvalidOperationException` when `host.App` is
     /// `None` (worker-only silo).
-    static member bridge(host: IServerHost, ctx: HttpContext) : Task =
-        match host.App with
-        | Some app -> ctx.RequestServices <- app.Services
-        | None -> ()
-
-        host.Invoke ctx
+    static member bridge(host: IServerHost, ctx: HttpContext) : Task = host.Invoke ctx
 
 /// Default `IHttpFunction` implementation that forwards every GCF
 /// invocation to a compose-built `IServerHost`. The Functions Framework
