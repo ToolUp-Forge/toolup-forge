@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
 
-/// Phase 1000 — where a forge server's HTTP listener binds, which setting
+/// Where a forge server's HTTP listener binds, which setting
 /// decided it, and the preflight that refuses a deployed server left on the
 /// loopback default.
 ///
@@ -212,7 +212,136 @@ let envValue (name: string) : string option =
     | "" -> None
     | v -> Some v
 
-/// Phase 1000 preflight. A server whose every listen URL is loopback, in a
+/// Why a run is not a local loopback run, read through `getEnv` for the
+/// deployed signals and `getSetting` for `SERVER_BIND_ADDRESS`: the deployed
+/// posture the listener's preflight recognises (a container, a Kubernetes
+/// pod, more than one replica), a listener bound off loopback, or a public
+/// base URL. Empty for a local loopback run.
+let internal notLocalLoopbackWith
+    (getEnv: string -> string option)
+    (getSetting: string -> string option)
+    (config: ServerConfig)
+    : string list =
+    [
+        yield! deployedSignals config getEnv
+
+        let bound =
+            getSetting ConfigKeys.Names.serverBindAddress
+            |> Option.filter (String.IsNullOrWhiteSpace >> not)
+            |> Option.orElse config.BindAddress
+            |> Option.map (fun raw ->
+                match parseBindAddress raw with
+                | Ok address -> address
+                | Error _ -> raw.Trim())
+
+        let loopback (address: string) =
+            match IPAddress.TryParse address with
+            | true, ip -> IPAddress.IsLoopback ip
+            | _ -> address = "localhost"
+
+        match bound with
+        | Some address when not (loopback address) ->
+            sprintf "the listener binds %s, off loopback (SERVER_BIND_ADDRESS / ServerConfig.BindAddress)" address
+        | _ -> ()
+
+        match config.PublicBaseUrl with
+        | Some url when not (String.IsNullOrWhiteSpace url) ->
+            sprintf "ServerConfig.PublicBaseUrl = %s (a public surface)" url
+        | _ -> ()
+    ]
+
+/// Why this run is not a local loopback run, each reason the
+/// sentence a start-up check quotes; empty for a local loopback run. The one
+/// line every check that relaxes something for a developer's machine draws:
+/// the grounding-certificate signer guard and the unsealed-start check.
+let notLocalLoopback (config: ServerConfig) : string list =
+    notLocalLoopbackWith envValue ConfigResolution.tryValue config
+
+/// Whether a value of `TOOLUP_ACCEPT_UNSEALED_START` reads on, in the
+/// spellings every registry boolean accepts.
+let internal unsealedStartAccepted (raw: string option) : bool =
+    raw
+    |> Option.exists (fun raw -> ConfigKeys.trueTokens.Contains(raw.Trim().ToLowerInvariant()))
+
+/// Whether `TOOLUP_ACCEPT_UNSEALED_START`, as configured, is on.
+let internal unsealedStartSet () : bool =
+    unsealedStartAccepted (ConfigResolution.tryValue ConfigKeys.Names.acceptUnsealedStart)
+
+/// Whether a run given no sealed deploy record may start unsealed, from
+/// whether the setting is on and why the run is not a local loopback run:
+/// `Ok` only for both, and otherwise the reason, naming the setting.
+let internal unsealedStart (accepted: bool) (notLocal: string list) : Result<unit, string> =
+    let setting = ConfigKeys.Names.acceptUnsealedStart
+
+    match accepted, notLocal with
+    | true, [] -> Ok()
+    | false, _ ->
+        Error(
+            sprintf
+                "No sealed deploy record was supplied, and this host declares a signed start. A local loopback run may start unsealed with %s=true; any other run is started from its sealed deploy record."
+                setting
+        )
+    | true, reasons ->
+        Error(
+            sprintf
+                "%s is true, but this is not a local loopback run: %s. The setting lets a developer's machine start with no sealed deploy record and nothing else. Unset it, and start this host from its sealed deploy record."
+                setting
+                (String.concat "; " reasons)
+        )
+
+/// Why the listener's addresses are not a local loopback run's, one reason
+/// per listen URL off loopback (`isLoopbackUrl`), each naming the setting
+/// that decided it. The `urls` host setting and `Kestrel:Endpoints` are
+/// read here, where the plan resolved them; an address decided by
+/// `SERVER_BIND_ADDRESS` / `ServerConfig.BindAddress` is `notLocalLoopback`'s
+/// reason already and is not quoted twice. A plan naming no URL cannot show
+/// that the host listens on loopback only, so it is a reason too. A process
+/// with no listener (`None`, a worker) has no address to judge, and the
+/// deployed signals alone decide.
+let internal listenReasons (plan: ListenPlan option) : string list = [
+    match plan with
+    | None -> ()
+    | Some p when p.Urls.IsEmpty -> "the listener names no address, so it is not shown to listen on loopback only"
+    | Some p ->
+        let setting =
+            match p.Source with
+            | KestrelEndpoints -> Some "the Kestrel:Endpoints configuration"
+            | HostUrls -> Some "the urls host setting (ASPNETCORE_URLS / DOTNET_URLS / urls / applicationUrl)"
+            | ConfiguredBindAddress
+            | DefaultLoopback -> None
+
+        match setting with
+        | None -> ()
+        | Some setting ->
+            for url in p.Urls do
+                if not (isLoopbackUrl url) then
+                    sprintf "the listener binds %s, off loopback, as %s states" url setting
+]
+
+/// The unsealed-start check. `TOOLUP_ACCEPT_UNSEALED_START` true outside a
+/// local loopback run refuses the start with an `Error`, never a warning,
+/// whether or not the composition declares a signed start: an
+/// acknowledgement that a developer's machine may start unsealed is a
+/// mistake anywhere else. The run is judged on the deployed signals and a
+/// public base URL (`posture`) and on every address the listener binds
+/// (`plan`, `listenReasons`). `Ok` when the setting is off, or on in a local
+/// loopback run. `accepted` and `posture` are read when the check runs.
+type internal UnsealedStartValidator(plan: ListenPlan option, accepted: unit -> bool, posture: unit -> string list) =
+
+    interface ConfigValidation.IConfigValidator with
+        member _.Name = "unsealed-start"
+        member _.Timeout = ConfigValidation.IConfigValidator.defaultTimeout
+
+        member _.Validate() = async {
+            if not (accepted ()) then
+                return ConfigValidation.ValidationResult.Ok
+            else
+                match unsealedStart true (posture () @ listenReasons plan) with
+                | Ok() -> return ConfigValidation.ValidationResult.Ok
+                | Error reason -> return ConfigValidation.ValidationResult.Error reason
+        }
+
+/// The bind-address preflight. A server whose every listen URL is loopback, in a
 /// posture forge recognises as deployed, cannot be reached by anything
 /// outside its own host or network namespace:
 ///

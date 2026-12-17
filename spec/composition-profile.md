@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.16.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.17.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P9 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.16 |
+| Profile version | 8.17 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -810,6 +810,20 @@ for both to hold (§P2.3). Two rules and their classes are added: a signer is se
 no key. The environment profile's data gains no setting and no demand. It is additive: a composition valid at 8.15
 selects no signer, since the token was unregistered there, so it encodes byte for byte as before and is valid at 8.16
 with the same verdict and the same meaning, and its host signs, or does not, as before.
+
+**8.16 → 8.17 lets a composition declare a signed start, additively, and adds one setting.** Until 8.17 a host that
+refused to start unless what runs is what was sealed did so by a call its application's root made by hand, and the
+composition had no word for it: a reader could not tell a host that checks from one that does not. 8.17 registers the
+node kind `signedStart` (§P3.28), the closed vocabularies of its profile and its lowest level (§P2.35, §P2.36), and its
+place in the containment table (§P4.1). Two rules and their classes are added: a signed start names the keys it trusts
+(§P4.126, `signed-start-key-absent`), and names each by its fingerprint, once, and at most two (§P4.127,
+`signed-start-key-malformed`). A composition never carries a deploy record, a composition binding, a build transcript,
+a seal or a key: the deployment supplies each, and the data states no setting for them (§P3.28). One setting is added
+to §P9.2, `TOOLUP_ACCEPT_UNSEALED_START`, judged by the `validate-config` check: it lets a host that declares a signed
+start start with no sealed deploy record in a local loopback run only, and a host given it anywhere else refuses to
+start, whether or not its composition declares a signed start (§P9.6). It is additive: a composition valid at 8.16
+carries no `signedStart`, since the kind was unregistered there, so it encodes byte for byte as before and is valid at
+8.17 with the same verdict and the same meaning, and a host not given the setting starts as before.
 
 ## §P2. Token vocabularies
 
@@ -1576,6 +1590,30 @@ How a page a narrative declares in its `pages` selects the narrative it serves (
 | `latest` | The newest narrative the run published, in the reader's scope, as `page` alone serves it. | absent |
 | `dated` | The narrative the run published under the address equal to the capture's value, as `pageCapture` selects it (7.13). | REQUIRED |
 | `permalink` | The one narrative of the run stored under the id equal to the capture's value, whatever the run published after it. | REQUIRED |
+
+A token outside this set is `token-unregistered`.
+
+### §P2.35 `signedStart.profile` — **closed**
+
+Which composition profile a host with a signed start runs under (8.17, §P3.28).
+
+| Token | The host |
+|---|---|
+| `standard` | Refuses to start on any verdict but an affirmative one, and composes nothing else differently. The default. |
+| `verified` | As `standard`, and meets the verified composition profile's other demands besides: the capability gate and the seam grants are mandatory, and an isolated compute job a backend cannot honour is refused before it is submitted. |
+
+A token outside this set is `token-unregistered`.
+
+### §P2.36 `signedStart.lowestLevel` — **closed**
+
+The lowest verification level a host with a signed start serves under (8.17, §P3.28). The levels are ordered, and each
+includes the ones above it in the table.
+
+| Token | The start stands on |
+|---|---|
+| `attributed` | A seal that attributes the deploy record to the holder of a trusted key, and nothing more. The default: every verified seal meets it. |
+| `isolated-signer` | A deploy record whose sealed bytes declare that it was sealed by a key that never left an isolated signing environment. |
+| `runtime-quoted` | A runtime quote covering the running binary. A record cannot carry one, since it is written before the binary runs; only a provider the host composes to observe the running process can establish it at start, and a host that composes none never reaches this level and refuses. |
 
 A token outside this set is `token-unregistered`.
 
@@ -3022,6 +3060,97 @@ the blob one in either order, given the connection string the deployment supplie
 reduces to `FactsCompose.withModelledFactTools`, which declares `query_modelled_facts` and `list_modelled_fact_models`
 beside the fact tools; they arm where the model-inference tier composes.
 
+### §P3.28 `signedStart`
+
+| Member | Type | Presence |
+|---|---|---|
+| `profile` | profile token (§P2.35) | OPTIONAL (8.17); absent for `standard` |
+| `lowestLevel` | profile token (§P2.36) | OPTIONAL (8.17); absent for `attributed` |
+| `trustedKeys` | array of string | REQUIRED (8.17); one or two fingerprints, never empty (§P4.126, §P4.127) |
+
+**A signed start** (8.17): the host refuses to start unless what is running is what was sealed. A child of `appRoot`
+and a leaf; a composition carries at most one (§P4.1). A composition carrying none starts its host exactly as before
+8.17: whether its host checks anything at start is its application's own affair, and the composition says nothing
+about it.
+
+- `profile` is one of §P2.35's tokens. Absent, `standard`.
+- `lowestLevel` is one of §P2.36's tokens: the lowest level a start may stand on. Absent, `attributed`, which every
+  verified seal meets.
+- `trustedKeys` names each key whose seals the host accepts by its **fingerprint**: `sha256:` followed by the 64
+  lowercase hexadecimal digits of the SHA-256 digest of the key's public key, encoded as a SubjectPublicKeyInfo in DER.
+  It names one key or two. Two let a deployment trust the next key before its seals move to it, so the host need not
+  stop for a key to change; the outgoing key starts hosts until the composition drops it, or until the deployment's own
+  key ledger revokes it. A fingerprint names a public key and is never a secret. A key id is not used: it is a label,
+  and whoever writes a key store can put another key under it.
+
+The node carries no policy. Declaring it is a refusing start, and a composition wanting a host that records what it
+finds and serves regardless declares no signed start. Leaving a member out never weakens the start: an absent profile
+or level reads as the one stated above, and the host refuses all the same.
+
+**What a deployment supplies, and a composition never carries.** The sealed deploy record the host was started from;
+the sealed composition binding that accompanies it; the build transcript; the retirement of a decommissioned record,
+where there is one; and the public key of each key it trusts. Each is made after the composition is written, the
+record and the binding by the deployment that seals the build, so declaring one would be circular. A composition names
+no setting for any of them and the environment profile's data states none (§P9): how a deployment hands them to its
+host is between the deployment and the code that composes the host.
+
+**What it obliges.** A host with a signed start:
+
+1. runs the check over the finished application, after every other composition step and before it serves anything,
+   under the declared profile and with the declared lowest level as its floor;
+2. serves only on an affirmative verdict: `verified`, or `verified-unrecorded`, under which the sealed binding is older
+   than something the host now records, and each thing it could not compare is named;
+3. refuses to start on any other verdict, and names each difference it found, never a digest alone: `unsealed`, when
+   no record or no binding was supplied; `unverified`, when a seal does not hold, an artifact does not match, or the
+   binding belongs to another record; `drifted`, when the running composition is not the sealed one; `retired`, when
+   a supplied retirement binds the record; and `below-verification-floor`, when the start stands below the declared
+   level. A refused start ends with code 78 (§P9.4);
+4. under `verified`, composes the capability gate, the seam grants and the isolated-execution check, and refuses to
+   start where the composition cannot satisfy them;
+5. builds its verifying keys from the public keys the deployment supplies, and verifies each seal under those keys
+   only, never under whatever a key store holds under the key id a seal carries. A supplied key whose fingerprint
+   `trustedKeys` does not name is set aside: it is never used to verify, and supplying it does not by itself stop the
+   start. A declared key the deployment supplies no material for does not stop the start either, when the seals verify
+   under the other. The start is refused when no supplied key is a declared one, naming the fingerprints it was given
+   and the ones the composition declares; a seal made under any key that is not a declared one is `unverified`,
+   naming the key id it carries.
+
+**An unsealed start.** A host with a signed start runs with no sealed deploy record only where its run is a local
+loopback run (§P9.6), judged on the deployed signals and on every address the listener binds, and the setting
+`TOOLUP_ACCEPT_UNSEALED_START` is true (§P9.2). It then runs the same check under
+the `standard` profile and serves: its verdict stays `unsealed`, in the row its audit log records and in its
+verification report, and never reads as verified. The setting never relaxes a record that is supplied: a host given a
+record gets the whole declared check, whatever the setting says. Unset, a start with no record is refused `unsealed`,
+on a developer's machine too, and the refusal names the setting. Set outside a local loopback run, it refuses the
+host's start, whether or not its composition declares a signed start. The start-up check `unsealed-start` makes that
+judgement, over the listener's resolved addresses as well as the configuration; a question asked of the configuration
+alone cannot see an address the host setting or a Kestrel endpoint decides, so an evaluator never serves on such an
+answer without the host's start-up check having passed. **Still open:** a hosted host that shows none of §P9.6's
+signals, listens on loopback only and is given the setting starts unsealed; §P9.6 says how a deployment closes that,
+by stating its public base URL.
+
+**What it does not prove.** Nothing about what the process does to itself after it starts: the composition is not
+frozen. Nothing about the truth of what was sealed: a seal says who sealed a record and that it is unchanged, not that
+what it records happened. Nothing about code linked into the process and composed with nothing. Nothing about the build
+transcript when the deployment supplies none: that question is skipped, not answered. And the declaration is not
+itself part of the sealed composition: a host built from a changed declaration is caught only through the digest the
+deploy record holds of the host's own files.
+
+**What it reduces to.** On forge the node reduces to `BootVerificationPreflight.runWithRetirement`
+(`ToolUp.Platform.Server`), over `ServerApp.compositionManifest` of the finished application and a
+`BootVerificationOptions` whose `Profile` is the `CompositionProfile` case `profile` names (`standard` is `Standard`,
+`verified` `Verified`), whose `Policy` is `RefuseOnDrift`, and whose `MinimumLevel` is the `VerificationLevel` case
+`lowestLevel` names (`attributed` is `Attributed`, `isolated-signer` `IsolatedSigner`, `runtime-quoted`
+`RuntimeQuoted`). Its `Sealer` verifies under the supplied keys `trustedKeys` admits: each supplied key is read with
+`PublicKeyAnchor.ofPem` or `PublicKeyAnchor.ofJwk` (`ToolUp.ArtefactSigning`) and admitted when
+`PublicKeyAnchor.fingerprint` is a declared one, and the sealer's verifier is `PublicKeyArtefactVerifier.create` over the
+admitted keys. Under `verified` the gates are
+`VerifiedCompositionProfile.auditedGate` and `VerifiedCompositionProfile.auditedSeamGate`, and an external-compute
+dispatcher passes through `VerifiedCompositionProfile.enforceExecutionProfile`. Whether a run with no record may start
+unsealed is `BootVerificationPreflight.mayStartUnsealed`, which answers with the reason when it may not; it reads the
+configuration only, and the host's start-up check `unsealed-start` judges the listener's addresses before the host
+serves.
+
 ## §P4. Composition rules
 
 Each rule names the class it is refused under. All are profile classes (core §9.2) and none is
@@ -3031,7 +3160,7 @@ numbered into the core set.
 
 | Parent | Admissible children |
 |---|---|
-| `appRoot` (root) | `serverConfig`, `dataType`, `moduleRef`, `clientShell`, `portAllocation`, `layoutRef`, `pageRef`, `groundedNarrative`, `referenceData`, `dataDelivery`, `reportTemplate`, `reportProducer`, `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`, `storedPage`, `knowledgeCollection`, `answerGate`, `forecasts`, `narrativeLearning`, `delegateFacts`, `declassificationRoutine`, `modelledFacts`, `extensionRef` |
+| `appRoot` (root) | `serverConfig`, `dataType`, `moduleRef`, `clientShell`, `portAllocation`, `layoutRef`, `pageRef`, `groundedNarrative`, `referenceData`, `dataDelivery`, `reportTemplate`, `reportProducer`, `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`, `storedPage`, `knowledgeCollection`, `answerGate`, `forecasts`, `narrativeLearning`, `delegateFacts`, `declassificationRoutine`, `modelledFacts`, `signedStart`, `extensionRef` |
 | `serverConfig` | `companionSelection`, `connectorRef`, `configKnob` |
 | `companionSelection` whose `slot` is `aiProvider` | `aiFunding` |
 | `companionSelection` whose `slot` is `vectorStore` or `embeddingProvider` | `entityReads` |
@@ -3039,7 +3168,7 @@ numbered into the core set.
 | everything else | none — every other kind is a leaf |
 
 At most one `serverConfig`, at most one `clientShell`, at most one `portAllocation`, at most one
-`factBrowse`, at most one `theme`, at most one `uiControl`, at most one `answerGate`, at most one `forecasts`, at most one `narrativeLearning`, at most one `delegateFacts` and at most one `modelledFacts` per composition, at most one `aiFunding` per `companionSelection`, and at most one `entityReads` per
+`factBrowse`, at most one `theme`, at most one `uiControl`, at most one `answerGate`, at most one `forecasts`, at most one `narrativeLearning`, at most one `delegateFacts`, at most one `modelledFacts` and at most one `signedStart` per composition, at most one `aiFunding` per `companionSelection`, and at most one `entityReads` per
 surface.
 
 ### §P4.2 Layers — `layer-duplicate`
@@ -4137,6 +4266,25 @@ certificates with one signer, the last one composed, so a second selection names
 reader could not tell which of the two does. Two selections in a composition §P4.124 refuses are not also refused here.
 Refused once.
 
+### §P4.126 A signed start names the keys it trusts — `signed-start-key-absent`
+
+A `signedStart` carries `trustedKeys` (8.17). A start that trusts no key can verify no seal: the host would refuse
+every start, or, built by an evaluator that took the omission for permission, verify seals under whatever key a key
+store holds, which is the start the declaration exists to rule out. The member's absence is refused rather than read
+as a default, because no key is a safe one to assume. A `trustedKeys` carried and empty is §P4.127's. Refused once,
+since a composition carries at most one node.
+
+### §P4.127 Each trusted key is a fingerprint, named once, and at most two — `signed-start-key-malformed`
+
+Each element of a `signedStart`'s `trustedKeys` is a fingerprint (§P3.28): `sha256:` followed by exactly 64
+characters, each a digit or a lowercase letter from `a` to `f` (8.17). The member is refused when it is empty, when
+an element is not a string or not a fingerprint, when one fingerprint is named twice, or when it names more than two.
+A fingerprint in another case, or of another digest, names no key a host computes, so a host would trust nothing;
+a fingerprint named twice reads as two keys and is one; and a third key widens the set of keys that start a host
+beyond the one being replaced and the one replacing it, which is all a change of key needs. A key id in place of a
+fingerprint is refused here too. Refused once, however many elements are at fault. A `signedStart` §P4.126 refuses is
+not also refused here.
+
 ## §P5. Extension
 
 This profile registers no extension declaration of its own. The core registry (core §7.4) applies
@@ -4372,17 +4520,18 @@ one that selects none of them.
 
 Every setting below is read by the host at start (`takesEffect` absent, environment §E4.6) and is optional as the data
 states it: unset, the host takes the default the setting's `whenUnset` states, which is the default the host's
-configuration reference documents. One setting is optional in a local loopback run only, and its rule says so (below). Each is supplied by the `operator` (`provenance` and `actor`, environment §E4.2, §E4.4). A secret is named
+configuration reference documents. One setting is optional in a local loopback run only, and one may be true in a local loopback run only; their rules say so (below). Each is supplied by the `operator` (`provenance` and `actor`, environment §E4.2, §E4.4). A secret is named
 by its slot, never by a value.
 
 A setting has a `rule` when its value is one of a closed set of tokens and the host **refuses to start** on any other:
 the rule is a `pattern` (environment §E5) admitting those tokens in any letter case, which is how the host compares
-them. One setting has a rule of the other form the format offers, the id of a check that judges the value (environment
-§E5): `TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY`, whose rule is the `validate-config` check (§P9.4), shown in the table
-as *judged by* that check. Whether it must be set is not a fact of the setting alone: a host whose fact tier signs its
-grounding certificates with a composed signer refuses to start without it outside a local loopback run (§P9.6), and in
-any run with a key that is not the one its signer reports, and the validator that refuses is the one that check runs.
-No other setting has a rule. A token setting whose unrecognised value the host warns about and replaces by its
+them. Two settings have a rule of the other form the format offers, the id of a check that judges the value
+(environment §E5), each the `validate-config` check (§P9.4) and shown in the table as *judged by* that check. Whether
+each is admissible is not a fact of the setting alone. `TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY`: a host whose fact
+tier signs its grounding certificates with a composed signer refuses to start without it outside a local loopback run
+(§P9.6), and in any run with a key that is not the one its signer reports. `TOOLUP_ACCEPT_UNSEALED_START` (8.17): a
+host refuses to start with it true outside a local loopback run, whether or not its composition declares a signed
+start (§P3.28). For each, the validator that refuses is one that check runs. No other setting has a rule. A token setting whose unrecognised value the host warns about and replaces by its
 default has none, because the host accepts every value of it; and a setting the host refuses on a grammar that is not
 a token set (a port, an address, a URL) has none here, because that grammar is judged by the host's validators, which
 the `validate-config` check runs (§P9.4).
@@ -4433,6 +4582,7 @@ and test tooling read, and a running host does not, are not settings of a host a
 | `TOOLUP_ACCEPT_STICKY_ROUTED_AI_MULTI_INSTANCE` | none | none | Allows sticky-routed AI streaming when ReplicaCount is above 1 without a distributed notification channel. Lowers a startup preflight refusal to a warning. |
 | `TOOLUP_ACCEPT_UNBOUND_AUDIENCE_IN_AUTH_MODE` | none | none | Acknowledge an unset OIDC audience in an authenticated mode (token-reuse risk). |
 | `TOOLUP_ACCEPT_UNLIMITED_EVENT_RETENTION` | none | none | Accepts a persistent event store that prunes on neither age nor count in a production or multi-instance shape, where the blob trail grows without bound. Silences a startup preflight warning. |
+| `TOOLUP_ACCEPT_UNSEALED_START` | none | judged by `validate-config` | Allows a host whose composition declares a signed start to start with no sealed deploy record, in a local loopback run only; its boot verdict stays unsealed. True outside a local loopback run (a container, a Kubernetes pod, more than one replica, a listener off loopback or a public base URL), the host refuses to start, whether or not its composition declares a signed start. It never relaxes a deploy record that is supplied. |
 | `TOOLUP_ACCEPT_UNSIGNED_PUBLISHABLE` | none | none | Allows publishable surfaces without artefact signing. Lowers a startup preflight refusal to a warning. |
 | `TOOLUP_ADMIN_TOKEN` | `toolup-admin-token` | none | Bearer token guarding the crypto-shred encryption-admin endpoints. Unset leaves those endpoints unmounted (preflight warns if the surface is composed). |
 | `TOOLUP_AD_ANALYTICS` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the advertising-analytics surface. |
@@ -4757,7 +4907,15 @@ binds its listener off loopback (`SERVER_BIND_ADDRESS`), or has a public base UR
 on that line, by the `validate-config` check its rule names, so a `local` deployment may leave it unset and a `demo` or
 `production` one supplies it wherever its fact tier signs. A hosted deployment that shows none of those signals (one
 instance behind a proxy on its own machine, say) is not told apart from a local run, so the check cannot refuse it; it
-states its public base URL, as it does for the links it sends, or sets the key. What it distinguishes are the three
+states its public base URL, as it does for the links it sends, or sets the key. `TOOLUP_ACCEPT_UNSEALED_START` is
+judged by the same check on a stricter line (8.17): the signals above, and every address the listener binds, however
+it was decided (`SERVER_BIND_ADDRESS`, the `urls` host setting such as `ASPNETCORE_URLS` or `DOTNET_URLS`, or a
+`Kestrel:Endpoints` entry); any address off loopback, or a listener that names none, makes the run not a local
+loopback run. A process with no listener is judged on the signals alone. True in a local loopback run, the setting lets
+a host whose composition declares a signed start start with no sealed deploy record, its verdict still `unsealed`;
+true in any other run, it refuses the start (§P3.28). The same gap is open for it: a hosted deployment that shows none
+of those signals and listens on loopback only (behind a proxy on its own machine), given the setting, starts unsealed,
+and stating its public base URL closes it. What it distinguishes are the three
 configuration profiles it ships, each a named bundle of settings a deployment imports with `TOOLUP_PROFILE`, resolved
 below the environment and the configuration manifest so that an explicit setting still wins. A deployment takes the
 posture it serves by importing one, or none:
@@ -4771,8 +4929,10 @@ posture it serves by importing one, or none:
 A `demo` deployment imports no profile of its own: it is a `local` or a `production` one, as its instance count
 decides. Two kinds of setting relax a check in any posture. With no `TOOLUP_AUTH_MODE` the host trusts a
 caller-supplied identity, which is the `local` posture's arrangement, and the refusals that guard an authenticated
-deployment do not apply. Each `TOOLUP_ACCEPT_*` setting is an explicit acknowledgement that lowers one start-up refusal
-to a warning, which `validate-config` then reports as `warning`.
+deployment do not apply. Each `TOOLUP_ACCEPT_*` setting but one is an explicit acknowledgement that lowers one
+start-up refusal to a warning, which `validate-config` then reports as `warning`. The exception is
+`TOOLUP_ACCEPT_UNSEALED_START` (8.17): it lowers no refusal to a warning. In a local loopback run it lets a host with a
+signed start serve with the verdict `unsealed`, and anywhere else it is itself refused (§P3.28).
 
 ### §P9.7 States that are not faults
 

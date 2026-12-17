@@ -210,6 +210,10 @@
       "Value": "false"
     },
     {
+      "Name": "TOOLUP_ACCEPT_UNSEALED_START",
+      "Value": "false"
+    },
+    {
       "Name": "TOOLUP_ACCEPT_UNSIGNED_PUBLISHABLE",
       "Value": "false"
     },
