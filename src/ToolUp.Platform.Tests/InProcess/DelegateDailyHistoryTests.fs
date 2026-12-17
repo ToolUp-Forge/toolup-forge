@@ -3356,6 +3356,241 @@ let private weeklyMeasureTests =
              |> Option.filter ((<>) ""))
             (int shops)
 
+// ─── The decoded-block cache ─────────────────────────────────────────
+
+/// An `IBlobStorage` decorator keeping the bytes of every block a read
+/// downloads, and counting the downloads: a block downloaded is a block
+/// decoded, since the store decodes only what it did not hold.
+type private BlockDownloads(inner: IBlobStorage) =
+    let downloads = ref 0
+    let held = ConcurrentDictionary<string, byte[]>()
+
+    member _.Count = downloads.Value
+
+    /// The bytes of each distinct block downloaded so far.
+    member _.Held = held.Values |> List.ofSeq
+
+    interface IBlobStorage with
+        member _.CanComposeFrom = false
+
+        member _.ComposeFrom(_, _, _) =
+            ToolUp.Platform.BlobStorage.composeNotSupported "test double"
+
+        member _.Upload(container, blobName, content) =
+            inner.Upload(container, blobName, content)
+
+        member _.Download(container, blobName) = async {
+            let! result = inner.Download(container, blobName)
+
+            match result with
+            | Ok bytes when blobName.StartsWith(BlocksRoot, StringComparison.Ordinal) ->
+                Threading.Interlocked.Increment downloads |> ignore
+                held[blobName] <- bytes
+            | _ -> ()
+
+            return result
+        }
+
+        member _.Delete(container, blobName) = inner.Delete(container, blobName)
+        member _.List(container, prefix) = inner.List(container, prefix)
+        member _.Exists(container, blobName) = inner.Exists(container, blobName)
+        member _.GetMetadata(container, blobName) = inner.GetMetadata(container, blobName)
+
+        member _.DownloadRange(container, blobName, offset, length) =
+            inner.DownloadRange(container, blobName, offset, length)
+
+        member _.Erase(container, prefix, policy, dryRun) =
+            inner.Erase(container, prefix, policy, dryRun)
+
+/// A replace-mode table of `days` daily rows for `shops` shops, written in
+/// one run and kept in blocks, read through one decorator.
+type private BlockHistory = {
+    Store: DelegatedFactStore
+    Blocks: BlockDownloads
+    Scope: ResolvedScope
+    Until: DateTime
+}
+
+let private blockHistory (days: int) (shops: int) (label: int -> int -> string) : BlockHistory =
+    let clock () =
+        DateTime(2031, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+
+    let blocks = BlockDownloads(InMemoryBlobStorage())
+    let blobs = blocks :> IBlobStorage
+    let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+    let inner =
+        BlobFactStore.createWithRegistryAndClock blobs events (Some registry) clock
+
+    let tables = tablesFor FactTableHistoryMode.Replace DelegateFact.Destination
+    let delegates = shopDelegates tables
+    let store = DelegatedFactStore.create inner blobs delegates (Some registry) clock
+
+    let writer =
+        DelegatedFactStore.writer
+            None
+            blobs
+            events
+            tables
+            (Some registry)
+            delegates
+            (fun () -> Some(store :> IFactStore))
+            clock
+
+    let ok label (r: Async<Result<'T, FactTableWriteError>>) =
+        match Async.RunSynchronously r with
+        | Ok v -> v
+        | Error e -> failtestf "%s: %s" label (FactTableWriteError.describe e)
+
+    let scope = freshScope ()
+    let run = ok "open" (writer.OpenRun(scope, TableId))
+
+    for batch in
+        List.chunkBySize 20_000 [
+            for s in 0 .. shops - 1 do
+                for i in 0 .. days - 1 ->
+                    let from = measuredStart.AddDays(float i)
+
+                    {
+                        Subject = measuredShop s
+                        Period = period from (from.AddDays 1.0) (Some(label s i))
+                        Values =
+                            Map.ofList [
+                                Sales, scalar (decimal (100 + s + i % 7) + 0.25m)
+                                Visits, scalar (decimal (20 + i % 5))
+                            ]
+                    }
+        ] do
+        ok "write" (writer.WriteRows(scope, run.RunId, batch)) |> ignore
+
+    ok "commit" (writer.Commit(scope, run.RunId)) |> ignore
+    let report = store.Compact scope |> Async.RunSynchronously
+    Expect.isEmpty report.Skipped "the maintenance call kept every range in blocks"
+
+    {
+        Store = store
+        Blocks = blocks
+        Scope = scope
+        Until = measuredStart.AddDays(float days)
+    }
+
+/// The day's date: few distinct texts, one per day.
+let private dayLabel (_: int) (i: int) =
+    measuredStart.AddDays(float i).ToString "yyyy-MM-dd"
+
+/// A long text of its own on every row: many distinct texts.
+let private rowLabel (s: int) (i: int) =
+    sprintf "%s delivered by shop %03d, row %06d of the history" (dayLabel s i) s i
+
+/// One shop's sales over the whole history, as the row read answers it.
+let private wholeHistoryOf (h: BlockHistory) : int =
+    let query = {
+        FactQuery.all with
+            SubjectBranch =
+                Some {
+                    Hierarchy = "sites"
+                    PathPrefix = Some(measuredShop 0)
+                    Level = None
+                }
+            Method = Some(FactBrowseHandler.tableMethod (table FactTableHistoryMode.Replace))
+            PeriodOverlaps = Some(period measuredStart h.Until None)
+    }
+
+    match
+        (h.Store :> IFactSliceRowRead).QuerySliceRows(h.Scope, query, [ MetricRef Sales ])
+        |> Async.RunSynchronously
+    with
+    | Some [ _, rows ] -> rows.Length
+    | other -> failtestf "the row read answered %A" other
+
+/// The blocks a whole-history read of one shop decodes, cold then warm, and
+/// the warm read's median milliseconds.
+let private blockReadsOver (days: int) : int * int * float =
+    let h = blockHistory days 8 dayLabel
+    let before = h.Blocks.Count
+    Expect.equal (wholeHistoryOf h) days "every day of the shop's history"
+    let cold = h.Blocks.Count - before
+    Expect.equal (wholeHistoryOf h) days "every day again"
+    let warm = h.Blocks.Count - before - cold
+    let ms, _ = medianOf 1 5 (fun () -> wholeHistoryOf h |> ignore)
+    cold, warm, ms
+
+/// The memory the blocks a whole-history read meets occupy once decoded,
+/// against their stored bytes: the ratio of each block, and of them all.
+let private decodedWeight (label: int -> int -> string) : int64 * int64 * float list =
+    let h = blockHistory 1827 8 label
+    wholeHistoryOf h |> ignore
+    let blobs = h.Blocks.Held
+    let stored = blobs |> List.sumBy (fun b -> int64 b.Length)
+
+    let decode (bytes: byte[]) =
+        match FactTableBlobIo.deserialize<DelegateBlock> "block" bytes with
+        | Ok block -> block
+        | Error e -> failtestf "decode: %A" e
+
+    let each =
+        blobs
+        |> List.map (fun bytes ->
+            let before = GC.GetTotalMemory true
+            let block = decode bytes
+            let after = GC.GetTotalMemory true
+            GC.KeepAlive block
+            float (after - before) / float bytes.Length)
+
+    let before = GC.GetTotalMemory true
+    let all = blobs |> List.map decode
+    let after = GC.GetTotalMemory true
+    GC.KeepAlive all
+    stored, after - before, each
+
+let private blockCacheTests = [
+    test "a second read over five years of one shop decodes no block" {
+        let cold, warm, ms = blockReadsOver 1827
+
+        printfn
+            "[DelegateDailyHistory] five years of days, one shop: the first read decodes %d blocks, the second %d (a warm median %.1f ms)"
+            cold
+            warm
+            ms
+
+        Expect.isGreaterThan cold 16 "the history meets more blocks than the cache held by count"
+        Expect.equal warm 0 "the second read decodes no block"
+    }
+
+    test "a second read over three and a half years of one shop decodes no block" {
+        let cold, warm, ms = blockReadsOver 1278
+
+        printfn
+            "[DelegateDailyHistory] three and a half years of days, one shop: the first read decodes %d blocks, the second %d (a warm median %.1f ms)"
+            cold
+            warm
+            ms
+
+        Expect.equal warm 0 "the second read decodes no block"
+    }
+
+    test "a decoded block's memory against its stored bytes, with few distinct texts and with many (recorded)" {
+        for name, label in [ "few distinct texts", dayLabel; "many distinct texts", rowLabel ] do
+            let stored, decoded, each = decodedWeight label
+            let ratio = float decoded / float stored
+
+            printfn
+                "[DelegateDailyHistory] decoded blocks, %s: %d blocks, %d B stored, %d B decoded, a ratio of %.2f (each from %.2f to %.2f)"
+                name
+                each.Length
+                stored
+                decoded
+                ratio
+                (List.min each)
+                (List.max each)
+
+            Expect.isLessThan
+                ratio
+                DelegateTableStore.DecodedPerStoredByte
+                (sprintf "%s: a decoded block weighs less than the cache counts it at" name)
+    }
+]
+
 let tests =
     testSequenced
     <| testList "Phase 1542 — a delegated day-grain table over a year of daily deliveries" [
@@ -3409,4 +3644,6 @@ let tests =
         liveRowReadTests
 
         weeklyMeasureTests
+
+        testList "the decoded-block cache" blockCacheTests
     ]
