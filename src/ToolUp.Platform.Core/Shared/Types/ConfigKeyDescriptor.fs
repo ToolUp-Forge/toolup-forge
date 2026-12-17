@@ -464,6 +464,9 @@ let ToolingCategory = "Build & tooling"
 
 /// The category naming the keys that each ACKNOWLEDGE a specific preflight
 /// refusal — the escape hatches an operator opens to say "I meant that".
+/// Every member but one lowers its refusal to a warning wherever it is set.
+/// `TOOLUP_ACCEPT_UNSEALED_START` lets an unsealed start serve in a local
+/// loopback run only, and is itself refused at start anywhere else.
 ///
 /// A `Category` for the same reason `ToolingCategory` is: the grouping
 /// already existed and already carried exactly this meaning, so a parallel

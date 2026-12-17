@@ -289,13 +289,44 @@ let internal unsealedStart (accepted: bool) (notLocal: string list) : Result<uni
                 (String.concat "; " reasons)
         )
 
+/// Why the listener's addresses are not a local loopback run's, one reason
+/// per listen URL off loopback (`isLoopbackUrl`), each naming the setting
+/// that decided it. The `urls` host setting and `Kestrel:Endpoints` are
+/// read here, where the plan resolved them; an address decided by
+/// `SERVER_BIND_ADDRESS` / `ServerConfig.BindAddress` is `notLocalLoopback`'s
+/// reason already and is not quoted twice. A plan naming no URL cannot show
+/// that the host listens on loopback only, so it is a reason too. A process
+/// with no listener (`None`, a worker) has no address to judge, and the
+/// deployed signals alone decide.
+let internal listenReasons (plan: ListenPlan option) : string list = [
+    match plan with
+    | None -> ()
+    | Some p when p.Urls.IsEmpty -> "the listener names no address, so it is not shown to listen on loopback only"
+    | Some p ->
+        let setting =
+            match p.Source with
+            | KestrelEndpoints -> Some "the Kestrel:Endpoints configuration"
+            | HostUrls -> Some "the urls host setting (ASPNETCORE_URLS / DOTNET_URLS / urls / applicationUrl)"
+            | ConfiguredBindAddress
+            | DefaultLoopback -> None
+
+        match setting with
+        | None -> ()
+        | Some setting ->
+            for url in p.Urls do
+                if not (isLoopbackUrl url) then
+                    sprintf "the listener binds %s, off loopback, as %s states" url setting
+]
+
 /// The unsealed-start check. `TOOLUP_ACCEPT_UNSEALED_START` true outside a
 /// local loopback run refuses the start with an `Error`, never a warning,
 /// whether or not the composition declares a signed start: an
 /// acknowledgement that a developer's machine may start unsealed is a
-/// mistake anywhere else. `Ok` when the setting is off, or on in a local
+/// mistake anywhere else. The run is judged on the deployed signals and a
+/// public base URL (`posture`) and on every address the listener binds
+/// (`plan`, `listenReasons`). `Ok` when the setting is off, or on in a local
 /// loopback run. `accepted` and `posture` are read when the check runs.
-type internal UnsealedStartValidator(accepted: unit -> bool, posture: unit -> string list) =
+type internal UnsealedStartValidator(plan: ListenPlan option, accepted: unit -> bool, posture: unit -> string list) =
 
     interface ConfigValidation.IConfigValidator with
         member _.Name = "unsealed-start"
@@ -305,7 +336,7 @@ type internal UnsealedStartValidator(accepted: unit -> bool, posture: unit -> st
             if not (accepted ()) then
                 return ConfigValidation.ValidationResult.Ok
             else
-                match unsealedStart true (posture ()) with
+                match unsealedStart true (posture () @ listenReasons plan) with
                 | Ok() -> return ConfigValidation.ValidationResult.Ok
                 | Error reason -> return ConfigValidation.ValidationResult.Error reason
         }

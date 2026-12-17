@@ -19,11 +19,13 @@ encodes byte for byte as before, with the same verdict and the same meaning.
   fingerprint, a key named twice or a third key is **`signed-start-key-malformed`** (§P4.127).
 - The setting **`TOOLUP_ACCEPT_UNSEALED_START`** (bool, default false). True in a local loopback run, a host with a
   signed start may start with no sealed deploy record; its verdict stays `unsealed`. True anywhere else (a container, a
-  Kubernetes pod, more than one replica, a listener off loopback, a public base URL), the start-up check
-  `unsealed-start` refuses the start with an error, whether or not the composition declares a signed start.
+  Kubernetes pod, more than one replica, any listen address off loopback however it is set, `ASPNETCORE_URLS` and
+  `Kestrel:Endpoints` included, a public base URL), the start-up check `unsealed-start` refuses the start with an
+  error, whether or not the composition declares a signed start.
 - `BootVerificationPreflight.mayStartUnsealed config` answers whether a run with no record may start unsealed, with the
-  reason, naming the setting, when it may not. `ServerBinding.notLocalLoopback config` is the loopback line, moved from
-  the fact tier's private copy; the signer guard and the new check both draw it, and it answers as before.
+  reason, naming the setting, when it may not. It reads the configuration only; the start-up check also judges the
+  listener's resolved addresses. `ServerBinding.notLocalLoopback config` is the loopback line, moved from the fact
+  tier's private copy; the signer guard and the new check both draw it, and it answers as before.
 
 ## What a deployment supplies
 
@@ -37,11 +39,14 @@ the public key of each trusted key. A composition carries none of them.
    `MinimumLevel = Some` the declared level. Under `verified`, compose the audited gates and the execution check.
 2. Build the verifying keys from the supplied public keys with `PublicKeyAnchor.ofPem` or `PublicKeyAnchor.ofJwk`,
    refuse one whose `PublicKeyAnchor.fingerprint` is not declared, and give the sealer a verifier from
-   `PublicKeyArtefactVerifier.create` over those keys only, never one that resolves a key id from a store. A declared
-   key with no supplied material does not stop the start if the seals verify under the other; no supplied key matching
-   a declared one refuses the start. Until those functions ship in forge, the composing code carries this duty.
+   `PublicKeyArtefactVerifier.create` over those keys only, never one that resolves a key id from a store. A supplied
+   key whose fingerprint is not declared is set aside, never used to verify, and does not by itself stop the start. A
+   declared key with no supplied material does not stop the start if the seals verify under the other. The start is
+   refused only when no supplied key is a declared one. Until those functions ship in forge, the composing code carries this duty.
 3. With no record supplied, call `mayStartUnsealed`: on `Ok`, run under `Standard` and `LogAndServe`; on `Error`,
-   refuse with its reason. A supplied record always gets step 1, whatever the setting says.
+   refuse with its reason. It sees the configuration only, so never serve on it alone: serve only a host whose
+   start-up checks passed, since `unsealed-start` refuses a listener off loopback that the configuration does not
+   show. A supplied record always gets step 1, whatever the setting says.
 
 ## What a tool does
 

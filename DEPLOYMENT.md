@@ -292,8 +292,9 @@ something on, and the lenient one when `true` switches a check off.
 One escape hatch lowers its refusal in one place only. `TOOLUP_ACCEPT_UNSEALED_START`
 lets a host whose composition declares a signed start start with no sealed deploy
 record, and only in a local loopback run: set to `true` in a container, a Kubernetes
-pod, with more than one replica, with a listener off loopback or with a public base
-URL, it **stops startup** (`unsealed-start`, an error, never a warning), whether or
+pod, with more than one replica, with any listen address off loopback (however it is
+set: `SERVER_BIND_ADDRESS`, `ASPNETCORE_URLS` / `DOTNET_URLS` / `urls`, or
+`Kestrel:Endpoints`) or with a public base URL, it **stops startup** (`unsealed-start`, an error, never a warning), whether or
 not the composition declares a signed start. It never relaxes a deploy record that
 is supplied, and an allowed start is still recorded as `unsealed`.
 

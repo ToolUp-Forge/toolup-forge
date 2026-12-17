@@ -3107,22 +3107,27 @@ host is between the deployment and the code that composes the host.
    level. A refused start ends with code 78 (§P9.4);
 4. under `verified`, composes the capability gate, the seam grants and the isolated-execution check, and refuses to
    start where the composition cannot satisfy them;
-5. builds its verifying keys from the public keys the deployment supplies, refuses a supplied key whose fingerprint
-   `trustedKeys` does not name, and verifies each seal under those keys only, never under whatever a key store holds
-   under the key id a seal carries. A declared key the deployment supplies no material for does not stop the start
-   when the seals verify under the other. Where no supplied key has a declared fingerprint, the host refuses to start,
-   naming the fingerprints it was given and the ones the composition declares; a seal made under any other key is
-   `unverified`, naming the key id it carries.
+5. builds its verifying keys from the public keys the deployment supplies, and verifies each seal under those keys
+   only, never under whatever a key store holds under the key id a seal carries. A supplied key whose fingerprint
+   `trustedKeys` does not name is set aside: it is never used to verify, and supplying it does not by itself stop the
+   start. A declared key the deployment supplies no material for does not stop the start either, when the seals verify
+   under the other. The start is refused when no supplied key is a declared one, naming the fingerprints it was given
+   and the ones the composition declares; a seal made under any key that is not a declared one is `unverified`,
+   naming the key id it carries.
 
 **An unsealed start.** A host with a signed start runs with no sealed deploy record only where its run is a local
-loopback run (§P9.6) and the setting `TOOLUP_ACCEPT_UNSEALED_START` is true (§P9.2). It then runs the same check under
+loopback run (§P9.6), judged on the deployed signals and on every address the listener binds, and the setting
+`TOOLUP_ACCEPT_UNSEALED_START` is true (§P9.2). It then runs the same check under
 the `standard` profile and serves: its verdict stays `unsealed`, in the row its audit log records and in its
 verification report, and never reads as verified. The setting never relaxes a record that is supplied: a host given a
 record gets the whole declared check, whatever the setting says. Unset, a start with no record is refused `unsealed`,
 on a developer's machine too, and the refusal names the setting. Set outside a local loopback run, it refuses the
-host's start, whether or not its composition declares a signed start. **Still open:** a hosted host that shows none of
-§P9.6's signals and is given the setting starts unsealed; §P9.6 says how a deployment closes that, by stating its
-public base URL.
+host's start, whether or not its composition declares a signed start. The start-up check `unsealed-start` makes that
+judgement, over the listener's resolved addresses as well as the configuration; a question asked of the configuration
+alone cannot see an address the host setting or a Kestrel endpoint decides, so an evaluator never serves on such an
+answer without the host's start-up check having passed. **Still open:** a hosted host that shows none of §P9.6's
+signals, listens on loopback only and is given the setting starts unsealed; §P9.6 says how a deployment closes that,
+by stating its public base URL.
 
 **What it does not prove.** Nothing about what the process does to itself after it starts: the composition is not
 frozen. Nothing about the truth of what was sealed: a seal says who sealed a record and that it is unchanged, not that
@@ -3139,7 +3144,9 @@ deploy record holds of the host's own files.
 `RuntimeQuoted`). Its `Sealer` verifies under the supplied keys `trustedKeys` admits. Under `verified` the gates are
 `VerifiedCompositionProfile.auditedGate` and `VerifiedCompositionProfile.auditedSeamGate`, and an external-compute
 dispatcher passes through `VerifiedCompositionProfile.enforceExecutionProfile`. Whether a run with no record may start
-unsealed is `BootVerificationPreflight.mayStartUnsealed`, which answers with the reason when it may not.
+unsealed is `BootVerificationPreflight.mayStartUnsealed`, which answers with the reason when it may not; it reads the
+configuration only, and the host's start-up check `unsealed-start` judges the listener's addresses before the host
+serves.
 
 ## §P4. Composition rules
 
@@ -4898,10 +4905,14 @@ on that line, by the `validate-config` check its rule names, so a `local` deploy
 `production` one supplies it wherever its fact tier signs. A hosted deployment that shows none of those signals (one
 instance behind a proxy on its own machine, say) is not told apart from a local run, so the check cannot refuse it; it
 states its public base URL, as it does for the links it sends, or sets the key. `TOOLUP_ACCEPT_UNSEALED_START` is
-judged on the same line by the same check (8.17): true in a local loopback run, it lets a host whose composition
-declares a signed start start with no sealed deploy record, its verdict still `unsealed`; true in any other run, it
-refuses the start (§P3.28). The same gap is open for it: a hosted deployment showing none of those signals and given
-the setting starts unsealed, and stating its public base URL closes it. What it distinguishes are the three
+judged by the same check on a stricter line (8.17): the signals above, and every address the listener binds, however
+it was decided (`SERVER_BIND_ADDRESS`, the `urls` host setting such as `ASPNETCORE_URLS` or `DOTNET_URLS`, or a
+`Kestrel:Endpoints` entry); any address off loopback, or a listener that names none, makes the run not a local
+loopback run. A process with no listener is judged on the signals alone. True in a local loopback run, the setting lets
+a host whose composition declares a signed start start with no sealed deploy record, its verdict still `unsealed`;
+true in any other run, it refuses the start (§P3.28). The same gap is open for it: a hosted deployment that shows none
+of those signals and listens on loopback only (behind a proxy on its own machine), given the setting, starts unsealed,
+and stating its public base URL closes it. What it distinguishes are the three
 configuration profiles it ships, each a named bundle of settings a deployment imports with `TOOLUP_PROFILE`, resolved
 below the environment and the configuration manifest so that an explicit setting still wins. A deployment takes the
 posture it serves by importing one, or none:
@@ -4915,8 +4926,10 @@ posture it serves by importing one, or none:
 A `demo` deployment imports no profile of its own: it is a `local` or a `production` one, as its instance count
 decides. Two kinds of setting relax a check in any posture. With no `TOOLUP_AUTH_MODE` the host trusts a
 caller-supplied identity, which is the `local` posture's arrangement, and the refusals that guard an authenticated
-deployment do not apply. Each `TOOLUP_ACCEPT_*` setting is an explicit acknowledgement that lowers one start-up refusal
-to a warning, which `validate-config` then reports as `warning`.
+deployment do not apply. Each `TOOLUP_ACCEPT_*` setting but one is an explicit acknowledgement that lowers one
+start-up refusal to a warning, which `validate-config` then reports as `warning`. The exception is
+`TOOLUP_ACCEPT_UNSEALED_START` (8.17): it lowers no refusal to a warning. In a local loopback run it lets a host with a
+signed start serve with the verdict `unsealed`, and anywhere else it is itself refused (§P3.28).
 
 ### §P9.7 States that are not faults
 

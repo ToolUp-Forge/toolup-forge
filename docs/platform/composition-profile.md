@@ -417,9 +417,10 @@ reduces to `BootVerificationPreflight.runWithRetirement` under `RefuseOnDrift`, 
 level as `MinimumLevel`. Two classes are new: `signed-start-key-absent` and `signed-start-key-malformed`. One setting
 is new, `TOOLUP_ACCEPT_UNSEALED_START`: in a local loopback run it lets a host with a signed start start with no
 record, its verdict still `unsealed`; anywhere else a host given it refuses to start (`unsealed-start`), whether or
-not its composition declares a signed start. `BootVerificationPreflight.mayStartUnsealed` answers whether a run with no
-record may start unsealed, and `ServerBinding.notLocalLoopback` is the one loopback line both it and the signer guard
-draw. A composition that declares no signed start keeps its verdict and its meaning. The migration note is
+not its composition declares a signed start; the check judges every address the listener binds, `ASPNETCORE_URLS` and
+`Kestrel:Endpoints` included. `BootVerificationPreflight.mayStartUnsealed` answers from the configuration alone whether
+a run with no record may start unsealed, so an evaluator serves only a host whose start-up check passed, and
+`ServerBinding.notLocalLoopback` is the one loopback line both it and the signer guard draw. A composition that declares no signed start keeps its verdict and its meaning. The migration note is
 [`docs/migrations/1737-a-composition-declares-a-signed-start.md`](../migrations/1737-a-composition-declares-a-signed-start.md).
 
 ## How the check works

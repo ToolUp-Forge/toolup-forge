@@ -1561,7 +1561,12 @@ module BootVerificationPreflight =
     /// under the standard profile and log-and-serve, and the verdict stays
     /// `unsealed` in the audit row and the verification report. It answers
     /// only for a run given no record: a run given one runs the whole
-    /// declared check, whatever this says.
+    /// declared check, whatever this says. It sees only `config`, never the
+    /// listener's resolved addresses (`ASPNETCORE_URLS`, `DOTNET_URLS`, a
+    /// `urls` setting, `Kestrel:Endpoints`): the `unsealed-start` start-up
+    /// check judges those, and refuses the start before anything serves. So
+    /// an evaluator never serves on this answer alone; it composes the host,
+    /// whose start-up check runs, and serves only a host that started.
     let mayStartUnsealed (config: ServerConfig) : Result<unit, string> =
         ServerBinding.unsealedStart (ServerBinding.unsealedStartSet ()) (ServerBinding.notLocalLoopback config)
 

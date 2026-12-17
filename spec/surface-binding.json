@@ -656,7 +656,7 @@
       "case": "RefuseOnDrift"
     },
     "unsealedStart": {
-      "reducesTo": "Whether a run given no sealed deploy record may start unsealed: Ok only where TOOLUP_ACCEPT_UNSEALED_START is true and the run is a local loopback run, and the reason otherwise, naming the setting. Where it is Ok the reduction runs the check under Standard and log-and-serve, and the verdict stays unsealed; a run given a record runs the declared check whatever it answers.",
+      "reducesTo": "Whether a run given no sealed deploy record may start unsealed: Ok only where TOOLUP_ACCEPT_UNSEALED_START is true and the run is a local loopback run, and the reason otherwise, naming the setting. Where it is Ok the reduction runs the check under Standard and log-and-serve, and the verdict stays unsealed; a run given a record runs the declared check whatever it answers. It reads the configuration only: the unsealed-start start-up check judges every address the listener binds, so the reduction serves only a host whose start-up check passed.",
       "setting": "TOOLUP_ACCEPT_UNSEALED_START",
       "assembly": "ToolUp.Platform.Server",
       "type": "ToolUp.Platform.Compose.BootVerificationPreflight",

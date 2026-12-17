@@ -287,13 +287,29 @@ let private localRun: ServerConfig = ServerConfig.defaults
 let private notLocal (env: (string * string) list) (config: ServerConfig) =
     Config.ServerBinding.notLocalLoopbackWith (envOf env) (fun _ -> None) config
 
-/// The start-up check's result with the setting `accepted` or not.
-let private unsealedStartCheck (accepted: bool) (env: (string * string) list) (config: ServerConfig) =
+/// The start-up check's result over the listener `plan`, with the setting `accepted` or not.
+let private unsealedStartCheckOn
+    (plan: Config.ServerBinding.ListenPlan option)
+    (accepted: bool)
+    (env: (string * string) list)
+    (config: ServerConfig)
+    =
     let check =
-        Config.ServerBinding.UnsealedStartValidator((fun () -> accepted), (fun () -> notLocal env config))
+        Config.ServerBinding.UnsealedStartValidator(plan, (fun () -> accepted), (fun () -> notLocal env config))
         :> ConfigValidation.IConfigValidator
 
     check.Validate() |> Async.RunSynchronously
+
+/// A listener on the loopback default.
+let private loopbackPlan: Config.ServerBinding.ListenPlan option =
+    Some {
+        Source = Config.ServerBinding.DefaultLoopback
+        Urls = [ "http://127.0.0.1:5000" ]
+    }
+
+/// The start-up check's result over a listener on the loopback default.
+let private unsealedStartCheck (accepted: bool) (env: (string * string) list) (config: ServerConfig) =
+    unsealedStartCheckOn loopbackPlan accepted env config
 
 /// Whether a run with no record may start unsealed.
 let private mayStart (accepted: bool) (env: (string * string) list) (config: ServerConfig) =
@@ -2182,6 +2198,58 @@ let tests =
 
                 unsealedStartCheck true [] config |> refusedNaming "ReplicaCount = 2"
                 Expect.isError (mayStart true [] config) "replicas behind a load balancer may not start unsealed"
+            }
+
+            test "set with the urls host setting binding every interface: refused at start" {
+                let plan: Config.ServerBinding.ListenPlan option =
+                    Some {
+                        Source = Config.ServerBinding.HostUrls
+                        Urls = [ "http://localhost:5000"; "http://0.0.0.0:80" ]
+                    }
+
+                unsealedStartCheckOn plan true [] localRun |> refusedNaming "http://0.0.0.0:80"
+                unsealedStartCheckOn plan true [] localRun |> refusedNaming "ASPNETCORE_URLS"
+            }
+
+            test "set with a Kestrel endpoint off loopback: refused at start" {
+                let plan: Config.ServerBinding.ListenPlan option =
+                    Some {
+                        Source = Config.ServerBinding.KestrelEndpoints
+                        Urls = [ "http://*:5000" ]
+                    }
+
+                unsealedStartCheckOn plan true [] localRun |> refusedNaming "Kestrel:Endpoints"
+            }
+
+            test "set with a listener naming no address: refused at start" {
+                let plan: Config.ServerBinding.ListenPlan option =
+                    Some {
+                        Source = Config.ServerBinding.KestrelEndpoints
+                        Urls = []
+                    }
+
+                unsealedStartCheckOn plan true [] localRun |> refusedNaming "names no address"
+            }
+
+            test "set with the urls host setting on loopback, or with no listener: the check passes" {
+                let plan: Config.ServerBinding.ListenPlan option =
+                    Some {
+                        Source = Config.ServerBinding.HostUrls
+                        Urls = [ "http://localhost:5000"; "https://127.0.0.1:5001"; "http://[::1]:5002" ]
+                    }
+
+                Expect.equal
+                    (unsealedStartCheckOn plan true [] localRun)
+                    ConfigValidation.ValidationResult.Ok
+                    "every address on loopback is a developer's machine"
+
+                Expect.equal
+                    (unsealedStartCheckOn None true [] localRun)
+                    ConfigValidation.ValidationResult.Ok
+                    "a worker has no listener, and no deployed signal"
+
+                unsealedStartCheckOn None true [ "DOTNET_RUNNING_IN_CONTAINER", "true" ] localRun
+                |> refusedNaming "container"
             }
 
             test "set, local, and given a bad record: the whole declared check refuses it" {

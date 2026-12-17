@@ -1238,10 +1238,12 @@ let compose (plan: CompositionPlan) =
     )
     |> ignore
 
-    // Refuse TOOLUP_ACCEPT_UNSEALED_START outside a local
-    // loopback run, whether or not the composition declares a signed start.
+    // Refuse TOOLUP_ACCEPT_UNSEALED_START outside a local loopback run,
+    // judged on every address the listener binds, whether or not the
+    // composition declares a signed start.
     services.AddSingleton<ConfigValidation.IConfigValidator>(
         ServerBinding.UnsealedStartValidator(
+            listenPlan,
             ServerBinding.unsealedStartSet,
             (fun () -> ServerBinding.notLocalLoopback config)
         )
