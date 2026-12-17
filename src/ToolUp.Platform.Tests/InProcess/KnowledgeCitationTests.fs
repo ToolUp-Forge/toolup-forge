@@ -385,6 +385,114 @@ let private gateHarness () : ICitationDisclosureGateContract.CitationDisclosureG
     ]
 }
 
+// ── a passage cited on a publication page ────────────────────────────
+
+/// The reader role two publishing scopes' publications both name.
+let private boardReaders = "board-readers"
+
+/// The second publishing scope, whose publication names the same role.
+let private otherScope = "team-2"
+
+/// The `knowledge` kind as `withCollections` registers it, over the
+/// deployment's index, while the request in flight is `reader`'s, with
+/// `named` the publication readers `withCitedTo` names for the trading
+/// policies.
+let private publishedKind (reader: AccessContext) (named: PublicationReaderGrant list) : ICitableReferenceKind =
+    let services = ServiceCollection()
+    let ctx = DefaultHttpContext()
+    AccessContext.stamp ctx.Items reader
+
+    services.AddSingleton<IHttpContextAccessor>(
+        { new IHttpContextAccessor with
+            member _.HttpContext
+                with get () = ctx :> HttpContext
+                and set _ = ()
+        }
+    )
+    |> ignore
+
+    services.AddSingleton<KnowledgeCollectionSet>(set) |> ignore
+    services.AddSingleton<IBlobStorage>(storageWith documents) |> ignore
+    registerKind services |> ignore
+
+    if not named.IsEmpty then
+        registerCitedTo policies.Id named services |> ignore
+
+    services.BuildServiceProvider().GetRequiredService<ICitableReferenceKind>()
+
+/// The wording a read with no reader's locale is worded in.
+let private wording: NarrativeNoteWording = {
+    Translations = DeploymentTranslations.sdk.Translations
+    Locale = I18nDefaults.defaultFallback
+    Fallback = I18nDefaults.defaultFallback
+}
+
+/// The references withheld when `reader` reads, on the publication page of
+/// `scope` whose readers are `readers`, the latest narrative of a run that
+/// cites a passage of the trading policies, judged by the fact tier's
+/// citation gate over `kind`.
+let private withheldOnPage
+    (scope: string)
+    (readers: string list)
+    (kind: ICitableReferenceKind)
+    (reader: AccessContext)
+    =
+    async {
+        let store = InMemoryNarrativeStore() :> INarrativeStore
+
+        let! _ =
+            store.PublishTagged(
+                scope,
+                "trade",
+                None,
+                docOf [ Paragraph [ Metric("the trading policy", "trading.md", Some current) ] ],
+                [ "run:daily" ]
+            )
+
+        let gate = Doors.factTierGate (Doors.presetFacts Map.empty) [ kind ]
+
+        let publishing =
+            ScopeResolution.ofStorageScope {
+                ScopeId = scope
+                Container = "team-" + scope
+                Persist = true
+            }
+
+        match!
+            ToolUp.PublicRendering.PublicationRead.latestNarrative
+                wording
+                store
+                (Some(gate, Some publishing))
+                None
+                {
+                    Readers = readers
+                    PublishingScope = scope
+                }
+                "insights/latest"
+                "run:daily"
+                reader
+        with
+        | ToolUp.PublicRendering.PublicationNarrative.Served(_, _, withheld) -> return withheld |> List.map fst
+        | other -> return failtestf "the page was not served: %A" other
+    }
+
+/// A reader the host admits only as a publication's reader, holding
+/// `roles` from its identity provider and `grants` in the platform.
+let private readerOnly (roles: string list) (grants: PublicationReaderGrant list) : AccessContext = {
+    AccessContexts.forSubject (AuthenticatedUser "rhea") with
+        TokenRoles = roles
+        PublicationGrants = grants
+        Admission = ToolUp.Platform.Auth.PrincipalAdmission.PublicationReader
+}
+
+/// An application user who also holds the reader role.
+let private appUserReader: AccessContext = {
+    AccessContexts.forSubject (TeamMember("gina", teamId)) with
+        TokenRoles = [ boardReaders ]
+}
+
+let private grantOf (scope: string) (role: string) : PublicationReaderGrant = { PublishingScope = scope; Role = role }
+
 let tests =
     testList "Knowledge citations" [
 
@@ -1005,6 +1113,151 @@ let tests =
                     ""
 
                 Expect.hasLength (provider.GetServices<IGroundedNarrativeToolSource>() |> List.ofSeq) 1 "one source"
+            }
+        ]
+
+        testList "a passage cited on a publication page" [
+            testCaseAsync "a reader admitted only by the publication is not shown a passage nobody named it for"
+            <| async {
+                let reader = readerOnly [ boardReaders ] []
+                let! withheld = withheldOnPage teamId [ boardReaders ] (publishedKind reader []) reader
+                Expect.equal withheld [ current ] "the authenticated collection's passage is withheld"
+            }
+
+            testCaseAsync "an application user who also reads the publication is shown it, as at every other door"
+            <| async {
+                let! withheld = withheldOnPage teamId [ boardReaders ] (publishedKind appUserReader []) appUserReader
+
+                Expect.isEmpty withheld "a user of the application is judged by the collection's audience"
+            }
+
+            testCaseAsync "named for the page's scope and role, the reader holding it is shown the passage"
+            <| async {
+                let named = [ grantOf teamId boardReaders ]
+
+                for label, reader in
+                    [
+                        "the role from the identity provider", readerOnly [ boardReaders ] []
+                        "the role granted for the scope", readerOnly [] [ grantOf teamId boardReaders ]
+                    ] do
+                    let! withheld = withheldOnPage teamId [ boardReaders ] (publishedKind reader named) reader
+                    Expect.isEmpty withheld label
+            }
+
+            testCaseAsync
+                "one role over two publishing scopes: named for one, the other scope's readers are not shown it"
+            <| async {
+                // The worked case: both scopes' publications name the role, and the
+                // collection's owner named it for the first. A reader of the second
+                // holding the role, by either route, is not shown the passage.
+                let named = [ grantOf teamId boardReaders ]
+
+                for label, reader in
+                    [
+                        "the role from the identity provider", readerOnly [ boardReaders ] []
+                        "the role granted for the other scope", readerOnly [] [ grantOf otherScope boardReaders ]
+                    ] do
+                    let! withheld = withheldOnPage otherScope [ boardReaders ] (publishedKind reader named) reader
+                    Expect.equal withheld [ current ] label
+
+                // The falsifier: the same reader on the named scope's page is shown it.
+                let reader = readerOnly [ boardReaders ] []
+                let! onNamed = withheldOnPage teamId [ boardReaders ] (publishedKind reader named) reader
+                Expect.isEmpty onNamed "on the scope the collection names, the role admits"
+            }
+
+            testCaseAsync "a role named in another case, or one the reader does not hold, admits nobody"
+            <| async {
+                let reader = readerOnly [ boardReaders ] []
+
+                for label, named in
+                    [
+                        "another case", [ grantOf teamId "Board-Readers" ]
+                        "a role no page of the reader's uses", [ grantOf teamId "auditors" ]
+                    ] do
+                    let! withheld = withheldOnPage teamId [ boardReaders ] (publishedKind reader named) reader
+                    Expect.equal withheld [ current ] label
+            }
+
+            test "a kind built by hand judges a reader admitted only by the publication as well" {
+                let reader = readerOnly [ boardReaders ] []
+                let ctx = DefaultHttpContext()
+                AccessContext.stamp ctx.Items reader
+                let accessor = HttpContextAccessor()
+                accessor.HttpContext <- ctx
+
+                try
+                    let kind =
+                        KnowledgeCitableReferenceKind(set, Some(storageWith documents)) :> ICitableReferenceKind
+
+                    let withheld =
+                        withheldOnPage teamId [ boardReaders ] kind reader |> Async.RunSynchronously
+
+                    Expect.equal withheld [ current ] "no readers are named, so the passage is withheld"
+                finally
+                    accessor.HttpContext <- null
+            }
+
+            test "naming a reader admits it to no retrieval from the collection" {
+                let reader = readerOnly [ boardReaders ] [ grantOf teamId boardReaders ]
+
+                Expect.isFalse
+                    (KnowledgeCollection.admits reader KnowledgeCollectionAudience.Authenticated)
+                    "the collection's audience still refuses a reader admitted only by a publication"
+
+                Expect.isTrue
+                    (KnowledgeCollection.admits appUserReader KnowledgeCollectionAudience.Authenticated)
+                    "the falsifier: a user of the application is admitted"
+            }
+
+            test "readers no host could honour refuse the start, one refusal per fault" {
+                let scoped = {
+                    policies with
+                        Id = "scoped"
+                        Audience = KnowledgeCollectionAudience.Scope [ "analyst" ]
+                }
+
+                let collections = {
+                    set with
+                        Collections = scoped :: set.Collections
+                }
+
+                let services = ServiceCollection()
+                services.AddSingleton<KnowledgeCollectionSet>(collections) |> ignore
+
+                services
+                |> registerCitedTo "pricing" [ grantOf teamId boardReaders ]
+                |> registerCitedTo "scoped" [ grantOf teamId boardReaders ]
+                |> registerCitedTo teamDocuments.Id [ grantOf teamId boardReaders ]
+                |> registerCitedTo policies.Id [
+                    grantOf teamId boardReaders
+                    grantOf teamId boardReaders
+                    grantOf teamId "board readers"
+                    grantOf "team:1" boardReaders
+                ]
+                |> ignore
+
+                use provider = services.BuildServiceProvider()
+
+                let refusal =
+                    refusalOf (fun () ->
+                        for hosted in provider.GetServices<IHostedService>() do
+                            hosted.StartAsync(CancellationToken.None).GetAwaiter().GetResult())
+
+                for expected in
+                    [
+                        "'pricing', which the composition does not declare"
+                        "'scoped' names publication readers beside the audience"
+                        "'team-documents' names publication readers and holds the users' uploads"
+                        "names the reader 'board-readers' of 'team-1' twice"
+                        "names the reader 'board readers' of 'team-1', which is not a name"
+                        "names the reader 'board-readers' of 'team:1', which is not a name"
+                    ] do
+                    Expect.stringContains refusal expected expected
+
+                let untouched = ServiceCollection()
+                registerCitedTo policies.Id [] untouched |> ignore
+                Expect.equal untouched.Count 0 "no readers, no registration"
             }
         ]
     ]

@@ -1640,6 +1640,31 @@ let private collectionShapeFaults (doc: JsonElement) : (string * string) list = 
                 match stringArray "readers" n with
                 | Some(_ :: _ as readers) when List.forall isName readers && List.distinct readers = readers -> ()
                 | _ -> "readers", id
+
+        match prop "citedTo" n with
+        | None -> ()
+        | Some cited ->
+            if str "audience" n <> Some "authenticated" then
+                "cited-to-audience", id
+
+            if elements "sources" n |> List.exists (fun s -> str "kind" s = Some "uploads") then
+                "cited-to-uploads", id
+
+            let named = elements "citedTo" n
+
+            if cited.ValueKind <> JsonValueKind.Array || named.IsEmpty then
+                "cited-to-empty", id
+
+            let pairs = named |> List.map (fun e -> str "publishingScope" e, str "reader" e)
+
+            if
+                pairs
+                |> List.exists (fun (s, r) -> not (Option.exists isName s && Option.exists isName r))
+            then
+                "cited-to-name", id
+
+            if List.distinct pairs <> pairs then
+                "cited-to-twice", id
 ]
 
 /// §P4.93, as the id of each collection a composition without the knowledge-base layer carries.
@@ -1675,6 +1700,7 @@ let knowledgeCollectionFindings (p: Profile) (read: string -> JsonElement) : str
     ]
 
     let mutable carried = false
+    let mutable cited = false
     let refused = Collections.Generic.HashSet<string>()
 
     for e in vectorEntries p do
@@ -1717,12 +1743,22 @@ let knowledgeCollectionFindings (p: Profile) (read: string -> JsonElement) : str
             if accepted && List.contains "files" kinds && List.contains "uploads" kinds then
                 carried <- true
 
+            if
+                accepted
+                && nodesOfKind "knowledgeCollection" doc
+                   |> List.exists (prop "citedTo" >> Option.isSome)
+            then
+                cited <- true
+
     for rule in rules do
         if not (refused.Contains rule) then
             sprintf "no vector is refused as %s, so that rule went untested" rule
 
     if not carried then
         "no accepted vector declares both a files and an upload collection, so §P3.21 went untested"
+
+    if not cited then
+        "no accepted vector carries a collection's citedTo, so §P3.21's publication readers went untested"
 ]
 
 // ── 3g. a narrative's knowledge ──────────────────────────────────────
@@ -1799,14 +1835,44 @@ let private servedPages (n: JsonElement) : (string * string * string option) lis
         | None -> ()
 ]
 
+/// The publication readers an `authenticated` collection with no `uploads` source names in its `citedTo`, as
+/// (publishing scope, reader) pairs; none for any other collection.
+let private citedTo (collection: JsonElement) : Set<string * string> =
+    if
+        str "audience" collection = Some "authenticated"
+        && not (
+            elements "sources" collection
+            |> List.exists (fun s -> str "kind" s = Some "uploads")
+        )
+    then
+        elements "citedTo" collection
+        |> List.choose (fun e -> Option.map2 (fun s r -> s, r) (str "publishingScope" e) (str "reader" e))
+        |> Set.ofList
+    else
+        Set.empty
+
+/// Whether a passage of `collection` may be cited on `page`: never on a `public` one, and on a `publication`
+/// one only when the collection names every reader of the page for the page's publishing scope, exactly as
+/// written. A page of any other audience keeps the passage among the deployment's identified users.
+let private citableOn (collection: JsonElement) (page: JsonElement) : bool =
+    match str "audience" page with
+    | Some "public" -> false
+    | Some "publication" ->
+        match str "publishingScope" page, stringArray "readers" page with
+        | Some scope, Some(_ :: _ as readers) ->
+            let named = citedTo collection
+            readers |> List.forall (fun reader -> named.Contains(scope, reader))
+        | _ -> false
+    | _ -> true
+
 /// §P4.99, as (narrative id, entry): each read §P4.98 admits whose collection's audience does not
 /// admit every reader the narrative reaches.
 let private knowledgeForbiddenFaults (doc: JsonElement) : (string * string) list = [
     let citable = citableCollections doc
 
-    let pageAudience =
+    let pages =
         nodesOfKind "pageRef" doc
-        |> List.choose (fun p -> Option.map2 (fun id a -> id, a) (str "id" p) (str "audience" p))
+        |> List.choose (fun p -> str "id" p |> Option.map (fun id -> id, p))
         |> Map.ofList
 
     let narrativeOf =
@@ -1839,34 +1905,37 @@ let private knowledgeForbiddenFaults (doc: JsonElement) : (string * string) list
     for n, reads in knowledgeReads doc do
         let id = str "id" n |> Option.defaultValue "?"
 
-        let identifiedOnly =
+        let identifiedOnly (collection: JsonElement) =
             str "surface" n |> Option.exists inside.Contains
             && (servedPages n
-                |> List.forall (fun (page, _, _) ->
-                    pageAudience.TryFind page
-                    |> Option.forall (fun a -> a <> "public" && a <> "publication")))
+                |> List.forall (fun (page, _, _) -> pages.TryFind page |> Option.forall (citableOn collection)))
             && not (emailed.Contains id)
 
         for entry in reads do
-            match citable.TryFind entry |> Option.bind (str "audience") with
-            | None
-            | Some "public" -> ()
-            | Some "authenticated" when identifiedOnly -> ()
-            | Some _ -> id, entry
+            match citable.TryFind entry with
+            | None -> ()
+            | Some collection ->
+                match str "audience" collection with
+                | None
+                | Some "public" -> ()
+                | Some "authenticated" when identifiedOnly collection -> ()
+                | Some _ -> id, entry
 ]
 
 /// The two knowledge rules and §P4.24's `knowledgeReads` clause, executed over every vector. A vector
 /// refused under a knowledge rule must fail that rule and only it, a `narrative-malformed` vector fails
 /// neither knowledge rule, every other vector passes all three, and the accepted vectors must carry a
 /// narrative reading an `authenticated` collection inside the deployment, one reading a `public`
-/// collection at a surface that leaves it, one reading none beside one that reads, and one reading an
-/// `uploads` collection, so a vector accepted or refused for the wrong reason goes red.
+/// collection at a surface that leaves it, one reading none beside one that reads, one reading an
+/// `uploads` collection, and one reading an `authenticated` collection on a `publication` page, so a vector
+/// accepted or refused for the wrong reason goes red.
 let narrativeKnowledgeFindings (p: Profile) (read: string -> JsonElement) : string list = [
     let rules = [ "narrative-knowledge-undeclared"; "narrative-knowledge-forbidden" ]
     let mutable inside = false
     let mutable outside = false
     let mutable none = false
     let mutable uploads = false
+    let mutable published = false
     let refused = Collections.Generic.HashSet<string>()
 
     for e in vectorEntries p do
@@ -1922,6 +1991,19 @@ let narrativeKnowledgeFindings (p: Profile) (read: string -> JsonElement) : stri
                     if reads |> List.exists (uploadCollections doc).Contains then
                         uploads <- true
 
+                    let publicationPages =
+                        nodesOfKind "pageRef" doc
+                        |> List.filter (fun page -> str "audience" page = Some "publication")
+                        |> List.choose (str "id")
+                        |> Set.ofList
+
+                    if
+                        List.contains "authenticated" (audiences reads)
+                        && servedPages n
+                           |> List.exists (fun (page, _, _) -> publicationPages.Contains page)
+                    then
+                        published <- true
+
                 if
                     not (knowledgeReads doc).IsEmpty
                     && nodesOfKind "groundedNarrative" doc
@@ -1947,6 +2029,9 @@ let narrativeKnowledgeFindings (p: Profile) (read: string -> JsonElement) : stri
 
     if not uploads then
         "no accepted narrative reads an uploads collection, so §P4.98 went untested"
+
+    if not published then
+        "no accepted narrative reads an authenticated collection on a publication page, so §P4.99's named readers went untested"
 ]
 
 // ── 3h. a narrative's address ────────────────────────────────────────
@@ -9086,5 +9171,144 @@ let tests =
 
             for what, findings in planted do
                 Expect.isNonEmpty findings (sprintf "planting %s must be reported" what)
+        }
+
+        // ── a collection names the publication readers who may see it cited ──
+        test "a collection's publication readers: each attack on the named readers goes red" {
+            let p = load ()
+
+            // The cited-to vectors, edited as text in each place `edits` names, through `check`; every edit
+            // must land or the plant proves nothing.
+            let citedWith (check: Profile -> (string -> JsonElement) -> string list) (vector: string) edits =
+                check p (fun file ->
+                    if file.EndsWith("/" + vector + ".json") then
+                        edits
+                        |> List.fold
+                            (fun (text: string) (from: string, into: string) ->
+                                Expect.stringContains text from (sprintf "the plant must land in %s" vector)
+                                text.Replace(from, into))
+                            ((readVector p file).GetRawText())
+                        |> fun text -> JsonDocument.Parse(text).RootElement
+                    else
+                        readVector p file)
+
+            let accepted = "grounded-narrative-knowledge-cited-to"
+
+            let both =
+                "[{\"publishingScope\":\"board-pack\",\"reader\":\"board\"},{\"publishingScope\":\"board-pack\",\"reader\":\"directors\"}]"
+
+            let narrative = "{\"kind\":\"groundedNarrative\",\"displayName\":\"Daily insights\""
+
+            let planted = [
+                "a reader named in another case",
+                citedWith narrativeKnowledgeFindings accepted [ "\"reader\":\"directors\"", "\"reader\":\"Directors\"" ]
+                "a scope named in another case",
+                citedWith narrativeKnowledgeFindings accepted [
+                    "{\"publishingScope\":\"board-pack\",\"reader\":\"board\"}",
+                    "{\"publishingScope\":\"Board-Pack\",\"reader\":\"board\"}"
+                ]
+                "a role named that no page uses, in place of one a page does",
+                citedWith narrativeKnowledgeFindings accepted [ "\"reader\":\"directors\"", "\"reader\":\"auditors\"" ]
+                "the dated page read by a superset of the named roles",
+                citedWith narrativeKnowledgeFindings accepted [
+                    "\"readers\":[\"board\",\"directors\"],\"publishingScope\":\"board-pack\",\"view\":\"custom\",\"captures\"",
+                    "\"readers\":[\"board\",\"directors\",\"observers\"],\"publishingScope\":\"board-pack\",\"view\":\"custom\",\"captures\""
+                ]
+                "the permalink page read over another publishing scope",
+                citedWith narrativeKnowledgeFindings accepted [
+                    "\"route\":\"board/by-id/{id}\",\"audience\":\"publication\",\"readers\":[\"board\",\"directors\"],\"publishingScope\":\"board-pack\"",
+                    "\"route\":\"board/by-id/{id}\",\"audience\":\"publication\",\"readers\":[\"board\",\"directors\"],\"publishingScope\":\"committee-pack\""
+                ]
+                "the narrative's digest of the same narrative, sent by email",
+                citedWith narrativeKnowledgeFindings accepted [
+                    narrative,
+                    "{\"kind\":\"reportProducer\",\"displayName\":\"Brief\",\"narrative\":\"daily-insights\",\"id\":\"brief\",\"children\":[]},{\"kind\":\"standingSubscription\",\"producer\":\"brief\",\"digest\":{\"sections\":[\"summary\"],\"maxCharacters\":\"2000\"},\"id\":\"daily-brief\",\"children\":[]},"
+                    + narrative
+                ]
+                "the narrative exported beside its pages",
+                citedWith narrativeKnowledgeFindings accepted [
+                    "\"surface\":\"narrativePublication\"", "\"surface\":\"export\""
+                ]
+                "the collection's audience later changed to scope",
+                citedWith narrativeKnowledgeFindings accepted [
+                    "\"audience\":\"authenticated\",\"citedTo\"",
+                    "\"audience\":\"scope\",\"roles\":[\"analyst\"],\"citedTo\""
+                ]
+                "the collection's audience later changed to scope, as a malformed collection",
+                citedWith knowledgeCollectionFindings accepted [
+                    "\"audience\":\"authenticated\",\"citedTo\"",
+                    "\"audience\":\"scope\",\"roles\":[\"analyst\"],\"citedTo\""
+                ]
+                "the collection's audience later changed to publication",
+                citedWith knowledgeCollectionFindings accepted [
+                    "\"audience\":\"authenticated\",\"citedTo\"",
+                    "\"audience\":\"publication\",\"readers\":[\"board\"],\"publishingScope\":\"board-pack\",\"citedTo\""
+                ]
+                "the named readers dropped from the accepted vector",
+                citedWith narrativeKnowledgeFindings accepted [ ",\"citedTo\":" + both, "" ]
+                "the named readers moved onto an uploads collection the narrative reads",
+                citedWith narrativeKnowledgeFindings accepted [
+                    "\"sources\":[{\"kind\":\"files\",\"files\":[{\"source\":\"knowledge/policies/trading.md\",\"contentHash\":\"sha256:c818837d2740cff0d58e691fcd84be8db83945d97c8e2d5ff2f7de902afec3ab\"}]}]",
+                    "\"sources\":[{\"kind\":\"uploads\",\"container\":\"team-documents\"}]"
+                ]
+                "the reader-unnamed vector with both readers named",
+                citedWith narrativeKnowledgeFindings "reject-narrative-knowledge-cited-to-reader-unnamed" [
+                    "\"citedTo\":[{\"publishingScope\":\"board-pack\",\"reader\":\"board\"}]", "\"citedTo\":" + both
+                ]
+                "the public-page vector with its page made a publication",
+                citedWith narrativeKnowledgeFindings "reject-narrative-knowledge-cited-to-public-page" [
+                    "\"route\":\"board/latest\",\"audience\":\"public\"",
+                    "\"route\":\"board/latest\",\"audience\":\"publication\",\"readers\":[\"board\",\"directors\"],\"publishingScope\":\"board-pack\""
+                ]
+                "the uploads vector with its named readers on a files collection",
+                citedWith knowledgeCollectionFindings "reject-knowledge-collection-cited-to-uploads" [
+                    "\"kind\":\"uploads\",\"container\":\"team-documents\"}],\"audience\":\"authenticated\",\"citedTo\"",
+                    "\"kind\":\"files\",\"files\":[{\"source\":\"knowledge/team.md\",\"contentHash\":\"sha256:c818837d2740cff0d58e691fcd84be8db83945d97c8e2d5ff2f7de902afec3ab\"}]}],\"audience\":\"authenticated\",\"citedTo\""
+                ]
+            ]
+
+            for what, findings in planted do
+                Expect.isNonEmpty findings (sprintf "planting %s must be reported" what)
+        }
+
+        test "a collection's publication readers: every 8.17 vector keeps its bytes and its verdict" {
+            // Every vector the manifest held at 8.17 is unchanged, byte for byte, and judged as before: the rules
+            // that read citedTo find nothing new in a composition that carries none.
+            let p = load ()
+
+            let added =
+                set [
+                    "grounded-narrative-knowledge-cited-to"
+                    "reject-narrative-knowledge-cited-to-reader-unnamed"
+                    "reject-narrative-knowledge-cited-to-none-named"
+                    "reject-narrative-knowledge-cited-to-other-scope"
+                    "reject-narrative-knowledge-cited-to-page-superset"
+                    "reject-narrative-knowledge-cited-to-public-page"
+                    "reject-knowledge-collection-cited-to-beside-scope"
+                    "reject-knowledge-collection-cited-to-uploads"
+                    "reject-knowledge-collection-cited-to-empty"
+                    "reject-knowledge-collection-cited-to-twice"
+                    "reject-knowledge-collection-cited-to-not-a-name"
+                ]
+
+            let earlier =
+                vectorEntries p
+                |> List.filter (fun e ->
+                    str "id" e
+                    |> Option.forall (fun id -> not (added.Contains(id.Substring(id.IndexOf '/' + 1)))))
+
+            Expect.isNonEmpty earlier "the 8.17 vectors are read"
+
+            for e in earlier do
+                let doc = readVector p (str "file" e |> Option.defaultValue "")
+                let id = str "id" e |> Option.defaultValue "?"
+
+                Expect.isEmpty
+                    [
+                        for n in nodesOfKind "knowledgeCollection" doc do
+                            if (prop "citedTo" n).IsSome then
+                                n
+                    ]
+                    (sprintf "%s carries no citedTo, so it is a composition 8.17 could write" id)
         }
     ]

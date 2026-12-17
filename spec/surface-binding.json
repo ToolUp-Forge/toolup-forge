@@ -1,6 +1,6 @@
 {
   "profile": "server-app-host",
-  "profileVersion": "8.17",
+  "profileVersion": "8.18",
   "note": "forge's binding of the profile's registered tokens to its own composable surface. Not part of the wire format and not normative for any other evaluator: a token is a wire spelling, and this file says which forge type, field or builder each one reduces to. It also names the parts of forge's reflected surface the profile deliberately does not register, each with its reason, so a forge release that grows its surface fails the surface check until the profile either registers the addition or says here why it does not.",
   "bases": {
     "serverApp": { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.ServerApp" },
@@ -276,6 +276,12 @@
         "assembly": "ToolUp.KnowledgeBase.Server",
         "type": "ToolUp.KnowledgeBase.Server.KnowledgeCollections.KnowledgeCollectionAudience",
         "member": "NewPublication"
+      },
+      "citedTo": {
+        "reducesTo": "The publication readers a passage of the collection may be cited to, given to AICompose.withCitedTo as one PublicationReaderGrant per object, its scope the identifier the deployment binds the scope's name to. The knowledge citation kind withholds a passage of an authenticated collection from a reader admitted only by a publication unless one of them names the page's scope and a role the reader holds; it admits nobody to retrieval.",
+        "assembly": "ToolUp.KnowledgeBase.Server",
+        "type": "ToolUp.KnowledgeBase.Server.AICompose",
+        "member": "withCitedTo"
       }
     },
     "compose": [
