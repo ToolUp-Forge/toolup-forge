@@ -1204,10 +1204,12 @@ module FactBrowseSlice =
 #endif
 
     /// A figure the slice derives (the population mean) rendered with a
-    /// metric's display format. On .NET it is exactly
-    /// `d.ToString(format, InvariantCulture)`, the server's own rendering.
+    /// metric's display format, which names no unit. On .NET it is
+    /// `d.ToString(format, InvariantCulture)`, except that a currency format
+    /// `C<k>` reads as `N<k>`: with no currency to read, a currency format
+    /// shows the number and no symbol, never the invariant culture's `¤`.
     /// Under Fable, whose decimal has no format support, the standard
-    /// fixed-point specifiers `N<k>`, `F<k>` and `P<k>` (and the blank
+    /// fixed-point specifiers `N<k>`, `F<k>`, `C<k>` and `P<k>` (and the blank
     /// format) are rendered to the same text, rounding half away from zero
     /// as .NET does; any other format renders the decimal verbatim.
     let renderDerived (format: string) (d: decimal) : string =
@@ -1257,7 +1259,7 @@ module FactBrowseSlice =
             string d
         else
             match spec.[0], precision spec with
-            | ('N' | 'n'), Some k -> fixedPoint true k d
+            | ('N' | 'n' | 'C' | 'c'), Some k -> fixedPoint true k d
             | ('F' | 'f'), Some k -> fixedPoint false k d
             | ('P' | 'p'), Some k -> fixedPoint true k (d * 100m) + " %"
             | _ -> string d
@@ -1265,7 +1267,15 @@ module FactBrowseSlice =
         if System.String.IsNullOrWhiteSpace format then
             d.ToString System.Globalization.CultureInfo.InvariantCulture
         else
-            d.ToString(format, System.Globalization.CultureInfo.InvariantCulture)
+            let spec = format.Trim()
+
+            let spec =
+                if spec.[0] = 'C' || spec.[0] = 'c' then
+                    "N" + spec.Substring 1
+                else
+                    spec
+
+            d.ToString(spec, System.Globalization.CultureInfo.InvariantCulture)
 #endif
 
     // ── The codec ────────────────────────────────────────────────

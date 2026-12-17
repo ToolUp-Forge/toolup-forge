@@ -1495,6 +1495,37 @@ at the precision the rendering states, so a `C0` money metric verifies exactly a
 custom format such as `"£#,##0"` is no longer needed to show the symbol; `C0` / `C2` say the same and
 name the currency in the unit, where every door can read it.
 
+### A view's figure renders as its metric's Facts do
+
+A view's drawn column (a series read through `FactSeriesQuery.View`, the table or chart a render tool
+projects from it, and the re-check a `view:` citation is held to) renders by the same routine: when the
+metric registry holds a metric of the column's name, a point renders as a Fact of that metric renders
+(`FactRendering.renderFor`), so a `GBP` revenue column under `C0` reads `£71,760` through a view as it
+does through its Facts. The series' `DisplayFormat` is that metric's format.
+
+- **A column the view computes** (an average ticket, a share) is declared by registering a metric of
+  its name, with its unit and format, beside the deployment's other metrics: `ticket` registered as
+  `GBP` under `C2` reads `£250.06`. The view's column list carries only a name and a description, and
+  the dataset model's walk knows a computed column's unit but no format, so the registration is the
+  place that already declares both. A computed column nothing registers reads exactly as before, the
+  value verbatim; its currency is never inferred from the columns it is computed from.
+- **With no registry to read** (`ViewRegistry.series`, `ViewRegistry.recheck` and `seriesOf`, called
+  with a slice reader alone) the column renders under its table metric's format with no unit:
+  `FactBrowseSlice.renderDerived`, where a `C` format shows the number and no symbol (`71,760`), never
+  the invariant culture's `¤`. The browse and the `view:` kind read the registry, so they show the
+  currency.
+- **Server and browser agree.** A view's figure reaches the browser as the server's text. A figure the
+  browser derives itself (a slice's population mean) renders with `renderDerived`, which renders a `C`
+  format as `N` on .NET and under Fable alike: the slice names a metric's format, not its unit.
+- **Citations hold.** A narrative issued while a view figure read `¤71,760` still grounds: the gate
+  compares a stated figure with the point's value (`£`, `¤` or a code before the digits all read as
+  a currency), the doors past publication admit it, and its certificate, which sealed the old text,
+  still verifies. No value, reference or verdict changes.
+
+A host that worked round the `¤` (a custom `"£#,##0"` format on the table metric, or a text
+replacement on the series' renderings) removes it: declare the metric's unit as the currency code and
+its format as `C0` / `C2`, and register a metric for each computed column that is money.
+
 ## Fact vs result vs model artifact
 
 The fact store sits **above** the analysis-result and model-artifact

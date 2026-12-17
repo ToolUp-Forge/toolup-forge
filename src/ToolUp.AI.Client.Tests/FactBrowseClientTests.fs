@@ -1171,6 +1171,8 @@ let private sliceTests =
             Expect.equal (FactBrowseSlice.renderDerived "F1" 2.25m) "2.3" "F1"
             Expect.equal (FactBrowseSlice.renderDerived "P1" 0.1234m) "12.3 %" "P1"
             Expect.equal (FactBrowseSlice.renderDerived "" 3.5m) "3.5" "verbatim"
+            Expect.equal (FactBrowseSlice.renderDerived "C0" 71760m) "71,760" "C0, no unit: no symbol"
+            Expect.equal (FactBrowseSlice.renderDerived "C2" 71760.5m) "71,760.50" "C2, no unit: no symbol"
 
         testCase "inside the slice a page, a metric or a prefix costs no server read"
         <| fun _ ->
