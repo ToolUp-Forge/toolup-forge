@@ -114,6 +114,7 @@ let private fakeApi: IFactBrowseApi = {
     GetFact = fun _ -> noCall ()
     QuerySeries = fun _ -> noCall ()
     QuerySlice = fun _ -> noCall ()
+    QueryCoverage = fun _ -> noCall ()
 }
 
 /// The expected value of a call: its proxy and reply take no part in

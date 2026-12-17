@@ -114,6 +114,7 @@ let private fakeApi: IFactBrowseApi = {
     GetFact = fun _ -> noCall ()
     QuerySeries = fun _ -> noCall ()
     QuerySlice = fun _ -> noCall ()
+    QueryCoverage = fun _ -> noCall ()
 }
 
 let private step (msg: Msg) (model: Model) = updateWith fakeApi msg model |> fst

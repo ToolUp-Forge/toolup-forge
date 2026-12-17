@@ -911,6 +911,42 @@ module FactBrowseHandler =
                         | _ -> return Error(sprintf "Run '%s' did not commit, so it has no movers." runId)
         }
 
+    /// The population read a page of a drill-down of `table` makes, for a
+    /// ranking `topK` deep, read at `asOf` (`None`: the current heads).
+    let private pageQuery
+        (deps: FactBrowseDeps)
+        (table: FactTableDefinition)
+        (request: FactRowQuery)
+        (topK: int)
+        (asOf: DateTime option)
+        : PopulationQuery =
+        let level =
+            deps.Registry
+            |> Option.bind (fun r -> r.TryGetSubject table.Hierarchy)
+            |> Option.bind (fun subject -> FactTableDefinition.levelDepth subject table.Level)
+
+        {
+            Metric = MetricRef request.Metric
+            Hierarchy = table.Hierarchy
+            Level = level
+            PathPrefix =
+                if List.isEmpty request.SubjectPrefix then
+                    None
+                else
+                    Some request.SubjectPrefix
+            PathAnyOf = None
+            PathExclude = None
+            PeriodOverlaps = None
+            Threshold = None
+            Ordering =
+                match request.Direction with
+                | TopOfRanking -> Descending
+                | BottomOfRanking -> Ascending
+            TopK = topK
+            AsOf = asOf
+            Methods = OneMethod(tableMethod table)
+        }
+
     /// One page of a drill-down of `table`, read at `asOf` (`None`: the
     /// current heads).
     let private rankedPage
@@ -928,32 +964,7 @@ module FactBrowseHandler =
             let windowEnd = windowStart + size
             let ceiling = PopulationQuery.MaxTopK
 
-            let level =
-                deps.Registry
-                |> Option.bind (fun r -> r.TryGetSubject table.Hierarchy)
-                |> Option.bind (fun subject -> FactTableDefinition.levelDepth subject table.Level)
-
-            let query: PopulationQuery = {
-                Metric = MetricRef request.Metric
-                Hierarchy = table.Hierarchy
-                Level = level
-                PathPrefix =
-                    if List.isEmpty request.SubjectPrefix then
-                        None
-                    else
-                        Some request.SubjectPrefix
-                PathAnyOf = None
-                PathExclude = None
-                PeriodOverlaps = None
-                Threshold = None
-                Ordering =
-                    match request.Direction with
-                    | TopOfRanking -> Descending
-                    | BottomOfRanking -> Ascending
-                TopK = max 1 (min windowEnd ceiling)
-                AsOf = asOf
-                Methods = OneMethod(tableMethod table)
-            }
+            let query = pageQuery deps table request (max 1 (min windowEnd ceiling)) asOf
 
             // The page's own read for this top-k: one gate call over every
             // rankable member of the population, so the magnitude
@@ -1050,6 +1061,44 @@ module FactBrowseHandler =
                         | Some refusal -> return Error refusal
                         | None ->
                             return! rankedPage deps scope principal table request (Some(FactBrowseApi.closeOfDay day))
+        }
+
+    /// The periods the population of a drill-down covers: the page's own
+    /// `Population.PeriodFrom` and `PeriodTo`, refused where the page is
+    /// refused. A store that records the coverage of the current population
+    /// answers it without the ranking (`IFactCoverageRead`, through any
+    /// decorator above it); every other
+    /// question is answered by reading the page.
+    let queryCoverage
+        (deps: FactBrowseDeps)
+        (scope: ResolvedScope)
+        (principal: string)
+        (request: FactRowQuery)
+        : Async<Result<FactCoverage, string>> =
+        async {
+            let covered (from: DateTime option) (until: DateTime option) = {
+                TableId = request.TableId
+                Metric = request.Metric
+                SubjectPrefix = request.SubjectPrefix
+                PeriodFrom = from
+                PeriodTo = until
+            }
+
+            let! recorded = async {
+                match request.AsOfDay, declared deps request.TableId with
+                | None, Ok table when List.contains request.Metric (FactTableDefinition.metrics table) ->
+                    return! FactCoverageRead.over deps.Store scope (pageQuery deps table request 1 None)
+                | _ -> return None
+            }
+
+            match recorded with
+            | Some range -> return Ok(covered (Option.map fst range) (Option.map snd range))
+            | None ->
+                let! page = queryRows deps scope principal request
+
+                return
+                    page
+                    |> Result.map (fun page -> covered page.Population.PeriodFrom page.Population.PeriodTo)
         }
 
     /// One fact by id and its supersession chain, each step gated. A fact
@@ -2298,6 +2347,7 @@ module FactBrowseHandler =
         GetFact = getFact deps scope principal
         QuerySeries = querySeries deps scope principal
         QuerySlice = querySlice deps scope principal
+        QueryCoverage = queryCoverage deps scope principal
     }
 
     // ── HttpContext adapter ──────────────────────────────────────
@@ -2325,6 +2375,7 @@ module FactBrowseHandler =
             GetFact = fun _ -> refusal ()
             QuerySeries = fun _ -> refusal ()
             QuerySlice = fun _ -> refusal ()
+            QueryCoverage = fun _ -> refusal ()
         }
 
     /// The browse dependencies the request's composition holds, or `None`

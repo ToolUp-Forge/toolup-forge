@@ -1327,3 +1327,40 @@ table's own columns, so a key an earlier step renamed is refused rather than gue
 outputs, and the evaluator binds the parameters and evaluates the pipeline over the gated slice of the view's table and
 the tables it joins, as `evaluate_pipeline` does. The tool is `view_<id>`, listed in the method profile, and its answer
 names the view, its version, the pipeline hash and the model hash. There is no separate tool for running a view.
+
+## The latest covered day of a drill-down
+
+A report that names no day first asks which day is the latest its table covers. That is the
+population's period coverage (`Population.PeriodFrom` and `PeriodTo` on a `FactRowPage`), and
+`IFactBrowseApi.QueryCoverage` answers it alone: a `FactRowQuery` in, a `FactCoverage` out, the same
+two dates the page for that query reports and the same refusal where the page is refused. Coverage is
+existence-level, so it rides whatever the gate withholds of the members, on the page as here.
+
+**What it costs.** Over a delegated table whose current head records its periods (a period index, or
+the head's own period list), a read of the whole current population (no subject prefix, no day named)
+is answered from the head and its index root: two blobs, at 14 days of history or at 365. It is
+answered there only when the head shows every row holding a comparable value in the metric's column,
+because the head's coverage is every row's and the population's is only those rows'. Every other read
+(a prefix, a day named, a column some rows lack, a table stored before its rows were kept by period, a
+store that is not delegated) is answered by reading the page, so its answer is the page's by
+construction. The coverage-narrative decorator (`FactsComposeOptions.CoverageNarratives`) composed above
+the delegated store forwards the read to it, so a host that composes both pays the same. A fault in a
+blob the head read does not open (a run record, a provenance, a chunk) does
+not refuse the coverage read; a fault in the head or its index root does.
+
+**What the ranking page costs.** The page itself must read every value of the population, since a
+ranking over the whole history consults the whole history: one chunk per delivered period, read once
+per read. What it no longer reads for every row is what the rows were minted with. The summary needs
+only each row's method, which only an imported run's provenance changes, so one listing of the kept
+provenances replaces a provenance read per writer (a computed run keeps none). The ids the ranking's
+tiebreak and the answered rows need are computed only for the rows ranked at or above the page's last
+value, ties included, so the run records read are those rows' writers. The bound for one population
+read of depth `k` over `D` delivered periods written by `R` runs is:
+
+- chunks: `D`, and the head and index root;
+- provenance: one listing, and the blob of each imported run among the writers;
+- run records: the writers of the rows ranked at or above the `k`-th value, at most `R`.
+
+A browse page judges a population of at most `PopulationQuery.MaxTopK` comparable members whole, so it
+reads such a population a second time at that depth, and then every writer's record. The ranking, the
+summary and the rows answered are the read over every row's id, unchanged.

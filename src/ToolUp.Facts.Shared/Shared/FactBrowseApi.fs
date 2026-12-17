@@ -366,6 +366,24 @@ type FactRowPage = {
     Population: FactPopulationView
 }
 
+/// The periods one metric of one table covers, for the population a
+/// drill-down of the same question ranks: exactly the `PeriodFrom` and
+/// `PeriodTo` of that page's `Population`, refused where the page is
+/// refused. Coverage is existence-level and rides whatever the viewer may
+/// see of the members, as it does on the page.
+type FactCoverage = {
+    /// The table read.
+    TableId: string
+    /// The metric whose population is covered.
+    Metric: string
+    /// The subject prefix applied.
+    SubjectPrefix: string list
+    /// Earliest period start of the population. `None` when it is empty.
+    PeriodFrom: DateTime option
+    /// Latest period end of the population. `None` when it is empty.
+    PeriodTo: DateTime option
+}
+
 /// One step of a fact's supersession chain the viewer may see.
 type FactChainEntry = {
     /// The fact's id.
@@ -768,6 +786,13 @@ type IFactBrowseApi = {
     /// naming the cap, when it would exceed `FactBrowseApi.MaxSliceCells`.
     [<RequiresClaim "scope">]
     QuerySlice: FactSliceQuery -> Async<Result<FactSlice, string>>
+    /// The periods the population of a drill-down covers, without the
+    /// ranking: the page's `Population.PeriodFrom` and `PeriodTo` for the
+    /// same query (its direction and paging aside), refused where the page
+    /// is. Over a table that records its coverage, it costs the same however
+    /// long the table's history is.
+    [<RequiresClaim "scope">]
+    QueryCoverage: FactRowQuery -> Async<Result<FactCoverage, string>>
 }
 
 /// Constants and helpers of the fact browse contract.
