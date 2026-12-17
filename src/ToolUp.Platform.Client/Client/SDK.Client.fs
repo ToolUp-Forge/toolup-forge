@@ -555,7 +555,8 @@ module Client =
     /// means the first mutating Remoting call carries the header. No
     /// added cost under `NoSecurityHardening` — the same fetch runs
     /// eagerly at startup regardless, and `ensure` short-circuits once
-    /// the token is cached.
+    /// the token is cached or the server has said (204) that tokens are
+    /// not in use.
     let private withCsrf (loader: Async<'T>) : Async<'T> = async {
         do! CsrfClient.ensure ()
         return! loader
@@ -4319,18 +4320,15 @@ module Client =
         // stamped response header (modulo proxy mangling).
         RemotingInterceptors.install correlationGetter
 
-        // Phase 9j — pre-fetch the per-session CSRF token so the
-        // request-guard can attach it to the first mutating call.
-        // Skipped in anonymous-only deployments (no sessions → no
-        // per-session CSRF token → the server doesn't mount
-        // `/api/csrf-token`, so the prefetch would surface as a
-        // benign-but-noisy 404 plus a request-guard warn-once on
-        // every boot). In every other shape the prefetch is a no-op
-        // against a `NoSecurityHardening` server (the route 404s,
-        // the cache stays empty). Phase 66 Stream B.8 — gate flipped
-        // from `config.Mode = Anonymous` to `not requiresAnyAuth`;
-        // mixed-mode deployments with any authenticated surface
-        // present prefetch (the authenticated path needs the token).
+        // Pre-fetch the CSRF token so the request-guard can attach it
+        // to the first mutating call. Skipped in anonymous-only
+        // deployments (no sessions, so no token is ever needed and
+        // anonymous-admitting routes are exempt from the server's
+        // check). Against a `NoSecurityHardening` server the endpoint
+        // answers 204: the guard then attaches nothing and logs
+        // nothing. Mixed-mode deployments with any authenticated
+        // surface present prefetch (the authenticated path needs the
+        // token).
         if ClientConfig.requiresAnyAuth config then
             CsrfClient.prefetch ()
 

@@ -537,14 +537,20 @@ let buildRouteHandlers
         )
     ]
 
-    // Phase 9j — `GET /api/csrf-token`. Mounted only when hardening is
-    // opted in; `NoSecurityHardening` produces an empty list so the
-    // path 404s from the Giraffe terminal middleware (the client
-    // pre-fetch tolerates the absence — its cache stays empty and no
-    // header is attached, preserving today's behaviour).
+    // `GET /api/csrf-token`. Always mounted. With hardening
+    // opted in it mints a token; under `NoSecurityHardening` it answers
+    // `204 No Content` with no body, no cookie and no caching, which the
+    // client reads as "tokens are not in use here" — no header, no
+    // warning. It changes no check: `CsrfMiddleware` decides from the
+    // posture alone.
     let csrfTokenRoutes: HttpHandler list =
         match config.SecurityPosture.SecurityHardening with
-        | NoSecurityHardening -> []
+        | NoSecurityHardening -> [
+            GET
+            >=> route Csrf.TokenPath
+            >=> setHttpHeader "Cache-Control" "no-store"
+            >=> Successful.NO_CONTENT
+          ]
         | _ -> [ Csrf.tokenRoute ]
 
     // Phase 133 — BFF-style server-set auth-cookie reflection endpoint

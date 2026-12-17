@@ -6,18 +6,15 @@ open Expecto
 // ─── CSRF prefetch must be skipped in anonymous-only client deployments ──
 //
 // `SDK.Client.installRequestSeam` originally called `CsrfClient.prefetch ()`
-// unconditionally as part of every composed app's boot. In an anonymous-
-// only deployment (`Surfaces = [ SurfaceProfile.anonymous ]`) the server
-// doesn't mount the `/api/csrf-token` route (no sessions → no per-session
-// CSRF token), so the prefetch surfaces as a `GET /api/csrf-token → 404`
-// in DevTools plus a request-guard "boot prefetch normally wins" warn-once
-// log on every boot. The 404 is benign — the cache stays empty, the
-// no-token branch of the request guard is the correct shape for state-
-// changing anonymous requests — but the call is dead code on that path
-// and the console noise drowns out real defects in anonymous-only
-// apps.
+// unconditionally as part of every composed app's boot. An anonymous-only
+// deployment (`Surfaces = [ SurfaceProfile.anonymous ]`) has no sessions,
+// so it never needs a token: anonymous-admitting routes are exempt from the
+// server's check, and the request is dead code on that path. (The token
+// endpoint itself is always mounted, and answers 204 when tokens are not
+// in use; the client test pack `CsrfClientTests` pins how the guard reads
+// that answer.)
 //
-// Phase 66 Stream B.8 — the gate now reads `ClientConfig.requiresAnyAuth`
+// The gate reads `ClientConfig.requiresAnyAuth`
 // and skips prefetch when no authenticated surface is declared; mixed-mode
 // deployments with an authenticated surface alongside the anonymous one
 // still prefetch (the authenticated path needs the token). CSRF-enabled
@@ -68,9 +65,8 @@ let tests =
                 contents
                 canonicalGate
                 "installRequestSeam must gate CsrfClient.prefetch on ClientConfig.requiresAnyAuth. \
-                 Anonymous-only deployments have no sessions and the server does not mount /api/csrf-token, \
-                 so the unconditional prefetch surfaces as a benign-but-noisy 404 plus a \
-                 request-guard warn-once on every boot."
+                 Anonymous-only deployments have no sessions and never need a CSRF token, \
+                 so an unconditional prefetch is a request with nothing to fetch on every boot."
         }
 
         test "SDK.Client.fs body has exactly one CsrfClient.prefetch invocation (excludes doc-comments)" {
@@ -85,7 +81,7 @@ let tests =
 
             // Defence-in-depth: even if a future edit reshuffled the gate
             // into a form the exact-line check missed, an unguarded second
-            // call site would surface here. The Phase 9j / 13a docstrings
+            // call site would surface here. Doc comments
             // legitimately reference `CsrfClient.prefetch` as historical
             // context; the line-by-line scan strips those commented lines
             // first.
