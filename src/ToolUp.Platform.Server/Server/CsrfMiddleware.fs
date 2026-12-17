@@ -138,20 +138,6 @@ module Csrf =
                 return! next ctx
         }
 
-    /// `GET /api/csrf-token` on a deployment without security hardening:
-    /// `204 No Content`, no body, no cookie, not cached. It says tokens
-    /// are not in use here, so the client neither attaches one nor warns
-    /// that it has none. It changes no check: `CsrfMiddleware` decides
-    /// from the posture alone, exactly as before.
-    let notInUseRoute: HttpHandler =
-        GET
-        >=> route TokenPath
-        >=> fun next ctx -> task {
-            ctx.Response.StatusCode <- 204
-            ctx.Response.Headers["Cache-Control"] <- "no-store"
-            return! next ctx
-        }
-
     /// True when this request must carry a valid CSRF token. Phase
     /// 66 Stream A.6 — the carve-out is derived from
     /// `SurfaceRequirementRegistry`: routes whose admit set contains

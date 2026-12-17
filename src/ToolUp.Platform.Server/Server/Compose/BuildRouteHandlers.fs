@@ -539,11 +539,18 @@ let buildRouteHandlers
 
     // `GET /api/csrf-token`. Always mounted. With hardening
     // opted in it mints a token; under `NoSecurityHardening` it answers
-    // `204 No Content` with no token and no cookie, which the client
-    // reads as "tokens are not in use here" — no header, no warning.
+    // `204 No Content` with no body, no cookie and no caching, which the
+    // client reads as "tokens are not in use here" — no header, no
+    // warning. It changes no check: `CsrfMiddleware` decides from the
+    // posture alone.
     let csrfTokenRoutes: HttpHandler list =
         match config.SecurityPosture.SecurityHardening with
-        | NoSecurityHardening -> [ Csrf.notInUseRoute ]
+        | NoSecurityHardening -> [
+            GET
+            >=> route Csrf.TokenPath
+            >=> setHttpHeader "Cache-Control" "no-store"
+            >=> Successful.NO_CONTENT
+          ]
         | _ -> [ Csrf.tokenRoute ]
 
     // Phase 133 — BFF-style server-set auth-cookie reflection endpoint
