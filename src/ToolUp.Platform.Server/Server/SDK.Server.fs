@@ -1238,6 +1238,19 @@ let compose (plan: CompositionPlan) =
     )
     |> ignore
 
+    // Refuse TOOLUP_ACCEPT_UNSEALED_START outside a local loopback run,
+    // judged on every address the listener binds, whether or not the
+    // composition declares a signed start.
+    services.AddSingleton<ConfigValidation.IConfigValidator>(
+        ServerBinding.UnsealedStartValidator(
+            listenPlan,
+            ServerBinding.unsealedStartSet,
+            (fun () -> ServerBinding.notLocalLoopback config)
+        )
+        :> ConfigValidation.IConfigValidator
+    )
+    |> ignore
+
     // First-party CSP contributors (extracted to
     // `ComposeHealthSmoke.registerFirstPartyCspContributors`).
     registerFirstPartyCspContributors services config

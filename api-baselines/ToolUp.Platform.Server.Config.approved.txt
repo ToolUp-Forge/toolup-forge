@@ -592,6 +592,7 @@ ToolUp.Platform.Config.ServerBinding.configuredBindAddress(ToolUp.Platform.Serve
 ToolUp.Platform.Config.ServerBinding.deployedSignals(ToolUp.Platform.ServerConfig, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String]]) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.Platform.Config.ServerBinding.envValue(System.String) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
 ToolUp.Platform.Config.ServerBinding.isLoopbackUrl(System.String) : System.Boolean
+ToolUp.Platform.Config.ServerBinding.notLocalLoopback(ToolUp.Platform.ServerConfig) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.Platform.Config.ServerBinding.parseBindAddress(System.String) : Microsoft.FSharp.Core.FSharpResult`2[System.String, System.String]
 ToolUp.Platform.Config.ServerBinding.resolve(Microsoft.Extensions.Configuration.IConfiguration, Microsoft.FSharp.Core.FSharpOption`1[System.String], System.String) : ToolUp.Platform.Config.ServerBinding+ListenPlan
 ToolUp.Platform.Config.ServerBinding+ListenPlan (class)

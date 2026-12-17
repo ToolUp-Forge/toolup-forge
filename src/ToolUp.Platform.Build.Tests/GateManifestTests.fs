@@ -205,7 +205,7 @@ let tests =
 
         test "the pack view is the Local pack rows, and a row that reads nothing is in the pure lane" {
             let packs = Gate.packs rows
-            Expect.equal packs.Length 49 "forty-nine packs run locally"
+            Expect.equal packs.Length 50 "fifty packs run locally"
 
             for row in rows do
                 match row.Kind with

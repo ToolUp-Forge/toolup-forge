@@ -81,8 +81,10 @@ let makeApi<'impl> (api: HttpContext -> 'impl) =
 ///
 /// Denials raise `UnauthorizedAccessException`; the error handler
 /// answers it as a refusal (`Errors.refusal`), so the call is HTTP 403 with
-/// the access-denied message as the propagated error. Teams with no permission config configured still
-/// see every module (empty map = unrestricted — opt-in RBAC).
+/// the access-denied message as the propagated error. A request that carries
+/// no access context is refused the same way: no module permission was read
+/// for it. Teams with no permission config configured still see every module
+/// (empty map = unrestricted — opt-in RBAC).
 ///
 /// `moduleName` is the ToolUp module identifier (e.g. "SkuAnalysis")
 /// — matches the keys used by `AccessContext.ModulePermissions` and
@@ -142,14 +144,14 @@ let internal permissionGuardedApiCore<'T> (moduleName: string) (apiBuilder: Http
                 )
             )
 
+    // A request with no access context (the principal was never stamped, or
+    // the host resolved none) is refused like one the module is not open to.
     let guardedBuilder (ctx: HttpContext) : 'T =
-        match ctx.RequestServices.GetService(typeof<AccessContext>) with
-        | :? AccessContext as accessCtx when not (AccessContext.canAccessModule moduleName accessCtx) ->
-            raise (UnauthorizedAccessException($"Access denied to module '{moduleName}'"))
-        | :? AccessContext as accessCtx ->
+        match AccessContext.tryResolve ctx.RequestServices with
+        | Some accessCtx when AccessContext.canAccessModule moduleName accessCtx ->
             assertGrantLive ctx accessCtx
             apiBuilder ctx
-        | _ -> apiBuilder ctx
+        | _ -> raise (UnauthorizedAccessException($"Access denied to module '{moduleName}'"))
 
     let errorHandler (ex: exn) (routeInfo: ToolUp.Remoting.Server.RouteInfo<HttpContext>) =
         match ex with

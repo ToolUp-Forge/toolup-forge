@@ -5,17 +5,21 @@ namespace ToolUp.Platform.Compose
 
 open ToolUp.Platform
 
+open System
+open System.Diagnostics
+open System.Threading
 open System.Threading.Tasks
 open Microsoft.AspNetCore.Builder
 open Microsoft.AspNetCore.Http
+open Microsoft.Extensions.DependencyInjection
 open Microsoft.Extensions.Hosting
 
-// ─── IServerHost — Phase 16 host abstraction ─────────────────────────
+// ─── IServerHost — the host abstraction ──────────────────────────────
 //
 // Surfaced by `SDK.Server.compose`. Both the long-running Kestrel
-// default and serverless host adapters (`ToolUp.Hosts.AzureFunctions`,
-// future Lambda / GCF) drive the same configured pipeline through this
-// seam:
+// default and serverless host adapters (`ToolUp.Hosts.AwsLambda`,
+// `ToolUp.Hosts.AzureFunctions`, `ToolUp.Hosts.GoogleCloudFunctions`)
+// drive the same configured pipeline through this seam:
 //
 //   - `ServerApp.run` (and the companion `run` helpers that remain) call `RunBlocking()` — today's Kestrel
 //     `app.Run()` behaviour, returns the process exit code.
@@ -26,7 +30,8 @@ open Microsoft.Extensions.Hosting
 //     deployment opts into `ServerConfig.ServerlessHost = ServerlessHost`
 //     and `compose` gates background services off), then invoke
 //     `Invoke ctx` per cloud invocation to drive the request
-//     pipeline against an adapter-built `HttpContext`.
+//     pipeline against an adapter-built `HttpContext`, in a request
+//     scope of its own.
 //
 // The interface keeps the surface minimal: every adapter only needs
 // `App` (escape hatch — the configured `WebApplication`), `Host` (the
@@ -63,13 +68,22 @@ type IServerHost =
 
     /// Drive the configured request pipeline against an adapter-built
     /// `HttpContext`. Used by serverless host adapters
-    /// (`ToolUp.Hosts.AzureFunctions`, future Lambda / GCF) — the
-    /// adapter constructs a `DefaultHttpContext` from the cloud
-    /// provider's invocation payload (HttpRequestData / APIGateway
-    /// event / Functions Framework HTTP event), calls `Invoke`, then
-    /// writes the populated `HttpContext.Response` back to the
-    /// provider's response shape. Returns the pipeline's completion
-    /// `Task`.
+    /// (`ToolUp.Hosts.AwsLambda`, `ToolUp.Hosts.AzureFunctions`,
+    /// `ToolUp.Hosts.GoogleCloudFunctions`): the adapter builds or
+    /// receives an `HttpContext` for the cloud provider's invocation,
+    /// calls `Invoke`, then writes the populated `HttpContext.Response`
+    /// back to the provider's response shape. Returns the pipeline's
+    /// completion `Task`.
+    ///
+    /// Each call runs in its own request scope, as a Kestrel request
+    /// does: `RequestServices` is a fresh scope of the app's container and
+    /// the app's `IHttpContextAccessor` reads `ctx`, so a scoped service
+    /// (the caller's `AccessContext` among them) is resolved for this
+    /// call only. When the task completes, `RequestServices` are the
+    /// caller's again and the scope is disposed; the response the pipeline
+    /// wrote stays on `ctx`. The caller does not set `RequestServices`
+    /// itself. A call made from inside another request leaves that
+    /// request's context and accessor alone.
     ///
     /// The adapter is responsible for calling `Host.StartAsync()`
     /// once at cold-start so any non-Kestrel `IHostedService`s
@@ -94,20 +108,70 @@ type IServerHost =
 [<AutoOpen>]
 module ServerHost =
 
+    /// Run `pipeline` for `ctx` in a request scope from `scopes`, with
+    /// `accessor` (when the app registers one) reading `ctx`. When the
+    /// pipeline completes, the caller's `RequestServices` are put back and
+    /// the accessor reads nothing, before the scope is disposed. The
+    /// accessor is left alone when it already reads `ctx` (a host that
+    /// runs its own ASP.NET Core pipeline and registers the accessor).
+    let private invokeInRequestScope
+        (scopes: IServiceScopeFactory)
+        (accessor: IHttpContextAccessor option)
+        (pipeline: RequestDelegate)
+        (ctx: HttpContext)
+        : Task =
+        task {
+            use scope = scopes.CreateAsyncScope()
+            let callerServices = ctx.RequestServices
+
+            let unset =
+                accessor
+                |> Option.filter (fun a -> not (obj.ReferenceEquals(a.HttpContext, ctx)))
+
+            try
+                ctx.RequestServices <- scope.ServiceProvider
+                unset |> Option.iter (fun a -> a.HttpContext <- ctx)
+                do! pipeline.Invoke ctx
+            finally
+                ctx.RequestServices <- callerServices
+                unset |> Option.iter (fun a -> a.HttpContext <- null)
+        }
+
+    /// Start `run` on an execution context of its own, keeping the current
+    /// trace. Assigning the accessor clears the context it read before for
+    /// every flow that shares it, so a call made from inside another
+    /// request must not share that request's flow.
+    let private onItsOwnFlow (run: unit -> Task) : Task =
+        let activity = Activity.Current
+
+        let start () =
+            Task.Run(
+                Func<Task>(fun () ->
+                    Activity.Current <- activity
+                    run ())
+            )
+
+        if ExecutionContext.IsFlowSuppressed() then
+            start ()
+        else
+            use _ = ExecutionContext.SuppressFlow()
+            start ()
+
     /// Build a default `IServerHost` over a configured `WebApplication`.
     /// The `RequestDelegate` is built lazily on first `Invoke` so the
     /// Kestrel-only path (which never calls `Invoke`) pays nothing.
     /// `runBlocking` is the thunk that calls `app.Run()` — held as
     /// a parameter so tests can inject a non-blocking variant.
     let createWebHost (app: WebApplication) (runBlocking: unit -> int) : IServerHost =
-        // Cache the built `RequestDelegate` so repeated `Invoke` calls
-        // (every serverless invocation) don't rebuild the pipeline.
-        // `lazy` is thread-safe by default; the underlying
-        // `IApplicationBuilder.Build()` is idempotent in practice (it
-        // walks the registered middleware list and produces the
-        // composed delegate).
+        // Built once and reused by every invocation. `lazy` is thread-safe
+        // by default.
         let pipeline =
             lazy ((app :> Microsoft.AspNetCore.Builder.IApplicationBuilder).Build())
+
+        let scopes = lazy (app.Services.GetRequiredService<IServiceScopeFactory>())
+
+        let accessor =
+            lazy (app.Services.GetService<IHttpContextAccessor>() |> Option.ofObj)
 
         { new IServerHost with
             member _.App = Some app
@@ -116,7 +180,13 @@ module ServerHost =
 
             member _.RunBlocking() = runBlocking ()
 
-            member _.Invoke(ctx: HttpContext) : Task = pipeline.Value.Invoke ctx
+            member _.Invoke(ctx: HttpContext) : Task =
+                let run () =
+                    invokeInRequestScope scopes.Value accessor.Value pipeline.Value ctx
+
+                match accessor.Value |> Option.bind (fun a -> Option.ofObj a.HttpContext) with
+                | Some outer when not (obj.ReferenceEquals(outer, ctx)) -> onItsOwnFlow run
+                | _ -> run ()
         }
 
     /// Build a worker-only `IServerHost` over a configured

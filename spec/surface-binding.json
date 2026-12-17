@@ -1,6 +1,6 @@
 {
   "profile": "server-app-host",
-  "profileVersion": "8.16",
+  "profileVersion": "8.17",
   "note": "forge's binding of the profile's registered tokens to its own composable surface. Not part of the wire format and not normative for any other evaluator: a token is a wire spelling, and this file says which forge type, field or builder each one reduces to. It also names the parts of forge's reflected surface the profile deliberately does not register, each with its reason, so a forge release that grows its surface fails the surface check until the profile either registers the addition or says here why it does not.",
   "bases": {
     "serverApp": { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.ServerApp" },
@@ -617,6 +617,59 @@
         "member": "withModelledFactStore",
         "since": "profile 8.7; first carried by the forge release after 0.49.0",
         "reducesTo": "The modelled fact store beside the fact tier, registered only where no IModelledFactStore is registered yet, so a backend's companion store wins in either order. It needs nothing from the fact tier and composes whatever the FactStore setting says."
+      }
+    ]
+  },
+  "signedStart": {
+    "note": "What each member of the node kind of profile section P3.28 reduces to in forge, the policy a declared start runs under, how a run asks whether it may start unsealed, and the step the kind reduces to. No member is a ServerConfig field, so each is bound here and not under settings. The key member binds two names: the fingerprint each supplied key is admitted by, and the verifier built from the admitted keys only, which the reduction gives the sealer it verifies under. Each token reduces to a case of the union its option takes, and every case of each union is a token or the case an absent member means, so a case forge adds fails the surface check until the profile registers it.",
+    "members": {
+      "profile": {
+        "reducesTo": "The BootVerificationOptions.Profile case the reduction runs the check under: standard is Standard, under which the policy given is the one in force, and verified is Verified, under which the policy is refuse-on-drift whatever was given and the root composes the capability gate, the seam grants and the isolated-execution check. Absent, Standard.",
+        "assembly": "ToolUp.Platform.Server",
+        "type": "ToolUp.Platform.Compose.CompositionProfile",
+        "absent": "Standard",
+        "tokens": {
+          "standard": "Standard",
+          "verified": "Verified"
+        }
+      },
+      "lowestLevel": {
+        "reducesTo": "The BootVerificationOptions.MinimumLevel the reduction runs the check with, Some of the case the token names: a start credited below it is below-verification-floor, which the refusing policy refuses. Absent, Some Attributed, which refuses exactly what no floor refuses, since every verified seal meets it.",
+        "assembly": "ToolUp.Platform.Core",
+        "type": "ToolUp.Platform.VerificationLevel",
+        "absent": "Attributed",
+        "tokens": {
+          "attributed": "Attributed",
+          "isolated-signer": "IsolatedSigner",
+          "runtime-quoted": "RuntimeQuoted"
+        }
+      },
+      "trustedKeys": {
+        "reducesTo": "The verifying keys the BootVerificationOptions.Sealer verifies under (profile section P3.28): each public key the deployment supplies is read with PublicKeyAnchor.ofPem or PublicKeyAnchor.ofJwk, and is admitted only when PublicKeyAnchor.fingerprint (sha256 over its SubjectPublicKeyInfo DER, lowercase hex) is one the member names; a key it does not name is set aside and never used to verify. PublicKeyArtefactVerifier.create over the admitted keys is the verifier of the signing provider the sealer is built from (DeployRecordSealer.ofProvider), so every seal verifies under those keys only, never under a key a store resolves by key id. No admitted key refuses the start.",
+        "verifier": { "assembly": "ToolUp.ArtefactSigning", "type": "ToolUp.ArtefactSigning.PublicKeyArtefactVerifier", "member": "create" },
+        "fingerprint": { "assembly": "ToolUp.ArtefactSigning", "type": "ToolUp.ArtefactSigning.PublicKeyAnchorModule", "member": "fingerprint" }
+      }
+    },
+    "policy": {
+      "reducesTo": "The BootVerificationOptions.Policy every declared start runs under. A composition cannot declare another: a node carrying a policy would be one that could be written back to serving on drift.",
+      "assembly": "ToolUp.Platform.Server",
+      "type": "ToolUp.Platform.Compose.BootVerificationPolicy",
+      "case": "RefuseOnDrift"
+    },
+    "unsealedStart": {
+      "reducesTo": "Whether a run given no sealed deploy record may start unsealed: Ok only where TOOLUP_ACCEPT_UNSEALED_START is true and the run is a local loopback run, and the reason otherwise, naming the setting. Where it is Ok the reduction runs the check under Standard and log-and-serve, and the verdict stays unsealed; a run given a record runs the declared check whatever it answers. It reads the configuration only: the unsealed-start start-up check judges every address the listener binds, so the reduction serves only a host whose start-up check passed.",
+      "setting": "TOOLUP_ACCEPT_UNSEALED_START",
+      "assembly": "ToolUp.Platform.Server",
+      "type": "ToolUp.Platform.Compose.BootVerificationPreflight",
+      "member": "mayStartUnsealed"
+    },
+    "compose": [
+      {
+        "assembly": "ToolUp.Platform.Server",
+        "type": "ToolUp.Platform.Compose.BootVerificationPreflight",
+        "member": "runWithRetirement",
+        "since": "profile 8.17; first carried by the forge release after 0.52.0",
+        "reducesTo": "The check over ServerApp.compositionManifest of the finished application, run after every other composition step and before the application runs, with the supplied record, binding, transcript and retirement: Ok serves, and Error refuses the start, carrying the verdict and every difference it names."
       }
     ]
   },  "standingSubscription": {
