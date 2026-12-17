@@ -532,7 +532,7 @@ module FactsCompose =
                     FactStoreEvidenceSource.create (sp.GetRequiredService<IFactStore>()))
             )
             // Which cited facts a served narrative states a superseded figure
-            // for: the publication read flags each (Phase 1677).
+            // for: the publication read flags each.
             .AddSingleton<IFactLineageHeads>(
                 Func<IServiceProvider, IFactLineageHeads>(fun sp ->
                     FactLineageHeads.create (sp.GetRequiredService<IFactStore>()))
