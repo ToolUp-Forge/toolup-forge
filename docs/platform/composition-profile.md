@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 8.16**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 8.17**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -407,6 +407,21 @@ signer is `artefact-signer-duplicate`. No runtime type changes, and a compositio
 verdict and its meaning. The migration note is
 [`docs/migrations/1738-a-composition-selects-the-signer-of-its-grounding-certificates.md`](../migrations/1738-a-composition-selects-the-signer-of-its-grounding-certificates.md).
 
+8.17 lets a composition declare a signed start (§P3.28): the node kind `signedStart`, at most one, whose host refuses to
+start unless what runs is what was sealed. It names a `profile` (§P2.35, `standard` or `verified`), a `lowestLevel`
+(§P2.36, `attributed`, `isolated-signer` or `runtime-quoted`) and `trustedKeys`, one or two keys named by fingerprint:
+`sha256:` and the 64 lowercase hexadecimal digits of the digest of the key's SubjectPublicKeyInfo, never a key id. It
+carries no policy: declaring it is a refusing start. The deploy record, the binding, the build transcript, a
+retirement and the public keys are the deployment's to supply, and the composition carries none of them. The node
+reduces to `BootVerificationPreflight.runWithRetirement` under `RefuseOnDrift`, the declared profile and the declared
+level as `MinimumLevel`. Two classes are new: `signed-start-key-absent` and `signed-start-key-malformed`. One setting
+is new, `TOOLUP_ACCEPT_UNSEALED_START`: in a local loopback run it lets a host with a signed start start with no
+record, its verdict still `unsealed`; anywhere else a host given it refuses to start (`unsealed-start`), whether or
+not its composition declares a signed start. `BootVerificationPreflight.mayStartUnsealed` answers whether a run with no
+record may start unsealed, and `ServerBinding.notLocalLoopback` is the one loopback line both it and the signer guard
+draw. A composition that declares no signed start keeps its verdict and its meaning. The migration note is
+[`docs/migrations/1737-a-composition-declares-a-signed-start.md`](../migrations/1737-a-composition-declares-a-signed-start.md).
+
 ## How the check works
 
 `CompositionProfileSurfaceTests`, in the Platform test pack that `verify.ps1` runs, is the profile's §P7 gate. It is a
@@ -428,6 +443,7 @@ set of checks, each a pure function that returns the disagreements it finds:
 | Narrative pages and addresses | A vector §P4.23 or §P4.24's `address` clause would refuse that does not say so, a vector refused under one of §P4.23's four classes that meets that rule, fails it under another of them or also fails the clause, a `narrative-malformed` vector that fails §P4.23, a fault §P4.23 names that no vector refused under its class exhibits, a fault of the clause (an address outside the grammar, a capture or a dated page beside no address) that no `narrative-malformed` vector exhibits, or no accepted vectors carrying a narrative that selects its page's narrative by a capture, one published under an address beside no page, and one served on a latest, a dated and a permalink page over one run. Forge executes §P4.23 and the clause over the vectors, as it does the knowledge rules, over every page a narrative serves in either form, and reduces each page to the `ServedNarrative.Capture` the surface binding gives its form. |
 | Answer gates | A vector §P2.28, §P4.101 or §P4.102 would refuse that does not say so, a vector refused under one of those that meets it or also fails another of the three, an answer-gate vector refused as `token-unregistered` whose mode is registered, any of the three with no vector refused under it or either class not listed by the registry, or no accepted vector carrying a gate that verifies. Forge executes the mode vocabulary and both rules over the vectors, as it does the stored-page rules. |
 | Signers | A vector §P4.124 or §P4.125 would refuse that does not say so, a vector refused under one of them that meets it or also fails the other, either with no vector refused under it or not listed by the registry, the `artefactSigner` token not registered, or no accepted vector selecting one signer. Only a selection under the root's `serverConfig` is judged: one anywhere else is `containment-invalid`. Forge executes both rules over the vectors, as it does the answer-gate rules. |
+| Signed starts | A vector §P2.35, §P2.36, §P4.1's at-most-one, §P4.126 or §P4.127 would refuse that does not say so, a vector refused under one of them that meets it or also fails another, any of them with no vector refused under it, a class the registry does not list, or no accepted vector declaring a signed start that states every member over two keys. A fingerprint is `sha256:` and 64 lowercase hexadecimal digits; forge executes the rules over the vectors, as it does the signer rules. |
 | Navigation | A vector §P4.110, or §P4.74's `navigation` clause, would refuse that does not say so, a vector refused under one of them, while carrying a `navigation`, that meets it or also fails the other, either with no vector refused under it, `ui-control-navigation-ungranted` not listed by the registry, or no accepted vector opening a unit from anywhere. Forge executes both rules over the vectors, as it does the answer-gate rules. |
 | Declassification routines | A vector §P2.30–§P2.32 or §P4.115–§P4.119 would refuse that does not say so, a vector refused under one of those that meets it or also fails another, any of the six with no vector refused under it or a class not listed by the registry, or no accepted vector carrying a routine that names both a party and a version, or one declaring a budget with its epoch. Forge executes the three vocabularies and the five rules over the vectors, as it does the answer-gate rules, reading a routine's accepting scopes against the contributor scopes of the policies the composition's units declare. |
 | Learning loops | A vector §P4.111 or §P4.112 would refuse that does not say so, a vector refused under one of them that meets it or also fails the other, either with no vector refused under it or not listed by the registry, or no accepted vector carrying a learning loop. Forge executes both rules over the vectors, as it does the answer-gate rules. |
@@ -542,6 +558,16 @@ the application, and the binding's tokens are the registry's; the absent backend
 `assistantTools` is bound to `FactsCompose.withModelledFactTools` and the compose step to
 `FactsCompose.withModelledFactStore`, each of which must resolve, take the application first and, for the step, be one
 §P3.27 names.
+
+**A signed start.** Every member the registry gives `signedStart` is bound. `profile` is bound to the cases of
+`CompositionProfile` and `lowestLevel` to the cases of `VerificationLevel`, each with the case its absence means, which
+must be the case its registered default is bound to; every case of each union must be a token's or that one, so a new
+case fails the check until the profile registers it. `trustedKeys` is named unbound, with its reason: this release holds
+no verifier pinned to supplied public keys, so the composing code keeps §P3.28's key duty. The binding names the policy
+every declared start runs under, `BootVerificationPolicy.RefuseOnDrift`, which must be a case of that union; the
+question a run with no record asks, `BootVerificationPreflight.mayStartUnsealed`, which must resolve and name a setting
+the registry declares; and the compose step, `BootVerificationPreflight.runWithRetirement`, which must resolve, be one
+§P3.28 names, and take `BootVerificationOptions` first.
 
 **A knowledge collection.** Every member the registry gives `knowledgeCollection` is bound to a member of
 `KnowledgeCollection` or a case of `KnowledgeCollectionAudience`, each of which must resolve, and so must the compose step

@@ -68,6 +68,13 @@ with its reason, in `spec/surface-binding.json`:
 The surface check holds both entries, so neither can drift silently. Registering either one is a profile version event
 (§P7).
 
+**A signed start's trusted keys.** A composition names the keys its signed start trusts by fingerprint (§P3.28), and
+the host verifies each seal under the supplied public keys those fingerprints admit and no other. This release holds no
+verifier pinned to supplied keys: its deploy-record sealer verifies under the key a store resolves by key id. So
+`trustedKeys` is named unbound in `spec/surface-binding.json`, with that reason, and the code that composes a host with
+a signed start carries the duty. The surface check holds the entry, and binding the member when forge carries such a
+verifier is a binding change, not a profile version event.
+
 ## Conformance is a test-time property
 
 No `ToolUp.*` package references the specification, the profile or the pinned vectors, and nothing in `spec/` is
