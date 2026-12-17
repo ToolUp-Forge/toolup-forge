@@ -1,6 +1,6 @@
 # forge composition profile
 
-This folder publishes **forge's composition profile**, `server-app-host` 8.17: the vocabulary a composition carries when
+This folder publishes **forge's composition profile**, `server-app-host` 8.18: the vocabulary a composition carries when
 forge is the evaluator it reduces to. It is a profile of the
 [App-composition wire specification](https://github.com/Fuaran-Build/fuaran-app-composition-specification), format
 version 1, which registers it in its §8.5 and names this folder as its home. forge is the evaluator Fuaran app
@@ -98,6 +98,10 @@ start. Every 8.15 composition is unchanged.
 sealed, under a profile, at a lowest level, trusting one or two keys named by fingerprint. The deploy record, binding
 and keys are the deployment's, never the composition's. `TOOLUP_ACCEPT_UNSEALED_START` lets a local loopback run start
 with no record, and refuses any other start. Every 8.16 composition is unchanged.
+8.18 lets an `authenticated` knowledge collection name the publication readers who may see it cited (`citedTo`), each
+a reader role with the publishing scope it is read for. A narrative citing it may serve a `publication` page only when
+every reader of the page is named for the page's scope, and naming a reader admits it to no retrieval. Every 8.17
+composition is unchanged.
 
 ## Licence
 

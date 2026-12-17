@@ -1539,6 +1539,63 @@ let tests =
                 Expect.equal wrong [] "each answer's tokens read as their form says"
             }
 
+            test "a label, date, time or section number is read in ASCII digits only" {
+                let facts = AnswerTurn.ofFacts [ scoped "n46" "£12,400" "revenue" ]
+
+                let isAscii (c: char) = c >= '0' && c <= '9'
+
+                let admittedOtherDigits answer =
+                    (NumericFidelity.verifyTurn answer facts None "Strict").Numbers
+                    |> List.filter (fun n -> n.Token |> Seq.exists (fun c -> System.Char.IsDigit c && not (isAscii c)))
+                    |> List.choose (fun n -> n.AdmittedBy |> Option.map (fun a -> n.Token, AdmissionClass.label a))
+
+                for answer in
+                    [
+                        "Sales held in FY20٢٧."
+                        "Sales held in FY2٧."
+                        "Sales held in FY2026/2٧."
+                        "Sales held in fiscal year 20٢٧."
+                        "Sales held in fiscal week 4٩."
+                        "Sales held in FY2027 W4٩."
+                        "Sales held in W4٩."
+                        "Sales held in 20٢٦."
+                        "Sales held in Q3 20٢٦."
+                        "Sales held on 2026-08-1٦."
+                        "Sales held on 1٦/08/2026."
+                        "Sales held at 1٤:30."
+                        "See section ٣."
+                        "## ٣\nSales held."
+                        "Sales were [٩٩] up."
+                    ] do
+                    Expect.equal (admittedOtherDigits answer) [] $"'{answer}' admits no other-digit token"
+
+                Expect.equal
+                    ((NumericFidelity.verifyTurn "Sales were [٩٩] up." facts None "Strict").Numbers
+                     |> List.map (fun n -> n.Token, n.AdmittedBy))
+                    [ "٩٩", None ]
+                    "a bracketed number in other digits is a figure, not a citation marker"
+
+                Expect.equal
+                    ((NumericFidelity.verifyTurn "Sales were [7] up." facts None "Strict").Numbers)
+                    []
+                    "an ASCII citation marker is skipped as before"
+
+                let classOf answer =
+                    (NumericFidelity.verifyTurn answer facts None "Strict").Numbers
+                    |> List.map (fun n -> n.AdmittedBy |> Option.map AdmissionClass.label)
+
+                let label = Some "not-a-quantity:period"
+
+                for answer, expected in
+                    [
+                        "Sales held in FY2027.", [ label ]
+                        "Sales held in fiscal week 49.", [ label ]
+                        "Sales held in W49.", [ label ]
+                        "Sales held in FY2026/27.", [ label; label ]
+                    ] do
+                    Expect.equal (classOf answer) expected $"'{answer}' reads as before"
+            }
+
             test "a ratio of two metrics names both Facts, and is held to the comparison tolerance" {
                 let facts = [ scoped "n46" "£12,400" "revenue"; scoped "o46" "522" "orders" ]
 

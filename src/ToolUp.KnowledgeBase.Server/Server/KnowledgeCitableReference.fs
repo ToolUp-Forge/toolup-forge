@@ -338,25 +338,156 @@ module KnowledgeCitation =
         return List.concat read
     }
 
+/// The publication readers each declared collection's passages may be cited
+/// to, by collection id: one registration, which each `withCitedTo` call adds
+/// a collection to.
+type internal CollectionCitedTo = {
+    CitedTo: Map<string, PublicationReaderGrant list>
+}
+
+/// Who sees a cited passage of a collection when the reader is one the host
+/// admits only as a publication's reader. Such a reader is not a user of the
+/// application: it is confined to the publications it reads, so its
+/// collections' own audiences admit it to nothing but a `Public` one. A
+/// passage of an `Authenticated` collection reaches it on a publication page
+/// only where the collection names, for the publishing scope the page reads,
+/// a reader role the reader holds. Naming a reader admits it to no retrieval:
+/// it says only who may see a passage cited.
+[<RequireQualifiedAccess>]
+module internal KnowledgeCitedTo =
+
+    let private isName (name: string) =
+        not (String.IsNullOrEmpty name)
+        && not (
+            name
+            |> Seq.exists (fun c -> Char.IsWhiteSpace c || Char.IsControl c || c = ',' || c = ':')
+        )
+
+    /// The collection a reference id names, pinned or not.
+    let collectionOf (referenceId: string) : string option =
+        match PinnedKnowledgeReference.tryParse referenceId with
+        | Some pinned -> Some pinned.Reference.CollectionId
+        | None -> KnowledgeReference.tryParse referenceId |> Option.map _.CollectionId
+
+    /// Whether a passage of `collection` may be shown to `reader`, admitted
+    /// only by a publication, on a page reading `publishingScope`. A role is
+    /// held as the page's own gate reads it: asserted by the identity provider,
+    /// or granted in the platform for that scope.
+    let admits
+        (citedTo: CollectionCitedTo)
+        (reader: AccessContext)
+        (publishingScope: string)
+        (collection: KnowledgeCollection)
+        : bool =
+        match collection.Audience with
+        | KnowledgeCollectionAudience.Public -> true
+        | KnowledgeCollectionAudience.Authenticated ->
+            citedTo.CitedTo.TryFind collection.Id
+            |> Option.defaultValue []
+            |> List.exists (fun named ->
+                named.PublishingScope = publishingScope
+                && KnowledgeCollection.admits
+                    reader
+                    (KnowledgeCollectionAudience.Publication([ named.Role ], named.PublishingScope)))
+        | KnowledgeCollectionAudience.Scope _
+        | KnowledgeCollectionAudience.Client _
+        | KnowledgeCollectionAudience.Publication _ -> false
+
+    /// What no host could honour in `citedTo`, one refusal per fault: a
+    /// collection the composition does not declare, one whose audience is not
+    /// `Authenticated`, one holding the users' uploads, a reader named twice,
+    /// and a scope or role that is not a name.
+    let problems (citedTo: CollectionCitedTo) (collections: KnowledgeCollection list) : string list = [
+        for KeyValue(collectionId, named) in citedTo.CitedTo do
+            match collections |> List.tryFind (fun c -> c.Id = collectionId) with
+            | None ->
+                sprintf
+                    "publication readers are named for knowledge collection '%s', which the composition does not declare"
+                    collectionId
+            | Some collection ->
+                if collection.Audience <> KnowledgeCollectionAudience.Authenticated then
+                    sprintf
+                        "knowledge collection '%s' names publication readers beside the audience %A: only an authenticated collection may"
+                        collectionId
+                        collection.Audience
+
+                if KnowledgeCollection.hasUploads collection then
+                    sprintf
+                        "knowledge collection '%s' names publication readers and holds the users' uploads: no upload may be cited to them"
+                        collectionId
+
+            for grant, count in named |> List.countBy id do
+                if count > 1 then
+                    sprintf
+                        "knowledge collection '%s' names the reader '%s' of '%s' twice"
+                        collectionId
+                        grant.Role
+                        grant.PublishingScope
+
+            for grant in List.distinct named do
+                if not (isName grant.PublishingScope && isName grant.Role) then
+                    sprintf
+                        "knowledge collection '%s' names the reader '%s' of '%s', which is not a name"
+                        collectionId
+                        grant.Role
+                        grant.PublishingScope
+    ]
+
+/// The caller of the request in flight that `accessor` reads, as the host
+/// stamped it.
+let internal requestAccess (accessor: IHttpContextAccessor) () : AccessContext option =
+    Option.ofObj accessor.HttpContext
+    |> Option.bind (fun ctx -> AccessContext.ofItems ctx.Items)
+
 /// The `knowledge` citable reference kind, for the principal the narrative
 /// runs as: a passage of a declared collection's file, resolved by
 /// `KnowledgeCitation.resolve` against the deployment-wide container, and a
 /// pinned passage of an upload, resolved by `KnowledgeCitation.resolveUpload`
 /// against the uploads of the scope the narrative runs in. With no storage
-/// composed every reference is unresolved.
-type KnowledgeCitableReferenceKind(set: KnowledgeCollectionSet, storage: IBlobStorage option) =
+/// composed every reference is unresolved. When the request in flight is that
+/// principal's and the host admitted it only as a publication's reader, a
+/// passage is withheld from it unless `KnowledgeCitedTo.admits` admits it;
+/// built with no named readers, a passage of a `Public` collection alone
+/// reaches such a reader.
+type KnowledgeCitableReferenceKind
+    internal
+    (
+        set: KnowledgeCollectionSet,
+        storage: IBlobStorage option,
+        citedTo: CollectionCitedTo,
+        request: unit -> AccessContext option
+    ) =
+
+    new(set: KnowledgeCollectionSet, storage: IBlobStorage option) =
+        KnowledgeCitableReferenceKind(set, storage, { CitedTo = Map.empty }, requestAccess (HttpContextAccessor()))
+
+    /// The publication reader the request in flight carries, when it is
+    /// `principal`.
+    member private _.ConfinedReader(principal: string) : AccessContext option =
+        request ()
+        |> Option.filter (fun access -> access.UserId = principal && AccessContext.isPublicationReader access)
+
     interface ICitableReferenceKind with
         member _.Kind = NarrativeCitation.KnowledgeKind
 
-        member _.Resolve(scopeId, principal, referenceId) = async {
+        member this.Resolve(scopeId, principal, referenceId) = async {
             let reader = KnowledgeCitation.readerOf principal
 
-            match storage with
-            | None -> return CitableReferenceUnresolved
-            | Some storage when (PinnedKnowledgeReference.tryParse referenceId).IsSome ->
+            let confined =
+                match this.ConfinedReader principal with
+                | Some access ->
+                    KnowledgeCitedTo.collectionOf referenceId
+                    |> Option.bind (KnowledgeCitation.citable set)
+                    |> Option.filter (KnowledgeCitedTo.admits citedTo access scopeId >> not)
+                | None -> None
+
+            match confined, storage with
+            | Some collection, _ -> return CitableReferenceWithheld(KnowledgeCitation.policyOf collection.Id)
+            | None, None -> return CitableReferenceUnresolved
+            | None, Some storage when (PinnedKnowledgeReference.tryParse referenceId).IsSome ->
                 let! uploads = KnowledgeCitation.uploadsIn storage scopeId
                 return KnowledgeCitation.resolveUpload set uploads reader referenceId
-            | Some storage ->
+            | None, Some storage ->
                 let! documents = KnowledgeCitation.documentsIn storage
                 return KnowledgeCitation.resolve set documents reader referenceId
         }
@@ -699,16 +830,21 @@ let private held<'T> (service: obj) : 'T option =
     | _ -> None
 
 /// The registration `withCollections` adds once a collection is declared: the
-/// `knowledge` citable reference kind, over the set it then reads.
+/// `knowledge` citable reference kind, over the set it then reads, the
+/// publication readers `withCitedTo` names, and the request in flight.
 let internal registerKind (s: IServiceCollection) : IServiceCollection =
     if s |> Seq.exists (fun d -> d.ServiceType = typeof<KnowledgeCitableReferenceKind>) then
         s
     else
         s
+            .AddHttpContextAccessor()
             .AddSingleton<KnowledgeCitableReferenceKind>(fun (sp: IServiceProvider) ->
                 KnowledgeCitableReferenceKind(
                     sp.GetRequiredService<KnowledgeCollectionSet>(),
-                    held<IBlobStorage> (sp.GetService typeof<IBlobStorage>)
+                    held<IBlobStorage> (sp.GetService typeof<IBlobStorage>),
+                    held<CollectionCitedTo> (sp.GetService typeof<CollectionCitedTo>)
+                    |> Option.defaultValue { CitedTo = Map.empty },
+                    requestAccess (sp.GetRequiredService<IHttpContextAccessor>())
                 ))
             .AddSingleton<ICitableReferenceKind>(fun (sp: IServiceProvider) ->
                 sp.GetRequiredService<KnowledgeCitableReferenceKind>() :> ICitableReferenceKind)
@@ -761,5 +897,54 @@ let internal registerReads (key: string) (collectionIds: string list) (s: IServi
                     held<GroundedNarrativeRegistry> (sp.GetService typeof<GroundedNarrativeRegistry>)
                     |> Option.map _.Definitions
                     |> Option.defaultValue []
+                )
+                :> IHostedService)
+
+/// Refuses the start when the publication readers named for a collection are
+/// ones no host could honour (`KnowledgeCitedTo.problems`).
+type internal KnowledgeCitedToCheck(citedTo: CollectionCitedTo, set: KnowledgeCollectionSet) =
+    interface IHostedService with
+        member _.StartAsync _ =
+            match KnowledgeCitedTo.problems citedTo set.Collections with
+            | [] -> Task.CompletedTask
+            | refusals -> raise (KnowledgeCollectionRefusedException refusals)
+
+        member _.StopAsync _ = Task.CompletedTask
+
+/// The registrations `withCitedTo` adds: the readers named for one collection
+/// (added to those already registered, replacing that collection's), and,
+/// once, the start check.
+let internal registerCitedTo
+    (collectionId: string)
+    (readers: PublicationReaderGrant list)
+    (s: IServiceCollection)
+    : IServiceCollection =
+    let set (named: Map<string, PublicationReaderGrant list>) =
+        if List.isEmpty readers then
+            named.Remove collectionId
+        else
+            named.Add(collectionId, readers)
+
+    match
+        s
+        |> Seq.tryFindIndex (fun d -> d.ServiceType = typeof<CollectionCitedTo> && not d.IsKeyedService)
+    with
+    | Some index ->
+        let current =
+            match s[index].ImplementationInstance with
+            | :? CollectionCitedTo as named -> named.CitedTo
+            | _ -> Map.empty
+
+        s[index] <- ServiceDescriptor.Singleton<CollectionCitedTo>({ CitedTo = set current })
+        s
+    | None when List.isEmpty readers -> s
+    | None ->
+        s
+            .AddSingleton<CollectionCitedTo>({ CitedTo = set Map.empty })
+            .AddSingleton<IHostedService>(fun (sp: IServiceProvider) ->
+                new KnowledgeCitedToCheck(
+                    sp.GetRequiredService<CollectionCitedTo>(),
+                    held<KnowledgeCollectionSet> (sp.GetService typeof<KnowledgeCollectionSet>)
+                    |> Option.defaultValue { Collections = []; Files = [] }
                 )
                 :> IHostedService)

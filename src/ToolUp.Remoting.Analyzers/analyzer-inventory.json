@@ -160,7 +160,7 @@
         "src/Calendar/Google/GoogleCalendarChannels.fs": 3,
         "src/Calendar/Microsoft/MicrosoftGraphCalendarSubscriptions.fs": 3,
         "src/ContentAuthoring/Server/ContentAdminCompose.fs": 1,
-        "src/FactStores/Postgres/PostgresFactStore.fs": 2,
+        "src/FactStores/Postgres/PostgresFactStore.fs": 1,
         "src/InterPlatform/Server/JsonRpcPeerHost.fs": 2,
         "src/Media/MediaLibrary/Server/HlsKeyDelivery.fs": 2,
         "src/Media/MediaLibrary/Server/MediaCompose.fs": 2,

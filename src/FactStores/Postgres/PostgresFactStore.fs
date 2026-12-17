@@ -2637,6 +2637,23 @@ module PostgresFactStore =
 
         new PostgresFactStore(dataSource, options, events, registry, clock, true, spanBounded, rowColumns)
 
+/// The `PostgresFactStore` a composition composed, built on first use, and
+/// whether the composed fact store serves facts from it, whatever decorates
+/// it. A composition holding this whose store was never served composed
+/// PostgreSQL and serves its facts from another store.
+type internal PostgresFactStoreServed(build: unit -> PostgresFactStore) =
+    let store = lazy (build ())
+    let mutable served = false
+
+    /// The store, recorded as the one the composed fact store serves from.
+    member _.Serve() =
+        served <- true
+        store.Value
+
+    /// The store facts are served from, when the composed fact store
+    /// resolved it.
+    member _.Store = if served then Some store.Value else None
+
 /// Composition for `PostgresFactStore`.
 module PostgresFactStoreCompose =
 
@@ -2651,15 +2668,22 @@ module PostgresFactStoreCompose =
     /// misconfigured database fails the first resolution loudly rather than
     /// a later request.
     ///
-    /// Requires the fact tier (`ServerConfig.Stores.FactStore = FeatureMode.Enabled`)
-    /// and goes after the root's `FactsCompose.withOptions`, which it adds the
-    /// replacement to; under `FeatureMode.Disabled` the app is returned unchanged.
+    /// Requires the fact tier (`ServerConfig.Stores.FactStore = FeatureMode.Enabled`);
+    /// under `FeatureMode.Disabled` the app is returned unchanged. Compose it
+    /// before the root's `FactsCompose.withOptions` when that declares
+    /// `DelegateFacts` or `CoverageNarratives`, which decorate the store this
+    /// replaces: composed after them it is refused (`CompositionRefused`, naming
+    /// them), because it would discard the store they decorate. A root that
+    /// declares neither may compose it before or after.
     ///
     /// ```fsharp
     /// ServerApp.empty
     /// |> ServerApp.withStorage blob
-    /// |> FactsCompose.withOptions FactsComposeOptions.defaults
     /// |> PostgresFactStoreCompose.withPostgresFactStore connectionString PostgresFactStoreOptions.defaults
+    /// |> FactsCompose.withOptions {
+    ///     FactsComposeOptions.defaults with
+    ///         DelegateFacts = [ "sku-sales" ]
+    /// }
     /// |> ServerApp.run
     /// ```
     let withPostgresFactStore
@@ -2668,17 +2692,38 @@ module PostgresFactStoreCompose =
         (app: ServerApp)
         : ServerApp =
         let store (sp: IServiceProvider) =
-            let registry =
-                match sp.GetService(typeof<Grounding.IMetricRegistry>) with
-                | :? Grounding.IMetricRegistry as r -> Some r
-                | _ -> None
+            sp.GetRequiredService<PostgresFactStoreServed>().Serve() :> IFactStore
 
-            PostgresFactStore.create connectionString options (sp.GetRequiredService<IEventStore>()) registry (fun () ->
-                DateTime.UtcNow)
-            :> IFactStore
+        // The store, and the record an operator task reads to reach it
+        // through any decorator composed over it (`FactsMigrateTask`).
+        let register (services: IServiceCollection) =
+            services.AddSingleton<PostgresFactStoreServed>(
+                Func<IServiceProvider, PostgresFactStoreServed>(fun sp ->
+                    PostgresFactStoreServed(fun () ->
+                        let registry =
+                            match sp.GetService(typeof<Grounding.IMetricRegistry>) with
+                            | :? Grounding.IMetricRegistry as r -> Some r
+                            | _ -> None
 
-        app
-        |> FactsCompose.withOptions {
-            FactsComposeOptions.defaults with
-                StoreImplementation = Some(FactStoreReplacement.create "postgres" store)
-        }
+                        PostgresFactStore.create
+                            connectionString
+                            options
+                            (sp.GetRequiredService<IEventStore>())
+                            registry
+                            (fun () -> DateTime.UtcNow)))
+            )
+
+        let composed =
+            app
+            |> FactsCompose.withOptions {
+                FactsComposeOptions.defaults with
+                    StoreImplementation = Some(FactStoreReplacement.create "postgres" store)
+            }
+
+        match composed.Config.Stores.FactStore with
+        | FeatureMode.Disabled -> composed
+        | FeatureMode.Enabled ->
+            composed
+            |> ServerApp.addContribution (
+                Contribution.service (ComponentId.forCompanionSlot "ToolUp.FactStores.Postgres") register
+            )

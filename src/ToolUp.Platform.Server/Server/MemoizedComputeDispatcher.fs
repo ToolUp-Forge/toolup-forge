@@ -296,8 +296,21 @@ module ComputeMemoMetrics =
     /// Gauge — live in-memory entries.
     let Entries = "toolup.compute.memo.entries"
 
-/// A bounded, FIFO-draining in-memory index — the one bounded cache the
-/// platform's in-memory memo tables share.
+/// A bounded in-memory index — the one bounded cache the platform's
+/// in-memory memo tables share. It is bounded in one of two ways, chosen by
+/// its constructor:
+///
+/// - **By count, draining in insertion order** (`BoundedMemoIndex(cap,
+///   recordOverCap)`): at most `cap` entries, the oldest set going first.
+///   Reads take no lock.
+/// - **By weight, evicting by last use** (`BoundedMemoIndex(maxWeight, weigh,
+///   recordOverCap)`): the entries' weights together stay within
+///   `maxWeight`, and the entry read or set longest ago goes first, so the
+///   entry just read is the last to go. Every read and write takes one lock
+///   and does constant work under it: a read moves its entry to the newest
+///   end of a linked list. A weight below one counts as one, so no entry is
+///   free; an entry heavier than `maxWeight` on its own is not held at all —
+///   the caller still has the value it set, and the rest of the index stays.
 ///
 /// **The discipline it holds (and every cache in the platform holds with
 /// it): a bounded cache never wipes.** At the cap, `Set` drains the oldest
@@ -308,12 +321,12 @@ module ComputeMemoMetrics =
 /// a mass clear under cap pressure is silent, and every entry it discards
 /// becomes a re-computation (or a re-read) of work that was already paid
 /// for — and, for a cache whose readers ask "did I record this a moment
-/// ago?", a false "no".
+/// ago?", a false "no". Bounded by weight, the index evicts under its lock,
+/// so it never races past its bound and never calls `recordOverCap`.
 ///
-/// `cap` is the entry bound; `recordOverCap` is called once per cap-race,
-/// for the owner to count or log. `Evictions` counts the entries the drain
-/// removed.
-type BoundedMemoIndex<'K, 'V when 'K: equality>(cap: int, recordOverCap: unit -> unit) =
+/// `Evictions` counts the entries the bound removed.
+type BoundedMemoIndex<'K, 'V when 'K: equality>
+    private (cap: int, recordOverCap: unit -> unit, byWeight: (int64 * ('V -> int64)) option) =
 
     // Bound a single `Set`'s eviction work. One `Set` adds one entry, so
     // steady state removes one victim; the batch caps the catch-up drain
@@ -324,14 +337,28 @@ type BoundedMemoIndex<'K, 'V when 'K: equality>(cap: int, recordOverCap: unit ->
     let entries = ConcurrentDictionary<'K, 'V>()
     let order = ConcurrentQueue<'K>()
 
-    // Single-writer gate over `order`, for the reason Phase 328 documents
-    // at length on `InMemoryIdempotencyStore`: the read-modify-write across
-    // the dictionary and the queue is not atomic on the lock-free
-    // primitives, and a lost FIFO marker orphans a live entry into an
-    // unevictable cap squatter.
+    // Single-writer gate over `order`: the read-modify-write across the
+    // dictionary and the queue is not atomic on the lock-free primitives,
+    // and a lost FIFO marker orphans a live entry into an unevictable cap
+    // squatter. Bounded by weight, it guards every member.
     let gate = obj ()
 
     let evictions: int64[] = Array.zeroCreate 1
+
+    // Bounded by weight: the entries from least to most recently used, each
+    // with its weight, the node of each key, and their weights together.
+    let used = Collections.Generic.LinkedList<struct ('K * 'V * int64)>()
+
+    let nodes =
+        Collections.Generic.Dictionary<'K, Collections.Generic.LinkedListNode<struct ('K * 'V * int64)>>()
+
+    let mutable weight = 0L
+
+    let forget (node: Collections.Generic.LinkedListNode<struct ('K * 'V * int64)>) =
+        let struct (key, _, w) = node.Value
+        used.Remove node
+        nodes.Remove key |> ignore
+        weight <- weight - w
 
     /// Drop heads whose entry is already gone (lazy TTL removal leaves a
     /// stale marker). Staleness is decided against the value actually
@@ -377,30 +404,94 @@ type BoundedMemoIndex<'K, 'V when 'K: equality>(cap: int, recordOverCap: unit ->
                 keepDraining <- false
                 recordOverCap ()
 
-    member _.Count = entries.Count
+    /// Bounded by count: at most `cap` entries, drained in insertion order.
+    /// `recordOverCap` is called once per cap-race, for the owner to count
+    /// or log.
+    new(cap: int, recordOverCap: unit -> unit) = BoundedMemoIndex(cap, recordOverCap, None)
+
+    /// Bounded by weight: the entries' weights (`weigh`, at least one each)
+    /// stay within `maxWeight`, and the entry used longest ago goes first.
+    new(maxWeight: int64, weigh: 'V -> int64, recordOverCap: unit -> unit) =
+        BoundedMemoIndex(Int32.MaxValue, recordOverCap, Some(max 1L maxWeight, weigh))
+
+    member _.Count =
+        match byWeight with
+        | None -> entries.Count
+        | Some _ -> lock gate (fun () -> nodes.Count)
+
     member _.MaxEntries = cap
+
+    /// The entries' weights together; bounded by count, each weighs one.
+    member _.Weight =
+        match byWeight with
+        | None -> int64 entries.Count
+        | Some _ -> lock gate (fun () -> weight)
+
+    /// The bound on `Weight`; bounded by count, the cap.
+    member _.MaxWeight =
+        match byWeight with
+        | None -> int64 cap
+        | Some(maxWeight, _) -> maxWeight
 
     member _.Evictions = Interlocked.Read(&evictions[0])
 
     member _.TryGet(key: 'K) : 'V option =
-        match entries.TryGetValue key with
-        | true, value -> Some value
-        | false, _ -> None
+        match byWeight with
+        | None ->
+            match entries.TryGetValue key with
+            | true, value -> Some value
+            | false, _ -> None
+        | Some _ ->
+            lock gate (fun () ->
+                match nodes.TryGetValue key with
+                | true, node ->
+                    used.Remove node
+                    used.AddLast node
+                    let struct (_, value, _) = node.Value
+                    Some value
+                | false, _ -> None)
 
     member _.Set(key: 'K, value: 'V) =
-        lock gate (fun () ->
-            evictOldestIfFull ()
-            entries[key] <- value
-            order.Enqueue key)
+        match byWeight with
+        | None ->
+            lock gate (fun () ->
+                evictOldestIfFull ()
+                entries[key] <- value
+                order.Enqueue key)
+        | Some(maxWeight, weigh) ->
+            let w = max 1L (weigh value)
 
-    member _.Remove(key: 'K) = entries.TryRemove key |> ignore
+            lock gate (fun () ->
+                match nodes.TryGetValue key with
+                | true, held -> forget held
+                | false, _ -> ()
+
+                if w <= maxWeight then
+                    while weight + w > maxWeight do
+                        forget used.First
+                        Interlocked.Increment(&evictions[0]) |> ignore
+
+                    nodes[key] <- used.AddLast(struct (key, value, w))
+                    weight <- weight + w)
+
+    member this.Remove(key: 'K) = this.TryRemove key |> ignore
 
     /// Remove `key` and return the value it held, atomically: of two
     /// concurrent callers, exactly one receives the value.
     member _.TryRemove(key: 'K) : 'V option =
-        match entries.TryRemove key with
-        | true, value -> Some value
-        | false, _ -> None
+        match byWeight with
+        | None ->
+            match entries.TryRemove key with
+            | true, value -> Some value
+            | false, _ -> None
+        | Some _ ->
+            lock gate (fun () ->
+                match nodes.TryGetValue key with
+                | true, node ->
+                    forget node
+                    let struct (_, value, _) = node.Value
+                    Some value
+                | false, _ -> None)
 
 /// Phase 485 — the memo's defaults, and the one composition rule that
 /// matters. Constants rather than magic numbers at the call site, so a

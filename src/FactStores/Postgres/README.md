@@ -33,7 +33,9 @@ ServerApp.empty
 `FactsComposeOptions.StoreImplementation`, so every registration the fact
 tier builds over the store — the evidence source, the disclosure gate, the
 resolver, the provenance graph, reactive recomputation, the fact tools —
-follows it. Place it after the root's `FactsCompose.withOptions`. The store is built on
+follows it. Place it before the root's `FactsCompose.withOptions` when that declares `DelegateFacts` or
+`CoverageNarratives`: both decorate the store it replaces, and composed after them it is refused, naming them,
+because it would discard that store. A root that declares neither may place it before or after. The store is built on
 first use with the composed `IEventStore`, the metric registry when one is
 registered, and `DateTime.UtcNow` as the transaction-time clock.
 

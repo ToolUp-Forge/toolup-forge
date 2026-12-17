@@ -3180,6 +3180,7 @@ ToolUp.Platform.Compose.GroundingGrammar (class)
 ToolUp.Platform.Compose.GroundingGrammar.collapseSpaces(System.String) : System.String
 ToolUp.Platform.Compose.GroundingGrammar.echoes(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.GroundingGrammar+NumberMention], ToolUp.Platform.Compose.GroundingGrammar+NumberMention) : System.Boolean
 ToolUp.Platform.Compose.GroundingGrammar.englishNumberWords : Microsoft.FSharp.Collections.FSharpSet`1[System.String] { get }
+ToolUp.Platform.Compose.GroundingGrammar.isCurrencyNoun(System.String) : System.Boolean
 ToolUp.Platform.Compose.GroundingGrammar.isPeriodLabel(Microsoft.FSharp.Collections.FSharpList`1[System.Text.RegularExpressions.Regex], System.String) : System.Boolean
 ToolUp.Platform.Compose.GroundingGrammar.mentions(Microsoft.FSharp.Collections.FSharpSet`1[System.String], System.String) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.GroundingGrammar+NumberMention]
 ToolUp.Platform.Compose.GroundingGrammar.mentionsAt(Microsoft.FSharp.Collections.FSharpSet`1[System.String], System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.Int32, ToolUp.Platform.Compose.GroundingGrammar+NumberMention]]

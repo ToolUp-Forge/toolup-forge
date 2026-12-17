@@ -3642,6 +3642,66 @@ let private refusedCredentialTests =
         }
     ]
 
+// ── an application user who also reads a publication ──
+let private applicationUserReaderTests =
+    testList "an application user who also reads a publication" [
+        testCase
+            "holding the reader role, from the identity provider or by a grant, a user reads the page and keeps its access"
+        <| fun _ ->
+            let page = PageAudience.Publication boardAudience
+            let user = AccessContexts.forSubject (TeamMember("gina", "team-a"))
+
+            for label, reader in
+                [
+                    "the role from the identity provider",
+                    {
+                        user with
+                            TokenRoles = [ "board-readers" ]
+                    }
+                    "the role granted for the scope",
+                    {
+                        user with
+                            PublicationGrants = [ boardGrant ]
+                    }
+                ] do
+                Expect.isFalse (AccessContext.isPublicationReader reader) $"{label}: still a user"
+
+                Expect.equal
+                    (AudienceGate.evaluate reader page)
+                    AudienceDecision.Allow
+                    $"{label}: reads the publication"
+
+                for audience in [ PageAudience.Authenticated; PageAudience.ScopeGated [] ] do
+                    Expect.equal
+                        (AudienceGate.evaluate reader audience)
+                        AudienceDecision.Allow
+                        $"{label}: keeps %A{audience}"
+
+            Expect.equal (AudienceGate.evaluate user page) AudienceDecision.Forbidden "a user without the role: 403"
+
+            Expect.equal
+                (AudienceGate.evaluate user PageAudience.Authenticated)
+                AudienceDecision.Allow
+                "and keeps its access"
+
+            let readerOnly = {
+                AccessContexts.forSubject (AuthenticatedUser "rhea") with
+                    TokenRoles = [ "board-readers" ]
+                    Admission = PrincipalAdmission.PublicationReader
+            }
+
+            Expect.equal
+                (AudienceGate.evaluate readerOnly page)
+                AudienceDecision.Allow
+                "a reader who is not a user reads it"
+
+            for audience in [ PageAudience.Authenticated; PageAudience.ScopeGated [] ] do
+                Expect.equal
+                    (AudienceGate.evaluate readerOnly audience)
+                    AudienceDecision.Forbidden
+                    $"a reader who is not a user stays confined from %A{audience}"
+    ]
+
 let tests =
     testList "GatedSsr (Phase 86)" [
         parseTests
@@ -3660,4 +3720,5 @@ let tests =
         publicationPipelineTests
         inPlatformGrantTests
         refusedCredentialTests
+        applicationUserReaderTests
     ]

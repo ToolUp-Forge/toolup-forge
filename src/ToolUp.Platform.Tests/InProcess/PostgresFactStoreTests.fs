@@ -2160,6 +2160,24 @@ let private liveTests (conn: string) =
                 IFactStoreContract.Store = target :> IFactStore
                 Scope = scope
                 SeedRaw = insertAtRest scope
+                SeedSaved =
+                    fun held -> async {
+                        do! insertAtRest scope (List.map fst held)
+
+                        for f, text in held do
+                            use cmd =
+                                dataSource.CreateCommand(
+                                    sprintf
+                                        "UPDATE %s SET payload = @payload WHERE scope = @scope AND fact_id = @id"
+                                        TestTable
+                                )
+
+                            cmd.Parameters.AddWithValue("payload", text) |> ignore
+                            cmd.Parameters.AddWithValue("scope", scope) |> ignore
+                            cmd.Parameters.AddWithValue("id", f.FactId) |> ignore
+                            let! updated = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+                            Expect.equal updated 1 "the row holds the saved text"
+                    }
                 Stored =
                     fun () -> async {
                         use cmd =

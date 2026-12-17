@@ -61,7 +61,8 @@ open ToolUp.Platform.Compose
 // chart component's `axis` prop — names what the figures beside it are
 // about. It is a key, and passes without a reference, when it is a period in
 // the deployment's grammar (`isPeriodLabel`: a calendar day, an ISO week, a
-// month, a quarter, a year, or a period the policy declares), or when it
+// month, a quarter, a year, or a period the policy declares: a composed
+// gate's are `FactsComposeOptions.PeriodLabels`), or when it
 // names the subject of every Fact its row, column or entry cites. Anything
 // else in a key position — a free number, a currency figure, a label naming
 // a subject the cited Facts are not about — is read as prose, as everywhere
@@ -124,10 +125,320 @@ type GroundingPolicy = {
     /// The deployment's own period labels (a fiscal period, `FY26 P05`), each
     /// a pattern that must match the whole of a label in a key position. The
     /// calendar forms are periods whatever this holds
-    /// (`NarrativeGrounding.isPeriodLabel`); `NarrativeGrounding.withPeriodPatterns`
-    /// declares more, ignoring case. Empty by default.
+    /// (`NarrativeGrounding.isPeriodLabel`); `NarrativeGrounding.withPeriodLabels`
+    /// (checked, typed forms; what `FactsComposeOptions.PeriodLabels` composes)
+    /// and `NarrativeGrounding.withPeriodPatterns` (unchecked expressions)
+    /// declare more, ignoring case. Empty by default.
     PeriodPatterns: Regex list
 }
+
+/// How a declared period or week number is written.
+type PeriodNumberText =
+    /// Without a leading zero: `P3`, `W9`.
+    | Unpadded
+    /// Two digits, with a leading zero below ten: `P03`, `W09`.
+    | ZeroPadded
+    /// Either way: `P3` and `P03`.
+    | PaddedOrNot
+
+/// One part of a declared period label, in the order it is written.
+type PeriodLabelPart =
+    /// Written as it stands, ignoring case and repeated spaces: a marker
+    /// (`FY`, ` P`, ` / W`). Letters, spaces, `/` and `-` only, and no number
+    /// word. Adjacent text parts are read as one text, joined.
+    | LabelText of text: string
+    /// A year from `first` to `last` (both written in full, from 1900 to
+    /// 2199), written with `digits` digits: 4 (`2025`) or its last 2 (`25`).
+    | LabelYear of digits: int * first: int * last: int
+    /// A period of the year from 1 to `last` (at most 13): a fiscal period,
+    /// a month, or a quarter (`last` 4).
+    | LabelPeriod of last: int * written: PeriodNumberText
+    /// A week of the year from 1 to `last` (at most 53).
+    | LabelWeek of last: int * written: PeriodNumberText
+
+/// A period label a host declares to the grounding gate: its parts in the
+/// order they are written (`FY` + a year + ` P` + a period reads `FY26 P05`).
+/// Typed rather than a regular expression so it cannot be written wider than
+/// a period: every number is bounded, written in ASCII digits, introduced by a
+/// marker carrying a letter and never run into a letter after it, and its text
+/// carries no symbol and no number word, so no label it admits is a bare
+/// number. Declaring refuses (`PeriodLabelForm.malformed`, reading adjacent
+/// text joined) a number whose marker ends in an ISO 4217 currency code or a
+/// currency noun (`GBP `, ` pounds `), and a number followed by text that
+/// opens with a currency code or noun, a percentage word (`percent`, `pct`,
+/// `per cent`) or a magnitude suffix (`k`, `m`, `mn`, `bn`, ...), except a
+/// word that runs straight into the next number as its marker (` M` in
+/// `FY2026 M3`). Those lists are fixed, in English.
+type PeriodLabelForm = {
+    /// The parts, in the order they are written.
+    Parts: PeriodLabelPart list
+}
+
+/// Construction, description and validation of `PeriodLabelForm`.
+[<RequireQualifiedAccess>]
+module PeriodLabelForm =
+
+    /// The form written as `parts`.
+    let create (parts: PeriodLabelPart list) : PeriodLabelForm = { Parts = parts }
+
+    let private writtenAs (written: PeriodNumberText) : string =
+        match written with
+        | Unpadded -> ""
+        | ZeroPadded -> ", two digits"
+        | PaddedOrNot -> ", one or two digits"
+
+    let private describePart (part: PeriodLabelPart) : string =
+        match part with
+        | LabelText text -> text
+        | LabelYear(digits, first, last) -> sprintf "{year %d-%d, %d digits}" first last digits
+        | LabelPeriod(last, written) -> sprintf "{period 1-%d%s}" last (writtenAs written)
+        | LabelWeek(last, written) -> sprintf "{week 1-%d%s}" last (writtenAs written)
+
+    /// The form as a refusal names it: `FY{year 2020-2035, 2 digits} P{period 1-13, two digits}`.
+    let describe (form: PeriodLabelForm) : string =
+        form.Parts |> List.map describePart |> String.concat ""
+
+    let private isSeparator (c: char) = c = ' ' || c = '/' || c = '-'
+
+    let private words = Regex(@"\p{L}+", RegexOptions.CultureInvariant)
+
+    /// The ISO 4217 currency codes. A label word that is one, in any case,
+    /// beside a number reads that number as money ("GBP 2026"), since a
+    /// declared label is matched ignoring case.
+    let private currencyCodes: Set<string> =
+        set (
+            ("AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BOV BRL BSD BTN BWP "
+             + "BYN BZD CAD CDF CHE CHF CHW CLF CLP CNY COP COU CRC CUC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB "
+             + "EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HRK HTG HUF IDR ILS INR IQD IRR ISK JMD JOD "
+             + "JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU "
+             + "MUR MVR MWK MXN MXV MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD "
+             + "RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SLL SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY "
+             + "TTD TWD TZS UAH UGX USD USN UYI UYU UYW UZS VED VES VND VUV WST XAF XAG XAU XBA XBB XBC XBD XCD "
+             + "XCG XDR XOF XPD XPF XPT XSU XTS XUA XXX YER ZAR ZMW ZWG ZWL")
+                .Split(' ')
+        )
+
+    /// Words after a number that read it as a percentage or a magnitude:
+    /// "3 pct", "2026 bn", "40 k". "per cent" is read as two words.
+    let private unitWords: Set<string> =
+        set [
+            "percent"
+            "percentage"
+            "pct"
+            "bp"
+            "bps"
+            "k"
+            "m"
+            "mm"
+            "mn"
+            "mln"
+            "b"
+            "bn"
+            "bln"
+            "tn"
+            "trn"
+        ]
+
+    /// `parts` with each run of adjacent text parts read as one text, joined,
+    /// each with the indices of the first and last part it stands for.
+    let private joined (parts: PeriodLabelPart list) : (int * int * PeriodLabelPart) list =
+        parts
+        |> List.indexed
+        |> List.fold
+            (fun acc (i, part) ->
+                match part, acc with
+                | LabelText next, (first, _, LabelText text) :: rest -> (first, i, LabelText(text + next)) :: rest
+                | LabelText null, _ -> (i, i, LabelText "") :: acc
+                | _ -> (i, i, part) :: acc)
+            []
+        |> List.rev
+
+    /// What is wrong with `form`, in the order its parts are written, reading
+    /// `numberWords` as the words that state a quantity; empty when it may be
+    /// declared. Adjacent text parts are judged joined, as they are written.
+    let malformed (numberWords: Set<string>) (form: PeriodLabelForm) : string list =
+        let parts = form.Parts
+        let segments = joined parts
+
+        let at i (part: PeriodLabelPart) =
+            sprintf "part %d (%s)" (i + 1) (describePart part)
+
+        let segmentAt (first, last, part) =
+            if first = last then
+                at first part
+            else
+                sprintf "parts %d-%d (%s)" (first + 1) (last + 1) (describePart part)
+
+        let textAt k =
+            match List.tryItem k segments with
+            | Some(_, _, LabelText text) -> Some text
+            | _ -> None
+
+        let wordsOf (text: string) =
+            words.Matches text |> Seq.map _.Value |> List.ofSeq
+
+        let isCurrencyCode (word: string) =
+            currencyCodes.Contains(word.ToUpperInvariant())
+
+        let numbered =
+            parts
+            |> List.exists (function
+                | LabelText _ -> false
+                | _ -> true)
+
+        let problems = [
+            if List.isEmpty parts then
+                -1, "it has no parts"
+            elif not numbered then
+                -1, "it has no year, period or week"
+
+            for i, part in List.indexed parts do
+                match part with
+                | LabelText text when String.IsNullOrWhiteSpace text -> i, sprintf "part %d is empty text" (i + 1)
+                | LabelText text ->
+                    match text |> Seq.tryFind (fun c -> not (Char.IsLetter c || isSeparator c)) with
+                    | Some c -> i, sprintf "%s holds '%c': text holds letters, spaces, '/' and '-' only" (at i part) c
+                    | None -> ()
+                | _ -> ()
+
+            for k, ((i, _, part) as segment) in List.indexed segments do
+                match part with
+                | LabelText text ->
+                    match
+                        wordsOf text
+                        |> List.tryFind (fun w -> numberWords.Contains(w.ToLowerInvariant()))
+                    with
+                    | Some word ->
+                        i, sprintf "%s states a quantity ('%s')" (segmentAt segment) (word.ToLowerInvariant())
+                    | None -> ()
+                | number ->
+                    match textAt (k - 1) with
+                    | Some text when text |> Seq.exists Char.IsLetter -> ()
+                    | _ ->
+                        i,
+                        sprintf
+                            "%s has no marker before it: a text part carrying a letter introduces every number, or the label could be a bare figure"
+                            (at i part)
+
+                    match List.tryItem (k + 1) segments with
+                    | None -> ()
+                    | Some(_, _, LabelText text) when text <> "" && isSeparator text[0] -> ()
+                    | Some _ ->
+                        i,
+                        sprintf
+                            "%s runs into what follows it: a number ends the label or is followed by a space, '/' or '-'"
+                            (at i part)
+
+                    match textAt (k - 1) |> Option.bind (wordsOf >> List.tryLast) with
+                    | Some word when isCurrencyCode word ->
+                        i, sprintf "%s reads as money: the word before it is a currency code ('%s')" (at i part) word
+                    | Some word when GroundingGrammar.isCurrencyNoun word ->
+                        i, sprintf "%s reads as money: the word before it is a currency noun ('%s')" (at i part) word
+                    | _ -> ()
+
+                    match textAt (k + 1) with
+                    | Some text ->
+                        match wordsOf text with
+                        | word :: rest ->
+                            // A word that runs straight into the next number is
+                            // that number's marker ("FY2026 M3"), not a unit.
+                            let marksNext =
+                                List.isEmpty rest
+                                && Char.IsLetter text[text.Length - 1]
+                                && k + 2 < List.length segments
+
+                            let lower = word.ToLowerInvariant()
+
+                            let unit =
+                                unitWords.Contains lower
+                                || isCurrencyCode word
+                                || GroundingGrammar.isCurrencyNoun word
+                                || (lower = "per"
+                                    && rest |> List.tryHead |> Option.map GroundingGrammar.singular = Some "cent")
+
+                            if unit && not marksNext then
+                                i,
+                                sprintf
+                                    "%s reads as money, a percentage or a magnitude: '%s' follows it"
+                                    (at i part)
+                                    word
+                        | [] -> ()
+                    | None -> ()
+
+                    match number with
+                    | LabelYear(digits, _, _) when digits <> 2 && digits <> 4 ->
+                        i, sprintf "%s: a year is written with 2 or 4 digits" (at i part)
+                    | LabelYear(_, first, last) when first > last ->
+                        i, sprintf "%s: its first year is after its last" (at i part)
+                    | LabelYear(_, first, last) when first < 1900 || last > 2199 ->
+                        i, sprintf "%s: a year runs from 1900 to 2199" (at i part)
+                    | LabelYear(2, first, last) when last - first >= 100 ->
+                        i, sprintf "%s: a two-digit year spans at most 100 years" (at i part)
+                    | LabelPeriod(last, _) when last < 1 || last > 13 ->
+                        i, sprintf "%s: a period runs from 1 to at most 13" (at i part)
+                    | LabelWeek(last, _) when last < 1 || last > 53 ->
+                        i, sprintf "%s: a week runs from 1 to at most 53" (at i part)
+                    | _ -> ()
+        ]
+
+        problems |> List.sortBy fst |> List.map snd
+
+    /// The first problem with `form` (`malformed`), naming the form; `None`
+    /// when it may be declared.
+    let refusal (numberWords: Set<string>) (form: PeriodLabelForm) : string option =
+        malformed numberWords form
+        |> List.tryHead
+        |> Option.map (fun problem -> sprintf "period label '%s': %s" (describe form) problem)
+
+    let private numbers (written: PeriodNumberText) (last: int) : string list = [
+        for n in 1..last do
+            match written with
+            | Unpadded -> string n
+            | ZeroPadded -> n.ToString("D2", CultureInfo.InvariantCulture)
+            | PaddedOrNot ->
+                string n
+                n.ToString("D2", CultureInfo.InvariantCulture)
+    ]
+
+    let private textOf (part: PeriodLabelPart) : string list =
+        match part with
+        | LabelText text -> [ Regex.Escape(Regex.Replace(text, " +", " ")) ]
+        | LabelYear(digits, first, last) -> [
+            for year in first..last ->
+                if digits = 2 then
+                    (year % 100).ToString("D2", CultureInfo.InvariantCulture)
+                else
+                    string year
+          ]
+        | LabelPeriod(last, written)
+        | LabelWeek(last, written) -> numbers written last
+
+    /// The whole-label pattern of a well-formed `form`: every number spelled
+    /// out as the values its bounds allow, so a Unicode digit, a value out of
+    /// bounds or a longer digit run never matches, and matched without
+    /// backtracking, so a long label costs linear time.
+    let internal pattern (form: PeriodLabelForm) : Regex =
+        let alternatives (choices: string list) =
+            match choices with
+            | [ single ] -> single
+            | many ->
+                many
+                |> List.distinct
+                |> List.sortByDescending String.length
+                |> String.concat "|"
+                |> sprintf "(?:%s)"
+
+        let body =
+            joined form.Parts
+            |> List.map (fun (_, _, part) -> alternatives (textOf part))
+            |> String.concat ""
+
+        Regex(
+            sprintf @"\A(?:%s)\z" body,
+            RegexOptions.CultureInvariant
+            ||| RegexOptions.IgnoreCase
+            ||| RegexOptions.NonBacktracking
+        )
 
 // ─── A figure read through a declared view ───────────────────────────
 //
@@ -373,10 +684,26 @@ module NarrativeGrounding =
     /// `policy` with `patterns` declared as periods beside the calendar forms:
     /// regular expressions, each matched against the whole label, ignoring
     /// case (`@"FY\d{2} P(0[1-9]|1[0-3])"` for a thirteen-period year).
+    /// Unchecked: an expression wider than a period (`.*`, `\d+`) admits
+    /// figures in every key position. `withPeriodLabels` is the checked form.
     let withPeriodPatterns (patterns: string list) (policy: GroundingPolicy) : GroundingPolicy = {
         policy with
             PeriodPatterns = policy.PeriodPatterns @ List.map GroundingGrammar.periodPattern patterns
     }
+
+    /// `policy` with `forms` declared as periods beside the calendar forms,
+    /// each matched against the whole label, ignoring case. `Error` names the
+    /// first form that is malformed (`PeriodLabelForm.refusal`) and declares
+    /// nothing. The checked counterpart of `withPeriodPatterns`, and what
+    /// `FactsComposeOptions.PeriodLabels` composes.
+    let withPeriodLabels (forms: PeriodLabelForm list) (policy: GroundingPolicy) : Result<GroundingPolicy, string> =
+        match forms |> List.tryPick (PeriodLabelForm.refusal policy.NumberWords) with
+        | Some problem -> Error problem
+        | None ->
+            Ok {
+                policy with
+                    PeriodPatterns = policy.PeriodPatterns @ List.map PeriodLabelForm.pattern forms
+            }
 
     /// Does `label` name `subject` (a readable subject, `hierarchy/member>member`):
     /// the whole subject, or a trailing run of its members? A label carrying
@@ -1700,7 +2027,10 @@ module FactNarrativeGroundingGate =
         FactNarrativeGroundingGate(store, disclosure, registry, kinds, issuer, NarrativeGrounding.defaultPolicy)
         :> INarrativeGroundingGate
 
-    /// The gate under an explicit policy (another language's number words).
+    /// The gate under an explicit policy (another language's number words, or
+    /// period labels declared with `NarrativeGrounding.withPeriodLabels`). The
+    /// other constructors here declare no period label; the composed gate
+    /// reads `FactsComposeOptions.PeriodLabels`.
     let createWithPolicy
         (policy: GroundingPolicy)
         (store: IFactStore)

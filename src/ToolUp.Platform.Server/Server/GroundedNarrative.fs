@@ -590,8 +590,8 @@ module GroundingGrammar =
 
     // ── Periods ─────────────────────────────────────────────────────
 
-    let private year = @"(?:19|20|21)\d{2}"
-    let private isoWeek = @"(?:0?[1-9]|[1-4]\d|5[0-3])"
+    let private year = @"(?:19|20|21)[0-9]{2}"
+    let private isoWeek = @"(?:0?[1-9]|[1-4][0-9]|5[0-3])"
 
     /// The calendar periods written with a number the day forms below do not
     /// read: weeks, a numbered month, quarters and a year.
@@ -613,7 +613,8 @@ module GroundingGrammar =
     /// `August 2026`), a quarter (`2026-Q3`, `Q3 2026`), a year from 1900 to
     /// 2199, or a period `declared` names (each pattern matching the whole
     /// label)? Surrounding and repeated spaces are ignored. A free number
-    /// (`1250`), a currency figure or a percentage is not a period.
+    /// (`1250`), a currency figure or a percentage is not a period, and
+    /// neither is a calendar form written in any digits but ASCII (`W4٩`).
     let isPeriodLabel (declared: Regex list) (label: string) : bool =
         let l = if isNull label then "" else collapseSpaces label
 
@@ -780,6 +781,10 @@ module GroundingGrammar =
             w.Substring(0, w.Length - 1)
         else
             w
+
+    /// Does `word`, in either number and any case, make a number beside it a
+    /// currency amount ("pounds", "Euro", "pence")?
+    let isCurrencyNoun (word: string) : bool = currencyNouns.Contains(singular word)
 
     let private tokenPattern =
         Regex(@"(?<num>\p{N}+)|(?<word>\p{L}+(?:[-'’]\p{L}+)*)|(?<other>\S)", RegexOptions.CultureInvariant)
