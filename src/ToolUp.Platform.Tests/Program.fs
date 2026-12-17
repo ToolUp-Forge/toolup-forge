@@ -737,6 +737,7 @@ let private registeredTests =
         FileApiMountTests.tests
         FileApiMountTests.servedSurfaceTests
         GuardedApiRefusalStatusTests.tests
+        RemotingFaultEnvelopeTests.tests
         StreamAuthBothSignInsTests.tests
         DeliveryTriggerTests.tests
         ToleranceTriggerTests.tests

@@ -37,9 +37,21 @@ let private tryClassifyUserError ex (routeInfo: ToolUp.Remoting.Server.RouteInfo
         Some(ToolUp.Remoting.Server.ErrorResult.Propagate(ToolUp.Remoting.Server.Errors.refusal 400 msg))
     | _ -> None
 
-/// Create a ToolUp.Remoting API handler with standard error handling.
-/// Errors are logged via the DI `ILogger` and propagated to the client
-/// so the UI can surface actionable messages.
+/// The answer to an exception an API method raised: a classified user error
+/// is propagated to the caller; anything else is a server fault, logged
+/// whole through the DI `ILogger` and answered as a 500 whose envelope
+/// carries nothing of the exception (`Errors.ignored`), neither its message
+/// nor its type nor its stack.
+let private answerFault ex (routeInfo: ToolUp.Remoting.Server.RouteInfo<HttpContext>) =
+    match tryClassifyUserError ex routeInfo with
+    | Some result -> result
+    | None ->
+        logApiError ex routeInfo
+        ToolUp.Remoting.Server.ErrorResult.Ignore
+
+/// Create a ToolUp.Remoting API handler with standard error handling
+/// (`answerFault`): a user error reaches the client as an actionable
+/// message, a server fault as a 500 with its detail kept in the log.
 ///
 /// The explicit `<'impl>` type parameter is load-bearing. With an
 /// un-annotated parameter (`let makeApi api = ...`) F# failed to generalise
@@ -56,14 +68,7 @@ let private tryClassifyUserError ex (routeInfo: ToolUp.Remoting.Server.RouteInfo
 /// module path, which never had the bug. Every caller is already a
 /// `HttpContext -> 'ApiRecord` factory.
 let makeApi<'impl> (api: HttpContext -> 'impl) =
-    let errorHandler ex routeInfo =
-        match tryClassifyUserError ex routeInfo with
-        | Some result -> result
-        | None ->
-            logApiError ex routeInfo
-            ToolUp.Remoting.Server.ErrorResult.Propagate ex
-
-    Api.make (api, errorHandler = errorHandler)
+    Api.make (api, errorHandler = answerFault)
 
 /// Module-access gate + standard error handling behind
 /// `ServerModule.withGuardedApi` (the canonical module composition path;
@@ -150,11 +155,6 @@ let internal permissionGuardedApiCore<'T> (moduleName: string) (apiBuilder: Http
         match ex with
         | :? UnauthorizedAccessException ->
             ToolUp.Remoting.Server.ErrorResult.Propagate(ToolUp.Remoting.Server.Errors.refusal 403 ex.Message)
-        | _ ->
-            match tryClassifyUserError ex routeInfo with
-            | Some result -> result
-            | None ->
-                logApiError ex routeInfo
-                ToolUp.Remoting.Server.ErrorResult.Propagate ex
+        | _ -> answerFault ex routeInfo
 
     Api.make (guardedBuilder, errorHandler = errorHandler)
