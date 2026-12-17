@@ -2651,15 +2651,22 @@ module PostgresFactStoreCompose =
     /// misconfigured database fails the first resolution loudly rather than
     /// a later request.
     ///
-    /// Requires the fact tier (`ServerConfig.Stores.FactStore = FeatureMode.Enabled`)
-    /// and goes after the root's `FactsCompose.withOptions`, which it adds the
-    /// replacement to; under `FeatureMode.Disabled` the app is returned unchanged.
+    /// Requires the fact tier (`ServerConfig.Stores.FactStore = FeatureMode.Enabled`);
+    /// under `FeatureMode.Disabled` the app is returned unchanged. Compose it
+    /// before the root's `FactsCompose.withOptions` when that declares
+    /// `DelegateFacts` or `CoverageNarratives`, which decorate the store this
+    /// replaces: composed after them it is refused (`CompositionRefused`, naming
+    /// them), because it would discard the store they decorate. A root that
+    /// declares neither may compose it before or after.
     ///
     /// ```fsharp
     /// ServerApp.empty
     /// |> ServerApp.withStorage blob
-    /// |> FactsCompose.withOptions FactsComposeOptions.defaults
     /// |> PostgresFactStoreCompose.withPostgresFactStore connectionString PostgresFactStoreOptions.defaults
+    /// |> FactsCompose.withOptions {
+    ///     FactsComposeOptions.defaults with
+    ///         DelegateFacts = [ "sku-sales" ]
+    /// }
     /// |> ServerApp.run
     /// ```
     let withPostgresFactStore

@@ -1307,3 +1307,34 @@ table's own columns, so a key an earlier step renamed is refused rather than gue
 outputs, and the evaluator binds the parameters and evaluates the pipeline over the gated slice of the view's table and
 the tables it joins, as `evaluate_pipeline` does. The tool is `view_<id>`, listed in the method profile, and its answer
 names the view, its version, the pipeline hash and the model hash. There is no separate tool for running a view.
+
+## The order of a store replacement and delegate facts
+
+`DelegateFacts` and `CoverageNarratives` decorate the `IFactStore` the composition holds when they are composed. A
+`StoreImplementation` removes every earlier `IFactStore` registration, so a replacement composed after them would remove
+the store they decorate: the delegate writer would keep writing the delegated tables into a store no read looks at, and
+every read of a delegated table would answer nothing. The replacement therefore comes first.
+
+- **In one record the order is the composition's.** `FactsCompose.withOptions` composes `StoreImplementation` before
+  every field that decorates the store, whatever order the record is written in.
+- **Across calls, a replacement after a decoration is refused.** A `withOptions` (or the PostgreSQL companion's
+  `PostgresFactStoreCompose.withPostgresFactStore`, which sets `StoreImplementation`) composed after a call that declared
+  `DelegateFacts` or `CoverageNarratives` raises `CompositionRefused` with
+  `InvalidDeclaration("FactsComposeOptions.StoreImplementation", …)` when the composition's registrations are applied,
+  naming the fields, the delegated tables and the order that works. It is refused even when a later call declares the
+  same tables again, and whatever the replacement's backend.
+- **The working order composes and reads as before.** The replacement, then the decorations:
+
+```fsharp skip=fragment
+enabledApp
+|> PostgresFactStoreCompose.withPostgresFactStore connectionString PostgresFactStoreOptions.defaults
+|> FactsCompose.withOptions {
+    FactsComposeOptions.defaults with
+        DelegateFacts = [ "sku-sales" ]
+}
+```
+
+A coherence sweep reads the delegated store (`IDelegatedFactWalks`), which in this order decorates the replacement. A
+composition that declares neither field may compose its replacement before or after its other options, as before.
+[`docs/migrations/1739-a-store-replaced-after-the-tables-it-delegates-is-refused.md`](../migrations/1739-a-store-replaced-after-the-tables-it-delegates-is-refused.md)
+says what a host that composed the other order changes.
