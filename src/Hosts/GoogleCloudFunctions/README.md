@@ -103,10 +103,12 @@ type Function(host: IServerHost) =
 
 | Direction | What gets translated |
 |---|---|
-| GCF-provided `HttpContext` → SDK `Invoke` | The framework already provides a fully-populated `HttpContext` — method, URL, headers, body, response writer all owned by the GCF host. The bridge swaps `RequestServices` to `IServerHost.App.Services`, then invokes the SDK pipeline against the same `HttpContext`. |
+| GCF-provided `HttpContext` → SDK `Invoke` | The framework already provides a fully-populated `HttpContext` — method, URL, headers, body, response writer all owned by the GCF host. The bridge invokes the SDK pipeline against the same `HttpContext`. |
 | SDK `Invoke` completion → GCF response | The SDK pipeline writes the response on `HttpContext.Response`; the Functions Framework reads it back to the cloud after `HandleAsync` returns. No copy required. |
 
-`HttpContext.RequestServices` is rebound to `IServerHost.App.Services` so SDK middleware that resolves DI services per-request (logger lookup, metrics sink, `IConfigStore`, etc.) gets the same singletons DI hands out to long-running Kestrel hosts. The original framework scope is not restored — the `HttpContext` is owned by the framework's per-invocation pipeline and disposed when `HandleAsync` returns.
+Each call runs in a request scope of its own: `IServerHost.Invoke` gives the context a fresh scope of the app's container as `RequestServices`, and points the app's `IHttpContextAccessor` at it, as a Kestrel request does. The caller's principal, its module permissions and grants, and every other scoped service are resolved for that call only, and disposed when it ends. The bridge does not set `RequestServices` itself. When the call returns, the framework's own `RequestServices`, and the accessor's value where the framework's container registers one, are back on the context.
+
+`Connection.RemoteIpAddress` on the framework's context is the front end, the same for every caller: the caller's address arrives in `X-Forwarded-For`, which the pipeline applies when `TrustForwardedHeaders` is on (the default) with no `TrustedProxyCidrs`.
 
 ## Limitations
 
