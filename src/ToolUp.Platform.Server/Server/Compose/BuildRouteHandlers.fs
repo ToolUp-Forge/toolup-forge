@@ -69,6 +69,16 @@ let notificationsMounted (effectiveNotifications: NotificationMode) : bool =
     | NoNotificationsExplicit -> false
     | _ -> true
 
+/// The ONE predicate for "the platform mounts `IPresenceApi`":
+/// `ServerConfig.Presence` is on, the flag that also registers the presence
+/// substrate. The route composition below mounts the API on it, and
+/// `PlatformInfoApi` advertises it (`PlatformInfo.PresenceServed`), so a shell
+/// that holds its heartbeat for the answer sends none to a server without it.
+let presenceMounted (config: ServerConfig) : bool =
+    match config.Presence with
+    | FeatureMode.Enabled -> true
+    | FeatureMode.Disabled -> false
+
 let buildRouteHandlers
     (config: ServerConfig)
     (handlers: HttpHandler list)
@@ -200,18 +210,18 @@ let buildRouteHandlers
         | FeatureMode.Disabled -> []
         | FeatureMode.Enabled -> [ makeApi UserSchemaApiHandler.userSchemaApi ]
 
-    // Phase 622 — presence + soft-lock API over the Phase 442 substrate.
-    // Mounted only when `ServerConfig.Presence = FeatureMode.Enabled`, which
-    // is the SAME flag that registers `IPresenceTracker` /
-    // `IEntityLockStore` into DI — so the route can never resolve a null
-    // substrate, and the default `FeatureMode.Disabled` mounts nothing at all (the
-    // surface 404s; GP 13). Purely additive: a deployment that already
-    // hand-mounts its own module-owned presence API over the resolved
-    // services keeps working and simply never calls this one.
+    // Presence + soft-lock API over the presence substrate. Mounted only
+    // where `presenceMounted` holds, the flag that also registers
+    // `IPresenceTracker` / `IEntityLockStore` into DI, so the route can never
+    // resolve a null substrate, and the default `FeatureMode.Disabled` mounts
+    // nothing at all (the surface 404s; GP 13). A deployment that mounts its
+    // own presence API over the resolved services keeps working; what
+    // `PlatformInfo.PresenceServed` says of it is `ServedModuleApis.presence`.
     let presenceHandler: HttpHandler list =
-        match config.Presence with
-        | FeatureMode.Disabled -> []
-        | FeatureMode.Enabled -> [ makeApi PresenceApiHandler.presenceApi ]
+        if presenceMounted config then
+            [ makeApi PresenceApiHandler.presenceApi ]
+        else
+            []
 
     // Cross-module query bus API. Auto-injected so client-side modules
     // can reach the bus without extra wiring. The server resolves
@@ -865,7 +875,7 @@ let buildRouteHandlers
     let router (devRoutes: HttpHandler list) =
         choose (
             [
-                platformInfoApiHandler config fileApiMounted streamMounted
+                platformInfoApiHandler config fileApiMounted streamMounted (presenceMounted config)
                 teamApiHandler config
                 permissionApiHandler config
                 accessibilityApiHandler config

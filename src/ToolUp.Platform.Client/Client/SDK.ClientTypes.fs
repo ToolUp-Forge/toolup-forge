@@ -2188,15 +2188,24 @@ type ShellConfig = {
     /// AG Grid module configuration for the AgGridProvider. Default:
     /// Community modules (no license key required).
     GridModules: Feliz.AgGrid.AgGridModuleConfig
-    /// Phase 622 — shell auto-mount of the presence + soft-lock context.
+    /// Shell auto-mount of the presence + soft-lock context.
     /// `FeatureMode.Enabled` wraps the view tree in a live
     /// `PresenceContext` provider (a heartbeat announcing the active
     /// module, a roster off `_platform.presence`, a lease map folded from
     /// `_platform.lock`). Pair it with `ServerConfig.Presence =
     /// FeatureMode.Enabled`. **Default `FeatureMode.Disabled`** — no
     /// mount, no timer. Deliberately separate from the server's flag: a
-    /// deployment on the Phase 442 hand-mounted path must not acquire a
-    /// second heartbeat by upgrading the SDK.
+    /// deployment on the hand-mounted path must not acquire a second
+    /// heartbeat by upgrading the SDK.
+    ///
+    /// **When only one is on.** This on and the server's off: the shell
+    /// waits for the server's answer (`PlatformInfo.PresenceServed`), sends
+    /// no presence request, logs one console warning naming both settings,
+    /// and the hooks read an empty roster and no locks. A deployment that
+    /// serves the presence API itself with the server setting off is still
+    /// sent its heartbeat (the server answers "served", or "not known" for a
+    /// handler it cannot read). The server's on and this off: no mount, no
+    /// request, no message.
     Presence: FeatureMode
     /// Phase 24 — offline-first / PWA support. `NoOffline` (the default)
     /// costs nothing: no service worker, no IndexedDB, no manifest link,
