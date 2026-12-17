@@ -5246,6 +5246,372 @@ let keyPositionTests =
         }
     ]
 
+// ─── A host's own period labels ──────────────────────────────────────
+
+/// `FY26 P05`: a two-digit fiscal year and a zero-padded period of thirteen.
+let private fyPeriod =
+    PeriodLabelForm.create [
+        LabelText "FY"
+        LabelYear(2, 2020, 2035)
+        LabelText " P"
+        LabelPeriod(13, ZeroPadded)
+    ]
+
+/// `FY2025 / P3 / W9`: a four-digit fiscal year, a period and a week, unpadded.
+let private fyPeriodWeek =
+    PeriodLabelForm.create [
+        LabelText "FY"
+        LabelYear(4, 2020, 2035)
+        LabelText " / P"
+        LabelPeriod(13, Unpadded)
+        LabelText " / W"
+        LabelWeek(53, Unpadded)
+    ]
+
+/// `FY2025 W09`: a four-digit fiscal year and a zero-padded week.
+let private fyWeek =
+    PeriodLabelForm.create [
+        LabelText "FY"
+        LabelYear(4, 2020, 2035)
+        LabelText " W"
+        LabelWeek(53, ZeroPadded)
+    ]
+
+let private declaredPolicy =
+    match NarrativeGrounding.withPeriodLabels [ fyPeriod; fyPeriodWeek; fyWeek ] NarrativeGrounding.defaultPolicy with
+    | Ok policy -> policy
+    | Error problem -> failwithf "the three fiscal forms must declare: %s" problem
+
+let private checkDeclared = checkKeysUnder declaredPolicy
+
+/// Labels that are not a declared period: one digit out of bounds, written
+/// another way, missing a part, in other digits, or with a figure beside them.
+let private notDeclared = [
+    "FY26 P14"
+    "FY26 P00"
+    "FY26 P5"
+    "FY26 P005"
+    "FY36 P05"
+    "FY19 P05"
+    "FY2025 / P14 / W9"
+    "FY2025 / P3 / W54"
+    "FY2025 / P3 / W0"
+    "FY2025 / P3 / W09 / D1"
+    "FY2036 W09"
+    "FY2025 W9"
+    "FY2025 W54"
+    "P3"
+    "P05"
+    "FY26"
+    "FY٢٦ P05"
+    "FY26 P٠٥"
+    "FY２６ P05"
+    "FY2025 / P3 / W٩"
+    "FY26 P05 1250"
+    "FY26 P05 £40"
+    "FY26 P05 12.5%"
+    "1250 FY26 P05"
+    "FY26 P05/1250"
+    "FY26 P05m"
+]
+
+/// The fact tier composed with `options` over an in-memory store, booted.
+let private composedWith (options: FactsComposeOptions) : ServiceProvider =
+    let services = ServiceCollection()
+
+    services.AddSingleton<IBlobStorage>(InMemoryBlobStorage()) |> ignore
+
+    services.AddSingleton<IEventStore>(InMemoryEventStore.InMemoryEventStore())
+    |> ignore
+
+    match
+        ServerApp.empty
+        |> FactsCompose.withOptions { options with EnableStore = true }
+        |> ServerApp.serviceConfig
+    with
+    | Some configure -> configure services |> ignore
+    | None -> ()
+
+    services.BuildServiceProvider()
+
+let private composedVerdict (sp: ServiceProvider) (elements: NarrativeElement list) =
+    sp
+        .GetRequiredService<INarrativeGroundingGate>()
+        .Check(
+            TestScope.resolved ("team-" + Guid.NewGuid().ToString "N"),
+            "reader",
+            FactNarrativePublication,
+            docOf elements
+        )
+    |> Async.RunSynchronously
+
+/// A table keyed by `label` whose one value cell holds no number.
+let private labelledRow (label: string) =
+    NarrativeElement.Table(
+        [ "Period", TableAlignment.Left; "Note", TableAlignment.Left ],
+        [ [ [ text label ]; [ text "reported" ] ] ]
+    )
+
+let private refusalOf (form: PeriodLabelForm) : string =
+    match
+        FactsComposeOptions.refusals {
+            FactsComposeOptions.defaults with
+                PeriodLabels = [ form ]
+        }
+    with
+    | [ CompositionRefusal.InvalidDeclaration(field, message) ] ->
+        Expect.equal field "FactsComposeOptions.PeriodLabels" "refused at the field"
+        Expect.stringContains message (PeriodLabelForm.describe form) "naming the form"
+        message
+    | other -> failtestf "expected one refusal of %s, got %A" (PeriodLabelForm.describe form) other
+
+let periodLabelTests =
+    testList "Phase 1745 L — a host declares its own period labels to the grounding gate" [
+
+        test "a host that declares nothing gets the verdicts it got before" {
+            Expect.isEmpty FactsComposeOptions.defaults.PeriodLabels "nothing declared by default"
+
+            let sp = composedWith FactsComposeOptions.defaults
+
+            for label in "FY26 P05" :: notDeclared do
+                Expect.equal
+                    (reasonsOf (composedVerdict sp [ labelledRow label ]))
+                    [ UnreferencedNumber ]
+                    $"'{label}' is a figure where nothing is declared"
+
+            Expect.isTrue
+                (NarrativeGroundingVerdict.isGrounded (composedVerdict sp [ labelledRow "2026-W32" ]))
+                "a calendar period is a key as before"
+        }
+
+        test "a declared label is a key in every key position, and a key is not an admission" {
+            for label in
+                [
+                    "FY26 P05"
+                    "fy26 p13"
+                    "FY2025 / P3 / W9"
+                    "FY2035 / P13 / W53"
+                    "FY2025 W09"
+                    "FY2025  W01"
+                ] do
+                Expect.isTrue (NarrativeGrounding.isPeriodLabel declaredPolicy label) $"'{label}' is declared"
+
+            let table =
+                keyTable "Period" [ [ text "FY26 P05" ], cited; [ text "FY2025 / P3 / W9" ], cited ]
+
+            Expect.isTrue (NarrativeGroundingVerdict.isGrounded (checkDeclared [ table ])) "as a row label"
+
+            let byColumn =
+                NarrativeElement.Table(
+                    [ "Metric", TableAlignment.Left; "FY2025 W09", TableAlignment.Right ],
+                    [ [ [ text "Revenue" ]; cited ] ]
+                )
+
+            Expect.isTrue (NarrativeGroundingVerdict.isGrounded (checkDeclared [ byColumn ])) "as a column header"
+
+            Expect.isTrue
+                (NarrativeGroundingVerdict.isGrounded (
+                    checkDeclared [ NarrativeElement.KeyValueGrid [ "FY26 P05", cited ] ]
+                ))
+                "as a key/value grid's key"
+
+            Expect.isTrue
+                (NarrativeGroundingVerdict.isGrounded (
+                    checkDeclared [
+                        NarrativeElement.Component(
+                            "line-chart",
+                            Map.ofList [ "factRefs", revenueId; "axis", "FY26 P04,FY26 P05" ]
+                        )
+                    ]
+                ))
+                "as a chart's axis ticks"
+
+            Expect.equal
+                (NarrativeGrounding.admissionsWith
+                    declaredPolicy
+                    keyResolve
+                    keyFacts.TryFind
+                    GroundingCheckOptions.none
+                    (docOf [ table ]))
+                (Ok [])
+                "the certificate seals nothing for a key"
+        }
+
+        test "a declared label in prose, a heading or a grid's value is a figure, as before" {
+            for elements in
+                [
+                    [ para [ text "FY26 P05 was the strongest period." ] ]
+                    [ para [ metric "Revenue FY26 P05" "1,248,300" (Some revenueId) ] ]
+                    [ NarrativeElement.Heading(2, [ text "FY2025 W09" ]) ]
+                    [ NarrativeElement.KeyValueGrid [ "Fiscal week", [ text "FY2025 W09" ] ] ]
+                    [ NarrativeElement.Callout(Severity.Info, [ text "FY2025 W09" ]) ]
+                ] do
+                Expect.equal (reasonsOf (checkDeclared elements)) [ UnreferencedNumber ] $"%A{elements}"
+        }
+
+        test "the reported fiscal week is named once in a grid's key" {
+            Expect.isTrue
+                (NarrativeGroundingVerdict.isGrounded (
+                    checkDeclared [ NarrativeElement.KeyValueGrid [ "FY2025 W09", [ text "the reported week" ] ] ]
+                ))
+                "the label is the key; the value states no number"
+        }
+
+        test "a figure beside a declared label is still refused, at its cell" {
+            let offences =
+                offencesOf (
+                    checkDeclared [
+                        keyTable "Period" [ [ text "FY26 P05" ], cited; [ text "FY26 P06" ], [ text "990" ] ]
+                    ]
+                )
+
+            Expect.equal (offences |> List.map _.Reason) [ UnreferencedNumber ] "one offence"
+            Expect.stringContains offences.Head.Location "row 2 › column 2" "on the uncited cell"
+            Expect.equal offences.Head.Claim "990" "quoting the figure, not the label"
+        }
+
+        test "a label one digit out of bounds, in other digits or with a figure appended is refused, declared or not" {
+            for label in notDeclared do
+                Expect.isFalse (NarrativeGrounding.isPeriodLabel declaredPolicy label) $"'{label}' is not declared"
+
+                for policy, under in [ NarrativeGrounding.defaultPolicy, "before"; declaredPolicy, "after" ] do
+                    Expect.equal
+                        (reasonsOf (checkKeysUnder policy [ keyTable "Period" [ [ text label ], cited ] ]))
+                        [ UnreferencedNumber ]
+                        $"'{label}' is a figure {under} the declaration"
+
+            for label in [ "1,250"; "£40"; "12.5%"; "1250"; "Week 54" ] do
+                Expect.equal
+                    (reasonsOf (checkDeclared [ keyTable "Period" [ [ text label ], cited ] ]))
+                    [ UnreferencedNumber ]
+                    $"'{label}' is refused as before"
+        }
+
+        test "a long label is judged in linear time" {
+            let label = String.replicate 20000 "FY26 P05 "
+            let watch = Diagnostics.Stopwatch.StartNew()
+            Expect.isFalse (NarrativeGrounding.isPeriodLabel declaredPolicy label) "not one label"
+            Expect.isLessThan watch.Elapsed.TotalSeconds 5.0 "without backtracking"
+        }
+
+        test "a form that could admit a figure is refused at composition, by name" {
+            let refused (why: string) (parts: PeriodLabelPart list) =
+                let message = refusalOf (PeriodLabelForm.create parts)
+                Expect.stringContains message why $"%A{parts}"
+
+            refused "no parts" []
+            refused "no year, period or week" [ LabelText "FY" ]
+            refused "empty text" [ LabelText ""; LabelText "FY"; LabelYear(4, 2020, 2030) ]
+            refused "no marker" [ LabelYear(4, 2020, 2030) ]
+            refused "no marker" [ LabelPeriod(13, Unpadded) ]
+            refused "runs into" [ LabelText "FY"; LabelYear(4, 2020, 2030); LabelPeriod(13, Unpadded) ]
+            refused "no marker" [ LabelText " / "; LabelPeriod(13, Unpadded) ]
+            refused "holds '.'" [ LabelText ".*"; LabelPeriod(13, Unpadded) ]
+            refused "holds '|'" [ LabelText "P|1250"; LabelPeriod(13, Unpadded) ]
+            refused "holds '\\'" [ LabelText @"P\d+"; LabelPeriod(13, Unpadded) ]
+            refused "holds '('" [ LabelText "(a+)+"; LabelPeriod(13, Unpadded) ]
+            refused "holds '٣'" [ LabelText "P٣"; LabelPeriod(13, Unpadded) ]
+            refused "holds '2'" [ LabelText "FY2"; LabelPeriod(13, Unpadded) ]
+            refused "holds '£'" [ LabelText "£"; LabelPeriod(13, Unpadded) ]
+            refused "runs into" [ LabelText "P"; LabelPeriod(13, Unpadded); LabelText "%" ]
+            refused "runs into" [ LabelText "P"; LabelPeriod(13, Unpadded); LabelText "m" ]
+            refused "states a quantity ('million')" [ LabelText "P"; LabelPeriod(13, Unpadded); LabelText " million" ]
+            refused "states a quantity ('percent')" [ LabelText "percent "; LabelPeriod(13, Unpadded) ]
+            refused "at most 13" [ LabelText "P"; LabelPeriod(14, Unpadded) ]
+            refused "at most 13" [ LabelText "P"; LabelPeriod(0, Unpadded) ]
+            refused "at most 53" [ LabelText "W"; LabelWeek(54, Unpadded) ]
+            refused "from 1900 to 2199" [ LabelText "FY"; LabelYear(4, 1899, 2030) ]
+            refused "from 1900 to 2199" [ LabelText "FY"; LabelYear(4, 2020, 2200) ]
+            refused "2 or 4 digits" [ LabelText "FY"; LabelYear(3, 2020, 2030) ]
+            refused "after its last" [ LabelText "FY"; LabelYear(4, 2030, 2020) ]
+            refused "at most 100 years" [ LabelText "FY"; LabelYear(2, 1990, 2150) ]
+
+            Expect.isEmpty
+                (FactsComposeOptions.refusals {
+                    FactsComposeOptions.defaults with
+                        PeriodLabels = [ fyPeriod; fyPeriodWeek; fyWeek ]
+                })
+                "the three fiscal forms compose"
+
+            let malformed = PeriodLabelForm.create [ LabelText "P"; LabelPeriod(14, Unpadded) ]
+
+            match
+                (try
+                    composedWith {
+                        FactsComposeOptions.defaults with
+                            PeriodLabels = [ fyPeriod; malformed ]
+                    }
+                    |> ignore
+
+                    None
+                 with CompositionRefused refusal ->
+                     Some refusal)
+            with
+            | Some(CompositionRefusal.InvalidDeclaration(field, message)) ->
+                Expect.equal field "FactsComposeOptions.PeriodLabels" "withOptions raises it"
+                Expect.stringContains message "P{period 1-14}" "naming the form at fault"
+            | other -> failtestf "expected the malformed form refused, got %A" other
+
+            Expect.isTrue
+                (NarrativeGrounding.withPeriodLabels [ malformed ] NarrativeGrounding.defaultPolicy
+                 |> Result.isError)
+                "and a hand-built gate's policy declares nothing"
+        }
+
+        test "the composed gate judges under the declaration, and a second declaration is refused" {
+            let sp =
+                composedWith {
+                    FactsComposeOptions.defaults with
+                        PeriodLabels = [ fyPeriod; fyPeriodWeek ]
+                }
+
+            Expect.isTrue
+                (NarrativeGroundingVerdict.isGrounded (composedVerdict sp [ labelledRow "FY26 P05" ]))
+                "a declared label is a key"
+
+            Expect.equal
+                (reasonsOf (composedVerdict sp [ para [ text "FY26 P05 was strong." ] ]))
+                [ UnreferencedNumber ]
+                "and a figure in prose"
+
+            for label in notDeclared do
+                Expect.equal
+                    (reasonsOf (composedVerdict sp [ labelledRow label ]))
+                    [ UnreferencedNumber ]
+                    $"'{label}' is still a figure"
+
+            let twice () =
+                let services = ServiceCollection()
+
+                match
+                    ServerApp.empty
+                    |> FactsCompose.withOptions {
+                        FactsComposeOptions.defaults with
+                            EnableStore = true
+                            PeriodLabels = [ fyPeriod ]
+                    }
+                    |> FactsCompose.withOptions {
+                        FactsComposeOptions.defaults with
+                            PeriodLabels = [ fyWeek ]
+                    }
+                    |> ServerApp.serviceConfig
+                with
+                | Some configure -> configure services |> ignore
+                | None -> ()
+
+            match
+                (try
+                    twice ()
+                    None
+                 with CompositionRefused refusal ->
+                     Some refusal)
+            with
+            | Some(CompositionRefusal.InvalidDeclaration(field, _)) ->
+                Expect.equal field "FactsComposeOptions.PeriodLabels" "one declaration per composition"
+            | other -> failtestf "expected the second declaration refused, got %A" other
+        }
+    ]
+
 let tests =
     testList "Phase 985 — grounded narrative generation" [
         pureGateTests
@@ -5263,4 +5629,5 @@ let tests =
         repairTests
         admissionTests
         keyPositionTests
+        periodLabelTests
     ]

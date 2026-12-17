@@ -1914,7 +1914,7 @@ ToolUp.Facts.FactsCompose.withToleranceTriggers(Microsoft.FSharp.Collections.FSh
 ToolUp.Facts.FactsCompose.withWithholdingSurface(System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.Facts.FactsCompose.withWithholdingSurface(System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp  (obsolete)
 ToolUp.Facts.FactsComposeOptions (class)
-ToolUp.Facts.FactsComposeOptions..ctor(System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactStoreReplacement], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.CompiledQuestion, System.String]]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DisclosurePurposeConfig], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DeclassificationBudgetConfig], Microsoft.FSharp.Core.FSharpOption`1[System.Int32], System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoverageNarrative+CoverageNarrativeOptions], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]]], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ToleranceTrigger], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.TeamOutputVisibilityDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactPublicationConfig], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.PeerTrustAnchor]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoherenceCheckSchedule], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.NarrativeCalculations], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.NarrativeForecasts], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSliceVintageBinding], System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.ModelLineRefreshDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.ModelForecastsDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.RegisteredPipelineProfile], Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.AIToolDefinition, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.MethodProfile], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DatasetModelsDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactTablesOptions], Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.GroundingEnvelopeSealDeclaration])
+ToolUp.Facts.FactsComposeOptions..ctor(System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactStoreReplacement], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.CompiledQuestion, System.String]]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DisclosurePurposeConfig], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DeclassificationBudgetConfig], Microsoft.FSharp.Core.FSharpOption`1[System.Int32], System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoverageNarrative+CoverageNarrativeOptions], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]]], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ToleranceTrigger], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.TeamOutputVisibilityDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactPublicationConfig], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.PeerTrustAnchor]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoherenceCheckSchedule], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.NarrativeCalculations], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.NarrativeForecasts], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.PeriodLabelForm], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSliceVintageBinding], System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.ModelLineRefreshDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.ModelForecastsDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.RegisteredPipelineProfile], Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.AIToolDefinition, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.MethodProfile], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DatasetModelsDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactTablesOptions], Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.GroundingEnvelopeSealDeclaration])
 ToolUp.Facts.FactsComposeOptions.CoherenceChecks : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoherenceCheckSchedule] { get }
 ToolUp.Facts.FactsComposeOptions.CoverageNarratives : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoverageNarrative+CoverageNarrativeOptions] { get }
 ToolUp.Facts.FactsComposeOptions.DatasetModels : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DatasetModelsDeclaration] { get }
@@ -1936,6 +1936,7 @@ ToolUp.Facts.FactsComposeOptions.ModelForecasts : Microsoft.FSharp.Core.FSharpOp
 ToolUp.Facts.FactsComposeOptions.ModelLineRefresh : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.ModelLineRefreshDeclaration] { get }
 ToolUp.Facts.FactsComposeOptions.NarrativeCalculations : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.NarrativeCalculations] { get }
 ToolUp.Facts.FactsComposeOptions.NarrativeForecasts : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.NarrativeForecasts] { get }
+ToolUp.Facts.FactsComposeOptions.PeriodLabels : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.PeriodLabelForm] { get }
 ToolUp.Facts.FactsComposeOptions.PipelineProfile : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.RegisteredPipelineProfile] { get }
 ToolUp.Facts.FactsComposeOptions.QuestionCompiler : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.CompiledQuestion, System.String]]]] { get }
 ToolUp.Facts.FactsComposeOptions.SpecTools : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.AIToolDefinition, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]]]] { get }
@@ -3471,6 +3472,7 @@ ToolUp.Facts.NarrativeGrounding.references(ToolUp.Platform.Narrative.NarrativeDo
 ToolUp.Facts.NarrativeGrounding.singular(System.String) : System.String
 ToolUp.Facts.NarrativeGrounding.statesNumber(ToolUp.Facts.GroundingPolicy, System.String) : System.Boolean
 ToolUp.Facts.NarrativeGrounding.statesValue(System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.Decimal], System.Boolean) : System.Boolean
+ToolUp.Facts.NarrativeGrounding.withPeriodLabels(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.PeriodLabelForm], ToolUp.Facts.GroundingPolicy) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.GroundingPolicy, System.String]
 ToolUp.Facts.NarrativeGrounding.withPeriodPatterns(Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Facts.GroundingPolicy) : ToolUp.Facts.GroundingPolicy
 ToolUp.Facts.NarrativeGrounding+Claim (class)
 ToolUp.Facts.NarrativeGrounding+Claim.IsCitationClaim : System.Boolean { get }
@@ -3512,6 +3514,49 @@ ToolUp.Facts.PeerTrustAnchorModule.create(System.String, ToolUp.ArtefactSigning.
 ToolUp.Facts.PeerTrustAnchorModule.defaultAdmissibleLevels : Microsoft.FSharp.Collections.FSharpSet`1[ToolUp.ArtefactSigning.AttestationLevel] { get }
 ToolUp.Facts.PeerTrustAnchorModule.withAdmissibleLevels(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.ArtefactSigning.AttestationLevel], ToolUp.Facts.PeerTrustAnchor) : ToolUp.Facts.PeerTrustAnchor
 ToolUp.Facts.PeerTrustAnchorModule.withCeiling(Fuaran.Facts.Disclosure, ToolUp.Facts.PeerTrustAnchor) : ToolUp.Facts.PeerTrustAnchor
+ToolUp.Facts.PeriodLabelForm (class)
+ToolUp.Facts.PeriodLabelForm..ctor(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.PeriodLabelPart])
+ToolUp.Facts.PeriodLabelForm.Parts : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.PeriodLabelPart] { get }
+ToolUp.Facts.PeriodLabelFormModule (class)
+ToolUp.Facts.PeriodLabelFormModule.create(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.PeriodLabelPart]) : ToolUp.Facts.PeriodLabelForm
+ToolUp.Facts.PeriodLabelFormModule.describe(ToolUp.Facts.PeriodLabelForm) : System.String
+ToolUp.Facts.PeriodLabelFormModule.malformed(Microsoft.FSharp.Collections.FSharpSet`1[System.String], ToolUp.Facts.PeriodLabelForm) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.Facts.PeriodLabelFormModule.refusal(Microsoft.FSharp.Collections.FSharpSet`1[System.String], ToolUp.Facts.PeriodLabelForm) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
+ToolUp.Facts.PeriodLabelPart (class)
+ToolUp.Facts.PeriodLabelPart.IsLabelPeriod : System.Boolean { get }
+ToolUp.Facts.PeriodLabelPart.IsLabelText : System.Boolean { get }
+ToolUp.Facts.PeriodLabelPart.IsLabelWeek : System.Boolean { get }
+ToolUp.Facts.PeriodLabelPart.IsLabelYear : System.Boolean { get }
+ToolUp.Facts.PeriodLabelPart.Tag : System.Int32 { get }
+ToolUp.Facts.PeriodLabelPart+LabelPeriod (class)
+ToolUp.Facts.PeriodLabelPart+LabelPeriod.last : System.Int32 { get }
+ToolUp.Facts.PeriodLabelPart+LabelPeriod.written : ToolUp.Facts.PeriodNumberText { get }
+ToolUp.Facts.PeriodLabelPart+LabelText (class)
+ToolUp.Facts.PeriodLabelPart+LabelText.text : System.String { get }
+ToolUp.Facts.PeriodLabelPart+LabelWeek (class)
+ToolUp.Facts.PeriodLabelPart+LabelWeek.last : System.Int32 { get }
+ToolUp.Facts.PeriodLabelPart+LabelWeek.written : ToolUp.Facts.PeriodNumberText { get }
+ToolUp.Facts.PeriodLabelPart+LabelYear (class)
+ToolUp.Facts.PeriodLabelPart+LabelYear.digits : System.Int32 { get }
+ToolUp.Facts.PeriodLabelPart+LabelYear.first : System.Int32 { get }
+ToolUp.Facts.PeriodLabelPart+LabelYear.last : System.Int32 { get }
+ToolUp.Facts.PeriodLabelPart+Tags (class)
+ToolUp.Facts.PeriodLabelPart+Tags.LabelPeriod : System.Int32 (literal)
+ToolUp.Facts.PeriodLabelPart+Tags.LabelText : System.Int32 (literal)
+ToolUp.Facts.PeriodLabelPart+Tags.LabelWeek : System.Int32 (literal)
+ToolUp.Facts.PeriodLabelPart+Tags.LabelYear : System.Int32 (literal)
+ToolUp.Facts.PeriodNumberText (class)
+ToolUp.Facts.PeriodNumberText.IsPaddedOrNot : System.Boolean { get }
+ToolUp.Facts.PeriodNumberText.IsUnpadded : System.Boolean { get }
+ToolUp.Facts.PeriodNumberText.IsZeroPadded : System.Boolean { get }
+ToolUp.Facts.PeriodNumberText.PaddedOrNot : ToolUp.Facts.PeriodNumberText { get }
+ToolUp.Facts.PeriodNumberText.Tag : System.Int32 { get }
+ToolUp.Facts.PeriodNumberText.Unpadded : ToolUp.Facts.PeriodNumberText { get }
+ToolUp.Facts.PeriodNumberText.ZeroPadded : ToolUp.Facts.PeriodNumberText { get }
+ToolUp.Facts.PeriodNumberText+Tags (class)
+ToolUp.Facts.PeriodNumberText+Tags.PaddedOrNot : System.Int32 (literal)
+ToolUp.Facts.PeriodNumberText+Tags.Unpadded : System.Int32 (literal)
+ToolUp.Facts.PeriodNumberText+Tags.ZeroPadded : System.Int32 (literal)
 ToolUp.Facts.PipelineAssertion (class)
 ToolUp.Facts.PipelineAssertion.ComputeVersion : System.String { get }
 ToolUp.Facts.PipelineAssertion.MaxInputs : System.Int32 { get }

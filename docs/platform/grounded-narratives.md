@@ -55,9 +55,7 @@ cases:
   whole label must be the period. The calendar forms are always periods: a day (`2026-08-03`,
   `3 Aug 2026`), an ISO week (`2026-W32`, `Week 32`), a month (`2026-08`, `August 2026`), a quarter
   (`2026-Q3`, `Q3 2026`) and a year from 1900 to 2199. A deployment declares its own periods, such
-  as a fiscal period, as patterns on the policy, each matched against the whole label ignoring
-  case: `NarrativeGrounding.defaultPolicy |> NarrativeGrounding.withPeriodPatterns
-  [ @"FY\d{2} P(0[1-9]|1[0-3])" ]`, passed to `FactNarrativeGroundingGate.createWithPolicy`.
+  as a fiscal period, where it composes the fact tier ([below](#a-hosts-own-period-labels)).
 - **It names the subject** of every Fact its row, column or entry cites: the whole readable subject
   (`hierarchy/member>member`) or a trailing run of its members. So a product row labelled
   `House Blend 500g Tin` keeps its row when the row's cells cite that product's Facts. A label
@@ -69,6 +67,90 @@ product label over another product's Fact. A period stated in prose ("in week 32
 judged exactly as before, and so is a metric's label. A key is **not an admission**: the verdict
 records nothing for it and [the certificate](#the-grounding-certificate) seals nothing for it,
 because the figures beside it still each need their reference.
+
+### A host's own period labels
+
+A host that reports by fiscal period declares its labels in `FactsComposeOptions.PeriodLabels`,
+and the composed gate reads a label in a key position that one of them matches whole as a period,
+beside the calendar forms. The declaration is typed, not a regular expression, so it cannot be
+written wider than a period. A `PeriodLabelForm` is its parts in the order they are written:
+
+| Part | Holds | Bounds |
+|---|---|---|
+| `LabelText` | a marker or a separator (`FY`, ` P`, ` / W`), matched ignoring case and repeated spaces | letters, spaces, `/` and `-` only; no number word |
+| `LabelYear(digits, first, last)` | a year, written with 4 digits or its last 2 | 1900 to 2199; two-digit years span at most 100 years |
+| `LabelPeriod(last, written)` | a period of the year: a fiscal period, a month, a quarter (`last` 4) | 1 to `last`, at most 13 |
+| `LabelWeek(last, written)` | a week of the year | 1 to `last`, at most 53 |
+
+`written` is `Unpadded` (`P3`), `ZeroPadded` (`P03`) or `PaddedOrNot`. Three common forms:
+
+```fsharp skip=fragment
+FactsCompose.withOptions {
+    FactsComposeOptions.defaults with
+        PeriodLabels = [
+            // FY26 P05
+            PeriodLabelForm.create [ LabelText "FY"; LabelYear(2, 2020, 2035); LabelText " P"; LabelPeriod(13, ZeroPadded) ]
+            // FY2025 / P3 / W9
+            PeriodLabelForm.create [
+                LabelText "FY"; LabelYear(4, 2020, 2035)
+                LabelText " / P"; LabelPeriod(13, Unpadded)
+                LabelText " / W"; LabelWeek(53, Unpadded)
+            ]
+            // FY2025 W09
+            PeriodLabelForm.create [ LabelText "FY"; LabelYear(4, 2020, 2035); LabelText " W"; LabelWeek(53, ZeroPadded) ]
+        ]
+}
+```
+
+**What a declared label admits, and what it does not.** A label matches only when the whole of
+it is one declared form, with every number inside its bounds and written as declared: `FY26 P14`,
+`FY26 P5` under `ZeroPadded`, `FY36 P05` past the last year, `P3` alone where the form is fiscal,
+and `FY26 P05 1250` are figures, as they were before. Numbers match in ASCII digits only, so a
+label written in other digits (`FY٢٦ P05`, `FY２６ P05`) is a figure too. A label is matched
+without backtracking, so a long one costs linear time. The declaration changes nothing outside a
+key position: the same label in a paragraph, a heading, a callout, a metric's label or a key/value
+grid's value is prose, and is judged exactly as before.
+
+**A form that could admit a figure is refused when the fact tier composes**, by
+`FactsComposeOptions.refusals` and `withOptions`, as `InvalidDeclaration("FactsComposeOptions.PeriodLabels", …)`
+naming the form (`period label 'P{period 1-14}': part 2 (…): a period runs from 1 to at most 13`).
+Refused: a form with no parts, or no year, period or week; empty text; text holding anything but
+letters, spaces, `/` and `-` (so a digit in any script, a currency sign, `%`, `.`, `*`, `|`, `\`
+and `(`); text holding a number word (`million`, `percent`); a number with no marker carrying a
+letter before it, which would let the label be a bare figure; a number run into what follows it
+(`P5m`, `P5%`); and a number out of its bounds. Two `withOptions` calls that both declare labels
+are refused too: declare them all in one list.
+
+**What the typed form cannot express**, so a host that needs one of these keeps its label out of
+key positions or builds its gate by hand: a split fiscal year (`FY2025/26`, whose second year has
+no marker), a number with no marker (`2025.03`), a number followed directly by a letter
+(`P5a`, `5th`), a day of a period, and a year outside 1900 to 2199. A half or a quarter of a
+fiscal year is writable as a period with `last` 2 or 4 (`H` + a period + ` FY` + a year reads
+`H1 FY27`). It cannot judge whether a marker reads as prose either: a host that declared
+` up ` before a period would admit `up 5` in a key position, so markers are the host's own text and
+the host's responsibility.
+
+**Where the reported week is named.** A report that must name its day's fiscal week once does so in
+a key position: a key/value grid entry whose key is the label (`FY2025 W09` → "the reported
+week"), a table's header or row label, or a chart's axis. A heading element or a grid's value is
+not a key position, and the declaration does not make it one: either would admit a period in a
+place that holds running text, and would change what a host that declares nothing is told about
+the calendar forms there. The title and section headings are the deployment's structure and are
+not inspected at all.
+
+**One declaration, one judgement.** The composed gate is the one judge of a narrative's numbers:
+the run's check, the repair loop's checks and the check `CertifyWith` makes again before it issues
+all read the same declaration. A served narrative is judged again for its citations only
+(disclosure, withholding, restatement), never for its keys, and the certificate seals no key. So
+an issued narrative keeps its certificate and is still served when the declaration later changes;
+the next run is judged under the new declaration. A hand-built gate declares labels through its
+policy: `NarrativeGrounding.withPeriodLabels forms NarrativeGrounding.defaultPolicy` (an `Error`
+naming the first malformed form) passed to `FactNarrativeGroundingGate.createWithPolicy`. The other
+static constructors declare none. `NarrativeGrounding.withPeriodPatterns` still takes raw
+expressions for a hand-built gate, unchecked: an expression wider than a period (`.*`, `\d+`) admits
+figures in every key position. The assistant's chat answer check keeps its own fixed fiscal forms
+for answers in conversation; it is not a narrative gate and does not read this declaration. The
+migration is `docs/migrations/1745-a-host-declares-its-own-period-labels.md`.
 
 ### What counts as a number, and the two that pass without a Fact
 
