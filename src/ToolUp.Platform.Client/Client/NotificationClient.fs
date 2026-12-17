@@ -63,6 +63,24 @@ let private parseEnvelope (json: string) : NotificationEnvelope option =
 // companion streams) register independent handlers; the single connection
 // fans each envelope out to all of them.
 
+/// What this tab knows of whether the server serves the
+/// notification stream. A client that never says opens the stream as it
+/// always did (`Assumed`); the shell says `Awaited` before its first
+/// subscription and then the server's answer (`PlatformInfo.NotificationsMounted`).
+[<RequireQualifiedAccess>]
+type ServerStream =
+    /// Nothing is known, or the answer could not be read: open the stream as
+    /// before. The state of a tab nothing has told.
+    | Assumed
+    /// The answer is on its way: a subscriber is registered, and nothing is
+    /// opened until it arrives.
+    | Awaited
+    /// The server serves the stream: open it for any subscriber.
+    | Served
+    /// The server serves none: never open it. Local notices
+    /// (`publishLocal`) still reach every subscriber.
+    | NotServed
+
 /// Per-tab singleton connection state for the notification stream —
 /// this module's ONE ambient mutable (see `state` below; documented
 /// under "No new side effects" in `src/ToolUp.Platform/README.md`).
@@ -72,7 +90,7 @@ let private parseEnvelope (json: string) : NotificationEnvelope option =
 /// out of step. All fields survive until the tab is closed; no
 /// per-request state lives here.
 type private NotificationClientState = {
-    /// Lazily opened on first `subscribe` / `publishLocal` call;
+    /// Lazily opened on the first `subscribe` (`publishLocal` opens nothing);
     /// closed by `reset` / `reconnect` (auth transitions) and by the
     /// fatal-close handling in `onError`.
     Connection: EventSource option
@@ -108,6 +126,13 @@ type private NotificationClientState = {
     /// One-shot guard for the Phase 117 "authenticated session fell
     /// back to query-param identity" AuthDiagnostics warn.
     QueryParamFallbackWarned: bool
+    /// What the server said of its stream (`setServerStream`).
+    /// Survives `reset` / `reconnect`: an identity change does not change
+    /// what the deployment mounts.
+    Stream: ServerStream
+    /// One-shot guard: "the server serves no stream" is logged
+    /// once per tab.
+    NotServedLogged: bool
 }
 
 // Phase 117 — fatal-close retry budget, as data. Fatal closes
@@ -130,6 +155,8 @@ let mutable private state = {
     RetryAttempts = 0
     RetryTimerHandle = None
     QueryParamFallbackWarned = false
+    Stream = ServerStream.Assumed
+    NotServedLogged = false
 }
 
 [<Emit("setTimeout($0, $1)")>]
@@ -329,6 +356,14 @@ let private ensureConnected () =
                 "Notifications explicitly disabled (__TOOLUP_NOTIFICATIONS_DISABLED__); skipping EventSource for this session"
 
             state <- { state with ExplicitOffLogged = true }
+    elif state.Stream = ServerStream.Awaited then
+        // The shell is waiting for the server's answer; the
+        // answer opens the stream if anyone subscribed meanwhile.
+        ()
+    elif state.Stream = ServerStream.NotServed then
+        if not state.NotServedLogged then
+            log.Info "The server serves no notification stream; not opening one for this session"
+            state <- { state with NotServedLogged = true }
     elif state.ConnectionGivenUp then
         // The bounded fatal-close retry above already exhausted its
         // budget for this session; skip without re-attempting. `reset`
@@ -383,6 +418,30 @@ let reconnect () =
     if not alreadyCurrent then
         reset ()
         ensureConnected ()
+
+/// Tell the client what the server said of its notification
+/// stream. A definite answer (`Served`, `NotServed`) always applies, and the
+/// two provisional states replace only each other: `Awaited` is ignored once
+/// an answer is held (an answer survives a token change until the next one
+/// arrives), and `Assumed` (the answer could not be read) ends only a wait.
+/// Reaching `Served` or `Assumed` opens the stream if anyone has subscribed;
+/// reaching `NotServed` closes any stream open. The bundle constant
+/// `__TOOLUP_NOTIFICATIONS_DISABLED__` still wins over every state.
+let setServerStream (answer: ServerStream) : unit =
+    let applies =
+        match answer, state.Stream with
+        | (ServerStream.Served | ServerStream.NotServed), _ -> true
+        | ServerStream.Awaited, current -> current = ServerStream.Assumed
+        | ServerStream.Assumed, current -> current = ServerStream.Awaited
+
+    if applies then
+        state <- { state with Stream = answer }
+
+        match answer with
+        | ServerStream.NotServed -> reset ()
+        | ServerStream.Served
+        | ServerStream.Assumed when not state.Handlers.IsEmpty -> ensureConnected ()
+        | _ -> ()
 
 // ─── Elmish subscription ─────────────────────────────────────────
 

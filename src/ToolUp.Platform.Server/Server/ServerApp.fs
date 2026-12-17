@@ -1793,6 +1793,23 @@ module ServerApp =
                         (ClassifiedRoutes.unkeptClaims policy declared app.ModuleClassifiedRoutes))
                     registered
 
+    /// The typed module APIs a composition serves, from each
+    /// module's recorded routes, and whether a route handler it cannot read is
+    /// mounted: a module's `withHandlers` (`UnreadHandlers`), or an app-level
+    /// handler in `appHandlers` (the consumer's extension handlers and the
+    /// contributions' routes). `run` registers it for the accessible-modules
+    /// answer, so what that answer names is what `withGuardedApi` mounted.
+    let internal servedModuleApis
+        (routes: ModuleRoutes list)
+        (appHandlers: HttpHandler list)
+        : PlatformApiHandler.ServedModuleApis =
+        {
+            ByModule = routes |> List.map (fun r -> r.Module, r.Routes.Apis |> List.map _.Name)
+            Opaque =
+                not (List.isEmpty appHandlers)
+                || routes |> List.exists (fun r -> r.UnreadHandlers > 0)
+        }
+
     /// The `ComposeExtensions` `run` hands `compose`: the
     /// consumer's record with the plan's DI registrations (`serviceConfig`),
     /// routes and middleware appended after the consumer's own, in plan
@@ -4417,9 +4434,17 @@ module ServerApp =
                     (CompositionManifest.liveInterfaceTools inspectedManifest)
                     services)
 
+        // The module APIs the composition serves, for the
+        // accessible-modules answer. `contributed.Handlers` are the app-level
+        // handlers the composition cannot read (the provider-profile routes
+        // added below them are the platform's own).
+        let served = servedModuleApis app.ModuleClassifiedRoutes contributed.Handlers
+
         let extensions = {
             withProviderProfileService with
-                ServiceConfig = registrations
+                ServiceConfig =
+                    registrations
+                    |> ServiceConfig.append (fun s -> s.AddSingleton<PlatformApiHandler.ServedModuleApis>(served))
         }
 
         // Mount the composition-inspector route.

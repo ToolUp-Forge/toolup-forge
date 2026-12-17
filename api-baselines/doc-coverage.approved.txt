@@ -114,7 +114,7 @@ ToolUp.Hosts.EdgeCache 35/76
 ToolUp.Hosts.GoogleCloudFunctions 2/4
 ToolUp.IngestionQueues.Redis 27/39
 ToolUp.JobSchedulers.Quartz 34/43
-ToolUp.KnowledgeBase.Client 58/396
+ToolUp.KnowledgeBase.Client 63/404
 ToolUp.KnowledgeBase.Core 216/497
 ToolUp.KnowledgeBase.Server 336/584
 ToolUp.KnowledgeStores.Postgres 123/189
@@ -139,9 +139,9 @@ ToolUp.OpenXml 107/298
 ToolUp.OpenXml.Spreadsheet 45/141
 ToolUp.OpenXml.SvgRasterizer.Skia 3/3
 ToolUp.Platform.Build 596/1076
-ToolUp.Platform.Client 2235/5577
-ToolUp.Platform.Core 8453/17474
-ToolUp.Platform.Server 3242/5765
+ToolUp.Platform.Client 2241/5593
+ToolUp.Platform.Core 8458/17487
+ToolUp.Platform.Server 3243/5766
 ToolUp.Platform.Server.Audit 403/727
 ToolUp.Platform.Server.Config 439/732
 ToolUp.Platform.Server.Infra 2423/4235

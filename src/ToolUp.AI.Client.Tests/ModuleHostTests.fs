@@ -139,6 +139,7 @@ let private excluding (id: string) : AccessibleModulesResponse = {
             ExcludedEntryIds = []
             ContributingScopes = [ FlagScope.Platform ]
         }
+    ServedApis = None
 }
 
 let tests =

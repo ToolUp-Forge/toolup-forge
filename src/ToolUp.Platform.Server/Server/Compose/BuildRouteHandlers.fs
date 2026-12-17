@@ -58,6 +58,17 @@ let inline private requireService<'t> (ctx: HttpContext) : 't =
 /// from its own data-manager slot.
 let fileManagementMounted (dataTypes: DataType list) : bool = not dataTypes.IsEmpty
 
+/// The ONE predicate for "this deployment mounts the
+/// notification stream": notifications are on. The route composition below
+/// mounts `/api/notifications` on it, and `PlatformInfoApi` advertises the
+/// same answer (`PlatformInfo.NotificationsMounted`), so a shell that holds
+/// its stream for the answer never opens one on a server that serves none.
+let notificationsMounted (effectiveNotifications: NotificationMode) : bool =
+    match effectiveNotifications with
+    | NoNotifications
+    | NoNotificationsExplicit -> false
+    | _ -> true
+
 let buildRouteHandlers
     (config: ServerConfig)
     (handlers: HttpHandler list)
@@ -71,6 +82,7 @@ let buildRouteHandlers
     : RouteHandlers =
 
     let fileApiMounted = fileManagementMounted dataTypes
+    let streamMounted = notificationsMounted effectiveNotifications
 
     let fileManagementHandler =
         if fileApiMounted then
@@ -229,30 +241,31 @@ let buildRouteHandlers
     // app-replaced `INotificationChannel` implementations (Redis, NATS,
     // future Orleans / Akka) plug in without touching the route.
     //
-    // Skipped entirely when `effectiveNotifications = NoNotifications`
-    // so the lightweight default mounts no SSE endpoint. The DI
+    // Skipped entirely when notifications are off (`notificationsMounted`)
+    // so the lightweight default mounts no SSE endpoint, and the client is
+    // told so on `PlatformInfo.NotificationsMounted`. The DI
     // registration falls through to the no-op channel (below) so
     // `TeamStore` / `JobScheduler` constructors still work even though
     // no client can subscribe.
     let notificationRoutes: HttpHandler list =
-        match effectiveNotifications with
-        | NoNotifications
-        | NoNotificationsExplicit -> []
-        | _ -> [
-            route "/api/notifications"
-            >=> fun next ctx ->
-                let channel =
-                    ctx.RequestServices.GetService(typeof<INotificationChannel>) :?> INotificationChannel
+        if not streamMounted then
+            []
+        else
+            [
+                route "/api/notifications"
+                >=> fun next ctx ->
+                    let channel =
+                        ctx.RequestServices.GetService(typeof<INotificationChannel>) :?> INotificationChannel
 
-                let manager =
-                    ctx.RequestServices.GetService(typeof<SSEConnectionManager>) :?> SSEConnectionManager
+                    let manager =
+                        ctx.RequestServices.GetService(typeof<SSEConnectionManager>) :?> SSEConnectionManager
 
-                // Phase 117 — SseAuthMode threads through so the handler's
-                // shared scope resolution can refuse unauthenticated
-                // connects under CookieRequired instead of trusting a
-                // client-supplied ?userId=.
-                NotificationHandler.notificationHandler channel manager config.SecurityPosture.SseAuthMode next ctx
-          ]
+                    // `SseAuthMode` threads through so the handler's
+                    // shared scope resolution can refuse unauthenticated
+                    // connects under CookieRequired instead of trusting a
+                    // client-supplied ?userId=.
+                    NotificationHandler.notificationHandler channel manager config.SecurityPosture.SseAuthMode next ctx
+            ]
 
     // Dev diagnostics endpoint (`/dev/inspect`). Runtime-gated via
     // `ServerConfig.EnableDevEndpoints` (default `false`); deployments
@@ -846,7 +859,7 @@ let buildRouteHandlers
     let router (devRoutes: HttpHandler list) =
         choose (
             [
-                platformInfoApiHandler config fileApiMounted
+                platformInfoApiHandler config fileApiMounted streamMounted
                 teamApiHandler config
                 permissionApiHandler config
                 accessibilityApiHandler config

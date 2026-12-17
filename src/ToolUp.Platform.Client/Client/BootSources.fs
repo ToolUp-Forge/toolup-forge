@@ -148,7 +148,10 @@ let all<'model, 'msg> () : BootSource<'model, 'msg> list = [
         Scope = BootScope.Boot
         Load = fun l _ -> l.Permissions
         Retryable = true
-        GatesFirstInit = false
+        // A module's context carries the APIs this answer
+        // names (`ClientModuleContext.ServedApis`), so its first init waits
+        // for it, as for the configs and the flags it is built from.
+        GatesFirstInit = true
         ClearedBy = everyReset
     }
     {

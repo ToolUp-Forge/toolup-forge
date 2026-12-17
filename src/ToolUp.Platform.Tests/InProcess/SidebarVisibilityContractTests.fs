@@ -173,6 +173,7 @@ let private exposed: AccessibleModulesResponse = {
     Accessible = managed
     // Phase 637 — this pack is about stages 1-4; the visibility profile is unconfigured, so stage 0 is inert.
     VisibilityProfile = None
+    ServedApis = None
 }
 
 /// Phase 245 exposure — "Marketing" hidden from this team.
@@ -181,6 +182,7 @@ let private hidden: AccessibleModulesResponse = {
     Accessible = [ "Sales" ]
     // Phase 637 — this pack is about stages 1-4; the visibility profile is unconfigured, so stage 0 is inert.
     VisibilityProfile = None
+    ServedApis = None
 }
 
 // ─── Axes ─────────────────────────────────────────────────────────────
@@ -746,6 +748,7 @@ let navRoleTests =
                 Accessible = []
                 // Phase 637 — this pack is about stages 1-4; the visibility profile is unconfigured, so stage 0 is inert.
                 VisibilityProfile = None
+                ServedApis = None
             }
 
             let admin = {
@@ -860,6 +863,7 @@ let orderingTests =
                 Accessible = []
                 // Phase 637 — this pack is about stages 1-4; the visibility profile is unconfigured, so stage 0 is inert.
                 VisibilityProfile = None
+                ServedApis = None
             }
 
             let inputs = {
@@ -881,6 +885,7 @@ let orderingTests =
                 Accessible = []
                 // Phase 637 — this pack is about stages 1-4; the visibility profile is unconfigured, so stage 0 is inert.
                 VisibilityProfile = None
+                ServedApis = None
             }
 
             let inputs = {

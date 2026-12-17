@@ -348,7 +348,7 @@ let private knowledgeAdminTests =
         testCase "any other failure of the first read is still an error (Phase 1442)" (fun () ->
             match PlatformKnowledgeAdminUI.docsAnswer (Error serverError) with
             | PlatformKnowledgeAdminUI.DocsLoaded(Error _) -> ()
-            | other -> failtestf "a 500 is an error, got %A" other)
+            | other -> failwithf "a 500 is an error, got %A" other)
 
         testCase "the built-in declares its listing" (fun () ->
             Expect.equal
@@ -440,7 +440,7 @@ let private knowledgeBaseTests =
         testCase "any other failure of the library read is still an error (Phase 1442)" (fun () ->
             match ClientModel.platformDocumentsAnswer (Error serverError) with
             | ClientModel.PlatformDocumentsLoadFailed _ -> ()
-            | other -> failtestf "a 500 is an error, got %A" other)
+            | other -> failwithf "a 500 is an error, got %A" other)
     ]
 
 let private factBrowseTests =
