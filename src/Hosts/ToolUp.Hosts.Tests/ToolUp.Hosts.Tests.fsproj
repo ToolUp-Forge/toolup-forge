@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net10.0</TargetFramework>
+        <IsPackable>false</IsPackable>
+        <!-- The Functions Framework would generate an entry point; this pack has its own. -->
+        <AutoGenerateEntryPoint>false</AutoGenerateEntryPoint>
+    </PropertyGroup>
+    <!-- The serverless host adapters (AWS Lambda, Azure Functions, Google Cloud
+         Functions), driven through their public bridges against a composed
+         pipeline. The adapters' vendor packages stay out of the Platform pack:
+         this pack builds against the adapters' closure only. -->
+    <ItemGroup>
+        <Compile Include="ServerlessRequestScopeTests.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Support\TestRegistrationGuard.fs" Link="Support\TestRegistrationGuard.fs" />
+        <Compile Include="Program.fs" />
+    </ItemGroup>
+    <ItemGroup>
+        <ProjectReference Include="..\..\ToolUp.Platform.Server\ToolUp.Platform.Server.fsproj" />
+        <ProjectReference Include="..\AwsLambda\ToolUp.Hosts.AwsLambda.fsproj" />
+        <ProjectReference Include="..\AzureFunctions\ToolUp.Hosts.AzureFunctions.fsproj" />
+        <ProjectReference Include="..\GoogleCloudFunctions\ToolUp.Hosts.GoogleCloudFunctions.fsproj" />
+    </ItemGroup>
+    <ItemGroup>
+        <PackageReference Include="FSharp.Core" />
+        <PackageReference Include="Expecto" />
+        <PackageReference Include="Google.Cloud.Functions.Hosting" />
+        <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+    </ItemGroup>
+</Project>

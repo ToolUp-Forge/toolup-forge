@@ -7,12 +7,8 @@ open System
 open System.IO
 open System.Threading.Tasks
 open Microsoft.AspNetCore.Http
-open Microsoft.AspNetCore.Http.Features
-open Microsoft.Azure.Functions.Worker
 open Microsoft.Azure.Functions.Worker.Http
-open Microsoft.Extensions.DependencyInjection
 open Microsoft.Extensions.Primitives
-open ToolUp.Platform
 open ToolUp.Platform.Compose
 
 // ─── ToolUp.Hosts.AzureFunctions — Azure Functions Worker adapter ────
@@ -81,19 +77,15 @@ type AzureFunctionHost =
     /// suitable for driving through `IServerHost.Invoke`. Copies
     /// method / URL / query / headers / body stream verbatim. The
     /// returned `HttpContext` is owned by the caller; its `Response`
-    /// is read by `bridge` after `Invoke` returns.
-    static member toHttpContext(req: HttpRequestData, host: IServerHost) : HttpContext =
+    /// is read by `bridge` after `Invoke` returns. The host argument is
+    /// not read: `Invoke` gives the call its request scope.
+    ///
+    /// `HttpRequestData` carries no caller address, so
+    /// `Connection.RemoteIpAddress` is left unset; the caller's address
+    /// arrives in the `X-Forwarded-For` header the platform's front end
+    /// sets, which the pipeline reads when `TrustForwardedHeaders` is on.
+    static member toHttpContext(req: HttpRequestData, _host: IServerHost) : HttpContext =
         let ctx = DefaultHttpContext()
-
-        // Wire the Functions Worker's service provider into the
-        // HttpContext so middleware that resolves services via
-        // `HttpContext.RequestServices` (e.g. the SDK's per-request
-        // logger / metrics sink lookup) gets the same instances DI
-        // hands out. The composition root registered them on the
-        // Functions Worker's IServiceCollection.
-        match host.App with
-        | Some app -> ctx.RequestServices <- app.Services
-        | None -> ()
 
         let request = ctx.Request
 
