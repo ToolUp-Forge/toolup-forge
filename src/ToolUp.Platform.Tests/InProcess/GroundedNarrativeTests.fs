@@ -5692,6 +5692,51 @@ let periodLabelTests =
                 (NarrativeGrounding.isPeriodLabel split "FY2026 / P3")
                 "split text matches as it is written joined"
         }
+
+        test "a calendar period is written in ASCII digits; any other digit is a figure, not a key" {
+            let isPeriod = NarrativeGrounding.isPeriodLabel NarrativeGrounding.defaultPolicy
+
+            for label in
+                [
+                    "W4٩"
+                    "20٢٦"
+                    "٢٠٢٦"
+                    "2026-W٣2"
+                    "2026W3٢"
+                    "Week 3٢ 2026"
+                    "Week 32 20٢٦"
+                    "2026-0٨"
+                    "20٢٦-Q3"
+                    "Q3 20٢٦"
+                    "2026-08-0٣"
+                    "3 Aug 20٢٦"
+                    "August 20٢٦"
+                    "W４９"
+                ] do
+                Expect.isFalse (isPeriod label) $"'{label}' is not a period"
+
+                Expect.equal
+                    (reasonsOf (checkKeysUnder NarrativeGrounding.defaultPolicy [ labelledRow label ]))
+                    [ UnreferencedNumber ]
+                    $"'{label}' as a key is a figure"
+
+            for label in
+                [
+                    "W49"
+                    "2026"
+                    "2026-W32"
+                    "2026W32"
+                    "Week 32 2026"
+                    "Wk 9"
+                    "2026-08"
+                    "2026-Q3"
+                    "Q3 2026"
+                    "2026-08-03"
+                    "3 Aug 2026"
+                    "August 2026"
+                ] do
+                Expect.isTrue (isPeriod label) $"'{label}' is a period as before"
+        }
     ]
 
 let tests =
