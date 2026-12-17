@@ -2982,6 +2982,473 @@ let private coverageTests =
         }
     ]
 
+// ─── A store replaced after what decorates it ────────────────────────
+//
+// `withOptions` composes a replacement before the decorations of the same
+// call, and a later call composes over the earlier one. A replacement in a
+// later call would remove the decorated store from under the delegated
+// tables and the coverage narrative, so the delegate writer would keep
+// writing where no read looks. It is refused, naming what it would discard;
+// the replacement first, then the decorations, composes and reads as before.
+
+/// The composition's registrations over a substrate, the way the platform
+/// hands them over: the app's own contributions applied to a collection that
+/// already holds the storage, the events and the registries.
+let private providerOf (storage: IBlobStorage) (events: IEventStore) (app: ServerApp) : IServiceProvider =
+    let services = ServiceCollection() :> IServiceCollection
+    services.AddSingleton<IBlobStorage>(storage) |> ignore
+    services.AddSingleton<IEventStore>(events) |> ignore
+    services.AddSingleton<IMetricRegistry>(registry) |> ignore
+
+    services.AddSingleton<IFactTableRegistry>(tablesFor FactTableHistoryMode.Replace DelegateFact.Destination)
+    |> ignore
+
+    services.AddSingleton<ILogger>(ConsoleLogger.ConsoleLogger() :> ILogger)
+    |> ignore
+
+    match ServerApp.serviceConfig app with
+    | Some configure -> configure services |> ignore
+    | None -> failtest "the composition registers nothing"
+
+    services.BuildServiceProvider() :> IServiceProvider
+
+/// The world a composed provider serves: its writer and its store.
+let private composedWorld (storage: IBlobStorage) (events: IEventStore) (inner: IFactStore) (sp: IServiceProvider) = {
+    Writer = sp.GetRequiredService<IFactTableWriter>()
+    Store = sp.GetRequiredService<IFactStore>()
+    Inner = inner
+    Delegated = ServiceComposition.tryService<DelegatedFactStore> sp
+    Events = events
+    Storage = storage
+    Scope = TestScope.resolved (newScope ())
+}
+
+/// The refusal `compose` raises when its registrations are applied; a
+/// composition that is not refused is published to and read back, and the
+/// failure says what the read returned.
+let private refusalOf (compose: IFactStore -> ServerApp) : CompositionRefusal =
+    let storage = InMemoryBlobStorage() :> IBlobStorage
+    let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+    let replacement =
+        BlobFactStore.createWithRegistryAndClock storage events (Some registry) (tickingClock ())
+
+    match
+        try
+            Ok(providerOf storage events (compose replacement))
+        with CompositionRefused refusal ->
+            Error refusal
+    with
+    | Error refusal -> refusal
+    | Ok sp ->
+        if (ServiceComposition.tryService<IFactTableWriter> sp).IsNone then
+            failtest "composed without a refusal, over a store the replacement discarded"
+
+        let w = composedWorld storage events replacement sp
+        commit w (population 50) |> ignore
+
+        failtestf "composed without a refusal; the published table read back %d of 50 rows" (top w 3 id).Stats.FactCount
+
+let private delegating (tables: string list) =
+    FactsCompose.withOptions {
+        FactsComposeOptions.defaults with
+            DelegateFacts = tables
+    }
+
+let private replacingWith (backend: string) (store: IFactStore) =
+    FactsCompose.withOptions {
+        FactsComposeOptions.defaults with
+            StoreImplementation = Some(FactStoreReplacement.create backend (fun _ -> store))
+    }
+
+let private expectReplacementRefused (refusal: CompositionRefusal) (names: string list) =
+    match refusal with
+    | CompositionRefusal.InvalidDeclaration(builder, reason) ->
+        Expect.equal builder "FactsComposeOptions.StoreImplementation" "the replacement is the field refused"
+
+        for name in names do
+            Expect.stringContains reason name "the refusal names what the replacement would discard"
+
+        Expect.stringContains reason "before" "and the order that works"
+    | other -> failtestf "expected the replacement refused, got %A" other
+
+/// A composition in the working order: published, read back whole, through
+/// the composed store and through the walks a coherence sweep reads.
+let private readsBack (compose: IFactStore -> ServerApp) =
+    let storage = InMemoryBlobStorage() :> IBlobStorage
+    let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+    let replacement =
+        BlobFactStore.createWithRegistryAndClock storage events (Some registry) (tickingClock ())
+
+    let sp = providerOf storage events (compose replacement)
+    let w = composedWorld storage events replacement sp
+    let _, c = commit w (population 50)
+    Expect.equal c.FactsWritten 0 "the delegate writer holds the table"
+    Expect.equal (top w 3 id).Stats.FactCount 50 "the composed store reads what was published"
+
+    let walks = sp.GetRequiredService<IDelegatedFactWalks>() :> IFactStore
+
+    Expect.equal
+        (top { w with Store = walks } 3 id).Stats.FactCount
+        50
+        "the store a coherence sweep reads is the composed one"
+
+    Expect.equal (held w "revenue").Length 3 "the quoted rows are minted in the replacement"
+
+#nowarn "44"
+
+let private replacementOrderTests =
+    testList "a store replaced after what decorates it" [
+        test "delegation, then a replacement in a later call, is refused naming the tables" {
+            refusalOf (fun store -> enabledApp () |> delegating [ "sku-sales" ] |> replacingWith "test" store)
+            |> fun refusal -> expectReplacementRefused refusal [ "DelegateFacts"; "sku-sales" ]
+        }
+
+        test "a replacement, then delegation, composes and reads back as before" {
+            readsBack (fun store -> enabledApp () |> replacingWith "test" store |> delegating [ "sku-sales" ])
+        }
+
+        test "a replacement and delegation in one record compose in the working order" {
+            readsBack (fun store ->
+                enabledApp ()
+                |> FactsCompose.withOptions {
+                    FactsComposeOptions.defaults with
+                        DelegateFacts = [ "sku-sales" ]
+                        StoreImplementation = Some(FactStoreReplacement.create "test" (fun _ -> store))
+                })
+        }
+
+        test "a replacement with the blob store's own backend name is refused the same" {
+            refusalOf (fun store -> enabledApp () |> delegating [ "sku-sales" ] |> replacingWith "blob" store)
+            |> fun refusal -> expectReplacementRefused refusal [ "sku-sales" ]
+        }
+
+        test "two replacements with nothing between them compose; the second is the store" {
+            let storage = InMemoryBlobStorage() :> IBlobStorage
+            let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+            let first =
+                BlobFactStore.createWithRegistryAndClock storage events (Some registry) (tickingClock ())
+
+            let second =
+                BlobFactStore.createWithRegistryAndClock storage events (Some registry) (tickingClock ())
+
+            let sp =
+                enabledApp ()
+                |> replacingWith "first" first
+                |> replacingWith "second" second
+                |> providerOf storage events
+
+            Expect.isTrue
+                (obj.ReferenceEquals(sp.GetRequiredService<IFactStore>(), second))
+                "the later replacement is the composed store"
+        }
+
+        test "two replacements around a delegation: the second is refused" {
+            refusalOf (fun store ->
+                enabledApp ()
+                |> replacingWith "first" store
+                |> delegating [ "sku-sales" ]
+                |> replacingWith "second" store)
+            |> fun refusal -> expectReplacementRefused refusal [ "sku-sales" ]
+        }
+
+        test "two replacements, then delegation, compose and read back" {
+            readsBack (fun store ->
+                enabledApp ()
+                |> replacingWith "first" store
+                |> replacingWith "second" store
+                |> delegating [ "sku-sales" ])
+        }
+
+        test "delegation in one call, then the same replacement and delegation in another, is refused" {
+            refusalOf (fun store ->
+                enabledApp ()
+                |> delegating [ "sku-sales" ]
+                |> FactsCompose.withOptions {
+                    FactsComposeOptions.defaults with
+                        DelegateFacts = [ "sku-sales" ]
+                        StoreImplementation = Some(FactStoreReplacement.create "test" (fun _ -> store))
+                })
+            |> fun refusal -> expectReplacementRefused refusal [ "sku-sales" ]
+        }
+
+        test "coverage narratives, then a replacement, is refused naming them" {
+            refusalOf (fun store ->
+                enabledApp ()
+                |> FactsCompose.withOptions {
+                    FactsComposeOptions.defaults with
+                        CoverageNarratives = Some(CoverageNarrative.CoverageNarrativeOptions.everyScope "reader")
+                }
+                |> replacingWith "test" store)
+            |> fun refusal -> expectReplacementRefused refusal [ "CoverageNarratives" ]
+        }
+
+        test "a replacement, then coverage narratives, decorates the replacement" {
+            let storage = InMemoryBlobStorage() :> IBlobStorage
+            let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+            let store =
+                BlobFactStore.createWithRegistryAndClock storage events (Some registry) (tickingClock ())
+
+            let sp =
+                enabledApp ()
+                |> replacingWith "test" store
+                |> FactsCompose.withOptions {
+                    FactsComposeOptions.defaults with
+                        CoverageNarratives = Some(CoverageNarrative.CoverageNarrativeOptions.everyScope "reader")
+                }
+                |> providerOf storage events
+
+            Expect.isFalse
+                (obj.ReferenceEquals(sp.GetRequiredService<IFactStore>(), store))
+                "the composed store is the decorator over the replacement"
+        }
+
+        test "a host that delegates nothing replaces its store exactly as before" {
+            let storage = InMemoryBlobStorage() :> IBlobStorage
+            let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+            let store =
+                BlobFactStore.createWithRegistryAndClock storage events (Some registry) (tickingClock ())
+
+            let sp =
+                enabledApp ()
+                |> FactsCompose.withOptions {
+                    FactsComposeOptions.defaults with
+                        FactTableWriter = true
+                }
+                |> replacingWith "test" store
+                |> providerOf storage events
+
+            Expect.isTrue
+                (obj.ReferenceEquals(sp.GetRequiredService<IFactStore>(), store))
+                "the replacement is the store"
+        }
+
+        test "the composition's other refusals are unchanged" {
+            Expect.throwsT<CompositionRefused>
+                (fun () ->
+                    enabledApp ()
+                    |> FactsCompose.withOptions {
+                        FactsComposeOptions.defaults with
+                            ForecastFacts = true
+                    }
+                    |> ignore)
+                "ForecastFacts without NarrativeForecasts is still refused at once"
+        }
+
+        test "the obsolete builders: delegation then replacement is refused" {
+            refusalOf (fun store ->
+                enabledApp ()
+                |> FactsCompose.withDelegateFacts [ "sku-sales" ]
+                |> FactsCompose.withFactStoreImplementation "test" (fun _ -> store))
+            |> fun refusal -> expectReplacementRefused refusal [ "sku-sales" ]
+        }
+
+        test "the obsolete builders: replacement then delegation reads back" {
+            readsBack (fun store ->
+                enabledApp ()
+                |> FactsCompose.withFactStoreImplementation "test" (fun _ -> store)
+                |> FactsCompose.withDelegateFacts [ "sku-sales" ])
+        }
+    ]
+
+#warnon "44"
+
+/// Runs `f` on the pool with a time limit, so a composition that hangs at
+/// first resolution fails the test instead of the pack.
+let private withinTime (label: string) (f: unit -> 'T) : 'T =
+    let task = Threading.Tasks.Task.Run(fun () -> f ())
+
+    let finished =
+        try
+            task.Wait(TimeSpan.FromSeconds 30.0)
+        with :? AggregateException as e ->
+            Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerException).Throw()
+            false
+
+    if finished then
+        task.Result
+    else
+        failtestf "%s did not finish in 30 s: the composition hangs at first resolution" label
+
+let private expectDelegationRefused (refusal: CompositionRefusal) (names: string list) =
+    match refusal with
+    | CompositionRefusal.InvalidDeclaration(builder, reason) ->
+        Expect.equal builder "FactsComposeOptions.DelegateFacts" "the second delegation is the field refused"
+
+        for name in names do
+            Expect.stringContains reason name "the refusal names both sets of tables"
+
+        Expect.stringContains reason "one list" "and the fix"
+    | other -> failtestf "expected the second delegation refused, got %A" other
+
+let private coverage =
+    FactsCompose.withOptions {
+        FactsComposeOptions.defaults with
+            CoverageNarratives = Some(CoverageNarrative.CoverageNarrativeOptions.everyScope "reader")
+    }
+
+#nowarn "44"
+
+let private delegationTwiceTests =
+    testList "DelegateFacts declared in two calls" [
+        test "two calls with different tables are refused, naming both" {
+            withinTime "different tables" (fun () ->
+                refusalOf (fun store ->
+                    enabledApp ()
+                    |> replacingWith "test" store
+                    |> delegating [ "sku-sales" ]
+                    |> delegating [ "other-sales" ]))
+            |> fun refusal -> expectDelegationRefused refusal [ "sku-sales"; "other-sales" ]
+        }
+
+        test "two calls with the same table are refused" {
+            withinTime "the same table" (fun () ->
+                refusalOf (fun store ->
+                    enabledApp ()
+                    |> replacingWith "test" store
+                    |> delegating [ "sku-sales" ]
+                    |> delegating [ "sku-sales" ]))
+            |> fun refusal -> expectDelegationRefused refusal [ "sku-sales" ]
+        }
+
+        test "two calls with no replacement before them are refused" {
+            withinTime "no replacement" (fun () ->
+                refusalOf (fun _ -> enabledApp () |> delegating [ "sku-sales" ] |> delegating [ "other-sales" ]))
+            |> fun refusal -> expectDelegationRefused refusal [ "sku-sales"; "other-sales" ]
+        }
+
+        test "the obsolete builder twice is refused" {
+            withinTime "the obsolete builder twice" (fun () ->
+                refusalOf (fun store ->
+                    enabledApp ()
+                    |> FactsCompose.withFactStoreImplementation "test" (fun _ -> store)
+                    |> FactsCompose.withDelegateFacts [ "sku-sales" ]
+                    |> FactsCompose.withDelegateFacts [ "other-sales" ]))
+            |> fun refusal -> expectDelegationRefused refusal [ "sku-sales"; "other-sales" ]
+        }
+
+        test "one list in one call composes and reads back" {
+            withinTime "one list" (fun () ->
+                readsBack (fun store -> enabledApp () |> replacingWith "test" store |> delegating [ "sku-sales" ]))
+        }
+
+        test "coverage narratives between two delegations: the second delegation is refused" {
+            withinTime "coverage between delegations" (fun () ->
+                refusalOf (fun store ->
+                    enabledApp ()
+                    |> replacingWith "test" store
+                    |> delegating [ "sku-sales" ]
+                    |> coverage
+                    |> delegating [ "other-sales" ]))
+            |> fun refusal -> expectDelegationRefused refusal [ "sku-sales"; "other-sales" ]
+        }
+
+        test "delegation, then coverage narratives, composes and reads back" {
+            withinTime "delegation then coverage" (fun () ->
+                readsBack (fun store ->
+                    enabledApp ()
+                    |> replacingWith "test" store
+                    |> delegating [ "sku-sales" ]
+                    |> coverage))
+        }
+
+        test "coverage narratives declared twice resolve without hanging" {
+            withinTime "coverage twice" (fun () ->
+                let storage = InMemoryBlobStorage() :> IBlobStorage
+                let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+                let store =
+                    BlobFactStore.createWithRegistryAndClock storage events (Some registry) (tickingClock ())
+
+                let sp =
+                    enabledApp ()
+                    |> replacingWith "test" store
+                    |> coverage
+                    |> coverage
+                    |> providerOf storage events
+
+                Expect.isFalse
+                    (obj.ReferenceEquals(sp.GetRequiredService<IFactStore>(), store))
+                    "the composed store is a decorator over the replacement")
+        }
+    ]
+
+#warnon "44"
+
+/// The PostgreSQL companion's composer in both orders, live. One Pending case
+/// without `TOOLUP_TEST_POSTGRES`, never Failed.
+let private livePostgresReplacementOrderTests =
+    let name = "a store replaced after what decorates it, over PostgreSQL (live)"
+
+    match Environment.GetEnvironmentVariable "TOOLUP_TEST_POSTGRES" with
+    | null
+    | "" -> testList name [ ptestCase "skipped — TOOLUP_TEST_POSTGRES not set" <| fun _ -> () ]
+    | conn ->
+        let options = {
+            ToolUp.FactStores.Postgres.PostgresFactStoreOptions.defaults with
+                Table = "toolup_facts_delegate_order"
+        }
+
+        let withPostgres =
+            ToolUp.FactStores.Postgres.PostgresFactStoreCompose.withPostgresFactStore conn options
+
+        testList name [
+            test "the root's delegation, then the composer, is refused before any connection" {
+                let storage = InMemoryBlobStorage() :> IBlobStorage
+                let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+                let refused =
+                    try
+                        enabledApp ()
+                        |> delegating [ "sku-sales" ]
+                        |> withPostgres
+                        |> providerOf storage events
+                        |> fun sp ->
+                            let w = composedWorld storage events (sp.GetRequiredService<IFactStore>()) sp
+                            commit w (population 50) |> ignore
+
+                            failtestf
+                                "composed without a refusal; the published table read back %d of 50 rows"
+                                (top w 3 id).Stats.FactCount
+                    with CompositionRefused refusal ->
+                        refusal
+
+                expectReplacementRefused refused [ "sku-sales"; "withPostgresFactStore" ]
+            }
+
+            test "the composer, then the root's delegation, publishes and reads back from PostgreSQL" {
+                let storage = InMemoryBlobStorage() :> IBlobStorage
+                let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+                let sp =
+                    enabledApp ()
+                    |> withPostgres
+                    |> delegating [ "sku-sales" ]
+                    |> providerOf storage events
+
+                let w = composedWorld storage events (sp.GetRequiredService<IFactStore>()) sp
+                let _, c = commit w (population 50)
+                Expect.equal c.FactsWritten 0 "the delegate writer holds the table"
+                Expect.equal (top w 3 id).Stats.FactCount 50 "the composed store reads what was published"
+
+                Expect.equal
+                    (top
+                        {
+                            w with
+                                Store = sp.GetRequiredService<IDelegatedFactWalks>() :> IFactStore
+                        }
+                        3
+                        id)
+                        .Stats.FactCount
+                    50
+                    "the store a coherence sweep reads is the composed one"
+            }
+        ]
+
 let tests =
     testList "Phase 889 — delegate facts" [
         contractTests
@@ -3005,4 +3472,7 @@ let tests =
         migrationTests
         liveDelegatedTests
         coverageTests
+        replacementOrderTests
+        livePostgresReplacementOrderTests
+        delegationTwiceTests
     ]

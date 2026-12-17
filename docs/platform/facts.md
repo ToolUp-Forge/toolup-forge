@@ -1247,8 +1247,8 @@ package among the assemblies the minimal deployment must not contain.
 ```fsharp skip=fragment
 ServerApp.empty
 |> ServerApp.withStorage blob
-|> FactsCompose.withOptions FactsComposeOptions.defaults
 |> PostgresFactStoreCompose.withPostgresFactStore connectionString PostgresFactStoreOptions.defaults
+|> FactsCompose.withOptions FactsComposeOptions.defaults
 |> ServerApp.run
 ```
 
@@ -1433,8 +1433,8 @@ application, runs the task and exits without binding a listener. The task is con
 ```fsharp skip=fragment
 ServerApp.empty
 |> ServerApp.withStorage blob
-|> FactsCompose.withOptions FactsComposeOptions.defaults
 |> PostgresFactStoreCompose.withPostgresFactStore connectionString PostgresFactStoreOptions.defaults
+|> FactsCompose.withOptions FactsComposeOptions.defaults
 |> FactStoreMigrationCompose.withFactsMigrateTask
 ```
 
@@ -2206,8 +2206,11 @@ from composing it once:
   deployment without the fact store composes nothing and refuses nothing.
 - **The store composes once.** A later `withOptions` composes only its own fields over the store an earlier one
   composed, and reads what that one composed (a writer it bound admits a later trigger). That is how a companion
-  builder adds to a root's options: `PostgresFactStoreCompose.withPostgresFactStore` sets `StoreImplementation`, and
-  `PresentationCompose` names its `WithholdingSurfaces`.
+  builder adds to a root's options: `PresentationCompose` names its `WithholdingSurfaces`. A store replacement is the
+  exception and goes first: `PostgresFactStoreCompose.withPostgresFactStore` sets `StoreImplementation`, which composed
+  after a call that declared `DelegateFacts` or `CoverageNarratives` is refused, because it would discard the store
+  they decorate; compose it before the root's options. `DelegateFacts` is declared once: a second call that declares
+  it is refused; put every delegated table in one list.
 
 The `FactsCompose.with*` functions each set one field and are obsolete;
 [`docs/migrations/1159-factscompose-options.md`](../migrations/1159-factscompose-options.md) has the map and the codemod

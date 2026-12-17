@@ -129,6 +129,11 @@ module BlobFactStoreScale =
 /// blob store from a replacement even when a decorator wraps it.
 type internal FactStoreBackend = { Backend: string }
 
+/// A decoration composed over the fact store: the `FactsComposeOptions`
+/// field that composed it and what it holds. A DI marker read by a later
+/// `StoreImplementation`, which would discard the decorated store.
+type internal FactStoreDecoration = { Field: string; Holds: string }
+
 /// Startup guard: warns a multi-replica deployment whose blob
 /// fact store holds more facts in one scope than the blob layout serves
 /// well, in stronger terms past the upper threshold, naming
@@ -1402,6 +1407,14 @@ module FactsCompose =
             // registering a decorator with nothing to decorate.
             | None -> services
             | Some resolveInner ->
+                services.AddSingleton<FactStoreDecoration>(
+                    {
+                        Field = "CoverageNarratives"
+                        Holds = "the coverage narrative trigger"
+                    }
+                )
+                |> ignore
+
                 services.AddSingleton<IFactStore>(
                     Func<IServiceProvider, IFactStore>(fun sp ->
                         CoverageNarrative.decorate (resolveInner sp) sp options (sp.GetRequiredService<ILogger>()))
@@ -1426,7 +1439,10 @@ module FactsCompose =
     // composed it is the delegated store itself, so the sweep takes the
     // delegated path (`CoherenceCheck.findings`) whatever decorates it above;
     // the sweep only reads, so bypassing an assertion-hook decorator costs
-    // nothing. Otherwise it is the composed store, exactly as before.
+    // nothing. Otherwise it is the composed store, exactly as before. The
+    // delegated store always decorates the composed one: a replacement
+    // composed after it is refused (`applyStoreImplementation`), so the walks
+    // never outlive the store they read.
     let private coherenceStore (sp: IServiceProvider) : IFactStore =
         match tryService<IDelegatedFactWalks> sp with
         | Some walks -> walks :> IFactStore
@@ -1753,12 +1769,44 @@ module FactsCompose =
     // gate, the resolver, the provenance graph, reactive recomputation and the
     // fact tools all resolve `IFactStore` from DI, so they follow it.
 
+    /// Why a replacement composed after `decorations` is refused: it would
+    /// remove the decorated store from under them, and the delegate writer
+    /// would keep writing tables no read looks at.
+    let private replacedAfter (decorations: FactStoreDecoration list) : CompositionRefusal =
+        let fields =
+            decorations |> List.map _.Field |> List.distinct |> String.concat " and "
+
+        CompositionRefusal.InvalidDeclaration(
+            "FactsComposeOptions.StoreImplementation",
+            sprintf
+                "the fact store is replaced after %s decorated it (%s); the replacement would discard that store, so a delegated table would be written where no read looks. Compose the replacement before them: set StoreImplementation in the same record as %s, or compose it (PostgresFactStoreCompose.withPostgresFactStore) before the withOptions that declares %s"
+                fields
+                (decorations |> List.map _.Holds |> String.concat "; ")
+                fields
+                fields
+        )
+
+    /// The decorations already composed over the fact store, in order.
+    let private decorationsIn (services: IServiceCollection) : FactStoreDecoration list =
+        services
+        |> Seq.choose (fun d ->
+            match d.IsKeyedService, d.ServiceType = typeof<FactStoreDecoration> with
+            | false, true -> Some(d.ImplementationInstance :?> FactStoreDecoration)
+            | _ -> None)
+        |> List.ofSeq
+
     /// Removes every `IFactStore` registration made before it and registers
     /// the replacement, renaming the backend marker the blob store's
-    /// multi-replica scale guard reads, so the guard stands down.
+    /// multi-replica scale guard reads, so the guard stands down. Refused
+    /// where delegate facts or a coverage narrative already decorate the
+    /// store it would remove.
     let private applyStoreImplementation (replacement: FactStoreReplacement) (app: ServerApp) =
         app
         |> contribute (fun s ->
+            match decorationsIn s with
+            | [] -> ()
+            | decorations -> ServiceComposition.refuse (replacedAfter decorations)
+
             s.RemoveAll<IFactStore>() |> ignore
 
             s.AddSingleton<IFactStore>(Func<IServiceProvider, IFactStore>(replacement.Factory))
@@ -1779,6 +1827,13 @@ module FactsCompose =
     // always did. A composition that never calls this is byte-for-byte
     // unchanged (GP 11 / GP 13).
 
+    let private delegatedTables (tableIds: string list) : string =
+        tableIds
+        |> List.distinct
+        |> List.map (sprintf "'%s'")
+        |> String.concat ", "
+        |> sprintf "the delegated tables %s"
+
     let private registerDelegateFacts (tableIds: string list) (services: IServiceCollection) : IServiceCollection =
         match
             ServiceComposition.captureDescriptor<IFactStore> services
@@ -1789,6 +1844,23 @@ module FactsCompose =
         // composition defect far more clearly than a decorator would.
         | None -> services
         | Some resolveInner ->
+            // One delegated store per composition: its walks, its writer and
+            // a coherence sweep each resolve the one `DelegatedFactStore`, so
+            // a second would stand over the first and the first's registrations
+            // would resolve the second.
+            match decorationsIn services |> List.tryFind (fun d -> d.Field = "DelegateFacts") with
+            | Some earlier ->
+                ServiceComposition.refuse (
+                    CompositionRefusal.InvalidDeclaration(
+                        "FactsComposeOptions.DelegateFacts",
+                        sprintf
+                            "%s are already delegated by an earlier call, and %s would be a second delegated store over the first; declare every delegated table in one list in one call"
+                            earlier.Holds
+                            (delegatedTables tableIds)
+                    )
+                )
+            | None -> ()
+
             let resolveWriter =
                 ServiceComposition.captureDescriptor<IFactTableWriter> services
                 |> Option.map _.Resolve
@@ -1808,6 +1880,14 @@ module FactsCompose =
                     ServiceComposition.refuse (
                         CompositionRefusal.InvalidDeclaration("FactsComposeOptions.DelegateFacts", reason)
                     )
+
+            services.AddSingleton<FactStoreDecoration>(
+                {
+                    Field = "DelegateFacts"
+                    Holds = delegatedTables tableIds
+                }
+            )
+            |> ignore
 
             services.AddSingleton<DelegatedFactStore>(
                 Func<IServiceProvider, DelegatedFactStore>(fun sp ->
@@ -1855,8 +1935,10 @@ module FactsCompose =
     /// read of a delegated metric is answered from the table, minting as
     /// ordinary facts only the rows it returns. It decorates the composed store
     /// and writer, so it applies after the store's replacement and the default
-    /// writer; tables bound here are held by the delegate writer, and every
-    /// other table is handed to the writer that composed it.
+    /// writer; a replacement composed by a later call is refused, and so is a
+    /// second delegation: every table goes in one list in one call. Tables bound
+    /// here are held by the delegate writer, and every other table is handed
+    /// to the writer that composed it.
     let private applyDelegateFacts (tableIds: string list) (app: ServerApp) =
         match tableIds with
         | [] -> app
@@ -2143,7 +2225,11 @@ module FactsCompose =
     /// is returned unchanged, except that a `QuestionCompiler` is registered
     /// whatever the knob says (GP 11 / GP 13). The store is composed once: a
     /// later `withOptions` composes only its own fields over it, so a
-    /// companion builder may add to a root's options. Insert before a RAG
+    /// companion builder may add to a root's options. A `StoreImplementation`
+    /// is the one field that must come first: composed after `DelegateFacts`
+    /// or `CoverageNarratives`, by this call's predecessors, it would discard
+    /// the store they decorate, and it is refused naming them; in the same
+    /// record it composes before them. Insert before a RAG
     /// compose, so the retrieval pipeline's DI pickup sees the fact tier, and
     /// after the modules whose grounding declarations a
     /// `GroundingEnvelopeSeal` is to cover.

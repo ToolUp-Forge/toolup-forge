@@ -1375,3 +1375,39 @@ read of depth `k` over `D` delivered periods written by `R` runs is:
 A browse page judges a population of at most `PopulationQuery.MaxTopK` comparable members whole, so it
 reads such a population a second time at that depth, and then every writer's record. The ranking, the
 summary and the rows answered are the read over every row's id, unchanged.
+
+
+## The order of a store replacement and delegate facts
+
+`DelegateFacts` and `CoverageNarratives` decorate the `IFactStore` the composition holds when they are composed. A
+`StoreImplementation` removes every earlier `IFactStore` registration, so a replacement composed after them would remove
+the store they decorate: the delegate writer would keep writing the delegated tables into a store no read looks at, and
+every read of a delegated table would answer nothing. The replacement therefore comes first.
+
+- **In one record the order is the composition's.** `FactsCompose.withOptions` composes `StoreImplementation` before
+  every field that decorates the store, whatever order the record is written in.
+- **Across calls, a replacement after a decoration is refused.** A `withOptions` (or the PostgreSQL companion's
+  `PostgresFactStoreCompose.withPostgresFactStore`, which sets `StoreImplementation`) composed after a call that declared
+  `DelegateFacts` or `CoverageNarratives` raises `CompositionRefused` with
+  `InvalidDeclaration("FactsComposeOptions.StoreImplementation", …)` when the composition's registrations are applied,
+  naming the fields, the delegated tables and the order that works. It is refused even when a later call declares the
+  same tables again, and whatever the replacement's backend.
+- **Delegated tables are declared once.** A second call that declares `DelegateFacts` is refused with
+  `InvalidDeclaration("FactsComposeOptions.DelegateFacts", …)`, naming both sets of tables: the composition holds one
+  delegated store, which its writer, its walks and a coherence sweep all read. Put every delegated table in one list in
+  one call. `CoverageNarratives` may be declared again; each declaration decorates the store before it.
+- **The working order composes and reads as before.** The replacement, then the decorations:
+
+```fsharp skip=fragment
+enabledApp
+|> PostgresFactStoreCompose.withPostgresFactStore connectionString PostgresFactStoreOptions.defaults
+|> FactsCompose.withOptions {
+    FactsComposeOptions.defaults with
+        DelegateFacts = [ "sku-sales" ]
+}
+```
+
+A coherence sweep reads the delegated store (`IDelegatedFactWalks`), which in this order decorates the replacement. A
+composition that declares neither field may compose its replacement before or after its other options, as before.
+[`docs/migrations/1739-a-store-replaced-after-the-tables-it-delegates-is-refused.md`](../migrations/1739-a-store-replaced-after-the-tables-it-delegates-is-refused.md)
+says what a host that composed the other order changes.
