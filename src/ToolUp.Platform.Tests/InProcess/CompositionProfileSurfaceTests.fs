@@ -2362,6 +2362,96 @@ let modelledFactsFindings (p: Profile) (read: string -> JsonElement) : string li
         "no accepted vector carries a modelledFacts that gives its tools, so §P3.27 went untested"
 ]
 
+// ── 3i''. the signer of grounding certificates ───────────────────────
+
+/// The `artefactSigner` selections a composition makes where §P4.1 admits a selection, under the root's
+/// `serverConfig`. A selection anywhere else is `containment-invalid`, and neither rule below judges it.
+let private signerSelections (doc: JsonElement) : JsonElement list = [
+    for config in elements "children" doc do
+        if str "kind" config = Some "serverConfig" then
+            for selection in elements "children" config do
+                if
+                    str "kind" selection = Some "companionSelection"
+                    && str "slot" selection = Some "artefactSigner"
+                then
+                    selection
+]
+
+/// §P4.124, as the id of each signer a composition with no fact tier selects.
+let private signerTierFaults (doc: JsonElement) : string list =
+    if factTierComposed doc then
+        []
+    else
+        signerSelections doc |> List.map (str "id" >> Option.defaultValue "?")
+
+/// §P4.125, as the id of each signer past the first that a composition over a fact tier selects. Signers §P4.124
+/// refuses are not judged here.
+let private signerDuplicateFaults (doc: JsonElement) : string list =
+    match signerSelections doc with
+    | _ :: rest when factTierComposed doc -> rest |> List.map (str "id" >> Option.defaultValue "?")
+    | _ -> []
+
+/// The signer's token and its two rules, executed over every vector with `read` supplying each composition. A vector
+/// refused under one rule must fail it and not the other, every other vector must pass both, an accepted vector must
+/// select one signer, and the registry must list the token and each class, so a vector accepted or refused for the
+/// wrong reason goes red.
+let artefactSignerFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let rules = [ "artefact-signer-without-tier"; "artefact-signer-duplicate" ]
+    let mutable signing = 0
+    let refused = Collections.Generic.HashSet<string>()
+
+    let slots =
+        tokensOf p "companionSelection.slot" |> Option.bind (prop "tokens") |> strings
+
+    if not (List.contains "artefactSigner" slots) then
+        "the registry does not register the artefactSigner slot, which §P4.124 and §P4.125 judge"
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+        let signers = signerSelections doc
+
+        let failed =
+            [
+                "artefact-signer-without-tier", signerTierFaults doc
+                "artefact-signer-duplicate", signerDuplicateFaults doc
+            ]
+            |> List.filter (snd >> List.isEmpty >> not)
+            |> List.map fst
+
+        match str "reject" e with
+        | Some rule when List.contains rule rules ->
+            refused.Add rule |> ignore
+
+            if signers.IsEmpty then
+                sprintf "%s: refused as %s, and it selects no signer" id rule
+            elif not (List.contains rule failed) then
+                sprintf "%s: refused as %s, and its signers meet that rule" id rule
+
+            for other in failed |> List.filter ((<>) rule) do
+                sprintf "%s: refused as %s, and its signers also fail %s" id rule other
+        | _ ->
+            for rule in failed do
+                sprintf "%s: its signers are refused as %s, and the vector does not say so" id rule
+
+            let accepted = str "kind" e = Some "round-trip" || str "kind" e = Some "accept"
+
+            if accepted && signers.Length = 1 then
+                signing <- signing + 1
+
+    let registered = strings (prop "refusalClasses" p.Registry)
+
+    for rule in rules do
+        if not (refused.Contains rule) then
+            sprintf "no signer vector is refused as %s, so that rule went untested" rule
+
+        if not (List.contains rule registered) then
+            sprintf "the registry does not list %s, which the document refuses a signer under" rule
+
+    if signing = 0 then
+        "no accepted vector selects a signer, so §P2.3's artefactSigner went untested"
+]
+
 // ── 3j. a schedule's time zone ───────────────────────────────────────
 
 /// The node kinds whose schedule may name a zone (§P4.103).
@@ -4648,6 +4738,19 @@ let private resolveTarget (what: string) (e: JsonElement) = [
     | _ -> sprintf "%s: the binding names no assembly or type" what
 ]
 
+/// The companion interfaces a slot binds that forge declares outside the server tier, each admitted by the assembly
+/// that declares it and its own name, never by its assembly: the signer is a service the fact tier resolves, not a
+/// field of `ServerApp`, and no other interface of its assembly is a slot.
+let private admittedCompanionInterfaces = [ "ToolUp.ArtefactSigning", "IArtefactSigner" ]
+
+/// Whether `assembly` declares a public interface named `name`.
+let private declaresInterface (assembly: string, name: string) : bool =
+    try
+        Assembly.Load(AssemblyName assembly).GetTypes()
+        |> Array.exists (fun t -> t.IsInterface && t.IsPublic && t.Name = name)
+    with _ ->
+        false
+
 let private companionInterfaces =
     lazy
         // The server tier is the umbrella and the parts it references.
@@ -4658,10 +4761,14 @@ let private companionInterfaces =
                 |> Array.map Assembly.Load
                 |> List.ofArray)
 
+        let admitted =
+            admittedCompanionInterfaces |> List.filter declaresInterface |> List.map snd
+
         (typeof<ServerConfig>.Assembly :: serverTier
          |> List.collect (fun a -> a.GetTypes() |> List.ofArray)
          |> List.filter (fun t -> t.IsInterface && t.IsPublic || t.IsInterface && t.IsNestedPublic)
          |> List.map _.Name
+         |> List.append admitted
          |> Set.ofList)
 
 /// Whether a step the binding names is a public static builder of its type whose first argument is `t`.
@@ -4737,6 +4844,13 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
     for token, iface in slots do
         if not (companionInterfaces.Value.Contains iface) then
             sprintf "companionSelection.slot %s binds %s, which is not a forge companion interface" token iface
+
+    for assembly, name in admittedCompanionInterfaces do
+        if not (declaresInterface (assembly, name)) then
+            sprintf
+                "%s declares no public interface %s, which the surface check admits as a companion interface"
+                assembly
+                name
 
     // Slots, forge -> registry: every reflected slot is registered or named as unregistered.
     let unregisteredSlots = members (prop "unregisteredSlots" b)
@@ -6866,6 +6980,11 @@ let tests =
             expectNone (modelledFactsFindings p (readVector p))
         }
 
+        test "a signer of grounding certificates is selected over a fact tier, once" {
+            let p = load ()
+            expectNone (artefactSignerFindings p (readVector p))
+        }
+
         test "a schedule's zone is one the time-zone database names, standing beside a schedule" {
             let p = load ()
             expectNone (scheduleZoneFindings p (readVector p))
@@ -7016,6 +7135,7 @@ let tests =
             let addressWith = vectorWith narrativeAddressFindings
             let gateWith = edited answerGateFindings
             let modelledWith = edited modelledFactsFindings
+            let signerWith = edited artefactSignerFindings
             let zoneWith = edited scheduleZoneFindings
             let addresseeWith = edited audienceFindings
             let subscriptionPageWith = edited subscriptionPageFindings
@@ -7461,6 +7581,34 @@ let tests =
                 modelledFactsFindings
                     (registryWith "\"modelled-fact-tools-without-tier\"" "\"planted-class\"")
                     (readVector p)
+                "the accepted signer without a fact tier",
+                signerWith "artefact-signer" "\"EnabledFactStore\"" "\"NoFactStore\""
+                "the accepted signer selected twice",
+                signerWith
+                    "artefact-signer"
+                    "\"id\":\"signer\",\"children\":[]}"
+                    "\"id\":\"signer\",\"children\":[]},{\"kind\":\"companionSelection\",\"slot\":\"artefactSigner\",\"impl\":\"InProcess\",\"id\":\"signer-second\",\"children\":[]}"
+                "the without-tier vector given a fact tier",
+                signerWith "reject-artefact-signer-without-tier" "\"NoFactStore\"" "\"EnabledFactStore\""
+                // a selection in a unit is containment's to refuse, and neither signer rule sees it.
+                "the without-tier vector's signer moved into a unit",
+                vectorWith artefactSignerFindings "reject-artefact-signer-without-tier" [
+                    "{\"kind\":\"companionSelection\",\"slot\":\"artefactSigner\",\"impl\":\"InProcess\",\"id\":\"signer\",\"children\":[]},",
+                    ""
+                    "\"id\":\"trade\",\"children\":[]",
+                    "\"id\":\"trade\",\"children\":[{\"kind\":\"companionSelection\",\"slot\":\"artefactSigner\",\"impl\":\"InProcess\",\"id\":\"signer\",\"children\":[]}]"
+                ]
+                "the duplicate vector's second signer dropped",
+                signerWith
+                    "reject-artefact-signer-duplicate"
+                    ",{\"kind\":\"companionSelection\",\"slot\":\"artefactSigner\",\"impl\":\"AwsKms\",\"id\":\"signer-kms\",\"children\":[]}"
+                    ""
+                "the duplicate vector also without a fact tier",
+                signerWith "reject-artefact-signer-duplicate" "\"EnabledFactStore\"" "\"NoFactStore\""
+                "a signer class dropped from the registry",
+                artefactSignerFindings (registryWith "\"artefact-signer-duplicate\"" "\"planted-class\"") (readVector p)
+                "the signer's token dropped from the registry",
+                artefactSignerFindings (registryWith "\"artefactSigner\"" "\"plantedSigner\"") (readVector p)
                 "a modelled-facts node the registry does not carry",
                 documentFindings {
                     p with
@@ -8337,6 +8485,19 @@ let tests =
                 // a registered slot binds an interface forge does not have.
                 "a slot bound to nothing",
                 surfaceFindings (withBinding (fun t -> t.Replace("\"IVectorStore\"", "\"IPlantedStore\""))) surface
+                // the signer's slot, which the check admits by its assembly and its name, never by its assembly.
+                "the signer's slot unbound",
+                surfaceFindings
+                    (withBinding (fun t -> Regex.Replace(t, @",\s*""artefactSigner"": ""IArtefactSigner""", "")))
+                    surface
+                "the signer's interface renamed",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"IArtefactSigner\"", "\"IArtefactSigners\"")))
+                    surface
+                "another public interface of the signer's assembly bound",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"IArtefactSigner\"", "\"IArtefactVerifier\"")))
+                    surface
                 // a registered layer reduces to no type.
                 "a layer reducing to no type",
                 surfaceFindings
