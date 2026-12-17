@@ -14,6 +14,7 @@ open ToolUp.Platform.Secrets
 open ToolUp.Platform.Testing
 open ToolUp.ArtefactSigning
 open ToolUp.ArtefactSigning.Tests.Support.InMemoryStores
+open ToolUp.ArtefactSigning.Tests.Contracts
 
 // ─── A relying party verifies against a registered public key ───────────
 //
@@ -132,9 +133,50 @@ let private verifierOf (results: (unit -> Result<unit, VerificationError>) list)
             member _.Verify(_, _) = async { return answer () }
         })
 
+let private signAsync (p: Party) (bytes: byte[]) = async { return sign p bytes }
+
+/// The seam's contract, bound to the own-store verifier, the anchor
+/// verifier under both algorithms, and their composition.
+let private contractBindings =
+    testList "the IArtefactVerifier contract" [
+        IArtefactVerifierContract.tests "own store (DefaultArtefactVerifier)" (fun () ->
+            let own = party "own-key" EcdsaP256
+
+            {
+                Verifier = DefaultArtefactVerifier.create own.Store
+                SignHeld = signAsync own
+                SignUnheld = signAsync (party "stranger-key" EcdsaP256)
+            })
+
+        for algorithm in [ EcdsaP256; Ed25519 ] do
+            IArtefactVerifierContract.tests $"anchors ({SigningAlgorithm.jwsAlg algorithm})" (fun () ->
+                let peer = party "peer-key-v1" algorithm
+
+                {
+                    Verifier = PublicKeyArtefactVerifier.create [ pemAnchor peer ]
+                    SignHeld = signAsync peer
+                    SignUnheld = signAsync (party "stranger-key" algorithm)
+                })
+
+        IArtefactVerifierContract.tests "own store then anchors (firstOf)" (fun () ->
+            let own = party "own-key" EcdsaP256
+            let peer = party "peer-key-v1" Ed25519
+
+            {
+                Verifier =
+                    ArtefactVerifier.firstOf [
+                        DefaultArtefactVerifier.create own.Store
+                        PublicKeyArtefactVerifier.create [ pemAnchor peer ]
+                    ]
+                SignHeld = signAsync peer
+                SignUnheld = signAsync (party "stranger-key" EcdsaP256)
+            })
+    ]
+
 [<Tests>]
 let tests =
     testList "Public-key artefact verifier" [
+        contractBindings
 
         testList "a peer's signature verifies against its anchor" [
             for algorithm in [ EcdsaP256; Ed25519 ] do
