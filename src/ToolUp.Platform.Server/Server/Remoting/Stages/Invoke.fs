@@ -211,11 +211,10 @@ module internal Invoke =
                 requestBodyText = bodyText
             }
 
+            let status, envelope = mount.Fail fault route
+
             return
-                StageOutcome.Answer(
-                    settle ctx.Method (MethodOutcome.Failed fault) ctx,
-                    Response.Json(500, mount.Fail fault route)
-                )
+                StageOutcome.Answer(settle ctx.Method (MethodOutcome.Failed fault) ctx, Response.Json(status, envelope))
         | Invoked.NotRouted -> return StageOutcome.Answer(ctx, mount.NotFound ctx.Http)
         | Invoked.VerbRefused -> return StageOutcome.Answer(ctx, Response.Halt)
     }

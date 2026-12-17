@@ -736,6 +736,7 @@ let private registeredTests =
         AuditCallSiteFireAndForgetTests.tests
         FileApiMountTests.tests
         FileApiMountTests.servedSurfaceTests
+        GuardedApiRefusalStatusTests.tests
         StreamAuthBothSignInsTests.tests
         DeliveryTriggerTests.tests
         ToleranceTriggerTests.tests

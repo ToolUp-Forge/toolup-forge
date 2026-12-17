@@ -375,11 +375,9 @@ let private observeComposition (config: ServerConfig) (register: IServiceCollect
     | other -> return failtestf "expected two responses, got %A" other
 }
 
-/// Whether the probe route's guard refused the caller. The guard asks for a
-/// 403; the response carries its refusal either way, so the refusal is read
-/// from the status or the message.
-let private refused (status: HttpStatusCode, body: string) =
-    status = HttpStatusCode.Forbidden || body.Contains "Access denied to module"
+/// Whether the probe route's guard refused the caller: a guarded API answers
+/// its refusal with 403.
+let private refused (status: HttpStatusCode, _: string) = status = HttpStatusCode.Forbidden
 
 /// The probe module: with or without its typed API, and with or without a
 /// handler the composition cannot read.
