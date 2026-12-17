@@ -116,7 +116,7 @@ ToolUp.IngestionQueues.Redis 27/39
 ToolUp.JobSchedulers.Quartz 34/43
 ToolUp.KnowledgeBase.Client 63/404
 ToolUp.KnowledgeBase.Core 216/497
-ToolUp.KnowledgeBase.Server 336/584
+ToolUp.KnowledgeBase.Server 337/585
 ToolUp.KnowledgeStores.Postgres 123/189
 ToolUp.Media.CloudTranscode 2/3
 ToolUp.Media.FFmpeg 13/33
