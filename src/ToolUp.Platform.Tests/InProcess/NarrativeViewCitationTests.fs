@@ -117,7 +117,8 @@ type ViewWorld = {
     Secrets: ISecretStore
 }
 
-let viewWorld () : ViewWorld =
+/// The world over the metric registry `registry` and the views `views`.
+let private viewWorldOver (registry: IMetricRegistry) (views: RegisteredView list) : ViewWorld =
     let storage = InMemoryBlobStorage()
     let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
     let ticks = ref 0
@@ -127,15 +128,14 @@ let viewWorld () : ViewWorld =
         Rf.day1.AddDays(10.0).AddSeconds(float ticks.Value)
 
     let store =
-        BlobFactStore.createWithRegistryAndClock storage events (Some Rf.registry) clock
+        BlobFactStore.createWithRegistryAndClock storage events (Some registry) clock
 
     let writer =
-        DefaultFactTableWriter.createWithClock store storage events Rf.tables (Some Rf.registry) clock
+        DefaultFactTableWriter.createWithClock store storage events Rf.tables (Some registry) clock
 
     let inner = FactDisclosureGate(store, events)
     let gate = Rf.OverlayGate inner
     let scopeId = "team-" + Guid.NewGuid().ToString "N"
-    let views = registered ()
 
     let w: Rf.World = {
         Deps = {
@@ -143,7 +143,7 @@ let viewWorld () : ViewWorld =
             Writer = Some writer
             Store = store
             Gate = gate
-            Registry = Some Rf.registry
+            Registry = Some registry
             Clock = clock
             Views = Some(ViewRegistry.seriesReader views)
         }
@@ -176,6 +176,9 @@ let viewWorld () : ViewWorld =
         Issuer = GroundingCertificate.createIssuer graph store inner events (Some signer)
         Secrets = secrets
     }
+
+let viewWorld () : ViewWorld =
+    viewWorldOver Rf.registry (registered ())
 
 let private source (view: string) : FactSeriesViewSource = {
     ViewId = view
@@ -1058,6 +1061,304 @@ let private blockTests =
         }
     ]
 
+// ─── A view's figure reads as its Facts read ────────────────────────
+//
+// Revenue and margin are money here (GBP, `C0`), as a deployment declares
+// them. A view's drawn column renders by the one routine a Fact of its metric
+// renders by (`FactRendering.renderFor`), on every path that shows it: the
+// series a page reads, the table a render tool projects and the re-check a
+// citation is held to. A column the view computes renders in the unit and
+// format a registered metric of its name declares, and as it always did when
+// none is registered. A narrative issued while a view figure read `¤` still
+// grounds, is still served and its certificate still verifies: a figure is
+// compared by its value.
+
+let private moneyMetric (id: string) (format: string) : MetricDefinition = {
+    KernelFixtures.metric id id "GBP" "currency" format with
+        Direction = HigherIsBetter
+}
+
+/// The money registry: revenue and margin, and `ticket`, a column a view
+/// computes, declared by its author as pence-precise money.
+let private moneyRegistry: IMetricRegistry =
+    MetricRegistry.build [
+        for id, format in [ "revenue", "C0"; "margin", "C0"; "ticket", "C2" ] do
+            {
+                MetricRegistration.Module = "trade"
+                Definition = moneyMetric id format
+            }
+    ] [
+        {
+            SubjectRegistration.Module = "trade"
+            Definition = Option.get (Rf.registry.TryGetSubject "sites")
+        }
+    ]
+
+let private sixPlaces: Rounding = {
+    Scale = Slot.Lit 6
+    Mode = RoundingMode.HalfEven
+}
+
+/// Revenue per site and day, a quarter of it (`ticket`, declared) and a
+/// third of it (`share`, declared nowhere).
+let private ticketing: FactViewDefinition = {
+    Dm.view "trade_ticket" Rf.trade.Id [
+        Filter(Binary(Gt, Col "revenue", Param "min"))
+        Project(seriesKeys @ [ "revenue", "revenue" ])
+        Derive("ticket", Quotient(Col "revenue", Lit(Int 4), sixPlaces))
+        Derive("share", Quotient(Col "revenue", Lit(Int 3), sixPlaces))
+    ] with
+        Columns =
+            columnsOf [
+                "subject"
+                "subject_path"
+                "period_from"
+                "period_to"
+                "revenue"
+                "ticket"
+                "share"
+            ]
+}
+
+let private moneyWorld () : ViewWorld =
+    viewWorldOver moneyRegistry (Dm.viewsOf (Dm.composition Dm.model Dm.described [ trading; netting; ticketing ]))
+
+let private moneyGate (vw: ViewWorld) (kinds: ICitableReferenceKind list) : INarrativeGroundingGate =
+    FactNarrativeGroundingGate.create vw.World.Deps.Store vw.Disclosure (Some moneyRegistry) kinds vw.Issuer
+
+/// How a Fact of the money metric `id` renders `value`: the one routine.
+let private asFact (id: string) (value: decimal) : string =
+    FactRendering.renderFor (moneyRegistry.TryGetMetric id) (KernelFixtures.scalar value)
+
+/// The second site's revenue on the second day, as the old view path
+/// rendered it: `C0` under the invariant culture.
+let private oldText = "¤987,654"
+
+/// The `view:` kind over `inner`, every point it holds carrying `rendering`:
+/// the kind as it answered before the view path rendered money.
+let private renderingAs (rendering: string) (inner: IViewCitationKind) : IViewCitationKind =
+    let recheck args = async {
+        match! inner.Recheck args with
+        | ViewCitationHolds record -> return ViewCitationHolds { record with Rendering = rendering }
+        | other -> return other
+    }
+
+    { new IViewCitationKind with
+        member _.Recheck(scope, principal, surface, referenceId) =
+            recheck (scope, principal, surface, referenceId)
+      interface ICitableReferenceKind with
+          member _.Kind = ViewCitation.ReferenceKind
+          member _.Resolve(_, _, _) = async { return CitableReferenceUnresolved }
+    }
+
+let private viewFigureTests =
+    testList "a view's figure reads as its Facts read" [
+
+        test "a GBP column reads the same through a view as through its Facts, and never ¤" {
+            let vw = moneyWorld ()
+            let viewed = pageSeries vw "trade_revenue" "revenue"
+
+            let table =
+                match
+                    FactBrowseHandler.querySeries vw.World.Deps vw.World.Scope "reader" {
+                        pageQuery "trade_revenue" "revenue" with
+                            View = None
+                    }
+                    |> Async.RunSynchronously
+                with
+                | Ok series -> series
+                | Error e -> failtestf "the table's series: %s" e
+
+            Expect.hasLength viewed.Points 6 "every point"
+
+            for point in viewed.Points do
+                let fact =
+                    table.Points
+                    |> List.find (fun p -> p.SubjectPath = point.SubjectPath && p.PeriodFrom = point.PeriodFrom)
+
+                Expect.equal point.Rendering fact.Rendering "the view's figure reads as the Fact reads"
+                Expect.equal point.Rendering (point.Value |> Option.map (asFact "revenue")) "by the one routine"
+                Expect.isFalse ((Option.get point.Rendering).Contains "¤") "never the generic symbol"
+
+            Expect.equal (pointAt viewed "s2" 1).Rendering (Some "£987,654") "in pounds"
+        }
+
+        test "a citation's re-check renders the point as the page does" {
+            let vw = moneyWorld ()
+            let reference, point = minted vw "trade_revenue" "revenue" "s2" 1
+
+            match
+                (ViewRegistry.citations vw.Views vw.World.Deps)
+                    .Recheck(
+                        vw.World.Scope,
+                        "reader",
+                        FactNarrativePublication,
+                        snd (NarrativeGrounding.referenceKind reference)
+                    )
+                |> Async.RunSynchronously
+            with
+            | ViewCitationHolds record ->
+                Expect.equal (Some record.Rendering) point.Rendering "the page's own text"
+                Expect.equal record.Value Rf.DistinctiveValue "its value"
+            | other -> failtestf "the point must hold, got %A" other
+        }
+
+        test "a projected table renders the view's figure in pounds" {
+            let vw = moneyWorld ()
+
+            let request =
+                blockRequest ToolUp.Facts.Presentation.PresentationKind.Table "trade_revenue" "revenue" [] 2 3
+
+            let answer =
+                ToolUp.Facts.Presentation.RenderTools.answerWith
+                    ToolUp.Facts.Presentation.RenderTool.Table
+                    vw.World.Deps
+                    vw.World.Scope
+                    "reader"
+                    (ToolUp.Facts.Presentation.PresentationRequest.toJson request)
+                |> Async.RunSynchronously
+
+            let shown = sprintf "%s %A" answer.Text answer.Parts
+            // The table draws the last day: the first site took 1,200.25.
+            Expect.stringContains shown "£1,200" "the figure, in pounds"
+            Expect.isFalse (shown.Contains "¤") "never the generic symbol"
+        }
+
+        test "the view tool's answer carries the cells, never a rendering" {
+            let vw = moneyWorld ()
+            let view = vw.Views |> List.find (fun v -> v.Definition.Id = "trade_revenue")
+
+            let slice =
+                match
+                    FactBrowseHandler.querySlice vw.World.Deps vw.World.Scope "reader" {
+                        TableId = Rf.trade.Id
+                        PeriodFrom = Rf.day1
+                        PeriodTo = Rf.day1.AddDays 3.0
+                        SubjectPrefix = []
+                        Metrics = []
+                    }
+                    |> Async.RunSynchronously
+                with
+                | Ok slice -> slice
+                | Error e -> failtestf "the slice: %s" e
+
+            let request: PipelineToolRequest = {
+                TableId = Rf.trade.Id
+                PeriodFrom = Rf.day1
+                PeriodTo = Rf.day1.AddDays 3.0
+                PathPrefix = []
+                Metrics = []
+                Pipeline = view.Definition.Pipeline
+            }
+
+            match ViewRegistry.evaluate view (Map.ofList [ "min", Int 0 ]) request slice [] (vw.World.Deps.Clock()) with
+            | Error e -> failtestf "the view must evaluate: %A" e
+            | Ok result ->
+                let answer = sprintf "%s %A" (ViewRegistry.summary result) result.Result.Table
+
+                for symbol in [ "¤"; "£"; "987,654" ] do
+                    Expect.isFalse (answer.Contains symbol) (sprintf "no rendering: %s" symbol)
+        }
+
+        test "a computed column renders in its registered unit and format, and an undeclared one as before" {
+            let vw = moneyWorld ()
+            let ticket = pointAt (pageSeries vw "trade_ticket" "ticket") "s1" 0
+            let share = pointAt (pageSeries vw "trade_ticket" "share") "s1" 0
+
+            Expect.equal ticket.Value (Some(1000.25m / 4m)) "a quarter"
+            Expect.equal ticket.Rendering (Some "£250.06") "declared: pounds and pence"
+            Expect.equal ticket.Rendering (ticket.Value |> Option.map (asFact "ticket")) "by the one routine"
+
+            Expect.equal
+                share.Rendering
+                (share.Value |> Option.map (FactBrowseSlice.renderDerived ""))
+                "undeclared: as it always read"
+
+            Expect.isFalse ((Option.get share.Rendering).Contains "£") "no currency guessed from its operands"
+        }
+
+        test "with no registry to read, a currency format shows the number and never ¤" {
+            let vw = moneyWorld ()
+
+            match
+                ViewRegistry.series
+                    vw.Views
+                    (FactBrowseHandler.querySlice vw.World.Deps vw.World.Scope "reader")
+                    (vw.World.Deps.Clock())
+                    (pageQuery "trade_revenue" "revenue")
+                    (source "trade_revenue")
+                |> Async.RunSynchronously
+            with
+            | Error e -> failtestf "the series: %s" e
+            | Ok series -> Expect.equal (pointAt series "s2" 1).Rendering (Some "987,654") "the number, no symbol"
+        }
+
+        testAsync
+            "a narrative issued with the old rendering still grounds, is still served, and its certificate verifies" {
+            let vw = moneyWorld ()
+            let reference, point = minted vw "trade_revenue" "revenue" "s2" 1
+            Expect.equal point.Rendering (Some "£987,654") "the page now reads pounds"
+
+            let kind = ViewRegistry.citations vw.Views vw.World.Deps
+            let document = stating oldText (Some reference)
+
+            // Issued before: the kind answered the old text, which the
+            // certificate sealed.
+            let before = moneyGate vw [ renderingAs oldText kind ]
+
+            let citations =
+                match check vw before document with
+                | Grounded citations -> citations
+                | other -> failtestf "it was issued grounded, got %A" other
+
+            let! issued =
+                (before :?> IInstructedNarrativeGroundingGate)
+                    .CertifyWith(
+                        vw.World.Scope,
+                        "reader",
+                        FactNarrativePublication,
+                        "narrative-old-view",
+                        document,
+                        GroundingCheckOptions.none,
+                        citations
+                    )
+
+            let sealedCert =
+                match issued with
+                | Ok issued ->
+                    JsonSerializer.Deserialize<GroundingCertificate>(issued.CertificateJson, PlatformJson.options)
+                | Error reason -> failtestf "the certificate must issue: %s" reason
+
+            let sealedResult =
+                sealedCert.Body.Admissions
+                |> Option.defaultValue []
+                |> List.collect (fun a ->
+                    CertificateAdmission.attribute CertificateAdmission.ResultAttribute a
+                    |> Option.defaultValue [])
+
+            Expect.equal sealedResult [ oldText ] "the old text, sealed"
+
+            // Now: the kind renders pounds.
+            let now = moneyGate vw [ kind ]
+
+            match check vw now document with
+            | Grounded _ -> ()
+            | other -> failtestf "the old text must still ground, by its value: %A" other
+
+            let! served =
+                Doors.throughBothDoors (Some(now :?> ICitationDisclosureGate)) vw.World.Scope "reader" oldText reference
+
+            Expect.isOk served.Committed "still committed"
+            Expect.isTrue served.Retrieved "still served"
+
+            let verifier = DefaultArtefactVerifier.create vw.Secrets
+
+            match! GroundingCertificate.verify verifier sealedCert with
+            | Ok() -> ()
+            | Error e -> failtestf "the old certificate must still verify: %s" (VerificationError.describe e)
+        }
+    ]
+
 let tests =
     testList "A grounded narrative cites a figure read through a declared view" [
         blockTests
@@ -1070,4 +1371,5 @@ let tests =
         certificateTests
         compositionTests
         inputTests
+        viewFigureTests
     ]

@@ -30,6 +30,7 @@ open System.Reflection
 open System.Text.RegularExpressions
 open Expecto
 open Fuaran.Facts
+open ToolUp.Facts
 
 let private ok (result: Result<'a, Refusal>) : 'a =
     match result with
@@ -113,8 +114,37 @@ let private expectations () : (string * string * string) list = [
     "no metric keeps the carried scale", FactRendering.renderFor None (scalar 1.50m), "1.50"
 ]
 
+/// A figure a slice or a view derives renders under its column's format
+/// with no unit to read (`FactBrowseSlice.renderDerived`): a currency format
+/// then shows the number, never the generic symbol, as `renderFor` shows a
+/// currency format over a unit that is no currency. The Fable host renders
+/// the same text (the client pack holds the same cases).
+let private derivedExpectations () : (string * string * string) list = [
+    "a derived figure under C0 shows no symbol", FactBrowseSlice.renderDerived "C0" 71760m, "71,760"
+    "a derived figure under C2 shows no symbol", FactBrowseSlice.renderDerived "C2" 71760.5m, "71,760.50"
+    "a lowercase currency format reads as its uppercase form", FactBrowseSlice.renderDerived "c0" 71760m, "71,760"
+    "a derived negative under C0 rounds away from zero", FactBrowseSlice.renderDerived "C0" -1234.5m, "-1,235"
+    "a bare C is the standard currency specifier", FactBrowseSlice.renderDerived "C" 71760m, "71,760.00"
+    "c2 is the standard currency specifier", FactBrowseSlice.renderDerived "c2" 71760m, "71,760.00"
+    "a custom format opening with C is passed through, its letters kept",
+    FactBrowseSlice.renderDerived "CHF #,##0" 71760m,
+    (71760m).ToString("CHF #,##0", CultureInfo.InvariantCulture)
+    "C with a space before its digits is a custom format",
+    FactBrowseSlice.renderDerived "C 2" 71760m,
+    (71760m).ToString("C 2", CultureInfo.InvariantCulture)
+    "C with a sign before its digits is a custom format",
+    FactBrowseSlice.renderDerived "C+2" 71760m,
+    (71760m).ToString("C+2", CultureInfo.InvariantCulture)
+    "a custom format with a leading space reaches the formatter untrimmed",
+    FactBrowseSlice.renderDerived " #,##0" 71760m,
+    (71760m).ToString(" #,##0", CultureInfo.InvariantCulture)
+    "a custom format with a trailing space reaches the formatter untrimmed",
+    FactBrowseSlice.renderDerived "#,##0 " 71760m,
+    (71760m).ToString("#,##0 ", CultureInfo.InvariantCulture)
+]
+
 let private assertAll () =
-    for description, rendered, expected in expectations () do
+    for description, rendered, expected in expectations () @ derivedExpectations () do
         Expect.equal rendered expected description
 
 /// Set in the child process, so the child runs the invariant case and

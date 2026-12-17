@@ -160,6 +160,9 @@ type internal FactViewInputs = {
     /// pipeline's leading roll-up or why it has none: the store's grouped
     /// result answers the roll-up where the browse takes it.
     ReadLeading: FactViewTableRead -> Result<int, string> -> Async<Result<FactSlice, string>>
+    /// The registry's definition of a metric id, or `None`: what a view's
+    /// drawn column renders by, its currency included.
+    Metric: string -> MetricDefinition option
 }
 
 /// A view series reader that reads its tables through `FactViewInputs`: the
@@ -2285,6 +2288,7 @@ module FactBrowseHandler =
                         read.Grain
                         (Some leading)
                         read.Slice
+            Metric = fun metric -> deps.Registry |> Option.bind (fun r -> r.TryGetMetric metric)
         }
 
     /// `viewInputsWithin MaxViewInputCells`: the reads every view-sourced

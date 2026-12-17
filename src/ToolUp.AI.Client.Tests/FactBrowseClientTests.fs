@@ -1172,6 +1172,13 @@ let private sliceTests =
             Expect.equal (FactBrowseSlice.renderDerived "F1" 2.25m) "2.3" "F1"
             Expect.equal (FactBrowseSlice.renderDerived "P1" 0.1234m) "12.3 %" "P1"
             Expect.equal (FactBrowseSlice.renderDerived "" 3.5m) "3.5" "verbatim"
+            Expect.equal (FactBrowseSlice.renderDerived "C0" 71760m) "71,760" "C0, no unit: no symbol"
+            Expect.equal (FactBrowseSlice.renderDerived "C2" 71760.5m) "71,760.50" "C2, no unit: no symbol"
+            Expect.equal (FactBrowseSlice.renderDerived "C" 71760m) "71,760.00" "C, no unit: no symbol"
+            Expect.equal (FactBrowseSlice.renderDerived "c2" 71760m) "71,760.00" "c2, no unit: no symbol"
+            Expect.equal (FactBrowseSlice.renderDerived "C 2" 71760m) "71760" "C 2 is custom: verbatim"
+            Expect.equal (FactBrowseSlice.renderDerived "C+2" 71760m) "71760" "C+2 is custom: verbatim"
+            Expect.equal (FactBrowseSlice.renderDerived "CHF #,##0" 71760m) "71760" "a custom format: verbatim"
 
         testCase "inside the slice a page, a metric or a prefix costs no server read"
         <| fun _ ->
