@@ -188,8 +188,9 @@ type ClientModuleContext = {
     /// The typed module and tier APIs the deployment serves to
     /// this user, by route type name, from the shell's accessible-modules
     /// answer (`AccessibleModulesResponse.ServedApis`): `None` when that is
-    /// not known. The platform's own always-mounted APIs are not listed. A module asks `ClientModuleContext.serves` before it reads or
-    /// listens to an API its deployment may not mount.
+    /// not known. The platform's own always-mounted APIs are not listed. A
+    /// module asks `ClientModuleContext.serves` before it reads or listens to
+    /// an API its deployment may not mount.
     ServedApis: string list option
 }
 

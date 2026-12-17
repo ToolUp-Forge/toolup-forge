@@ -222,8 +222,8 @@ type AccessibleModulesResponse = {
     /// not served to this caller, and a client makes no request for it.
     /// `None` is "not known": the deployment composes a route handler the
     /// server cannot read (`ServerModule.withHandlers`, or a handler of its
-    /// own in `ComposeExtensions.Handlers` or a `Routes` contribution), which
-    /// could serve any route, or composed its routes without the fluent root,
+    /// own in `ServerApp.Handlers`, `ComposeExtensions.Handlers` or a
+    /// `Routes` contribution), which could serve any route, or composed its routes without the fluent root,
     /// or the caller is not signed in to a deployment that requires it. A
     /// client then asks, as it always did.
     ///

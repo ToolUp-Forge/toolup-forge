@@ -350,8 +350,7 @@ let private servedApisOf (root: JsonElement) : string list option =
 /// handlers); `register` adds what else the host registers, such as the
 /// caller's `AccessContext`.
 let private observeComposition (config: ServerConfig) (register: IServiceCollection -> unit) (app: ServerApp) = async {
-    let served =
-        ServerApp.servedModuleApis app.ModuleClassifiedRoutes (ServerApp.composedExtensions app)
+    let served = ServerApp.servedModuleApis app (ServerApp.composedExtensions app)
 
     let config = {
         config with
@@ -603,6 +602,29 @@ let servedSurfaceTests =
                 |> observeComposition ServerConfig.defaults ignore
 
             Expect.isNone named "the server cannot read it"
+        }
+
+        testAsync "app handlers: a route appended to `ServerApp.Handlers` makes the answer 'not known'" {
+            let composed = ServerApp.empty |> ServerApp.addModule (probeModule true false)
+
+            let! named, _ =
+                {
+                    composed with
+                        Handlers = composed.Handlers @ [ route "/consumer/raw" >=> text "raw" ]
+                }
+                |> observeComposition ServerConfig.defaults ignore
+
+            Expect.isNone named "the server cannot read it"
+        }
+
+        testAsync "app handlers: the build-identity route leaves the answer definite" {
+            let! named, _ =
+                ServerApp.empty
+                |> ServerApp.addModule (probeModule true false)
+                |> ServerApp.withBuildIdentity
+                |> observeComposition ServerConfig.defaults ignore
+
+            Expect.equal named (Some [ "ProbeLibraryApi" ]) "forge's own route serves no remoting API"
         }
 
         test "tiers: no forge source appends a handler without what it serves" {

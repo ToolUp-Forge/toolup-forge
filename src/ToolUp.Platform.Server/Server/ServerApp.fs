@@ -1794,16 +1794,33 @@ module ServerApp =
                         (ClassifiedRoutes.unkeptClaims policy declared app.ModuleClassifiedRoutes))
                     registered
 
-    /// The typed module APIs a composition serves, from each
-    /// module's recorded routes, and whether a route handler it cannot read is
-    /// mounted: a module's `withHandlers` (`UnreadHandlers`), or an app-level
-    /// handler in `appHandlers` (the consumer's extension handlers and the
-    /// contributions' routes). `run` registers it for the accessible-modules
-    /// answer, so what that answer names is what `withGuardedApi` mounted.
+    /// The typed APIs `app` serves, from each module's recorded routes and
+    /// the described entries of `extensions` (`composedExtensions app`), and
+    /// whether a route handler it cannot read is mounted: a module's
+    /// `withHandlers` (`UnreadHandlers`), an extension handler or `Routes`
+    /// contribution appended without a description, or a handler appended to
+    /// `ServerApp.Handlers` itself. `run` registers it for the
+    /// accessible-modules answer, so what that answer names is what the
+    /// composition mounted.
     let internal servedModuleApis
-        (routes: ModuleRoutes list)
+        (app: ServerApp)
         (extensions: ComposeExtensions)
         : PlatformApiHandler.ServedModuleApis =
+        let routes = app.ModuleClassifiedRoutes
+
+        // `addModule` appends each module's handlers one for one, so an entry
+        // beyond the modules' own, other than forge's build-identity route, is
+        // one the deployment appended to the record's field.
+        let appendedDirectly =
+            let fromModules =
+                routes |> List.sumBy (fun r -> r.Routes.Apis.Length + r.UnreadHandlers)
+
+            let mountedOnApp =
+                app.Handlers
+                |> List.filter (fun h -> not (obj.ReferenceEquals(h, DevDiagnosticsHandler.buildIdentityRoute)))
+
+            mountedOnApp.Length > fromModules
+
         let isDescribed (handler: HttpHandler) =
             extensions.Described
             |> List.exists (fun described -> obj.ReferenceEquals(described.Handler, handler))
@@ -1820,7 +1837,8 @@ module ServerApp =
                 |> List.collect (fun described -> described.Apis |> List.map _.Name)
                 |> List.distinct
             Opaque =
-                not (List.forall isDescribed extensions.Handlers)
+                appendedDirectly
+                || not (List.forall isDescribed extensions.Handlers)
                 || routes |> List.exists (fun r -> r.UnreadHandlers > 0)
         }
 
@@ -4457,7 +4475,7 @@ module ServerApp =
         // The APIs the composition serves, for the accessible-modules
         // answer: the modules' and the described app-level handlers' (the
         // provider-profile routes added below them are the platform's own).
-        let served = servedModuleApis app.ModuleClassifiedRoutes contributed
+        let served = servedModuleApis app contributed
 
         let extensions = {
             withProviderProfileService with

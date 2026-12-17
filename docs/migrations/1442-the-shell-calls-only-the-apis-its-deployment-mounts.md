@@ -19,8 +19,8 @@ either and shows no failure for it.
   navigation exposure: a platform admin viewing a team that hides a module is still named its API), and
   every API a composed forge tier mounts. The platform's own APIs, mounted in every deployment, are not
   listed. `None` means not known: a module composes a raw `ServerModule.withHandlers` route, the
-  deployment appends a handler of its own to `ComposeExtensions.Handlers` or through
-  `Contribution.routes`, the routes were composed without `ServerApp`, or the caller is not signed in to a
+  deployment appends a handler of its own to `ServerApp.Handlers`, to `ComposeExtensions.Handlers` or
+  through `Contribution.routes`, the routes were composed without `ServerApp`, or the caller is not signed in to a
   deployment that requires it. The shell's first module init now waits for this answer, as it waits for
   the configs and the flags.
 - **Described routes.** `ComposeExtensions` gains `Described`: the handlers appended with what they serve
