@@ -110,7 +110,7 @@ module ServerHost =
     /// when the pipeline completes, before the scope is disposed. The
     /// accessor is left alone when it already reads `ctx` (a host that
     /// runs its own ASP.NET Core pipeline and registers the accessor).
-    let internal invokeInRequestScope
+    let private invokeInRequestScope
         (scopes: IServiceScopeFactory)
         (accessor: IHttpContextAccessor option)
         (pipeline: RequestDelegate)

@@ -498,6 +498,7 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
     // The serverless host adapters, each driven through its public bridge
     // against a composed pipeline. The host builder reads the content root.
     pack "Hosts" "src/Hosts/ToolUp.Hosts.Tests/ToolUp.Hosts.Tests.fsproj" [ Input.Tree ]
+    |> seed (seconds 10.)
 
     // ── The legs `VerifyAll` runs after the packs ──────────────────────
     // Every `*.Tests.fsproj` is a pack row or a named exclusion. Pure file
