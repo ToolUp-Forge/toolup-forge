@@ -258,7 +258,7 @@ let private numberRegex =
 
 /// Extract every numeric token from `answer`, in reading order. Trailing
 /// grouping punctuation captured from surrounding prose is trimmed off the
-/// reported token; a lone 1–2 digit integer wrapped in `[n]` (a citation
+/// reported token; a lone 1–2 ASCII-digit integer wrapped in `[n]` (a citation
 /// marker) is skipped so citation digits are not mistaken for quantities.
 let extractTokens (answer: string) : NumericToken list =
     if String.IsNullOrEmpty answer then
@@ -284,7 +284,7 @@ let extractTokens (answer: string) : NumericToken list =
                         before = Some '['
                         && after = Some ']'
                         && trimmed.Length <= 2
-                        && trimmed |> Seq.forall Char.IsDigit
+                        && trimmed |> Seq.forall (fun c -> c >= '0' && c <= '9')
 
                     if not isCitationMarker then
                         {
@@ -635,7 +635,8 @@ type IAnswerTurnVerifier =
 // time of day, part of a period label the calendar recognises, a year a
 // temporal word introduces with no noun counted after it, an ordinal, a list
 // item's marker or a heading's or a section's number. Each rule reads the
-// token's place in the answer, never its value.
+// token's place in the answer, never its value, and each reads ASCII digits
+// only: a number in other digits is always a figure.
 
 module private NonQuantity =
 
@@ -643,9 +644,9 @@ module private NonQuantity =
         "January|February|March|April|May|June|July|August|September|October|November|December|"
         + "Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec"
 
-    let private day = @"(?:0?[1-9]|[12]\d|3[01])"
+    let private day = @"(?:0?[1-9]|[12][0-9]|3[01])"
     let private month = @"(?:0?[1-9]|1[0-2])"
-    let private year = @"(?:19|20|21)\d{2}"
+    let private year = @"(?:19|20|21)[0-9]{2}"
 
     /// Calendar dates, with or without a year: `16 November 2026`,
     /// `November 16, 2026`, `16th Nov`, `2026-11-16`, `16/11/2026`.
@@ -654,16 +655,16 @@ module private NonQuantity =
         [
             sprintf @"\b%s(?:st|nd|rd|th)?\s+(?:%s)\b\.?(?:,?\s+%s\b)?" day months year
             sprintf @"\b(?:%s)\.?\s+%s(?:st|nd|rd|th)?\b(?:,?\s+%s\b)?" months day year
-            sprintf @"\b%s-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])\b" year
-            sprintf @"\b%s/%s/(?:%s|\d{2})\b" day month year
-            sprintf @"\b%s/%s/(?:%s|\d{2})\b" month day year
+            sprintf @"\b%s-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])\b" year
+            sprintf @"\b%s/%s/(?:%s|[0-9]{2})\b" day month year
+            sprintf @"\b%s/%s/(?:%s|[0-9]{2})\b" month day year
         ]
         |> List.map (fun p -> Regex(p, RegexOptions.CultureInvariant))
 
     /// Times of day: `09:30`, `14:05:10`, `3 pm`, `11am`.
     let private timePatterns: Regex list =
         [
-            @"\b(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?:\s?(?:am|pm|AM|PM))?\b"
+            @"\b(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?(?:\s?(?:am|pm|AM|PM))?\b"
             @"\b(?:1[0-2]|0?[1-9])\s?(?:am|pm|AM|PM)\b"
         ]
         |> List.map (fun p -> Regex(p, RegexOptions.CultureInvariant))
@@ -722,19 +723,19 @@ module private NonQuantity =
     /// period's range (`fiscal period 47`) is no label, and neither is a bare
     /// `period 3`, which counts as often as it names.
     let private fiscalPatterns: Regex list =
-        let fiscalYear = @"(?:(?:19|20|21)\d{2}|\d{2})"
+        let fiscalYear = @"(?:(?:19|20|21)[0-9]{2}|[0-9]{2})"
         let fy = sprintf @"FY ?%s(?:[/-]%s)?" fiscalYear fiscalYear
         let fiscal = @"(?:fiscal|financial)"
         let periodNumber = @"(?:0?[1-9]|1[0-3])"
         let monthNumber = @"(?:0?[1-9]|1[0-2])"
-        let weekNumber = @"(?:0?[1-9]|[1-4]\d|5[0-3])"
+        let weekNumber = @"(?:0?[1-9]|[1-4][0-9]|5[0-3])"
 
         let part =
             sprintf @"(?:(?:P ?|period )%s|month %s|(?:W|Wk|week) ?%s|Q[1-4]|H[12])" periodNumber monthNumber weekNumber
 
         [
             fy
-            sprintf @"%s year (?:19|20|21)\d{2}(?:[/-]%s)?" fiscal fiscalYear
+            sprintf @"%s year (?:19|20|21)[0-9]{2}(?:[/-]%s)?" fiscal fiscalYear
             sprintf @"%s (?:period|P) ?%s" fiscal periodNumber
             sprintf @"%s month %s" fiscal monthNumber
             sprintf @"%s (?:week|wk|W) ?%s" fiscal weekNumber
@@ -746,7 +747,9 @@ module private NonQuantity =
 
     let private wordPattern = Regex(@"\S+", RegexOptions.CultureInvariant)
     let private heading = Regex(@"^\s*#{1,6}\s+$", RegexOptions.CultureInvariant)
-    let private sectionNumber = Regex(@"^\d+(?:\.\d+)*$", RegexOptions.CultureInvariant)
+
+    let private sectionNumber =
+        Regex(@"^[0-9]+(?:\.[0-9]+)*$", RegexOptions.CultureInvariant)
 
     let private clean (word: string) =
         word.TrimStart('(', '"', '\'', '“', '‘').TrimEnd(',', '.', ';', ':', '!', '?', ')', '"', '\'', '”', '’')
@@ -898,7 +901,7 @@ module private NonQuantity =
     /// and a run of lines each starting with `|` (less its header and rule
     /// when it has a rule).
     let answerCounts (answer: string) : int list =
-        let item = Regex(@"^\s*(?:[-*+]|\d+[.)])\s+\S", RegexOptions.CultureInvariant)
+        let item = Regex(@"^\s*(?:[-*+]|[0-9]+[.)])\s+\S", RegexOptions.CultureInvariant)
         let rule = Regex(@"^\s*\|?\s*:?-{3,}", RegexOptions.CultureInvariant)
 
         let kindOf (line: string) =

@@ -769,7 +769,9 @@ module FactsCompose =
             // `ICitableReferenceKind` the deployment registered, and a
             // `calc:` reference is derived again, and a `fcst:` reference fitted
             // or scored again, against the calculations, forecasts and model
-            // lines the options registered (none, no kind). An `mfact:`
+            // lines the options registered (none, no kind). A label in a key
+            // position is read as a period against the calendar forms and the
+            // `PeriodLabels` the options declared (none, the calendar alone). An `mfact:`
             // reference is read again from the modelled fact store whenever
             // one is composed, by whichever builder; that kind is the gate's
             // own, so it is listed last and a registered kind of the same name
@@ -790,7 +792,8 @@ module FactsCompose =
                         tryService<Grounding.IMetricRegistry> sp,
                         (sp.GetServices<ICitableReferenceKind>() |> List.ofSeq) @ published,
                         sp.GetRequiredService<IGroundingCertificateIssuer>(),
-                        NarrativeGrounding.defaultPolicy,
+                        tryService<GroundingPolicy> sp
+                        |> Option.defaultValue NarrativeGrounding.defaultPolicy,
                         tryService<NarrativeCalculations> sp
                         |> Option.defaultValue NarrativeCalculations.empty,
                         tryService<NarrativeForecasts> sp
@@ -1122,6 +1125,23 @@ module FactsCompose =
                 "NarrativeCalculations"
                 "narrative calculations are already registered; declare them all in one NarrativeCalculations value"
                 calculations
+                app
+
+    /// The deployment's period labels: registered as the one `GroundingPolicy`
+    /// the composed grounding gate judges under, the default policy with them
+    /// declared. None changes nothing.
+    let private applyPeriodLabels (forms: PeriodLabelForm list) (app: ServerApp) =
+        match forms, NarrativeGrounding.withPeriodLabels forms NarrativeGrounding.defaultPolicy with
+        | [], _ -> app
+        | _, Error problem ->
+            ServiceComposition.refuse (
+                CompositionRefusal.InvalidDeclaration("FactsComposeOptions.PeriodLabels", problem)
+            )
+        | _, Ok policy ->
+            registerOnce
+                "PeriodLabels"
+                "a grounding policy is already registered; declare every period label in one PeriodLabels list"
+                policy
                 app
 
     /// The pipeline profile `evaluate_pipeline` reads every pipeline against.
@@ -2171,6 +2191,7 @@ module FactsCompose =
                 |> applyIf options.CoherenceChecks applyCoherenceChecks
                 |> applyIf options.NarrativeCalculations applyNarrativeCalculations
                 |> applyIf options.NarrativeForecasts (applyNarrativeForecasts options.ForecastFacts)
+                |> applyPeriodLabels options.PeriodLabels
                 |> (if options.FactSliceVintages.IsEmpty then
                         id
                     else
