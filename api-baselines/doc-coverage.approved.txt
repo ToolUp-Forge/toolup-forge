@@ -31,7 +31,7 @@ ToolUp.AlgorithmProviders.MathNet 22/31
 ToolUp.Algorithms.Client 4/5
 ToolUp.Algorithms.Core 130/346
 ToolUp.Algorithms.Server 56/78
-ToolUp.ArtefactSigning 174/353
+ToolUp.ArtefactSigning 195/394
 ToolUp.ArtefactSigning.AwsKms 2/4
 ToolUp.ArtefactSigning.AzureKeyVault 3/5
 ToolUp.ArtefactSigning.GoogleCloudKms 3/5
@@ -140,10 +140,10 @@ ToolUp.OpenXml.Spreadsheet 49/141
 ToolUp.OpenXml.SvgRasterizer.Skia 3/3
 ToolUp.Platform.Build 596/1076
 ToolUp.Platform.Client 2241/5593
-ToolUp.Platform.Core 8458/17487
-ToolUp.Platform.Server 3253/5782
+ToolUp.Platform.Core 8459/17488
+ToolUp.Platform.Server 3254/5783
 ToolUp.Platform.Server.Audit 403/727
-ToolUp.Platform.Server.Config 439/732
+ToolUp.Platform.Server.Config 440/733
 ToolUp.Platform.Server.Infra 2423/4235
 ToolUp.Platform.Server.Jobs 999/1835
 ToolUp.Platform.Server.Remoting 360/1027

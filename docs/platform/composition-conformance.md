@@ -68,6 +68,15 @@ with its reason, in `spec/surface-binding.json`:
 The surface check holds both entries, so neither can drift silently. Registering either one is a profile version event
 (§P7).
 
+**A signed start's trusted keys.** A composition names the keys its signed start trusts by fingerprint (§P3.28), and
+the host verifies each seal under the supplied public keys those fingerprints admit and no other. `trustedKeys` is
+bound in `spec/surface-binding.json` to two names in `ToolUp.ArtefactSigning`: `PublicKeyAnchor.fingerprint`, by which a
+supplied key is admitted or set aside, and `PublicKeyArtefactVerifier.create`, the verifier built from the admitted keys
+only, which the sealer verifies under instead of a key a store resolves by key id. The surface check holds the binding:
+the fingerprint must answer a string for one key and the verifier must be built from a list of those keys, so a rename
+or a verifier that reads keys from elsewhere fails it. Binding the member was a binding change, not a profile version
+event.
+
 ## Conformance is a test-time property
 
 No `ToolUp.*` package references the specification, the profile or the pinned vectors, and nothing in `spec/` is

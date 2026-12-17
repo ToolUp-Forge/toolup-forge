@@ -6,13 +6,13 @@ namespace ToolUp.Hosts.AwsLambda
 open System
 open System.Collections.Generic
 open System.IO
+open System.Net
 open System.Text
 open System.Threading.Tasks
 open Microsoft.AspNetCore.Http
 open Microsoft.Extensions.Primitives
 open Amazon.Lambda.APIGatewayEvents
 open Amazon.Lambda.ApplicationLoadBalancerEvents
-open ToolUp.Platform
 open ToolUp.Platform.Compose
 
 // ─── ToolUp.Hosts.AwsLambda — AWS Lambda adapter ─────────────────────
@@ -132,26 +132,27 @@ type AwsLambdaHost =
         else
             new MemoryStream(Encoding.UTF8.GetBytes body)
 
-    /// Build a `DefaultHttpContext` skeleton populated with the
-    /// `IServerHost`'s `RequestServices` and a `MemoryStream`-backed
+    /// Build a `DefaultHttpContext` skeleton with a `MemoryStream`-backed
     /// response body. Per-trigger callers fill in method / path /
-    /// headers / body on top.
-    static member private buildContext(host: IServerHost) : HttpContext =
+    /// headers / body on top. `IServerHost.Invoke` gives the call its
+    /// request scope.
+    static member private buildContext() : HttpContext =
         let ctx = DefaultHttpContext()
-
-        // Wire the configured WebApplication's service provider into
-        // the HttpContext so middleware that resolves services via
-        // `HttpContext.RequestServices` (SDK per-request logger /
-        // metrics sink lookup) gets the same singletons DI hands out.
-        match host.App with
-        | Some app -> ctx.RequestServices <- app.Services
-        | None -> ()
 
         // Response body buffer — MemoryStream so post-invoke we can
         // extract bytes and encode to text/base64 per Content-Type.
         ctx.Response.Body <- new MemoryStream()
 
         ctx
+
+    /// The caller's address as API Gateway observed it, onto
+    /// `Connection.RemoteIpAddress`, so a per-address policy (a `ByIp`
+    /// rate limit) partitions by caller. Left unset when the event
+    /// carries none or it does not parse.
+    static member private setSourceIp(ctx: HttpContext, sourceIp: string) =
+        match IPAddress.TryParse(sourceIp: string) with
+        | true, address -> ctx.Connection.RemoteIpAddress <- address
+        | _ -> ()
 
     /// Read the populated `HttpContext.Response.Body` MemoryStream
     /// and encode as `(bodyString, isBase64Encoded)` per the
@@ -172,10 +173,13 @@ type AwsLambdaHost =
     /// Translate an HTTP API v2 (or Function URL) event into an
     /// `HttpContext` suitable for driving through `IServerHost.Invoke`.
     /// Copies method / path / query / headers / cookies / body
-    /// verbatim. The returned `HttpContext` is owned by the caller;
-    /// its `Response` is read by `bridgeV2` after `Invoke` returns.
-    static member toHttpContextV2(req: APIGatewayHttpApiV2ProxyRequest, host: IServerHost) : HttpContext =
-        let ctx = AwsLambdaHost.buildContext host
+    /// verbatim, and the event's `sourceIp` onto
+    /// `Connection.RemoteIpAddress`. The returned `HttpContext` is owned
+    /// by the caller; its `Response` is read by `bridgeV2` after `Invoke`
+    /// returns. The host argument is not read: `Invoke` gives the call
+    /// its request scope.
+    static member toHttpContextV2(req: APIGatewayHttpApiV2ProxyRequest, _host: IServerHost) : HttpContext =
+        let ctx = AwsLambdaHost.buildContext ()
         let request = ctx.Request
 
         request.Method <- req.RequestContext.Http.Method
@@ -213,6 +217,9 @@ type AwsLambdaHost =
                 request.Headers["Cookie"] <- StringValues(String.Join("; ", req.Cookies))
 
         request.Body <- AwsLambdaHost.decodeBody (req.Body, req.IsBase64Encoded)
+
+        if not (isNull req.RequestContext) && not (isNull req.RequestContext.Http) then
+            AwsLambdaHost.setSourceIp (ctx, req.RequestContext.Http.SourceIp)
 
         ctx
 
@@ -263,9 +270,11 @@ type AwsLambdaHost =
     /// `HttpContext` suitable for driving through `IServerHost.Invoke`.
     /// v1 carries headers as both single-value `Headers` and
     /// multi-value `MultiValueHeaders` — we read the multi-value
-    /// form preferentially and fall back to single-value.
-    static member toHttpContextV1(req: APIGatewayProxyRequest, host: IServerHost) : HttpContext =
-        let ctx = AwsLambdaHost.buildContext host
+    /// form preferentially and fall back to single-value. The event's
+    /// `identity.sourceIp` becomes `Connection.RemoteIpAddress`. The host
+    /// argument is not read: `Invoke` gives the call its request scope.
+    static member toHttpContextV1(req: APIGatewayProxyRequest, _host: IServerHost) : HttpContext =
+        let ctx = AwsLambdaHost.buildContext ()
         let request = ctx.Request
 
         request.Method <- req.HttpMethod
@@ -326,6 +335,9 @@ type AwsLambdaHost =
 
         request.Body <- AwsLambdaHost.decodeBody (req.Body, req.IsBase64Encoded)
 
+        if not (isNull req.RequestContext) && not (isNull req.RequestContext.Identity) then
+            AwsLambdaHost.setSourceIp (ctx, req.RequestContext.Identity.SourceIp)
+
         ctx
 
     /// Write the post-invoke `HttpContext.Response` back to an
@@ -371,9 +383,13 @@ type AwsLambdaHost =
     /// ALB events match the v1 REST shape closely but with their
     /// own type. The same multi-value-vs-single-value duality
     /// applies — populated per the target group's
-    /// `lambda.multi_value_headers.enabled` flag.
-    static member toHttpContextAlb(req: ApplicationLoadBalancerRequest, host: IServerHost) : HttpContext =
-        let ctx = AwsLambdaHost.buildContext host
+    /// `lambda.multi_value_headers.enabled` flag. An ALB event carries no
+    /// source address field: the caller's address arrives in the
+    /// `X-Forwarded-For` header the load balancer appends, which the
+    /// pipeline reads when `TrustForwardedHeaders` is on. The host
+    /// argument is not read: `Invoke` gives the call its request scope.
+    static member toHttpContextAlb(req: ApplicationLoadBalancerRequest, _host: IServerHost) : HttpContext =
+        let ctx = AwsLambdaHost.buildContext ()
         let request = ctx.Request
 
         request.Method <- req.HttpMethod

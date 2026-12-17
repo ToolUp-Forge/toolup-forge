@@ -6,16 +6,21 @@ namespace ToolUp.ArtefactSigning
 open ToolUp.Platform.Secrets
 open ToolUp.Platform.Infra
 
-/// Phase 40 — default `IArtefactVerifier`. Resolves the public
+/// Default `IArtefactVerifier`. Resolves the public
 /// verification key for the signature's `KeyId` from `ISecretStore`
 /// (the same blob the signer persisted), so a signature produced under a
 /// key that has since been rotated out of active signing still verifies
 /// as long as its blob survives. Stateless between calls (GP 12 rule 4):
 /// every `Verify` re-resolves the key.
 ///
+/// It checks only signatures made under keys in THIS deployment's store.
+/// A relying party checking another party's signatures holds that party's
+/// public key instead: `PublicKeyArtefactVerifier.create` over
+/// `PublicKeyAnchor`s, composed beside this one with
+/// `ArtefactVerifier.firstOf`.
+///
 /// The verifier deliberately has no audit dependency — verification is a
-/// read-side check a relying party performs, often outside the signing
-/// deployment. Deployments that want a `Verify`-side audit trail wrap
+/// read-side check. Deployments that want a `Verify`-side audit trail wrap
 /// this verifier and emit their own event.
 type DefaultArtefactVerifier(secrets: ISecretStore) =
 

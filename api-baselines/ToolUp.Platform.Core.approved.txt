@@ -3400,6 +3400,7 @@ ToolUp.Platform.ConfigKeys+Names.acceptSharedEmbeddingCacheInTeamMode : System.S
 ToolUp.Platform.ConfigKeys+Names.acceptStickyRoutedAiMultiInstance : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.acceptUnboundAudienceInAuthMode : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.acceptUnlimitedEventRetention : System.String (literal)
+ToolUp.Platform.ConfigKeys+Names.acceptUnsealedStart : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.acceptUnsignedPublishable : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.adAnalytics : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.adminToken : System.String (literal)

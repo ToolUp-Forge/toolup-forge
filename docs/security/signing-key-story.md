@@ -74,6 +74,45 @@ peers a deployment accepts facts from readable in one place, and makes the absen
 refusal rather than a fallback. See
 [the fact-import migration note](../migrations/683-certificate-verified-fact-import.md).
 
+## Verifying a peer's signature
+
+The same rule holds for a detached-JWS `ArtefactSignature` another deployment made. `DefaultArtefactVerifier` checks
+only keys in this deployment's own store; a peer's key is pinned as an anchor instead:
+
+```fsharp skip=fragment
+// The peer's public key, as its /_platform/signing-key/{keyId} endpoint served it,
+// obtained out of band and checked against the fingerprint the peer published.
+let anchor =
+    match PublicKeyAnchor.ofPem peerKey.KeyId peerKey.Pem with
+    | Ok anchor when PublicKeyAnchor.fingerprint anchor = publishedFingerprint -> anchor
+    | Ok _ -> failwith "the key served is not the key the peer published"
+    | Error e -> failwith (PublicKeyAnchorError.describe e)
+
+let verifier =
+    ArtefactVerifier.firstOf [
+        DefaultArtefactVerifier.create secrets          // our own signatures
+        PublicKeyArtefactVerifier.create [ anchor ]     // the peer's
+    ]
+```
+
+`PublicKeyAnchor.ofJwk` takes the JWK form. Either way, everything that can be wrong with a key is refused when the
+anchor is built: a private key (refused, and never repeated in the error), a key this package does not sign with, or a
+JWK whose `alg`, `use` or `kid` contradicts it. Two anchors naming one key id with different keys refuse the whole set.
+
+**Pin the key, not the key id.** A key id is only a label: the signer chose it, and nothing stops two parties choosing
+the same one, or a peer's store re-binding it to a new key. What the anchor holds is the key itself, and
+`PublicKeyAnchor.fingerprint` (`sha256:` over the SubjectPublicKeyInfo DER, the same from PEM or JWK) names that key. A
+signature made under any other key fails against the anchor, whatever key id it carries; a rotation on the peer's side
+is a new anchor, added deliberately.
+
+**The anchor decides the algorithm, not the signature.** A JWS header naming another `alg` (`none` included), a header
+`kid` other than the signature's `KeyId`, and a `crit` header are refused before any crypto runs.
+
+**Composition falls through on an unknown key only.** `ArtefactVerifier.firstOf` asks each verifier in turn and passes
+on only `UnknownKey`. A bad signature under a key a verifier holds is final, so where the own store and an anchor set
+share a key id, the first in the list decides and a signature under the other's key is refused, never accepted. See
+[the migration note](../migrations/1019-public-key-artefact-verifier.md).
+
 ## Composing it
 
 One provider, one signer, and the adapters that put every other artefact on it:
