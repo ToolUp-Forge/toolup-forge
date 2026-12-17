@@ -77,6 +77,8 @@ ToolUp.ArtefactSigning.ArtefactSigning+SidecarResult..ctor(System.Byte[], System
 ToolUp.ArtefactSigning.ArtefactSigning+SidecarResult.Artefact : System.Byte[] { get }
 ToolUp.ArtefactSigning.ArtefactSigning+SidecarResult.Sidecar : System.Byte[] { get }
 ToolUp.ArtefactSigning.ArtefactSigning+SidecarResult.Signature : ToolUp.ArtefactSigning.ArtefactSignature { get }
+ToolUp.ArtefactSigning.ArtefactVerifier (class)
+ToolUp.ArtefactSigning.ArtefactVerifier.firstOf(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.ArtefactSigning.IArtefactVerifier]) : ToolUp.ArtefactSigning.IArtefactVerifier
 ToolUp.ArtefactSigning.AttestationLevel (class)
 ToolUp.ArtefactSigning.AttestationLevel.Attribution : ToolUp.ArtefactSigning.AttestationLevel { get }
 ToolUp.ArtefactSigning.AttestationLevel.IsAttribution : System.Boolean { get }
@@ -225,6 +227,45 @@ ToolUp.ArtefactSigning.PayloadVerificationErrorModule.describe(ToolUp.ArtefactSi
 ToolUp.ArtefactSigning.PromotedArtifactBundle (class)
 ToolUp.ArtefactSigning.PromotedArtifactBundle.adapter(ToolUp.ArtefactSigning.IArtefactSigner) : ToolUp.Platform.Infra.IPromotedArtifactSigner
 ToolUp.ArtefactSigning.PromotedArtifactBundle.register(Microsoft.Extensions.DependencyInjection.IServiceCollection, ToolUp.ArtefactSigning.IArtefactSigner) : Microsoft.Extensions.DependencyInjection.IServiceCollection
+ToolUp.ArtefactSigning.PublicKeyAnchor (class)
+ToolUp.ArtefactSigning.PublicKeyAnchor.Algorithm : ToolUp.ArtefactSigning.SigningAlgorithm { get }
+ToolUp.ArtefactSigning.PublicKeyAnchor.KeyId : System.String { get }
+ToolUp.ArtefactSigning.PublicKeyAnchorError (class)
+ToolUp.ArtefactSigning.PublicKeyAnchorError.EmptyKeyId : ToolUp.ArtefactSigning.PublicKeyAnchorError { get }
+ToolUp.ArtefactSigning.PublicKeyAnchorError.IsConflictingAnchors : System.Boolean { get }
+ToolUp.ArtefactSigning.PublicKeyAnchorError.IsEmptyKeyId : System.Boolean { get }
+ToolUp.ArtefactSigning.PublicKeyAnchorError.IsKeyIdMismatch : System.Boolean { get }
+ToolUp.ArtefactSigning.PublicKeyAnchorError.IsMalformedKey : System.Boolean { get }
+ToolUp.ArtefactSigning.PublicKeyAnchorError.IsPrivateKeyMaterial : System.Boolean { get }
+ToolUp.ArtefactSigning.PublicKeyAnchorError.IsUnsupportedKey : System.Boolean { get }
+ToolUp.ArtefactSigning.PublicKeyAnchorError.PrivateKeyMaterial : ToolUp.ArtefactSigning.PublicKeyAnchorError { get }
+ToolUp.ArtefactSigning.PublicKeyAnchorError.Tag : System.Int32 { get }
+ToolUp.ArtefactSigning.PublicKeyAnchorError+ConflictingAnchors (class)
+ToolUp.ArtefactSigning.PublicKeyAnchorError+ConflictingAnchors.fingerprints : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.ArtefactSigning.PublicKeyAnchorError+ConflictingAnchors.keyId : System.String { get }
+ToolUp.ArtefactSigning.PublicKeyAnchorError+KeyIdMismatch (class)
+ToolUp.ArtefactSigning.PublicKeyAnchorError+KeyIdMismatch.declared : System.String { get }
+ToolUp.ArtefactSigning.PublicKeyAnchorError+KeyIdMismatch.keyId : System.String { get }
+ToolUp.ArtefactSigning.PublicKeyAnchorError+MalformedKey (class)
+ToolUp.ArtefactSigning.PublicKeyAnchorError+MalformedKey.reason : System.String { get }
+ToolUp.ArtefactSigning.PublicKeyAnchorError+Tags (class)
+ToolUp.ArtefactSigning.PublicKeyAnchorError+Tags.ConflictingAnchors : System.Int32 (literal)
+ToolUp.ArtefactSigning.PublicKeyAnchorError+Tags.EmptyKeyId : System.Int32 (literal)
+ToolUp.ArtefactSigning.PublicKeyAnchorError+Tags.KeyIdMismatch : System.Int32 (literal)
+ToolUp.ArtefactSigning.PublicKeyAnchorError+Tags.MalformedKey : System.Int32 (literal)
+ToolUp.ArtefactSigning.PublicKeyAnchorError+Tags.PrivateKeyMaterial : System.Int32 (literal)
+ToolUp.ArtefactSigning.PublicKeyAnchorError+Tags.UnsupportedKey : System.Int32 (literal)
+ToolUp.ArtefactSigning.PublicKeyAnchorError+UnsupportedKey (class)
+ToolUp.ArtefactSigning.PublicKeyAnchorError+UnsupportedKey.reason : System.String { get }
+ToolUp.ArtefactSigning.PublicKeyAnchorErrorModule (class)
+ToolUp.ArtefactSigning.PublicKeyAnchorErrorModule.describe(ToolUp.ArtefactSigning.PublicKeyAnchorError) : System.String
+ToolUp.ArtefactSigning.PublicKeyAnchorModule (class)
+ToolUp.ArtefactSigning.PublicKeyAnchorModule.fingerprint(ToolUp.ArtefactSigning.PublicKeyAnchor) : System.String
+ToolUp.ArtefactSigning.PublicKeyAnchorModule.ofJwk(System.String, System.String) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.ArtefactSigning.PublicKeyAnchor, ToolUp.ArtefactSigning.PublicKeyAnchorError]
+ToolUp.ArtefactSigning.PublicKeyAnchorModule.ofPem(System.String, System.String) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.ArtefactSigning.PublicKeyAnchor, ToolUp.ArtefactSigning.PublicKeyAnchorError]
+ToolUp.ArtefactSigning.PublicKeyArtefactVerifier (class)
+ToolUp.ArtefactSigning.PublicKeyArtefactVerifier.create(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.ArtefactSigning.PublicKeyAnchor]) : ToolUp.ArtefactSigning.IArtefactVerifier
+ToolUp.ArtefactSigning.PublicKeyArtefactVerifier.tryCreate(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.ArtefactSigning.PublicKeyAnchor]) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.ArtefactSigning.IArtefactVerifier, ToolUp.ArtefactSigning.PublicKeyAnchorError]
 ToolUp.ArtefactSigning.PublicKeyMetadata (class)
 ToolUp.ArtefactSigning.PublicKeyMetadata..ctor(System.String, ToolUp.ArtefactSigning.SigningAlgorithm, System.String, System.String)
 ToolUp.ArtefactSigning.PublicKeyMetadata.Algorithm : ToolUp.ArtefactSigning.SigningAlgorithm { get }
