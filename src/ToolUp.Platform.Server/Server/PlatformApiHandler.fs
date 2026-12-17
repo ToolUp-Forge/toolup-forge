@@ -1136,10 +1136,14 @@ let accessibilityApiHandler (config: ServerConfig) =
         {
             GetAccessibleModules =
                 fun () -> async {
-                    // Read the per-request AccessContext via DI — it's
-                    // already populated by ScopeResolutionMiddleware.
-                    // Fall back to an unrestricted context when DI is
-                    // bypassed (tests calling the handler directly).
+                    // Read the per-request AccessContext via DI, which
+                    // ScopeResolutionMiddleware populates. A request with no
+                    // principal (DI bypassed, or a resolution fault before
+                    // the first stamp) is answered under
+                    // `AccessContext.unresolved`, which grants no module, so
+                    // the navigation lists none. `ServedApis` below answers
+                    // differently on purpose: it follows the route guard,
+                    // which serves a request with no principal.
                     let accessCtx =
                         AccessContext.tryResolve ctx.RequestServices
                         |> Option.defaultWith (fun () -> AccessContext.unresolved "PlatformApiHandler")
@@ -1162,14 +1166,13 @@ let accessibilityApiHandler (config: ServerConfig) =
                     // the platform role is the principal's.
                     let isPlatformAdmin = AccessContext.canModifyPlatformConfig accessCtx
 
-                    // Phase 637 — resolve the module-visibility profile
-                    // and carry it alongside the RBAC answer, so the
-                    // shell applies curation and accessibility from one
-                    // response (see `AccessibleModulesResponse`). Skipped
-                    // entirely on `NoModuleVisibility`, which is the
-                    // default: no store is registered, no blob is read,
-                    // and the field stays `None` — byte-for-byte the
-                    // pre-637 response (GP 11 + GP 13).
+                    // Resolve the module-visibility profile and carry it
+                    // alongside the RBAC answer, so the shell applies
+                    // curation and accessibility from one response (see
+                    // `AccessibleModulesResponse`). Skipped entirely on
+                    // `NoModuleVisibility`, which is the default: no store
+                    // is registered, no blob is read, and the field stays
+                    // `None` (GP 11 + GP 13).
                     let! visibility =
                         match config.ModuleVisibility with
                         | NoModuleVisibility -> async { return None }
@@ -1195,6 +1198,7 @@ let accessibilityApiHandler (config: ServerConfig) =
                             // The route guard's own predicate, on the principal
                             // the guard reads: navigation exposure is not an
                             // authorization boundary, so it does not filter.
+                            // With no principal the guard admits, so this does.
                             let admits moduleName =
                                 match AccessContext.tryResolve ctx.RequestServices with
                                 | Some resolved -> AccessContext.canAccessModule moduleName resolved

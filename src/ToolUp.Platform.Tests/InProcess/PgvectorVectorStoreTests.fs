@@ -1523,6 +1523,31 @@ let private ivfIndexExists (connectionString: string) (table: string) : bool =
     cmd.Parameters.AddWithValue("t", table) |> ignore
     Convert.ToInt64(cmd.ExecuteScalar()) > 0L
 
+/// The access method, operator class and storage parameters of the table's
+/// IVFFlat index: its definition from `USING` on, which carries no index or
+/// table name, so two tables' indexes compare equal when they were built alike.
+let private ivfIndexShape (connectionString: string) (table: string) : string list =
+    use dataSource = NpgsqlDataSource.Create connectionString
+
+    use cmd =
+        dataSource.CreateCommand
+            "SELECT substring(indexdef FROM ' USING .*$') FROM pg_indexes WHERE tablename = @t AND indexdef LIKE '%USING ivfflat%' ORDER BY indexname;"
+
+    cmd.Parameters.AddWithValue("t", table) |> ignore
+    use reader = cmd.ExecuteReader()
+
+    [
+        while reader.Read() do
+            yield reader.GetString 0
+    ]
+
+/// The recall@10 floor at `probes` 1 for an index built over the loaded table.
+/// Two builds over the same rows differ, because k-means starts from a random
+/// sample: measured over 30 builds each, an index built after the load answered
+/// 0.737 to 0.947, and one built on the empty table and then loaded 0.000 to 0.220.
+/// The floor sits between the two.
+let private ivfBuiltAfterLoadRecallFloor = 0.5
+
 let private recallOf (store: IVectorStore) (corpus: (string * float32 array) list) (queries: float32 array list) = async {
     let k = 10
     let mutable hits = 0
@@ -1632,10 +1657,20 @@ let private phase964LiveTests (connectionString: string) =
                         (afterLoad - 0.05)
                         "a store created on an empty table answers at least as well as an index built after the load (pinned red: an index built empty did not)"
 
+                    // Recall alone cannot say which index a restart built: a
+                    // second build over the same rows answers differently
+                    // from the reference. The definition says it is the
+                    // reference's index, and the floor that it was built over
+                    // the loaded rows.
+                    Expect.equal
+                        (ivfIndexShape connectionString table)
+                        (ivfIndexShape connectionString referenceTable)
+                        "the index a restart builds is the after-load index: one IVFFlat index, the same operator class and lists"
+
                     Expect.isGreaterThanOrEqual
                         afterRestart
-                        (afterLoad - 0.05)
-                        "the index a restart builds is the after-load index"
+                        ivfBuiltAfterLoadRecallFloor
+                        "the index a restart builds clusters the loaded rows (an index built empty answers below the floor)"
                 finally
                     (restarted :?> IDisposable).Dispose()
             finally
