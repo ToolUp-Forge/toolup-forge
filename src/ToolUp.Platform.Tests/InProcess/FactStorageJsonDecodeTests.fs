@@ -709,22 +709,29 @@ let private savedFacts () : string list =
 
 // ─── Timing ──────────────────────────────────────────────────────────
 
-/// The median, lowest and highest of `runs` timings of `work`, in
-/// milliseconds, after `warm` untimed runs.
-let private timed (warm: int) (runs: int) (work: unit -> unit) : float * float * float =
-    for _ in 1..warm do
+/// The median, lowest and highest of `runs` timings of each of `works`,
+/// in milliseconds, after `warm` untimed rounds. The works take turns
+/// within each round, each after a collection, so the garbage one leaves
+/// and the machine's other load fall on all of them alike.
+let private timed (warm: int) (runs: int) (works: (unit -> unit) list) : (float * float * float) list =
+    let sample (work: unit -> unit) =
+        GC.Collect()
+        GC.WaitForPendingFinalizers()
+        let sw = Stopwatch.StartNew()
         work ()
+        sw.Elapsed.TotalMilliseconds
 
-    let samples =
-        [|
-            for _ in 1..runs ->
-                let sw = Stopwatch.StartNew()
-                work ()
-                sw.Elapsed.TotalMilliseconds
-        |]
-        |> Array.sort
+    for _ in 1..warm do
+        for work in works do
+            sample work |> ignore
 
-    samples[samples.Length / 2], samples[0], samples[samples.Length - 1]
+    let samples = [ for _ in 1..runs -> [ for work in works -> sample work ] ]
+
+    [
+        for k in 0 .. works.Length - 1 ->
+            let sorted = samples |> List.map (List.item k) |> List.sort |> Array.ofList
+            sorted[sorted.Length / 2], sorted[0], sorted[sorted.Length - 1]
+    ]
 
 [<Tests>]
 let tests =
@@ -959,28 +966,36 @@ let tests =
             let runs = 31
 
             printfn
-                "decode of one block (%d runs each): %s, %d bytes, %d rows, %d values"
+                "decode of one block (%d runs each, interleaved): %s, %d bytes, %d rows, %d values"
                 runs
                 name
                 bytes.Length
                 block.Rows.Length
                 values
 
-            figure
-                "JsonDocument.Parse, the structural floor"
-                (timed 5 runs (fun () -> (JsonDocument.Parse text).Dispose()))
+            let floor = fun () -> (JsonDocument.Parse text).Dispose()
 
-            for label, options in [ "the reference", Reference.options; "the reader", FactStorageJson.options ] do
-                figure
-                    ("the block, " + label)
-                    (timed 5 runs (fun () -> JsonSerializer.Deserialize<DelegateBlock>(text, options) |> ignore))
+            let deserialise (json: string) (read: string -> JsonSerializerOptions -> unit) = [
+                (fun () -> read json Reference.options)
+                (fun () -> read json FactStorageJson.options)
+            ]
 
-                figure
-                    ("the block with its maps emptied, " + label)
-                    (timed 5 runs (fun () -> JsonSerializer.Deserialize<DelegateBlock>(emptied, options) |> ignore))
+            let shapes = [
+                "the block", deserialise text (fun j o -> JsonSerializer.Deserialize<DelegateBlock>(j, o) |> ignore)
+                "the block, its maps emptied",
+                deserialise emptied (fun j o -> JsonSerializer.Deserialize<DelegateBlock>(j, o) |> ignore)
+                "the maps of values alone",
+                deserialise maps (fun j o -> JsonSerializer.Deserialize<Map<string, FactValue> list>(j, o) |> ignore)
+            ]
 
-                figure
-                    ("the maps of values alone, " + label)
-                    (timed 5 runs (fun () ->
-                        JsonSerializer.Deserialize<Map<string, FactValue> list>(maps, options) |> ignore))
+            let figures = timed 10 runs (floor :: List.collect snd shapes) |> Array.ofList
+
+            figure "JsonDocument.Parse, the structural floor" figures[0]
+
+            for k, (shape, _) in List.indexed shapes do
+                let (before, _, _) as reference = figures[1 + 2 * k]
+                let (after, _, _) as reader = figures[2 + 2 * k]
+                figure (shape + ", the reference") reference
+                figure (shape + ", the reader") reader
+                printfn "  %-52s %7.2f times as fast" (shape + ", median over median") (before / after)
     ]

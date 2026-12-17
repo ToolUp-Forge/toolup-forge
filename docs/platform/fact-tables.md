@@ -1307,3 +1307,27 @@ table's own columns, so a key an earlier step renamed is refused rather than gue
 outputs, and the evaluator binds the parameters and evaluates the pipeline over the gated slice of the view's table and
 the tables it joins, as `evaluate_pipeline` does. The tool is `view_<id>`, listed in the method profile, and its answer
 names the view, its version, the pipeline hash and the model hash. There is no separate tool for running a view.
+
+## What reading a stored value costs
+
+A row image, a chunk, a block, a staged batch and the metric surface's value column hold each value in its
+stored JSON shape (`FactStorageJson`), and a read decodes every value of every row it reads, whatever it
+returns. A stored value is read straight from the JSON reader the serializer holds: no document is built for
+it, and a row's map of values is read value by value from the reader that holds the map. A value keeps its
+decimal text exactly, and what is accepted and refused is unchanged: a value whose JSON is malformed is
+refused for that first, then a value that is not an object of one member, then a value its case cannot read.
+What is written is unchanged, so nothing stored is rewritten.
+
+What it buys, measured on one block a delegated store compacted (306 KB, 240 rows of 40 values; Release, in
+memory, 31 interleaved runs, five runs of the pack on a machine with other builds running):
+
+| One block | Before (median) | After (median) |
+|---|---|---|
+| `JsonDocument.Parse`, the structural floor | 1.0 to 1.1 ms | (the same) |
+| The row maps of values alone | 8.5 to 11.2 ms | 4.5 to 5.0 ms, 1.8 to 2.2 times as fast |
+| The whole block | 13.7 to 16.9 ms | 9.5 to 10.9 ms, 1.4 to 1.55 times as fast |
+
+The rest of a block's decode is the platform's record and list converters, which read each nested member
+through a document of its own, so a block's bytes are parsed once for the block, once for its rows and once
+for each row before its values are reached. The timing is the test `FactStorageJsonDecodeTests` ("one block's
+decode"); it prints the figures and asserts nothing about time.

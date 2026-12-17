@@ -5,6 +5,9 @@ namespace ToolUp.Facts
 
 open Fuaran.Facts
 open System
+open System.Buffers
+open System.Runtime.ExceptionServices
+open System.Text
 open System.Text.Json
 open System.Text.Json.Serialization
 open ToolUp.Remoting.Json.SystemTextJson
@@ -25,7 +28,9 @@ open ToolUp.Remoting.Json.SystemTextJson
 //   - a `FactValue` is one member named for its case, with every number a
 //     JSON number token holding the exact decimal text. A series is its
 //     address string, as before; a series carrying a locator, which the
-//     stored shape cannot hold, is an [address, locator] pair.
+//     stored shape cannot hold, is an [address, locator] pair;
+//   - a row's `Map<string, FactValue>` is the platform's map shape, its
+//     object form read value by value from the same reader.
 //
 // A persisted `Fact` is not written through these options: it is written in
 // the specification's encoding (`FactWire.writeFact`) and read with
@@ -44,46 +49,268 @@ module internal FactStorageJson =
             JsonSerializer.Deserialize<DateTime>(&reader, PlatformJson.options)
             |> Instant.ofDateTime
 
-    let private number (e: JsonElement) =
-        if e.ValueKind <> JsonValueKind.Number then
+    // ─── A stored value, read from the reader ────────────────────────
+    //
+    // A value is read where the serializer's reader stands, token by token,
+    // with nothing parsed into a document first, and a value is refused in
+    // this order:
+    //
+    //   1. JSON that is malformed anywhere in the value is the reader's own
+    //      fault, raised before anything else, and the reader is left on the
+    //      value's first token;
+    //   2. a value that is not an object of exactly one member is refused as
+    //      such, whatever its member holds;
+    //   3. otherwise its case decides, and the first fault in document order
+    //      is raised: an interval or a series pair is a pair before its
+    //      members are read.
+    //
+    // A value read, and a refusal under 2 or 3, leave the reader on the
+    // value's last token. A member is read in full before its fault is
+    // raised, so a fault is held (`Held`) until the value's end.
+
+    let private notOneMember () =
+        JsonException "a stored fact value is not a one-member object"
+
+    let private unreadable (case: string) =
+        JsonException(sprintf "a stored fact value has an unreadable case '%s'" case)
+
+    /// A member's value, or the fault reading it met: `None` when its case
+    /// is not one a value has.
+    type private Held = Result<FactValue, ExceptionDispatchInfo option>
+
+    let private held (fault: exn) : Result<'T, ExceptionDispatchInfo option> =
+        Error(Some(ExceptionDispatchInfo.Capture fault))
+
+    /// Refuses a value whose JSON is not whole, from a copy of the reader, so
+    /// the reader itself stays on the value's first token.
+    let private whole (reader: byref<Utf8JsonReader>) =
+        let mutable probe = reader
+
+        // The serializer hands a converter only a value it holds whole, so a
+        // value the probe cannot finish is one the buffer does not hold.
+        if not (probe.TrySkip()) then
+            raise (JsonException "a stored fact value is cut short")
+
+    /// Moves the reader to the last token of the value it stands on, a value
+    /// already known to be whole.
+    let private skip (reader: byref<Utf8JsonReader>) = reader.TrySkip() |> ignore
+
+    let private number (reader: byref<Utf8JsonReader>) : DecimalText =
+        if reader.TokenType <> JsonTokenType.Number then
             raise (JsonException "a stored fact value's number is not a JSON number")
 
-        DecimalText.parse (e.GetRawText())
+        if reader.HasValueSequence then
+            DecimalText.parse (Encoding.UTF8.GetString(reader.ValueSequence.ToArray()))
+        else
+            DecimalText.parse (Encoding.UTF8.GetString reader.ValueSpan)
 
-    let private address (e: JsonElement) =
-        match SeriesAddress.tryParse (e.GetString()) with
+    let private address (reader: byref<Utf8JsonReader>) : SeriesAddress =
+        match SeriesAddress.tryParse (reader.GetString()) with
         | Some a -> a
         | None -> raise (JsonException "a stored series address does not parse")
 
-    let private pair (e: JsonElement) =
-        e.ValueKind = JsonValueKind.Array && e.GetArrayLength() = 2
+    let private caseNames = [| "Scalar"; "Interval"; "Series"; "Distribution"; "Categorical"; "Absent" |]
 
-    /// A stored value, from its JSON element.
-    let private valueOf (element: JsonElement) : FactValue =
-        let members =
-            if element.ValueKind = JsonValueKind.Object then
-                List.ofSeq (element.EnumerateObject())
+    let private cases =
+        caseNames |> Array.map (fun (name: string) -> Encoding.UTF8.GetBytes name)
+
+    /// The case the member name the reader stands on names, by its place in
+    /// `caseNames`, or -1. A name that does not read as text names no case.
+    let private caseOf (reader: byref<Utf8JsonReader>) : int =
+        if reader.HasValueSequence || reader.ValueIsEscaped then
+            let name =
+                try
+                    reader.GetString()
+                with :? InvalidOperationException ->
+                    null
+
+            Array.IndexOf(caseNames, name)
+        else
+            let name = reader.ValueSpan
+            let mutable found = -1
+
+            for i in 0 .. cases.Length - 1 do
+                if found < 0 && name.SequenceEqual(ReadOnlySpan cases[i]) then
+                    found <- i
+
+            found
+
+    let private scalar (reader: byref<Utf8JsonReader>) : Held =
+        let value =
+            try
+                Ok(Scalar(number &reader))
+            with fault ->
+                held fault
+
+        skip &reader
+        value
+
+    let private interval (reader: byref<Utf8JsonReader>) : Held =
+        if reader.TokenType <> JsonTokenType.StartArray then
+            skip &reader
+            held (unreadable "Interval")
+        else
+            let mutable count = 0
+            let mutable low = Unchecked.defaultof<DecimalText>
+            let mutable high = Unchecked.defaultof<DecimalText>
+            let mutable fault = None
+
+            while reader.Read() && reader.TokenType <> JsonTokenType.EndArray do
+                count <- count + 1
+
+                if count <= 2 && Option.isNone fault then
+                    try
+                        if count = 1 then
+                            low <- number &reader
+                        else
+                            high <- number &reader
+                    with e ->
+                        fault <- Some(ExceptionDispatchInfo.Capture e)
+
+                skip &reader
+
+            if count <> 2 then held (unreadable "Interval")
+            elif Option.isSome fault then Error fault
+            else Ok(Interval(low, high))
+
+    let private series (reader: byref<Utf8JsonReader>) : Held =
+        match reader.TokenType with
+        | JsonTokenType.String ->
+            try
+                Ok(Series(address &reader, None))
+            with fault ->
+                held fault
+        | JsonTokenType.StartArray ->
+            let mutable count = 0
+            let mutable key = Unchecked.defaultof<SeriesAddress>
+            let mutable locator = null
+            let mutable fault = None
+
+            while reader.Read() && reader.TokenType <> JsonTokenType.EndArray do
+                count <- count + 1
+
+                if count <= 2 && Option.isNone fault then
+                    try
+                        if count = 1 then
+                            key <- address &reader
+                        else
+                            locator <- reader.GetString()
+                    with e ->
+                        fault <- Some(ExceptionDispatchInfo.Capture e)
+
+                skip &reader
+
+            if count <> 2 then held (unreadable "Series")
+            elif Option.isSome fault then Error fault
+            else Ok(Series(key, Some locator))
+        | _ ->
+            skip &reader
+            held (unreadable "Series")
+
+    let private distribution (reader: byref<Utf8JsonReader>) : Held =
+        if reader.TokenType <> JsonTokenType.StartObject then
+            skip &reader
+            held (unreadable "Distribution")
+        else
+            let mutable buckets = Map.empty
+            let mutable bucket = null
+            let mutable fault = None
+
+            while reader.Read() && reader.TokenType = JsonTokenType.PropertyName do
+                if Option.isNone fault then
+                    try
+                        bucket <- reader.GetString()
+                    with e ->
+                        fault <- Some(ExceptionDispatchInfo.Capture e)
+
+                reader.Read() |> ignore
+
+                if Option.isNone fault then
+                    try
+                        buckets <- Map.add bucket (number &reader) buckets
+                    with e ->
+                        fault <- Some(ExceptionDispatchInfo.Capture e)
+
+                skip &reader
+
+            if Option.isSome fault then
+                Error fault
             else
-                []
+                Ok(Distribution buckets)
 
-        match members with
-        | [ p ] ->
-            let v = p.Value
+    let private text (case: string) (value: string -> FactValue) (reader: byref<Utf8JsonReader>) : Held =
+        if reader.TokenType = JsonTokenType.String then
+            try
+                Ok(value (reader.GetString()))
+            with fault ->
+                held fault
+        else
+            skip &reader
+            held (unreadable case)
 
-            match p.Name, v.ValueKind with
-            | "Scalar", _ -> Scalar(number v)
-            | "Interval", _ when pair v -> Interval(number v[0], number v[1])
-            | "Series", JsonValueKind.String -> Series(address v, None)
-            | "Series", _ when pair v -> Series(address v[0], Some(v[1].GetString()))
-            | "Distribution", JsonValueKind.Object ->
-                v.EnumerateObject()
-                |> Seq.map (fun b -> b.Name, number b.Value)
-                |> Map.ofSeq
-                |> Distribution
-            | "Categorical", JsonValueKind.String -> Categorical(v.GetString())
-            | "Absent", JsonValueKind.String -> Absent(v.GetString())
-            | name, _ -> raise (JsonException(sprintf "a stored fact value has an unreadable case '%s'" name))
-        | _ -> raise (JsonException "a stored fact value is not a one-member object")
+    /// The stored value whose first token the reader stands on, its JSON
+    /// already known to be whole; the reader is left on its last token.
+    let private valueOf (reader: byref<Utf8JsonReader>) : FactValue =
+        if reader.TokenType <> JsonTokenType.StartObject then
+            skip &reader
+            raise (notOneMember ())
+
+        reader.Read() |> ignore
+
+        if reader.TokenType = JsonTokenType.EndObject then
+            raise (notOneMember ())
+
+        let mutable name = reader
+        let case = caseOf &reader
+        reader.Read() |> ignore
+
+        let read =
+            match case with
+            | 0 -> scalar &reader
+            | 1 -> interval &reader
+            | 2 -> series &reader
+            | 3 -> distribution &reader
+            | 4 -> text "Categorical" Categorical &reader
+            | 5 -> text "Absent" Absent &reader
+            | _ ->
+                skip &reader
+                Error None
+
+        reader.Read() |> ignore
+
+        if reader.TokenType <> JsonTokenType.EndObject then
+            while reader.TokenType = JsonTokenType.PropertyName do
+                reader.Read() |> ignore
+                skip &reader
+                reader.Read() |> ignore
+
+            raise (notOneMember ())
+
+        match read with
+        | Ok value -> value
+        | Error(Some fault) ->
+            fault.Throw()
+            Unchecked.defaultof<FactValue>
+        | Error None -> raise (unreadable (name.GetString()))
+
+    /// The path a refusal inside the map's member `key` reports, joined as
+    /// the platform's converters join a member's path onto a nested read's.
+    let private memberPath (key: string) (inner: string) : string =
+        let segment =
+            if
+                key.Length > 0
+                && key |> Seq.forall (fun c -> Char.IsLetterOrDigit c || c = '_' || c = '-')
+            then
+                "." + key
+            else
+                "['" + key + "']"
+
+        match inner with
+        | null
+        | ""
+        | "$" -> "$" + segment
+        | p when p.StartsWith "$" -> "$" + segment + p.Substring 1
+        | p -> "$" + segment + "." + p
 
     type private FactValueConverter() =
         inherit JsonConverter<FactValue>()
@@ -124,15 +351,66 @@ module internal FactStorageJson =
             w.WriteEndObject()
 
         override _.Read(reader: byref<Utf8JsonReader>, _: Type, _: JsonSerializerOptions) =
-            use document = JsonDocument.ParseValue(&reader)
-            valueOf document.RootElement
+            whole &reader
+            valueOf &reader
 
-    /// The platform converter set, with an `Instant` and a `FactValue` in
-    /// their stored shapes ahead of it.
+    /// A row's values: read from the reader, each value as `FactValueConverter`
+    /// reads it, in the language of the platform's map converter, which reads
+    /// any other shape and writes every map.
+    type private FactValueMapConverter() =
+        inherit JsonConverter<Map<string, FactValue>>()
+
+        let general = FSharpMapStringKeyConverter<FactValue>()
+
+        override _.Write(w: Utf8JsonWriter, value: Map<string, FactValue>, options: JsonSerializerOptions) =
+            general.Write(w, value, options)
+
+        override _.Read(reader: byref<Utf8JsonReader>, typeToConvert: Type, options: JsonSerializerOptions) =
+            if reader.TokenType <> JsonTokenType.StartObject then
+                general.Read(&reader, typeToConvert, options)
+            else
+                whole &reader
+                let mutable values = Map.empty
+
+                while reader.Read() && reader.TokenType = JsonTokenType.PropertyName do
+                    let key = reader.GetString()
+                    reader.Read() |> ignore
+
+                    // A null is the null value a nested read of it gave; a
+                    // refusal carries the member's segment on its path, and a
+                    // string the reader cannot give is the serializer's
+                    // refusal, as it was under the nested read.
+                    let value =
+                        if reader.TokenType = JsonTokenType.Null then
+                            Unchecked.defaultof<FactValue>
+                        else
+                            try
+                                valueOf &reader
+                            with
+                            | :? JsonException as ex ->
+                                raise (
+                                    JsonException(
+                                        ex.Message,
+                                        memberPath key ex.Path,
+                                        ex.LineNumber,
+                                        ex.BytePositionInLine,
+                                        ex
+                                    )
+                                )
+                            | :? InvalidOperationException as ex ->
+                                raise (JsonException(ex.Message, memberPath key null, Nullable(), Nullable(), ex))
+
+                    values <- Map.add key value values
+
+                values
+
+    /// The platform converter set, with an `Instant`, a `FactValue` and a
+    /// row's map of values in their stored shapes ahead of it.
     let options: JsonSerializerOptions =
         let o = FableConverters.create ()
         o.Converters.Insert(0, InstantConverter())
         o.Converters.Insert(0, FactValueConverter())
+        o.Converters.Insert(0, FactValueMapConverter())
         o
 
 /// The one read of a stored fact that does not verify its id: the export an
