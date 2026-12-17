@@ -1,9 +1,9 @@
 # Migration — Phase 1720: the shared bounded index can be bounded by weight
 
-> **Valid as of SDK 0.52.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+> **Valid as of SDK 0.53.0.** This page records the release it shipped in; it is not rewritten as the API moves.
 
 **Status:** additive. New public surface on `ToolUp.Platform.Infra.BoundedMemoIndex`; no existing constructor, member
-or behaviour changes. Ships in the release after 0.52.0.
+or behaviour changes. Ships in 0.53.0.
 
 **Affected:** nobody has to change anything. Code that builds a `BoundedMemoIndex(cap, recordOverCap)` keeps an index
 bounded by count that drains in insertion order, exactly as before.
