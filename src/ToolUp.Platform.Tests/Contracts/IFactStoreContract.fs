@@ -394,6 +394,10 @@ type FactIdMigrationHarness = {
     Store: IFactStore
     Scope: string
     SeedRaw: Fact list -> Async<unit>
+    /// Writes each fact as the stored text given beside it, byte for byte,
+    /// with the index entries or columns the fact itself names: a fact held
+    /// in the exact bytes an earlier store wrote.
+    SeedSaved: (Fact * string) list -> Async<unit>
     Stored: unit -> Async<Fact list>
     Migrate: bool -> Async<Result<FactIdMigrationReport, string>>
 }
@@ -427,6 +431,89 @@ let private legacyScope () =
     let v2 = legacyFact (draft "uk" "revenue" "sha256:bb" 110m) t2 (Some v1)
     let fr = legacyFact (draft "fr" "revenue" "sha256:cc" 90m) t1 None
     v1, v2, fr
+
+/// A scalar fact with a computed method in the legacy saved shape, byte for
+/// byte as forge's store wrote it before the specification's encoding (the
+/// form the kernel equivalence proof holds), its confidence's value written
+/// as the number token `confidence`.
+let legacySaved (f: Fact) (confidence: string) : string =
+    let text (s: string) = Text.Json.JsonSerializer.Serialize s
+
+    let optional =
+        function
+        | Some(s: string) -> text s
+        | None -> "null"
+
+    let instant (i: Instant) = (Instant.toDateTime i).ToString "o"
+
+    let value =
+        match f.Value with
+        | Scalar q -> sprintf "{\"Scalar\":%s}" q.Text
+        | other -> failtestf "legacySaved writes a scalar only, not %A" other
+
+    let method =
+        match f.Method with
+        | Computed(operation, version, parameters) ->
+            sprintf "{\"Computed\":[%s,%s,%s]}" (text operation) (text version) (text parameters)
+        | other -> failtestf "legacySaved writes a computed method only, not %A" other
+
+    let basis =
+        match f.Confidence with
+        | Some c -> optional c.Basis
+        | None -> failtest "legacySaved writes a fact with a confidence"
+
+    String.concat "" [
+        sprintf "{\"FactId\":%s" (text f.FactId)
+        sprintf
+            ",\"Subject\":{\"Hierarchy\":%s,\"Path\":[%s]}"
+            (text f.Subject.Hierarchy)
+            (f.Subject.Path |> List.map text |> String.concat ",")
+        sprintf ",\"Metric\":{\"MetricRef\":%s}" (text f.Metric.Value)
+        sprintf ",\"Value\":%s" value
+        sprintf
+            ",\"Period\":{\"From\":%s,\"To\":%s,\"Label\":%s}"
+            (text (instant f.Period.From))
+            (text (instant f.Period.To))
+            (optional f.Period.Label)
+        sprintf ",\"AsOf\":%s" (text (instant f.AsOf))
+        sprintf ",\"Method\":%s" method
+        sprintf
+            ",\"Evidence\":{\"ResultRef\":%s,\"InputHashes\":[%s],\"TriggerRef\":%s}"
+            (optional f.Evidence.ResultRef)
+            (f.Evidence.InputHashes |> List.map text |> String.concat ",")
+            (optional f.Evidence.TriggerRef)
+        sprintf ",\"Confidence\":{\"Value\":%s,\"Basis\":%s}" confidence basis
+        sprintf ",\"Supersedes\":%s" (optional f.Supersedes)
+        ",\"Disclosure\":\"Surfaceable\"}"
+    ]
+
+/// Legacy facts held as their saved bytes, each with a confidence whose
+/// value's text the store must keep exactly: with a basis and without,
+/// trailing zeros, a small scale, 28 places, and 29 digits.
+let private legacyWithConfidence () : (Fact * string) list = [
+    for i, (value, basis) in
+        List.indexed [
+            "0.9", None
+            "0.90", Some "panel review"
+            "0.9000", None
+            "0.0000001", None
+            "0.1234567890123456789012345678", None
+            "7922816251426433759354395033.5", Some "upper bound"
+        ] do
+        let held =
+            legacyFact (draft (sprintf "conf-%d" i) "revenue" (sprintf "sha256:c%d" i) 100m) t1 None
+
+        let f = {
+            held with
+                Confidence =
+                    Some {
+                        Value = DecimalText.parse value
+                        Basis = basis
+                    }
+        }
+
+        f, legacySaved f value
+]
 
 let private migrated (report: Result<FactIdMigrationReport, string>) =
     match report with
@@ -566,6 +653,53 @@ let idMigrationTests (name: string) (harness: unit -> FactIdMigrationHarness) =
 
             let! stored = h.Stored()
             Expect.equal (byId stored) (byId [ c1; c2; cfr ]) "the scope holds exactly the re-keyed facts"
+        }
+
+        testCaseAsync
+            "a fact held as its legacy bytes with a confidence awaits migration, and moves with its text exact"
+        <| async {
+            let h = harness ()
+            let v1, v2, fr = legacyScope ()
+            let held = legacyWithConfidence ()
+
+            // The bytes are the legacy saved shape: under its canonical id
+            // the kernel's own legacy reader reads each as the fact.
+            for f, text in held do
+                let canonical = { f with FactId = Fact.computeFor f }
+
+                Expect.equal
+                    (FactStoreCodec.read (text.Replace(f.FactId, canonical.FactId)))
+                    (Ok canonical)
+                    "the seed is the legacy saved shape of the fact"
+
+            do! h.SeedRaw [ v1; v2; fr ]
+            do! h.SeedSaved held
+
+            for f, _ in held do
+                match! h.Store.Get(TestScope.resolved h.Scope, f.FactId) with
+                | Error(FactStoreError.StorageFault _) -> ()
+                | Error other ->
+                    failtestf "expected the fact to await migration, got %s" (FactStoreError.describe other)
+                | Ok answer -> failtestf "expected a storage fault, got an answer: %A" answer
+
+            let! report = h.Migrate false
+            let r = migrated report
+            Expect.equal r.Rekeyed (3 + held.Length) "every legacy id moved, the confidences' facts among them"
+
+            let text (c: Confidence option) =
+                c |> Option.map (fun c -> c.Value.Text, c.Basis)
+
+            for f, _ in held do
+                let id = Fact.computeFor f
+
+                match! h.Store.Get(TestScope.resolved h.Scope, id) |> TestScope.ok with
+                | Some got ->
+                    Expect.equal got { f with FactId = id } "the fact, under the id its members give it"
+                    Expect.equal (text got.Confidence) (text f.Confidence) "the confidence's text, exactly"
+                | None -> failtestf "the migrated fact %s is not under %s" f.FactId id
+
+            let! stored = h.Stored()
+            Expect.equal stored.Length (3 + held.Length) "nothing lost or duplicated"
         }
 
         testCaseAsync "a second run changes nothing"
