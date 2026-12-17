@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "8.17",
+  "profileVersion": "8.18",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -3751,6 +3751,136 @@
       "reject": "containment-invalid",
       "detect": "profile",
       "description": "Two signed starts in one composition (section P4.1): a host runs one start check, and a reader could not tell which declaration it runs. Each node alone is well formed and stands here."
+    },
+    {
+      "id": "profile-server-app-host/grounded-narrative-knowledge-cited-to",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/grounded-narrative-knowledge-cited-to.json",
+      "sha256": "d8916e61c97daebbf7a1aae99698cfe0e04d69655ae2c603e99c3171a222531f",
+      "description": "A narrative reading an authenticated knowledge collection on publication pages (8.18, sections P3.21 and P4.99): daily-insights serves the board pack's latest, dated and permalink pages, each read by the board and directors roles over the publishing scope board-pack, and reads policies, whose citedTo names both roles for board-pack, and the public collection market-notes. Every page the narrative serves is judged, under every form, and each names only roles the collection names for its scope. Synthetic: the hashes pin no real file and no application's composition is copied. An emitter that writes citedTo anywhere but last among the collection's members, or a cited-to object's members out of order, fails it."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-knowledge-cited-to-reader-unnamed",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-knowledge-cited-to-reader-unnamed.json",
+      "sha256": "67b6751dde3ddf1aeea6ff004ddeec0a6205acab539189a302a6e28f55ff3d4f",
+      "reject": "narrative-knowledge-forbidden",
+      "detect": "profile",
+      "description": "The cited-to round-trip vector with policies naming the board role and not the directors role (section P4.99): a publication page admits every holder of any one of its reader roles, so one of the two left unnamed refuses. One refusal; the read is declared and the collection is well formed."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-knowledge-cited-to-none-named",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-knowledge-cited-to-none-named.json",
+      "sha256": "fe8b36ec6d97881bac10d66e17c49dab6f43aef772abe94887622356cc76beb2",
+      "reject": "narrative-knowledge-forbidden",
+      "detect": "profile",
+      "description": "The cited-to round-trip vector with policies naming only the auditors role, which no page uses (section P4.99): a role no page uses admits nothing, and none of the pages' readers is named. One refusal."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-knowledge-cited-to-other-scope",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-knowledge-cited-to-other-scope.json",
+      "sha256": "2a07c29eaed8fe9a8d40ab283134508b4bb15afc8e0468e6bf71514807decbe3",
+      "reject": "narrative-knowledge-forbidden",
+      "detect": "profile",
+      "description": "The cited-to round-trip vector with policies naming both roles for the publishing scope committee-pack, not for board-pack, the scope the pages read (section P4.99): a role is named for one scope, so a holder granted it for another is never admitted by it. One refusal."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-knowledge-cited-to-page-superset",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-knowledge-cited-to-page-superset.json",
+      "sha256": "db90c30b80ecb70243690aa883e761e742e0032f7f056add32e98ada5b600052",
+      "reject": "narrative-knowledge-forbidden",
+      "detect": "profile",
+      "description": "The cited-to round-trip vector whose permalink page is read by the observers role beside both named roles (section P4.99): the narrative's latest and dated pages are admitted and its permalink page, whose readers are a superset of those named, is not. Every page is judged, so one refusal."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-knowledge-cited-to-public-page",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-knowledge-cited-to-public-page.json",
+      "sha256": "20cd9deb90acb9730c226e10d83ddf9dd8a22e9c6f10cd3c876fbec9a0c8f7f1",
+      "reject": "narrative-knowledge-forbidden",
+      "detect": "profile",
+      "description": "The cited-to round-trip vector whose latest page is public (section P4.99): a public page carries the passage to readers no role names, so naming every publication reader opens nothing there. One refusal."
+    },
+    {
+      "id": "profile-server-app-host/reject-knowledge-collection-cited-to-beside-scope",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-knowledge-collection-cited-to-beside-scope.json",
+      "sha256": "52a9d10d9eaa39a6291863cfedce674965caae8629af0f06a5b1bb3df90a7f17",
+      "reject": "knowledge-collection-malformed",
+      "detect": "profile",
+      "description": "The knowledge-collection round-trip vector with citedTo on policies, whose audience is scope (8.18, section P4.94): citedTo stands only beside authenticated. One refusal; every other member is the round-trip vector's."
+    },
+    {
+      "id": "profile-server-app-host/reject-knowledge-collection-cited-to-uploads",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-knowledge-collection-cited-to-uploads.json",
+      "sha256": "b7fbf54bb22388d6997c6991ee77ababe7b473083f1f95cfc7a73f9c622d3024",
+      "reject": "knowledge-collection-malformed",
+      "detect": "profile",
+      "description": "The knowledge-collection round-trip vector with citedTo on team-documents, the authenticated upload collection (8.18, section P4.94): the users' uploads arrive after the composition is written, so no composition may cite them to readers outside the application. One refusal."
+    },
+    {
+      "id": "profile-server-app-host/reject-knowledge-collection-cited-to-empty",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-knowledge-collection-cited-to-empty.json",
+      "sha256": "85299414f33ac20fcbab32ba65670f074c400e0527d009f7900d72f99b2e047e",
+      "reject": "knowledge-collection-malformed",
+      "detect": "profile",
+      "description": "The knowledge-collection round-trip vector with policies made authenticated and its citedTo empty (8.18, section P4.94): an absent member names nobody, and an empty one says the same thing a second way. One refusal."
+    },
+    {
+      "id": "profile-server-app-host/reject-knowledge-collection-cited-to-twice",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-knowledge-collection-cited-to-twice.json",
+      "sha256": "b9865ac2a5cf05f3705a4342dc266f09425cf4b2e377531c4801b33c3f034bf8",
+      "reject": "knowledge-collection-malformed",
+      "detect": "profile",
+      "description": "The knowledge-collection round-trip vector with policies made authenticated and its citedTo naming the board role of board-pack twice (8.18, section P4.94). One refusal."
+    },
+    {
+      "id": "profile-server-app-host/reject-knowledge-collection-cited-to-not-a-name",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-knowledge-collection-cited-to-not-a-name.json",
+      "sha256": "de4b619005257e41109f16ad38500742dd2c7ba47c482126aebbcaa5c033fdaf",
+      "reject": "knowledge-collection-malformed",
+      "detect": "profile",
+      "description": "The knowledge-collection round-trip vector with policies made authenticated and its citedTo naming a publishing scope with a space in it (8.18, sections P4.94 and P4.31): a scope that is not a NAME is one no deployment can bind. One refusal."
     }
   ]
 }

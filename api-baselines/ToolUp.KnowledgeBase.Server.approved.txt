@@ -441,6 +441,7 @@ KnowledgeBase.ServerUploadPolicy.withObjectStoreRetention(System.Boolean, ToolUp
 KnowledgeBase.ServerUploadPolicy.withUploadPolicy(SharedTypes+KnowledgeUploadPolicy, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.KnowledgeBase.Server.AICompose (class)
 ToolUp.KnowledgeBase.Server.AICompose.register(ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
+ToolUp.KnowledgeBase.Server.AICompose.withCitedTo(System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.PublicationReaderGrant], ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.KnowledgeBase.Server.AICompose.withCollections(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollection], ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.KnowledgeBase.Server.AICompose.withKnowledgeReads(System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.KnowledgeBase.Server.KnowledgeBaseLifecycle (class)

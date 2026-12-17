@@ -206,6 +206,12 @@ type FactsComposeOptions = {
     /// fact tools, and every `fcst:` reference fitted again at the grounding
     /// gate against them.
     NarrativeForecasts: NarrativeForecasts option
+    /// The deployment's own period labels (`FY26 P05`): the composed grounding
+    /// gate reads a label in a key position (a table's header or row label, a
+    /// key/value grid's key, a chart's axis tick) that one of them matches
+    /// whole as a period, beside the calendar forms. Prose is judged as
+    /// before. A malformed form is refused by name; empty declares none.
+    PeriodLabels: PeriodLabelForm list
     /// Fact-slice vintages: each binding's slice materialised as a version of
     /// its dataset by the `FactSliceVintageJob` handler, and enqueued when a
     /// table carrying its metric commits (where a table writer is composed).
@@ -272,6 +278,7 @@ module FactsComposeOptions =
         CoherenceChecks = None
         NarrativeCalculations = None
         NarrativeForecasts = None
+        PeriodLabels = []
         FactSliceVintages = []
         ForecastFacts = false
         ModelLineRefresh = None
@@ -351,6 +358,13 @@ module FactsComposeOptions =
             | problem :: _ -> CompositionRefusal.InvalidDeclaration(field "FactSliceVintages", problem)
             | [] -> ()
 
+            match
+                options.PeriodLabels
+                |> List.tryPick (PeriodLabelForm.refusal NarrativeGrounding.defaultPolicy.NumberWords)
+            with
+            | Some problem -> CompositionRefusal.InvalidDeclaration(field "PeriodLabels", problem)
+            | None -> ()
+
             match options.TeamOutputVisibility with
             | Some declared ->
                 match TeamOutputVisibilitySettings.create declared.Default declared.Allowed with
@@ -411,7 +425,7 @@ module FactsComposeOptions =
     /// The refusals of `options` taken as a whole, composed onto an app that
     /// composes no table writer and declares no tool: a delivery or tolerance
     /// trigger with no table writer, forecast facts with no forecasts, a
-    /// malformed trigger, visibility declaration, refresh policy or model-line
-    /// allowlist, and a tool declared twice.
+    /// malformed trigger, period label, visibility declaration, refresh policy
+    /// or model-line allowlist, and a tool declared twice.
     /// Empty when the options compose.
     let refusals (options: FactsComposeOptions) : CompositionRefusal list = refusalsOver false Set.empty options

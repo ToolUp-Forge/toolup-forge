@@ -362,13 +362,16 @@ ToolUp.Platform.Infra.BoundStatementErrorModule (class)
 ToolUp.Platform.Infra.BoundStatementErrorModule.describe(ToolUp.Platform.Infra.BoundStatementError) : System.String
 ToolUp.Platform.Infra.BoundedMemoIndex`2 (class)
 ToolUp.Platform.Infra.BoundedMemoIndex`2..ctor(System.Int32, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.Unit])
+ToolUp.Platform.Infra.BoundedMemoIndex`2..ctor(System.Int64, Microsoft.FSharp.Core.FSharpFunc`2[V, System.Int64], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.Unit])
 ToolUp.Platform.Infra.BoundedMemoIndex`2.Count : System.Int32 { get }
 ToolUp.Platform.Infra.BoundedMemoIndex`2.Evictions : System.Int64 { get }
 ToolUp.Platform.Infra.BoundedMemoIndex`2.MaxEntries : System.Int32 { get }
+ToolUp.Platform.Infra.BoundedMemoIndex`2.MaxWeight : System.Int64 { get }
 ToolUp.Platform.Infra.BoundedMemoIndex`2.Remove(K) : System.Void
 ToolUp.Platform.Infra.BoundedMemoIndex`2.Set(K, V) : System.Void
 ToolUp.Platform.Infra.BoundedMemoIndex`2.TryGet(K) : Microsoft.FSharp.Core.FSharpOption`1[V]
 ToolUp.Platform.Infra.BoundedMemoIndex`2.TryRemove(K) : Microsoft.FSharp.Core.FSharpOption`1[V]
+ToolUp.Platform.Infra.BoundedMemoIndex`2.Weight : System.Int64 { get }
 ToolUp.Platform.Infra.BoundedWorkProvenanceSource (class)
 ToolUp.Platform.Infra.BoundedWorkProvenanceSource..ctor(ToolUp.Platform.Infra.IWorkProvenanceSource)
 ToolUp.Platform.Infra.BudgetContention (class)

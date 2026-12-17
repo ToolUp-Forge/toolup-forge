@@ -605,8 +605,8 @@ type internal DelegateTableStore(storage: IBlobStorage) =
     // keyed by the run's identity AND its content digest — immutable once
     // committed, so a cache entry can never go stale. A handful of entries:
     // the current run of each hot table. Every cache
-    // here is a `BoundedMemoIndex`, so at the cap the oldest entry goes and
-    // the rest stay — a ninth table never empties the other eight.
+    // here is a `BoundedMemoIndex`, so at its bound one entry goes and the
+    // rest stay — a ninth table never empties the other eight.
     let CacheCap = 8
 
     let cache =
@@ -639,10 +639,12 @@ type internal DelegateTableStore(storage: IBlobStorage) =
         BoundedMemoIndex<string * string * string, FactTablePeriodEntry list>(8 * CacheCap, ignore)
 
     // Blocks, by name: a name carries the range's generation, so a cached
-    // block never goes stale. A year meets at most seven ranges, so this holds
-    // a year's series of two subjects; a block is at most a few hundred rows.
+    // block never goes stale. Each is weighed by its stored bytes and the
+    // cache evicts the block read longest ago, so a read over a table's whole
+    // history finds every block it met the time before. The bound is
+    // `BlockCacheStoredBytes`, below.
     let blockCache =
-        BoundedMemoIndex<string * string, DelegateBlock>(2 * CacheCap, ignore)
+        BoundedMemoIndex<string * string, DelegateBlock * int64>(DelegateTableStore.BlockCacheStoredBytes, snd, ignore)
 
     let indexPrefix (tableId: string) = sprintf "%sindex/%s/" root tableId
 
@@ -674,6 +676,24 @@ type internal DelegateTableStore(storage: IBlobStorage) =
                     sprintf "the head of table '%s' names neither periods nor a period index" head.Current.Run.TableId
                 )
             )
+
+    /// The most a decoded block occupies in memory per byte it is stored
+    /// in. Measured over five years of daily rows of one table, a decoded
+    /// block occupies about 3.6 times its stored bytes when its texts repeat
+    /// (a day's date) and 3.3 times when every row carries a long text of its
+    /// own, each block within two per cent of the others; four covers both.
+    static member DecodedPerStoredByte = 4.0
+
+    /// The bound on the blocks held decoded, in stored bytes: 16 MiB, so at
+    /// most 64 MiB decoded, at `DecodedPerStoredByte`. One store holds one
+    /// cache for every table and scope it reads, and a composition builds one
+    /// store, so this is the process's bound. A block of the measured shape
+    /// (four subjects, about two months of daily rows, two metrics) is about
+    /// 77 KB stored, and one subject's five years meet 29 of them, 2.2 MB: the
+    /// bound holds seven such histories, of any tables and scopes, or about
+    /// two hundred blocks. A block heavier than the bound is read and
+    /// answered but not held, and evicts nothing.
+    static member BlockCacheStoredBytes = 16L * 1024L * 1024L
 
     /// The layout's root, under which the latest-run pointers sit.
     member _.Root = root
@@ -1116,14 +1136,18 @@ type internal DelegateTableStore(storage: IBlobStorage) =
             let name = DelegateBlocks.name (this.BlocksPrefix tableId) range bucket
 
             match blockCache.TryGet((scopeId, name)) with
-            | Some held -> return Ok(Some held)
+            | Some(held, _) -> return Ok(Some held)
             | None ->
-                match! FactTableBlobIo.tryGet<DelegateBlock> storage scopeId name with
+                match! FactTableBlobIo.tryDownload storage scopeId name with
                 | Error e -> return Error(FactTableWriteError.describe e)
-                | Ok(Some held) when DelegateBlocks.copies range bucket held ->
-                    blockCache.Set((scopeId, name), held)
-                    return Ok(Some held)
-                | Ok _ -> return Ok None
+                | Ok None -> return Ok None
+                | Ok(Some bytes) ->
+                    match FactTableBlobIo.deserialize<DelegateBlock> name bytes with
+                    | Error e -> return Error(FactTableWriteError.describe e)
+                    | Ok held when DelegateBlocks.copies range bucket held ->
+                        blockCache.Set((scopeId, name), (held, int64 bytes.Length))
+                        return Ok(Some held)
+                    | Ok _ -> return Ok None
         }
 
     /// Keep what a commit wrote of its index, so the reads after it do not
@@ -1269,6 +1293,15 @@ type internal DelegateTableStore(storage: IBlobStorage) =
     member this.Minted
         (scopeId: string, kept: (DelegateStoredRow * DelegateRun) array)
         : Async<Result<(DelegateStoredRow * DelegateRun * DelegateRunMinting) array, string>> =
+        this.MintedBy(kept, (fun run -> this.Minting(scopeId, run)))
+
+    /// Rows with the runs that wrote them, each with what `mintingOf` says
+    /// its run mints with: each distinct writer asked once.
+    member _.MintedBy
+        (
+            kept: (DelegateStoredRow * DelegateRun) array,
+            mintingOf: DelegateRun -> Async<Result<DelegateRunMinting, string>>
+        ) : Async<Result<(DelegateStoredRow * DelegateRun * DelegateRunMinting) array, string>> =
         async {
             let writers = kept |> Array.map snd |> Array.distinctBy _.RunId |> List.ofArray
 
@@ -1276,7 +1309,7 @@ type internal DelegateTableStore(storage: IBlobStorage) =
                 match remaining with
                 | [] -> return Ok acc
                 | run :: rest ->
-                    match! this.Minting(scopeId, run) with
+                    match! mintingOf run with
                     | Error e -> return Error e
                     | Ok minting -> return! mintings rest (Map.add run.RunId minting acc)
             }
@@ -1506,7 +1539,14 @@ type internal DelegateTableStore(storage: IBlobStorage) =
     member this.Minting(scopeId: string, run: DelegateRun) : Async<Result<DelegateRunMinting, string>> = async {
         match! this.Provenance(scopeId, run) with
         | Error e -> return Error e
-        | Ok provenance ->
+        | Ok provenance -> return! this.MintingUnder(scopeId, run, provenance)
+    }
+
+    /// What a committed run whose provenance is already read mints with.
+    member this.MintingUnder
+        (scopeId: string, run: DelegateRun, provenance: FactTableRunProvenance)
+        : Async<Result<DelegateRunMinting, string>> =
+        async {
             match! this.Options(scopeId, run) with
             | Error e -> return Error e
             | Ok options ->
@@ -1516,7 +1556,7 @@ type internal DelegateTableStore(storage: IBlobStorage) =
                         Inputs = options.Inputs
                         Method = options.Method
                     }
-    }
+        }
 
     /// The certificates the table's runs have imported under, as of the
     /// committed run `current` — every lineage besides the delegate's own a
@@ -1756,6 +1796,173 @@ type internal DelegateTableStore(storage: IBlobStorage) =
                     }
     }
 
+    /// The provenance of each of `runs`, read only for the runs that kept
+    /// one. A computed run keeps none (`FactTableRunProvenance.keep`), and a
+    /// run keeps its provenance when it opens, before it can commit, so one
+    /// listing of where provenances are kept names every imported run a
+    /// committed state's rows can name. A listing that fails is a fault.
+    member this.Provenances
+        (scopeId: string, runs: DelegateRun list)
+        : Async<Result<Map<string, FactTableRunProvenance>, string>> =
+        async {
+            match runs with
+            | [] -> return Ok Map.empty
+            | _ ->
+                let! listed = async {
+                    try
+                        let! names = storage.List(scopeId, this.ProvenanceRoot)
+                        return Ok(Set.ofList names)
+                    with ex ->
+                        return Error(sprintf "the run provenances could not be listed: %s" ex.Message)
+                }
+
+                match listed with
+                | Error e -> return Error e
+                | Ok kept ->
+                    let rec read (remaining: DelegateRun list) (acc: Map<string, FactTableRunProvenance>) = async {
+                        match remaining with
+                        | [] -> return Ok acc
+                        | run :: rest when kept.Contains(this.ProvenanceName run.RunId) ->
+                            match! this.Provenance(scopeId, run) with
+                            | Error e -> return Error e
+                            | Ok provenance -> return! read rest (Map.add run.RunId provenance acc)
+                        | run :: rest -> return! read rest (Map.add run.RunId ComputedRun acc)
+                    }
+
+                    return! read runs Map.empty
+        }
+
+    /// A ranked read over a committed state: every kept row's value is read,
+    /// because the ranking and the summary are over all of them, but a run
+    /// is asked what it mints with only when a row it wrote can be in the
+    /// answer. The summary needs each row's method, which only an imported
+    /// run's provenance changes (`Provenances`); the ranking's tiebreak and
+    /// the rows answered need ids, and so the inputs and method each writer
+    /// declared, only for the rows ranked at or above the `topK`-th value.
+    member private this.Ranked
+        (
+            scopeId: string,
+            delegateFact: DelegateFact,
+            state: DelegateTableState,
+            periods: TemporalExtent option,
+            keep: DelegateStoredRow -> bool,
+            threshold: ValueThreshold option,
+            direction: RankDirection,
+            topK: int,
+            freshnessOf: PopulationMember -> FactFreshness
+        ) : Async<Result<DelegateTableAnswer, string>> =
+        async {
+            match! this.Written(scopeId, state, periods) with
+            | Error e -> return Error e
+            | Ok written ->
+                let matched =
+                    written
+                    |> Array.filter (fun (row, _) ->
+                        keep row
+                        && row.Values
+                           |> Map.tryFind delegateFact.Query.ValueColumn
+                           |> Option.exists (fun value ->
+                               threshold |> Option.forall (fun t -> ValueThreshold.satisfies t value)))
+                    |> List.ofArray
+
+                let writers = matched |> List.map snd |> List.distinctBy _.RunId
+
+                match! this.Provenances(scopeId, writers) with
+                | Error e -> return Error e
+                | Ok provenanceOf ->
+                    // What a row mints with, as far as its method goes: a
+                    // run's declared inputs and method join only the
+                    // evidence (`FactTableRunOptions.rewrite`).
+                    let methodOnly (run: DelegateRun) : DelegateRunMinting = {
+                        Provenance = provenanceOf[run.RunId]
+                        Inputs = []
+                        Method = None
+                    }
+
+                    let memberOf (row: DelegateStoredRow, run: DelegateRun) : PopulationMember =
+                        let value = row.Values[delegateFact.Query.ValueColumn]
+
+                        let draft =
+                            DelegateMint.draft
+                                (methodOnly run)
+                                delegateFact
+                                run
+                                (MintedRow {
+                                    Subject = row.Subject
+                                    Period = row.Period
+                                    Value = value
+                                })
+
+                        {
+                            // The summary reads no id; the rows ranked are
+                            // given theirs below.
+                            FactId = ""
+                            Subject = {
+                                Hierarchy = delegateFact.Query.Hierarchy
+                                Path = row.Subject
+                            }
+                            Magnitude = PopulationValue.comparable value
+                            PeriodFrom = Instant.toDateTime row.Period.From
+                            PeriodTo = Instant.toDateTime row.Period.To
+                            AsOf = run.Watermark.CommittedAt
+                            MethodIdentity = Fact.methodIdentity draft.Method
+                        }
+
+                    let members = matched |> List.map (fun cell -> memberOf cell, cell)
+                    let stats = PopulationStats.ofMembers freshnessOf (members |> List.map fst)
+
+                    let comparable =
+                        members
+                        |> List.choose (fun (m, cell) -> m.Magnitude |> Option.map (fun d -> d, cell))
+
+                    // Every row ranked at or above the `topK`-th value: the
+                    // rows strictly above it are fewer than `topK`, and its
+                    // ties are ordered by id, so the answer is among these.
+                    let candidates =
+                        if comparable.Length <= topK then
+                            comparable
+                        elif topK <= 0 then
+                            []
+                        else
+                            let values = comparable |> List.map fst
+
+                            match direction with
+                            | HighestFirst ->
+                                let boundary = (values |> List.sortDescending)[topK - 1]
+                                comparable |> List.filter (fun (d, _) -> d >= boundary)
+                            | LowestFirst ->
+                                let boundary = (values |> List.sort)[topK - 1]
+                                comparable |> List.filter (fun (d, _) -> d <= boundary)
+
+                    let mintingOf (run: DelegateRun) =
+                        this.MintingUnder(scopeId, run, provenanceOf[run.RunId])
+
+                    match! this.MintedBy(candidates |> List.map snd |> Array.ofList, mintingOf) with
+                    | Error e -> return Error e
+                    | Ok minted ->
+                        let rows =
+                            minted
+                            |> Array.choose (DelegateTableStore.Cell delegateFact)
+                            |> Array.map (fun row ->
+                                let draft = DelegateMint.draft row.Minting delegateFact row.Run (MintedRow row.Row)
+                                PopulationValue.comparable row.Row.Value, DelegateMint.idOf draft, row)
+                            |> List.ofArray
+
+                        // The shared comparator, ids and all — the ranking an
+                        // enumerating store would return over the same rows.
+                        let ranked =
+                            PopulationRanking.rankBy direction (fun (d, _, _) -> d) (fun (_, id, _) -> id) rows
+
+                        return
+                            Ok(
+                                DelegateTableAnswer.Ranked(
+                                    ranked |> List.truncate topK |> List.map (fun (_, _, row) -> row),
+                                    stats,
+                                    comparable.Length > topK
+                                )
+                            )
+        }
+
     /// Answer one typed read over a run's rows. The ONLY question the table
     /// is ever asked — so nothing a caller supplies can become a query.
     member this.Read
@@ -1786,58 +1993,17 @@ type internal DelegateTableStore(storage: IBlobStorage) =
                 | DelegateTableRead.ChildTotals periodOverlaps ->
                     periodOverlaps, (fun r -> overlaps periodOverlaps r.Period)
 
-            match! this.Cells(scopeId, delegateFact, state, periods, None, keep) with
-            | Error e -> return Error e
-            | Ok cells ->
-                match read with
-                | DelegateTableRead.Point _ -> return cells |> Array.toList |> DelegateTableAnswer.Rows |> Ok
-
-                | DelegateTableRead.Ranked(_, _, threshold, direction, topK) ->
-                    let matched =
-                        cells
-                        |> Array.filter (fun m ->
-                            threshold |> Option.forall (fun t -> ValueThreshold.satisfies t m.Row.Value))
-                        |> Array.toList
-
-                    let memberOf (minted: DelegateMintedRow) : PopulationMember * DelegateMintedRow =
-                        // The id and lineage the row is minted under: its own run's.
-                        let row = minted.Row
-
-                        let draft =
-                            DelegateMint.draft minted.Minting delegateFact minted.Run (MintedRow row)
-
-                        {
-                            FactId = DelegateMint.idOf draft
-                            Subject = {
-                                Hierarchy = delegateFact.Query.Hierarchy
-                                Path = row.Subject
-                            }
-                            Magnitude = PopulationValue.comparable row.Value
-                            PeriodFrom = Instant.toDateTime row.Period.From
-                            PeriodTo = Instant.toDateTime row.Period.To
-                            AsOf = minted.Run.Watermark.CommittedAt
-                            MethodIdentity = Fact.methodIdentity draft.Method
-                        },
-                        minted
-
-                    let members = matched |> List.map memberOf
-                    let stats = PopulationStats.ofMembers freshnessOf (members |> List.map fst)
-
-                    // The shared comparator, ids and all — the ranking an
-                    // enumerating store would return over the same rows.
-                    let ranked =
-                        PopulationRanking.rankBy direction (fun (m, _) -> m.Magnitude) (fun (m, _) -> m.FactId) members
-
-                    return
-                        Ok(
-                            DelegateTableAnswer.Ranked(
-                                ranked |> List.truncate topK |> List.map snd,
-                                stats,
-                                List.length ranked > topK
-                            )
-                        )
-
-                | DelegateTableRead.ChildTotals _ ->
+            match read with
+            | DelegateTableRead.Ranked(_, _, threshold, direction, topK) ->
+                return!
+                    this.Ranked(scopeId, delegateFact, state, periods, keep, threshold, direction, topK, freshnessOf)
+            | DelegateTableRead.Point _ ->
+                let! cells = this.Cells(scopeId, delegateFact, state, periods, None, keep)
+                return cells |> Result.map (Array.toList >> DelegateTableAnswer.Rows)
+            | DelegateTableRead.ChildTotals _ ->
+                match! this.Cells(scopeId, delegateFact, state, periods, None, keep) with
+                | Error e -> return Error e
+                | Ok cells ->
                     let depth = delegateFact.Query.Level - 1
 
                     return
@@ -3078,24 +3244,36 @@ type DelegatedFactStore
         | ReadFrom.DelegateTable(d, imported) -> return! populationFromTable scope d imported q
     }
 
+    // The quote the delegated tables recorded under `factId` in the read's
+    // scope, if any; a record that cannot be read is a fault.
+    let quote (scope: ResolvedScope) (factId: string) : Async<Fact option> = async {
+        if List.isEmpty delegates then
+            return None
+        else
+            match! tables.Quote(scope.ScopeId, factId) with
+            | Ok quote -> return quote
+            | Error fault -> return raise (FactStoreFault fault)
+    }
+
     let get (scope: ResolvedScope) (factId: string) : Async<Fact option> = async {
         match! innerGet scope factId with
         | Some fact -> return Some fact
-        | None ->
-            if List.isEmpty delegates then
-                return None
-            else
-                match! tables.Quote(scope.ScopeId, factId) with
-                | Ok quote -> return quote
-                | Error fault -> return raise (FactStoreFault fault)
+        | None -> return! quote scope factId
     }
 
+    // The inner store's chain is the chain. An empty one is answered with a
+    // quote only when the inner store does not hold the fact: a fact it holds
+    // and cannot chain (a row off its lineage, or one minted before its table
+    // was delegated and since damaged) stays unchained, so it is never judged
+    // current for having been found by id.
     let chain (scope: ResolvedScope) (factId: string) : Async<Fact list> = async {
         match! innerChain scope factId with
         | [] ->
-            match! get scope factId with
-            | Some quote -> return [ quote ]
-            | None -> return []
+            match! innerGet scope factId with
+            | Some _ -> return []
+            | None ->
+                let! quoted = quote scope factId
+                return Option.toList quoted
         | found -> return found
     }
 
@@ -3106,6 +3284,85 @@ type DelegatedFactStore
             match! tables.Current(scopeId, d.TableId) with
             | Error e -> return Error(refusal d e)
             | Ok state -> return Ok(state |> Option.map _.Run)
+    }
+
+    // The covered range of a current population read the table answers
+    // whole: the read names the table's own lineage, every subject, every
+    // period and no value threshold. Its summary's period coverage is over
+    // the rows holding a value in the metric's column, and the table's
+    // period index records the coverage of all its rows. The two are the
+    // same when every row holds a comparable value in the column, which the
+    // head's counts show; otherwise, and for a table stored before its rows
+    // were kept by period, the population read answers.
+    let coverage (scope: ResolvedScope) (q: PopulationQuery) : Async<(DateTime * DateTime) option option> = async {
+        let whole =
+            q.PathPrefix.IsNone
+            && q.PathAnyOf.IsNone
+            && q.PathExclude.IsNone
+            && q.PeriodOverlaps.IsNone
+            && q.Threshold.IsNone
+            && q.AsOf.IsNone
+
+        let declared =
+            registry
+            |> Option.bind (fun r -> r.TryGetMetric q.Metric.Value)
+            |> Option.map _.Direction
+
+        if not whole then
+            return None
+        else
+            match! populationReadFrom scope q |> Async.Catch with
+            | Choice1Of2(ReadFrom.DelegateTable(d, None)) when
+                (PopulationOrdering.resolve q.Metric.Value q.Ordering declared |> Result.isOk)
+                ->
+                let scopeId = scope.ScopeId
+
+                let covered (run: DelegateRun) (periods: (DateTime * DateTime * int) list) =
+                    let rows = periods |> List.sumBy (fun (_, _, n) -> n)
+
+                    let comparable =
+                        run.ComparableByColumn
+                        |> Map.tryFind d.Query.ValueColumn
+                        |> Option.defaultValue -1
+
+                    if comparable <> rows then
+                        None
+                    else
+                        match periods |> List.filter (fun (_, _, n) -> n > 0) with
+                        | [] -> Some None
+                        | held ->
+                            Some(
+                                Some(
+                                    held |> List.map (fun (from, _, _) -> from) |> List.min,
+                                    held |> List.map (fun (_, until, _) -> until) |> List.max
+                                )
+                            )
+
+                match! tables.PeriodHead(scopeId, d.TableId) |> Async.Catch with
+                | Choice1Of2(Ok(Some head)) ->
+                    match head.Index, head.Periods with
+                    | Some index, _ ->
+                        match!
+                            tables.IndexRoot(scopeId, d.TableId, index, head.Current.Run.Watermark.ContentDigest)
+                            |> Async.Catch
+                        with
+                        | Choice1Of2(Ok root) ->
+                            return
+                                root.Ranges
+                                |> List.map (fun r -> r.Earliest, r.Latest, r.RowCount)
+                                |> covered head.Current.Run
+                        | _ -> return None
+                    | None, Some entries ->
+                        return entries |> List.map (fun e -> e.From, e.To, e.Rows) |> covered head.Current.Run
+                    | None, None -> return None
+                // No head kept by period: a table that never committed reads
+                // as empty, and one stored in the layout before is read whole.
+                | Choice1Of2(Ok None) ->
+                    match! tables.StateOf(scopeId, d.TableId, None) |> Async.Catch with
+                    | Choice1Of2(Ok None) -> return Some None
+                    | _ -> return None
+                | _ -> return None
+            | _ -> return None
     }
 
     /// The composed delegate records, as declared.
@@ -3180,6 +3437,9 @@ type DelegatedFactStore
                     | Ok xs, Ok d -> Ok(xs @ [ d ]))
                 (Ok [])
     }
+
+    interface IFactCoverageRead with
+        member _.Coverage(scope, q) = coverage scope q
 
     interface IDelegatedFactWalks with
         member _.Delegates = delegates

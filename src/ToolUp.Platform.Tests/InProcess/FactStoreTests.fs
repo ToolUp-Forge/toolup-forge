@@ -3935,6 +3935,18 @@ let private migrationHarness (surfaces: FactSurfaceOptions) () : IFactStoreContr
         // The saved shape a migration starts from, keyed by the old ids, with
         // the index leaves the store that saved them wrote.
         SeedRaw = IFactStoreContract.AtRest.toBlob storage scope true
+        SeedSaved =
+            fun held -> async {
+                for f, text in held do
+                    let! written = storage.Upload(scope, sprintf "_facts/%s.json" f.FactId, Encoding.UTF8.GetBytes text)
+
+                    match written with
+                    | Ok _ -> ()
+                    | Error e -> failtestf "could not put %s at rest: %s" f.FactId e
+
+                    let! _ = storage.Upload(scope, FactIndexLayout.leafName f, Array.empty)
+                    ()
+            }
         Stored =
             fun () -> async {
                 let! export = store.ExportScope scope

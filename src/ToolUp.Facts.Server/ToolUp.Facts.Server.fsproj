@@ -37,6 +37,10 @@
     <ItemGroup>
         <Compile Include="Server\FactsAuditEvents.fs" />
         <Compile Include="Server\IFactStore.fs" />
+        <!-- The coverage a store records, read without the population: a
+             seam the delegated store offers and every decorator of
+             `IFactStore` forwards. -->
+        <Compile Include="Server\FactCoverageRead.fs" />
         <Compile Include="Server\FactStorageJson.fs" />
         <Compile Include="Server\DisplayFormatText.fs" />
         <!-- The metric surface: the derived, columnar

@@ -581,8 +581,14 @@ module ViewRegistry =
     /// every point withheld, with no value and no rendering; a null cell is a
     /// point with no value. The series declares no roll-up: the drawn column
     /// is the view's figure, which a pipeline may have averaged or divided,
-    /// so the table metric's declaration does not follow it. Pure.
-    let seriesOf (request: FactSeriesQuery) (displayFormat: string) (result: ViewResult) : Result<FactSeries, string> =
+    /// so the table metric's declaration does not follow it. Each value is
+    /// shown by `render`. Pure.
+    let private drawnSeries
+        (request: FactSeriesQuery)
+        (displayFormat: string)
+        (render: decimal -> string)
+        (result: ViewResult)
+        : Result<FactSeries, string> =
         let cap = FactBrowseApi.clampSeriesPoints request.MaxPoints
 
         match ColumnCodec.decode result.Result.Table with
@@ -628,7 +634,7 @@ module ViewRegistry =
                             PeriodTo = CellRead.instant (at FactBrowseSlice.ToColumn i)
                             PeriodLabel = CellRead.text (at FactBrowseSlice.LabelColumn i)
                             Value = value
-                            Rendering = value |> Option.map (FactBrowseSlice.renderDerived displayFormat)
+                            Rendering = value |> Option.map render
                             FactId = ""
                             AsOf = result.Result.ReadAt
                             Freshness = ""
@@ -667,14 +673,33 @@ module ViewRegistry =
                     Grain = FactPeriodGrain.ofRequest request.Grain
                 }
 
+    /// `drawnSeries`, each value shown under `displayFormat` with no unit to read
+    /// (`FactBrowseSlice.renderDerived`): a currency format shows the number
+    /// and no symbol. A read through the browse shows the column as its
+    /// registered metric renders, its currency included.
+    let seriesOf (request: FactSeriesQuery) (displayFormat: string) (result: ViewResult) : Result<FactSeries, string> =
+        drawnSeries request displayFormat (FactBrowseSlice.renderDerived displayFormat) result
+
+    /// How the drawn column renders a value: as a Fact of `metric`, the
+    /// registered metric of the column's name, renders (`FactRendering.renderFor`,
+    /// its unit's currency included); with none, under `format` with no unit,
+    /// and with no format verbatim, as a column nothing declares always read.
+    let private renderingOf (metric: MetricDefinition option) (format: string) : decimal -> string =
+        match metric with
+        | Some definition ->
+            fun d -> FactRendering.renderFor (Some definition) (FactValue.Scalar(DecimalText.ofDecimal d))
+        | None -> FactBrowseSlice.renderDerived format
+
     /// What one read of a view answers: the pipeline it evaluated (the view's
     /// own with the arguments bound, or a series' cut of it), the primary
-    /// slice it read, the evaluation and the drawn column's display format.
+    /// slice it read, the evaluation, the drawn column's display format and
+    /// how it renders a value.
     type private ViewRead = {
         Pipeline: Transform list
         Slice: FactSlice
         Result: ViewResult
         Format: string
+        Render: decimal -> string
     }
 
     /// What a view reads of each table it reads, its own first and then each
@@ -786,10 +811,13 @@ module ViewRegistry =
     /// `readLeading`, the view's own table is read through it, given the
     /// subject depth of the pipeline's leading roll-up or why it has none
     /// (`PipelineTool.leadingRollUp`), so the store's grouped result may
-    /// answer the roll-up. Refusals name what to repair.
+    /// answer the roll-up. The drawn column renders as the metric `metric`
+    /// answers for its name renders, when it answers one. Refusals name what
+    /// to repair.
     let private readView
         (drawn: bool)
         (views: RegisteredView list)
+        (metric: string -> MetricDefinition option)
         (shape: (string -> Result<FactSliceMetric list * string list, string>) option)
         (read: FactViewTableRead -> Async<Result<FactSlice, string>>)
         (readLeading: (FactViewTableRead -> Result<int, string> -> Async<Result<FactSlice, string>>) option)
@@ -923,18 +951,24 @@ module ViewRegistry =
                             Pipeline = view.Definition.Pipeline
                         }
 
-                        // The drawn column's format is its table metric's, as
-                        // declared, whether or not the read named the metric.
+                        // The drawn column's format is its registered metric's,
+                        // or else its table metric's, as declared, whether or
+                        // not the read named the metric.
                         let declared =
                             match shapes with
                             | Some((metrics, _) :: _) -> metrics
                             | _ -> slice.Metrics
 
+                        let definition = metric request.Metric
+
                         let format =
-                            declared
-                            |> List.tryFind (fun m -> m.Metric = request.Metric)
-                            |> Option.map _.DisplayFormat
-                            |> Option.defaultValue ""
+                            match definition with
+                            | Some d -> DisplayFormatText.ofFormat d.DisplayFormat
+                            | None ->
+                                declared
+                                |> List.tryFind (fun m -> m.Metric = request.Metric)
+                                |> Option.map _.DisplayFormat
+                                |> Option.defaultValue ""
 
                         match evaluateBound view pipeline pipelineRequest slice joined readAt with
                         | Error refusal ->
@@ -946,11 +980,13 @@ module ViewRegistry =
                                     Slice = slice
                                     Result = result
                                     Format = format
+                                    Render = renderingOf definition format
                                 }
         }
 
     let private seriesWith
         (views: RegisteredView list)
+        (metric: string -> MetricDefinition option)
         (shape: (string -> Result<FactSliceMetric list * string list, string>) option)
         (read: FactViewTableRead -> Async<Result<FactSlice, string>>)
         (readLeading: (FactViewTableRead -> Result<int, string> -> Async<Result<FactSlice, string>>) option)
@@ -959,8 +995,8 @@ module ViewRegistry =
         (source: FactSeriesViewSource)
         : Async<Result<FactSeries, string>> =
         async {
-            match! readView true views shape read readLeading readAt request source with
-            | Ok read -> return seriesOf request read.Format read.Result
+            match! readView true views metric shape read readLeading readAt request source with
+            | Ok read -> return drawnSeries request read.Format read.Render read.Result
             | Error(ViewCitationRefusal.UndeclaredView(view, declared)) ->
                 return Error(sprintf "No view '%s' is registered; the registered views are %s." view (quoted declared))
             | Error(ViewCitationRefusal.ArgumentsNotTaken(_, reason))
@@ -982,7 +1018,8 @@ module ViewRegistry =
         (source: FactSeriesViewSource)
         : Async<Result<FactSeries, string>> =
         match FactPeriodGrain.ofRequest request.Grain with
-        | FactPeriodGrain.Native -> seriesWith views None (fun r -> readSlice r.Slice) None readAt request source
+        | FactPeriodGrain.Native ->
+            seriesWith views (fun _ -> None) None (fun r -> readSlice r.Slice) None readAt request source
         | grain ->
             async.Return(
                 Error(
@@ -1038,7 +1075,15 @@ module ViewRegistry =
               member _.TablesRead(request, source) = tablesRead views request source
           interface IFactViewInputSeriesReader with
               member _.ReadSeriesFrom(inputs, readAt, request, source) =
-                  seriesWith views (Some inputs.Shape) inputs.Read (Some inputs.ReadLeading) readAt request source
+                  seriesWith
+                      views
+                      inputs.Metric
+                      (Some inputs.Shape)
+                      inputs.Read
+                      (Some inputs.ReadLeading)
+                      readAt
+                      request
+                      source
         }
 
     /// **Adds** the series reader over `views` (`registerOrRefuse`'s views), so
@@ -1377,6 +1422,7 @@ module ViewRegistry =
     /// the facts behind it. Pure over `read`.
     let private recheckWith
         (views: RegisteredView list)
+        (metric: string -> MetricDefinition option)
         (shape: (string -> Result<FactSliceMetric list * string list, string>) option)
         (read: FactViewTableRead -> Async<Result<FactSlice, string>>)
         (readAt: DateTime)
@@ -1402,7 +1448,7 @@ module ViewRegistry =
                             TableId = view.Definition.Table
                     }
 
-                    match! readView false views shape read None readAt request cited.Source with
+                    match! readView false views metric shape read None readAt request cited.Source with
                     | Error refusal -> return ViewCitationRefused refusal
                     | Ok read ->
                         let period =
@@ -1413,7 +1459,7 @@ module ViewRegistry =
 
                         let subject = pathText cited.Subject
 
-                        match seriesOf request read.Format read.Result with
+                        match drawnSeries request read.Format read.Render read.Result with
                         | Error reason ->
                             return ViewCitationRefused(ViewCitationRefusal.ReadRefused(view.Definition.Id, reason))
                         | Ok series ->
@@ -1485,7 +1531,7 @@ module ViewRegistry =
         (readAt: DateTime)
         (referenceId: string)
         : Async<ViewCitationCheck> =
-        recheckWith views None (fun r -> readSlice r.Slice) readAt referenceId
+        recheckWith views (fun _ -> None) None (fun r -> readSlice r.Slice) readAt referenceId
 
     /// What a re-read `view:` reference resolves to for a reader that compares
     /// figures (the chat answer gate): a point that holds is current, as the
@@ -1515,7 +1561,7 @@ module ViewRegistry =
             }
 
             let inputs = FactBrowseHandler.viewInputs gated scope principal
-            recheckWith views (Some inputs.Shape) inputs.Read (deps.Clock()) referenceId
+            recheckWith views inputs.Metric (Some inputs.Shape) inputs.Read (deps.Clock()) referenceId
 
         { new IViewCitationKind with
             member _.Recheck(scope, principal, surface, referenceId) =

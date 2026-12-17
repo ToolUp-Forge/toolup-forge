@@ -1839,6 +1839,14 @@ let private renderSectionHeader
         ]
     ]
 
+/// How long the pointer rests on the narrow rail before the rail widens.
+/// Long enough that a pointer crossing the 80px rail, or overshooting a
+/// control at the page's left edge and correcting back, never widens it;
+/// short enough that a deliberate hover does not feel held up. It is not
+/// motion, so `prefers-reduced-motion` keeps it.
+[<Literal>]
+let private HoverIntentDelayMs = 200
+
 /// Sidebar. Renders the sections in the order `buildSections` produced
 /// them: the leading placed section, a pinned overlay (if any pinned
 /// modules exist), the application's ungrouped rows (`_app`), each
@@ -1917,14 +1925,67 @@ let Sidebar
     // reader announces next. The row keeps focus (invisibly, since
     // `:focus-visible` does not fire for a pointer), and the rail collapses
     // when the pointer leaves.
+    //
+    // The rail is an overlay: the page lays out against the narrow rail, so
+    // the wide rail covers the page's left-most 176px, and its rows run that
+    // whole width. Two rules keep it off a control the pointer is reaching
+    // for. Hover INTENT: the pointer must rest on the rail for
+    // `HoverIntentDelayMs` before it widens, so a pointer that crosses it, or
+    // overshoots a control near the page's left edge, leaves it narrow. And
+    // a CHOICE ENDS THE HOVER: picking a module with the pointer narrows the
+    // rail at once, as if the pointer had left, and the next hover begins
+    // only when the pointer next enters the rail. A user heading from the
+    // row they chose to the page's first control never leaves the wide
+    // rail's box, so without this no leave would ever come. The rule is not
+    // "narrow when the pointer moves right": that is also the move to a
+    // row's pin and hide controls, which sit past the narrow width.
+    let isPointerOver, setIsPointerOver = React.useState false
     let isHovered, setIsHovered = React.useState false
     let isFocusWithin, setIsFocusWithin = React.useState false
     let isExpanded = isHovered || isFocusWithin
+
+    // The widening timer lives as long as the pointer is over the rail; the
+    // effect's cleanup cancels it on a leave, a choice, or an unmount.
+    React.useEffect (
+        (fun () ->
+            if isPointerOver then
+                let timer =
+                    Browser.Dom.window.setTimeout ((fun () -> setIsHovered true), HoverIntentDelayMs)
+
+                { new System.IDisposable with
+                    member _.Dispose() = Browser.Dom.window.clearTimeout timer
+                }
+            else
+                { new System.IDisposable with
+                    member _.Dispose() = ()
+                }),
+        [| box isPointerOver |]
+    )
+
+    let endHover () =
+        setIsPointerOver false
+        setIsHovered false
 
     // Set by a `mousedown` inside the rail, consumed by the focus it causes
     // (and cleared again on `mouseup`, for a press on something that takes
     // no focus), so the flag never outlives the gesture that set it.
     let pointerFocusPending = React.useRef false
+
+    // Whether the last input the rail saw was a pointer press rather than a
+    // key. Every keyboard activation of a row passes through a `keydown` the
+    // rail sees, so a choice made while this is set was made by the pointer.
+    let lastInputWasPointer = React.useRef false
+
+    // A choice made with the pointer also ends keyboard focus's hold on the
+    // width: the user who clicked is heading for the page. A keyboard choice
+    // keeps the rail the keyboard is in.
+    let chooseModule (id: string) =
+        endHover ()
+
+        if lastInputWasPointer.current then
+            setIsFocusWithin false
+
+        onModuleSelected id
 
     // The remembered roving stop. `None` until the user moves; resolved
     // through `resolveActiveStop` on every render, which is what keeps the
@@ -1961,7 +2022,9 @@ let Sidebar
         else
             setIsFocusWithin true
 
-    let handleRailMouseDown (_: Browser.Types.MouseEvent) = pointerFocusPending.current <- true
+    let handleRailMouseDown (_: Browser.Types.MouseEvent) =
+        pointerFocusPending.current <- true
+        lastInputWasPointer.current <- true
 
     let handleRailMouseUp (_: Browser.Types.MouseEvent) = pointerFocusPending.current <- false
 
@@ -1988,6 +2051,7 @@ let Sidebar
         // keys gets the wide rail the keys traverse (and the pin and hide
         // affordances, which render only there).
         pointerFocusPending.current <- false
+        lastInputWasPointer.current <- false
         setIsFocusWithin true
 
         // Yield to anything a descendant already claimed — specifically an
@@ -2072,7 +2136,7 @@ let Sidebar
                 section.Key
                 activeKey
                 selectedModule
-                onModuleSelected
+                chooseModule
                 onPinToggled
                 onModuleToggled
                 onHideToggled
@@ -2227,11 +2291,11 @@ let Sidebar
     Html.aside [
         prop.ref rootRef
         prop.className [
-            "h-full bg-sidebar transition-all duration-300 flex flex-col absolute left-0 top-0 z-50"
+            "h-full bg-sidebar transition-all duration-300 motion-reduce:transition-none flex flex-col absolute left-0 top-0 z-50"
             if isExpanded then "w-64 shadow-2xl" else "w-20"
         ]
-        prop.onMouseEnter (fun _ -> setIsHovered true)
-        prop.onMouseLeave (fun _ -> setIsHovered false)
+        prop.onMouseEnter (fun _ -> setIsPointerOver true)
+        prop.onMouseLeave (fun _ -> endHover ())
         // Phase 1112 — the input-modality half of the focus rule above.
         prop.onMouseDown handleRailMouseDown
         prop.onMouseUp handleRailMouseUp

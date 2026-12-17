@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.17.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.18.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P9 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.17 |
+| Profile version | 8.18 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -825,6 +825,21 @@ start, whether or not its composition declares a signed start (§P9.6). It is ad
 carries no `signedStart`, since the kind was unregistered there, so it encodes byte for byte as before and is valid at
 8.17 with the same verdict and the same meaning, and a host not given the setting starts as before.
 
+**8.17 → 8.18 lets a knowledge collection name the publication readers who may see it cited, additively.** Until 8.18
+a narrative serving a `publication` page could read no `authenticated` collection (§P4.99): a publication's readers
+need not be users of the application, and the one way to let them see a collection cited was to make it `public`. 8.18
+registers one OPTIONAL member of `knowledgeCollection`, `citedTo` (§P3.21): the publication readers, each a reader role
+and the publishing scope it is read for, to whom a passage of an `authenticated` collection may be cited. It admits
+nobody to retrieve from the collection. §P4.99 admits such a collection on a narrative serving a `publication` page only
+when the collection names every reader of every such page for that page's publishing scope; a `public` page, a digest
+sent by email and a surface that leaves the deployment stay refused whatever it names. §P4.94 refuses the member beside
+any other audience, on a collection holding the users' uploads, empty, or naming a reader twice or by something that is
+not a NAME. No refusal class is added. A host withholds a passage of an `authenticated` collection from a reader it
+admits only by a publication, at the page, unless the collection names that reader (§P3.21). §P2.7 is corrected: a
+publication's reader need not be a user of the application, and may be one. It is additive: a composition valid at 8.17
+carries no `citedTo`, since the member was unregistered there, so it encodes byte for byte as before and is valid at 8.18
+with the same verdict and the same meaning.
+
 ## §P2. Token vocabularies
 
 ### §P2.1 `appRoot.base` — **closed**
@@ -1077,7 +1092,7 @@ describes.
 | `authenticated` | Any reader the host's identity seam has identified. | none |
 | `scope` | An identified reader holding at least one of the named roles. | `roles` |
 | `client` | The one identified reader whose own scope is the named relationship. | `relationship` |
-| `publication` | Only an identified reader holding at least one of the named reader roles, who reads the named publishing scope's content and is admitted to nothing else the application serves. | `readers`, `publishingScope` |
+| `publication` | Only an identified reader holding at least one of the named reader roles, who reads the named publishing scope's content. A reader admitted only by such a page is admitted to nothing else the application serves; a user of the application who also holds a reader role keeps the rest of its access. | `readers`, `publishingScope` |
 
 A token outside this set is `token-unregistered`. A page whose audience is anything but `public` is
 **gated**, and a gated page is never discoverable: an evaluator that lists pages to anonymous readers
@@ -1090,13 +1105,15 @@ a writer has one spelling for one meaning.
 The same vocabulary says who may retrieve from a knowledge collection (7.9, §P3.21), each token read of the caller
 whose turn retrieves as it is read here of a page's reader, with the same argument members.
 
-`publication` (2.4) is for readers who must never be the application's users: a client's board, an
-external group, the readers of one team's reports. Both of its members are NAMES, never identifiers. A
+`publication` (2.4) is for readers who need not be the application's users: a client's board, an
+external group, the readers of one team's reports. A reader may also be a user: a user of the application who holds a
+reader role reads the page and keeps the rest of its access, and a reader admitted only by a publication is confined to
+it (§P3.3). Both of its members are NAMES, never identifiers. A
 reader is a role name as the host's identity seam asserts it, so a directory group's identifier stays in
 the deployment that maps it onto the role. The publishing scope is the composition's name for the scope
 whose content the page reads, so the scope's identifier, which only a deployment knows, is bound there.
-Unlike `scope`, holding an application role admits nobody: a `publication` page is read by its readers
-and by no one else.
+Unlike `scope`, holding an application role, a team membership or an administrative role admits nobody: a
+`publication` page is read by the holders of its reader roles and by no one else.
 
 ### §P2.8 The fact tier's definitions — **closed**
 
@@ -2698,11 +2715,13 @@ step registers). A page store that refuses an offer fails the start, naming the 
 | `relationship` | string | REQUIRED when `audience` is `client`; absent otherwise |
 | `readers` | array of string | REQUIRED when `audience` is `publication`; absent otherwise |
 | `publishingScope` | string | REQUIRED when `audience` is `publication`; absent otherwise |
+| `citedTo` | array of cited-to objects | OPTIONAL (8.18) when `audience` is `authenticated`; absent otherwise, never empty |
 
 A source object is `{ "kind": profile token (§P2.27), "files": array of file objects, "container": string }`, in that
 order: `kind` REQUIRED, `files` REQUIRED when `kind` is `files` and absent otherwise, `container` REQUIRED when `kind` is
 `uploads` and absent otherwise. A file object is `{ "source": string, "contentHash": string }`, both REQUIRED, in that
-order: a reference dataset's spelling (§P3.6).
+order: a reference dataset's spelling (§P3.6). A cited-to object (8.18) is `{ "publishingScope": string, "reader": string }`,
+both REQUIRED, in that order.
 
 **A knowledge collection** (7.9): a named body of documents the composition's knowledge base answers from, and who may
 retrieve from it. The node's `id` is the collection's identity, and a host scopes retrieval by it. A child of `appRoot`
@@ -2725,6 +2744,29 @@ and a leaf; a composition may declare any number, over the `knowledgeBase` layer
 - `audience` says who may retrieve from the collection, read of the caller whose turn retrieves as §P2.7 reads it of a
   page's reader. A member the audience token does not take makes the node say two things, as on a page (§P3.3), and is
   refused (§P4.94).
+- `citedTo` (8.18) names the publication readers a passage of the collection may be cited to: each object one reader
+  role, `reader`, and the publishing scope it is read for, `publishingScope`, each a NAME (§P4.31), compared exactly as
+  written. It is the composition's word that the collection's owner lets those readers see what a narrative cites from
+  it on a `publication` page of that scope (§P4.99). It admits nobody to retrieve from, list, open or search the
+  collection: a reader admitted only by a publication is refused every door to the collection whatever it names
+  (§P3.3). It stands only beside `authenticated` and only on a collection with no `uploads` source (§P4.94): a `public`
+  collection needs no naming, one confined to roles, a relationship or a publication's readers is confined from a
+  narrative's readers whatever it names, and the users' uploads arrive after the composition is written, so their
+  owners never chose to show them to readers outside the application.
+
+**Why a reader is named with its scope.** Two publications may name one role over two scopes: `board` reads scope
+`north`'s reports on one page and scope `south`'s on another. A reader holds the role from its identity provider, which
+asserts it for every scope, or by a grant in the platform, which names one scope. Had `citedTo` named the role alone, a
+collection whose owner named `board` for `north`'s page would be cited on `south`'s page as well, to readers granted
+`board` for `south` alone, whom the owner never named. So each object names the scope beside the role, and
+`{ "publishingScope": "north", "reader": "board" }` admits `north`'s pages and no other.
+
+**What a cited passage obliges.** A host serving a `publication` page judges each passage a narrative cites for the
+page's reader. A reader the host admits only by a publication sees a passage of a `public` collection, and of an
+`authenticated` one only where the collection's `citedTo` names, for the publishing scope the page reads, a reader role
+it holds, as the page's own gate reads one (§P3.3); every other passage is withheld and named, never its text. A user
+of the application who reads the page is judged by the collection's `audience`, as at every other door. The cited
+passage is the page's: it carries no link, preview or download into the collection.
 
 **What retrieval obliges.** A composition that declares no `knowledgeCollection` retrieves as a 7.8 one does. One that
 declares at least one answers from the knowledge base's documents only through its collections: a declared file reaches
@@ -2738,7 +2780,10 @@ It verifies every declared file when the application is composed and refuses the
 ingests each file through the knowledge base's own upload path into the deployment-wide knowledge container, tagged
 `collection-<id>` (`KnowledgeDocument.Tags`), idempotent on the content hash; and it registers the retrieval admission
 (`IRetrievalAdmission`) the RAG tier wraps its composed pipeline with, which the knowledge base's own assistant tools
-also honour.
+also honour. A collection's `citedTo` reduces to `AICompose.withCitedTo`, given the collection's id and one
+`PublicationReaderGrant` per object, its scope the identifier the deployment binds the scope's name to: it refuses the
+start on a naming no host could honour, and the `knowledge` citation kind judges a reader the host admits only by a
+publication as the paragraph above states.
 
 ### §P3.22 `answerGate`
 
@@ -3949,10 +3994,14 @@ path in §P4.32's grammar and its `contentHash` is `sha256:` followed by exactly
 path is named twice in one collection. An `uploads` source carries `container` and no `files`, and `container` is a NAME
 (§P4.31). The collection carries exactly the audience members its `audience` takes, as a page does (§P3.3): a non-empty
 `roles` beside `scope`, a NAME `relationship` beside `client`, and beside `publication` a non-empty `readers` naming each
-reader once and a `publishingScope`, each a NAME (§P4.31). A file a host cannot find or hash is a start no host can
-make, a path named twice is one document ingested twice under one collection, and an audience saying two things is one
-no host can apply. A source `kind` outside §P2.27, or an `audience` outside §P2.7, is `token-unregistered`; two nodes
-sharing an `id` are core §3.2's `node-id-duplicate`. Refused once per collection.
+reader once and a `publishingScope`, each a NAME (§P4.31). A `citedTo` (8.18) stands only beside `authenticated` and
+only on a collection with no `uploads` source; it is non-empty, names no pair of `publishingScope` and `reader` twice,
+and each of the two is a NAME (§P4.31). A file a host cannot find or hash is a start no host can make, a path named
+twice is one document ingested twice under one collection, and an audience saying two things is one no host can apply.
+A `citedTo` beside another audience would name readers the audience already admits or confines, one on an uploads
+collection would cite to readers outside the application documents no composition chose, and an empty or repeated list
+says nothing, or says one thing twice. A source `kind` outside §P2.27, or an `audience` outside §P2.7, is
+`token-unregistered`; two nodes sharing an `id` are core §3.2's `node-id-duplicate`. Refused once per collection.
 
 ### §P4.95 The upload container is declared once — `knowledge-collection-upload-duplicate`
 
@@ -3997,14 +4046,20 @@ narrative reaches (7.11), read as §P2.7 reads it of a page's reader:
 - `public` admits any narrative;
 - `authenticated` admits a narrative whose `surface` keeps it among the deployment's identified users — `retrieval`,
   `toolResult`, `narrativePublication`, `browse` or `teamPublication` (§P2.9) — that serves no page, as its `page` or in
-  its `pages` (8.12), whose audience is `public` or `publication`, and that no `standingSubscription` with a `digest`
-  carries out of the deployment by email, as the narrative of the `reportProducer` its `producer` or a `further` entry
-  names (§P3.14);
+  its `pages` (8.12), whose audience is `public`, that serves a `publication` page only where the collection's `citedTo`
+  names every one of the page's `readers` for the page's `publishingScope` (8.18), and that no `standingSubscription`
+  with a `digest` carries out of the deployment by email, as the narrative of the `reportProducer` its `producer` or a
+  `further` entry names (§P3.14);
 - `scope`, `client` and `publication` admit no narrative: a narrative is published to the readers of the scope it runs
   in, not only to the roles, the relationship or the readers such a collection is confined to.
 
 A passage a narrative cites reaches whoever reads the narrative, so a collection read by a narrative whose readers its
-audience does not admit would disclose what the collection withholds from them. Refused once per entry.
+audience does not admit would disclose what the collection withholds from them. A `publication` page admits every
+holder of any one of its reader roles, so one role the collection does not name, for that page's scope, refuses; every
+page the narrative serves is judged, under every form it serves it at, and a reader is named only by its exact
+spelling. Naming a reader opens nothing else: a `public` page, a digest sent by email and a surface that leaves the
+deployment carry the passage to readers no role names, and stay refused whatever the collection names. Refused once per
+entry.
 
 ### §P4.100 A stored page's signing key is supplied — `stored-page-key-unsupplied`
 
