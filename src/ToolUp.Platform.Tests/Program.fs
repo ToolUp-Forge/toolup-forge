@@ -785,6 +785,7 @@ let private registeredTests =
         SessionRevocationCookieTests.tests
         NarrativeToolCitationTests.tests
         NarrativeDoorConsistencyTests.tests
+        FactStorageJsonDecodeTests.tests
     ]
 
 let private deliberatelyUnregistered: TestRegistrationGuard.Exemption list = []
