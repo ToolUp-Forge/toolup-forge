@@ -135,6 +135,13 @@ type internal ServedModuleApis = {
 }
 
 module internal ServedModuleApis =
+    /// What the composition registered as served, from the request's
+    /// container, or `None` where nothing was registered.
+    let tryResolve (ctx: HttpContext) : ServedModuleApis option =
+        match ctx.RequestServices.GetService(typeof<ServedModuleApis>) with
+        | :? ServedModuleApis as served -> Some served
+        | _ -> None
+
     /// What a caller learns: the APIs of the modules whose route guard admits
     /// it (`admits`, the guard's own predicate) and the application-level
     /// APIs, or `None` ("not known") where an opaque handler could serve a
@@ -196,9 +203,7 @@ let platformInfoApiHandler
     =
     makeApi (fun (ctx: HttpContext) ->
         let presenceServed =
-            match ctx.RequestServices.GetService(typeof<ServedModuleApis>) with
-            | :? ServedModuleApis as served -> ServedModuleApis.presence presenceMounted (Some served)
-            | _ -> ServedModuleApis.presence presenceMounted None
+            ServedModuleApis.presence presenceMounted (ServedModuleApis.tryResolve ctx)
 
         {
             GetPlatformInfo =
@@ -1236,9 +1241,8 @@ let accessibilityApiHandler (config: ServerConfig) =
                             let admits moduleName =
                                 AccessContext.canAccessModule moduleName accessCtx
 
-                            match ctx.RequestServices.GetService(typeof<ServedModuleApis>) with
-                            | :? ServedModuleApis as served -> ServedModuleApis.answerFor admits served
-                            | _ -> None
+                            ServedModuleApis.tryResolve ctx
+                            |> Option.bind (ServedModuleApis.answerFor admits)
 
                     return {
                         response with

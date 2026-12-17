@@ -115,7 +115,7 @@
         "src/ToolUp.Platform.Server/Server/PlatformAdmin/PremiumUserApi.fs": 2,
         "src/ToolUp.Platform.Server/Server/PlatformAdmin/RateLimitEventApi.fs": 2,
         "src/ToolUp.Platform.Server/Server/PlatformAdminApiHandler.fs": 3,
-        "src/ToolUp.Platform.Server/Server/PlatformApiHandler.fs": 8,
+        "src/ToolUp.Platform.Server/Server/PlatformApiHandler.fs": 9,
         "src/ToolUp.Platform.Server/Server/PlatformTenantApiHandler.fs": 12,
         "src/ToolUp.Platform.Server/Server/Premium/GrantPremiumApiHandler.fs": 3,
         "src/ToolUp.Platform.Server/Server/Premium/PremiumGate.fs": 2,
