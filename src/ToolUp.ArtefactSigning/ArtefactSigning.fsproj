@@ -25,6 +25,9 @@
     <Compile Include="Server\SigningInternals.fs" />
     <Compile Include="Server\DefaultArtefactSigner.fs" />
     <Compile Include="Server\DefaultArtefactVerifier.fs" />
+    <!-- A relying party's verifier over registered public keys, and the
+         composition that puts it beside the own-store verifier above. -->
+    <Compile Include="Server\PublicKeyArtefactVerifier.fs" />
     <Compile Include="Server\SecretStoreSigningKeyLedger.fs" />
     <Compile Include="Server\IApplicationSigner.fs" />
     <Compile Include="Server\ApplicationSigning.fs" />
