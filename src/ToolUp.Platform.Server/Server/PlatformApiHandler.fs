@@ -70,7 +70,7 @@ let private resolveTeamStore (ctx: HttpContext) =
     | :? ITeamStore as ts -> Some ts
     | _ -> None
 
-/// Phase 549 — the directory companion backing the opt-in existence
+/// The directory companion backing the opt-in existence
 /// proof on the direct-add membership paths. `None` for every
 /// deployment that composes no `IUserDirectory`, which is the default
 /// and costs nothing: the proof gate is only consulted under
@@ -94,11 +94,11 @@ let private resolvePrincipal (ctx: HttpContext) =
     AccessContext.ofItems ctx.Items
     |> Option.defaultWith (fun () -> AccessContext.unresolved "PlatformApiHandler")
 
-/// Fire-and-forget audit emission. Phase 9 — audit events for team
+/// Fire-and-forget audit emission. Audit events for team
 /// CRUD / permission changes are emitted from the handler (not from
 /// the store) because the actor's `userId` lives in the request
 /// context. Emission failures never cascade: the write is started
-/// through `Background.startAudit` (Phase 1026), so a failing sink is a
+/// through `Background.startAudit`, so a failing sink is a
 /// Warning naming the write and never fails a primary state change or
 /// the host. The warning is built from `ctx` while the request is live.
 let private recordAudit (ctx: HttpContext) (auditLog: IAuditLog) : string -> AuditEvent -> unit =
@@ -147,7 +147,7 @@ let platformInfoApiHandler (config: ServerConfig) (fileManagementMounted: bool) 
 /// modes). Owner/Admin gating happens inside the methods that mutate
 /// membership.
 ///
-/// Phase 5f — `CreateTeam` consults `ServerConfig.TeamCreationPolicy`:
+/// `CreateTeam` consults `ServerConfig.TeamCreationPolicy`:
 /// under the secure-by-default `PlatformAdminOnly`, non-admin callers
 /// receive `Error "Team creation requires Platform Admin"` and the
 /// refusal is recorded as `TeamCreationDenied` under the `_platform`
@@ -175,10 +175,9 @@ let teamApi (config: ServerConfig) (ctx: HttpContext) : TeamApi =
         | AnyAuthenticatedUser -> true
         | PlatformAdminOnly -> AccessContext.canModifyPlatformConfig principal
 
-    // ── Phase 549 — directory existence proof for direct adds ───────
+    // ── Directory existence proof for direct adds ───────────────────
     //
-    // The check Phase 131's seam comment reserved a place for, now
-    // shipped as an opt-in. Under `RequireDirectoryProof` a supplied
+    // An opt-in. Under `RequireDirectoryProof` a supplied
     // principal id is resolved against the composed `IUserDirectory`
     // before any membership row is written; an id the directory does
     // not recognise is refused, naming the id and the requirement.
@@ -258,7 +257,7 @@ let teamApi (config: ServerConfig) (ctx: HttpContext) : TeamApi =
     // difference is whose user id ends up on the membership row +
     // the active-team pointer.
     //
-    // Phase 131 — **membership rows are admin-asserted, not identity
+    // **Membership rows are admin-asserted, not identity
     // proof.** `ownerUserId` (here) and `memberId` (in `AddTeamMember`
     // below) are caller-supplied principal ids. They are sanitised at
     // the `ITeamStore` seam (path-traversal / reserved-scope rejection
@@ -318,7 +317,7 @@ let teamApi (config: ServerConfig) (ctx: HttpContext) : TeamApi =
                     | _ -> return None
                 }
 
-                // Phase 549 — the named owner's existence proof. Gated on
+                // The named owner's existence proof. Gated on
                 // the two decisions above so a caller who was never
                 // permitted to name this owner reads "requires Platform
                 // Admin" rather than a directory refusal, and so a denied
@@ -403,7 +402,7 @@ let teamApi (config: ServerConfig) (ctx: HttpContext) : TeamApi =
                             // in the no-active-team personal scope on first
                             // sign-in.
                             if ownerUserId = userId then
-                                // Phase 1059 — best-effort like `ensureActiveTeam`
+                                // Best-effort like `ensureActiveTeam`
                                 // (the team and its Owner are already durable),
                                 // and reported through the same channel rather
                                 // than discarded.
@@ -461,7 +460,7 @@ let teamApi (config: ServerConfig) (ctx: HttpContext) : TeamApi =
 
                     match authorised with
                     | Ok() ->
-                        // Phase 549 — existence proof for the supplied
+                        // Existence proof for the supplied
                         // member id, after the role gate (an unauthorised
                         // caller learns nothing about the directory) and
                         // before the row is written.
@@ -890,7 +889,7 @@ let permissionApiHandler (_config: ServerConfig) =
                                         AffectedUserId = UserId memberId
                                         ModuleName = moduleName
                                         Permissions = permissionsToCsv permissions
-                                        // Phase 553 — the chain link is
+                                        // The chain link is
                                         // filled in by the audit log, which
                                         // is the only place that can read
                                         // the scope's current head.
@@ -987,7 +986,7 @@ let permissionApiHandler (_config: ServerConfig) =
 
 // ─── AccessibilityApi — sidebar filter helper (1 method) ────────────
 
-/// Phase 55 pinning seam — the pure decision the `AccessibilityApi`
+/// The pinning seam — the pure decision the `AccessibilityApi`
 /// handler folds over. Extracted so the contract pack can pin the
 /// four intertwined branches (Anonymous short-circuit, platform-admin
 /// override, team-mode onboarding, default RBAC intersection) without
@@ -1002,7 +1001,7 @@ let permissionApiHandler (_config: ServerConfig) =
 ///      deployment-wide mode, so a mixed-mode deployment serving both
 ///      anonymous and authenticated surfaces resolves each request on
 ///      its own subject.
-///   2. **`isPlatformAdmin` — respects team exposure (Phase 245).**
+///   2. **`isPlatformAdmin` — respects team exposure.**
 ///      Platform admins keep full *permission* visibility (the per-team
 ///      RBAC `ModulePermissions` intersection is still bypassed — an
 ///      admin sees every module they have rights to), but they now
@@ -1054,7 +1053,7 @@ let computeAccessibleModules
     {
         Managed = config.ModuleNames
         Accessible = accessible
-        // Phase 637 — resolving a profile is I/O, and this function is
+        // Resolving a profile is I/O, and this function is
         // pure by contract (it is the piece the contract pack drives
         // directly). The handler attaches the resolution with
         // `withVisibilityProfile` after awaiting it; `None` here is the
@@ -1105,7 +1104,7 @@ module internal ServedModuleApis =
             |> Some
 
 /// Attach a resolved module-visibility profile to an accessible-modules
-/// response (Phase 637).
+/// response.
 ///
 /// A separate combinator rather than a parameter on
 /// `computeAccessibleModules` for two reasons: that function is pure and
@@ -1141,9 +1140,8 @@ let accessibilityApiHandler (config: ServerConfig) =
                     // principal (DI bypassed, or a resolution fault before
                     // the first stamp) is answered under
                     // `AccessContext.unresolved`, which grants no module, so
-                    // the navigation lists none. `ServedApis` below answers
-                    // differently on purpose: it follows the route guard,
-                    // which serves a request with no principal.
+                    // the navigation lists none, and `ServedApis` below names
+                    // none: the route guard refuses such a request.
                     let accessCtx =
                         AccessContext.tryResolve ctx.RequestServices
                         |> Option.defaultWith (fun () -> AccessContext.unresolved "PlatformApiHandler")
@@ -1198,11 +1196,8 @@ let accessibilityApiHandler (config: ServerConfig) =
                             // The route guard's own predicate, on the principal
                             // the guard reads: navigation exposure is not an
                             // authorization boundary, so it does not filter.
-                            // With no principal the guard admits, so this does.
                             let admits moduleName =
-                                match AccessContext.tryResolve ctx.RequestServices with
-                                | Some resolved -> AccessContext.canAccessModule moduleName resolved
-                                | None -> true
+                                AccessContext.canAccessModule moduleName accessCtx
 
                             match ctx.RequestServices.GetService(typeof<ServedModuleApis>) with
                             | :? ServedModuleApis as served -> ServedModuleApis.answerFor admits served
@@ -1224,13 +1219,13 @@ let dataCatalogApiHandler (_config: ServerConfig) =
     makeApi (fun (ctx: HttpContext) -> {
         GetDataCatalog =
             fun () -> async {
-                // Phase 7a. Resolves the catalog from DI per request
+                // Resolves the catalog from DI per request
                 // (rather than capturing it in a closure) so a
                 // `ComposeExtensions.ServiceConfig` could swap in a
                 // richer implementation without touching this handler.
                 let catalog = ctx.RequestServices.GetService(typeof<IDataCatalog>) :?> IDataCatalog
 
-                // Per-team availability gate (Phase 245 tri-state). A data
+                // Per-team availability gate (the tri-state exposure). A data
                 // type whose every producing module is `Unavailable` for the
                 // caller's team is dropped from the catalog, so the
                 // mapping-aware Data Manager never offers it as a target.

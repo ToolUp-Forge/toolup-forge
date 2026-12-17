@@ -101,10 +101,10 @@ let handler (req: ApplicationLoadBalancerRequest) (_ctx: ILambdaContext) =
 
 | Direction | What gets translated |
 |---|---|
-| Lambda event → `HttpContext` (request side) | Method, Scheme (always `https`), Host, Path, QueryString, Headers, Cookies (v2 dedicated array), Body (base64-decoded when `IsBase64Encoded`) |
+| Lambda event → `HttpContext` (request side) | Method, Scheme (always `https`), Host, Path, QueryString, Headers, Cookies (v2 dedicated array), Body (base64-decoded when `IsBase64Encoded`), the source address (`Connection.RemoteIpAddress`, from the v2 `requestContext.http.sourceIp` and the v1 `requestContext.identity.sourceIp`; an ALB event carries none, and the caller's address arrives in `X-Forwarded-For`) |
 | `HttpContext` (response side) → Lambda response | StatusCode, Headers (comma-joined for v2; single + MultiValueHeaders for v1/ALB), Cookies (v2 dedicated array; `Set-Cookie` headers for v1/ALB), Body (text when Content-Type is text/JSON/XML; base64 otherwise) |
 
-`HttpContext.RequestServices` is populated from `IServerHost.App.Services` so SDK middleware that resolves DI services per-request (logger lookup, metrics sink, `IConfigStore`, etc.) gets the same singletons DI hands out to long-running Kestrel hosts.
+Each call runs in a request scope of its own: `IServerHost.Invoke` gives the context a fresh scope of the app's container as `RequestServices`, and points the app's `IHttpContextAccessor` at it, as a Kestrel request does. The caller's principal, its module permissions and grants, and every other scoped service are resolved for that call only, and disposed when it ends. The bridge does not set `RequestServices` itself.
 
 ### Body encoding heuristic
 

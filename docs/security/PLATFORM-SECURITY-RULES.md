@@ -823,7 +823,14 @@ section eliminates structurally.
 > and an `AuthScopeResolutionFailed` audit row. The request's principal is
 > stamped ONCE, after every grant was read; a request without one has no access
 > context, and a handler serves it under `AccessContext.unresolved`, which grants
-> no module, no role and no scope. Module permissions are a closed type:
+> no module, no role and no scope. The module gate refuses such a request with
+> its own 403 refusal, as it refuses a caller the module is not open to, and the
+> served-API answer names no module API for it. The principal is read through the
+> request's own scope on every host: `IServerHost.Invoke`, which the serverless
+> host adapters drive, runs each call in a request scope of the app's container
+> with the context accessor reading the call's context, as a Kestrel request
+> does, so no scoped service is resolved from the root provider on a request
+> path. Module permissions are a closed type:
 > `Unrestricted` is stated only where module RBAC does not apply (a team that
 > never configured permissions, decided in the permission store; a subject in
 > no team; a named system or scope-carrying context), and `Restricted Map.empty`
@@ -842,6 +849,11 @@ section eliminates structurally.
 > `tryResolve`, `unresolved`, `system`, `carrying`) ·
 > `src/ToolUp.Platform.Server/Server/Compose/ComposeScopeResolver.fs` (the scoped
 > factory yields no context without a principal) ·
+> `src/ToolUp.Platform.Server/Server/IServerHost.fs` (`invokeInRequestScope`) ·
+> `src/ToolUp.Platform.Tests/InProcess/GuardedApiNoPrincipalTests.fs` (the gate
+> refuses a request whose principal was never stamped) ·
+> `src/Hosts/ToolUp.Hosts.Tests/ServerlessRequestScopeTests.fs` (each serverless
+> adapter, in Production and Development) ·
 > `src/ToolUp.Platform.Server/Server/Scope/PermissionStore.fs`
 > (`modulePermissionsFor`) · `Build.fs` (`VerifyAccessFallbacks`) ·
 > `src/ToolUp.Platform.Tests/InProcess/AccessContextFactoryTests.fs` ·
@@ -849,7 +861,8 @@ section eliminates structurally.
 > `src/ToolUp.Platform.Tests/InProcess/AdversarialFailClosedTests.fs` ·
 > `src/ToolUp.Platform.Tests/InProcess/ScopeResolutionFailClosedTests.fs` ·
 > `src/ToolUp.Platform.Tests/InProcess/PermissionStoreFailClosedTests.fs` ·
-> `docs/migrations/132-fail-closed-authz-defaults.md` (Phase 132)
+> `docs/migrations/132-fail-closed-authz-defaults.md` (Phase 132) ·
+> `docs/migrations/1299-a-serverless-invocation-has-a-request-scope.md`
 
 > **AZ-3 — Every API route is gated against a declared surface requirement, and
 > the default requirement excludes anonymous subjects.**
@@ -887,7 +900,8 @@ section eliminates structurally.
 > per-team role (`Owner` / `Admin` / `Member`), and a per-team-per-module
 > permission with an explicit implication hierarchy declared in one place. Module
 > API handlers are wrapped by the permission-guarded API helper, which resolves
-> the caller's permissions before invoking the function. This is the only
+> the caller's permissions before invoking the function, and refuses the call
+> when it cannot resolve them, on every host the SDK ships an adapter for. This is the only
 > sanctioned authorisation choke point in module code — modules do not check
 > permissions themselves, and the wrap is applied by the module-registration
 > helper rather than by each module author remembering it.
@@ -917,6 +931,12 @@ section eliminates structurally.
 > (the module-access gate `ServerModule.withGuardedApi` installs) ·
 > `src/ToolUp.Platform.Tests/InProcess/GuardedApiRefusalStatusTests.fs`
 > (the gate's refusals answer 403 through the real pipeline) ·
+> `src/ToolUp.Platform.Tests/InProcess/GuardedApiNoPrincipalTests.fs`
+> (a request with no principal is refused, a permitted one served) ·
+> `src/Hosts/ToolUp.Hosts.Tests/ServerlessRequestScopeTests.fs` (the gate on the
+> Lambda, Azure Functions and Google Cloud Functions adapters: a member without
+> the module's permission, and a module whose grant policy finds no live grant,
+> are refused 403) ·
 > `src/ToolUp.Platform.Server/Server/MaintenanceApiHandler.fs`
 > (`WriteGate.require`, the verdict per subject kind) ·
 > `src/ToolUp.Platform.Tests/WriteGateSubjectKindTests.fs`
