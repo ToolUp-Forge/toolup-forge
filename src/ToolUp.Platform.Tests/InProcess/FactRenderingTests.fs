@@ -124,6 +124,23 @@ let private derivedExpectations () : (string * string * string) list = [
     "a derived figure under C2 shows no symbol", FactBrowseSlice.renderDerived "C2" 71760.5m, "71,760.50"
     "a lowercase currency format reads as its uppercase form", FactBrowseSlice.renderDerived "c0" 71760m, "71,760"
     "a derived negative under C0 rounds away from zero", FactBrowseSlice.renderDerived "C0" -1234.5m, "-1,235"
+    "a bare C is the standard currency specifier", FactBrowseSlice.renderDerived "C" 71760m, "71,760.00"
+    "c2 is the standard currency specifier", FactBrowseSlice.renderDerived "c2" 71760m, "71,760.00"
+    "a custom format opening with C is passed through, its letters kept",
+    FactBrowseSlice.renderDerived "CHF #,##0" 71760m,
+    (71760m).ToString("CHF #,##0", CultureInfo.InvariantCulture)
+    "C with a space before its digits is a custom format",
+    FactBrowseSlice.renderDerived "C 2" 71760m,
+    (71760m).ToString("C 2", CultureInfo.InvariantCulture)
+    "C with a sign before its digits is a custom format",
+    FactBrowseSlice.renderDerived "C+2" 71760m,
+    (71760m).ToString("C+2", CultureInfo.InvariantCulture)
+    "a custom format with a leading space reaches the formatter untrimmed",
+    FactBrowseSlice.renderDerived " #,##0" 71760m,
+    (71760m).ToString(" #,##0", CultureInfo.InvariantCulture)
+    "a custom format with a trailing space reaches the formatter untrimmed",
+    FactBrowseSlice.renderDerived "#,##0 " 71760m,
+    (71760m).ToString("#,##0 ", CultureInfo.InvariantCulture)
 ]
 
 let private assertAll () =

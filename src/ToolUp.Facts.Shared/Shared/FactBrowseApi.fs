@@ -1203,19 +1203,33 @@ module FactBrowseSlice =
         System.Decimal.Parse(text, System.Globalization.CultureInfo.InvariantCulture)
 #endif
 
+    /// Whether `spec` is a standard numeric specifier: one letter, then
+    /// nothing or ASCII digits alone (`C`, `C0`, `n2`; never `C 2`, `C+2` or
+    /// `CHF #,##0`, which are custom formats).
+    let private isStandardSpecifier (spec: string) : bool =
+        not (isNull spec)
+        && spec.Length >= 1
+        && System.Char.IsLetter spec.[0]
+        && spec.Substring 1 |> Seq.forall (fun c -> c >= '0' && c <= '9')
+
     /// A figure the slice derives (the population mean) rendered with a
     /// metric's display format, which names no unit. On .NET it is
-    /// `d.ToString(format, InvariantCulture)`, except that a currency format
-    /// `C<k>` reads as `N<k>`: with no currency to read, a currency format
-    /// shows the number and no symbol, never the invariant culture's `¤`.
-    /// Under Fable, whose decimal has no format support, the standard
-    /// fixed-point specifiers `N<k>`, `F<k>`, `C<k>` and `P<k>` (and the blank
-    /// format) are rendered to the same text, rounding half away from zero
-    /// as .NET does; any other format renders the decimal verbatim.
+    /// `d.ToString(format, InvariantCulture)`, the format passed exactly as
+    /// given, except that the standard currency specifier (`C` or `c`, then
+    /// nothing or digits alone) reads as `N` with the same digits: with no
+    /// currency to read, a currency format shows the number and no symbol,
+    /// never the invariant culture's `¤`. A custom format that opens with a
+    /// `C` (`CHF #,##0`) is a custom format, passed unchanged. Under Fable,
+    /// whose decimal has no format support, the standard specifiers `N<k>`,
+    /// `F<k>`, `C<k>` and `P<k>` (and the blank format) are rendered to the
+    /// same text, rounding half away from zero as .NET does; any other
+    /// format, a custom one included, renders the decimal verbatim.
     let renderDerived (format: string) (d: decimal) : string =
 #if FABLE_COMPILER
         let precision (spec: string) =
-            if spec.Length = 1 then
+            if not (isStandardSpecifier spec) then
+                None
+            elif spec.Length = 1 then
                 Some 2
             else
                 match System.Int32.TryParse(spec.Substring 1) with
@@ -1267,13 +1281,11 @@ module FactBrowseSlice =
         if System.String.IsNullOrWhiteSpace format then
             d.ToString System.Globalization.CultureInfo.InvariantCulture
         else
-            let spec = format.Trim()
-
             let spec =
-                if spec.[0] = 'C' || spec.[0] = 'c' then
-                    "N" + spec.Substring 1
+                if isStandardSpecifier format && (format.[0] = 'C' || format.[0] = 'c') then
+                    "N" + format.Substring 1
                 else
-                    spec
+                    format
 
             d.ToString(spec, System.Globalization.CultureInfo.InvariantCulture)
 #endif
