@@ -161,6 +161,7 @@ let private observe (dataTypes: DataType list) = async {
             RequiresAuth = root.GetProperty("RequiresAuth").GetBoolean()
             FileManagementMounted = root.GetProperty("FileManagementMounted").GetBoolean()
             NotificationsMounted = root.GetProperty("NotificationsMounted").GetBoolean()
+            PresenceServed = None
         }
 
         let routeMounted =
@@ -516,6 +517,190 @@ let private rawAppends () : string list =
     |> Seq.map (fun path -> System.IO.Path.GetRelativePath(srcRoot, path))
     |> List.ofSeq
 
+let private presenceRosterPath = "/api/IPresenceApi/Roster"
+
+/// What a client of `app` under `config` sees of the presence API:
+/// `PlatformInfo.PresenceServed`, and whether the API's route resolves at
+/// all. The routes are the composition's own (`ServerApp.Handlers` and the
+/// composed extensions' handlers) under the real router; `ServedModuleApis`
+/// is registered as `ServerApp.run` registers it, unless `registerServed` is
+/// false (a deployment that composes its routes without the fluent root).
+let private observePresenceWith (registerServed: bool) (config: ServerConfig) (app: ServerApp) = async {
+    let extensions = ServerApp.composedExtensions app
+    let served = ServerApp.servedModuleApis app extensions
+
+    let register (services: IServiceCollection) =
+        if registerServed then
+            services.AddSingleton<PlatformApiHandler.ServedModuleApis>(served) |> ignore
+
+    let routes =
+        let built =
+            BuildRouteHandlers.buildRouteHandlers
+                {
+                    config with
+                        ModuleNames = app.ModuleNames
+                }
+                app.Handlers
+                []
+                extensions
+                []
+                None
+                NoNotifications
+                None
+                None
+
+        [ built.Router [] ]
+
+    let! results = postAllWith register routes [ platformInfoPath; presenceRosterPath ]
+
+    match results with
+    | [ (infoStatus, infoBody); (rosterStatus, _) ] ->
+        Expect.equal infoStatus HttpStatusCode.OK "PlatformInfoApi is always mounted and ungated"
+        use doc = JsonDocument.Parse infoBody
+
+        let advertised =
+            match doc.RootElement.GetProperty("PresenceServed") with
+            | value when value.ValueKind = JsonValueKind.Null -> None
+            | value when value.ValueKind = JsonValueKind.True -> Some true
+            | value when value.ValueKind = JsonValueKind.False -> Some false
+            | value when value.ValueKind = JsonValueKind.Object && value.TryGetProperty("Fields") |> fst ->
+                Some(value.GetProperty("Fields").[0].GetBoolean())
+            | other -> failtestf "unexpected PresenceServed shape: %s" (other.GetRawText())
+
+        return advertised, rosterStatus <> HttpStatusCode.NotFound
+    | other -> return failtestf "expected two responses, got %A" other
+}
+
+let private observePresence = observePresenceWith true
+
+let private presenceOn = {
+    ServerConfig.defaults with
+        Presence = FeatureMode.Enabled
+}
+
+/// A deployment that mounts forge's presence handler itself, with the
+/// server setting off, through the builder that records what it serves.
+let private describedOwnPresence =
+    ServerApp.empty
+    |> ServerApp.withExtensions (
+        ComposeExtensions.addHandlers
+            [ DescribedHandler.makeApi ToolUp.Platform.Jobs.PresenceApiHandler.presenceApi ]
+            ComposeExtensions.empty
+    )
+
+/// The same, appended as a raw handler the server cannot read.
+let private rawOwnPresence =
+    ServerApp.empty
+    |> ServerApp.withExtensions {
+        ComposeExtensions.empty with
+            Handlers = [ RemotingHelpers.makeApi ToolUp.Platform.Jobs.PresenceApiHandler.presenceApi ]
+    }
+
+let private presenceTests =
+    testList "presence: the advertisement follows the mount" [
+
+        test "the server predicate for presence is 'ServerConfig.Presence is on'" {
+            Expect.isFalse (BuildRouteHandlers.presenceMounted ServerConfig.defaults) "off by default"
+            Expect.isTrue (BuildRouteHandlers.presenceMounted presenceOn) "on"
+        }
+
+        testAsync "server setting off: not served, and the route 404s" {
+            let! advertised, mounted = observePresence ServerConfig.defaults ServerApp.empty
+            Expect.isFalse mounted "nothing mounts IPresenceApi"
+            Expect.equal advertised (Some false) "and the answer is a definite 'not served'"
+        }
+
+        testAsync "server setting on: served, and the route resolves" {
+            let! advertised, mounted = observePresence presenceOn ServerApp.empty
+            Expect.isTrue mounted "the platform mounts IPresenceApi"
+            Expect.equal advertised (Some true) "and the answer says so"
+        }
+
+        testAsync "a deployment's own described presence handler, setting off: served" {
+            let! advertised, mounted = observePresence ServerConfig.defaults describedOwnPresence
+            Expect.isTrue mounted "the deployment's own handler serves the route"
+            Expect.equal advertised (Some true) "so its heartbeat keeps running"
+        }
+
+        testAsync "a deployment's own raw presence handler, setting off: not known" {
+            let! advertised, mounted = observePresence ServerConfig.defaults rawOwnPresence
+            Expect.isTrue mounted "the deployment's own handler serves the route"
+            Expect.isNone advertised "the server cannot read it, so the client sends as before"
+        }
+
+        testAsync "routes composed without the fluent root, setting off: not known" {
+            let! advertised, _ = observePresenceWith false ServerConfig.defaults ServerApp.empty
+            Expect.isNone advertised "nothing says what the composition serves"
+        }
+
+        testAsync "for every composition, a definite answer equals the mount" {
+            for label, config, app in
+                [
+                    "off", ServerConfig.defaults, ServerApp.empty
+                    "on", presenceOn, ServerApp.empty
+                    "on, with the deployment's own described handler", presenceOn, describedOwnPresence
+                    "off, with the deployment's own described handler", ServerConfig.defaults, describedOwnPresence
+                    "off, with a raw handler", ServerConfig.defaults, rawOwnPresence
+                    "on, with a raw handler", presenceOn, rawOwnPresence
+                ] do
+                let! advertised, mounted = observePresence config app
+
+                match advertised with
+                | Some served -> Expect.equal served mounted label
+                | None -> Expect.isTrue mounted (label + ": 'not known' only where something serves the route")
+        }
+
+        test "a module's own presence API, or an opaque handler, makes the answer 'not known'" {
+            let served: PlatformApiHandler.ServedModuleApis = {
+                ByModule = [ "Collab", [ "IPresenceApi" ] ]
+                AppApis = []
+                Opaque = false
+            }
+
+            let presence = PlatformApiHandler.ServedModuleApis.presence
+
+            Expect.isNone (presence false (Some served)) "a module serves it: only its callers may learn that"
+
+            Expect.isNone
+                (presence
+                    false
+                    (Some {
+                        served with
+                            ByModule = []
+                            Opaque = true
+                    }))
+                "an opaque handler could serve it"
+
+            Expect.equal
+                (presence
+                    false
+                    (Some {
+                        served with
+                            ByModule = []
+                            AppApis = [ "IPresenceApi" ]
+                    }))
+                (Some true)
+                "a described app-level handler serves it"
+
+            Expect.equal (presence false (Some { served with ByModule = [] })) (Some false) "nothing serves it"
+            Expect.equal (presence true None) (Some true) "the platform's own mount decides first"
+            Expect.isNone (presence false None) "no record of what is served: not known"
+        }
+
+        test "client and server agree: the shell reads the advertisement as the API-served answer" {
+            let info served : PlatformInfo = {
+                RequiresAuth = false
+                FileManagementMounted = false
+                NotificationsMounted = false
+                PresenceServed = served
+            }
+
+            Expect.equal (Client.presenceServed (info (Some true))) ApiServed.Served "served"
+            Expect.equal (Client.presenceServed (info (Some false))) ApiServed.NotServed "not served"
+            Expect.equal (Client.presenceServed (info None)) ApiServed.NotKnown "not known"
+        }
+    ]
+
 [<Tests>]
 let servedSurfaceTests =
     testList "Phase 1442 — the shell calls only the APIs its deployment mounts" [
@@ -674,4 +859,6 @@ let servedSurfaceTests =
                 None
                 "opaque: not known"
         }
+
+        presenceTests
     ]
