@@ -1553,6 +1553,18 @@ module BootVerificationPreflight =
         : Async<Result<BootVerificationResult, BootVerificationResult>> =
         runWithRetirement options None observed
 
+    /// Whether a host whose composition declares a signed start
+    /// may start with no sealed deploy record. `Ok` only where
+    /// `TOOLUP_ACCEPT_UNSEALED_START` is true and the run is a local loopback
+    /// run (`ServerBinding.notLocalLoopback` is empty); otherwise the reason,
+    /// naming the setting. Where it is `Ok`, the evaluator runs the check
+    /// under the standard profile and log-and-serve, and the verdict stays
+    /// `unsealed` in the audit row and the verification report. It answers
+    /// only for a run given no record: a run given one runs the whole
+    /// declared check, whatever this says.
+    let mayStartUnsealed (config: ServerConfig) : Result<unit, string> =
+        ServerBinding.unsealedStart (ServerBinding.unsealedStartSet ()) (ServerBinding.notLocalLoopback config)
+
 // ─── The verified composition profile ────────────────────────────────
 
 [<RequireQualifiedAccess>]

@@ -310,6 +310,8 @@ let private tokenSections = [
     "§P2.32 `declassificationRoutine.budget.withholdCharge`", "declassificationRoutine.budget.withholdCharge"
     "§P2.33 `modelledFacts.backend`", "modelledFacts.backend"
     "§P2.34 `groundedNarrative.pages.form`", "groundedNarrative.pages.form"
+    "§P2.35 `signedStart.profile`", "signedStart.profile"
+    "§P2.36 `signedStart.lowestLevel`", "signedStart.lowestLevel"
 ]
 
 let documentFindings (p: Profile) : string list = [
@@ -2450,6 +2452,126 @@ let artefactSignerFindings (p: Profile) (read: string -> JsonElement) : string l
 
     if signing = 0 then
         "no accepted vector selects a signer, so §P2.3's artefactSigner went untested"
+]
+
+// ── 3i'''. a signed start ─────────────────────────────────────────────
+
+/// A trusted key's fingerprint, as §P3.28 states it: `sha256:` and the 64 lowercase hexadecimal digits of the digest.
+let private fingerprint = Regex(@"\Asha256:[0-9a-f]{64}\z")
+
+/// §P4.126, as the id of each `signedStart` that carries no `trustedKeys`.
+let private startKeyAbsentFaults (doc: JsonElement) : string list = [
+    for n in nodesOfKind "signedStart" doc do
+        if (prop "trustedKeys" n).IsNone then
+            str "id" n |> Option.defaultValue "?"
+]
+
+/// §P4.127, as the id of each `signedStart` whose `trustedKeys` is carried and is not one or two distinct fingerprints.
+/// A node §P4.126 refuses is not judged here.
+let private startKeyMalformedFaults (doc: JsonElement) : string list = [
+    for n in nodesOfKind "signedStart" doc do
+        match prop "trustedKeys" n with
+        | None -> ()
+        | Some keys ->
+            let items = elements "trustedKeys" n
+
+            let prints =
+                items
+                |> List.filter (fun k -> k.ValueKind = JsonValueKind.String)
+                |> List.map _.GetString()
+
+            if
+                keys.ValueKind <> JsonValueKind.Array
+                || items.IsEmpty
+                || items.Length > 2
+                || prints.Length <> items.Length
+                || not (List.forall (fun (k: string) -> fingerprint.IsMatch k) prints)
+                || List.distinct prints <> prints
+            then
+                str "id" n |> Option.defaultValue "?"
+]
+
+/// §P2.35 and §P2.36, as the member of each `signedStart` that names a token outside its vocabulary.
+let private startTokenFaults (p: Profile) (doc: JsonElement) : string list = [
+    for n in nodesOfKind "signedStart" doc do
+        for name in [ "profile"; "lowestLevel" ] do
+            let registered =
+                tokensOf p ("signedStart." + name) |> Option.bind (prop "tokens") |> strings
+
+            match str name n with
+            | Some token when not (List.contains token registered) -> "signedStart." + name
+            | _ -> ()
+]
+
+/// §P4.1's at-most-one, as the id of each `signedStart` past the first a composition carries.
+let private startTwiceFaults (doc: JsonElement) : string list =
+    match nodesOfKind "signedStart" doc with
+    | _ :: rest -> rest |> List.map (str "id" >> Option.defaultValue "?")
+    | [] -> []
+
+/// A signed start's vocabularies, its two rules and its at-most-one, executed over every vector with `read` supplying
+/// each composition. A vector refused under one must fail it and no other, every other vector must pass all four, an
+/// accepted vector must declare a signed start stating every member and trusting two keys, every class must be refused
+/// by a vector, and the registry must list each class, so a vector accepted or refused for the wrong reason goes red.
+let signedStartFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let rules = [ "signed-start-key-absent"; "signed-start-key-malformed" ]
+    let judged = "token-unregistered" :: "containment-invalid" :: rules
+    let mutable declaring = 0
+    let refused = Collections.Generic.HashSet<string>()
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+        let nodes = nodesOfKind "signedStart" doc
+
+        let failed =
+            [
+                "token-unregistered", startTokenFaults p doc
+                "containment-invalid", startTwiceFaults doc
+                "signed-start-key-absent", startKeyAbsentFaults doc
+                "signed-start-key-malformed", startKeyMalformedFaults doc
+            ]
+            |> List.filter (snd >> List.isEmpty >> not)
+            |> List.map fst
+
+        match str "reject" e with
+        | Some rule when List.contains rule rules || List.contains rule judged && not nodes.IsEmpty ->
+            refused.Add rule |> ignore
+
+            if nodes.IsEmpty then
+                sprintf "%s: refused as %s, and it declares no signed start" id rule
+            elif not (List.contains rule failed) then
+                sprintf "%s: refused as %s, and its signed start meets that rule" id rule
+
+            for other in failed |> List.filter ((<>) rule) do
+                sprintf "%s: refused as %s, and its signed start also fails %s" id rule other
+        | _ ->
+            for rule in failed do
+                sprintf "%s: its signed start is refused as %s, and the vector does not say so" id rule
+
+            let accepted = str "kind" e = Some "round-trip" || str "kind" e = Some "accept"
+
+            if
+                accepted
+                && nodes
+                   |> List.exists (fun n ->
+                       [ "profile"; "lowestLevel" ] |> List.forall (fun m -> (str m n).IsSome)
+                       && (elements "trustedKeys" n).Length = 2)
+            then
+                declaring <- declaring + 1
+
+    let registered = strings (prop "refusalClasses" p.Registry)
+
+    for rule in judged do
+        if not (refused.Contains rule) then
+            sprintf "no signed-start vector is refused as %s, so that rule went untested" rule
+
+    for rule in rules do
+        if not (List.contains rule registered) then
+            sprintf "the registry does not list %s, which the document refuses a signed start under" rule
+
+    if declaring = 0 then
+        "no accepted vector declares a signed start stating every member over two keys, so §P3.28 went untested"
 ]
 
 // ── 3j. a schedule's time zone ───────────────────────────────────────
@@ -5231,6 +5353,129 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
                 if not (stepTakesFirst step t) then
                     sprintf "answerGate compose step %A: it is not a builder taking %s first" (str "member" step) t.Name
 
+    // A signed start: every registered member is bound, each token member to a union whose every case is a token or
+    // the case its absence means, the key member to a target that resolves or with the reason forge holds none; the
+    // fixed policy and the unsealed-start question resolve to what they name; and the compose step resolves, is one
+    // §P3.28 names, and takes the options the token members set.
+    let start = prop "signedStart" b
+    let startMembers = start |> Option.bind (prop "members") |> members
+
+    yield!
+        both
+            "signedStart members"
+            ("the registry",
+             p.Registry
+             |> prop "nodeKinds"
+             |> Option.bind (prop "signedStart")
+             |> Option.bind (prop "members")
+             |> memberNames)
+            ("the surface binding", startMembers |> List.map fst)
+
+    let startDefaults =
+        p.Registry
+        |> prop "nodeKinds"
+        |> Option.bind (prop "signedStart")
+        |> Option.bind (prop "members")
+        |> Option.map (fun ms -> [
+            for m in ms.EnumerateArray() do
+                match
+                    str "name" m,
+                    prop "presence" m
+                    |> Option.bind (prop "optional")
+                    |> Option.bind (str "default")
+                with
+                | Some name, Some d -> name, d
+                | _ -> ()
+        ])
+        |> Option.defaultValue []
+
+    for name, target in startMembers do
+        let path = "signedStart." + name
+
+        if (str "reducesTo" target |> Option.defaultValue "").Trim() = "" then
+            sprintf "%s: the binding states nothing it reduces to" path
+
+        match str "unbound" target, prop "tokens" target with
+        | Some reason, _ when reason.Trim() <> "" -> ()
+        | Some _, _ -> sprintf "%s: named unbound with no reason" path
+        | None, None -> yield! resolveTarget path target
+        | None, Some tokens ->
+            let bound = Some tokens |> members |> List.map (fun (k, v) -> k, v.GetString())
+
+            yield! both path ("the registry", registryTokens path) ("the surface binding", bound |> List.map fst)
+
+            let absent = str "absent" target
+
+            match List.tryFind (fst >> (=) name) startDefaults with
+            | Some(_, d) when absent <> (bound |> List.tryFind (fst >> (=) d) |> Option.map snd) ->
+                sprintf
+                    "%s: an absent member means %s, and the absent case %A is not the case %s reduces to"
+                    path
+                    d
+                    absent
+                    d
+            | None -> sprintf "%s: the registry states no default for an absent member" path
+            | _ -> ()
+
+            match
+                resolveType
+                    (str "assembly" target |> Option.defaultValue "?")
+                    (str "type" target |> Option.defaultValue "?")
+            with
+            | Error msg -> sprintf "%s: %s" path msg
+            | Ok t when not (FSharpType.IsUnion t) -> sprintf "%s: %s is not a union" path t.FullName
+            | Ok t ->
+                yield!
+                    both
+                        (path + " values")
+                        (t.Name, FSharpType.GetUnionCases t |> Array.map _.Name |> List.ofArray)
+                        ("the profile (bound or the absent member)", (bound |> List.map snd) @ Option.toList absent)
+
+    match start |> Option.bind (prop "policy") with
+    | None -> "signedStart.policy: the surface binding names no policy a declared start runs under"
+    | Some policy ->
+        match
+            resolveType
+                (str "assembly" policy |> Option.defaultValue "?")
+                (str "type" policy |> Option.defaultValue "?")
+        with
+        | Error msg -> sprintf "signedStart.policy: %s" msg
+        | Ok t when not (FSharpType.IsUnion t) -> sprintf "signedStart.policy: %s is not a union" t.FullName
+        | Ok t ->
+            let case = str "case" policy |> Option.defaultValue "?"
+
+            if not (FSharpType.GetUnionCases t |> Array.exists (fun c -> c.Name = case)) then
+                sprintf "signedStart.policy: %s has no case %s" t.Name case
+
+    match start |> Option.bind (prop "unsealedStart") with
+    | None -> "signedStart.unsealedStart: the surface binding names no question a run with no record asks"
+    | Some question ->
+        yield! resolveTarget "signedStart.unsealedStart" question
+
+        match str "setting" question with
+        | Some setting when ConfigKeys.keys |> List.exists (fun k -> k.EnvVar = setting) -> ()
+        | other -> sprintf "signedStart.unsealedStart: %A is not a setting forge's registry declares" other
+
+    let startSteps = start |> Option.bind (prop "compose")
+
+    let startStepList =
+        match startSteps with
+        | Some steps when steps.ValueKind = JsonValueKind.Array -> List.ofSeq (steps.EnumerateArray())
+        | _ -> []
+
+    if startStepList.IsEmpty then
+        "signedStart: the surface binding names no compose step"
+
+    for step in startStepList do
+        yield! resolveTarget "signedStart compose step" step
+
+        if not (stepTakesFirst step typeof<ToolUp.Platform.Compose.BootVerificationOptions>) then
+            sprintf
+                "signedStart compose step %A: it is not a check taking BootVerificationOptions first"
+                (str "member" step)
+
+    yield! composeStepFindings p "signedStart" "§P3.28" startSteps
+
     // Declared forecasts: every registered member, object member and calendar column is bound, every field of
     // the records they reduce to is bound, every token reduces to a case of its union and every case is a token
     // or named unregistered, and the builders and the compose step resolve and are ones §P3.23 names.
@@ -6985,6 +7230,12 @@ let tests =
             expectNone (artefactSignerFindings p (readVector p))
         }
 
+        test
+            "a signed start names its profile and level from their vocabularies, and trusts one or two keys by fingerprint" {
+            let p = load ()
+            expectNone (signedStartFindings p (readVector p))
+        }
+
         test "a schedule's zone is one the time-zone database names, standing beside a schedule" {
             let p = load ()
             expectNone (scheduleZoneFindings p (readVector p))
@@ -7136,6 +7387,7 @@ let tests =
             let gateWith = edited answerGateFindings
             let modelledWith = edited modelledFactsFindings
             let signerWith = edited artefactSignerFindings
+            let startWith = edited signedStartFindings
             let zoneWith = edited scheduleZoneFindings
             let addresseeWith = edited audienceFindings
             let subscriptionPageWith = edited subscriptionPageFindings
@@ -7609,6 +7861,109 @@ let tests =
                 artefactSignerFindings (registryWith "\"artefact-signer-duplicate\"" "\"planted-class\"") (readVector p)
                 "the signer's token dropped from the registry",
                 artefactSignerFindings (registryWith "\"artefactSigner\"" "\"plantedSigner\"") (readVector p)
+                "the accepted signed start trusting a key written in uppercase",
+                startWith "signed-start" "\"sha256:2838" "\"SHA256:2838"
+                "the accepted signed start trusting one key twice",
+                startWith
+                    "signed-start"
+                    "\"sha256:03b2e4202ab91df80ef5024b99f9fc0fc6f0f1bf0afa32c4fab79dda90a94e4e\"]"
+                    "\"sha256:283896296abfee75d246c3f27b8628d5b48dda736b3b902efe49825d3de7f486\"]"
+                "the accepted signed start trusting a third key",
+                startWith
+                    "signed-start"
+                    "\"sha256:03b2e4202ab91df80ef5024b99f9fc0fc6f0f1bf0afa32c4fab79dda90a94e4e\"]"
+                    "\"sha256:03b2e4202ab91df80ef5024b99f9fc0fc6f0f1bf0afa32c4fab79dda90a94e4e\",\"sha256:0000000000000000000000000000000000000000000000000000000000000000\"]"
+                "the accepted signed start trusting no key",
+                startWith
+                    "signed-start"
+                    ",\"trustedKeys\":[\"sha256:283896296abfee75d246c3f27b8628d5b48dda736b3b902efe49825d3de7f486\",\"sha256:03b2e4202ab91df80ef5024b99f9fc0fc6f0f1bf0afa32c4fab79dda90a94e4e\"]"
+                    ""
+                "the accepted signed start under an unregistered profile",
+                startWith "signed-start" "\"profile\":\"verified\"" "\"profile\":\"audited\""
+                "the accepted signed start trusting one key, its two-key form untested",
+                startWith
+                    "signed-start"
+                    ",\"sha256:03b2e4202ab91df80ef5024b99f9fc0fc6f0f1bf0afa32c4fab79dda90a94e4e\"]"
+                    "]"
+                "the key-absent vector given a key",
+                startWith
+                    "reject-signed-start-key-absent"
+                    "\"profile\":\"verified\""
+                    "\"profile\":\"verified\",\"trustedKeys\":[\"sha256:283896296abfee75d246c3f27b8628d5b48dda736b3b902efe49825d3de7f486\"]"
+                "the key-malformed vector's key written in lowercase",
+                startWith
+                    "reject-signed-start-key-malformed"
+                    "\"sha256:283896296ABFEE75D246C3F27B8628D5B48DDA736B3B902EFE49825D3DE7F486\""
+                    "\"sha256:283896296abfee75d246c3f27b8628d5b48dda736b3b902efe49825d3de7f486\""
+                "the key-malformed vector also under an unregistered level",
+                startWith
+                    "reject-signed-start-key-malformed"
+                    "{\"kind\":\"signedStart\","
+                    "{\"kind\":\"signedStart\",\"lowestLevel\":\"planted\","
+                "the unknown-level vector given a registered level",
+                startWith "reject-signed-start-unknown-level" "\"hardware-quoted\"" "\"runtime-quoted\""
+                "the twice vector's second declaration dropped",
+                startWith
+                    "reject-signed-start-twice"
+                    ",{\"kind\":\"signedStart\",\"trustedKeys\":[\"sha256:03b2e4202ab91df80ef5024b99f9fc0fc6f0f1bf0afa32c4fab79dda90a94e4e\"],\"id\":\"signed-start-second\",\"children\":[]}"
+                    ""
+                "a signed-start class dropped from the registry",
+                signedStartFindings (registryWith "\"signed-start-key-malformed\"" "\"planted-class\"") (readVector p)
+                "a signed-start node the registry does not carry",
+                documentFindings {
+                    p with
+                        Document = p.Document.Replace("### §P3.28 `signedStart`", "### §P3.28 `plantedStart`")
+                }
+                "a signed-start member the binding does not bind",
+                surfaceFindings (withBinding (fun t -> t.Replace("\"lowestLevel\": {", "\"plantedLevel\": {"))) surface
+                "a signed-start level bound to a case forge renamed",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace("\"isolated-signer\": \"IsolatedSigner\"", "\"isolated-signer\": \"PlantedSigner\"")))
+                    surface
+                "a signed-start profile whose absence binds the wrong case",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"absent\": \"Standard\"", "\"absent\": \"Verified\"")))
+                    surface
+                "the trusted keys named unbound with no reason",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace(
+                            "\"unbound\": \"This release holds",
+                            "\"unbound\": \" \", \"plantedReason\": \"This release holds"
+                        )))
+                    surface
+                "the trusted keys neither bound nor named unbound",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace("\"unbound\": \"This release holds", "\"plantedUnbound\": \"This release holds")))
+                    surface
+                "the signed start's policy bound to a case forge does not have",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"case\": \"RefuseOnDrift\"", "\"case\": \"PlantedDrift\"")))
+                    surface
+                "the unsealed-start question renamed",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace("\"member\": \"mayStartUnsealed\"", "\"member\": \"plantedUnsealed\"")))
+                    surface
+                "the unsealed-start setting renamed",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace(
+                            "\"setting\": \"TOOLUP_ACCEPT_UNSEALED_START\"",
+                            "\"setting\": \"TOOLUP_ACCEPT_PLANTED\""
+                        )))
+                    surface
+                "the signed start reduced to a step that takes no options",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace("\"member\": \"runWithRetirement\"", "\"member\": \"mayStartUnsealed\"")))
+                    surface
+                "the signed start's step brought by a future profile",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"since\": \"profile 8.17;", "\"since\": \"profile 99.0;")))
+                    surface
                 "a modelled-facts node the registry does not carry",
                 documentFindings {
                     p with

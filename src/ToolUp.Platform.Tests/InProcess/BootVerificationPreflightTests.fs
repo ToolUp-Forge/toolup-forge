@@ -11,7 +11,7 @@ open ToolUp.Platform.Audit
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Testing
 
-// ─── Phase 657 — boot verification preflight + the verified profile ──
+// ─── Boot verification preflight + the verified profile ──
 //
 // Two claims carry this phase, and each is probed in BOTH directions
 // rather than only the one that would pass:
@@ -116,7 +116,7 @@ let private composition: CompositionManifest =
             CompositionManifest.knob "RateLimiter" "NoRateLimiter"
         ]
 
-// ─── Phase 694 fixtures — canonical-method visibility ────────────────
+// ─── Fixtures — canonical-method visibility ────────────────
 
 /// A composition carrying one grounding metric, optionally declaring a
 /// canonical-method selector for it.
@@ -266,6 +266,70 @@ let private effecting: CompanionCapability = {
     CompanionCapability.identity with
         Effect = Effecting
 }
+
+// ─── An unsealed start ─────────────────────────────────
+//
+// TOOLUP_ACCEPT_UNSEALED_START lets a host that declares a signed start
+// start with no sealed deploy record on a developer's machine, and nowhere
+// else. Each probe reads the environment through a stub, never the
+// process's, so a suite run inside a container judges what it states.
+
+/// A process environment holding exactly `pairs`.
+let private envOf (pairs: (string * string) list) : string -> string option =
+    fun name -> pairs |> List.tryFind (fst >> (=) name) |> Option.map snd
+
+/// A local loopback run: no container, one replica, no bind address, no
+/// public base URL.
+let private localRun: ServerConfig = ServerConfig.defaults
+
+/// Why `config` under `env` is not a local loopback run, through the one
+/// predicate the start-up checks share.
+let private notLocal (env: (string * string) list) (config: ServerConfig) =
+    Config.ServerBinding.notLocalLoopbackWith (envOf env) (fun _ -> None) config
+
+/// The start-up check's result with the setting `accepted` or not.
+let private unsealedStartCheck (accepted: bool) (env: (string * string) list) (config: ServerConfig) =
+    let check =
+        Config.ServerBinding.UnsealedStartValidator((fun () -> accepted), (fun () -> notLocal env config))
+        :> ConfigValidation.IConfigValidator
+
+    check.Validate() |> Async.RunSynchronously
+
+/// Whether a run with no record may start unsealed.
+let private mayStart (accepted: bool) (env: (string * string) list) (config: ServerConfig) =
+    Config.ServerBinding.unsealedStart accepted (notLocal env config)
+
+/// The start a signed start reduces to, as profile section P3.28 states it:
+/// a run given no record starts unsealed only when it may, under the
+/// standard profile and log-and-serve; any other run is the declared check,
+/// refusing.
+let private declaredStart (may: Result<unit, string>) (options: BootVerificationOptions) =
+    match options.Record, may with
+    | None, Ok() ->
+        BootVerificationPreflight.run
+            {
+                options with
+                    Profile = CompositionProfile.Standard
+                    Policy = BootVerificationPolicy.LogAndServe
+            }
+            composition
+        |> Async.RunSynchronously
+    | _ ->
+        BootVerificationPreflight.run
+            {
+                options with
+                    Policy = BootVerificationPolicy.RefuseOnDrift
+            }
+            composition
+        |> Async.RunSynchronously
+
+/// Assert the start-up check refuses, naming the setting and `because`.
+let private refusedNaming (because: string) (result: ConfigValidation.ValidationResult) =
+    match result with
+    | ConfigValidation.ValidationResult.Error message ->
+        Expect.stringContains message ConfigKeys.Names.acceptUnsealedStart "the refusal names the setting"
+        Expect.stringContains message because "and why this is not a developer's machine"
+    | other -> failtestf "expected the start-up check to refuse (an error, never a warning), got %A" other
 
 // ─── Tests ───────────────────────────────────────────────────────────
 
@@ -442,7 +506,7 @@ let tests =
             }
         ]
 
-        // ─── Phase 694 — the canonical-method flip ───────────────────
+        // ─── The canonical-method flip ───────────────────
         //
         // Two claims, and the whole phase turns on them being probed in
         // BOTH directions rather than only the one that would pass:
@@ -1510,7 +1574,7 @@ let tests =
             }
         ]
 
-        // ─── Phase 678 — a retired deployment refuses to serve ────────
+        // ─── A retired deployment refuses to serve ────────
         //
         // The claim is narrow and each half is probed against its own
         // opposite: a retirement that BINDS this record stops the boot
@@ -1655,7 +1719,7 @@ let tests =
                     "verify is verifyWithRetirement with None — the drifted arm"
             }
         ]
-        // ── Phase 774 — the verification level ───────────────────────
+        // ── The verification level ───────────────────────
         //
         // Each claim is probed in both directions: the honest case passes
         // AND its twin fails, so a check that always said yes (or always
@@ -1677,7 +1741,7 @@ let tests =
             /// The canonical form the pre-774 `DeployRecord.canonicalForm`
             /// produced, framed field by field exactly as that function did.
             /// Independent of the code under test past the two sub-forms
-            /// Phase 774 did not touch.
+            /// the verification level left untouched.
             let preLevelCanonicalForm (record: DeployRecord) : string =
                 let builder = Text.StringBuilder()
                 let frame = ProvenanceFraming.frame builder
@@ -2038,6 +2102,158 @@ let tests =
                         "without the observation the floor is not met"
                 | Ok result ->
                     failtestf "an unobserved quote must not meet a runtime-quoted floor, got %A" result.Verdict
+            }
+        ]
+
+        testList "unsealed start" [
+            test "set in a local loopback run: the check passes and the start is unsealed, recorded as unsealed" {
+                Expect.equal
+                    (unsealedStartCheck true [] localRun)
+                    ConfigValidation.ValidationResult.Ok
+                    "a developer's machine may acknowledge it"
+
+                let may = mayStart true [] localRun
+                Expect.equal may (Ok()) "a local loopback run with the setting may start unsealed"
+
+                let auditLog = TestAuditLog()
+
+                let options =
+                    optionsFor
+                        CompositionProfile.Verified
+                        BootVerificationPolicy.RefuseOnDrift
+                        None
+                        None
+                        (auditLog :> IAuditLog)
+
+                match declaredStart may options with
+                | Ok result ->
+                    Expect.equal
+                        (BootVerificationVerdict.label result.Verdict)
+                        "unsealed"
+                        "an allowed unsealed start never reads as verified"
+                | Error result -> failtestf "an allowed unsealed start must serve, got %A" result.Verdict
+
+                match auditRows auditLog with
+                | [ _, CompositionVerificationRecorded payload ] ->
+                    Expect.equal payload.Verdict "unsealed" "the audit row says unsealed too"
+                    Expect.isFalse payload.RefusedStart "and that the start was served"
+                | other -> failtestf "expected exactly one verification row, got %A" other
+            }
+
+            test "set in a container: refused at start" {
+                let env = [ "DOTNET_RUNNING_IN_CONTAINER", "true" ]
+                unsealedStartCheck true env localRun |> refusedNaming "container"
+                Expect.isError (mayStart true env localRun) "a container may not start unsealed"
+            }
+
+            test "set in a Kubernetes pod: refused at start" {
+                let env = [ "KUBERNETES_SERVICE_HOST", "10.0.0.1" ]
+                unsealedStartCheck true env localRun |> refusedNaming "Kubernetes"
+            }
+
+            test "set with a listener off loopback: refused at start" {
+                let config = {
+                    localRun with
+                        BindAddress = Some "0.0.0.0"
+                }
+
+                unsealedStartCheck true [] config |> refusedNaming "off loopback"
+                Expect.isError (mayStart true [] config) "a listener off loopback may not start unsealed"
+            }
+
+            test "set with a public base URL: refused at start" {
+                let config = {
+                    localRun with
+                        PublicBaseUrl = Some "https://reports.example.com"
+                }
+
+                unsealedStartCheck true [] config |> refusedNaming "PublicBaseUrl"
+                Expect.isError (mayStart true [] config) "a public surface may not start unsealed"
+            }
+
+            test "set with two replicas: refused at start" {
+                let config = {
+                    localRun with
+                        MultiInstance = {
+                            localRun.MultiInstance with
+                                ReplicaCount = 2
+                        }
+                }
+
+                unsealedStartCheck true [] config |> refusedNaming "ReplicaCount = 2"
+                Expect.isError (mayStart true [] config) "replicas behind a load balancer may not start unsealed"
+            }
+
+            test "set, local, and given a bad record: the whole declared check refuses it" {
+                let sealedRecord, sealedBinding = sealPair baseRecord composition
+
+                let tampered = {
+                    sealedRecord with
+                        Record = {
+                            sealedRecord.Record with
+                                TenantId = "tenant-elsewhere"
+                        }
+                }
+
+                let may = mayStart true [] localRun
+                Expect.equal may (Ok()) "the setting is admissible here, so nothing else refuses this start"
+
+                let options =
+                    optionsFor
+                        CompositionProfile.Standard
+                        BootVerificationPolicy.RefuseOnDrift
+                        (Some tampered)
+                        (Some sealedBinding)
+                        (NoOpAuditLog())
+
+                match declaredStart may options with
+                | Error result ->
+                    Expect.equal
+                        (BootVerificationVerdict.label result.Verdict)
+                        "unverified"
+                        "the setting never relaxes a record that is supplied"
+                | Ok result -> failtestf "a supplied record that does not verify must refuse, got %A" result.Verdict
+            }
+
+            test "unset, local, and given no record: refused unsealed, naming the setting" {
+                Expect.equal
+                    (unsealedStartCheck false [] localRun)
+                    ConfigValidation.ValidationResult.Ok
+                    "the start-up check has nothing to say about an unset setting"
+
+                let may = mayStart false [] localRun
+
+                match may with
+                | Error reason ->
+                    Expect.stringContains
+                        reason
+                        ConfigKeys.Names.acceptUnsealedStart
+                        "a developer refused on their own machine is told which setting lets them start"
+                | Ok() -> failtest "unset, a run with no record may not start unsealed, on a developer's machine too"
+
+                let options =
+                    optionsFor CompositionProfile.Standard BootVerificationPolicy.LogAndServe None None (NoOpAuditLog())
+
+                match declaredStart may options with
+                | Error result -> Expect.equal (BootVerificationVerdict.label result.Verdict) "unsealed" ""
+                | Ok _ -> failtest "a declared signed start with no record and no acknowledgement must refuse"
+            }
+
+            test "unset anywhere: the start-up check passes, so a host with no signed start is unaffected" {
+                Expect.equal
+                    (unsealedStartCheck false [ "DOTNET_RUNNING_IN_CONTAINER", "true" ] localRun)
+                    ConfigValidation.ValidationResult.Ok
+                    "only the acknowledgement is judged"
+            }
+
+            test "the setting reads on in the spellings every registry boolean accepts, and off otherwise" {
+                for raw in [ "true"; "TRUE"; " 1 "; "yes"; "On" ] do
+                    Expect.isTrue (Config.ServerBinding.unsealedStartAccepted (Some raw)) (sprintf "%s reads on" raw)
+
+                for raw in [ "false"; "0"; "maybe"; "" ] do
+                    Expect.isFalse (Config.ServerBinding.unsealedStartAccepted (Some raw)) (sprintf "%s reads off" raw)
+
+                Expect.isFalse (Config.ServerBinding.unsealedStartAccepted None) "unset reads off"
             }
         ]
 
