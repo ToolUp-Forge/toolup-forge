@@ -556,6 +556,26 @@ a `StorageFault` a job would retry. The writer holds its commit to the same rule
 run's listing names and a read then finds absent fails the commit, retryably, and is never left out of
 it.
 
+**Chains outside the tables.** Composing delegated tables changes nothing about how a fact outside
+them is chained or judged. The supersession chain is the underlying store's. An empty one is answered
+from the tables only for a quote they recorded beside the log (a value of an earlier run, or an
+`AsOf` refusal) of a fact the underlying store does not hold. A fact the underlying store holds and
+cannot chain, such as a PostgreSQL row whose lineage key is damaged or misfiled, chains to nothing, so
+the grounding gate refuses a citation of it as unresolved. Until this release such a citation grounded
+as current whenever tables were delegated. A fact the default writer minted before its table was
+delegated is the underlying store's and is chained there. A quote whose record is gone chains to
+nothing, and one whose record cannot be read is a fault, never a current fact.
+
+**Migrating a host that delegates tables.** `facts-migrate` reaches the PostgreSQL store through the
+delegated store, and through any other decorator: `PostgresFactStoreCompose.withPostgresFactStore`
+records the store the composed fact store serves from, and the task reads that record. It moves what
+it moved without delegation, the underlying blob store's facts, which include every fact a delegate
+minted by asserting it. It reads and moves no delegate record and no quote. Those stay in the blob
+store the delegated store reads them from, and `--ids` leaves their ids as they are. A PostgreSQL store
+that is composed and then replaced is refused with exit code 2, naming the store that serves facts,
+before anything is read. A composition with no PostgreSQL store composed through that call runs
+`--ids` over the blob store only, and says so.
+
 ## The period index
 
 Both writers keep a table's committed periods out of its head, in a period index under
