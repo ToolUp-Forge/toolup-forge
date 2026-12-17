@@ -2837,6 +2837,151 @@ let private liveDelegatedTests =
     | "" -> testList "live over PostgreSQL" [ ptestCase "skipped — TOOLUP_TEST_POSTGRES not set" <| fun _ -> () ]
     | conn -> liveTests conn
 
+// ─── The coverage a head records ─────────────────────────────────────
+
+/// Rewrite a delegated table's head as the release before the period index
+/// wrote it: the head holds every period itself.
+let private storeInPeriodsLayout (storage: IBlobStorage) (scopeId: string) (tableId: string) =
+    let tables = DelegateTableStore(storage)
+
+    let head =
+        match tables.PeriodHead(scopeId, tableId) |> Async.RunSynchronously with
+        | Ok(Some head) -> head
+        | other -> failtestf "expected a table kept by period, got %A" other
+
+    let entries =
+        match head.Index with
+        | Some root ->
+            match
+                tables.IndexedEntries(
+                    scopeId,
+                    tableId,
+                    {
+                        Root = root
+                        Digest = head.Current.Run.Watermark.ContentDigest
+                        Undone = []
+                    },
+                    None
+                )
+                |> Async.RunSynchronously
+            with
+            | Ok entries -> entries
+            | Error e -> failtestf "the table's periods: %s" (FactTableWriteError.describe e)
+        | None -> failtest "expected a head naming its period index"
+
+    match
+        FactTableBlobIo.put storage scopeId (tables.PeriodHeadName tableId) {
+            head with
+                Index = None
+                Periods = Some entries
+        }
+        |> Async.RunSynchronously
+    with
+    | Ok() -> ()
+    | Error e -> failtestf "the head: %s" (FactTableWriteError.describe e)
+
+let private coverageTests =
+    let coverageOf (w: World) (q: PopulationQuery) =
+        match w.Delegated with
+        | Some store -> (store :> IFactCoverageRead).Coverage(w.Scope, q) |> Async.RunSynchronously
+        | None -> failtest "a delegated world"
+
+    let whole = {
+        PopulationQuery.create (MetricRef "revenue") "products" with
+            TopK = 1
+            Ordering = Descending
+    }
+
+    // What the population read reports for the same query.
+    let reported (w: World) (q: PopulationQuery) =
+        match w.Store.QueryPopulation(w.Scope, q) |> Async.RunSynchronously with
+        | Ok r -> Option.map2 (fun f t -> f, t) r.Stats.PeriodFrom r.Stats.PeriodTo
+        | Error e -> failtestf "population: %s" (FactStoreError.describe e)
+
+    let twoMonths (history: FactTableHistoryMode) =
+        let w = delegatedWorld history
+        commit w [ row "acme" "a1" 10m; row "zeta" "z1" 5m ] |> ignore
+
+        match
+            commitWith w (FactTableRunOptions.none |> FactTableRunOptions.forSlice october) [
+                {
+                    row "acme" "a1" 12m with
+                        Period = october
+                }
+            ]
+        with
+        | Ok _ -> w
+        | Error e -> failtestf "the October slice: %s" (FactTableWriteError.describe e)
+
+    testList "the coverage a delegated table's head records" [
+        for history in [ FactTableHistoryMode.AppendByRun; FactTableHistoryMode.Replace ] do
+            test (sprintf "a head naming its period index answers the population's coverage (%A)" history) {
+                let w = twoMonths history
+                Expect.equal (coverageOf w whole) (Some(reported w whole)) "the population read's coverage"
+                Expect.isSome (reported w whole) "September to October"
+            }
+
+            test (sprintf "a head holding its periods itself answers it too (%A)" history) {
+                let w = twoMonths history
+                storeInPeriodsLayout w.Storage w.Scope.ScopeId "sku-sales"
+                Expect.equal (coverageOf w whole) (Some(reported w whole)) "the population read's coverage"
+            }
+
+        test "a table stored before its rows were kept by period is not answered from its head" {
+            let w = delegatedWorld FactTableHistoryMode.AppendByRun
+            commit w [ row "acme" "a1" 10m ] |> ignore
+            storeInEarlierLayout w.Storage w.Scope.ScopeId "sku-sales"
+            Expect.isNone (coverageOf w whole) "the population read answers"
+        }
+
+        test "a table that never committed covers nothing" {
+            let w = delegatedWorld FactTableHistoryMode.AppendByRun
+            Expect.equal (coverageOf w whole) (Some None) "empty"
+            Expect.isNone (reported w whole) "as the population read reports it"
+        }
+
+        test
+            "a column not every row holds a comparable value in, and every narrower read, is left to the population read" {
+            let w = twoMonths FactTableHistoryMode.AppendByRun
+
+            for label, q in
+                [
+                    "a categorical column",
+                    {
+                        whole with
+                            Metric = MetricRef "segment"
+                            Ordering = Ascending
+                    }
+                    "a prefix",
+                    {
+                        whole with
+                            PathPrefix = Some [ "acme" ]
+                    }
+                    "a period",
+                    {
+                        whole with
+                            PeriodOverlaps = Some october
+                    }
+                    "a value threshold",
+                    {
+                        whole with
+                            Threshold = Some(AtLeast 11m)
+                    }
+                    "a past instant",
+                    {
+                        whole with
+                            AsOf = Some(DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc))
+                    }
+                    "another lineage",
+                    {
+                        whole with
+                            Methods = OneMethod(Imported "cert:none")
+                    }
+                ] do
+                Expect.isNone (coverageOf w q) label
+        }
+    ]
+
 let tests =
     testList "Phase 889 — delegate facts" [
         contractTests
@@ -2859,4 +3004,5 @@ let tests =
         unchainableTests
         migrationTests
         liveDelegatedTests
+        coverageTests
     ]
