@@ -915,6 +915,8 @@ section eliminates structurally.
 > `src/ToolUp.Platform.Server/Server/Teams/TeamManagement.fs` ·
 > `src/ToolUp.Platform.Server/Server/RemotingHelpers.fs`
 > (the module-access gate `ServerModule.withGuardedApi` installs) ·
+> `src/ToolUp.Platform.Tests/InProcess/GuardedApiRefusalStatusTests.fs`
+> (the gate's refusals answer 403 through the real pipeline) ·
 > `src/ToolUp.Platform.Server/Server/MaintenanceApiHandler.fs`
 > (`WriteGate.require`, the verdict per subject kind) ·
 > `src/ToolUp.Platform.Tests/WriteGateSubjectKindTests.fs`

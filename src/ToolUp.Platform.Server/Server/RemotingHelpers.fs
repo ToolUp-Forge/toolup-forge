@@ -30,13 +30,11 @@ let private logApiError ex (routeInfo: ToolUp.Remoting.Server.RouteInfo<HttpCont
 let private tryClassifyUserError ex (routeInfo: ToolUp.Remoting.Server.RouteInfo<HttpContext>) =
     match ex with
     | FileNotFoundInSessionException msg ->
-        routeInfo.httpContext.Response.StatusCode <- 400
-
         let logger =
             ServiceProviderServiceExtensions.GetRequiredService<ILogger>(routeInfo.httpContext.RequestServices)
 
         logger.Warn($"ToolUp.Remoting user error on {routeInfo.path}: {msg}")
-        Some(ToolUp.Remoting.Server.ErrorResult.Propagate msg)
+        Some(ToolUp.Remoting.Server.ErrorResult.Propagate(ToolUp.Remoting.Server.Errors.refusal 400 msg))
     | _ -> None
 
 /// Create a ToolUp.Remoting API handler with standard error handling.
@@ -49,7 +47,7 @@ let private tryClassifyUserError ex (routeInfo: ToolUp.Remoting.Server.RouteInfo
 /// `makeApi`-composed handler then shared ONE compile-time `'impl` — and thus
 /// ONE `AuthClassifier.classify typeof<'impl>` map (whichever API pinned it,
 /// e.g. `PlatformInfoApi`). Routing still worked (it reflects the runtime
-/// record value), but the Phase 69d auth pre-flight evaluated EVERY endpoint
+/// record value), but the per-method auth pre-flight evaluated EVERY endpoint
 /// against that single API's classifications, so every other method missed
 /// and fail-closed as `Unclassified` once an auth resolver was composed
 /// (`/health`, `/api/FileManagementApi/ListFiles`, … all 401'd). Annotating
@@ -69,23 +67,23 @@ let makeApi<'impl> (api: HttpContext -> 'impl) =
 
 /// Module-access gate + standard error handling behind
 /// `ServerModule.withGuardedApi` (the canonical module composition path;
-/// the public `makePermissionGuardedApi` shim that also reached it was
-/// removed in Phase 815). Gates a module's routes on
+/// the public `makePermissionGuardedApi` shim that also reached it is
+/// gone). Gates a module's routes on
 /// `AccessContext.canAccessModule moduleName` —
 /// module-level RBAC (per-team module grants via `IPermissionStore`),
-/// which is a DIFFERENT axis from Phase 69d's per-method authorisation
+/// which is a DIFFERENT axis from the per-method authorisation
 /// attributes and therefore survives their adoption.
 ///
 /// Denials raise `UnauthorizedAccessException`; the error handler
-/// translates that to HTTP 403 with the access-denied message as the
-/// response body. Teams with no permission config configured still
+/// answers it as a refusal (`Errors.refusal`), so the call is HTTP 403 with
+/// the access-denied message as the propagated error. Teams with no permission config configured still
 /// see every module (empty map = unrestricted — opt-in RBAC).
 ///
 /// `moduleName` is the ToolUp module identifier (e.g. "SkuAnalysis")
 /// — matches the keys used by `AccessContext.ModulePermissions` and
 /// `IPermissionStore`.
 let internal permissionGuardedApiCore<'T> (moduleName: string) (apiBuilder: HttpContext -> 'T) : HttpHandler =
-    // Phase 551 — the module's declared `GrantPolicy`, re-verified ON USE.
+    // The module's declared `GrantPolicy`, re-verified ON USE.
     //
     // The registry is resolved per request rather than closed over,
     // because `permissionGuardedApiCore` runs at `ServerModule.withGuardedApi`
@@ -94,7 +92,7 @@ let internal permissionGuardedApiCore<'T> (moduleName: string) (apiBuilder: Http
     // policy (nothing is registered — GP 13), and `resolve` then answers
     // `AdminDiscretion`, for which `isGrantLive` is unconditionally true.
     // Such a deployment therefore executes one failed `GetService` and is
-    // otherwise byte-for-byte its pre-551 self.
+    // otherwise byte-for-byte a deployment without grant policies.
     let resolveRegistry (ctx: HttpContext) =
         match ctx.RequestServices.GetService(typeof<GrantPolicyGuard.ModuleGrantPolicyRegistry>) with
         | :? GrantPolicyGuard.ModuleGrantPolicyRegistry as r -> r
@@ -102,7 +100,7 @@ let internal permissionGuardedApiCore<'T> (moduleName: string) (apiBuilder: Http
 
     /// Refuse + audit a permission entry that is present but inert. This
     /// is the control that survives a grant row written straight into the
-    /// store: the write guard can be bypassed, this cannot (Phase 311).
+    /// store: the write guard can be bypassed, this cannot.
     /// The decision and the audit row both come from
     /// `GrantPolicyGuard.guardDispatch`, so the pack exercises the same
     /// path a request takes rather than a re-implementation of it.
@@ -114,15 +112,13 @@ let internal permissionGuardedApiCore<'T> (moduleName: string) (apiBuilder: Http
             |> Option.map (TeamId >> ScopeKey.Team >> ScopeKey.container)
             |> Option.defaultValue accessCtx.UserId
 
-        // Phase 552 — the same control, extended by exactly one arm:
-        // `RequiresCounterpartyApproval` now resolves through the consent
-        // registry (via the verdicts `ScopeResolutionMiddleware` stamped
-        // for THIS request) instead of refusing unconditionally. Every
-        // other arm delegates to the Phase 551 guard unchanged, and an
-        // empty registry still short-circuits before anything is read —
-        // so a deployment declaring no policy is byte-for-byte its
-        // pre-551 self, and one declaring no COUNTERPARTY policy is
-        // byte-for-byte its pre-552 self.
+        // The same control with one more arm: `RequiresCounterpartyApproval`
+        // resolves through the consent registry (via the verdicts
+        // `ScopeResolutionMiddleware` stamped for THIS request). Every other
+        // arm delegates to `GrantPolicyGuard`, and an empty registry
+        // short-circuits before anything is read, so a deployment declaring
+        // no policy reads nothing, and one declaring no COUNTERPARTY policy
+        // reads no consent.
         match
             GrantConsentStore.guardDispatchWithConsent
                 (resolveRegistry ctx)
@@ -153,8 +149,7 @@ let internal permissionGuardedApiCore<'T> (moduleName: string) (apiBuilder: Http
     let errorHandler (ex: exn) (routeInfo: ToolUp.Remoting.Server.RouteInfo<HttpContext>) =
         match ex with
         | :? UnauthorizedAccessException ->
-            routeInfo.httpContext.Response.StatusCode <- 403
-            ToolUp.Remoting.Server.ErrorResult.Propagate ex.Message
+            ToolUp.Remoting.Server.ErrorResult.Propagate(ToolUp.Remoting.Server.Errors.refusal 403 ex.Message)
         | _ ->
             match tryClassifyUserError ex routeInfo with
             | Some result -> result
