@@ -118,6 +118,31 @@ let private namesIn (node: Accessibility.A11yNode) =
 /// `querySelector`-by-attribute idiom the rail itself moves focus with.
 let private stopSelector (key: string) = $"[{RailStopAttr}='{key}']"
 
+// ─── The wide rail and the page beneath it: helpers ──────────────────
+
+/// The narrow Product-area rail, with its two grouped rows on screen.
+let private productRail () =
+    railStates
+    |> List.find (fun st -> st.Name = "narrow icon-only rail — Product area")
+    |> mount
+
+/// One of the Analytics rows, looked up afresh (a width change re-renders).
+let private analyticsRow (rail: MountedRail) (id: string) =
+    rail.Host?querySelector(stopSelector (RailFocus.rowKey "Analytics" id))
+
+/// A mouse click as a browser delivers it: the press, the focus a press
+/// gives a button, the release, the click.
+let private pointerClick (rail: MountedRail) (target: obj) =
+    dispatch rail "MouseEvent" "mousedown" [] target
+    act (fun () -> target?focus ())
+    dispatch rail "MouseEvent" "mouseup" [] target
+    dispatch rail "MouseEvent" "click" [ "detail" ==> 1 ] target
+
+/// The `<aside>`'s class list, which is where the width and the motion
+/// rules live.
+let private asideClass (rail: MountedRail) : string =
+    (rail.Host?querySelector "aside")?className
+
 let tests =
     testList "Phase 610 — a11y floor over the shell rail states" [
 
@@ -414,4 +439,136 @@ Every interactive control in `Sidebar.fs` sets `prop.ariaLabel` — that is     
                 (reported.Contains "narrow icon-only rail — Product area")
                 "and the report must name the STATE — that is the part a reader cannot recover from \
                  the element path (610.C)")
+
+        // ─── The wide rail never sits over a control the pointer is reaching for ───
+        //
+        // The rail is an overlay. The page lays out against the 80px rail, so
+        // while the rail is 256px wide it covers the page's left-most 176px,
+        // and its rows run that whole width. A user who picks a module and
+        // moves straight on to the page's first control never leaves the wide
+        // `<aside>`, so no `mouseleave` comes, and the click lands on a row.
+        //
+        // jsdom has no layout. These cases prove the rail's STATE (the width
+        // class the `<aside>` renders with, and what it asked of the shell)
+        // after the events a browser would deliver; that the narrow rail then
+        // leaves the page's control uncovered is a fact about the 80px width,
+        // which the browser check measures.
+        testList "the wide rail gets out of the way of the page" [
+            testCase "after a pointer choice the rail is narrow before the pointer reaches the page" (fun () ->
+                let rail = productRail ()
+                hover rail
+                Expect.isTrue (isWideRail (markup rail)) "a deliberate hover widens the rail"
+
+                pointerClick rail (analyticsRow rail "sales")
+                Expect.equal (List.ofSeq rail.Calls) [ "select:sales" ] "the click chose the Sales module"
+
+                // The pointer heads for the page. Inside the wide rail that
+                // path crosses rows, never the `<aside>`'s edge.
+                moveWithin rail (analyticsRow rail "sales") (analyticsRow rail "reports")
+                rest rail
+
+                Expect.isFalse
+                    (isWideRail (markup rail))
+                    "once the user has chosen a module the rail is narrow, so the 80 to 256px band is the \
+                     page's again. If this is wide, a click on the page's first control lands on a rail row."
+
+                Expect.isTrue ((asideClass rail).Contains "w-20") "the <aside> renders at the narrow width")
+
+            testCase
+                "a deliberate hover still widens the rail, and its rows, pins and hide controls stay clickable"
+                (fun () ->
+                    let rail = productRail ()
+                    enter rail
+                    Expect.isFalse (isWideRail (markup rail)) "the pointer has arrived but not rested: still narrow"
+                    rest rail
+                    Expect.isTrue (isWideRail (markup rail)) "resting on the rail widens it"
+
+                    let pin =
+                        rail.Host?querySelector(stopSelector (RailFocus.pinKey "Analytics" "sales"))
+
+                    Expect.isFalse (isNullOrUndefined pin) "the pin control renders in the wide rail"
+                    pointerClick rail pin
+                    Expect.isTrue (isWideRail (markup rail)) "pinning is rail housekeeping: the rail stays wide"
+
+                    let hide =
+                        rail.Host?querySelector(stopSelector (RailFocus.hideKey "Analytics" "sales"))
+
+                    pointerClick rail hide
+                    Expect.isTrue (isWideRail (markup rail)) "so is hiding"
+
+                    pointerClick rail (analyticsRow rail "reports")
+
+                    Expect.equal
+                        (List.ofSeq rail.Calls)
+                        [ "pin:sales"; "hide:sales"; "select:reports" ]
+                        "each click reached the control under it"
+
+                    Expect.isFalse (isWideRail (markup rail)) "and choosing a module ends the hover")
+
+            testCase "a pointer that crosses the rail without resting never widens it" (fun () ->
+                let rail = productRail ()
+                enter rail
+                unhover rail
+                Expect.equal (rail.PendingTimers()) 0 "leaving cancelled the pending widening"
+                rest rail
+                Expect.isFalse (isWideRail (markup rail)) "a sweep across the rail leaves it narrow")
+
+            testCase "a choice made before the rail widened cancels the widening" (fun () ->
+                let rail = productRail ()
+                enter rail
+                pointerClick rail (analyticsRow rail "sales")
+                rest rail
+                Expect.equal (List.ofSeq rail.Calls) [ "select:sales" ] "the narrow row took the click"
+                Expect.isFalse (isWideRail (markup rail)) "and the rail does not widen after the choice")
+
+            testCase "after a choice, the next hover begins when the pointer next enters the rail" (fun () ->
+                let rail = productRail ()
+                hover rail
+                pointerClick rail (analyticsRow rail "sales")
+                Expect.isFalse (isWideRail (markup rail)) "the choice narrowed the rail"
+                unhover rail
+                hover rail
+                Expect.isTrue (isWideRail (markup rail)) "re-entering and resting widens it again")
+
+            testCase "a pending widening does not outlive the rail" (fun () ->
+                let rail = productRail ()
+                enter rail
+                Expect.equal (rail.PendingTimers()) 1 "the arrival scheduled the widening"
+                rail.Unmount()
+                Expect.equal (rail.PendingTimers()) 0 "unmounting cancelled it")
+
+            testCase
+                "keyboard focus still holds the rail open, through a pointer leave and a keyboard choice"
+                (fun () ->
+                    let rail = productRail ()
+                    let sales = analyticsRow rail "sales"
+                    act (fun () -> sales?focus ())
+                    Expect.isTrue (isWideRail (markup rail)) "keyboard focus widens the rail"
+                    enter rail
+                    unhover rail
+                    Expect.isTrue (isWideRail (markup rail)) "the pointer leaving does not close it under the keyboard"
+
+                    // Enter on a focused button: the rail sees the keydown, then
+                    // the button's own click.
+                    dispatch rail "KeyboardEvent" "keydown" [ "key" ==> "Enter" ] sales
+                    dispatch rail "MouseEvent" "click" [ "detail" ==> 0 ] sales
+                    Expect.equal (List.ofSeq rail.Calls) [ "select:sales" ] "Enter chose the module"
+                    Expect.isTrue (isWideRail (markup rail)) "a keyboard choice keeps the rail the keyboard is in")
+
+            testCase "a pointer choice after keyboard use gets the rail out of the way too" (fun () ->
+                let rail = productRail ()
+                act (fun () -> (analyticsRow rail "reports")?focus ())
+                Expect.isTrue (isWideRail (markup rail)) "keyboard focus widened the rail"
+                hover rail
+                pointerClick rail (analyticsRow rail "sales")
+                Expect.equal (List.ofSeq rail.Calls) [ "select:sales" ] "the mouse chose the module"
+                Expect.isFalse (isWideRail (markup rail)) "the pointer user is heading for the page")
+
+            testCase "the rail's width change honours prefers-reduced-motion" (fun () ->
+                let rail = productRail ()
+
+                Expect.isTrue
+                    ((asideClass rail).Contains "motion-reduce:transition-none")
+                    "a user who asked for reduced motion gets the width change without the animation")
+        ]
     ]
