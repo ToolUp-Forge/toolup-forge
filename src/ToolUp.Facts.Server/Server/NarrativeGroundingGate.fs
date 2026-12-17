@@ -145,7 +145,7 @@ type PeriodNumberText =
 type PeriodLabelPart =
     /// Written as it stands, ignoring case and repeated spaces: a marker
     /// (`FY`, ` P`, ` / W`). Letters, spaces, `/` and `-` only, and no number
-    /// word.
+    /// word. Adjacent text parts are read as one text, joined.
     | LabelText of text: string
     /// A year from `first` to `last` (both written in full, from 1900 to
     /// 2199), written with `digits` digits: 4 (`2025`) or its last 2 (`25`).
@@ -160,8 +160,15 @@ type PeriodLabelPart =
 /// order they are written (`FY` + a year + ` P` + a period reads `FY26 P05`).
 /// Typed rather than a regular expression so it cannot be written wider than
 /// a period: every number is bounded, written in ASCII digits, introduced by a
-/// marker carrying a letter and never run into a letter after it, so no label
-/// it admits is a bare number, a currency amount or a percentage.
+/// marker carrying a letter and never run into a letter after it, and its text
+/// carries no symbol and no number word, so no label it admits is a bare
+/// number. Declaring refuses (`PeriodLabelForm.malformed`, reading adjacent
+/// text joined) a number whose marker ends in an ISO 4217 currency code or a
+/// currency noun (`GBP `, ` pounds `), and a number followed by text that
+/// opens with a currency code or noun, a percentage word (`percent`, `pct`,
+/// `per cent`) or a magnitude suffix (`k`, `m`, `mn`, `bn`, ...), except a
+/// word that runs straight into the next number as its marker (` M` in
+/// `FY2026 M3`). Those lists are fixed, in English.
 type PeriodLabelForm = {
     /// The parts, in the order they are written.
     Parts: PeriodLabelPart list
@@ -195,13 +202,83 @@ module PeriodLabelForm =
 
     let private words = Regex(@"\p{L}+", RegexOptions.CultureInvariant)
 
-    /// What is wrong with `form`, part by part, reading `numberWords` as the
-    /// words that state a quantity; empty when it may be declared.
+    /// The ISO 4217 currency codes. A label word that is one, in any case,
+    /// beside a number reads that number as money ("GBP 2026"), since a
+    /// declared label is matched ignoring case.
+    let private currencyCodes: Set<string> =
+        set (
+            ("AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BOV BRL BSD BTN BWP "
+             + "BYN BZD CAD CDF CHE CHF CHW CLF CLP CNY COP COU CRC CUC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB "
+             + "EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HRK HTG HUF IDR ILS INR IQD IRR ISK JMD JOD "
+             + "JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU "
+             + "MUR MVR MWK MXN MXV MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD "
+             + "RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SLL SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY "
+             + "TTD TWD TZS UAH UGX USD USN UYI UYU UYW UZS VED VES VND VUV WST XAF XAG XAU XBA XBB XBC XBD XCD "
+             + "XCG XDR XOF XPD XPF XPT XSU XTS XUA XXX YER ZAR ZMW ZWG ZWL")
+                .Split(' ')
+        )
+
+    /// Words after a number that read it as a percentage or a magnitude:
+    /// "3 pct", "2026 bn", "40 k". "per cent" is read as two words.
+    let private unitWords: Set<string> =
+        set [
+            "percent"
+            "percentage"
+            "pct"
+            "bp"
+            "bps"
+            "k"
+            "m"
+            "mm"
+            "mn"
+            "mln"
+            "b"
+            "bn"
+            "bln"
+            "tn"
+            "trn"
+        ]
+
+    /// `parts` with each run of adjacent text parts read as one text, joined,
+    /// each with the indices of the first and last part it stands for.
+    let private joined (parts: PeriodLabelPart list) : (int * int * PeriodLabelPart) list =
+        parts
+        |> List.indexed
+        |> List.fold
+            (fun acc (i, part) ->
+                match part, acc with
+                | LabelText next, (first, _, LabelText text) :: rest -> (first, i, LabelText(text + next)) :: rest
+                | LabelText null, _ -> (i, i, LabelText "") :: acc
+                | _ -> (i, i, part) :: acc)
+            []
+        |> List.rev
+
+    /// What is wrong with `form`, in the order its parts are written, reading
+    /// `numberWords` as the words that state a quantity; empty when it may be
+    /// declared. Adjacent text parts are judged joined, as they are written.
     let malformed (numberWords: Set<string>) (form: PeriodLabelForm) : string list =
         let parts = form.Parts
+        let segments = joined parts
 
         let at i (part: PeriodLabelPart) =
             sprintf "part %d (%s)" (i + 1) (describePart part)
+
+        let segmentAt (first, last, part) =
+            if first = last then
+                at first part
+            else
+                sprintf "parts %d-%d (%s)" (first + 1) (last + 1) (describePart part)
+
+        let textAt k =
+            match List.tryItem k segments with
+            | Some(_, _, LabelText text) -> Some text
+            | _ -> None
+
+        let wordsOf (text: string) =
+            words.Matches text |> Seq.map _.Value |> List.ofSeq
+
+        let isCurrencyCode (word: string) =
+            currencyCodes.Contains(word.ToUpperInvariant())
 
         let numbered =
             parts
@@ -209,57 +286,102 @@ module PeriodLabelForm =
                 | LabelText _ -> false
                 | _ -> true)
 
-        [
+        let problems = [
             if List.isEmpty parts then
-                "it has no parts"
+                -1, "it has no parts"
             elif not numbered then
-                "it has no year, period or week"
+                -1, "it has no year, period or week"
 
             for i, part in List.indexed parts do
                 match part with
-                | LabelText text when String.IsNullOrWhiteSpace text -> sprintf "part %d is empty text" (i + 1)
+                | LabelText text when String.IsNullOrWhiteSpace text -> i, sprintf "part %d is empty text" (i + 1)
                 | LabelText text ->
                     match text |> Seq.tryFind (fun c -> not (Char.IsLetter c || isSeparator c)) with
-                    | Some c -> sprintf "%s holds '%c': text holds letters, spaces, '/' and '-' only" (at i part) c
-                    | None ->
-                        match
-                            words.Matches text
-                            |> Seq.map _.Value.ToLowerInvariant()
-                            |> Seq.tryFind numberWords.Contains
-                        with
-                        | Some word -> sprintf "%s states a quantity ('%s')" (at i part) word
-                        | None -> ()
+                    | Some c -> i, sprintf "%s holds '%c': text holds letters, spaces, '/' and '-' only" (at i part) c
+                    | None -> ()
+                | _ -> ()
+
+            for k, ((i, _, part) as segment) in List.indexed segments do
+                match part with
+                | LabelText text ->
+                    match
+                        wordsOf text
+                        |> List.tryFind (fun w -> numberWords.Contains(w.ToLowerInvariant()))
+                    with
+                    | Some word ->
+                        i, sprintf "%s states a quantity ('%s')" (segmentAt segment) (word.ToLowerInvariant())
+                    | None -> ()
                 | number ->
-                    match List.tryItem (i - 1) parts with
-                    | Some(LabelText text) when text |> Seq.exists Char.IsLetter -> ()
+                    match textAt (k - 1) with
+                    | Some text when text |> Seq.exists Char.IsLetter -> ()
                     | _ ->
+                        i,
                         sprintf
                             "%s has no marker before it: a text part carrying a letter introduces every number, or the label could be a bare figure"
                             (at i part)
 
-                    match List.tryItem (i + 1) parts with
+                    match List.tryItem (k + 1) segments with
                     | None -> ()
-                    | Some(LabelText text) when not (String.IsNullOrEmpty text) && isSeparator text[0] -> ()
+                    | Some(_, _, LabelText text) when text <> "" && isSeparator text[0] -> ()
                     | Some _ ->
+                        i,
                         sprintf
                             "%s runs into what follows it: a number ends the label or is followed by a space, '/' or '-'"
                             (at i part)
 
+                    match textAt (k - 1) |> Option.bind (wordsOf >> List.tryLast) with
+                    | Some word when isCurrencyCode word ->
+                        i, sprintf "%s reads as money: the word before it is a currency code ('%s')" (at i part) word
+                    | Some word when GroundingGrammar.isCurrencyNoun word ->
+                        i, sprintf "%s reads as money: the word before it is a currency noun ('%s')" (at i part) word
+                    | _ -> ()
+
+                    match textAt (k + 1) with
+                    | Some text ->
+                        match wordsOf text with
+                        | word :: rest ->
+                            // A word that runs straight into the next number is
+                            // that number's marker ("FY2026 M3"), not a unit.
+                            let marksNext =
+                                List.isEmpty rest
+                                && Char.IsLetter text[text.Length - 1]
+                                && k + 2 < List.length segments
+
+                            let lower = word.ToLowerInvariant()
+
+                            let unit =
+                                unitWords.Contains lower
+                                || isCurrencyCode word
+                                || GroundingGrammar.isCurrencyNoun word
+                                || (lower = "per"
+                                    && rest |> List.tryHead |> Option.map GroundingGrammar.singular = Some "cent")
+
+                            if unit && not marksNext then
+                                i,
+                                sprintf
+                                    "%s reads as money, a percentage or a magnitude: '%s' follows it"
+                                    (at i part)
+                                    word
+                        | [] -> ()
+                    | None -> ()
+
                     match number with
                     | LabelYear(digits, _, _) when digits <> 2 && digits <> 4 ->
-                        sprintf "%s: a year is written with 2 or 4 digits" (at i part)
+                        i, sprintf "%s: a year is written with 2 or 4 digits" (at i part)
                     | LabelYear(_, first, last) when first > last ->
-                        sprintf "%s: its first year is after its last" (at i part)
+                        i, sprintf "%s: its first year is after its last" (at i part)
                     | LabelYear(_, first, last) when first < 1900 || last > 2199 ->
-                        sprintf "%s: a year runs from 1900 to 2199" (at i part)
+                        i, sprintf "%s: a year runs from 1900 to 2199" (at i part)
                     | LabelYear(2, first, last) when last - first >= 100 ->
-                        sprintf "%s: a two-digit year spans at most 100 years" (at i part)
+                        i, sprintf "%s: a two-digit year spans at most 100 years" (at i part)
                     | LabelPeriod(last, _) when last < 1 || last > 13 ->
-                        sprintf "%s: a period runs from 1 to at most 13" (at i part)
+                        i, sprintf "%s: a period runs from 1 to at most 13" (at i part)
                     | LabelWeek(last, _) when last < 1 || last > 53 ->
-                        sprintf "%s: a week runs from 1 to at most 53" (at i part)
+                        i, sprintf "%s: a week runs from 1 to at most 53" (at i part)
                     | _ -> ()
         ]
+
+        problems |> List.sortBy fst |> List.map snd
 
     /// The first problem with `form` (`malformed`), naming the form; `None`
     /// when it may be declared.
@@ -306,7 +428,10 @@ module PeriodLabelForm =
                 |> String.concat "|"
                 |> sprintf "(?:%s)"
 
-        let body = form.Parts |> List.map (textOf >> alternatives) |> String.concat ""
+        let body =
+            joined form.Parts
+            |> List.map (fun (_, _, part) -> alternatives (textOf part))
+            |> String.concat ""
 
         Regex(
             sprintf @"\A(?:%s)\z" body,

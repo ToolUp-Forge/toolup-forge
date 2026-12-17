@@ -781,6 +781,10 @@ module GroundingGrammar =
         else
             w
 
+    /// Does `word`, in either number and any case, make a number beside it a
+    /// currency amount ("pounds", "Euro", "pence")?
+    let isCurrencyNoun (word: string) : bool = currencyNouns.Contains(singular word)
+
     let private tokenPattern =
         Regex(@"(?<num>\p{N}+)|(?<word>\p{L}+(?:[-'’]\p{L}+)*)|(?<other>\S)", RegexOptions.CultureInvariant)
 

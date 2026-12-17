@@ -77,7 +77,7 @@ written wider than a period. A `PeriodLabelForm` is its parts in the order they 
 
 | Part | Holds | Bounds |
 |---|---|---|
-| `LabelText` | a marker or a separator (`FY`, ` P`, ` / W`), matched ignoring case and repeated spaces | letters, spaces, `/` and `-` only; no number word |
+| `LabelText` | a marker or a separator (`FY`, ` P`, ` / W`), matched ignoring case and repeated spaces; adjacent text parts are read as one text | letters, spaces, `/` and `-` only; no number word |
 | `LabelYear(digits, first, last)` | a year, written with 4 digits or its last 2 | 1900 to 2199; two-digit years span at most 100 years |
 | `LabelPeriod(last, written)` | a period of the year: a fiscal period, a month, a quarter (`last` 4) | 1 to `last`, at most 13 |
 | `LabelWeek(last, written)` | a week of the year | 1 to `last`, at most 53 |
@@ -118,8 +118,22 @@ Refused: a form with no parts, or no year, period or week; empty text; text hold
 letters, spaces, `/` and `-` (so a digit in any script, a currency sign, `%`, `.`, `*`, `|`, `\`
 and `(`); text holding a number word (`million`, `percent`); a number with no marker carrying a
 letter before it, which would let the label be a bare figure; a number run into what follows it
-(`P5m`, `P5%`); and a number out of its bounds. Two `withOptions` calls that both declare labels
-are refused too: declare them all in one list.
+(`P5m`, `P5%`); and a number out of its bounds. A number that reads as money, a percentage or a
+magnitude is refused as well, with adjacent text parts read joined, so splitting a word across
+parts (`G` + `BP `) changes nothing:
+
+- a number whose marker's last word is an ISO 4217 currency code, in any case, since a label is
+  matched ignoring case (`GBP `, `usd `), or a currency noun (`pounds `, `Euro `); `FY`, `Qtr`,
+  `Wk` and `Per` are not codes and declare;
+- a number followed by text whose first word is a currency code or noun (` GBP`, ` pence`), a
+  percentage word (`percent`, `percentage`, `pct`, `per cent`, `bp`, `bps`) or a magnitude suffix
+  (`k`, `m`, `mm`, `mn`, `mln`, `b`, `bn`, `bln`, `tn`, `trn`), in any case. A word that runs
+  straight into the next number is that number's marker, not a unit: ` M` + a period, reading
+  `FY2026 M3`, declares.
+
+The currency nouns are the grounding grammar's own (`pound`, `pence`, `dollar`, `euro`, ...,
+read in either number); the codes and unit words are fixed English lists. Two `withOptions` calls
+that both declare labels are refused too: declare them all in one list.
 
 **What the typed form cannot express**, so a host that needs one of these keeps its label out of
 key positions or builds its gate by hand: a split fiscal year (`FY2025/26`, whose second year has

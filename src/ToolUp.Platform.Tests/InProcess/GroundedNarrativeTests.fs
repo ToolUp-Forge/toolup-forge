@@ -5610,6 +5610,88 @@ let periodLabelTests =
                 Expect.equal field "FactsComposeOptions.PeriodLabels" "one declaration per composition"
             | other -> failtestf "expected the second declaration refused, got %A" other
         }
+
+        test "a form whose text reads its number as money, a percentage or a magnitude is refused, read joined" {
+            let refused (why: string) (parts: PeriodLabelPart list) =
+                let message = refusalOf (PeriodLabelForm.create parts)
+                Expect.stringContains message why $"%A{parts}"
+
+            let year = LabelYear(4, 2020, 2050)
+
+            refused "currency code ('GBP')" [ LabelText "GBP "; year ]
+            refused "currency code ('gbp')" [ LabelText "gbp "; year ]
+            refused "currency code ('Usd')" [ LabelText "FY / Usd "; year ]
+            refused "currency code ('GBP')" [ LabelText "G"; LabelText "BP "; year ]
+            refused "currency noun ('pounds')" [ LabelText "pounds "; year ]
+            refused "currency noun ('Euro')" [ LabelText "Euro "; year ]
+
+            for after in
+                [
+                    " pounds"
+                    " Pence"
+                    " euros"
+                    " bn"
+                    " m"
+                    " K"
+                    " mn"
+                    " b"
+                    " pct"
+                    " per cent"
+                    " GBP"
+                    " / bn"
+                ] do
+                refused "money, a percentage or a magnitude" [ LabelText "FY"; year; LabelText after ]
+
+            refused "money, a percentage or a magnitude" [ LabelText "FY"; year; LabelText " "; LabelText "bn" ]
+            refused "states a quantity ('million')" [ LabelText "mil"; LabelText "lion "; LabelPeriod(13, Unpadded) ]
+
+            for form in
+                [
+                    fyPeriod
+                    fyPeriodWeek
+                    fyWeek
+                    PeriodLabelForm.create [ LabelText "Qtr "; LabelPeriod(4, Unpadded); LabelText " FY"; year ]
+                    PeriodLabelForm.create [ LabelText "FY"; year; LabelText " Wk "; LabelWeek(53, ZeroPadded) ]
+                    PeriodLabelForm.create [ LabelText "FY"; year; LabelText " Per "; LabelPeriod(13, ZeroPadded) ]
+                    PeriodLabelForm.create [ LabelText "FY"; year; LabelText " M"; LabelPeriod(12, Unpadded) ]
+                    PeriodLabelForm.create [
+                        LabelText "F"
+                        LabelText "Y"
+                        year
+                        LabelText " /"
+                        LabelText " P"
+                        LabelPeriod(13, Unpadded)
+                    ]
+                ] do
+                Expect.isEmpty
+                    (FactsComposeOptions.refusals {
+                        FactsComposeOptions.defaults with
+                            PeriodLabels = [ form ]
+                    })
+                    $"'{PeriodLabelForm.describe form}' declares"
+
+            let split =
+                match
+                    NarrativeGrounding.withPeriodLabels
+                        [
+                            PeriodLabelForm.create [
+                                LabelText "F"
+                                LabelText "Y"
+                                year
+                                LabelText " / "
+                                LabelText " P"
+                                LabelPeriod(13, Unpadded)
+                            ]
+                        ]
+                        NarrativeGrounding.defaultPolicy
+                with
+                | Ok policy -> policy
+                | Error problem -> failtestf "a form written in split text declares: %s" problem
+
+            Expect.isTrue
+                (NarrativeGrounding.isPeriodLabel split "FY2026 / P3")
+                "split text matches as it is written joined"
+        }
     ]
 
 let tests =
