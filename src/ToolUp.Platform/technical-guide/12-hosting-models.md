@@ -5,7 +5,9 @@
 
 ---
 
-`SDK.Server.compose` returns an `IServerHost` ([`IServerHost.fs`](../../ToolUp.Platform.Server/Server/IServerHost.fs)) that both the long-running Kestrel default and the three host-adapter companions (Azure Functions, AWS Lambda, Google Cloud Functions) drive through the same seam. Each adapter forwards cloud invocations into `IServerHost.Invoke ctx`; the configured Giraffe router, scope resolver, auth enforcement, and module handlers run unmodified.
+`SDK.Server.compose` returns an `IServerHost` ([`IServerHost.fs`](../../ToolUp.Platform.Server/Server/IServerHost.fs)) that both the long-running Kestrel default and the three host-adapter companions (Azure Functions, AWS Lambda, Google Cloud Functions) drive through the same seam. Each adapter forwards cloud invocations into `IServerHost.Invoke ctx`; the configured Giraffe router, scope resolver, auth enforcement, and module handlers run unmodified. `Invoke` runs each call in a request scope of its own, with `RequestServices` and the app's `IHttpContextAccessor` set for that call as a Kestrel request sets them, so the caller's principal and module permissions are resolved per call and the module gate applies on every host. A host of your own that calls `Invoke` builds the context and leaves `RequestServices` to it.
+
+The caller's address: the Lambda HTTP API v2 and REST API v1 bridges set `Connection.RemoteIpAddress` from the event. An ALB event, Azure Functions and the Google framework carry none, and the address arrives in `X-Forwarded-For`, which the pipeline applies when `TrustForwardedHeaders` is on (the default) with no `TrustedProxyCidrs`; key a `ByIp` rate limit by user on those hosts when the trust is scoped to proxy CIDRs.
 
 This chapter is the reference for picking a host runtime, matching it against the `ServerConfig` shape the deployment needs, and producing the deployment artefact. The matrix below is the central lookup; the worked examples that follow give an end-to-end shape per cloud provider.
 

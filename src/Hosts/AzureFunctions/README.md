@@ -101,7 +101,9 @@ The `{*path}` catchall forwards every request URL through `IServerHost.Invoke`. 
 
 Cookies round-trip through the standard `Cookie` and `Set-Cookie` headers. The Functions runtime serialises the populated `HttpResponseData` back to the cloud invocation response.
 
-`HttpContext.RequestServices` is populated from `IServerHost.App.Services` so SDK middleware that resolves DI services per-request (logger lookup, metrics sink, `IConfigStore`, etc.) gets the same singletons DI hands out to long-running Kestrel hosts.
+Each call runs in a request scope of its own: `IServerHost.Invoke` gives the context a fresh scope of the app's container as `RequestServices`, and points the app's `IHttpContextAccessor` at it, as a Kestrel request does. The caller's principal, its module permissions and grants, and every other scoped service are resolved for that call only, and disposed when it ends. The bridge does not set `RequestServices` itself.
+
+`HttpRequestData` carries no caller address, so `Connection.RemoteIpAddress` is unset: the caller's address arrives in the `X-Forwarded-For` header the platform's front end sets, which the pipeline applies when `TrustForwardedHeaders` is on (the default) with no `TrustedProxyCidrs`.
 
 ## Limitations
 

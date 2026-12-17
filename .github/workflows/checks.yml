@@ -724,7 +724,7 @@ jobs:
           # in the full lane. `dotnet run -- Gate --check` refuses a drift
           # between this number and the manifest, and `Gate --render`
           # rewrites it; a new row moves it without a hand count.
-          EXPECTED_PACKS: 62
+          EXPECTED_PACKS: 63
           # Part of the memory-headroom block above. VerifyAll builds
           # ONCE and then launches each pack's built dll directly, so
           # the per-pack inner builds this originally guarded
