@@ -5,7 +5,10 @@ namespace ToolUp.ArtefactSigning
 
 open System
 open System.Security.Cryptography
+open System.Collections.Generic
+open System.Formats.Asn1
 open System.Text
+open System.Text.Json
 open System.Text.Json.Nodes
 open Org.BouncyCastle.Asn1
 open Org.BouncyCastle.Asn1.EdEC
@@ -134,16 +137,50 @@ module PublicKeyAnchor =
 
         ec.ExportSubjectPublicKeyInfo()
 
+    /// A supported SubjectPublicKeyInfo nests three deep, and one with
+    /// explicit EC parameters five. The DER reader below recurses once per
+    /// level, so nesting past this bound is refused before it reads a byte:
+    /// a few kilobytes of nested SEQUENCEs would otherwise exhaust the stack.
+    let private maxDerDepth = 8
+
+    /// Walks the encoding iteratively and answers whether every constructed
+    /// value sits within `maxDerDepth`. Unreadable encodings answer false.
+    let private withinDerDepth (der: byte[]) : bool =
+        try
+            let pending = Stack<AsnReader * int>()
+            pending.Push(AsnReader(ReadOnlyMemory der, AsnEncodingRules.BER), 1)
+            let mutable within = true
+
+            while within && pending.Count > 0 do
+                let reader, depth = pending.Pop()
+
+                while within && reader.HasData do
+                    let tag = reader.PeekTag()
+
+                    if not tag.IsConstructed then
+                        reader.ReadEncodedValue() |> ignore
+                    elif depth >= maxDerDepth then
+                        within <- false
+                    else
+                        pending.Push(reader.ReadSequence(Nullable tag), depth + 1)
+
+            within
+        with _ ->
+            false
+
     /// The single parser: a SubjectPublicKeyInfo DER document in, a
     /// supported anchor out. Both `ofPem` and `ofJwk` reduce to this, so a
     /// key reaches the same anchor, and the same fingerprint, by either
     /// route.
     let private ofSpki (keyId: string) (der: byte[]) : Result<PublicKeyAnchor, PublicKeyAnchorError> =
         let sequence =
-            try
-                Ok(Asn1Sequence.GetInstance(Asn1Object.FromByteArray der))
-            with _ ->
+            if not (withinDerDepth der) then
                 Error(MalformedKey "not a DER SubjectPublicKeyInfo")
+            else
+                try
+                    Ok(Asn1Sequence.GetInstance(Asn1Object.FromByteArray der))
+                with _ ->
+                    Error(MalformedKey "not a DER SubjectPublicKeyInfo")
 
         match sequence with
         | Error e -> Error e
@@ -235,16 +272,49 @@ module PublicKeyAnchor =
                         let der = Convert.FromBase64String(slice fields.Base64Data)
                         ofSpki keyId der
 
-    let private tryString (o: JsonObject) (name: string) : Result<string option, PublicKeyAnchorError> =
-        match o[name] with
-        | null -> Ok None
-        | :? JsonValue as v ->
-            match v.TryGetValue<string>() with
-            | true, s -> Ok(Some s)
-            | _ -> Error(MalformedKey $"JWK member '{name}' is not a string")
-        | _ -> Error(MalformedKey $"JWK member '{name}' is not a string")
+    /// A JWK's top-level members, each string value decoded once, here.
+    /// `None` marks a member whose value is not a string. Every way JSON
+    /// text can be hostile (malformed, too deep, a member named twice at
+    /// any depth, an escape that is not valid UTF-16) is refused inside this
+    /// one parse, never later when a member is read, and the refusal
+    /// repeats nothing from the input.
+    let private jwkMembers (jwk: string) : Result<Map<string, string option>, PublicKeyAnchorError> =
+        try
+            use document =
+                JsonDocument.Parse(
+                    (if isNull jwk then "" else jwk),
+                    JsonDocumentOptions(AllowDuplicateProperties = false)
+                )
 
-    let private coordinate (o: JsonObject) (name: string) : Result<byte[], PublicKeyAnchorError> =
+            let root = document.RootElement
+
+            if root.ValueKind <> JsonValueKind.Object then
+                Error(MalformedKey "a JWK is a JSON object")
+            else
+                // The parse has refused any name given twice, escaped or not,
+                // so the map loses nothing.
+                root.EnumerateObject()
+                |> Seq.map (fun p ->
+                    p.Name,
+                    (if p.Value.ValueKind = JsonValueKind.String then
+                         Some(p.Value.GetString())
+                     else
+                         None))
+                |> Map.ofSeq
+                |> Ok
+        with _ ->
+            Error(MalformedKey "not a well-formed JSON object with unique member names and valid strings")
+
+    let private tryString
+        (members: Map<string, string option>)
+        (name: string)
+        : Result<string option, PublicKeyAnchorError> =
+        match members.TryFind name with
+        | None -> Ok None
+        | Some(Some s) -> Ok(Some s)
+        | Some None -> Error(MalformedKey $"JWK member '{name}' is not a string")
+
+    let private coordinate (o: Map<string, string option>) (name: string) : Result<byte[], PublicKeyAnchorError> =
         match tryString o name with
         | Error e -> Error e
         | Ok None -> Error(MalformedKey $"JWK has no '{name}'")
@@ -269,15 +339,7 @@ module PublicKeyAnchor =
         match checkKeyId keyId with
         | Error e -> Error e
         | Ok() ->
-            let parsed =
-                try
-                    match JsonNode.Parse(if isNull jwk then "" else jwk) with
-                    | :? JsonObject as o -> Ok o
-                    | _ -> Error(MalformedKey "a JWK is a JSON object")
-                with _ ->
-                    Error(MalformedKey "not JSON")
-
-            match parsed with
+            match jwkMembers jwk with
             | Error e -> Error e
             | Ok o when privateMembers |> List.exists o.ContainsKey -> Error PrivateKeyMaterial
             | Ok o when o.ContainsKey "keys" -> Error(MalformedKey "a JWK set; pass one key")

@@ -117,6 +117,21 @@ let private withHeader (mutate: JsonObject -> unit) (signature: ArtefactSignatur
             DetachedJws = encoded + ".." + parts[2]
     }
 
+/// Replace the header of an existing signature with exactly `headerJson`,
+/// which may say what a JSON object cannot hold (a member named twice).
+let private withRawHeader (headerJson: string) (signature: ArtefactSignature) : ArtefactSignature =
+    let parts = signature.DetachedJws.Split('.')
+
+    {
+        signature with
+            DetachedJws = b64u (Encoding.UTF8.GetBytes headerJson) + ".." + parts[2]
+    }
+
+let private isMalformedSignature =
+    function
+    | MalformedSignature _ -> true
+    | _ -> false
+
 let private sha256Hex (bytes: byte[]) =
     "sha256:" + Convert.ToHexString(SHA256.HashData bytes).ToLowerInvariant()
 
@@ -134,6 +149,79 @@ let private verifierOf (results: (unit -> Result<unit, VerificationError>) list)
         })
 
 let private signAsync (p: Party) (bytes: byte[]) = async { return sign p bytes }
+
+// ── hostile text: every entry is refused as data by BOTH constructors ───
+
+let private pemOfDer (der: byte[]) =
+    "-----BEGIN PUBLIC KEY-----\n"
+    + Convert.ToBase64String der
+    + "\n-----END PUBLIC KEY-----\n"
+
+/// `depth` SEQUENCEs, each wrapping the next, around a NULL.
+let private nestedDer (depth: int) : byte[] =
+    let length (n: int) =
+        if n < 0x80 then [| byte n |]
+        elif n < 0x100 then [| 0x81uy; byte n |]
+        elif n < 0x10000 then [| 0x82uy; byte (n >>> 8); byte n |]
+        else [| 0x83uy; byte (n >>> 16); byte (n >>> 8); byte n |]
+
+    let mutable inner = [| 0x05uy; 0x00uy |]
+
+    for _ in 1..depth do
+        inner <- Array.concat [ [| 0x30uy |]; length inner.Length; inner ]
+
+    inner
+
+/// A P-256 SubjectPublicKeyInfo around any `point` bytes, valid or not.
+let private p256SpkiOf (point: byte[]) : byte[] =
+    let algorithm = Convert.FromHexString "301306072a8648ce3d020106082a8648ce3d030107"
+
+    let bitString =
+        Array.concat [ [| 0x03uy; byte (point.Length + 1); 0x00uy |]; point ]
+
+    let body = Array.append algorithm bitString
+    Array.concat [ [| 0x30uy; byte body.Length |]; body ]
+
+let private hostileTexts () : (string * string) list =
+    let x =
+        let jwk = JsonNode.Parse((publicKey (party "peer-key-v1" Ed25519)).Jwk)
+        jwk["x"].GetValue<string>()
+
+    let okp = "\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"" + x + "\""
+    let escape = "\\u"
+    let lone = string (char 0xD800)
+    let mib = 8 * 1024 * 1024
+
+    [
+        "a member named twice", "{" + okp + ",\"x\":\"" + x + "\"}"
+        "a private member named twice", "{\"kty\":\"OKP\",\"d\":\"a\",\"d\":\"b\"}"
+        "kty named twice", "{\"kty\":\"EC\"," + okp + "}"
+        "a member named twice, once escaped", "{" + okp + ",\"" + escape + "0078\":\"" + x + "\"}"
+        "a duplicate nested in an unread member", "{" + okp + ",\"ext\":{\"a\":1,\"a\":2}}"
+        "a duplicate nested in an array", "{" + okp + ",\"ext\":[{\"a\":1,\"a\":2}]}"
+        "a lone surrogate escape in x", "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"" + escape + "D800\"}"
+        "a lone surrogate escape in kty", "{\"kty\":\"" + escape + "D800\"}"
+        "a lone surrogate escape in kid", "{" + okp + ",\"kid\":\"" + escape + "D800\"}"
+        "a lone surrogate escape in a member name", "{" + okp + ",\"" + escape + "D800\":1}"
+        "a raw lone surrogate", "{\"kty\":\"" + lone + "\"}"
+        "a raw lone surrogate in a PEM body", "-----BEGIN PUBLIC KEY-----\n" + lone + "\n-----END PUBLIC KEY-----\n"
+        "a NUL in a member", "{\"kty\":\"OKP" + string (char 0) + "\"}"
+        "a number out of range", "{\"kty\":1e400}"
+        "JSON nested 100,000 deep", String.replicate 100000 "[" + String.replicate 100000 "]"
+        "objects nested 100,000 deep", String.replicate 100000 "{\"a\":" + "1" + String.replicate 100000 "}"
+        "an 8 MiB member", "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"" + String('A', mib) + "\"}"
+        "an 8 MiB PEM body", pemOfDer (Array.zeroCreate mib)
+        "DER nested 10,000 deep", pemOfDer (nestedDer 10000)
+        "an indefinite-length encoding", pemOfDer [| 0x30uy; 0x80uy; 0x05uy; 0x00uy; 0x00uy; 0x00uy |]
+        "the point at infinity", pemOfDer (p256SpkiOf [| 0x00uy |])
+        "a P-256 point off the curve", pemOfDer (p256SpkiOf (Array.append [| 0x04uy |] (Array.zeroCreate 64)))
+        "null", null
+        "the empty string", ""
+        "JSON null", "null"
+        "a JSON array", "[]"
+        "a JSON string", "\"key\""
+        "an empty object", "{}"
+    ]
 
 /// The seam's contract, bound to the own-store verifier, the anchor
 /// verifier under both algorithms, and their composition.
@@ -348,6 +436,38 @@ let tests =
                     | _ -> false)
                     (verify verifier artefact signature)
                     "a critical extension this verifier does not honour"
+
+            for name, header in
+                [
+                    "alg", """{"alg":"ES256","alg":"ES256","kid":"hand"}"""
+                    "alg with two values", """{"alg":"EdDSA","alg":"ES256","kid":"hand"}"""
+                    "kid", """{"alg":"ES256","kid":"hand","kid":"hand"}"""
+                ] do
+                testCase $"a VALID signature whose header names {name} twice is refused, not thrown"
+                <| fun () ->
+                    let ec, pem = handKey ()
+                    use ec = ec
+
+                    let verifier =
+                        PublicKeyArtefactVerifier.create [ PublicKeyAnchor.ofPem "hand" pem |> anchorOk ]
+
+                    expectRefusedHow
+                        isMalformedSignature
+                        (verify verifier artefact (handSigned ec "hand" header artefact))
+                        "a header member named twice picks no winner"
+
+            testCase "the own-store verifier refuses a header naming alg twice, not thrown"
+            <| fun () ->
+                let own = party "own-key" EcdsaP256
+
+                let doubled =
+                    sign own artefact
+                    |> withRawHeader """{"alg":"ES256","alg":"ES256","kid":"own-key"}"""
+
+                expectRefusedHow
+                    isMalformedSignature
+                    (verify (DefaultArtefactVerifier.create own.Store) artefact doubled)
+                    "the shared JWS decoder refuses it before any key is read"
 
             testCase "the control: the same hand-built signature with an honest header verifies"
             <| fun () ->
@@ -564,6 +684,66 @@ let tests =
                 let key = publicKey (party "peer-key-v1" EcdsaP256)
                 Expect.equal (anchorError (PublicKeyAnchor.ofPem " " key.Pem)) EmptyKeyId "PEM"
                 Expect.equal (anchorError (PublicKeyAnchor.ofJwk "" key.Jwk)) EmptyKeyId "JWK"
+
+            testCase "a JWK naming a member twice is malformed, and the refusal repeats neither value"
+            <| fun () ->
+                let jwk = JsonNode.Parse((publicKey (party "peer-key-v1" Ed25519)).Jwk)
+                let x = jwk["x"].GetValue<string>()
+                let doubled = $"""{{"kty":"OKP","crv":"Ed25519","x":"{x}","x":"{x}"}}"""
+
+                match anchorError (PublicKeyAnchor.ofJwk "k" doubled) with
+                | MalformedKey _ as e ->
+                    Expect.isFalse ((PublicKeyAnchorError.describe e).Contains x) "the key is not repeated"
+                | e -> failtestf "expected MalformedKey; got %s" (PublicKeyAnchorError.describe e)
+
+                // A private member named twice is refused by the same parse,
+                // before any member is read: MalformedKey, not PrivateKeyMaterial.
+                let secret = "c2VjcmV0LXNjYWxhcg"
+
+                let privateTwice =
+                    $"""{{"kty":"OKP","crv":"Ed25519","d":"{secret}","d":"{secret}"}}"""
+
+                match anchorError (PublicKeyAnchor.ofJwk "k" privateTwice) with
+                | MalformedKey _ as e ->
+                    Expect.isFalse ((PublicKeyAnchorError.describe e).Contains secret) "the secret is not repeated"
+                | e -> failtestf "expected MalformedKey; got %s" (PublicKeyAnchorError.describe e)
+
+            testCase "a compressed P-256 point reaches the anchor of its uncompressed form"
+            <| fun () ->
+                use ec = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+                let q = ec.ExportParameters(false).Q
+                let compressed = Array.append [| 0x02uy + (q.Y[31] &&& 1uy) |] q.X
+
+                let fromCompressed =
+                    PublicKeyAnchor.ofPem "k" (pemOfDer (p256SpkiOf compressed)) |> anchorOk
+
+                let fromUncompressed =
+                    PublicKeyAnchor.ofPem "k" (ec.ExportSubjectPublicKeyInfoPem()) |> anchorOk
+
+                Expect.equal
+                    (PublicKeyAnchor.fingerprint fromCompressed)
+                    (PublicKeyAnchor.fingerprint fromUncompressed)
+                    "one key, one fingerprint, whichever point encoding carried it"
+        ]
+
+        testList "hostile text is refused as data, never thrown" [
+            testCase "no entry in the table throws from, or builds an anchor in, either constructor"
+            <| fun () ->
+                let failures = [
+                    for name, text in hostileTexts () do
+                        for route, build in [ "ofPem", PublicKeyAnchor.ofPem; "ofJwk", PublicKeyAnchor.ofJwk ] do
+                            match
+                                (try
+                                    Choice1Of2(build "k" text)
+                                 with ex ->
+                                     Choice2Of2 ex)
+                            with
+                            | Choice1Of2(Error _) -> ()
+                            | Choice1Of2(Ok _) -> $"{route} built an anchor from {name}"
+                            | Choice2Of2 ex -> $"{route} threw {ex.GetType().Name} on {name}"
+                ]
+
+                Expect.isEmpty failures "every hostile input is a typed refusal"
         ]
 
         testList "one key id, one key" [
