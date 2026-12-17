@@ -3078,24 +3078,36 @@ type DelegatedFactStore
         | ReadFrom.DelegateTable(d, imported) -> return! populationFromTable scope d imported q
     }
 
+    // The quote the delegated tables recorded under `factId` in the read's
+    // scope, if any; a record that cannot be read is a fault.
+    let quote (scope: ResolvedScope) (factId: string) : Async<Fact option> = async {
+        if List.isEmpty delegates then
+            return None
+        else
+            match! tables.Quote(scope.ScopeId, factId) with
+            | Ok quote -> return quote
+            | Error fault -> return raise (FactStoreFault fault)
+    }
+
     let get (scope: ResolvedScope) (factId: string) : Async<Fact option> = async {
         match! innerGet scope factId with
         | Some fact -> return Some fact
-        | None ->
-            if List.isEmpty delegates then
-                return None
-            else
-                match! tables.Quote(scope.ScopeId, factId) with
-                | Ok quote -> return quote
-                | Error fault -> return raise (FactStoreFault fault)
+        | None -> return! quote scope factId
     }
 
+    // The inner store's chain is the chain. An empty one is answered with a
+    // quote only when the inner store does not hold the fact: a fact it holds
+    // and cannot chain (a row off its lineage, or one minted before its table
+    // was delegated and since damaged) stays unchained, so it is never judged
+    // current for having been found by id.
     let chain (scope: ResolvedScope) (factId: string) : Async<Fact list> = async {
         match! innerChain scope factId with
         | [] ->
-            match! get scope factId with
-            | Some quote -> return [ quote ]
-            | None -> return []
+            match! innerGet scope factId with
+            | Some _ -> return []
+            | None ->
+                let! quoted = quote scope factId
+                return Option.toList quoted
         | found -> return found
     }
 
