@@ -698,6 +698,32 @@ let private seamCases environment =
                 |> Async.AwaitTask
         }
 
+        testCaseAsync "a call made from inside another request leaves that request's context alone"
+        <| async {
+            do!
+                withDeployment environment (fun d -> task {
+                    let accessor = d.App.Services.GetRequiredService<IHttpContextAccessor>()
+                    let outer = DefaultHttpContext()
+                    accessor.HttpContext <- outer
+
+                    try
+                        let ctx = ownContext (call openModule "alice") null
+                        do! d.Host.Invoke ctx
+
+                        expectServedAs $"inner call, {environment}" "alice" {
+                            Status = ctx.Response.StatusCode
+                            Body = bodyOf ctx
+                        }
+
+                        Expect.isTrue
+                            (Object.ReferenceEquals(accessor.HttpContext, outer))
+                            "the outer request still reads its own context"
+                    finally
+                        accessor.HttpContext <- null
+                })
+                |> Async.AwaitTask
+        }
+
         testCaseAsync "Google's bridge gives the framework's RequestServices back"
         <| async {
             do!

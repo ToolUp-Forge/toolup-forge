@@ -16,8 +16,9 @@ hosting (`ServerApp.run`) was not affected in this way.
 - **`IServerHost.Invoke` runs each call in a request scope of its own.** `RequestServices` is a fresh scope of
   the app's container for the call, and the app's `IHttpContextAccessor` reads the call's context, as under
   Kestrel. A scoped service, the caller's `AccessContext` among them, is resolved for that call only and
-  disposed when the call ends. When `Invoke`'s task completes, `RequestServices` and the accessor hold what
-  the caller had before, and the response the pipeline wrote is on the context. In a Development
+  disposed when the call ends. When `Invoke`'s task completes, `RequestServices` holds what the caller had
+  before, and the response the pipeline wrote is on the context. A call made from inside another request
+  leaves that request's context and accessor alone. In a Development
   environment, where the container validates scopes, the serverless hosts now serve requests rather than
   failing to resolve a scoped service from the root provider.
 - **The module gate refuses a request with no access context.** A guarded module API answers such a request
@@ -63,4 +64,6 @@ or compose the scope-resolution middleware with an auth provider, as a deploymen
 ## Not changed
 
 The response callbacks (`Response.OnStarting` / `OnCompleted`) run as the host's own context runs them; this
-version does not change how the adapters build or read the response.
+version does not change how the adapters build or read the response. A callback the Google framework runs after
+`Invoke` has returned no longer finds the app's services on `RequestServices`: one of your own that needs a
+service takes it from `IServerHost.App`, or resolves it before the callback runs.

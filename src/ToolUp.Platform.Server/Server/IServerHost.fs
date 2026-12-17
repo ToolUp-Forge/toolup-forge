@@ -5,6 +5,9 @@ namespace ToolUp.Platform.Compose
 
 open ToolUp.Platform
 
+open System
+open System.Diagnostics
+open System.Threading
 open System.Threading.Tasks
 open Microsoft.AspNetCore.Builder
 open Microsoft.AspNetCore.Http
@@ -76,10 +79,11 @@ type IServerHost =
     /// does: `RequestServices` is a fresh scope of the app's container and
     /// the app's `IHttpContextAccessor` reads `ctx`, so a scoped service
     /// (the caller's `AccessContext` among them) is resolved for this
-    /// call only. When the task completes, `RequestServices` and the
-    /// accessor are what the caller had before the call, and the scope is
-    /// disposed; the response the pipeline wrote stays on `ctx`. The
-    /// caller does not set `RequestServices` itself.
+    /// call only. When the task completes, `RequestServices` are the
+    /// caller's again and the scope is disposed; the response the pipeline
+    /// wrote stays on `ctx`. The caller does not set `RequestServices`
+    /// itself. A call made from inside another request leaves that
+    /// request's context and accessor alone.
     ///
     /// The adapter is responsible for calling `Host.StartAsync()`
     /// once at cold-start so any non-Kestrel `IHostedService`s
@@ -105,9 +109,9 @@ type IServerHost =
 module ServerHost =
 
     /// Run `pipeline` for `ctx` in a request scope from `scopes`, with
-    /// `accessor` (when the app registers one) reading `ctx`. Whatever the
-    /// caller had in `RequestServices` and in the accessor is put back
-    /// when the pipeline completes, before the scope is disposed. The
+    /// `accessor` (when the app registers one) reading `ctx`. When the
+    /// pipeline completes, the caller's `RequestServices` are put back and
+    /// the accessor reads nothing, before the scope is disposed. The
     /// accessor is left alone when it already reads `ctx` (a host that
     /// runs its own ASP.NET Core pipeline and registers the accessor).
     let private invokeInRequestScope
@@ -120,21 +124,38 @@ module ServerHost =
             use scope = scopes.CreateAsyncScope()
             let callerServices = ctx.RequestServices
 
-            let replacedAccessor =
+            let unset =
                 accessor
                 |> Option.filter (fun a -> not (obj.ReferenceEquals(a.HttpContext, ctx)))
-                |> Option.map (fun a -> a, a.HttpContext)
 
             try
                 ctx.RequestServices <- scope.ServiceProvider
-                replacedAccessor |> Option.iter (fun (a, _) -> a.HttpContext <- ctx)
+                unset |> Option.iter (fun a -> a.HttpContext <- ctx)
                 do! pipeline.Invoke ctx
             finally
                 ctx.RequestServices <- callerServices
-
-                replacedAccessor
-                |> Option.iter (fun (a, callerContext) -> a.HttpContext <- callerContext)
+                unset |> Option.iter (fun a -> a.HttpContext <- null)
         }
+
+    /// Start `run` on an execution context of its own, keeping the current
+    /// trace. Assigning the accessor clears the context it read before for
+    /// every flow that shares it, so a call made from inside another
+    /// request must not share that request's flow.
+    let private onItsOwnFlow (run: unit -> Task) : Task =
+        let activity = Activity.Current
+
+        let start () =
+            Task.Run(
+                Func<Task>(fun () ->
+                    Activity.Current <- activity
+                    run ())
+            )
+
+        if ExecutionContext.IsFlowSuppressed() then
+            start ()
+        else
+            use _ = ExecutionContext.SuppressFlow()
+            start ()
 
     /// Build a default `IServerHost` over a configured `WebApplication`.
     /// The `RequestDelegate` is built lazily on first `Invoke` so the
@@ -160,7 +181,12 @@ module ServerHost =
             member _.RunBlocking() = runBlocking ()
 
             member _.Invoke(ctx: HttpContext) : Task =
-                invokeInRequestScope scopes.Value accessor.Value pipeline.Value ctx
+                let run () =
+                    invokeInRequestScope scopes.Value accessor.Value pipeline.Value ctx
+
+                match accessor.Value |> Option.bind (fun a -> Option.ofObj a.HttpContext) with
+                | Some outer when not (obj.ReferenceEquals(outer, ctx)) -> onItsOwnFlow run
+                | _ -> run ()
         }
 
     /// Build a worker-only `IServerHost` over a configured
