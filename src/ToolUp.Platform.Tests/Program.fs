@@ -735,6 +735,7 @@ let private registeredTests =
         LineageDurabilityTests.tests
         AuditCallSiteFireAndForgetTests.tests
         FileApiMountTests.tests
+        FileApiMountTests.servedSurfaceTests
         StreamAuthBothSignInsTests.tests
         DeliveryTriggerTests.tests
         ToleranceTriggerTests.tests
