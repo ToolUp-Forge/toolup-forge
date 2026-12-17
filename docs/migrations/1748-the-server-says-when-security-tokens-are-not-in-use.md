@@ -1,8 +1,8 @@
-# Migration — Phase 1748: the server says when security tokens are not in use
+# The server says when security tokens are not in use
 
-> **Valid as of SDK 0.52.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+> **Valid as of SDK 0.53.0.** This page records the release it shipped in; it is not rewritten as the API moves.
 
-**Status:** additive. No public type, member or signature moves. Ships in the release after 0.52.0.
+**Status:** additive. No public type, member or signature moves. Ships in 0.53.0.
 
 **Affected:** a deployment without security hardening (`NoSecurityHardening`, the default) whose app has a
 sign-in. A hardened deployment, and an anonymous-only one, behave exactly as before.
