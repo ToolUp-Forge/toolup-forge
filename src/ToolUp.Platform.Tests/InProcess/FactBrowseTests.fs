@@ -711,6 +711,27 @@ let private tableTests =
                 "the trigger the writer stamps is the one the browse surface reads"
         }
 
+        test "a fact opened below its lineage's head reads superseded, and stale under UntilSuperseded" {
+            let w = world ()
+            run w [ row "acme" "a1" 10m ] |> ignore
+            run w [ row "acme" "a1" 15m ] |> ignore
+
+            let current =
+                revenueFacts w |> List.find (fun f -> f.Value = KernelFixtures.scalar 15m)
+
+            let head = ok "head" (FactBrowseHandler.getFact w.Deps w.Scope "u" current.FactId)
+            Expect.isFalse head.Superseded "the head is not superseded"
+            Expect.equal head.Row.Freshness "fresh" "the head of an UntilSuperseded metric is fresh"
+
+            let earlier =
+                ok "earlier" (FactBrowseHandler.getFact w.Deps w.Scope "u" head.Chain.Head.FactId)
+
+            Expect.equal earlier.Row.Rendering "10" "the value the head superseded"
+            Expect.isTrue earlier.Superseded "a later fact supersedes it"
+            Expect.equal earlier.Row.Freshness "stale" "a superseded fact never reads fresh"
+            Expect.equal (earlier.Chain |> List.map _.Rendering) [ "15" ] "its chain names the value that superseded it"
+        }
+
         test "one fact names the input its run was computed from (Phase 994)" {
             let w = world ()
             let input = "sha256:" + String('c', 64)

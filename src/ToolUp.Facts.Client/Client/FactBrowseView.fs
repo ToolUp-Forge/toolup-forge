@@ -811,6 +811,12 @@ let private factPanel (fact: Load<FactDetailView>) (dispatch: Msg -> unit) =
                         linkButton "Close" (fun () -> dispatch CloseFact)
                     ]
                 ]
+                if f.Superseded then
+                    Html.p [
+                        prop.className "text-xs text-amber-800 bg-amber-50 border border-amber-100 rounded p-2"
+                        prop.text
+                            "Superseded: a later value was asserted for this subject, metric and period. This value is kept for its provenance, and the current one is in the chain below."
+                    ]
                 line "Subject" f.Row.Subject
                 line "Metric" f.Metric
                 line "Value" f.Row.Rendering
@@ -829,6 +835,12 @@ let private factPanel (fact: Load<FactDetailView>) (dispatch: Msg -> unit) =
                 line "Input hashes" (String.concat ", " f.InputHashes)
                 line "Fact id" f.Row.FactId
                 sectionHeading "Supersession chain"
+                if f.Superseded then
+                    Html.p [
+                        prop.className "text-sm text-gray-500"
+                        prop.text
+                            "The other values asserted for this subject, metric and period, newest first: those asserted after this one supersede it."
+                    ]
                 if List.isEmpty f.Chain && f.ChainWithheldCount = 0 then
                     Html.p [
                         prop.className "text-sm text-gray-500 italic"
@@ -848,7 +860,13 @@ let private factPanel (fact: Load<FactDetailView>) (dispatch: Msg -> unit) =
                                      monoCell step.FactId
                                  ]
                              ]))
-                withheldNote f.ChainWithheldCount [] "earlier values are"
+                withheldNote
+                    f.ChainWithheldCount
+                    []
+                    (if f.Superseded then
+                         "other values in its chain are"
+                     else
+                         "earlier values are")
             ]
         ]
 

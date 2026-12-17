@@ -328,6 +328,61 @@ let private modelTests =
 
 // ─── Pages ───────────────────────────────────────────────────────────
 
+/// A fact opened by id, asserted on `asOf`, with one later or earlier value
+/// beside it in its chain and one more withheld.
+let private openedFact (superseded: bool) : FactDetailView =
+    let asOf = DateTime(2026, 9, 4, 0, 0, 0, DateTimeKind.Utc)
+
+    let row: FactRowView = {
+        Rank = 0
+        FactId = "f-opened"
+        Subject = "product/acme>a1"
+        SubjectPath = [ "acme"; "a1" ]
+        Rendering = "10"
+        PeriodFrom = DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc)
+        PeriodTo = DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc)
+        PeriodLabel = Some "2026-09"
+        AsOf = asOf
+        Freshness = if superseded then "stale" else "fresh"
+    }
+
+    let other: FactChainEntry = {
+        FactId = "f-other"
+        Rendering = "15"
+        AsOf = if superseded then asOf.AddDays 1.0 else asOf.AddDays -1.0
+        Method = "computed"
+        Supersedes = if superseded then Some "f-opened" else None
+    }
+
+    {
+        Row = row
+        Metric = "revenue"
+        Disclosure = "internal"
+        Method = "computed"
+        TableId = Some "prices"
+        RunId = Some "run-1"
+        ResultRef = None
+        InputHashes = []
+        TriggerRef = None
+        Chain = [ other ]
+        ChainWithheldCount = 1
+        Superseded = superseded
+    }
+
+let private factPanelOf (fact: FactDetailView) : string =
+    ViewMount.mount (
+        FactBrowseView.RowsPage
+            {
+                empty with
+                    SelectedTable = Some "prices"
+                    Detail = Loaded(detail "prices")
+                    RowQuery = Some(defaultRowQuery "prices" "elasticity")
+                    Rows = Loaded emptyRowPage
+                    Fact = Loaded fact
+            }
+            noop
+    )
+
 let private pageTests =
     testList "fact browse pages" [
         treeCase "the tables page states that no table is declared"
@@ -419,6 +474,24 @@ let private pageTests =
 
             let markup = ViewMount.mount (FactBrowseView.RowsPage model noop)
             Expect.isTrue (markup.Contains "reporting path") "bulk extraction is an export, and the page says so"
+
+        testCase "a fact opened below its lineage's head is labelled superseded, and its chain worded so"
+        <| fun _ ->
+            let markup = factPanelOf (openedFact true)
+            Expect.isTrue (markup.Contains "Superseded:") "the opened fact is labelled superseded"
+            Expect.isTrue (markup.Contains "supersede it") "the chain says which values supersede it"
+
+            Expect.isTrue
+                (markup.Contains "1 other values in its chain are withheld")
+                "a withheld step is not called an earlier value"
+
+            Expect.isFalse (markup.Contains "earlier values are") "never worded as if the opened fact were the head"
+
+        testCase "the head of its lineage keeps the earlier-values wording and no superseded label"
+        <| fun _ ->
+            let markup = factPanelOf (openedFact false)
+            Expect.isFalse (markup.Contains "Superseded:") "the head is not labelled superseded"
+            Expect.isTrue (markup.Contains "1 earlier values are withheld") "its withheld steps are earlier values"
 
         treeCase "the run history holds the page it shows while another is read"
         <| fun _ ->
