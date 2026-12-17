@@ -672,7 +672,7 @@ let private PlatformLibraryPanel (model: Model) (dispatch: Msg -> unit) =
     | ApiServed.NotServed ->
         Html.div [
             prop.className "p-6 space-y-6"
-            prop.children [ heading; StateViews.noticeStatic (Notice.Info msgs.NotServed) ]
+            prop.children [ heading; StateViews.noData msgs.NotServed ]
         ]
     | ApiServed.Served
     | ApiServed.NotKnown ->

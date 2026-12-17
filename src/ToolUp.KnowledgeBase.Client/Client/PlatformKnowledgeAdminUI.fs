@@ -352,9 +352,7 @@ let private view (model: Model) (ctx: RenderContext<Msg>) : PageContent =
         PageContent.SplitPanel(
             Html.div [
                 prop.className "p-4"
-                prop.children [
-                    StateViews.noticeStatic (Notice.Info ctx.Messages.KnowledgeBase.PlatformLibrary.NotServed)
-                ]
+                prop.children [ StateViews.noData ctx.Messages.KnowledgeBase.PlatformLibrary.NotServed ]
             ],
             Html.none
         )
