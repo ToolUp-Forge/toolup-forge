@@ -1032,13 +1032,15 @@ ToolUp.Platform.Compose.ComposeEncryption.applyEncryptionDecorator(ToolUp.Platfo
 ToolUp.Platform.Compose.ComposeEncryption.registerEncryptionResolver(Microsoft.Extensions.DependencyInjection.IServiceCollection, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.BlobEncryption+IBlobEncryptionKeyResolver]) : System.Void
 ToolUp.Platform.Compose.ComposeEncryption.wirePerScopeResolverToNotificationChannel(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.BlobEncryption+IBlobEncryptionKeyResolver], ToolUp.Platform.INotificationChannel, ToolUp.Platform.Infra.DegradedCapabilities+DegradedCapabilityRegistry, ToolUp.Platform.ILogger) : System.Void
 ToolUp.Platform.Compose.ComposeExtensions (class)
-ToolUp.Platform.Compose.ComposeExtensions..ctor(Microsoft.FSharp.Collections.FSharpList`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, System.Threading.Tasks.Task`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.AspNetCore.Http.HttpContext]]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, System.Threading.Tasks.Task`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.AspNetCore.Http.HttpContext]]]]], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.Extensions.DependencyInjection.IServiceCollection, Microsoft.Extensions.DependencyInjection.IServiceCollection]], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Builder.IApplicationBuilder, Microsoft.AspNetCore.Builder.IApplicationBuilder]], Microsoft.FSharp.Collections.FSharpList`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Builder.IApplicationBuilder, Microsoft.AspNetCore.Builder.IApplicationBuilder]])
+ToolUp.Platform.Compose.ComposeExtensions..ctor(Microsoft.FSharp.Collections.FSharpList`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, System.Threading.Tasks.Task`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.AspNetCore.Http.HttpContext]]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, System.Threading.Tasks.Task`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.AspNetCore.Http.HttpContext]]]]], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.DescribedHandler], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.Extensions.DependencyInjection.IServiceCollection, Microsoft.Extensions.DependencyInjection.IServiceCollection]], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Builder.IApplicationBuilder, Microsoft.AspNetCore.Builder.IApplicationBuilder]], Microsoft.FSharp.Collections.FSharpList`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Builder.IApplicationBuilder, Microsoft.AspNetCore.Builder.IApplicationBuilder]])
+ToolUp.Platform.Compose.ComposeExtensions.Described : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.DescribedHandler] { get }
 ToolUp.Platform.Compose.ComposeExtensions.Handlers : Microsoft.FSharp.Collections.FSharpList`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, System.Threading.Tasks.Task`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.AspNetCore.Http.HttpContext]]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, System.Threading.Tasks.Task`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.AspNetCore.Http.HttpContext]]]]] { get }
 ToolUp.Platform.Compose.ComposeExtensions.NotificationConsumers : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Platform.Compose.ComposeExtensions.PostMiddleware : Microsoft.FSharp.Collections.FSharpList`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Builder.IApplicationBuilder, Microsoft.AspNetCore.Builder.IApplicationBuilder]] { get }
 ToolUp.Platform.Compose.ComposeExtensions.PreMiddleware : Microsoft.FSharp.Collections.FSharpList`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Builder.IApplicationBuilder, Microsoft.AspNetCore.Builder.IApplicationBuilder]] { get }
 ToolUp.Platform.Compose.ComposeExtensions.ServiceConfig : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.Extensions.DependencyInjection.IServiceCollection, Microsoft.Extensions.DependencyInjection.IServiceCollection]] { get }
 ToolUp.Platform.Compose.ComposeExtensionsModule (class)
+ToolUp.Platform.Compose.ComposeExtensionsModule.addHandlers(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.DescribedHandler], ToolUp.Platform.Compose.ComposeExtensions) : ToolUp.Platform.Compose.ComposeExtensions
 ToolUp.Platform.Compose.ComposeExtensionsModule.empty : ToolUp.Platform.Compose.ComposeExtensions { get }
 ToolUp.Platform.Compose.ComposeHealthSmoke (class)
 ToolUp.Platform.Compose.ComposeHealthSmoke.registerFirstPartyCspContributors(Microsoft.Extensions.DependencyInjection.IServiceCollection, ToolUp.Platform.ServerConfig) : System.Void
@@ -1803,6 +1805,7 @@ ToolUp.Platform.Compose.Contribution.Owner : ToolUp.Platform.ComponentId { get }
 ToolUp.Platform.Compose.Contribution.Provides : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.SeamId] { get }
 ToolUp.Platform.Compose.Contribution.Requires : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.SeamId] { get }
 ToolUp.Platform.Compose.ContributionKind (class)
+ToolUp.Platform.Compose.ContributionKind.IsDescribedRoutes : System.Boolean { get }
 ToolUp.Platform.Compose.ContributionKind.IsHosted : System.Boolean { get }
 ToolUp.Platform.Compose.ContributionKind.IsMiddleware : System.Boolean { get }
 ToolUp.Platform.Compose.ContributionKind.IsRoutes : System.Boolean { get }
@@ -1810,6 +1813,8 @@ ToolUp.Platform.Compose.ContributionKind.IsService : System.Boolean { get }
 ToolUp.Platform.Compose.ContributionKind.IsStaged : System.Boolean { get }
 ToolUp.Platform.Compose.ContributionKind.IsValidator : System.Boolean { get }
 ToolUp.Platform.Compose.ContributionKind.Tag : System.Int32 { get }
+ToolUp.Platform.Compose.ContributionKind+DescribedRoutes (class)
+ToolUp.Platform.Compose.ContributionKind+DescribedRoutes.Item : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.DescribedHandler] { get }
 ToolUp.Platform.Compose.ContributionKind+Hosted (class)
 ToolUp.Platform.Compose.ContributionKind+Hosted.Item : ToolUp.Platform.Compose.BackgroundUnit { get }
 ToolUp.Platform.Compose.ContributionKind+Middleware (class)
@@ -1822,6 +1827,7 @@ ToolUp.Platform.Compose.ContributionKind+Service.Item : Microsoft.FSharp.Core.FS
 ToolUp.Platform.Compose.ContributionKind+Staged (class)
 ToolUp.Platform.Compose.ContributionKind+Staged.Item : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.Compose.Substrate, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.Extensions.DependencyInjection.IServiceCollection, Microsoft.Extensions.DependencyInjection.IServiceCollection]] { get }
 ToolUp.Platform.Compose.ContributionKind+Tags (class)
+ToolUp.Platform.Compose.ContributionKind+Tags.DescribedRoutes : System.Int32 (literal)
 ToolUp.Platform.Compose.ContributionKind+Tags.Hosted : System.Int32 (literal)
 ToolUp.Platform.Compose.ContributionKind+Tags.Middleware : System.Int32 (literal)
 ToolUp.Platform.Compose.ContributionKind+Tags.Routes : System.Int32 (literal)
@@ -1831,6 +1837,7 @@ ToolUp.Platform.Compose.ContributionKind+Tags.Validator : System.Int32 (literal)
 ToolUp.Platform.Compose.ContributionKind+Validator (class)
 ToolUp.Platform.Compose.ContributionKind+Validator.Item : ToolUp.Platform.ConfigValidation+IConfigValidator { get }
 ToolUp.Platform.Compose.ContributionModule (class)
+ToolUp.Platform.Compose.ContributionModule.describedRoutes(ToolUp.Platform.ComponentId, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.DescribedHandler]) : ToolUp.Platform.Compose.Contribution
 ToolUp.Platform.Compose.ContributionModule.hosted(ToolUp.Platform.ComponentId, ToolUp.Platform.Compose.BackgroundUnit) : ToolUp.Platform.Compose.Contribution
 ToolUp.Platform.Compose.ContributionModule.middleware(ToolUp.Platform.ComponentId, ToolUp.Platform.Compose.MiddlewarePosition, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Builder.IApplicationBuilder, Microsoft.AspNetCore.Builder.IApplicationBuilder]) : ToolUp.Platform.Compose.Contribution
 ToolUp.Platform.Compose.ContributionModule.provides(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.SeamId], ToolUp.Platform.Compose.Contribution) : ToolUp.Platform.Compose.Contribution
@@ -2109,6 +2116,14 @@ ToolUp.Platform.Compose.DeploymentVerificationReport.recordRead(System.IServiceP
 ToolUp.Platform.Compose.DeploymentVerificationReport.resolveEvidence(System.IServiceProvider) : ToolUp.Platform.Compose.IDeploymentVerificationEvidence
 ToolUp.Platform.Compose.DeploymentVerificationReport.run(System.IServiceProvider, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.DeploymentVerification+DeploymentVerificationReport]
 ToolUp.Platform.Compose.DeploymentVerificationReport.verdictDigest(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DeploymentVerification+ReportSection], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DeploymentVerification+NotProvedStatement]) : System.String
+ToolUp.Platform.Compose.DescribedHandler (class)
+ToolUp.Platform.Compose.DescribedHandler..ctor(Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, System.Threading.Tasks.Task`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.AspNetCore.Http.HttpContext]]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, System.Threading.Tasks.Task`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.AspNetCore.Http.HttpContext]]]], Microsoft.FSharp.Collections.FSharpList`1[System.Type])
+ToolUp.Platform.Compose.DescribedHandler.Apis : Microsoft.FSharp.Collections.FSharpList`1[System.Type] { get }
+ToolUp.Platform.Compose.DescribedHandler.Handler : Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, System.Threading.Tasks.Task`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.AspNetCore.Http.HttpContext]]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, System.Threading.Tasks.Task`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.AspNetCore.Http.HttpContext]]]] { get }
+ToolUp.Platform.Compose.DescribedHandlerModule (class)
+ToolUp.Platform.Compose.DescribedHandlerModule.api`1(Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, System.Threading.Tasks.Task`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.AspNetCore.Http.HttpContext]]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, System.Threading.Tasks.Task`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.AspNetCore.Http.HttpContext]]]]) : ToolUp.Platform.Compose.DescribedHandler
+ToolUp.Platform.Compose.DescribedHandlerModule.makeApi`1(Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, Api]) : ToolUp.Platform.Compose.DescribedHandler
+ToolUp.Platform.Compose.DescribedHandlerModule.route(Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, System.Threading.Tasks.Task`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.AspNetCore.Http.HttpContext]]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, System.Threading.Tasks.Task`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.AspNetCore.Http.HttpContext]]]]) : ToolUp.Platform.Compose.DescribedHandler
 ToolUp.Platform.Compose.DescriptorError (class)
 ToolUp.Platform.Compose.DescriptorError.IsUnfilledHoles : System.Boolean { get }
 ToolUp.Platform.Compose.DescriptorError.IsUnknownComponents : System.Boolean { get }

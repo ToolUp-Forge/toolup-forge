@@ -1758,6 +1758,7 @@ module ServerApp =
                 | Staged register ->
                     ServiceConfig.append (fun services -> register (Substrate.find services) services) acc
                 | Routes _
+                | DescribedRoutes _
                 | Validator _
                 | Middleware _ -> acc)
             app.Extensions.ServiceConfig
@@ -1801,12 +1802,25 @@ module ServerApp =
     /// answer, so what that answer names is what `withGuardedApi` mounted.
     let internal servedModuleApis
         (routes: ModuleRoutes list)
-        (appHandlers: HttpHandler list)
+        (extensions: ComposeExtensions)
         : PlatformApiHandler.ServedModuleApis =
+        let isDescribed (handler: HttpHandler) =
+            extensions.Described
+            |> List.exists (fun described -> obj.ReferenceEquals(described.Handler, handler))
+
+        let mounted (described: DescribedHandler) =
+            extensions.Handlers
+            |> List.exists (fun handler -> obj.ReferenceEquals(described.Handler, handler))
+
         {
             ByModule = routes |> List.map (fun r -> r.Module, r.Routes.Apis |> List.map _.Name)
+            AppApis =
+                extensions.Described
+                |> List.filter mounted
+                |> List.collect (fun described -> described.Apis |> List.map _.Name)
+                |> List.distinct
             Opaque =
-                not (List.isEmpty appHandlers)
+                not (List.forall isDescribed extensions.Handlers)
                 || routes |> List.exists (fun r -> r.UnreadHandlers > 0)
         }
 
@@ -1829,6 +1843,12 @@ module ServerApp =
                     app.Extensions.Handlers
                     @ pick (function
                         | Routes handlers -> handlers
+                        | DescribedRoutes described -> described |> List.map _.Handler
+                        | _ -> [])
+                Described =
+                    app.Extensions.Described
+                    @ pick (function
+                        | DescribedRoutes described -> described
                         | _ -> [])
                 PreMiddleware =
                     app.Extensions.PreMiddleware
@@ -4434,11 +4454,10 @@ module ServerApp =
                     (CompositionManifest.liveInterfaceTools inspectedManifest)
                     services)
 
-        // The module APIs the composition serves, for the
-        // accessible-modules answer. `contributed.Handlers` are the app-level
-        // handlers the composition cannot read (the provider-profile routes
-        // added below them are the platform's own).
-        let served = servedModuleApis app.ModuleClassifiedRoutes contributed.Handlers
+        // The APIs the composition serves, for the accessible-modules
+        // answer: the modules' and the described app-level handlers' (the
+        // provider-profile routes added below them are the platform's own).
+        let served = servedModuleApis app.ModuleClassifiedRoutes contributed
 
         let extensions = {
             withProviderProfileService with

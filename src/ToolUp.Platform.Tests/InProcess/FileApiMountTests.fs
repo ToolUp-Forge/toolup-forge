@@ -351,7 +351,7 @@ let private servedApisOf (root: JsonElement) : string list option =
 /// caller's `AccessContext`.
 let private observeComposition (config: ServerConfig) (register: IServiceCollection -> unit) (app: ServerApp) = async {
     let served =
-        ServerApp.servedModuleApis app.ModuleClassifiedRoutes (ServerApp.composedExtensions app).Handlers
+        ServerApp.servedModuleApis app.ModuleClassifiedRoutes (ServerApp.composedExtensions app)
 
     let config = {
         config with
@@ -611,19 +611,22 @@ let servedSurfaceTests =
                 "append through ComposeExtensions.addHandlers or Contribution.describedRoutes"
         }
 
-        test "module APIs: a caller learns only the APIs of modules they may open" {
+        test "module APIs: a caller learns the APIs of modules the guard admits it to, and the tiers' APIs" {
             let served: PlatformApiHandler.ServedModuleApis = {
                 ByModule = [ "Open", [ "OpenApi" ]; "Closed", [ "ClosedApi" ] ]
+                AppApis = [ "TierApi" ]
                 Opaque = false
             }
 
+            let admits moduleName = moduleName = "Open"
+
             Expect.equal
-                (PlatformApiHandler.ServedModuleApis.answerFor [ "Open" ] served)
-                (Some [ "OpenApi" ])
+                (PlatformApiHandler.ServedModuleApis.answerFor admits served)
+                (Some [ "OpenApi"; "TierApi" ])
                 "the closed module's API is never reported"
 
             Expect.equal
-                (PlatformApiHandler.ServedModuleApis.answerFor [ "Open" ] { served with Opaque = true })
+                (PlatformApiHandler.ServedModuleApis.answerFor admits { served with Opaque = true })
                 None
                 "opaque: not known"
         }

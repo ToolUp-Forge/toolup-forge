@@ -112,8 +112,8 @@ let private composeAlgorithms (options: AlgorithmsOptions) (app: ServerApp) : Se
         if options.ExposeCatalogApi then
             app
             |> ServerApp.addContribution (
-                Contribution.routes algorithmsCompanion [
-                    makeApi (fun (ctx: HttpContext) -> algorithmCatalogApi catalog ctx)
+                Contribution.describedRoutes algorithmsCompanion [
+                    DescribedHandler.makeApi (fun (ctx: HttpContext) -> algorithmCatalogApi catalog ctx)
                 ]
             )
         else

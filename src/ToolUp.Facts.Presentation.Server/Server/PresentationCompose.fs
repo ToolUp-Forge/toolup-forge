@@ -88,7 +88,10 @@ module PresentationCompose =
         | FeatureMode.Enabled ->
             let mounted = {
                 app with
-                    Extensions.Handlers = app.Extensions.Handlers @ [ PipelineAnsweringTool.handler ]
+                    Extensions =
+                        ComposeExtensions.addHandlers
+                            [ DescribedHandler.api<IPipelineBlockApi> PipelineAnsweringTool.handler ]
+                            app.Extensions
             }
 
             mounted, AIOptions.withAIAnsweringTools [ PipelineAnsweringTool.tool ] ai
@@ -119,7 +122,8 @@ module PresentationCompose =
         | FeatureMode.Enabled ->
             {
                 app with
-                    Extensions.Handlers = app.Extensions.Handlers @ [ PageRequestRoute.handler ]
+                    Extensions =
+                        ComposeExtensions.addHandlers [ DescribedHandler.route PageRequestRoute.handler ] app.Extensions
             }
             |> FactsCompose.addWithholdingSurface "the page requests" FactBrowse
             |> ServerApp.addContribution (Contribution.service owner PageRequestResolvers.register)

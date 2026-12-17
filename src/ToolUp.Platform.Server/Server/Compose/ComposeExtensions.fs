@@ -2,9 +2,46 @@ namespace ToolUp.Platform.Compose
 
 open ToolUp.Platform
 
+open System
 open Giraffe
 open Microsoft.AspNetCore.Builder
+open Microsoft.AspNetCore.Http
 open Microsoft.Extensions.DependencyInjection
+
+/// A route handler a component mounts at the application level, with what
+/// it serves: the typed remoting APIs it answers, by their record type, and
+/// none for a route that is not a remoting API (a stream, a page, a probe).
+/// A handler appended with its description is one the server can read: it
+/// tells a client which APIs the deployment serves
+/// (`AccessibleModulesResponse.ServedApis`). A handler appended without one
+/// (a deployment's own `ComposeExtensions.Handlers` entry or
+/// `Contribution.routes`) could serve any route, so that answer becomes
+/// "not known".
+[<NoEquality; NoComparison>]
+type DescribedHandler = {
+    Handler: HttpHandler
+    /// The remoting API record types the handler serves; empty for a route
+    /// that is not a remoting API.
+    Apis: Type list
+}
+
+[<RequireQualifiedAccess>]
+module DescribedHandler =
+    /// A route that serves no remoting API.
+    let route (handler: HttpHandler) : DescribedHandler = { Handler = handler; Apis = [] }
+
+    /// A handler that serves the remoting API `'Api`.
+    let api<'Api> (handler: HttpHandler) : DescribedHandler = {
+        Handler = handler
+        Apis = [ typeof<'Api> ]
+    }
+
+    /// The remoting API `factory` builds, mounted by `makeApi` and named by
+    /// the record type it returns.
+    let makeApi (factory: HttpContext -> 'Api) : DescribedHandler = {
+        Handler = RemotingHelpers.makeApi factory
+        Apis = [ typeof<'Api> ]
+    }
 
 /// Extension hook for companion packages (ToolUp.AI, future distributed
 /// task companions, etc.) to contribute handlers and DI services without
@@ -33,6 +70,10 @@ open Microsoft.Extensions.DependencyInjection
 /// which `ServerApp.run` folds after `ServiceConfig` with `ServiceConfig.append`.
 type ComposeExtensions = {
     Handlers: HttpHandler list
+    /// The entries of `Handlers` a component appended with what they serve
+    /// (`ComposeExtensions.addHandlers`). An entry of `Handlers` with no
+    /// description here is one the server cannot read.
+    Described: DescribedHandler list
     ServiceConfig: (IServiceCollection -> IServiceCollection) option
     NotificationConsumers: string list
     PreMiddleware: (IApplicationBuilder -> IApplicationBuilder) list
@@ -42,10 +83,20 @@ type ComposeExtensions = {
 module ComposeExtensions =
     let empty: ComposeExtensions = {
         Handlers = []
+        Described = []
         ServiceConfig = None
         NotificationConsumers = []
         PreMiddleware = []
         PostMiddleware = []
+    }
+
+    /// Append `handlers` to `Handlers`, in order, with what each serves. The
+    /// one way a component appends its routes, so every route it mounts can
+    /// be read.
+    let addHandlers (handlers: DescribedHandler list) (extensions: ComposeExtensions) : ComposeExtensions = {
+        extensions with
+            Handlers = extensions.Handlers @ (handlers |> List.map _.Handler)
+            Described = extensions.Described @ handlers
     }
 
 /// Phase 1052 — the one fold that appends a DI registration to a
@@ -92,8 +143,12 @@ type ContributionKind =
     /// configuration `run` composes.
     | Hosted of BackgroundUnit
     /// Routes, appended to the router after the consumer's
-    /// `ComposeExtensions.Handlers`, in plan order.
+    /// `ComposeExtensions.Handlers`, in plan order. The server cannot read
+    /// what they serve.
     | Routes of HttpHandler list
+    /// Routes with what each serves, appended in the same position as
+    /// `Routes`.
+    | DescribedRoutes of DescribedHandler list
     /// A startup preflight validator, run after the
     /// deployment's own (`ServerApp.withConfigValidator`), in plan order.
     | Validator of ConfigValidation.IConfigValidator
@@ -150,6 +205,11 @@ module Contribution =
 
     /// A `Routes` contribution: `owner` mounts `handlers`.
     let routes (owner: ComponentId) (handlers: HttpHandler list) : Contribution = ofKind owner (Routes handlers)
+
+    /// A `DescribedRoutes` contribution: `owner` mounts `handlers`, with what
+    /// each serves.
+    let describedRoutes (owner: ComponentId) (handlers: DescribedHandler list) : Contribution =
+        ofKind owner (DescribedRoutes handlers)
 
     /// A `Validator` contribution: `owner` adds a preflight check.
     let validator (owner: ComponentId) (check: ConfigValidation.IConfigValidator) : Contribution =

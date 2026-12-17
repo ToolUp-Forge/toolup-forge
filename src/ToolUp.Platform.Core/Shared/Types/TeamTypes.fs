@@ -209,18 +209,23 @@ type AccessibleModulesResponse = {
     /// re-curate), and the route guard renders a different denial for
     /// each. Folding them would collapse both to "not exposed to team".
     VisibilityProfile: ModuleVisibilityResolution option
-    /// The typed module APIs this deployment serves to this
+    /// The typed module and tier APIs this deployment serves to this
     /// caller, by route type name (the API record's type name, as in
     /// `/api/<name>/<method>`): every API a module records through
-    /// `ServerModule.withGuardedApi`, for the modules in `Accessible`.
+    /// `ServerModule.withGuardedApi` whose route guard admits the caller (its
+    /// module permission, not the team's navigation exposure), and every API
+    /// a composed tier mounts. The platform's own APIs, mounted in every
+    /// deployment (`TeamApi`, `AccessibilityApi` and the like), are not
+    /// listed.
     ///
-    /// `Some names` is a definite answer: an API not named is not served to
-    /// this caller, and a client makes no request for it. `None` is "not
-    /// known": the deployment composes a route handler the server cannot read
-    /// (`ServerModule.withHandlers`, an extension's handlers), which could
-    /// serve any route, or composed its routes without the fluent root, or the
-    /// caller is not signed in to a deployment that requires it. A client then
-    /// asks, as it always did.
+    /// `Some names` is a definite answer: a module or tier API not named is
+    /// not served to this caller, and a client makes no request for it.
+    /// `None` is "not known": the deployment composes a route handler the
+    /// server cannot read (`ServerModule.withHandlers`, or a handler of its
+    /// own in `ComposeExtensions.Handlers` or a `Routes` contribution), which
+    /// could serve any route, or composed its routes without the fluent root,
+    /// or the caller is not signed in to a deployment that requires it. A
+    /// client then asks, as it always did.
     ///
     /// It rides this response for the reason `VisibilityProfile` does: it is
     /// answered per caller, after sign-in, and changes on the same events.

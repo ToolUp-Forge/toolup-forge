@@ -229,10 +229,8 @@ let composeMcp (options: McpOptions) (app: ServerApp) : ServerApp =
 
         let baseExt = app.Extensions
 
-        let mergedExt: ComposeExtensions = {
-            baseExt with
-                Handlers = baseExt.Handlers @ [ McpHost.routes options.Options ]
-        }
+        let mergedExt =
+            ComposeExtensions.addHandlers [ DescribedHandler.route (McpHost.routes options.Options) ] baseExt
 
         { app with Extensions = mergedExt }
         |> ServerApp.addContribution (Contribution.service owner (McpOptions.services options))

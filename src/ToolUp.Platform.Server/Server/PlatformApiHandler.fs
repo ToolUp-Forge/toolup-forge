@@ -1068,31 +1068,39 @@ let computeAccessibleModules
         ServedApis = None
     }
 
-/// The typed module APIs a composition serves, as the fluent
-/// root composed them: each module's `ServerModule.withGuardedApi` route
-/// types, by route type name, and whether any route handler the composition
-/// cannot read is mounted (a module's `withHandlers`, an extension's or a
-/// contribution's handlers), which could serve any route. Registered in DI by
+/// The typed APIs a composition serves, as the fluent root composed them:
+/// each module's `ServerModule.withGuardedApi` route types and the APIs its
+/// described application-level handlers serve (`DescribedHandler`), by route
+/// type name, and whether any route handler the composition cannot read is
+/// mounted (a module's `withHandlers`, or an extension handler or `Routes`
+/// contribution appended without a description), which could serve any
+/// route. Registered in DI by
 /// `ServerApp`; a composition built without it registers none, and the answer
 /// is then "not known".
 type internal ServedModuleApis = {
     /// Each module's name, with the route type names its guarded APIs serve.
     ByModule: (string * string list) list
+    /// The route type names of the APIs the composition's own described
+    /// application-level handlers serve (a tier's APIs), which no module
+    /// guard gates.
+    AppApis: string list
     /// Whether a handler the composition cannot read is mounted.
     Opaque: bool
 }
 
 module internal ServedModuleApis =
-    /// What a caller who may open the modules `accessible` learns: the APIs
-    /// of those modules and of no other, or `None` ("not known") where an
-    /// opaque handler could serve a route too.
-    let answerFor (accessible: string list) (served: ServedModuleApis) : string list option =
+    /// What a caller learns: the APIs of the modules whose route guard admits
+    /// it (`admits`, the guard's own predicate) and the application-level
+    /// APIs, or `None` ("not known") where an opaque handler could serve a
+    /// route too.
+    let answerFor (admits: string -> bool) (served: ServedModuleApis) : string list option =
         if served.Opaque then
             None
         else
-            served.ByModule
-            |> List.filter (fun (moduleName, _) -> List.contains moduleName accessible)
-            |> List.collect snd
+            (served.ByModule
+             |> List.filter (fun (moduleName, _) -> admits moduleName)
+             |> List.collect snd)
+            @ served.AppApis
             |> List.distinct
             |> Some
 
@@ -1184,8 +1192,16 @@ let accessibilityApiHandler (config: ServerConfig) =
                         if DeploymentConfig.requiresAnyAuth config && AccessContext.isAnonymous accessCtx then
                             None
                         else
+                            // The route guard's own predicate, on the principal
+                            // the guard reads: navigation exposure is not an
+                            // authorization boundary, so it does not filter.
+                            let admits moduleName =
+                                match AccessContext.tryResolve ctx.RequestServices with
+                                | Some resolved -> AccessContext.canAccessModule moduleName resolved
+                                | None -> true
+
                             match ctx.RequestServices.GetService(typeof<ServedModuleApis>) with
-                            | :? ServedModuleApis as served -> ServedModuleApis.answerFor response.Accessible served
+                            | :? ServedModuleApis as served -> ServedModuleApis.answerFor admits served
                             | _ -> None
 
                     return {

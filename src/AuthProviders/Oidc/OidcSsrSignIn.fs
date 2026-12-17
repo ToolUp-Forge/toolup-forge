@@ -592,10 +592,10 @@ let withInteractiveSignInPage
 
     {
         app with
-            Extensions = {
-                app.Extensions with
-                    Handlers = app.Extensions.Handlers @ [ routesWithPage page http config ]
-            }
+            Extensions =
+                ComposeExtensions.addHandlers
+                    [ DescribedHandler.route (routesWithPage page http config) ]
+                    app.Extensions
     }
     |> ServerApp.addServiceConfig registerSignIn
 

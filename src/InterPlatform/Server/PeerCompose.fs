@@ -2015,7 +2015,9 @@ let private composePeer (options: PeerOptions) (app: ServerApp) : ServerApp =
                 withFusion
 
         app
-        |> ServerApp.addContribution (Contribution.routes owner [ JsonRpcPeerHost.routes ])
+        |> ServerApp.addContribution (
+            Contribution.describedRoutes owner [ DescribedHandler.route JsonRpcPeerHost.routes ]
+        )
         |> ServerApp.addContribution (Contribution.service owner peerServiceConfig)
         |> ServerApp.withAuditEvents (AuditEventFamily.registration PeerAuditEvents.PeerAuditEvent.family)
 

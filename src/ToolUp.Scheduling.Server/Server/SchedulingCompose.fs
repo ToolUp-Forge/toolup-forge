@@ -241,7 +241,9 @@ let private composeScheduling (options: SchedulingOptions) (app: ServerApp) : Se
 
     // 4. Contribute the route and the registrations.
     withEntities
-    |> ServerApp.addContribution (Contribution.routes schedulingCompanion [ schedulingApiHandler ])
+    |> ServerApp.addContribution (
+        Contribution.describedRoutes schedulingCompanion [ DescribedHandler.api<ISchedulingApi> schedulingApiHandler ]
+    )
     |> ServerApp.addContribution (Contribution.service schedulingCompanion schedulingServiceConfig)
 
 /// **Sets** the scheduling companion: the booking entities, scheduler,
