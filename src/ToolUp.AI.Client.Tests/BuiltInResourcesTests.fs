@@ -307,6 +307,12 @@ let private knowledgeAdminTests =
                 [ PlatformKnowledgeAdminUI.RefreshDocs ]
                 "one re-read")
 
+        testCase "a deployment with no platform library says so plainly, not as a success (Phase 1442)" (fun () ->
+            Expect.equal
+                MessageCatalog.english.KnowledgeBase.PlatformLibrary.NotServed
+                "No Platform Library is available here."
+                "the notice text")
+
         testCase "where the deployment serves no platform library, it neither reads nor listens (Phase 1442)" (fun () ->
             let m, steps = PlatformKnowledgeAdminUI.init (servingContext (Some []))
 

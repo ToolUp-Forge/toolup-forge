@@ -343,45 +343,170 @@ let private servedApisOf (root: JsonElement) : string list option =
         Some(names (value.GetProperty("Fields").[0]))
     | other -> failtestf "unexpected ServedApis shape: %s" (other.GetRawText())
 
-/// A composition of the probe module, through the real `ServerApp.addModule`:
-/// with or without its typed API, and with or without a handler the
-/// composition cannot read. Returns what the accessible-modules answer names
-/// and whether the probe API's route resolves.
-let private observeModuleApis (config: ServerConfig) (withApi: bool) (withOpaque: bool) = async {
-    let probe =
-        ServerModule.create "Probe"
-        |> fun m ->
-            if withApi then
-                m |> ServerModule.withGuardedApi (fun _ -> probeApi)
-            else
-                m
-        |> fun m ->
-            if withOpaque then
-                m |> ServerModule.withHandlers [ route "/probe/raw" >=> text "raw" ]
-            else
-                m
-
-    let app = ServerApp.empty |> ServerApp.addModule probe
-    let served = ServerApp.servedModuleApis app.ModuleClassifiedRoutes []
+/// What a client of `app` sees: the accessible-modules answer's
+/// `ServedApis`, and the status of a POST to the probe API's route.
+/// `ServedModuleApis` is built as `ServerApp.run` builds it, from the module
+/// routes and the composed extensions (the tiers' and the deployment's own
+/// handlers); `register` adds what else the host registers, such as the
+/// caller's `AccessContext`.
+let private observeComposition (config: ServerConfig) (register: IServiceCollection -> unit) (app: ServerApp) = async {
+    let served =
+        ServerApp.servedModuleApis app.ModuleClassifiedRoutes (ServerApp.composedExtensions app).Handlers
 
     let config = {
         config with
             ModuleNames = app.ModuleNames
     }
 
-    let register (services: IServiceCollection) =
+    let registerAll (services: IServiceCollection) =
         services.AddSingleton<PlatformApiHandler.ServedModuleApis>(served) |> ignore
+        register services
 
     let! results =
-        postAllWith register (composedRouterWith config app.Handlers [] NoNotifications) [ accessiblePath; probePath ]
+        postAllWith registerAll (composedRouterWith config app.Handlers [] NoNotifications) [
+            accessiblePath
+            probePath
+        ]
 
     match results with
-    | [ (accessStatus, accessBody); (probeStatus, _) ] ->
+    | [ (accessStatus, accessBody); probe ] ->
         Expect.equal accessStatus HttpStatusCode.OK "AccessibilityApi is always mounted"
         use doc = JsonDocument.Parse accessBody
-        return servedApisOf doc.RootElement, probeStatus <> HttpStatusCode.NotFound
+        return servedApisOf doc.RootElement, probe
     | other -> return failtestf "expected two responses, got %A" other
 }
+
+/// Whether the probe route's guard refused the caller. The guard asks for a
+/// 403; the response carries its refusal either way, so the refusal is read
+/// from the status or the message.
+let private refused (status: HttpStatusCode, body: string) =
+    status = HttpStatusCode.Forbidden || body.Contains "Access denied to module"
+
+/// The probe module: with or without its typed API, and with or without a
+/// handler the composition cannot read.
+let private probeModule (withApi: bool) (withOpaque: bool) =
+    ServerModule.create "Probe"
+    |> fun m ->
+        if withApi then
+            m |> ServerModule.withGuardedApi (fun _ -> probeApi)
+        else
+            m
+    |> fun m ->
+        if withOpaque then
+            m |> ServerModule.withHandlers [ route "/probe/raw" >=> text "raw" ]
+        else
+            m
+
+/// A composition of the probe module, through the real `ServerApp.addModule`.
+/// Returns what the accessible-modules answer names and whether the probe
+/// API's route resolves.
+let private observeModuleApis (config: ServerConfig) (withApi: bool) (withOpaque: bool) = async {
+    let! named, (probeStatus, _) =
+        ServerApp.empty
+        |> ServerApp.addModule (probeModule withApi withOpaque)
+        |> observeComposition config ignore
+
+    return named, probeStatus <> HttpStatusCode.NotFound
+}
+
+/// The probe module with its API, observed by a caller whose `AccessContext`
+/// is `access`.
+let private observeAs (access: AccessContext) =
+    ServerApp.empty
+    |> ServerApp.addModule (probeModule true false)
+    |> observeComposition ServerConfig.defaults (fun services -> services.AddSingleton<AccessContext>(access) |> ignore)
+
+let private teamMember (permissions: ModulePermissions) =
+    AccessContext.ofSubject permissions (TeamMember("member", "team"))
+
+/// A platform administrator viewing a team that hides the probe module from
+/// its navigation.
+let private adminOfTeamHidingProbe = {
+    teamMember ModulePermissions.Unrestricted with
+        ModuleExposure = Map [ "Probe", ModuleExposure.Hidden ]
+        PlatformRole = Some PlatformRole.PlatformAdmin
+}
+
+/// The callers the law is checked over.
+let private callers: (string * AccessContext) list = [
+    "a platform admin, the hosting module hidden", adminOfTeamHidingProbe
+    "a member with every module", teamMember ModulePermissions.Unrestricted
+    "a member with no module", teamMember ModulePermissions.none
+    "a member granted the module", teamMember (ModulePermissions.Restricted(Map [ "Probe", [ ModulePermission.Read ] ]))
+    "a member granted another module",
+    teamMember (ModulePermissions.Restricted(Map [ "Other", [ ModulePermission.Read ] ]))
+    "a member, the module unavailable to the team",
+    {
+        teamMember ModulePermissions.Unrestricted with
+            ModuleExposure = Map [ "Probe", ModuleExposure.Unavailable ]
+    }
+]
+
+/// The Knowledge Base as a deployment composes it: the RAG tier (and the AI
+/// tier beneath it), the Knowledge Base module with or without its Platform
+/// Library API, and the dev usage endpoint.
+let private knowledgeBaseDeployment (withLibrary: bool) =
+    let config = {
+        ServerConfig.defaults with
+            EnableDevEndpoints = true
+    }
+
+    let rag =
+        ToolUp.RAG.RAGCompose.RagOptions.create
+            HostedServiceGateTests.stubAiFactory
+            HostedServiceGateTests.stubProviderProfile
+            HostedServiceGateTests.embedder
+
+    let knowledgeBase =
+        ServerModule.create "KnowledgeBase"
+        |> fun m ->
+            if withLibrary then
+                m
+                |> ServerModule.withGuardedApi KnowledgeBase.ServerPlatformAdmin.platformKnowledgeApi
+            else
+                m
+
+    ServerApp.empty
+    |> ServerApp.withConfig config
+    |> ToolUp.RAG.RAGCompose.withRAG rag
+    |> ServerApp.addModule knowledgeBase
+    |> KnowledgeBase.ServerUploadPolicy.withKnowledgeUsageEndpoint
+
+let private libraryApi = "IPlatformKnowledgeApi"
+
+/// Source files under `src/` that append to the router outside the one
+/// builder that records what each handler serves.
+let private rawAppends () : string list =
+    let srcRoot =
+        System.IO.Path.Combine(ToolUp.Platform.Tests.Contracts.ArchitectureFitness.repoRoot (), "src")
+
+    let rawAppend =
+        System.Text.RegularExpressions.Regex(@"(Extensions\.Handlers|baseExt\w*\.Handlers)\s*@|Contribution\.routes\s")
+
+    // The extension record's own builder and the composition fold that
+    // reads it, and the tests.
+    let exempt (path: string) =
+        let file = System.IO.Path.GetFileName path
+
+        file = "ComposeExtensions.fs"
+        || file = "ServerApp.fs"
+        || path.Contains("Tests")
+        || ToolUp.Platform.Tests.Contracts.ArchitectureFitness.isGeneratedPath path
+        || ToolUp.Platform.Tests.Contracts.ArchitectureFitness.isPrunedPath path
+
+    System.IO.Directory.EnumerateFiles(srcRoot, "*.fs", System.IO.SearchOption.AllDirectories)
+    |> Seq.filter (fun path -> not (exempt path))
+    |> Seq.filter (fun path ->
+        let source = System.IO.File.ReadAllText path
+        // A doc comment may name the API it replaces.
+        let code =
+            source.Split('\n')
+            |> Array.filter (fun line -> not (line.TrimStart().StartsWith "//"))
+            |> String.concat "\n"
+
+        rawAppend.IsMatch code)
+    |> Seq.map (fun path -> System.IO.Path.GetRelativePath(srcRoot, path))
+    |> List.ofSeq
 
 [<Tests>]
 let servedSurfaceTests =
@@ -431,6 +556,59 @@ let servedSurfaceTests =
 
             let! named, _ = observeModuleApis signInRequired true false
             Expect.isNone named "nothing about the deployment's module APIs before sign-in"
+        }
+
+        testAsync "module APIs: an admin viewing a team that hides the hosting module is named the API" {
+            let! named, probe = observeAs adminOfTeamHidingProbe
+            Expect.isFalse (refused probe) "the route admits the admin"
+            Expect.equal named (Some [ "ProbeLibraryApi" ]) "so the answer names it: exposure is not authorization"
+        }
+
+        testAsync "module APIs: a caller without permission is not named the API" {
+            let! named, probe = observeAs (teamMember ModulePermissions.none)
+            Expect.isTrue (refused probe) "the route refuses the caller"
+            Expect.equal named (Some []) "and the answer does not name it"
+        }
+
+        testAsync "module APIs: for every caller, named equals 'the route does not refuse this caller'" {
+            for label, access in callers do
+                let! named, probe = observeAs access
+                let isNamed = named |> Option.exists (List.contains "ProbeLibraryApi")
+                Expect.equal isNamed (not (refused probe)) label
+        }
+
+        testAsync "tiers: a Knowledge Base deployment without the library gets a definite answer that leaves it out" {
+            let! named, _ = knowledgeBaseDeployment false |> observeComposition ServerConfig.defaults ignore
+            Expect.isSome named "the RAG and AI tiers' routes are described, so the answer is known"
+            Expect.isFalse (named.Value |> List.contains libraryApi) "and the library is not served"
+        }
+
+        testAsync "tiers: a Knowledge Base deployment with the library is named it, and the tier's own APIs" {
+            let! named, _ = knowledgeBaseDeployment true |> observeComposition ServerConfig.defaults ignore
+            Expect.isSome named "known"
+            Expect.contains named.Value libraryApi "the library"
+            Expect.contains named.Value "AISettingsApi" "a tier API, named by its record type"
+        }
+
+        testAsync "tiers: a handler the deployment itself appends makes the answer 'not known'" {
+            let consumerRaw = route "/consumer/raw" >=> text "raw"
+
+            let! named, _ =
+                ServerApp.empty
+                |> ServerApp.withExtensions {
+                    ComposeExtensions.empty with
+                        Handlers = [ consumerRaw ]
+                }
+                |> ServerApp.addModule (probeModule true false)
+                |> observeComposition ServerConfig.defaults ignore
+
+            Expect.isNone named "the server cannot read it"
+        }
+
+        test "tiers: no forge source appends a handler without what it serves" {
+            Expect.isEmpty
+                (rawAppends ())
+                "append through ComposeExtensions.addHandlers or Contribution.describedRoutes"
         }
 
         test "module APIs: a caller learns only the APIs of modules they may open" {
