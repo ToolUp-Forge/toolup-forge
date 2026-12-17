@@ -132,14 +132,16 @@ let private storage (scopeId: string) : StorageScope = {
     Persist = true
 }
 
-/// A logger that keeps its warnings.
+/// A logger that keeps its warnings and its information lines.
 type DeliveryTriggerLogger() =
     let warnings = ConcurrentQueue<string>()
+    let infos = ConcurrentQueue<string>()
     member _.Warnings = warnings |> List.ofSeq
+    member _.Infos = infos |> List.ofSeq
 
     interface ILogger with
         member _.Debug _ = ()
-        member _.Info _ = ()
+        member _.Info message = infos.Enqueue message
         member _.Warn message = warnings.Enqueue message
         member _.Error(_, _) = ()
 
@@ -335,6 +337,7 @@ type DeliveryTriggerWorld(behaviour: SchedulerBehaviour option, delegated: bool)
     member _.Writer = writer
     member _.StoreOperations = counting.Operations
     member _.Warnings = logger.Warnings
+    member _.Infos = logger.Infos
     member _.Fired = scheduler |> Option.map _.Fired |> Option.defaultValue []
     member _.Serve(ctx: HttpContext) = current <- ctx
 
@@ -689,9 +692,11 @@ let private loadDay (world: DeliveryTriggerWorld) (n: int) (input: char) (revenu
         return ()
     })
 
-let private saidHistory (world: DeliveryTriggerWorld) =
-    world.Warnings
+let private historyLines (lines: string list) =
+    lines
     |> List.filter (fun w -> w.Contains Daily && w.Contains Orders && w.Contains "history load")
+
+let private saidHistory (world: DeliveryTriggerWorld) = historyLines world.Warnings
 
 let private historyTests =
     let writers = [ "the default writer", false; "the delegated writer", true ]
@@ -709,7 +714,12 @@ let private historyTests =
                     do! loadDay world n "0123456789ab".[n - 1] (decimal n)
 
                 Expect.isEmpty world.Fired "no loaded day enqueued a run"
-                Expect.hasLength (saidHistory world) days "each loaded day says it fired nothing, and why"
+                Expect.hasLength (saidHistory world) 1 "the load warns once, however many days it brings"
+
+                Expect.hasLength
+                    (historyLines world.Infos)
+                    days
+                    "each loaded day says at Information that it fired nothing, and why"
 
                 do! publishDay world (days + 1) 'c' (decimal (days + 1))
 
@@ -725,6 +735,14 @@ let private historyTests =
 
                 do! publishDay world 3 'f' 98m
                 Expect.hasLength world.Fired 2 "a loaded day restated afterwards fires nothing, as any earlier day"
+
+                do! loadDay world 2 '9' 97m
+                do! loadDay world 1 '8' 96m
+
+                Expect.hasLength
+                    (saidHistory world)
+                    2
+                    "a second load, after a delivery ended the first, warns once more"
             }
 
             testCaseAsync $"a history load costs the store what a delivery costs, over {name}"

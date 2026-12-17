@@ -1694,11 +1694,12 @@ let private historyTests =
             Expect.isEmpty world.Fired "no loaded day enqueued a run"
             Expect.equal world.Queries 0 "and none read the facts"
 
-            Expect.hasLength
-                (world.Warnings
-                 |> List.filter (fun w -> w.Contains Change && w.Contains Readings && w.Contains "history load"))
-                days
-                "each loaded day says why nothing was asked"
+            let saidHistory (lines: string list) =
+                lines
+                |> List.filter (fun w -> w.Contains Change && w.Contains Readings && w.Contains "history load")
+
+            Expect.hasLength (saidHistory world.Warnings) 1 "the load warns once, however many days it brings"
+            Expect.hasLength (saidHistory world.Infos) days "each loaded day says at Information why nothing was asked"
 
             do! deliver world (days + 1) 'c' [ "north", decimal (10 * (days + 1)) ]
 
