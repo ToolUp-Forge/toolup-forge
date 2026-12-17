@@ -21,8 +21,9 @@ module ToolUp.AI.Client.Tests.SidebarRailFixtures
 // ── What the harness does ──
 // It renders `Toolup.Sidebar.Sidebar` — the actual shipped component, not
 // a model of it — into a real DOM with `react-dom/client`, drives the
-// hover that expands the rail with a real `mouseover`, and returns the
-// mounted host's markup. So the tree its consumers judge IS the markup a
+// hover that expands the rail with a real `mouseover` and a rest on the
+// rail (its window's timers are fast-forwardable, so the rest takes no
+// real time), and returns the mounted host's markup. So the tree its consumers judge IS the markup a
 // browser would get, attribute for attribute; there is no hand-maintained
 // projection of `renderRow` that could drift away from `renderRow`.
 //
@@ -420,16 +421,50 @@ let sectionsFor (state: RailState) =
     buildSections ToolUp.Platform.MessageCatalog.english.Sidebar state.Modules state.Prefs
 
 /// A mounted rail: the jsdom window it lives in and the host element the
-/// component rendered into. Phase 1112 — exposed so a pack can drive
-/// pointer and keyboard events against the live tree rather than only
-/// read its markup once.
+/// component rendered into, exposed so a pack can drive pointer and
+/// keyboard events against the live tree rather than only read its markup
+/// once.
 type MountedRail = {
     /// The jsdom `window` — the source of event constructors
     /// (`window.MouseEvent`, `window.KeyboardEvent`) and of `document`.
     Window: obj
     /// The host `<div>` the rail is mounted into.
     Host: obj
+    /// What the rail asked of the shell, in order: `select:<id>`,
+    /// `pin:<id>`, `hide:<id>`, `group:<key>`, `toggle:<id>`.
+    Calls: ResizeArray<string>
+    /// Let time pass: every timer pending on the rail's window runs now.
+    Elapse: unit -> unit
+    /// How many timers are pending on the rail's window.
+    PendingTimers: unit -> int
+    /// Unmount the rail before the case ends.
+    Unmount: unit -> unit
 }
+
+/// Make the jsdom window's `setTimeout` fast-forwardable. A timer still
+/// fires on its own at its real time; the returned controls can also run
+/// every pending one at once (`elapse`) or count them (`pending`). A
+/// cleared timer is forgotten by both. Scoped to the one window, so Node's
+/// own timers (and React's scheduler, which uses them) are untouched.
+[<Emit("""(function (w) {
+    const realSet = w.setTimeout.bind(w), realClear = w.clearTimeout.bind(w);
+    const pending = new Map();
+    w.setTimeout = function (f, ms, ...args) {
+        const id = realSet(function () { pending.delete(id); f(...args); }, ms);
+        pending.set(id, function () { f(...args); });
+        return id;
+    };
+    w.clearTimeout = function (id) { pending.delete(id); realClear(id); };
+    return {
+        elapse: function () {
+            const due = Array.from(pending.entries());
+            pending.clear();
+            for (const [id, run] of due) { realClear(id); run(); }
+        },
+        pending: function () { return pending.size; }
+    };
+})($0)""")>]
+let private fastForwardTimers (window: obj) : obj = jsNative
 
 /// Mount one rail state into a fresh document. The rail is at rest
 /// (narrow) and nothing has been hovered or focused.
@@ -438,20 +473,45 @@ let mount (state: RailState) : MountedRail =
         JSDOM("<!doctype html><html><body></body></html>", createObj [ "pretendToBeVisual" ==> true ])
 
     installGlobals dom.window
+    let timers = fastForwardTimers dom.window
 
     let document = dom.window?document
     let host = document?createElement "div"
     document?body?appendChild host
 
     let sections = sectionsFor state
+    let calls = ResizeArray<string>()
+    let record (kind: string) (id: string) = calls.Add(kind + ":" + id)
 
     let element =
-        Sidebar "Demo app" "/logo.svg" sections state.Selected ignore ignore ignore ignore ignore (fun _ _ -> ())
+        Sidebar
+            "Demo app"
+            "/logo.svg"
+            sections
+            state.Selected
+            (record "select")
+            (record "group")
+            (record "pin")
+            (record "toggle")
+            (record "hide")
+            (fun _ _ -> ())
 
     let root = createRoot host
     act (fun () -> root?render element |> ignore)
-    NodeTest.atCaseEnd (fun () -> act (fun () -> root?unmount () |> ignore))
-    { Window = dom.window; Host = host }
+
+    let unmount () =
+        act (fun () -> root?unmount () |> ignore)
+
+    NodeTest.atCaseEnd unmount
+
+    {
+        Window = dom.window
+        Host = host
+        Calls = calls
+        Elapse = fun () -> act (fun () -> timers?elapse () |> ignore)
+        PendingTimers = fun () -> timers?pending ()
+        Unmount = unmount
+    }
 
 /// Dispatch one DOM event of `kind` at `target`, inside React's `act`.
 /// `init` is the event-init dictionary; `bubbles` is set unless `init`
@@ -463,12 +523,31 @@ let dispatch (rail: MountedRail) (ctorName: string) (kind: string) (init: (strin
 
     act (fun () -> target?dispatchEvent event |> ignore)
 
-/// Move the pointer onto the rail. React synthesises `onMouseEnter` from
-/// the native `mouseover` / `mouseout` pair, so this is the event that
-/// drives it; a `relatedTarget` of null means "the pointer came from
-/// outside the document", which is what an enter is.
-let hover (rail: MountedRail) : unit =
+/// The pointer arrives on the rail and has not yet rested there. React
+/// synthesises `onMouseEnter` from the native `mouseover` / `mouseout`
+/// pair, so this is the event that drives it; a `relatedTarget` of null
+/// means "the pointer came from outside the document", which is what an
+/// enter is.
+let enter (rail: MountedRail) : unit =
     dispatch rail "MouseEvent" "mouseover" [ "relatedTarget" ==> null ] (rail.Host?querySelector "aside")
+
+/// The pointer stays where it is long enough for any pending timer to run.
+let rest (rail: MountedRail) : unit = rail.Elapse()
+
+/// A deliberate hover: the pointer arrives on the rail and rests there,
+/// which is what widens it.
+let hover (rail: MountedRail) : unit =
+    enter rail
+    rest rail
+
+/// The pointer moves from one element of the rail to another without
+/// leaving the `<aside>` — what a straight move from a row of the WIDE
+/// rail towards the page looks like from inside the DOM, since the wide
+/// rail's rows run its full 256px. jsdom has no layout, so a pack says
+/// which element the pointer is over rather than where.
+let moveWithin (rail: MountedRail) (from: obj) (onto: obj) : unit =
+    dispatch rail "MouseEvent" "mouseout" [ "relatedTarget" ==> onto ] from
+    dispatch rail "MouseEvent" "mouseover" [ "relatedTarget" ==> from ] onto
 
 /// Move the pointer off the rail — the `mouseout` whose `relatedTarget` is
 /// outside the `<aside>`, which React reads as `onMouseLeave`.
