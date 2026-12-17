@@ -532,7 +532,7 @@ module FactsCompose =
                     FactStoreEvidenceSource.create (sp.GetRequiredService<IFactStore>()))
             )
             // Which cited facts a served narrative states a superseded figure
-            // for: the publication read flags each (Phase 1677).
+            // for: the publication read flags each.
             .AddSingleton<IFactLineageHeads>(
                 Func<IServiceProvider, IFactLineageHeads>(fun sp ->
                     FactLineageHeads.create (sp.GetRequiredService<IFactStore>()))
@@ -872,38 +872,6 @@ module FactsCompose =
                 DisclosureReachGuard(requiresAuth, services) :> ConfigValidation.IConfigValidator
             )
 
-    /// Why a host is not a local loopback run, as the signer guard quotes
-    /// it: the deployed posture the listener's preflight recognises (a
-    /// container, a Kubernetes pod, more than one replica), a listener bound
-    /// off loopback, or a public base URL. Empty for a local loopback run.
-    let private notLocalLoopback (config: ServerConfig) : string list = [
-        yield! ServerBinding.deployedSignals config ServerBinding.envValue
-
-        let bound =
-            ConfigResolution.tryValue ConfigKeys.Names.serverBindAddress
-            |> Option.filter (String.IsNullOrWhiteSpace >> not)
-            |> Option.orElse config.BindAddress
-            |> Option.map (fun raw ->
-                match ServerBinding.parseBindAddress raw with
-                | Ok address -> address
-                | Error _ -> raw.Trim())
-
-        let loopback (address: string) =
-            match Net.IPAddress.TryParse address with
-            | true, ip -> Net.IPAddress.IsLoopback ip
-            | _ -> address = "localhost"
-
-        match bound with
-        | Some address when not (loopback address) ->
-            sprintf "the listener binds %s, off loopback (SERVER_BIND_ADDRESS / ServerConfig.BindAddress)" address
-        | _ -> ()
-
-        match config.PublicBaseUrl with
-        | Some url when not (String.IsNullOrWhiteSpace url) ->
-            sprintf "ServerConfig.PublicBaseUrl = %s (a public surface)" url
-        | _ -> ()
-    ]
-
     // Once per collection, like the question-compiler guard below.
     let private registerSignerGuard (config: ServerConfig) (services: IServiceCollection) : IServiceCollection =
         let present =
@@ -917,7 +885,7 @@ module FactsCompose =
         else
             services.AddSingleton<ConfigValidation.IConfigValidator>(
                 GroundingCertificateSignerGuard(
-                    (fun () -> notLocalLoopback config),
+                    (fun () -> ServerBinding.notLocalLoopback config),
                     (fun () -> ConfigResolution.tryValue ConfigKeys.Names.groundingCertificateSigningKey),
                     services
                 )

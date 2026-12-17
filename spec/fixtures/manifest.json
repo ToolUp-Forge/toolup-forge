@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "8.16",
+  "profileVersion": "8.17",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -3693,6 +3693,64 @@
       "reject": "artefact-signer-duplicate",
       "detect": "profile",
       "description": "Two signers selected over a fact tier (section P4.125): a host signs its certificates with one signer, the last composed, so the other would sign nothing and a reader could not tell which signs. Either selection alone stands here."
+    },
+    {
+      "id": "profile-server-app-host/signed-start",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/signed-start.json",
+      "sha256": "da7e66b63ed7da81115f490c459a09eb32c9b4ff86a44bb32540620e5445b15e",
+      "description": "A signed start (8.17, section P3.28) under the verified profile, standing on an isolated signer, trusting two keys by fingerprint: the key its seals are made under and the next one, so the key can change without stopping the host. It names two fingerprints, each sha256 and 64 lowercase hex digits, once each, so sections P4.126 and P4.127 are met. It carries no deploy record, binding, transcript, seal or key: the deployment supplies each. Synthetic: the fingerprints digest no real key, and no application's composition is copied. An emitter that drops the node's empty children, writes a default member, or reorders the keys fails it."
+    },
+    {
+      "id": "profile-server-app-host/reject-signed-start-key-absent",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-signed-start-key-absent.json",
+      "sha256": "8ccd26062b1675685770826ef3dd200a00fe117a2c2829b1351439503042aa06",
+      "reject": "signed-start-key-absent",
+      "detect": "profile",
+      "description": "A signed start under the verified profile naming no trusted key (section P4.126): it could verify no seal, and no key is a safe one to assume. The member's absence is the vector's only fault."
+    },
+    {
+      "id": "profile-server-app-host/reject-signed-start-key-malformed",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-signed-start-key-malformed.json",
+      "sha256": "5f0857bf98b55d5fb1ff14364881016837939972a066b25938184a7fa38f3dc1",
+      "reject": "signed-start-key-malformed",
+      "detect": "profile",
+      "description": "A signed start whose one trusted key is written with uppercase hex digits (section P4.127): it names no fingerprint a host computes, so a host would trust nothing. The member is carried and non-empty, so the vector exhibits this class and not section P4.126's."
+    },
+    {
+      "id": "profile-server-app-host/reject-signed-start-unknown-level",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-signed-start-unknown-level.json",
+      "sha256": "35d6ba707511f2ac9c397cde03ee132adf6d43563e61cc350f0b348f31c629b7",
+      "reject": "token-unregistered",
+      "detect": "profile",
+      "description": "A signed start whose lowest level is hardware-quoted, outside section P2.36's closed vocabulary of attributed, isolated-signer and runtime-quoted. Its trusted key is one well-formed fingerprint, so the vector exhibits this class and neither of sections P4.126 and P4.127."
+    },
+    {
+      "id": "profile-server-app-host/reject-signed-start-twice",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-signed-start-twice.json",
+      "sha256": "b580698fc5c10327f4d9f4f41cfa5b4d6b33cb1b451e4c96977490dc633932f2",
+      "reject": "containment-invalid",
+      "detect": "profile",
+      "description": "Two signed starts in one composition (section P4.1): a host runs one start check, and a reader could not tell which declaration it runs. Each node alone is well formed and stands here."
     }
   ]
 }
