@@ -38,7 +38,6 @@ module ToolUp.Facts.Client.FactBrowseView
 open System
 open Fuaran.MVU
 open Feliz
-open Fable.SimpleJson
 open ToolUp.Platform
 open ToolUp.Platform.VectorKnowledgeTypes
 open ToolUp.Facts
@@ -1034,26 +1033,11 @@ let RowsPage (model: Model) (dispatch: Msg -> unit) =
         ]
     ]
 
-/// A run's notice, when `envelope` is one: `None` for any other notice and
-/// for one whose payload does not parse, which is dropped.
-let private runNotice (envelope: NotificationEnvelope) : FactTableRunNotice option =
-    match envelope.Notification with
-    | Notification.CustomNotification(key, payloadJson) when key = FactBrowseLinks.RunCommittedNotificationKey ->
-        try
-            Some(Json.parseAs<FactTableRunNotice> payloadJson)
-        with _ ->
-            None
-    | _ -> None
-
 /// The per-run notice: refresh standing when a run commits. Nothing
-/// listens per fact; there is no per-fact signal.
+/// listens per fact; there is no per-fact signal. A notice whose payload
+/// does not parse is dropped.
 let private runCommitted: Subscription<Msg> =
-    Subscription(
-        "fact-browse.run-committed",
-        fun dispatch ->
-            NotificationClient.subscribe (runNotice >> Option.iter (RunCommitted >> dispatch))
-            |> FsReact.createDisposable
-    )
+    NotificationClient.listenCustom "fact-browse.run-committed" FactBrowseLinks.RunCommittedNotificationKey RunCommitted
 
 /// What the module listens to, whatever page is open: the per-run notice.
 let internal resources (_: Model) : Map<ResourceKey, Subscription<Msg>> =

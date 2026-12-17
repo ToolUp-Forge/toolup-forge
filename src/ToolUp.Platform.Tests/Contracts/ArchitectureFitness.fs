@@ -921,11 +921,12 @@ let viewHookPattern =
     Regex(@"\bReact\.use(Layout)?Effect(Once)?\b", RegexOptions.Compiled)
 
 /// What starts a long-lived source of messages: a recurring timer, a
-/// browser listener, a notification or bus subscription, a stream. A
+/// browser listener, a notification or bus subscription (by hand, or
+/// through `NotificationClient.listen` / `listenCustom`), a stream. A
 /// one-shot `setTimeout` is not one.
 let viewSourcePattern =
     Regex(
-        @"\bsetInterval\b|\baddEventListener\b|\b[A-Z]\w*(\.\w+)*\.subscribe\b|\bEventSource\b",
+        @"\bsetInterval\b|\baddEventListener\b|\b[A-Z]\w*(\.\w+)*\.subscribe\b|\bNotificationClient\.listen(Custom)?\b|\bEventSource\b",
         RegexOptions.Compiled
     )
 

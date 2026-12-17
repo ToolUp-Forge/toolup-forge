@@ -6,7 +6,6 @@ module FileManagerUI
 open Fuaran.MVU
 open Feliz
 open Fable.Core.JsInterop
-open Fable.SimpleJson
 open Toolup.UIToolkit
 open DataManagementTypes
 open ProcessedDataTypes
@@ -460,19 +459,6 @@ let private ingestionBadge (msgs: FileManagerMessages) (status: FileIngestionSta
         ]
     | FileIngestionStatus.NotIngested -> Html.none
 
-/// A file-ingestion notice as a file list reads it: the file and its new
-/// status. Any other notice is `None`, and so is one whose payload does not
-/// parse, which is dropped.
-let private ingestionNotice (envelope: NotificationEnvelope) : (string * FileIngestionStatus) option =
-    match envelope.Notification with
-    | Notification.CustomNotification(key, json) when key = DataManagerIngestionStatusKey ->
-        try
-            let update = Json.parseAs<DataManagerIngestionUpdate> json
-            Some(update.FileName, update.Status)
-        with _ ->
-            None
-    | _ -> None
-
 /// What a file list listens to, here and in the mapping data manager: the
 /// ingestion-status notices that move a file's badge (`Indexing… → Indexed`)
 /// without a refresh, and the session-store reset that empties the list.
@@ -484,12 +470,10 @@ let internal fileListListeners
     : Map<ResourceKey, Subscription<'msg>> =
     Map.ofList [
         ResourceKey.constant "ingestion-status",
-        Subscription(
-            "data-manager.ingestion-status",
-            fun dispatch ->
-                NotificationClient.subscribe (ingestionNotice >> Option.iter (changed >> dispatch))
-                |> FsReact.createDisposable
-        )
+        NotificationClient.listenCustom
+            "data-manager.ingestion-status"
+            DataManagerIngestionStatusKey
+            (fun (update: DataManagerIngestionUpdate) -> changed (update.FileName, update.Status))
         ResourceKey.constant "session-reset",
         Subscription(
             "data-manager.session-reset",
