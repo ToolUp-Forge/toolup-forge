@@ -24,6 +24,10 @@ serve the presence API sends no presence request, and says once, in the console,
   state when the answer arrives.
 - **A deployment that serves presence itself** with `ServerConfig.Presence` off is still sent its
   heartbeat: a described handler makes the answer "served", a raw one "not known".
+- **One raw handler anywhere makes the answer "not known".** A module's `ServerModule.withHandlers`
+  routes, or any handler appended without a description, could serve the presence API, so a
+  composition with one is sent the heartbeat as before, and a failed request is what it shows. Describe
+  those handlers (`ServerModule.withGuardedApi`, `DescribedHandler`) for a definite answer.
 
 ## What breaks, and the edit
 
