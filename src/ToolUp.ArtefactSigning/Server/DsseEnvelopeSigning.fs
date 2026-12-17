@@ -61,9 +61,9 @@ let private signEcdsaDer (pkcs8: byte[]) (message: byte[]) : byte[] =
     ec.ImportPkcs8PrivateKey(ReadOnlySpan<byte>(pkcs8)) |> ignore
     ec.SignData(message, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)
 
-let private verifyEcdsaDer (spkiPem: string) (message: byte[]) (signature: byte[]) : bool =
+let private verifyEcdsaDer (spki: byte[]) (message: byte[]) (signature: byte[]) : bool =
     use ec = ECDsa.Create()
-    ec.ImportFromPem(spkiPem)
+    ec.ImportSubjectPublicKeyInfo(ReadOnlySpan<byte>(spki)) |> ignore
     ec.VerifyData(message, signature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)
 
 let private signEd25519 (rawPriv: byte[]) (message: byte[]) : byte[] =
@@ -72,26 +72,25 @@ let private signEd25519 (rawPriv: byte[]) (message: byte[]) : byte[] =
     signer.BlockUpdate(message, 0, message.Length)
     signer.GenerateSignature()
 
-/// Recover the raw 32-byte Ed25519 public key from a SubjectPublicKeyInfo
-/// PEM. The Ed25519 SPKI is a fixed 44-byte DER document whose last 32
-/// bytes are the key (RFC 8410), so the extraction is a length check plus
-/// a slice — no ASN.1 parser needed.
-let private ed25519RawFromPem (pem: string) : Result<byte[], string> =
-    try
-        let body =
-            pem.Split('\n')
-            |> Array.filter (fun l -> not (l.TrimStart().StartsWith("-----")))
-            |> Array.map _.Trim()
-            |> String.concat ""
+/// The verifying key bytes for a public-key PEM, read by the one parser the
+/// detached-JWS anchors use: SPKI DER for ECDSA, the raw 32 bytes for
+/// Ed25519. A private key, an unsupported key and malformed text are each
+/// refused with a typed reason that repeats none of the offered text. The
+/// key id is not read: a DSSE envelope selects its signature by `keyid`
+/// before this runs, and the format does not require one.
+let private verifyKeyFromPem (algorithm: SigningAlgorithm) (pem: string) : Result<byte[], string> =
+    let anchor =
+        try
+            PublicKeyAnchor.ofPemUnlabelled pem
+            |> Result.mapError PublicKeyAnchorError.describe
+        with _ ->
+            Error "not a readable public key"
 
-        let der = Convert.FromBase64String body
-
-        if der.Length <> 44 then
-            Error $"expected a 44-byte Ed25519 SubjectPublicKeyInfo, found {der.Length} bytes"
-        else
-            Ok der[12..]
-    with ex ->
-        Error $"could not read Ed25519 public key: {ex.Message}"
+    match anchor with
+    | Error reason -> Error reason
+    | Ok anchor when anchor.Algorithm <> algorithm ->
+        Error "the key's algorithm differs from the algorithm declared for it"
+    | Ok anchor -> Ok(PublicKeyAnchor.verifyKey anchor)
 
 let private verifyEd25519 (rawPub: byte[]) (message: byte[]) (signature: byte[]) : bool =
     let verifier = Ed25519Signer()
@@ -152,11 +151,11 @@ let verifySignature (publicKey: PublicKeyMetadata) (envelope: DsseEnvelope) : En
                 // wrong" are different answers, and collapsing them would
                 // send a holder hunting for tampering that never happened.
                 let checked' =
-                    match publicKey.Algorithm with
-                    | EcdsaP256 -> Ok(verifyEcdsaDer publicKey.Pem pae signature)
-                    | Ed25519 ->
-                        ed25519RawFromPem publicKey.Pem
-                        |> Result.map (fun raw -> verifyEd25519 raw pae signature)
+                    verifyKeyFromPem publicKey.Algorithm publicKey.Pem
+                    |> Result.map (fun key ->
+                        match publicKey.Algorithm with
+                        | EcdsaP256 -> verifyEcdsaDer key pae signature
+                        | Ed25519 -> verifyEd25519 key pae signature)
 
                 match checked' with
                 | Error reason -> EnvelopeMalformed $"verifying key unreadable: {reason}"

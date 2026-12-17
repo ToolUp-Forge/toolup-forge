@@ -235,6 +235,35 @@ module PublicKeyAnchor =
         else
             Ok()
 
+    /// The PEM parse, with no key-id rule: the one parser behind `ofPem` and
+    /// the internal key-id-free entry point.
+    let private pemToAnchor (keyId: string) (pem: string) : Result<PublicKeyAnchor, PublicKeyAnchorError> =
+        let text = if isNull pem then "" else pem
+
+        if text.Contains("PRIVATE KEY-----", StringComparison.OrdinalIgnoreCase) then
+            Error PrivateKeyMaterial
+        else
+            let mutable fields = PemFields()
+
+            if not (PemEncoding.TryFind(text.AsSpan(), &fields)) then
+                Error(MalformedKey "no PEM block found")
+            else
+                let slice (range: Range) =
+                    let struct (offset, length) = range.GetOffsetAndLength text.Length
+                    text.Substring(offset, length)
+
+                let label = slice fields.Label
+                let rest = text.Substring(fields.Location.End.GetOffset text.Length)
+                let mutable further = PemFields()
+
+                if label <> "PUBLIC KEY" then
+                    Error(UnsupportedKey $"a '{label}' PEM block; expected a SubjectPublicKeyInfo 'PUBLIC KEY' block")
+                elif PemEncoding.TryFind(rest.AsSpan(), &further) then
+                    Error(MalformedKey "more than one PEM block; an anchor holds one key")
+                else
+                    let der = Convert.FromBase64String(slice fields.Base64Data)
+                    ofSpki keyId der
+
     /// Build an anchor from a SubjectPublicKeyInfo PEM
     /// (`-----BEGIN PUBLIC KEY-----`), the form the signing-key endpoint
     /// serves. Line endings, surrounding text and whitespace in the base64
@@ -243,34 +272,13 @@ module PublicKeyAnchor =
     let ofPem (keyId: string) (pem: string) : Result<PublicKeyAnchor, PublicKeyAnchorError> =
         match checkKeyId keyId with
         | Error e -> Error e
-        | Ok() ->
-            let text = if isNull pem then "" else pem
+        | Ok() -> pemToAnchor keyId pem
 
-            if text.Contains("PRIVATE KEY-----", StringComparison.OrdinalIgnoreCase) then
-                Error PrivateKeyMaterial
-            else
-                let mutable fields = PemFields()
-
-                if not (PemEncoding.TryFind(text.AsSpan(), &fields)) then
-                    Error(MalformedKey "no PEM block found")
-                else
-                    let slice (range: Range) =
-                        let struct (offset, length) = range.GetOffsetAndLength text.Length
-                        text.Substring(offset, length)
-
-                    let label = slice fields.Label
-                    let rest = text.Substring(fields.Location.End.GetOffset text.Length)
-                    let mutable further = PemFields()
-
-                    if label <> "PUBLIC KEY" then
-                        Error(
-                            UnsupportedKey $"a '{label}' PEM block; expected a SubjectPublicKeyInfo 'PUBLIC KEY' block"
-                        )
-                    elif PemEncoding.TryFind(rest.AsSpan(), &further) then
-                        Error(MalformedKey "more than one PEM block; an anchor holds one key")
-                    else
-                        let der = Convert.FromBase64String(slice fields.Base64Data)
-                        ofSpki keyId der
+    /// `ofPem` without the key-id rule, for a caller that selects its key by
+    /// other means (the DSSE verifier matches an envelope's `keyid`, which
+    /// the format does not require to be non-empty). The anchor's key id is
+    /// empty and must not be used. Same refusals, same typed errors.
+    let internal ofPemUnlabelled (pem: string) : Result<PublicKeyAnchor, PublicKeyAnchorError> = pemToAnchor "" pem
 
     /// A JWK's top-level members, each string value decoded once, here.
     /// `None` marks a member whose value is not a string. Every way JSON
