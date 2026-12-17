@@ -7,7 +7,7 @@
     <Description>Cryptographic artefact-signing substrate for ToolUp.Platform — per-deployment ECDSA P-256 / Ed25519 detached-JWS signing of arbitrary artefacts (audit packs, exported reports), with a public verification-key endpoint. Server-only companion.</Description>
     <PackageTags>fsharp;sdk;signing;jws;ecdsa;ed25519;compliance;non-repudiation</PackageTags>
   </PropertyGroup>
-  <!-- Phase 40 artefact-signing substrate. Server-only companion: no
+  <!-- Artefact-signing substrate. Server-only companion: no
        Fable client surface. The detached-JWS signature + public-key
        endpoint are server-to-verifier concerns. -->
   <ItemGroup>
@@ -25,27 +25,30 @@
     <Compile Include="Server\SigningInternals.fs" />
     <Compile Include="Server\DefaultArtefactSigner.fs" />
     <Compile Include="Server\DefaultArtefactVerifier.fs" />
+    <!-- A relying party's verifier over registered public keys, and the
+         composition that puts it beside the own-store verifier above. -->
+    <Compile Include="Server\PublicKeyArtefactVerifier.fs" />
     <Compile Include="Server\SecretStoreSigningKeyLedger.fs" />
     <Compile Include="Server\IApplicationSigner.fs" />
     <Compile Include="Server\ApplicationSigning.fs" />
-    <!-- Phase 165 — default IModuleBindingVerifier (declared in
+    <!-- Default IModuleBindingVerifier (declared in
          ToolUp.Platform.Core). Lives here so it can reuse the internal
          Jws verify primitives + BouncyCastle without widening any public
          surface, and so the crypto stays off the Fable client tier. -->
     <Compile Include="Server\DeployRecordSealing.fs" />
     <Compile Include="Server\DefaultModuleBindingVerifier.fs" />
-    <!-- Phase 170 — trust-anchor config → verifier + fail-closed preflight
+    <!-- Trust-anchor config → verifier + fail-closed preflight
          validator (resolves symmetric secrets via ISecretStore). After the
          default verifier it builds on. -->
     <Compile Include="Server\ModuleBindingTrustResolver.fs" />
     <Compile Include="Server\SigningKeyHandler.fs" />
     <Compile Include="Server\Helpers.fs" />
-    <!-- Phase 162 — signed compliance export bundle: adapts IArtefactSigner
+    <!-- Signed compliance export bundle: adapts IArtefactSigner
          onto the neutral IExportEnvelopeSigner seam in ToolUp.Platform.Server
          (the dependency runs ArtefactSigning -> Platform.Server, so the glue
          lives here, not in Platform.Server). -->
     <Compile Include="Server\SignedExportBundle.fs" />
-    <!-- Phase 646 — acceptance signature over a promoted model artifact:
+    <!-- Acceptance signature over a promoted model artifact:
          the same adaptation, onto the neutral IPromotedArtifactSigner seam,
          and here for the same dependency-direction reason. -->
     <Compile Include="Server\PromotedArtifactBundle.fs" />
@@ -72,7 +75,7 @@
     <PackageReference Include="FSharp.Core" />
     <!-- Ed25519 sign/verify (BCL has no native Ed25519); ECDSA P-256
          uses System.Security.Cryptography. Same crypto provider the
-         Phase 30a artefact substrate uses. -->
+         module-distribution artifact signer uses. -->
     <PackageReference Include="BouncyCastle.Cryptography" />
   </ItemGroup>
   <!-- Giraffe + ASP.NET Core + System.Text.Json flow transitively via

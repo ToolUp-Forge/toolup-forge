@@ -31,7 +31,7 @@ ToolUp.AlgorithmProviders.MathNet 22/31
 ToolUp.Algorithms.Client 4/5
 ToolUp.Algorithms.Core 130/346
 ToolUp.Algorithms.Server 56/78
-ToolUp.ArtefactSigning 174/353
+ToolUp.ArtefactSigning 195/394
 ToolUp.ArtefactSigning.AwsKms 2/4
 ToolUp.ArtefactSigning.AzureKeyVault 3/5
 ToolUp.ArtefactSigning.GoogleCloudKms 3/5
