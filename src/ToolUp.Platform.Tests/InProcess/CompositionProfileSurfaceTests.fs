@@ -4893,6 +4893,47 @@ let private companionInterfaces =
          |> List.append admitted
          |> Set.ofList)
 
+/// The public static method a role of a binding names, where its type resolves and declares one of that name.
+let private roleMethod (role: JsonElement) : MethodInfo option =
+    match resolveType (str "assembly" role |> Option.defaultValue "?") (str "type" role |> Option.defaultValue "?") with
+    | Ok owner ->
+        owner.GetMethods(BindingFlags.Public ||| BindingFlags.Static)
+        |> Array.tryFind (fun m -> Some m.Name = str "member" role)
+    | Error _ -> None
+
+/// A signed start's key member: forge binds it, to a fingerprint of one key that answers a string and a verifier
+/// built from a list of the keys that fingerprint reads, so the reduction can admit a key by its fingerprint and
+/// verify under the admitted keys only.
+let private trustedKeyFindings (path: string) (target: JsonElement) = [
+    if str "unbound" target |> Option.isSome then
+        sprintf "%s: named unbound, though forge binds it" path
+
+    match prop "verifier" target, prop "fingerprint" target with
+    | Some verifier, Some fingerprint ->
+        yield! resolveTarget (path + ".verifier") verifier
+        yield! resolveTarget (path + ".fingerprint") fingerprint
+
+        match roleMethod verifier, roleMethod fingerprint with
+        | Some create, Some fp ->
+            match fp.GetParameters() with
+            | [| key |] when fp.ReturnType = typeof<string> ->
+                let keys = typedefof<list<_>>.MakeGenericType key.ParameterType
+
+                match create.GetParameters() with
+                | [| anchors |] when anchors.ParameterType = keys && create.ReturnType.Name = "IArtefactVerifier" -> ()
+                | _ ->
+                    sprintf
+                        "%s.verifier: %s.%s does not build an IArtefactVerifier from a list of %s"
+                        path
+                        create.DeclaringType.Name
+                        create.Name
+                        key.ParameterType.Name
+            | _ ->
+                sprintf "%s.fingerprint: %s.%s does not answer a string for one key" path fp.DeclaringType.Name fp.Name
+        | _ -> ()
+    | _ -> sprintf "%s: the binding names no verifier and fingerprint the reduction admits keys by" path
+]
+
 /// Whether a step the binding names is a public static builder of its type whose first argument is `t`.
 let private stepTakesFirst (step: JsonElement) (t: Type) : bool =
     match resolveType (str "assembly" step |> Option.defaultValue "?") (str "type" step |> Option.defaultValue "?") with
@@ -5354,9 +5395,9 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
                     sprintf "answerGate compose step %A: it is not a builder taking %s first" (str "member" step) t.Name
 
     // A signed start: every registered member is bound, each token member to a union whose every case is a token or
-    // the case its absence means, the key member to a target that resolves or with the reason forge holds none; the
-    // fixed policy and the unsealed-start question resolve to what they name; and the compose step resolves, is one
-    // §P3.28 names, and takes the options the token members set.
+    // the case its absence means, the key member to a fingerprint over a key and a verifier built from a list of those
+    // keys; the fixed policy and the unsealed-start question resolve to what they name; and the compose step resolves,
+    // is one §P3.28 names, and takes the options the token members set.
     let start = prop "signedStart" b
     let startMembers = start |> Option.bind (prop "members") |> members
 
@@ -5396,6 +5437,7 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
             sprintf "%s: the binding states nothing it reduces to" path
 
         match str "unbound" target, prop "tokens" target with
+        | _ when name = "trustedKeys" -> yield! trustedKeyFindings path target
         | Some reason, _ when reason.Trim() <> "" -> ()
         | Some _, _ -> sprintf "%s: named unbound with no reason" path
         | None, None -> yield! resolveTarget path target
@@ -7925,18 +7967,32 @@ let tests =
                 surfaceFindings
                     (withBinding (fun t -> t.Replace("\"absent\": \"Standard\"", "\"absent\": \"Verified\"")))
                     surface
-                "the trusted keys named unbound with no reason",
+                "the trusted keys named unbound again",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"verifier\": {", "\"unbound\": \"planted\", \"verifier\": {")))
+                    surface
+                "the trusted keys bound to no verifier",
+                surfaceFindings (withBinding (fun t -> t.Replace("\"verifier\": {", "\"plantedVerifier\": {"))) surface
+                "the trusted keys' fingerprint renamed",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace("\"member\": \"fingerprint\"", "\"member\": \"plantedFingerprint\"")))
+                    surface
+                "the trusted keys' verifier one that resolves keys from a store",
                 surfaceFindings
                     (withBinding (fun t ->
                         t.Replace(
-                            "\"unbound\": \"This release holds",
-                            "\"unbound\": \" \", \"plantedReason\": \"This release holds"
+                            "\"type\": \"ToolUp.ArtefactSigning.PublicKeyArtefactVerifier\"",
+                            "\"type\": \"ToolUp.ArtefactSigning.DefaultArtefactVerifierModule\""
                         )))
                     surface
-                "the trusted keys neither bound nor named unbound",
+                "the trusted keys' fingerprint one that answers no string",
                 surfaceFindings
                     (withBinding (fun t ->
-                        t.Replace("\"unbound\": \"This release holds", "\"plantedUnbound\": \"This release holds")))
+                        t.Replace(
+                            "\"type\": \"ToolUp.ArtefactSigning.PublicKeyAnchorModule\", \"member\": \"fingerprint\"",
+                            "\"type\": \"ToolUp.ArtefactSigning.PublicKeyAnchorModule\", \"member\": \"ofPem\""
+                        )))
                     surface
                 "the signed start's policy bound to a case forge does not have",
                 surfaceFindings

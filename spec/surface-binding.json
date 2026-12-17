@@ -621,7 +621,7 @@
     ]
   },
   "signedStart": {
-    "note": "What each member of the node kind of profile section P3.28 reduces to in forge, the policy a declared start runs under, how a run asks whether it may start unsealed, and the step the kind reduces to. No member is a ServerConfig field, so each is bound here and not under settings. Each token reduces to a case of the union its option takes, and every case of each union is a token or the case an absent member means, so a case forge adds fails the surface check until the profile registers it.",
+    "note": "What each member of the node kind of profile section P3.28 reduces to in forge, the policy a declared start runs under, how a run asks whether it may start unsealed, and the step the kind reduces to. No member is a ServerConfig field, so each is bound here and not under settings. The key member binds two names: the fingerprint each supplied key is admitted by, and the verifier built from the admitted keys only, which the reduction gives the sealer it verifies under. Each token reduces to a case of the union its option takes, and every case of each union is a token or the case an absent member means, so a case forge adds fails the surface check until the profile registers it.",
     "members": {
       "profile": {
         "reducesTo": "The BootVerificationOptions.Profile case the reduction runs the check under: standard is Standard, under which the policy given is the one in force, and verified is Verified, under which the policy is refuse-on-drift whatever was given and the root composes the capability gate, the seam grants and the isolated-execution check. Absent, Standard.",
@@ -645,8 +645,9 @@
         }
       },
       "trustedKeys": {
-        "reducesTo": "The verifying keys the BootVerificationOptions.Sealer verifies under: built from the public keys the deployment supplies, each admitted only when its fingerprint (sha256 over its SubjectPublicKeyInfo DER, lowercase hex) is one the member names, and verifying every seal under those keys only (profile section P3.28).",
-        "unbound": "This release holds no member that builds a verifier pinned to supplied public keys or computes a key's fingerprint: the shipped deploy-record sealer verifies under the key a store resolves by key id. The composing code keeps the duty of profile section P3.28 until forge carries such a verifier, and a binding is added then."
+        "reducesTo": "The verifying keys the BootVerificationOptions.Sealer verifies under (profile section P3.28): each public key the deployment supplies is read with PublicKeyAnchor.ofPem or PublicKeyAnchor.ofJwk, and is admitted only when PublicKeyAnchor.fingerprint (sha256 over its SubjectPublicKeyInfo DER, lowercase hex) is one the member names; a key it does not name is set aside and never used to verify. PublicKeyArtefactVerifier.create over the admitted keys is the verifier of the signing provider the sealer is built from (DeployRecordSealer.ofProvider), so every seal verifies under those keys only, never under a key a store resolves by key id. No admitted key refuses the start.",
+        "verifier": { "assembly": "ToolUp.ArtefactSigning", "type": "ToolUp.ArtefactSigning.PublicKeyArtefactVerifier", "member": "create" },
+        "fingerprint": { "assembly": "ToolUp.ArtefactSigning", "type": "ToolUp.ArtefactSigning.PublicKeyAnchorModule", "member": "fingerprint" }
       }
     },
     "policy": {

@@ -38,11 +38,12 @@ the public key of each trusted key. A composition carries none of them.
    `ServerApp.compositionManifest` with `Policy = RefuseOnDrift`, the declared `Profile`, and
    `MinimumLevel = Some` the declared level. Under `verified`, compose the audited gates and the execution check.
 2. Build the verifying keys from the supplied public keys with `PublicKeyAnchor.ofPem` or `PublicKeyAnchor.ofJwk`,
-   refuse one whose `PublicKeyAnchor.fingerprint` is not declared, and give the sealer a verifier from
+   keep only those whose `PublicKeyAnchor.fingerprint` is declared, and give the sealer a verifier from
    `PublicKeyArtefactVerifier.create` over those keys only, never one that resolves a key id from a store. A supplied
    key whose fingerprint is not declared is set aside, never used to verify, and does not by itself stop the start. A
    declared key with no supplied material does not stop the start if the seals verify under the other. The start is
-   refused only when no supplied key is a declared one. Until those functions ship in forge, the composing code carries this duty.
+   refused only when no supplied key is a declared one. The sealer is `DeployRecordSealer.ofProvider` over a signing
+   provider whose `Verifier` is that verifier.
 3. With no record supplied, call `mayStartUnsealed`: on `Ok`, run under `Standard` and `LogAndServe`; on `Error`,
    refuse with its reason. It sees the configuration only, so never serve on it alone: serve only a host whose
    start-up checks passed, since `unsealed-start` refuses a listener off loopback that the configuration does not

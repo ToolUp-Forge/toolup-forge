@@ -69,11 +69,13 @@ The surface check holds both entries, so neither can drift silently. Registering
 (§P7).
 
 **A signed start's trusted keys.** A composition names the keys its signed start trusts by fingerprint (§P3.28), and
-the host verifies each seal under the supplied public keys those fingerprints admit and no other. This release holds no
-verifier pinned to supplied keys: its deploy-record sealer verifies under the key a store resolves by key id. So
-`trustedKeys` is named unbound in `spec/surface-binding.json`, with that reason, and the code that composes a host with
-a signed start carries the duty. The surface check holds the entry, and binding the member when forge carries such a
-verifier is a binding change, not a profile version event.
+the host verifies each seal under the supplied public keys those fingerprints admit and no other. `trustedKeys` is
+bound in `spec/surface-binding.json` to two names in `ToolUp.ArtefactSigning`: `PublicKeyAnchor.fingerprint`, by which a
+supplied key is admitted or set aside, and `PublicKeyArtefactVerifier.create`, the verifier built from the admitted keys
+only, which the sealer verifies under instead of a key a store resolves by key id. The surface check holds the binding:
+the fingerprint must answer a string for one key and the verifier must be built from a list of those keys, so a rename
+or a verifier that reads keys from elsewhere fails it. Binding the member was a binding change, not a profile version
+event.
 
 ## Conformance is a test-time property
 

@@ -563,8 +563,10 @@ the application, and the binding's tokens are the registry's; the absent backend
 **A signed start.** Every member the registry gives `signedStart` is bound. `profile` is bound to the cases of
 `CompositionProfile` and `lowestLevel` to the cases of `VerificationLevel`, each with the case its absence means, which
 must be the case its registered default is bound to; every case of each union must be a token's or that one, so a new
-case fails the check until the profile registers it. `trustedKeys` is named unbound, with its reason: this release holds
-no verifier pinned to supplied public keys, so the composing code keeps §P3.28's key duty. The binding names the policy
+case fails the check until the profile registers it. `trustedKeys` is bound to `PublicKeyAnchor.fingerprint`, which must
+answer a string for one key, and `PublicKeyArtefactVerifier.create`, which must build an `IArtefactVerifier` from a list
+of those keys: a supplied key is admitted by its fingerprint, and the sealer verifies under the admitted keys only. The
+binding names the policy
 every declared start runs under, `BootVerificationPolicy.RefuseOnDrift`, which must be a case of that union; the
 question a run with no record asks, `BootVerificationPreflight.mayStartUnsealed`, which must resolve and name a setting
 the registry declares; and the compose step, `BootVerificationPreflight.runWithRetirement`, which must resolve, be one

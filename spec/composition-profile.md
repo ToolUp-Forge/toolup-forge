@@ -3141,7 +3141,10 @@ deploy record holds of the host's own files.
 `BootVerificationOptions` whose `Profile` is the `CompositionProfile` case `profile` names (`standard` is `Standard`,
 `verified` `Verified`), whose `Policy` is `RefuseOnDrift`, and whose `MinimumLevel` is the `VerificationLevel` case
 `lowestLevel` names (`attributed` is `Attributed`, `isolated-signer` `IsolatedSigner`, `runtime-quoted`
-`RuntimeQuoted`). Its `Sealer` verifies under the supplied keys `trustedKeys` admits. Under `verified` the gates are
+`RuntimeQuoted`). Its `Sealer` verifies under the supplied keys `trustedKeys` admits: each supplied key is read with
+`PublicKeyAnchor.ofPem` or `PublicKeyAnchor.ofJwk` (`ToolUp.ArtefactSigning`) and admitted when
+`PublicKeyAnchor.fingerprint` is a declared one, and the sealer's verifier is `PublicKeyArtefactVerifier.create` over the
+admitted keys. Under `verified` the gates are
 `VerifiedCompositionProfile.auditedGate` and `VerifiedCompositionProfile.auditedSeamGate`, and an external-compute
 dispatcher passes through `VerifiedCompositionProfile.enforceExecutionProfile`. Whether a run with no record may start
 unsealed is `BootVerificationPreflight.mayStartUnsealed`, which answers with the reason when it may not; it reads the
