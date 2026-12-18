@@ -2113,6 +2113,7 @@ module PlatformJsonEncoders =
                 "RequiresAuth", JsonEncode.bool value.RequiresAuth
                 "FileManagementMounted", JsonEncode.bool value.FileManagementMounted
                 "NotificationsMounted", JsonEncode.bool value.NotificationsMounted
+                "PresenceServed", (JsonEncode.option JsonEncode.bool) value.PresenceServed
             ]
 
     /// Generated JSON encoder for `TeamMembership` — members by name, cases by case name, as the writer emits them.

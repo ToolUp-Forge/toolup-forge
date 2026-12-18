@@ -2885,14 +2885,16 @@ module PlatformDecoders =
 
     /// Generated decoder for `PlatformInfo` — one combinator per field or case, read off the type's own shape.
     let platformInfo: Decoder<PlatformInfo> =
-        Decode.succeed (fun requiresAuth fileManagementMounted notificationsMounted -> ({
+        Decode.succeed (fun requiresAuth fileManagementMounted notificationsMounted presenceServed -> ({
             RequiresAuth = requiresAuth
             FileManagementMounted = fileManagementMounted
             NotificationsMounted = notificationsMounted
+            PresenceServed = presenceServed
         }: PlatformInfo))
         |> Decode.apply (Decode.field "RequiresAuth" 0 Decode.asBool)
         |> Decode.apply (Decode.field "FileManagementMounted" 1 Decode.asBool)
         |> Decode.apply (Decode.field "NotificationsMounted" 2 Decode.asBool)
+        |> Decode.apply (Decode.field "PresenceServed" 3 (Decode.option Decode.asBool))
 
     /// Generated decoder for `TeamMembership` — one combinator per field or case, read off the type's own shape.
     let teamMembership: Decoder<TeamMembership> =
