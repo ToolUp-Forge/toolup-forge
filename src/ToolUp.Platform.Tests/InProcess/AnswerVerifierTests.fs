@@ -574,6 +574,7 @@ module private Corpus =
         | Some ToolResultCount -> "tool-result-count"
         | Some StructuralCount -> "structural-count"
         | Some(NotAQuantity _) -> "not-a-quantity"
+        | Some(DocumentCitation _) -> "document-attributed"
 
     /// The verification stage over one turn, with no audit join.
     let stage (gate: AnswerGate option) (turn: AnswerTurn) (answer: string) =
@@ -1973,6 +1974,461 @@ let tests =
                     (rows |> List.collect (fun p -> p.Tokens |> List.choose _.AdmittedBy))
                     expected
                     "on the audit row"
+            }
+        ]
+
+        testList "DocumentAttributed vs FactVerified and StrictFactOnly" [
+            let chunkWithOrigin (chunkId: string) (text: string) (origin: ChunkOrigin) : AdmittedChunk = {
+                ChunkId = chunkId
+                Text = text
+                Origin = Some origin
+                GatePassed = true
+            }
+
+            let stageWithPassages
+                (gate: AnswerGate option)
+                (turn: AnswerTurn)
+                (passages: AdmittedChunk list)
+                (answer: string)
+                =
+                runVerificationStageForTurnWithPassages
+                    gate
+                    None
+                    turn
+                    passages
+                    answer
+                    None
+                    None
+                    AnswerAuditJoin.none
+                    "scope"
+                    (System.Guid.NewGuid())
+                    (System.Guid.NewGuid())
+                    "prov"
+                    "model"
+                    silentLogger
+                |> Async.RunSynchronously
+
+            let strictFactOnlyGate =
+                Some {
+                    Mode = AnswerGateStrict
+                    Verifier = StrictFactOnlyVerifier()
+                }
+
+            let sourceWithOrigin (chunkId: string) (origin: ChunkOrigin) (snippet: string) : RetrievedSource = {
+                docSource snippet with
+                    ChunkId = Some chunkId
+                    Origin = origin
+            }
+
+            test "admittedChunks joins ModelInput.Chunks with RetrievedSource.Origin preserving prompt order" {
+                let framedDoc =
+                    PassageFraming.apply
+                        PassageFraming.UntrustedDocument
+                        "The notice period is 45 days and the SLA cap is £250,000."
+
+                let chunks: Chunk list = [
+                    {
+                        ChunkId = "nar-1"
+                        Text = "Annual revenue grew."
+                        GateResult = GatePassed
+                        Source = Some "summary"
+                    }
+                    {
+                        ChunkId = "doc-1"
+                        Text = framedDoc
+                        GateResult = GatePassed
+                        Source = Some "contract.pdf"
+                    }
+                    {
+                        ChunkId = "unk-1"
+                        Text = "Unclassified note 77."
+                        GateResult = GatePassed
+                        Source = None
+                    }
+                ]
+
+                let sources = [
+                    factSource "f1" "£12,400"
+                    sourceWithOrigin "nar-1" Narrative "Annual revenue..."
+                    sourceWithOrigin "doc-1" Document "The notice period is..."
+                ]
+
+                let joined = admittedChunks chunks sources
+
+                Expect.equal (joined |> List.map _.ChunkId) [ "nar-1"; "doc-1"; "unk-1" ] "prompt order preserved"
+                Expect.equal joined[0].Origin (Some Narrative) "narrative origin joined"
+                Expect.equal joined[1].Origin (Some Document) "document origin joined"
+                Expect.equal joined[1].Text framedDoc "full framed passage text preserved, not truncated snippet"
+                Expect.equal joined[2].Origin None "missing origin fails closed"
+                Expect.isTrue (joined |> List.forall _.GatePassed) "all gate passed"
+            }
+
+            test "Strict admits validly cited Document numeral with superscript [¹] and ASCII [1] as DocumentAttributed" {
+                let docChunk =
+                    chunkWithOrigin
+                        "doc-45"
+                        (PassageFraming.apply
+                            PassageFraming.UntrustedDocument
+                            "The supplier notice period is 45 days and the SLA cap is £250,000.")
+                        Document
+
+                for marker in [ "[¹]"; "[1]" ] do
+                    let text, verdict =
+                        stageWithPassages
+                            strictGate
+                            (AnswerTurn.ofFacts [])
+                            [ docChunk ]
+                            $"The notice period is 45 days {marker}."
+
+                    Expect.equal
+                        text
+                        $"The notice period is 45 days {marker}."
+                        $"marker {marker}: sentence survives Strict"
+
+                    let v = Expect.wantSome verdict "verdict present"
+                    Expect.equal v.Verified 1 $"marker {marker}: one verified token"
+                    Expect.equal v.Unmatched 0 $"marker {marker}: none unmatched"
+                    Expect.equal v.Unverifiable 0 $"marker {marker}: none unverifiable"
+
+                    Expect.isTrue
+                        (AnswerVerification.hasDocumentAttributed v)
+                        $"marker {marker}: flagged document-attributed"
+
+                    Expect.equal
+                        (AnswerVerification.documentAttributedChunkIds v)
+                        [ "doc-45" ]
+                        $"marker {marker}: cites doc-45"
+
+                    let tok = Expect.wantSome (v.Numbers |> List.tryHead) "token present"
+                    Expect.equal tok.AdmittedBy (Some(DocumentCitation "doc-45")) "admitted by DocumentCitation"
+                    Expect.isNone tok.MatchedFactId "never recorded as a Fact"
+                    Expect.isNone tok.DerivedFrom "never recorded as a derived Fact"
+
+                    Expect.equal
+                        (NumberVerificationClass.tryOfVerifiedNumber tok)
+                        (Some(NumberVerificationClass.DocumentAttributed "doc-45"))
+                        "classified as DocumentAttributed, never FactVerified"
+            }
+
+            test "Strict admits validly cited Note numeral as DocumentAttributed" {
+                let noteChunk = chunkWithOrigin "note-7" "Escalation window is 14 hours." Note
+
+                let text, verdict =
+                    stageWithPassages
+                        strictGate
+                        (AnswerTurn.ofFacts [])
+                        [ noteChunk ]
+                        "The escalation window is 14 hours [¹]."
+
+                Expect.equal text "The escalation window is 14 hours [¹]." "note sentence survives Strict"
+                let v = Expect.wantSome verdict "verdict present"
+                Expect.equal (AnswerVerification.documentAttributedChunkIds v) [ "note-7" ] "note-7 attributed"
+            }
+
+            test
+                "Strict withholds DocumentAttributed numeral when uncited, out-of-range, absent, rounded, or currency-swapped" {
+                let docChunk =
+                    chunkWithOrigin "doc-1" "The notice period is 45.7 days and the US fee is $250,000." Document
+
+                let cases = [
+                    "uncited", "The notice period is 45.7 days."
+                    "out-of-range superscript", "The notice period is 45.7 days [⁹]."
+                    "out-of-range ascii", "The notice period is 45.7 days [9]."
+                    "zero index", "The notice period is 45.7 days [0]."
+                    "non-ASCII digit citation", "The notice period is 45.7 days [١]."
+                    "numeral absent from chunk", "The notice period is 60 days [¹]."
+                    "rounded numeral not literally present", "The notice period is 46 days [¹]."
+                    "truncated numeral not literally present", "The notice period is 45 days [¹]."
+                    "prefix of grouped numeral", "The fee is 250 [¹]."
+                    "currency mismatch", "The fee is £250,000 [¹]."
+                    "citation in another sentence", "Other claim [¹]. The notice period is 45.7 days."
+                ]
+
+                for label, answer in cases do
+                    let text, verdict =
+                        stageWithPassages strictGate (AnswerTurn.ofFacts [ scoped "f1" "100" "" ]) [ docChunk ] answer
+
+                    Expect.stringContains text "figure withheld" $"{label}: withheld under Strict"
+                    let v = Expect.wantSome verdict $"{label}: verdict present"
+                    Expect.isFalse (AnswerVerification.hasDocumentAttributed v) $"{label}: not DocumentAttributed"
+                    Expect.isGreaterThan v.Unmatched 0 $"{label}: counted unmatched"
+            }
+
+            test "Strict withholds Narrative, AIContext, Conversation, unknown-origin, and non-gate-passed chunks" {
+                let cases = [
+                    "Narrative", chunkWithOrigin "nar-1" "Notice period is 45 days." Narrative
+                    "AIContext", chunkWithOrigin "ctx-1" "Notice period is 45 days." AIContext
+                    "Conversation", chunkWithOrigin "conv-1" "Notice period is 45 days." Conversation
+                    "Other", chunkWithOrigin "oth-1" "Notice period is 45 days." (Other "external")
+                    "unknown origin",
+                    {
+                        ChunkId = "unk-1"
+                        Text = "Notice period is 45 days."
+                        Origin = None
+                        GatePassed = true
+                    }
+                    "gate failed",
+                    {
+                        ChunkId = "bad-1"
+                        Text = "Notice period is 45 days."
+                        Origin = Some Document
+                        GatePassed = false
+                    }
+                ]
+
+                for label, chunk in cases do
+                    let text, verdict =
+                        stageWithPassages
+                            strictGate
+                            (AnswerTurn.ofFacts [])
+                            [ chunk ]
+                            "The notice period is 45 days [¹]."
+
+                    Expect.stringContains text "figure withheld" $"{label}: withheld under Strict"
+                    let v = Expect.wantSome verdict $"{label}: verdict present"
+                    Expect.isFalse (AnswerVerification.hasDocumentAttributed v) $"{label}: never DocumentAttributed"
+            }
+
+            test "Mixed Narrative [¹] and Document [²] keeps index alignment and attributes only [²]" {
+                let narChunk = chunkWithOrigin "nar-1" "Unbacked figure 45." Narrative
+                let docChunk = chunkWithOrigin "doc-2" "Document figure 45." Document
+
+                let textNar, verdictNar =
+                    stageWithPassages strictGate (AnswerTurn.ofFacts []) [ narChunk; docChunk ] "The figure is 45 [¹]."
+
+                Expect.stringContains textNar "figure withheld" "[¹] Narrative stays withheld"
+                Expect.isFalse (AnswerVerification.hasDocumentAttributed verdictNar.Value) "Narrative not attributed"
+
+                let textDoc, verdictDoc =
+                    stageWithPassages strictGate (AnswerTurn.ofFacts []) [ narChunk; docChunk ] "The figure is 45 [²]."
+
+                Expect.equal textDoc "The figure is 45 [²]." "[²] Document survives"
+
+                Expect.equal
+                    (AnswerVerification.documentAttributedChunkIds verdictDoc.Value)
+                    [ "doc-2" ]
+                    "doc-2 attributed"
+            }
+
+            test "StrictFactOnly withholds even validly cited Document and Note numerals unless backed by a Fact" {
+                let docChunk = chunkWithOrigin "doc-45" "The notice period is 45 days." Document
+                let noteChunk = chunkWithOrigin "note-14" "Escalation window is 14 hours." Note
+
+                let textDoc, verdictDoc =
+                    stageWithPassages
+                        strictFactOnlyGate
+                        (AnswerTurn.ofFacts [ scoped "f1" "£12,400" "revenue" ])
+                        [ docChunk; noteChunk ]
+                        "The notice period is 45 days [¹]."
+
+                Expect.stringContains textDoc "figure withheld" "Document numeral withheld under StrictFactOnly"
+                let vDoc = Expect.wantSome verdictDoc "verdict present"
+                Expect.equal vDoc.Mode StrictFactOnlyMode "mode recorded as StrictFactOnly"
+                Expect.equal vDoc.Unmatched 1 "counted unmatched"
+
+                Expect.isFalse
+                    (AnswerVerification.hasDocumentAttributed vDoc)
+                    "no DocumentAttributed under StrictFactOnly"
+
+                let textNote, _ =
+                    stageWithPassages
+                        strictFactOnlyGate
+                        (AnswerTurn.ofFacts [])
+                        [ docChunk; noteChunk ]
+                        "The escalation window is 14 hours [²]."
+
+                Expect.stringContains textNote "figure withheld" "Note numeral withheld under StrictFactOnly"
+
+                let textFact, verdictFact =
+                    stageWithPassages
+                        strictFactOnlyGate
+                        (AnswerTurn.ofFacts [ scoped "f1" "45" "notice_days" ])
+                        [ docChunk ]
+                        "The notice period is 45 days [¹]."
+
+                Expect.equal
+                    textFact
+                    "The notice period is 45 days [¹]."
+                    "Fact-backed numeral still passes StrictFactOnly"
+
+                let vFact = Expect.wantSome verdictFact "verdict present"
+                Expect.equal vFact.Mode StrictFactOnlyMode "mode recorded as StrictFactOnly"
+
+                Expect.equal
+                    vFact.Numbers.Head.AdmittedBy
+                    (Some GroundedValue)
+                    "admitted as GroundedValue, not DocumentCitation"
+
+                Expect.equal
+                    (NumberVerificationClass.tryOfVerifiedNumber vFact.Numbers.Head)
+                    (Some NumberVerificationClass.FactVerified)
+                    "classified FactVerified"
+            }
+
+            test "DocumentAttributed audit row records document-attributed label and excludes chunkId from CitedFactIds" {
+                let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+                let auditLog =
+                    ToolUp.Platform.Audit.AuditLog.EventStoreAuditLog(events, silentLogger) :> IAuditLog
+
+                let docChunk = chunkWithOrigin "doc-45" "Notice period is 45 days." Document
+
+                let _, verdict =
+                    runVerificationStageForTurnWithPassages
+                        strictGate
+                        None
+                        (AnswerTurn.ofFacts [])
+                        [ docChunk ]
+                        "The notice period is 45 days [¹]."
+                        None
+                        None
+                        (AnswerAuditJoin.auditOnly auditLog)
+                        "scope"
+                        (System.Guid.NewGuid())
+                        (System.Guid.NewGuid())
+                        "prov"
+                        "model"
+                        silentLogger
+                    |> Async.RunSynchronously
+
+                let v = Expect.wantSome verdict "verdict present"
+
+                Expect.equal
+                    (AnswerVerification.documentAttributedChunkIds v)
+                    [ "doc-45" ]
+                    "chunk id retained on verdict"
+
+                let rows =
+                    auditLog.GetAuditTrail(AuditScope.shard "scope", None, None)
+                    |> Async.RunSynchronously
+                    |> List.choose (function
+                        | AIAuditEvents.AIAudit(AIAuditEvents.AnswerVerificationPassed p) -> Some p
+                        | _ -> None)
+
+                let row = Expect.wantSome (List.tryHead rows) "audit row recorded"
+                Expect.equal (row.Tokens |> List.choose _.AdmittedBy) [ "document-attributed" ] "audit label recorded"
+                Expect.isEmpty row.CitedFactIds "document chunk never pollutes CitedFactIds"
+                Expect.isNone row.ProvenanceChainHead "no Fact provenance chain head for document-only answer"
+            }
+
+            test
+                "Strict withholds mixed sentence, leading-zero [01], percent-vs-decimal rewrite, and citation digit inside chunk" {
+                let docChunk =
+                    chunkWithOrigin "doc-1" "Ref [1]: notice is 45 days and ratio is 0.45." Document
+
+                let mixedText, mixedVerdict =
+                    stageWithPassages
+                        strictGate
+                        (AnswerTurn.ofFacts [])
+                        [ docChunk ]
+                        "Notice is 45 days [¹] and penalty is £999."
+
+                Expect.stringContains
+                    mixedText
+                    "figure withheld"
+                    "mixed valid and absent figure: whole sentence withheld"
+
+                let mv = Expect.wantSome mixedVerdict "mixed verdict present"
+                Expect.equal mv.Verified 1 "45 matched document citation"
+                Expect.equal mv.Unverifiable 1 "£999 remained unverified"
+                Expect.equal (AnswerVerification.documentAttributedChunkIds mv) [ "doc-1" ] "only 45 was attributed"
+
+                let cases = [
+                    "leading zero citation", "Notice is 45 days [01]."
+                    "percent from plain decimal", "Ratio is 45% [¹]."
+                    "chunk citation marker is not a numeral", "Notice is 1 day [¹]."
+                ]
+
+                for label, answer in cases do
+                    let text, verdict =
+                        stageWithPassages strictGate (AnswerTurn.ofFacts []) [ docChunk ] answer
+
+                    Expect.stringContains text "figure withheld" $"{label}: withheld under Strict"
+                    Expect.isFalse (AnswerVerification.hasDocumentAttributed verdict.Value) $"{label}: not attributed"
+            }
+
+            test "Multiple citations in one sentence attribute only a matching Document or Note chunk and resolve [10]" {
+                let nar = chunkWithOrigin "nar-1" "Notice is 45 days." Narrative
+                let docMatch = chunkWithOrigin "doc-2" "Notice is 45 days." Document
+                let docMiss = chunkWithOrigin "doc-2" "Notice is 90 days." Document
+
+                let textHit, vHit =
+                    stageWithPassages strictGate (AnswerTurn.ofFacts []) [ nar; docMatch ] "Notice is 45 days [¹][²]."
+
+                Expect.equal textHit "Notice is 45 days [¹][²]." "matching Document chunk admits"
+
+                Expect.equal
+                    (AnswerVerification.documentAttributedChunkIds vHit.Value)
+                    [ "doc-2" ]
+                    "attributes doc-2, never nar-1"
+
+                let textMiss, vMiss =
+                    stageWithPassages strictGate (AnswerTurn.ofFacts []) [ nar; docMiss ] "Notice is 45 days [¹][²]."
+
+                Expect.stringContains
+                    textMiss
+                    "figure withheld"
+                    "Narrative match cannot satisfy alongside non-matching Document"
+
+                Expect.isFalse (AnswerVerification.hasDocumentAttributed vMiss.Value) "not attributed"
+
+                let tenChunks =
+                    [ for i in 1..9 -> chunkWithOrigin $"nar-{i}" "filler" Narrative ]
+                    @ [ chunkWithOrigin "doc-10" "SLA cap is £250,000." Document ]
+
+                let textTen, vTen =
+                    stageWithPassages strictGate (AnswerTurn.ofFacts []) tenChunks "SLA cap is £250,000 [10]."
+
+                Expect.equal textTen "SLA cap is £250,000 [10]." "[10] resolves to 10th chunk"
+                Expect.equal (AnswerVerification.documentAttributedChunkIds vTen.Value) [ "doc-10" ] "doc-10 attributed"
+            }
+
+            test
+                "NumberVerificationClass distinguishes FactVerified, CalculationVerified, DocumentAttributed, Unverified, and non-figures" {
+                Expect.equal
+                    (NumberVerificationClass.tryOfAdmission GroundedValue)
+                    (Some NumberVerificationClass.FactVerified)
+                    "grounded"
+
+                Expect.equal
+                    (NumberVerificationClass.tryOfAdmission (CitableReference "mfact:1"))
+                    (Some NumberVerificationClass.FactVerified)
+                    "citable ref"
+
+                Expect.equal
+                    (NumberVerificationClass.tryOfAdmission DerivedTotal)
+                    (Some NumberVerificationClass.CalculationVerified)
+                    "derived"
+
+                Expect.equal
+                    (NumberVerificationClass.tryOfAdmission (DeclaredComparison ComparisonKind.PercentageChange))
+                    (Some NumberVerificationClass.CalculationVerified)
+                    "comparison"
+
+                Expect.equal
+                    (NumberVerificationClass.tryOfAdmission (DocumentCitation "doc-9"))
+                    (Some(NumberVerificationClass.DocumentAttributed "doc-9"))
+                    "document citation"
+
+                Expect.isNone
+                    (NumberVerificationClass.tryOfAdmission (NotAQuantity NonQuantityForm.CalendarDate))
+                    "date"
+
+                Expect.isNone (NumberVerificationClass.tryOfAdmission InstructionEcho) "echo"
+                Expect.isNone (NumberVerificationClass.tryOfAdmission ToolResultCount) "tool count"
+                Expect.isNone (NumberVerificationClass.tryOfAdmission StructuralCount) "structural count"
+
+                Expect.equal
+                    (NumberVerificationClass.tryOfVerifiedNumber {
+                        Token = "99"
+                        Canonical = Some "99"
+                        Verdict = NumberUnmatched
+                        MatchedFactId = None
+                        DerivedFrom = None
+                        AdmittedBy = None
+                    })
+                    (Some NumberVerificationClass.Unverified)
+                    "unmatched is Unverified"
             }
         ]
     ]

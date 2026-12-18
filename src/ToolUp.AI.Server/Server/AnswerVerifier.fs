@@ -78,6 +78,12 @@ module AnswerGateMode =
         | "strict" -> AnswerGateStrict
         | _ -> AnswerGateOff
 
+/// Gate mode string recorded when a `StrictFactOnly` verifier runs under
+/// `AnswerGateStrict`: even validly cited `Document` or `Note` prose numerals
+/// are withheld unless backed by a `Fact` or another non-document class.
+[<Literal>]
+let StrictFactOnlyMode = "StrictFactOnly"
+
 // ─── Metric registrations ──────────────────────────────
 
 /// Counter of numeric tokens a declared class admitted (a grounded value, a
@@ -600,6 +606,51 @@ module AnswerTurn =
         StatedCounts = []
     }
 
+/// A `ModelInput.Chunk` paired with its `RetrievedSource.Origin` (when known),
+/// kept in exact prompt order so 1-based canonical citation markers (`[¹]`..`[⁹]`,
+/// `[10]`..`[99]`, or ASCII `[1]`..`[9]`) resolve to the exact chunk the model
+/// was shown.
+type AdmittedChunk = {
+    /// The chunk's stable identity.
+    ChunkId: string
+    /// The full passage text carried on `ModelInput.Chunk`.
+    Text: string
+    /// The chunk's origin from `RetrievedSource`, or `None` when absent or
+    /// conflicting (fail closed: never admitted for document attribution).
+    Origin: ChunkOrigin option
+    /// Whether `ModelInput.Chunk.GateResult` was `GatePassed`.
+    GatePassed: bool
+}
+
+/// Join the turn's `ModelInput.Chunks` with their `RetrievedSource.Origin`
+/// metadata by `ChunkId`, preserving exact chunk order so positional citation
+/// markers never shift when a chunk is ineligible for document attribution.
+let admittedChunks (chunks: Chunk list) (sources: RetrievedSource list) : AdmittedChunk list =
+    let originByChunkId =
+        sources
+        |> List.fold
+            (fun (acc: Map<string, ChunkOrigin option>) s ->
+                match s.ChunkId with
+                | Some id when not (String.IsNullOrEmpty id) ->
+                    match acc.TryFind id with
+                    | None -> acc.Add(id, Some s.Origin)
+                    | Some(Some existing) when existing = s.Origin -> acc
+                    | Some _ -> acc.Add(id, None)
+                | _ -> acc)
+            Map.empty
+
+    chunks
+    |> List.map (fun c -> {
+        ChunkId = c.ChunkId
+        Text = c.Text
+        Origin =
+            if String.IsNullOrEmpty c.ChunkId then
+                None
+            else
+                originByChunkId |> Map.tryFind c.ChunkId |> Option.flatten
+        GatePassed = (c.GateResult = GatePassed)
+    })
+
 // ─── The seam ──────────────────────────────────────────
 
 /// Pluggable answer-verification seam. The default `NumericFidelityVerifier`
@@ -628,6 +679,26 @@ type IAnswerTurnVerifier =
     abstract VerifyTurn:
         answer: string * turn: AnswerTurn * registry: Grounding.IMetricRegistry option * mode: string ->
             AnswerVerification
+
+/// The answer gate's seam with the turn and its `PassageVerdict`-admitted
+/// chunks in hand. The stage asks a verifier for this face first, then
+/// `IAnswerTurnVerifier`, then `IAnswerVerifier`. Same GP 12 terms.
+type IAnswerPassageVerifier =
+    inherit IAnswerTurnVerifier
+
+    abstract VerifyTurnWithPassages:
+        answer: string *
+        turn: AnswerTurn *
+        passages: AdmittedChunk list *
+        registry: Grounding.IMetricRegistry option *
+        mode: string ->
+            AnswerVerification
+
+/// Marker interface for verifiers that forbid `DocumentAttributed` prose
+/// numerals even when validly cited from an admitted `Document` or `Note`
+/// chunk. When composed under `AnswerGateStrict`, the verification stage
+/// evaluates and records the verdict under `StrictFactOnlyMode`.
+type IStrictFactOnlyVerifier = interface end
 
 // ─── Tokens that are not a quantity claim ─────────────────────────────
 //
@@ -925,6 +996,127 @@ module private NonQuantity =
             | _ -> None)
         |> List.filter (fun n -> n > 0)
 
+// ─── Sentence bounds and document-citation helpers ──────────────────
+
+let private isDigitAt (text: string) (i: int) =
+    i >= 0 && i < text.Length && Char.IsDigit text.[i]
+
+let private isSentenceTerminator (text: string) (i: int) =
+    match text.[i] with
+    | '!'
+    | '?'
+    | '\n' -> true
+    | '.' -> not (isDigitAt text (i - 1) && isDigitAt text (i + 1))
+    | _ -> false
+
+let private sentenceBounds (text: string) (index: int) : int * int =
+    let mutable start = index - 1
+
+    while start >= 0 && not (isSentenceTerminator text start) do
+        start <- start - 1
+
+    // Keep the whitespace separating this sentence from the previous one so
+    // an inline flag does not run into the sentence before it.
+    start <- start + 1
+
+    while start < text.Length && Char.IsWhiteSpace text.[start] do
+        start <- start + 1
+
+    let mutable stop = index
+
+    while stop < text.Length && not (isSentenceTerminator text stop) do
+        stop <- stop + 1
+
+    // Include the terminator so it is removed with the sentence.
+    start, (if stop < text.Length then stop + 1 else stop)
+
+let private isStrictFactOnlyMode (mode: string) : bool =
+    let norm =
+        (mode |> Option.ofObj |> Option.defaultValue "").Trim().ToLowerInvariant()
+
+    norm = "strictfactonly" || norm = "strict-fact-only"
+
+// Canonical superscript markers emitted by `CitationNormaliser` /
+// `RAGPromptBuilder` (`[¹]`..`[⁹]`) plus 1–2 ASCII-digit bracketed markers
+// (`[1]`..`[99]`). ASCII digits only, matching `extractTokens`.
+let private canonicalCitationMarker =
+    Regex(@"\[([¹²³⁴⁵⁶⁷⁸⁹]|[0-9]{1,2})\]", RegexOptions.Compiled ||| RegexOptions.CultureInvariant)
+
+let private parseCitationIndex (markerBody: string) : int option =
+    if markerBody.Length = 1 then
+        match markerBody.[0] with
+        | '¹' -> Some 1
+        | '²' -> Some 2
+        | '³' -> Some 3
+        | '⁴' -> Some 4
+        | '⁵' -> Some 5
+        | '⁶' -> Some 6
+        | '⁷' -> Some 7
+        | '⁸' -> Some 8
+        | '⁹' -> Some 9
+        | c when c >= '1' && c <= '9' -> Some(int (c - '0'))
+        | _ -> None
+    elif markerBody.Length = 2 && markerBody.[0] <> '0' then
+        match Int32.TryParse(markerBody, NumberStyles.None, CultureInfo.InvariantCulture) with
+        | true, idx when idx >= 1 -> Some idx
+        | _ -> None
+    else
+        None
+
+let private unwrapPassageBody (text: string) : string =
+    if String.IsNullOrEmpty text then
+        ""
+    else
+        let openPrefix = PassageFraming.OpenMarker + "\n"
+        let closeSuffix = "\n" + PassageFraming.CloseMarker
+
+        if text.StartsWith openPrefix && text.EndsWith closeSuffix then
+            let innerLen = text.Length - openPrefix.Length - closeSuffix.Length
+
+            if innerLen >= 0 then
+                text.Substring(openPrefix.Length, innerLen)
+            else
+                ""
+        else
+            text
+
+let private currencyGlyph (raw: string) : char option =
+    raw |> Seq.tryFind (fun c -> c = '£' || c = '$' || c = '€')
+
+/// Canonical numerals inside a passage body: exact decimal value (no
+/// rounding, so `45.7` never admits `45` or `46`), percentage flag, and
+/// currency glyph when present.
+let private chunkNumerals (chunk: AdmittedChunk) : (decimal * bool * char option) list =
+    unwrapPassageBody chunk.Text
+    |> extractTokens
+    |> List.choose (fun tok ->
+        Canonical.parse tok.Text
+        |> Option.map (fun (v, _) -> v, tok.Text.Contains "%", currencyGlyph tok.Text))
+
+let private isDocumentOrNote (chunk: AdmittedChunk) : bool =
+    chunk.GatePassed
+    && not (String.IsNullOrEmpty chunk.ChunkId)
+    && match chunk.Origin with
+       | Some Document
+       | Some Note -> true
+       | _ -> false
+
+let private numeralMatchesChunk
+    (tok: NumericToken)
+    (tokValue: decimal)
+    (chunkValues: (decimal * bool * char option) list)
+    : bool =
+    let tokIsPercent = tok.Text.Contains "%"
+    let tokCurrency = currencyGlyph tok.Text
+
+    chunkValues
+    |> List.exists (fun (cv, chunkIsPercent, chunkCurrency) ->
+        cv = tokValue
+        && chunkIsPercent = tokIsPercent
+        && match tokCurrency, chunkCurrency with
+           | Some a, Some b -> a = b
+           | _ -> true)
+
 module NumericFidelity =
 
     /// Half a unit in the last place a token states: the tolerance a
@@ -966,9 +1158,16 @@ module NumericFidelity =
     ///     subjects of the Facts the answer's grounded values matched, or to
     ///     the items or rows of a list or table in the answer or the turn's
     ///     results.
-    let verifyTurn
+    ///  9. **A document citation** — outside `StrictFactOnly`, a canonical
+    ///     numeral literally present in a gate-passed `Document` or `Note`
+    ///     chunk (`passages`) referenced by a canonical citation marker
+    ///     (`[¹]`..`[⁹]`, `[10]`..`[99]`, or ASCII `[1]`..`[9]`) in the same
+    ///     sentence. `Narrative` prose is never eligible, and no Fact
+    ///     provenance link is recorded.
+    let verifyTurnWithPassages
         (answer: string)
         (turn: AnswerTurn)
+        (passages: AdmittedChunk list)
         (registry: Grounding.IMetricRegistry option)
         (mode: string)
         : AnswerVerification =
@@ -1190,13 +1389,64 @@ module NumericFidelity =
             subjects :: NonQuantity.answerCounts answer @ turn.ResultCounts
             |> List.filter (fun n -> n > 0)
 
-        let numbers =
+        let afterStructural =
             firstPass
             |> List.map (fun (tok, n) ->
                 match n.Verdict, wholeOf tok with
-                | NumberVerified, _ -> n
-                | _, Some whole when List.contains whole counts -> admitted n StructuralCount
-                | _ -> n)
+                | NumberVerified, _ -> tok, n
+                | _, Some whole when List.contains whole counts -> tok, admitted n StructuralCount
+                | _ -> tok, n)
+
+        let allowDocumentAttribution =
+            not (isStrictFactOnlyMode mode) && not (List.isEmpty passages)
+
+        let numbers =
+            if not allowDocumentAttribution then
+                afterStructural |> List.map snd
+            else
+                let passageArr = passages |> Array.ofList
+
+                let chunkValuesArr =
+                    passageArr
+                    |> Array.map (fun chunk -> if isDocumentOrNote chunk then chunkNumerals chunk else [])
+
+                let citations =
+                    if String.IsNullOrEmpty answer then
+                        []
+                    else
+                        [
+                            for m in canonicalCitationMarker.Matches answer do
+                                match parseCitationIndex m.Groups.[1].Value with
+                                | Some idx when idx >= 1 && idx <= passageArr.Length -> m.Index, idx
+                                | _ -> ()
+                        ]
+
+                afterStructural
+                |> List.map (fun (tok, n) ->
+                    match n.Verdict, Canonical.parse tok.Text with
+                    | NumberVerified, _ -> n
+                    | _, None -> n
+                    | _, Some(tv, _) ->
+                        let start, stop = sentenceBounds answer tok.Index
+
+                        let matchedChunk =
+                            citations
+                            |> List.tryPick (fun (mIdx, idx) ->
+                                if mIdx >= start && mIdx < stop then
+                                    let chunk = passageArr.[idx - 1]
+
+                                    if
+                                        isDocumentOrNote chunk && numeralMatchesChunk tok tv chunkValuesArr.[idx - 1]
+                                    then
+                                        Some chunk.ChunkId
+                                    else
+                                        None
+                                else
+                                    None)
+
+                        match matchedChunk with
+                        | Some chunkId -> admitted n (DocumentCitation chunkId)
+                        | None -> n)
 
         {
             Verified = numbers |> List.filter (fun n -> n.Verdict = NumberVerified) |> List.length
@@ -1205,6 +1455,15 @@ module NumericFidelity =
             Numbers = numbers
             Mode = mode
         }
+
+    /// Verification of one chat turn without admitted passage chunks.
+    let verifyTurn
+        (answer: string)
+        (turn: AnswerTurn)
+        (registry: Grounding.IMetricRegistry option)
+        (mode: string)
+        : AnswerVerification =
+        verifyTurnWithPassages answer turn [] registry mode
 
     /// Verification over Facts alone: `verifyTurn` with no question, no
     /// references and no results to count. The classes that read only the
@@ -1226,6 +1485,29 @@ type NumericFidelityVerifier() =
     interface IAnswerTurnVerifier with
         member _.VerifyTurn(answer, turn, registry, mode) =
             NumericFidelity.verifyTurn answer turn registry mode
+
+    interface IAnswerPassageVerifier with
+        member _.VerifyTurnWithPassages(answer, turn, passages, registry, mode) =
+            NumericFidelity.verifyTurnWithPassages answer turn passages registry mode
+
+/// Strict fact-only deterministic verifier: withholds even validly cited
+/// `Document` or `Note` prose numerals unless backed by a `Fact` or another
+/// non-document class. Compose via
+/// `AICompose.withAnswerVerifier AnswerGateStrict (StrictFactOnlyVerifier())`.
+type StrictFactOnlyVerifier() =
+    interface IStrictFactOnlyVerifier
+
+    interface IAnswerVerifier with
+        member _.Verify(answer, facts, registry, _) =
+            NumericFidelity.verify answer facts registry StrictFactOnlyMode
+
+    interface IAnswerTurnVerifier with
+        member _.VerifyTurn(answer, turn, registry, _) =
+            NumericFidelity.verifyTurn answer turn registry StrictFactOnlyMode
+
+    interface IAnswerPassageVerifier with
+        member _.VerifyTurnWithPassages(answer, turn, passages, registry, _) =
+            NumericFidelity.verifyTurnWithPassages answer turn passages registry StrictFactOnlyMode
 
 // ─── Answer rewrites ───────────────────────────────────
 
@@ -1269,45 +1551,13 @@ let private withholdUnverifiedSentences (answer: string) (verification: AnswerVe
     if tokens.Length <> verification.Numbers.Length then
         appendUnverifiedFootnote answer verification
     else
-        let isDigitAt (i: int) =
-            i >= 0 && i < answer.Length && Char.IsDigit answer.[i]
-
-        let isTerminator (i: int) =
-            match answer.[i] with
-            | '!'
-            | '?'
-            | '\n' -> true
-            | '.' -> not (isDigitAt (i - 1) && isDigitAt (i + 1))
-            | _ -> false
-
-        let sentenceBounds (index: int) : int * int =
-            let mutable start = index - 1
-
-            while start >= 0 && not (isTerminator start) do
-                start <- start - 1
-
-            // the whitespace that separates this sentence from the one before
-            // stays, so the flag does not run into the previous sentence
-            start <- start + 1
-
-            while Char.IsWhiteSpace answer.[start] do
-                start <- start + 1
-
-            let mutable stop = index
-
-            while stop < answer.Length && not (isTerminator stop) do
-                stop <- stop + 1
-
-            // include the terminator so it is removed with the sentence
-            start, (if stop < answer.Length then stop + 1 else stop)
-
         // Distinct sentence spans containing at least one number no class
         // admitted.
         let spans =
             List.zip tokens verification.Numbers
             |> List.choose (fun (tok, verdict) ->
                 if verdict.Verdict <> NumberVerified then
-                    Some(sentenceBounds tok.Index)
+                    Some(sentenceBounds answer tok.Index)
                 else
                     None)
             |> List.distinct
@@ -1489,10 +1739,11 @@ let provenanceChainHead (citedFactIds: string list) : string option =
 /// `Off` mode (or an absent `gate`) returns `(answer, None)` with zero side
 /// effects (GP 11 / GP 13). An empty `join` (`AnswerAuditJoin.none`) records
 /// no typed row and leaves only the `IEventStore` trail.
-let runVerificationStageForTurn
+let runVerificationStageForTurnWithPassages
     (gate: AnswerGate option)
     (registry: Grounding.IMetricRegistry option)
     (turn: AnswerTurn)
+    (passages: AdmittedChunk list)
     (answer: string)
     (metricsSink: IMetricsSink option)
     (eventStore: IEventStore option)
@@ -1509,10 +1760,15 @@ let runVerificationStageForTurn
         | None
         | Some { Mode = AnswerGateOff } -> return (answer, None)
         | Some g ->
-            let modeStr = AnswerGateMode.toString g.Mode
+            let modeStr =
+                match g.Verifier with
+                | :? IStrictFactOnlyVerifier -> StrictFactOnlyMode
+                | _ -> AnswerGateMode.toString g.Mode
 
             let verification =
                 match g.Verifier with
+                | :? IAnswerPassageVerifier as verifier ->
+                    verifier.VerifyTurnWithPassages(answer, turn, passages, registry, modeStr)
                 | :? IAnswerTurnVerifier as verifier -> verifier.VerifyTurn(answer, turn, registry, modeStr)
                 | verifier -> verifier.Verify(answer, turn.Facts, registry, modeStr)
 
@@ -1660,6 +1916,39 @@ let runVerificationStageForTurn
 
             return (finalAnswer, Some verification)
     }
+
+/// The post-response verification stage over a turn without admitted passage
+/// chunks: delegates to `runVerificationStageForTurnWithPassages` with `[]`.
+let runVerificationStageForTurn
+    (gate: AnswerGate option)
+    (registry: Grounding.IMetricRegistry option)
+    (turn: AnswerTurn)
+    (answer: string)
+    (metricsSink: IMetricsSink option)
+    (eventStore: IEventStore option)
+    (join: AnswerAuditJoin)
+    (scopeId: string)
+    (taskId: Guid)
+    (conversationId: Guid)
+    (providerName: string)
+    (providerModel: string)
+    (logger: ILogger)
+    : Async<string * AnswerVerification option> =
+    runVerificationStageForTurnWithPassages
+        gate
+        registry
+        turn
+        []
+        answer
+        metricsSink
+        eventStore
+        join
+        scopeId
+        taskId
+        conversationId
+        providerName
+        providerModel
+        logger
 
 /// The verification stage over Facts alone: `runVerificationStageForTurn`
 /// with no question, no references and no results to count.
