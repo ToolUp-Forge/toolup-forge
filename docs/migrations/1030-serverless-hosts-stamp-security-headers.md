@@ -29,8 +29,8 @@ runs these callbacks itself. Kestrel hosting (`ServerApp.run`) was not affected.
 - **A callback that fails is logged.** One that runs at response start and throws is logged at Error, the
   callbacks that would have run after it do not run, and the response becomes an empty `500`, as Kestrel answers
   it. One that runs after the response and throws is logged at Error, and the others still run. When the pipeline
-  itself throws, the `OnCompleted` callbacks run and the exception reaches the adapter, as before. The log
-  category is `ToolUp.Platform.Compose.ServerHost`.
+  itself throws, the `OnCompleted` callbacks run and the exception reaches the adapter, as before. The lines
+  are written to the app's own logger (`WebApplication.Logger`).
 - **Azure Functions passes response headers through as written.** The bridge used to fail on a valid header
   value the worker's header collection could not parse, such as the `Expires: -1` the session middleware sends
   with a new session cookie.

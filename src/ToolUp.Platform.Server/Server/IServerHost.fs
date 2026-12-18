@@ -15,7 +15,6 @@ open Microsoft.AspNetCore.Http.Features
 open Microsoft.Extensions.DependencyInjection
 open Microsoft.Extensions.Hosting
 open Microsoft.Extensions.Logging
-open Microsoft.Extensions.Logging.Abstractions
 open ToolUp.Remoting.Giraffe.RemotingBatch
 
 // ─── IServerHost — the host abstraction ──────────────────────────────
@@ -257,11 +256,6 @@ module ServerHost =
         let accessor =
             lazy (app.Services.GetService<IHttpContextAccessor>() |> Option.ofObj)
 
-        let logger =
-            lazy
-                (match app.Services.GetService<ILoggerFactory>() with
-                 | null -> NullLogger.Instance :> ILogger
-                 | factory -> factory.CreateLogger "ToolUp.Platform.Compose.ServerHost")
 
         { new IServerHost with
             member _.App = Some app
@@ -272,7 +266,7 @@ module ServerHost =
 
             member _.Invoke(ctx: HttpContext) : Task =
                 let run () =
-                    invokeInRequestScope scopes.Value accessor.Value logger.Value pipeline.Value ctx
+                    invokeInRequestScope scopes.Value accessor.Value app.Logger pipeline.Value ctx
 
                 match accessor.Value |> Option.bind (fun a -> Option.ofObj a.HttpContext) with
                 | Some outer when not (obj.ReferenceEquals(outer, ctx)) -> onItsOwnFlow run
