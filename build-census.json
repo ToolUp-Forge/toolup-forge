@@ -1,1274 +1,1370 @@
 {
-  "treeSha": "caed9ff107297e667739281db889121518f768c9",
+  "treeSha": "03fc7cfd5c56950894ee7af6a726cb1c8eade50d",
   "machine": "Microsoft Windows 10.0.26300 X64, 32 logical processors",
-  "measuredAt": "2026-12-18T15:31:01Z",
-  "wallSeconds": 186.7,
-  "totalCompileSeconds": 2153.3,
+  "measuredAt": "2026-12-18T18:14:52Z",
+  "wallSeconds": 188,
+  "totalCompileSeconds": 2233.9,
   "command": "dotnet build ToolUp.Forge.sln -graph --no-incremental -nologo -v:q -flp:PerformanceSummary;Verbosity=quiet;LogFile=<log>",
   "projects": [
     {
-      "project": "src/ToolUp.Facts.Server/ToolUp.Facts.Server.fsproj",
-      "compileSeconds": 40.9,
-      "evaluationSeconds": 0.2,
-      "lines": 62745,
-      "fanIn": 7,
-      "fanOut": 6
-    },
-    {
       "project": "src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj",
-      "compileSeconds": 40.6,
+      "compileSeconds": 39.2,
       "evaluationSeconds": 0.6,
-      "lines": 405318,
+      "lines": 407337,
       "fanIn": 0,
       "fanOut": 85
     },
     {
-      "project": "src/ToolUp.Remoting.Benchmarks/ToolUp.Remoting.Benchmarks.fsproj",
-      "compileSeconds": 35.2,
-      "evaluationSeconds": 0.2,
-      "lines": 2417,
-      "fanIn": 0,
-      "fanOut": 3
-    },
-    {
-      "project": "src/ToolUp.PublicRendering/ToolUp.PublicRendering.fsproj",
-      "compileSeconds": 29.4,
-      "evaluationSeconds": 0.2,
-      "lines": 14648,
-      "fanIn": 4,
-      "fanOut": 2
-    },
-    {
       "project": "src/InterPlatform/InterPlatform.fsproj",
-      "compileSeconds": 27.7,
+      "compileSeconds": 32.8,
       "evaluationSeconds": 0.2,
       "lines": 28417,
       "fanIn": 3,
       "fanOut": 2
     },
     {
-      "project": "src/ToolUp.Offline.Tests/ToolUp.Offline.Tests.fsproj",
-      "compileSeconds": 26.8,
-      "evaluationSeconds": 0.3,
-      "lines": 2511,
-      "fanIn": 0,
-      "fanOut": 2
-    },
-    {
-      "project": "src/EntityStores/ToolUp.EntityStores.Tests/ToolUp.EntityStores.Tests.fsproj",
-      "compileSeconds": 24.1,
-      "evaluationSeconds": 0.2,
-      "lines": 1368,
-      "fanIn": 0,
-      "fanOut": 3
-    },
-    {
       "project": "src/ToolUp.AI.Server/ToolUp.AI.Server.fsproj",
-      "compileSeconds": 22.9,
+      "compileSeconds": 30.5,
       "evaluationSeconds": 0.2,
       "lines": 29274,
       "fanIn": 19,
       "fanOut": 4
     },
     {
-      "project": "src/Hosts/ToolUp.Hosts.Tests/ToolUp.Hosts.Tests.fsproj",
-      "compileSeconds": 20.1,
-      "evaluationSeconds": 0.1,
-      "lines": 1570,
+      "project": "src/TimeSeriesStores/ToolUp.TimeSeriesStores.Tests/ToolUp.TimeSeriesStores.Tests.fsproj",
+      "compileSeconds": 26.5,
+      "evaluationSeconds": 0.3,
+      "lines": 589,
       "fanIn": 0,
-      "fanOut": 4
-    },
-    {
-      "project": "src/KnowledgeStores/Postgres/ToolUp.KnowledgeStores.Postgres.fsproj",
-      "compileSeconds": 19.1,
-      "evaluationSeconds": 0.2,
-      "lines": 2008,
-      "fanIn": 2,
-      "fanOut": 2
-    },
-    {
-      "project": "src/Media/MediaLibrary/ToolUp.MediaLibrary.fsproj",
-      "compileSeconds": 18.9,
-      "evaluationSeconds": 0.2,
-      "lines": 6739,
-      "fanIn": 7,
-      "fanOut": 2
-    },
-    {
-      "project": "src/AuthProviders/LdapActiveDirectory/LdapActiveDirectory.fsproj",
-      "compileSeconds": 18.6,
-      "evaluationSeconds": 0.7,
-      "lines": 1759,
-      "fanIn": 2,
-      "fanOut": 2
-    },
-    {
-      "project": "src/AuditSinks/ChainedLedger/ToolUp.AuditSinks.ChainedLedger.fsproj",
-      "compileSeconds": 18.3,
-      "evaluationSeconds": 0.1,
-      "lines": 2856,
-      "fanIn": 3,
-      "fanOut": 2
-    },
-    {
-      "project": "src/SparseIndices/Postgres/PostgresFullTextIndex.fsproj",
-      "compileSeconds": 18.3,
-      "evaluationSeconds": 0.2,
-      "lines": 901,
-      "fanIn": 3,
       "fanOut": 3
     },
     {
       "project": "src/Secrets/ToolUp.Secrets.Tests/ToolUp.Secrets.Tests.fsproj",
-      "compileSeconds": 18.1,
+      "compileSeconds": 25,
       "evaluationSeconds": 0.2,
       "lines": 1823,
       "fanIn": 0,
       "fanOut": 6
     },
     {
-      "project": "src/RateLimit/AzureTableStorage/ToolUp.RateLimit.AzureTableStorage.fsproj",
-      "compileSeconds": 17.9,
+      "project": "src/KnowledgeStores/Postgres/ToolUp.KnowledgeStores.Postgres.fsproj",
+      "compileSeconds": 24.5,
+      "evaluationSeconds": 0.2,
+      "lines": 2008,
+      "fanIn": 2,
+      "fanOut": 2
+    },
+    {
+      "project": "src/ToolUp.Remoting.Benchmarks/ToolUp.Remoting.Benchmarks.fsproj",
+      "compileSeconds": 24.3,
+      "evaluationSeconds": 0.2,
+      "lines": 2417,
+      "fanIn": 0,
+      "fanOut": 3
+    },
+    {
+      "project": "src/ToolUp.Reporting.Tests/ToolUp.Reporting.Tests.fsproj",
+      "compileSeconds": 23.8,
       "evaluationSeconds": 0.1,
-      "lines": 290,
-      "fanIn": 2,
-      "fanOut": 1
-    },
-    {
-      "project": "src/EmbeddingProviders/OpenAI/OpenAIEmbeddingProvider.fsproj",
-      "compileSeconds": 17.7,
-      "evaluationSeconds": 0.8,
-      "lines": 1007,
-      "fanIn": 5,
-      "fanOut": 2
-    },
-    {
-      "project": "src/AuthProviders/Passkey/PasskeyAuthProvider.fsproj",
-      "compileSeconds": 16.6,
-      "evaluationSeconds": 0.2,
-      "lines": 1839,
-      "fanIn": 2,
-      "fanOut": 2
-    },
-    {
-      "project": "src/TimeSeriesStores/ToolUp.TimeSeriesStores.Tests/ToolUp.TimeSeriesStores.Tests.fsproj",
-      "compileSeconds": 16.6,
-      "evaluationSeconds": 0.2,
-      "lines": 589,
+      "lines": 4258,
       "fanIn": 0,
       "fanOut": 3
     },
     {
-      "project": "src/ToolUp.Platform.Client/ToolUp.Platform.Client.fsproj",
-      "compileSeconds": 16.1,
-      "evaluationSeconds": 0.4,
-      "lines": 60267,
-      "fanIn": 21,
+      "project": "src/Hosts/ToolUp.Hosts.Tests/ToolUp.Hosts.Tests.fsproj",
+      "compileSeconds": 23.6,
+      "evaluationSeconds": 0.2,
+      "lines": 1570,
+      "fanIn": 0,
       "fanOut": 4
     },
     {
-      "project": "src/ToolUp.Forms.Server/ToolUp.Forms.Server.fsproj",
-      "compileSeconds": 15.8,
+      "project": "src/ToolUp.Facts.Server/ToolUp.Facts.Server.fsproj",
+      "compileSeconds": 23.4,
       "evaluationSeconds": 0.2,
-      "lines": 4241,
-      "fanIn": 4,
-      "fanOut": 3
-    },
-    {
-      "project": "src/DataSources/GoogleAnalytics/ToolUp.DataSources.GoogleAnalytics.fsproj",
-      "compileSeconds": 15.7,
-      "evaluationSeconds": 0.2,
-      "lines": 1605,
-      "fanIn": 3,
-      "fanOut": 2
-    },
-    {
-      "project": "src/Webhooks/ToolUp.Webhooks.Tests/ToolUp.Webhooks.Tests.fsproj",
-      "compileSeconds": 15.4,
-      "evaluationSeconds": 0.2,
-      "lines": 823,
-      "fanIn": 0,
-      "fanOut": 5
-    },
-    {
-      "project": "src/AuthProviders/Oidc/OidcAuthProvider.fsproj",
-      "compileSeconds": 15.3,
-      "evaluationSeconds": 0.8,
-      "lines": 3285,
-      "fanIn": 2,
-      "fanOut": 2
-    },
-    {
-      "project": "src/VectorStores/Pgvector/PgvectorVectorStore.fsproj",
-      "compileSeconds": 15.2,
-      "evaluationSeconds": 0.2,
-      "lines": 1849,
-      "fanIn": 3,
-      "fanOut": 2
-    },
-    {
-      "project": "src/Encryption/AzureKeyVault/AzureKeyVaultEncryption.fsproj",
-      "compileSeconds": 15,
-      "evaluationSeconds": 0.2,
-      "lines": 187,
-      "fanIn": 1,
-      "fanOut": 2
-    },
-    {
-      "project": "src/ToolUp.Platform.Server.Infra/ToolUp.Platform.Server.Infra.fsproj",
-      "compileSeconds": 14.9,
-      "evaluationSeconds": 0.4,
-      "lines": 45531,
-      "fanIn": 11,
-      "fanOut": 1
-    },
-    {
-      "project": "src/ToolUp.Platform.Server.Remoting/ToolUp.Platform.Server.Remoting.fsproj",
-      "compileSeconds": 14.8,
-      "evaluationSeconds": 0.4,
-      "lines": 15152,
-      "fanIn": 14,
-      "fanOut": 1
-    },
-    {
-      "project": "src/ContainerSchedulers/DockerLocal/ToolUp.ContainerSchedulers.DockerLocal.fsproj",
-      "compileSeconds": 14.7,
-      "evaluationSeconds": 0.2,
-      "lines": 636,
-      "fanIn": 2,
-      "fanOut": 1
-    },
-    {
-      "project": "src/NotificationChannels/WhatsApp/MetaCloud/ToolUp.NotificationChannels.WhatsApp.MetaCloud.fsproj",
-      "compileSeconds": 14.6,
-      "evaluationSeconds": 0.7,
-      "lines": 1239,
-      "fanIn": 3,
-      "fanOut": 4
-    },
-    {
-      "project": "src/NotificationChannels/Sms/Twilio/ToolUp.NotificationChannels.Sms.Twilio.fsproj",
-      "compileSeconds": 14.6,
-      "evaluationSeconds": 0.8,
-      "lines": 269,
-      "fanIn": 2,
-      "fanOut": 2
-    },
-    {
-      "project": "src/ToolUp.Algorithms.Server/ToolUp.Algorithms.Server.fsproj",
-      "compileSeconds": 14.6,
-      "evaluationSeconds": 0.2,
-      "lines": 1315,
-      "fanIn": 4,
-      "fanOut": 3
-    },
-    {
-      "project": "src/ToolUp.Platform.Testing/ToolUp.Platform.Testing.fsproj",
-      "compileSeconds": 14.5,
-      "evaluationSeconds": 0.2,
-      "lines": 3820,
-      "fanIn": 5,
-      "fanOut": 3
-    },
-    {
-      "project": "src/ToolUp.Graph.Projection/ToolUp.Graph.Projection.fsproj",
-      "compileSeconds": 14.4,
-      "evaluationSeconds": 0.3,
-      "lines": 747,
-      "fanIn": 2,
-      "fanOut": 2
-    },
-    {
-      "project": "src/AuditSinks/ToolUp.AuditSinks.Tests/ToolUp.AuditSinks.Tests.fsproj",
-      "compileSeconds": 14.4,
-      "evaluationSeconds": 0.2,
-      "lines": 3613,
-      "fanIn": 0,
-      "fanOut": 7
+      "lines": 62745,
+      "fanIn": 7,
+      "fanOut": 6
     },
     {
       "project": "samples/HelloWorld-AOT/HelloWorld.AOT/HelloWorld.AOT.fsproj",
-      "compileSeconds": 14.2,
-      "evaluationSeconds": 0.3,
+      "compileSeconds": 22.7,
+      "evaluationSeconds": 0.2,
       "lines": 1953,
       "fanIn": 0,
       "fanOut": 3
     },
     {
-      "project": "src/AuthProviders/Scim/Scim.fsproj",
-      "compileSeconds": 14.2,
-      "evaluationSeconds": 0.7,
-      "lines": 2025,
-      "fanIn": 2,
-      "fanOut": 2
-    },
-    {
-      "project": "src/DataSources/Sql/ToolUp.DataSources.Sql.fsproj",
-      "compileSeconds": 14.1,
+      "project": "src/Media/MediaLibrary/ToolUp.MediaLibrary.fsproj",
+      "compileSeconds": 21.7,
       "evaluationSeconds": 0.2,
-      "lines": 2173,
-      "fanIn": 2,
-      "fanOut": 3
-    },
-    {
-      "project": "src/ToolUp.Platform.Core/ToolUp.Platform.Core.fsproj",
-      "compileSeconds": 14,
-      "evaluationSeconds": 0.5,
-      "lines": 80614,
-      "fanIn": 167,
+      "lines": 6739,
+      "fanIn": 7,
       "fanOut": 2
     },
     {
-      "project": "src/AuditSinks/Cef/ToolUp.AuditSinks.Cef.fsproj",
-      "compileSeconds": 13.6,
+      "project": "src/ToolUp.PublicRendering/ToolUp.PublicRendering.fsproj",
+      "compileSeconds": 19.7,
       "evaluationSeconds": 0.2,
-      "lines": 1201,
-      "fanIn": 3,
-      "fanOut": 2
-    },
-    {
-      "project": "src/ToolUp.Companions.Isolation/ToolUp.Companions.Isolation.fsproj",
-      "compileSeconds": 13.4,
-      "evaluationSeconds": 0.3,
-      "lines": 1377,
+      "lines": 14953,
       "fanIn": 4,
       "fanOut": 2
     },
     {
-      "project": "src/AuditSinks/DatadogLogs/ToolUp.AuditSinks.DatadogLogs.fsproj",
-      "compileSeconds": 13.4,
-      "evaluationSeconds": 0.2,
-      "lines": 219,
-      "fanIn": 3,
-      "fanOut": 2
-    },
-    {
-      "project": "src/ToolUp.ArtefactSigning.Tests/ToolUp.ArtefactSigning.Tests.fsproj",
-      "compileSeconds": 13.4,
-      "evaluationSeconds": 0.2,
-      "lines": 5513,
-      "fanIn": 0,
-      "fanOut": 5
-    },
-    {
-      "project": "src/ToolUp.DataSources.Tests/ToolUp.DataSources.Tests.fsproj",
-      "compileSeconds": 13.3,
-      "evaluationSeconds": 0.2,
-      "lines": 11435,
-      "fanIn": 0,
-      "fanOut": 13
-    },
-    {
-      "project": "src/Hosts/EdgeCache/ToolUp.Hosts.EdgeCache.fsproj",
-      "compileSeconds": 12.6,
-      "evaluationSeconds": 0.2,
-      "lines": 413,
-      "fanIn": 2,
-      "fanOut": 3
-    },
-    {
-      "project": "src/Encryption/GoogleCloudKms/GoogleCloudKmsEncryption.fsproj",
-      "compileSeconds": 12.3,
-      "evaluationSeconds": 0.2,
-      "lines": 154,
-      "fanIn": 1,
-      "fanOut": 2
-    },
-    {
-      "project": "src/DataSources/Parquet/ToolUp.DataSources.Parquet.fsproj",
-      "compileSeconds": 12,
-      "evaluationSeconds": 0.2,
-      "lines": 1479,
-      "fanIn": 3,
-      "fanOut": 3
-    },
-    {
-      "project": "src/RateLimit/Redis/ToolUp.RateLimit.Redis.fsproj",
-      "compileSeconds": 12,
-      "evaluationSeconds": 0.1,
-      "lines": 276,
-      "fanIn": 1,
-      "fanOut": 1
-    },
-    {
-      "project": "src/EmbeddingProviders/Local/LocalEmbeddingProvider.fsproj",
-      "compileSeconds": 12,
-      "evaluationSeconds": 0.8,
-      "lines": 961,
-      "fanIn": 5,
-      "fanOut": 2
-    },
-    {
-      "project": "src/ArtefactSigning/AzureKeyVault/AzureKeyVaultArtefactSigning.fsproj",
-      "compileSeconds": 11.8,
-      "evaluationSeconds": 0.2,
-      "lines": 143,
-      "fanIn": 2,
-      "fanOut": 1
-    },
-    {
-      "project": "src/VectorStores/Hnsw/HnswVectorStore.fsproj",
-      "compileSeconds": 11.8,
-      "evaluationSeconds": 0.8,
-      "lines": 901,
-      "fanIn": 4,
-      "fanOut": 2
-    },
-    {
-      "project": "src/NotificationChannels/Redis/ToolUp.NotificationChannels.Redis.fsproj",
-      "compileSeconds": 11.7,
-      "evaluationSeconds": 0.7,
-      "lines": 641,
+      "project": "src/NotificationChannels/Email/Smtp/ToolUp.NotificationChannels.Email.Smtp.fsproj",
+      "compileSeconds": 19.4,
+      "evaluationSeconds": 1.1,
+      "lines": 557,
       "fanIn": 2,
       "fanOut": 2
-    },
-    {
-      "project": "samples/ProviderProfileBYOK/src/ProviderProfileBYOK.Server/ProviderProfileBYOK.Server.fsproj",
-      "compileSeconds": 11.7,
-      "evaluationSeconds": 0.2,
-      "lines": 44,
-      "fanIn": 0,
-      "fanOut": 2
-    },
-    {
-      "project": "src/ToolUp.Reporting.Server/ToolUp.Reporting.Server.fsproj",
-      "compileSeconds": 11.7,
-      "evaluationSeconds": 0.2,
-      "lines": 5803,
-      "fanIn": 3,
-      "fanOut": 3
-    },
-    {
-      "project": "src/Hosts/GoogleCloudFunctions/ToolUp.Hosts.GoogleCloudFunctions.fsproj",
-      "compileSeconds": 11.7,
-      "evaluationSeconds": 0.2,
-      "lines": 150,
-      "fanIn": 2,
-      "fanOut": 1
-    },
-    {
-      "project": "src/EmbeddingProviders/ToolUp.EmbeddingProviders.Tests/ToolUp.EmbeddingProviders.Tests.fsproj",
-      "compileSeconds": 11.6,
-      "evaluationSeconds": 0.2,
-      "lines": 2580,
-      "fanIn": 0,
-      "fanOut": 4
     },
     {
       "project": "src/DataSources/Common/ToolUp.DataSources.Common.fsproj",
-      "compileSeconds": 11.4,
+      "compileSeconds": 19.2,
       "evaluationSeconds": 0.2,
       "lines": 3690,
       "fanIn": 12,
       "fanOut": 2
     },
     {
-      "project": "src/ToolUp.Platform.Build/ToolUp.Platform.Build.fsproj",
-      "compileSeconds": 11.4,
-      "evaluationSeconds": 0.2,
-      "lines": 13558,
-      "fanIn": 6,
-      "fanOut": 1
-    },
-    {
-      "project": "src/ToolUp.ArtefactSigning/ArtefactSigning.fsproj",
-      "compileSeconds": 11.2,
-      "evaluationSeconds": 0.2,
-      "lines": 3910,
-      "fanIn": 7,
-      "fanOut": 2
-    },
-    {
-      "project": "src/AuditSinks/S3Archive/ToolUp.AuditSinks.S3Archive.fsproj",
-      "compileSeconds": 11.2,
-      "evaluationSeconds": 0.8,
-      "lines": 183,
-      "fanIn": 5,
-      "fanOut": 2
-    },
-    {
-      "project": "src/ExternalCompute/ToolUp.ExternalCompute.Http/ToolUp.ExternalCompute.Http.fsproj",
-      "compileSeconds": 11.1,
-      "evaluationSeconds": 0.2,
-      "lines": 1753,
-      "fanIn": 2,
-      "fanOut": 2
-    },
-    {
-      "project": "src/DataSources/Snowflake/ToolUp.DataSources.Snowflake.fsproj",
-      "compileSeconds": 11.1,
-      "evaluationSeconds": 0.1,
-      "lines": 445,
-      "fanIn": 2,
-      "fanOut": 3
-    },
-    {
-      "project": "src/ToolUp.Platform.Server/ToolUp.Platform.Server.fsproj",
-      "compileSeconds": 11.1,
-      "evaluationSeconds": 0.3,
-      "lines": 67492,
-      "fanIn": 119,
-      "fanOut": 8
-    },
-    {
-      "project": "src/AuditSinks/AzureBlobArchive/ToolUp.AuditSinks.AzureBlobArchive.fsproj",
-      "compileSeconds": 11.1,
-      "evaluationSeconds": 0.2,
-      "lines": 174,
-      "fanIn": 3,
-      "fanOut": 2
-    },
-    {
-      "project": "src/Calendar/CalDAV/ToolUp.Calendar.CalDAV.fsproj",
-      "compileSeconds": 10.9,
-      "evaluationSeconds": 0.3,
-      "lines": 550,
-      "fanIn": 2,
-      "fanOut": 3
-    },
-    {
-      "project": "src/FeatureFlagProviders/OpenFeature/ToolUp.FeatureFlagProviders.OpenFeature.fsproj",
-      "compileSeconds": 10.8,
-      "evaluationSeconds": 0.2,
-      "lines": 186,
-      "fanIn": 2,
-      "fanOut": 1
-    },
-    {
-      "project": "src/NotificationChannels/Email/Smtp/ToolUp.NotificationChannels.Email.Smtp.fsproj",
-      "compileSeconds": 10.6,
-      "evaluationSeconds": 0.8,
-      "lines": 411,
-      "fanIn": 2,
-      "fanOut": 2
-    },
-    {
       "project": "src/FeatureFlagProviders/ToolUp.FeatureFlagProviders.Tests/ToolUp.FeatureFlagProviders.Tests.fsproj",
-      "compileSeconds": 10.6,
-      "evaluationSeconds": 0.2,
+      "compileSeconds": 18,
+      "evaluationSeconds": 0.1,
       "lines": 825,
       "fanIn": 0,
       "fanOut": 3
     },
     {
-      "project": "src/ToolUp.Offline.Server/ToolUp.Offline.Server.fsproj",
-      "compileSeconds": 10.6,
-      "evaluationSeconds": 0.3,
-      "lines": 569,
-      "fanIn": 2,
-      "fanOut": 3
-    },
-    {
-      "project": "src/ShareTokenStoreDecorators/RevokeOnIssuerRemoved/ToolUp.ShareTokenStoreDecorators.RevokeOnIssuerRemoved.fsproj",
-      "compileSeconds": 10.6,
-      "evaluationSeconds": 0.2,
-      "lines": 154,
-      "fanIn": 2,
-      "fanOut": 2
-    },
-    {
-      "project": "src/AuditSinks/SplunkHec/ToolUp.AuditSinks.SplunkHec.fsproj",
-      "compileSeconds": 10.4,
-      "evaluationSeconds": 0.7,
-      "lines": 193,
-      "fanIn": 3,
-      "fanOut": 2
-    },
-    {
-      "project": "src/AuthProviders/GitHub/GitHubAuth.fsproj",
-      "compileSeconds": 10.1,
-      "evaluationSeconds": 0.2,
-      "lines": 1428,
-      "fanIn": 2,
-      "fanOut": 2
-    },
-    {
-      "project": "src/DataSources/BigQuery/ToolUp.DataSources.BigQuery.fsproj",
-      "compileSeconds": 10.1,
-      "evaluationSeconds": 0.2,
-      "lines": 320,
-      "fanIn": 2,
-      "fanOut": 3
-    },
-    {
-      "project": "src/Media/FFmpeg/ToolUp.Media.FFmpeg.fsproj",
-      "compileSeconds": 10,
-      "evaluationSeconds": 0.2,
-      "lines": 571,
-      "fanIn": 3,
-      "fanOut": 1
-    },
-    {
-      "project": "src/DataSources/Athena/ToolUp.DataSources.Athena.fsproj",
-      "compileSeconds": 9.8,
-      "evaluationSeconds": 0.3,
-      "lines": 465,
-      "fanIn": 2,
-      "fanOut": 3
-    },
-    {
-      "project": "src/JobSchedulers/Quartz/ToolUp.JobSchedulers.Quartz.fsproj",
-      "compileSeconds": 9.8,
-      "evaluationSeconds": 0.3,
-      "lines": 1481,
-      "fanIn": 3,
-      "fanOut": 2
-    },
-    {
-      "project": "src/ToolUp.Platform.Tests.Remoting/ToolUp.Platform.Tests.Remoting.fsproj",
-      "compileSeconds": 9.7,
-      "evaluationSeconds": 0.2,
-      "lines": 48556,
-      "fanIn": 0,
-      "fanOut": 27
-    },
-    {
-      "project": "src/Rerankers/Local/ToolUp.Rerankers.Local.fsproj",
-      "compileSeconds": 9.6,
-      "evaluationSeconds": 0.2,
-      "lines": 210,
-      "fanIn": 1,
-      "fanOut": 2
-    },
-    {
-      "project": "src/ToolUp.Scheduling.Server/ToolUp.Scheduling.Server.fsproj",
-      "compileSeconds": 9.5,
-      "evaluationSeconds": 0.2,
-      "lines": 2121,
-      "fanIn": 4,
-      "fanOut": 3
-    },
-    {
       "project": "src/Calendar/Google/ToolUp.Calendar.Google.fsproj",
-      "compileSeconds": 9.4,
+      "compileSeconds": 17.2,
       "evaluationSeconds": 0.2,
       "lines": 2100,
       "fanIn": 3,
       "fanOut": 4
     },
     {
-      "project": "src/ToolUp.AlgorithmProviders.Tests/ToolUp.AlgorithmProviders.Tests.fsproj",
-      "compileSeconds": 9.4,
-      "evaluationSeconds": 0.2,
-      "lines": 1444,
-      "fanIn": 0,
-      "fanOut": 4
-    },
-    {
-      "project": "src/Media/ToolUp.Media.Tests/ToolUp.Media.Tests.fsproj",
-      "compileSeconds": 9.3,
-      "evaluationSeconds": 0.2,
-      "lines": 6894,
-      "fanIn": 0,
-      "fanOut": 4
-    },
-    {
-      "project": "src/ToolUp.Algorithms.Tests/ToolUp.Algorithms.Tests.fsproj",
-      "compileSeconds": 9.3,
-      "evaluationSeconds": 0.1,
-      "lines": 1768,
-      "fanIn": 1,
-      "fanOut": 4
-    },
-    {
-      "project": "src/ToolUp.Platform.Build.Tests/ToolUp.Platform.Build.Tests.fsproj",
-      "compileSeconds": 9.3,
-      "evaluationSeconds": 0.2,
-      "lines": 36313,
-      "fanIn": 0,
-      "fanOut": 1
-    },
-    {
-      "project": "src/DataSources/Synapse/ToolUp.DataSources.Synapse.fsproj",
-      "compileSeconds": 9.1,
-      "evaluationSeconds": 0.2,
-      "lines": 740,
-      "fanIn": 2,
-      "fanOut": 3
-    },
-    {
-      "project": "src/ToolUp.AI.Core/ToolUp.AI.Core.fsproj",
-      "compileSeconds": 8.9,
-      "evaluationSeconds": 0.2,
-      "lines": 4132,
-      "fanIn": 15,
-      "fanOut": 1
-    },
-    {
-      "project": "src/EmbeddingCaches/Redis/ToolUp.EmbeddingCaches.Redis.fsproj",
-      "compileSeconds": 8.9,
-      "evaluationSeconds": 0.1,
-      "lines": 677,
-      "fanIn": 2,
-      "fanOut": 2
-    },
-    {
-      "project": "src/EntityStores/Postgres/PostgresEntityStore.fsproj",
-      "compileSeconds": 8.9,
-      "evaluationSeconds": 0.2,
-      "lines": 894,
-      "fanIn": 3,
-      "fanOut": 1
-    },
-    {
-      "project": "src/DataSources/Csv/ToolUp.DataSources.Csv.fsproj",
-      "compileSeconds": 8.9,
-      "evaluationSeconds": 0.2,
-      "lines": 436,
-      "fanIn": 2,
-      "fanOut": 3
-    },
-    {
-      "project": "src/Metrics/OpenTelemetry/ToolUp.Metrics.OpenTelemetry.fsproj",
-      "compileSeconds": 8.8,
+      "project": "src/NotificationChannels/WhatsApp/MetaCloud/ToolUp.NotificationChannels.WhatsApp.MetaCloud.fsproj",
+      "compileSeconds": 17.2,
       "evaluationSeconds": 0.7,
-      "lines": 378,
-      "fanIn": 5,
-      "fanOut": 2
-    },
-    {
-      "project": "src/ModelProviders/Reference/ToolUp.ModelProviders.Reference.fsproj",
-      "compileSeconds": 8.6,
-      "evaluationSeconds": 0.2,
-      "lines": 368,
-      "fanIn": 2,
-      "fanOut": 2
-    },
-    {
-      "project": "src/DataSources/Redshift/ToolUp.DataSources.Redshift.fsproj",
-      "compileSeconds": 8.6,
-      "evaluationSeconds": 0.1,
-      "lines": 545,
-      "fanIn": 2,
-      "fanOut": 3
-    },
-    {
-      "project": "src/ArtefactSigning/GoogleCloudKms/GoogleCloudKmsArtefactSigning.fsproj",
-      "compileSeconds": 8.6,
-      "evaluationSeconds": 0.2,
-      "lines": 121,
-      "fanIn": 2,
-      "fanOut": 1
-    },
-    {
-      "project": "src/ToolUp.Facts.Core/ToolUp.Facts.Core.fsproj",
-      "compileSeconds": 8.3,
-      "evaluationSeconds": 0.2,
-      "lines": 5136,
-      "fanIn": 5,
-      "fanOut": 1
-    },
-    {
-      "project": "samples/PublicSiteWithModules/PublicSiteWithModules.fsproj",
-      "compileSeconds": 8.3,
-      "evaluationSeconds": 0.5,
-      "lines": 332,
-      "fanIn": 0,
-      "fanOut": 4
-    },
-    {
-      "project": "src/ToolUp.Cloud.Parity.Tests/ToolUp.Cloud.Parity.Tests.fsproj",
-      "compileSeconds": 8.2,
-      "evaluationSeconds": 0.3,
-      "lines": 1786,
-      "fanIn": 0,
-      "fanOut": 10
-    },
-    {
-      "project": "src/AuthProviders/EntraDirectory/EntraDirectory.fsproj",
-      "compileSeconds": 8.2,
-      "evaluationSeconds": 0.7,
-      "lines": 725,
-      "fanIn": 2,
-      "fanOut": 1
-    },
-    {
-      "project": "src/ToolUp.Stripe.Server/ToolUp.Stripe.Server.fsproj",
-      "compileSeconds": 8.1,
-      "evaluationSeconds": 0.2,
-      "lines": 1280,
-      "fanIn": 3,
-      "fanOut": 2
-    },
-    {
-      "project": "src/ToolUp.Platform.UI/ToolUp.Platform.UI.fsproj",
-      "compileSeconds": 8.1,
-      "evaluationSeconds": 0.4,
-      "lines": 2579,
-      "fanIn": 2,
-      "fanOut": 1
-    },
-    {
-      "project": "src/AlgorithmProviders/MathNet/MathNetAlgorithmProvider.fsproj",
-      "compileSeconds": 8.1,
-      "evaluationSeconds": 0.2,
-      "lines": 973,
-      "fanIn": 2,
-      "fanOut": 2
-    },
-    {
-      "project": "src/Hosts/DeliveredEgress/ToolUp.Hosts.DeliveredEgress.fsproj",
-      "compileSeconds": 8,
-      "evaluationSeconds": 0.3,
-      "lines": 560,
-      "fanIn": 2,
-      "fanOut": 3
-    },
-    {
-      "project": "src/DataSources/GitHub/GitHubApp.fsproj",
-      "compileSeconds": 7.9,
-      "evaluationSeconds": 0.2,
-      "lines": 398,
-      "fanIn": 2,
-      "fanOut": 2
-    },
-    {
-      "project": "src/NotificationChannels/Push/WebPush/ToolUp.NotificationChannels.Push.WebPush.fsproj",
-      "compileSeconds": 7.9,
-      "evaluationSeconds": 0.7,
-      "lines": 401,
-      "fanIn": 2,
-      "fanOut": 2
-    },
-    {
-      "project": "src/ToolUp.RAG.Server/ToolUp.RAG.Server.fsproj",
-      "compileSeconds": 7.8,
-      "evaluationSeconds": 0.2,
-      "lines": 12325,
-      "fanIn": 7,
-      "fanOut": 5
-    },
-    {
-      "project": "src/ToolUp.Scheduling.Tests/ToolUp.Scheduling.Tests.fsproj",
-      "compileSeconds": 7.8,
-      "evaluationSeconds": 0.7,
-      "lines": 7875,
-      "fanIn": 0,
-      "fanOut": 7
-    },
-    {
-      "project": "src/ToolUp.AI.Client.Tests/ToolUp.AI.Client.Tests.fsproj",
-      "compileSeconds": 7.7,
-      "evaluationSeconds": 0.7,
-      "lines": 41792,
-      "fanIn": 0,
-      "fanOut": 4
-    },
-    {
-      "project": "src/ToolUp.Platform.Server.Jobs/ToolUp.Platform.Server.Jobs.fsproj",
-      "compileSeconds": 7.7,
-      "evaluationSeconds": 0.2,
-      "lines": 29458,
-      "fanIn": 5,
-      "fanOut": 4
-    },
-    {
-      "project": "src/ToolUp.Facts.Shared/ToolUp.Facts.Shared.fsproj",
-      "compileSeconds": 7.6,
-      "evaluationSeconds": 0.2,
-      "lines": 1940,
-      "fanIn": 5,
-      "fanOut": 1
-    },
-    {
-      "project": "src/NotificationChannels/Email/SendGrid/ToolUp.NotificationChannels.Email.SendGrid.fsproj",
-      "compileSeconds": 7.6,
-      "evaluationSeconds": 0.8,
-      "lines": 370,
-      "fanIn": 2,
-      "fanOut": 2
-    },
-    {
-      "project": "src/ToolUp.RAG.StaticCorpus.Build/ToolUp.RAG.StaticCorpus.Build.fsproj",
-      "compileSeconds": 7.6,
-      "evaluationSeconds": 0.2,
-      "lines": 683,
-      "fanIn": 2,
-      "fanOut": 3
-    },
-    {
-      "project": "src/ToolUp.Platform.DataSubject.Tests/ToolUp.Platform.DataSubject.Tests.fsproj",
-      "compileSeconds": 7.5,
-      "evaluationSeconds": 0.2,
-      "lines": 1110,
-      "fanIn": 0,
-      "fanOut": 2
-    },
-    {
-      "project": "src/Calendar/Microsoft/ToolUp.Calendar.Microsoft.fsproj",
-      "compileSeconds": 7.5,
-      "evaluationSeconds": 0.3,
-      "lines": 2497,
+      "lines": 1239,
       "fanIn": 3,
       "fanOut": 4
     },
     {
-      "project": "src/Hosts/AzureFunctions/ToolUp.Hosts.AzureFunctions.fsproj",
-      "compileSeconds": 7.5,
+      "project": "src/ToolUp.Graph.Projection/ToolUp.Graph.Projection.fsproj",
+      "compileSeconds": 16.7,
       "evaluationSeconds": 0.2,
-      "lines": 174,
+      "lines": 747,
       "fanIn": 2,
-      "fanOut": 1
-    },
-    {
-      "project": "src/ToolUp.Reporting.Tests/ToolUp.Reporting.Tests.fsproj",
-      "compileSeconds": 7.4,
-      "evaluationSeconds": 0.2,
-      "lines": 4258,
-      "fanIn": 0,
-      "fanOut": 3
-    },
-    {
-      "project": "src/ToolUp.Scheduling.Core/ToolUp.Scheduling.Core.fsproj",
-      "compileSeconds": 7.4,
-      "evaluationSeconds": 0.2,
-      "lines": 1670,
-      "fanIn": 6,
-      "fanOut": 1
-    },
-    {
-      "project": "src/ArtefactSigning/AwsKms/AwsKmsArtefactSigning.fsproj",
-      "compileSeconds": 7.4,
-      "evaluationSeconds": 0.2,
-      "lines": 123,
-      "fanIn": 2,
-      "fanOut": 1
-    },
-    {
-      "project": "src/AuditSinks/GcsArchive/ToolUp.AuditSinks.GcsArchive.fsproj",
-      "compileSeconds": 7.3,
-      "evaluationSeconds": 0.2,
-      "lines": 173,
-      "fanIn": 3,
       "fanOut": 2
     },
     {
-      "project": "src/ToolUp.Platform.Classification.Tests/ToolUp.Platform.Classification.Tests.fsproj",
-      "compileSeconds": 7.3,
-      "evaluationSeconds": 0.2,
-      "lines": 2312,
-      "fanIn": 0,
-      "fanOut": 1
-    },
-    {
-      "project": "src/Storage/AwsS3Storage/AwsS3Storage.fsproj",
-      "compileSeconds": 7.3,
+      "project": "src/VectorStores/Hnsw/HnswVectorStore.fsproj",
+      "compileSeconds": 16.6,
       "evaluationSeconds": 0.7,
-      "lines": 785,
+      "lines": 901,
       "fanIn": 4,
-      "fanOut": 1
-    },
-    {
-      "project": "src/NotificationChannels/WhatsApp/Twilio/ToolUp.NotificationChannels.WhatsApp.Twilio.fsproj",
-      "compileSeconds": 7.2,
-      "evaluationSeconds": 0.3,
-      "lines": 609,
-      "fanIn": 2,
       "fanOut": 2
     },
     {
-      "project": "src/AI.Samples/ToolUp.AI.SampleClientTool.Core/ToolUp.AI.SampleClientTool.Core.fsproj",
-      "compileSeconds": 7.2,
-      "evaluationSeconds": 0.2,
-      "lines": 56,
-      "fanIn": 4,
-      "fanOut": 1
-    },
-    {
-      "project": "src/ToolUp.Platform.Tests.Infra/ToolUp.Platform.Tests.Infra.fsproj",
-      "compileSeconds": 7.2,
-      "evaluationSeconds": 0.2,
-      "lines": 22094,
-      "fanIn": 0,
-      "fanOut": 7
-    },
-    {
-      "project": "src/DataSources/Excel/ToolUp.DataSources.Excel.fsproj",
-      "compileSeconds": 7.1,
-      "evaluationSeconds": 0.2,
-      "lines": 654,
-      "fanIn": 2,
-      "fanOut": 4
-    },
-    {
-      "project": "src/Encryption/AwsKms/AwsKmsEncryption.fsproj",
-      "compileSeconds": 7,
-      "evaluationSeconds": 0.2,
-      "lines": 125,
-      "fanIn": 1,
-      "fanOut": 2
-    },
-    {
-      "project": "src/Media/CloudTranscode/ToolUp.Media.CloudTranscode.fsproj",
-      "compileSeconds": 6.9,
-      "evaluationSeconds": 0.2,
-      "lines": 52,
-      "fanIn": 1,
-      "fanOut": 1
-    },
-    {
-      "project": "src/ToolUp.Forms.Core/ToolUp.Forms.Core.fsproj",
-      "compileSeconds": 6.9,
-      "evaluationSeconds": 0.2,
-      "lines": 1393,
-      "fanIn": 5,
-      "fanOut": 1
-    },
-    {
-      "project": "src/Storage/GoogleCloudStorage/GoogleCloudStorage.fsproj",
-      "compileSeconds": 6.9,
-      "evaluationSeconds": 0.8,
-      "lines": 877,
-      "fanIn": 4,
-      "fanOut": 1
-    },
-    {
-      "project": "src/ToolUp.Stripe.Tests/ToolUp.Stripe.Tests.fsproj",
-      "compileSeconds": 6.9,
-      "evaluationSeconds": 0.2,
-      "lines": 2946,
-      "fanIn": 0,
-      "fanOut": 5
-    },
-    {
-      "project": "src/ToolUp.KnowledgeBase.Core/ToolUp.KnowledgeBase.Core.fsproj",
-      "compileSeconds": 6.8,
-      "evaluationSeconds": 0.2,
-      "lines": 1796,
-      "fanIn": 3,
-      "fanOut": 1
-    },
-    {
-      "project": "src/NotificationChannels/ToolUp.NotificationChannels.Tests/ToolUp.NotificationChannels.Tests.fsproj",
-      "compileSeconds": 6.8,
-      "evaluationSeconds": 0.1,
-      "lines": 4084,
-      "fanIn": 0,
-      "fanOut": 11
-    },
-    {
-      "project": "src/Hosts/AwsLambda/ToolUp.Hosts.AwsLambda.fsproj",
-      "compileSeconds": 6.7,
-      "evaluationSeconds": 0.1,
-      "lines": 487,
-      "fanIn": 2,
-      "fanOut": 1
-    },
-    {
-      "project": "src/ToolUp.RAG.StaticCorpus.Server/ToolUp.RAG.StaticCorpus.Server.fsproj",
-      "compileSeconds": 6.7,
-      "evaluationSeconds": 0.2,
-      "lines": 295,
-      "fanIn": 3,
-      "fanOut": 2
-    },
-    {
-      "project": "src/ToolUp.Reporting.Core/ToolUp.Reporting.Core.fsproj",
-      "compileSeconds": 6.7,
-      "evaluationSeconds": 0.2,
-      "lines": 1772,
-      "fanIn": 7,
-      "fanOut": 1
-    },
-    {
-      "project": "src/ToolUp.AI.Client/ToolUp.AI.Client.fsproj",
-      "compileSeconds": 6.6,
-      "evaluationSeconds": 0.2,
-      "lines": 8143,
-      "fanIn": 5,
-      "fanOut": 4
-    },
-    {
-      "project": "src/Cloud/Azure/ToolUp.Cloud.Azure.fsproj",
-      "compileSeconds": 6.6,
-      "evaluationSeconds": 0.2,
-      "lines": 0,
-      "fanIn": 1,
-      "fanOut": 4
-    },
-    {
-      "project": "src/ToolUp.AssetStore/ToolUp.AssetStore.fsproj",
-      "compileSeconds": 6.6,
-      "evaluationSeconds": 0.1,
-      "lines": 3587,
-      "fanIn": 4,
-      "fanOut": 3
-    },
-    {
-      "project": "src/Secrets/AzureKeyVault/AzureKeyVault.fsproj",
-      "compileSeconds": 6.4,
+      "project": "src/AuthProviders/Scim/Scim.fsproj",
+      "compileSeconds": 16.2,
       "evaluationSeconds": 0.7,
-      "lines": 290,
-      "fanIn": 4,
-      "fanOut": 1
+      "lines": 2025,
+      "fanIn": 2,
+      "fanOut": 2
     },
     {
-      "project": "src/Observability/Datadog/ToolUp.Observability.Datadog.fsproj",
-      "compileSeconds": 6.4,
+      "project": "src/Media/FFmpeg/ToolUp.Media.FFmpeg.fsproj",
+      "compileSeconds": 16.2,
       "evaluationSeconds": 0.2,
-      "lines": 383,
+      "lines": 571,
       "fanIn": 3,
       "fanOut": 1
-    },
-    {
-      "project": "src/ToolUp.RAG.Core/ToolUp.RAG.Core.fsproj",
-      "compileSeconds": 6.4,
-      "evaluationSeconds": 0.2,
-      "lines": 926,
-      "fanIn": 9,
-      "fanOut": 1
-    },
-    {
-      "project": "src/ToolUp.Platform.Tests.Support/ToolUp.Platform.Tests.Support.fsproj",
-      "compileSeconds": 6.3,
-      "evaluationSeconds": 0.2,
-      "lines": 3534,
-      "fanIn": 8,
-      "fanOut": 0
     },
     {
       "project": "src/ToolUp.Forms.Tests/ToolUp.Forms.Tests.fsproj",
-      "compileSeconds": 6.2,
+      "compileSeconds": 16,
       "evaluationSeconds": 0.7,
       "lines": 5053,
       "fanIn": 0,
       "fanOut": 4
     },
     {
-      "project": "src/Storage/AzureBlobStorage/AzureBlobStorage.fsproj",
-      "compileSeconds": 6,
+      "project": "src/ExternalCompute/ToolUp.ExternalCompute.Http/ToolUp.ExternalCompute.Http.fsproj",
+      "compileSeconds": 16,
+      "evaluationSeconds": 0.2,
+      "lines": 1753,
+      "fanIn": 2,
+      "fanOut": 2
+    },
+    {
+      "project": "src/Hosts/EdgeCache/ToolUp.Hosts.EdgeCache.fsproj",
+      "compileSeconds": 15.8,
+      "evaluationSeconds": 0.3,
+      "lines": 413,
+      "fanIn": 2,
+      "fanOut": 3
+    },
+    {
+      "project": "src/ToolUp.Offline.Tests/ToolUp.Offline.Tests.fsproj",
+      "compileSeconds": 15.4,
+      "evaluationSeconds": 0.2,
+      "lines": 2511,
+      "fanIn": 0,
+      "fanOut": 2
+    },
+    {
+      "project": "src/ShareTokenStoreDecorators/RevokeOnIssuerRemoved/ToolUp.ShareTokenStoreDecorators.RevokeOnIssuerRemoved.fsproj",
+      "compileSeconds": 15.2,
+      "evaluationSeconds": 0.2,
+      "lines": 154,
+      "fanIn": 2,
+      "fanOut": 2
+    },
+    {
+      "project": "src/AuthProviders/GitHub/GitHubAuth.fsproj",
+      "compileSeconds": 14.8,
+      "evaluationSeconds": 0.2,
+      "lines": 1428,
+      "fanIn": 2,
+      "fanOut": 2
+    },
+    {
+      "project": "src/ToolUp.Platform.Core/ToolUp.Platform.Core.fsproj",
+      "compileSeconds": 14.2,
+      "evaluationSeconds": 0.3,
+      "lines": 80649,
+      "fanIn": 167,
+      "fanOut": 2
+    },
+    {
+      "project": "src/ToolUp.Reporting.Server/ToolUp.Reporting.Server.fsproj",
+      "compileSeconds": 14,
+      "evaluationSeconds": 0.3,
+      "lines": 5803,
+      "fanIn": 3,
+      "fanOut": 3
+    },
+    {
+      "project": "src/ToolUp.Companions.Isolation/ToolUp.Companions.Isolation.fsproj",
+      "compileSeconds": 13.9,
+      "evaluationSeconds": 0.2,
+      "lines": 1377,
+      "fanIn": 4,
+      "fanOut": 2
+    },
+    {
+      "project": "src/ToolUp.Scheduling.Server/ToolUp.Scheduling.Server.fsproj",
+      "compileSeconds": 13.8,
+      "evaluationSeconds": 0.2,
+      "lines": 2121,
+      "fanIn": 4,
+      "fanOut": 3
+    },
+    {
+      "project": "src/ToolUp.AlgorithmProviders.Tests/ToolUp.AlgorithmProviders.Tests.fsproj",
+      "compileSeconds": 13.7,
+      "evaluationSeconds": 0.2,
+      "lines": 1444,
+      "fanIn": 0,
+      "fanOut": 4
+    },
+    {
+      "project": "src/AuditSinks/ToolUp.AuditSinks.Tests/ToolUp.AuditSinks.Tests.fsproj",
+      "compileSeconds": 13.6,
+      "evaluationSeconds": 0.1,
+      "lines": 3613,
+      "fanIn": 0,
+      "fanOut": 7
+    },
+    {
+      "project": "src/AuthProviders/LdapActiveDirectory/LdapActiveDirectory.fsproj",
+      "compileSeconds": 13.4,
       "evaluationSeconds": 0.7,
-      "lines": 660,
-      "fanIn": 5,
+      "lines": 1759,
+      "fanIn": 2,
+      "fanOut": 2
+    },
+    {
+      "project": "src/ModelProviders/Reference/ToolUp.ModelProviders.Reference.fsproj",
+      "compileSeconds": 13.4,
+      "evaluationSeconds": 0.1,
+      "lines": 368,
+      "fanIn": 2,
+      "fanOut": 2
+    },
+    {
+      "project": "src/NotificationChannels/WhatsApp/Twilio/ToolUp.NotificationChannels.WhatsApp.Twilio.fsproj",
+      "compileSeconds": 13.3,
+      "evaluationSeconds": 0.2,
+      "lines": 609,
+      "fanIn": 2,
+      "fanOut": 2
+    },
+    {
+      "project": "src/NotificationChannels/Email/SendGrid/ToolUp.NotificationChannels.Email.SendGrid.fsproj",
+      "compileSeconds": 13.2,
+      "evaluationSeconds": 0.7,
+      "lines": 493,
+      "fanIn": 2,
+      "fanOut": 2
+    },
+    {
+      "project": "src/Hosts/AzureFunctions/ToolUp.Hosts.AzureFunctions.fsproj",
+      "compileSeconds": 13.2,
+      "evaluationSeconds": 0.2,
+      "lines": 174,
+      "fanIn": 2,
       "fanOut": 1
     },
     {
-      "project": "src/AuthProviders/GoogleDirectory/GoogleDirectory.fsproj",
-      "compileSeconds": 6,
-      "evaluationSeconds": 0.8,
-      "lines": 1308,
-      "fanIn": 3,
+      "project": "src/FeatureFlagProviders/OpenFeature/ToolUp.FeatureFlagProviders.OpenFeature.fsproj",
+      "compileSeconds": 13.2,
+      "evaluationSeconds": 0.2,
+      "lines": 186,
+      "fanIn": 2,
       "fanOut": 1
+    },
+    {
+      "project": "src/AlgorithmProviders/MathNet/MathNetAlgorithmProvider.fsproj",
+      "compileSeconds": 13.1,
+      "evaluationSeconds": 0.2,
+      "lines": 973,
+      "fanIn": 2,
+      "fanOut": 2
+    },
+    {
+      "project": "src/ToolUp.Platform.Testing/ToolUp.Platform.Testing.fsproj",
+      "compileSeconds": 13.1,
+      "evaluationSeconds": 0.2,
+      "lines": 3820,
+      "fanIn": 5,
+      "fanOut": 3
+    },
+    {
+      "project": "src/AuthProviders/Passkey/PasskeyAuthProvider.fsproj",
+      "compileSeconds": 13.1,
+      "evaluationSeconds": 0.1,
+      "lines": 1839,
+      "fanIn": 2,
+      "fanOut": 2
+    },
+    {
+      "project": "src/VectorStores/Pgvector/PgvectorVectorStore.fsproj",
+      "compileSeconds": 13.1,
+      "evaluationSeconds": 0.1,
+      "lines": 1849,
+      "fanIn": 3,
+      "fanOut": 2
+    },
+    {
+      "project": "src/Metrics/OpenTelemetry/ToolUp.Metrics.OpenTelemetry.fsproj",
+      "compileSeconds": 12.8,
+      "evaluationSeconds": 0.7,
+      "lines": 378,
+      "fanIn": 5,
+      "fanOut": 2
+    },
+    {
+      "project": "src/Webhooks/ToolUp.Webhooks.Tests/ToolUp.Webhooks.Tests.fsproj",
+      "compileSeconds": 12.7,
+      "evaluationSeconds": 0.2,
+      "lines": 823,
+      "fanIn": 0,
+      "fanOut": 5
+    },
+    {
+      "project": "src/ToolUp.Platform.Server.Infra/ToolUp.Platform.Server.Infra.fsproj",
+      "compileSeconds": 12.5,
+      "evaluationSeconds": 0.2,
+      "lines": 45531,
+      "fanIn": 11,
+      "fanOut": 1
+    },
+    {
+      "project": "src/ToolUp.ArtefactSigning/ArtefactSigning.fsproj",
+      "compileSeconds": 12.5,
+      "evaluationSeconds": 0.2,
+      "lines": 3910,
+      "fanIn": 7,
+      "fanOut": 2
+    },
+    {
+      "project": "src/DataSources/GoogleAnalytics/ToolUp.DataSources.GoogleAnalytics.fsproj",
+      "compileSeconds": 12.4,
+      "evaluationSeconds": 0.2,
+      "lines": 1605,
+      "fanIn": 3,
+      "fanOut": 2
     },
     {
       "project": "src/ToolUp.AI.McpHost/ToolUp.AI.McpHost.fsproj",
-      "compileSeconds": 5.9,
-      "evaluationSeconds": 0.3,
+      "compileSeconds": 12.4,
+      "evaluationSeconds": 0.2,
       "lines": 2482,
       "fanIn": 2,
       "fanOut": 4
     },
     {
-      "project": "src/ContentScanners/ClamAv/ToolUp.ContentScanners.ClamAv.fsproj",
-      "compileSeconds": 5.9,
+      "project": "src/EntityStores/Postgres/PostgresEntityStore.fsproj",
+      "compileSeconds": 12.4,
       "evaluationSeconds": 0.2,
-      "lines": 322,
-      "fanIn": 2,
+      "lines": 894,
+      "fanIn": 3,
       "fanOut": 1
     },
     {
-      "project": "src/Secrets/GcpSecretManager/ToolUp.Secrets.GcpSecretManager.fsproj",
-      "compileSeconds": 5.9,
+      "project": "src/ToolUp.DataSources.Tests/ToolUp.DataSources.Tests.fsproj",
+      "compileSeconds": 12.3,
+      "evaluationSeconds": 0.1,
+      "lines": 11435,
+      "fanIn": 0,
+      "fanOut": 13
+    },
+    {
+      "project": "src/SparseIndices/Postgres/PostgresFullTextIndex.fsproj",
+      "compileSeconds": 12.3,
       "evaluationSeconds": 0.2,
-      "lines": 704,
+      "lines": 901,
+      "fanIn": 3,
+      "fanOut": 3
+    },
+    {
+      "project": "src/ToolUp.Forms.Server/ToolUp.Forms.Server.fsproj",
+      "compileSeconds": 12.2,
+      "evaluationSeconds": 0.3,
+      "lines": 4241,
       "fanIn": 4,
-      "fanOut": 1
+      "fanOut": 3
+    },
+    {
+      "project": "src/ToolUp.RAG.Server/ToolUp.RAG.Server.fsproj",
+      "compileSeconds": 12.2,
+      "evaluationSeconds": 0.2,
+      "lines": 12325,
+      "fanIn": 7,
+      "fanOut": 5
+    },
+    {
+      "project": "src/EmbeddingCaches/Redis/ToolUp.EmbeddingCaches.Redis.fsproj",
+      "compileSeconds": 12.1,
+      "evaluationSeconds": 0.1,
+      "lines": 677,
+      "fanIn": 2,
+      "fanOut": 2
+    },
+    {
+      "project": "src/AuthProviders/Oidc/OidcAuthProvider.fsproj",
+      "compileSeconds": 12.1,
+      "evaluationSeconds": 0.7,
+      "lines": 3285,
+      "fanIn": 2,
+      "fanOut": 2
+    },
+    {
+      "project": "src/EmbeddingProviders/ToolUp.EmbeddingProviders.Tests/ToolUp.EmbeddingProviders.Tests.fsproj",
+      "compileSeconds": 12.1,
+      "evaluationSeconds": 0.2,
+      "lines": 2580,
+      "fanIn": 0,
+      "fanOut": 4
+    },
+    {
+      "project": "src/NotificationChannels/Redis/ToolUp.NotificationChannels.Redis.fsproj",
+      "compileSeconds": 11.8,
+      "evaluationSeconds": 0.7,
+      "lines": 641,
+      "fanIn": 2,
+      "fanOut": 2
+    },
+    {
+      "project": "src/ToolUp.Platform.DataSubject.Tests/ToolUp.Platform.DataSubject.Tests.fsproj",
+      "compileSeconds": 11.8,
+      "evaluationSeconds": 0.2,
+      "lines": 1110,
+      "fanIn": 0,
+      "fanOut": 2
     },
     {
       "project": "src/IngestionQueues/Redis/ToolUp.IngestionQueues.Redis.fsproj",
-      "compileSeconds": 5.9,
+      "compileSeconds": 11.7,
       "evaluationSeconds": 0.2,
       "lines": 552,
       "fanIn": 2,
       "fanOut": 3
     },
     {
-      "project": "src/ToolUp.Algorithms.Core/ToolUp.Algorithms.Core.fsproj",
-      "compileSeconds": 5.9,
+      "project": "src/RateLimit/AzureTableStorage/ToolUp.RateLimit.AzureTableStorage.fsproj",
+      "compileSeconds": 11.6,
       "evaluationSeconds": 0.2,
-      "lines": 1080,
+      "lines": 290,
+      "fanIn": 2,
+      "fanOut": 1
+    },
+    {
+      "project": "src/AuditSinks/ChainedLedger/ToolUp.AuditSinks.ChainedLedger.fsproj",
+      "compileSeconds": 11.6,
+      "evaluationSeconds": 0.2,
+      "lines": 2856,
+      "fanIn": 3,
+      "fanOut": 2
+    },
+    {
+      "project": "src/ToolUp.Platform.Server.Remoting/ToolUp.Platform.Server.Remoting.fsproj",
+      "compileSeconds": 11.5,
+      "evaluationSeconds": 0.2,
+      "lines": 15159,
+      "fanIn": 14,
+      "fanOut": 1
+    },
+    {
+      "project": "src/DataSources/GitHub/GitHubApp.fsproj",
+      "compileSeconds": 11.5,
+      "evaluationSeconds": 0.1,
+      "lines": 398,
+      "fanIn": 2,
+      "fanOut": 2
+    },
+    {
+      "project": "src/Media/CloudTranscode/ToolUp.Media.CloudTranscode.fsproj",
+      "compileSeconds": 11.4,
+      "evaluationSeconds": 0.2,
+      "lines": 52,
+      "fanIn": 1,
+      "fanOut": 1
+    },
+    {
+      "project": "src/ContainerSchedulers/DockerLocal/ToolUp.ContainerSchedulers.DockerLocal.fsproj",
+      "compileSeconds": 11.4,
+      "evaluationSeconds": 0.2,
+      "lines": 636,
+      "fanIn": 2,
+      "fanOut": 1
+    },
+    {
+      "project": "src/AuditSinks/AzureBlobArchive/ToolUp.AuditSinks.AzureBlobArchive.fsproj",
+      "compileSeconds": 11.2,
+      "evaluationSeconds": 0.2,
+      "lines": 174,
+      "fanIn": 3,
+      "fanOut": 2
+    },
+    {
+      "project": "src/Encryption/AzureKeyVault/AzureKeyVaultEncryption.fsproj",
+      "compileSeconds": 11.2,
+      "evaluationSeconds": 0.2,
+      "lines": 187,
+      "fanIn": 1,
+      "fanOut": 2
+    },
+    {
+      "project": "src/DataSources/Parquet/ToolUp.DataSources.Parquet.fsproj",
+      "compileSeconds": 11.1,
+      "evaluationSeconds": 0.1,
+      "lines": 1479,
+      "fanIn": 3,
+      "fanOut": 3
+    },
+    {
+      "project": "src/DataSources/Athena/ToolUp.DataSources.Athena.fsproj",
+      "compileSeconds": 10.9,
+      "evaluationSeconds": 0.2,
+      "lines": 465,
+      "fanIn": 2,
+      "fanOut": 3
+    },
+    {
+      "project": "src/DataSources/Snowflake/ToolUp.DataSources.Snowflake.fsproj",
+      "compileSeconds": 10.8,
+      "evaluationSeconds": 0.2,
+      "lines": 445,
+      "fanIn": 2,
+      "fanOut": 3
+    },
+    {
+      "project": "src/ToolUp.AssetStore/ToolUp.AssetStore.fsproj",
+      "compileSeconds": 10.8,
+      "evaluationSeconds": 0.2,
+      "lines": 3587,
+      "fanIn": 4,
+      "fanOut": 3
+    },
+    {
+      "project": "src/ToolUp.Platform.Build/ToolUp.Platform.Build.fsproj",
+      "compileSeconds": 10.8,
+      "evaluationSeconds": 0.2,
+      "lines": 13558,
       "fanIn": 6,
       "fanOut": 1
     },
     {
-      "project": "src/Cloud/Aws/ToolUp.Cloud.Aws.fsproj",
-      "compileSeconds": 5.9,
+      "project": "src/DataSources/Sql/ToolUp.DataSources.Sql.fsproj",
+      "compileSeconds": 10.8,
+      "evaluationSeconds": 0.1,
+      "lines": 2173,
+      "fanIn": 2,
+      "fanOut": 3
+    },
+    {
+      "project": "src/AuditSinks/GcsArchive/ToolUp.AuditSinks.GcsArchive.fsproj",
+      "compileSeconds": 10.7,
+      "evaluationSeconds": 0.2,
+      "lines": 173,
+      "fanIn": 3,
+      "fanOut": 2
+    },
+    {
+      "project": "src/JobSchedulers/Quartz/ToolUp.JobSchedulers.Quartz.fsproj",
+      "compileSeconds": 10.7,
+      "evaluationSeconds": 0.2,
+      "lines": 1481,
+      "fanIn": 3,
+      "fanOut": 2
+    },
+    {
+      "project": "src/ToolUp.Algorithms.Server/ToolUp.Algorithms.Server.fsproj",
+      "compileSeconds": 10.6,
+      "evaluationSeconds": 0.1,
+      "lines": 1315,
+      "fanIn": 4,
+      "fanOut": 3
+    },
+    {
+      "project": "src/Hosts/GoogleCloudFunctions/ToolUp.Hosts.GoogleCloudFunctions.fsproj",
+      "compileSeconds": 10.6,
+      "evaluationSeconds": 0.2,
+      "lines": 150,
+      "fanIn": 2,
+      "fanOut": 1
+    },
+    {
+      "project": "src/ToolUp.Cloud.Parity.Tests/ToolUp.Cloud.Parity.Tests.fsproj",
+      "compileSeconds": 10.5,
+      "evaluationSeconds": 0.2,
+      "lines": 1786,
+      "fanIn": 0,
+      "fanOut": 10
+    },
+    {
+      "project": "src/ToolUp.Platform.Server/ToolUp.Platform.Server.fsproj",
+      "compileSeconds": 10.4,
+      "evaluationSeconds": 0.2,
+      "lines": 67492,
+      "fanIn": 119,
+      "fanOut": 8
+    },
+    {
+      "project": "src/EntityStores/ToolUp.EntityStores.Tests/ToolUp.EntityStores.Tests.fsproj",
+      "compileSeconds": 10.4,
+      "evaluationSeconds": 0.2,
+      "lines": 1368,
+      "fanIn": 0,
+      "fanOut": 3
+    },
+    {
+      "project": "src/ToolUp.Platform.Client/ToolUp.Platform.Client.fsproj",
+      "compileSeconds": 10.4,
+      "evaluationSeconds": 0.4,
+      "lines": 60267,
+      "fanIn": 21,
+      "fanOut": 4
+    },
+    {
+      "project": "src/Hosts/DeliveredEgress/ToolUp.Hosts.DeliveredEgress.fsproj",
+      "compileSeconds": 10.3,
+      "evaluationSeconds": 0.2,
+      "lines": 560,
+      "fanIn": 2,
+      "fanOut": 3
+    },
+    {
+      "project": "src/Encryption/GoogleCloudKms/GoogleCloudKmsEncryption.fsproj",
+      "compileSeconds": 10.2,
+      "evaluationSeconds": 0.2,
+      "lines": 154,
+      "fanIn": 1,
+      "fanOut": 2
+    },
+    {
+      "project": "src/NotificationChannels/Push/WebPush/ToolUp.NotificationChannels.Push.WebPush.fsproj",
+      "compileSeconds": 10.2,
+      "evaluationSeconds": 0.7,
+      "lines": 401,
+      "fanIn": 2,
+      "fanOut": 2
+    },
+    {
+      "project": "src/Encryption/AwsKms/AwsKmsEncryption.fsproj",
+      "compileSeconds": 10,
+      "evaluationSeconds": 0.1,
+      "lines": 125,
+      "fanIn": 1,
+      "fanOut": 2
+    },
+    {
+      "project": "src/ToolUp.RAG.StaticCorpus.Server/ToolUp.RAG.StaticCorpus.Server.fsproj",
+      "compileSeconds": 9.6,
+      "evaluationSeconds": 0.2,
+      "lines": 295,
+      "fanIn": 3,
+      "fanOut": 2
+    },
+    {
+      "project": "src/AIProviders/SelfHosted/SelfHostedProvider.fsproj",
+      "compileSeconds": 9.6,
+      "evaluationSeconds": 0.1,
+      "lines": 1098,
+      "fanIn": 1,
+      "fanOut": 3
+    },
+    {
+      "project": "src/AuditSinks/Cef/ToolUp.AuditSinks.Cef.fsproj",
+      "compileSeconds": 9.4,
+      "evaluationSeconds": 0.2,
+      "lines": 1201,
+      "fanIn": 3,
+      "fanOut": 2
+    },
+    {
+      "project": "src/Calendar/CalDAV/ToolUp.Calendar.CalDAV.fsproj",
+      "compileSeconds": 9.4,
+      "evaluationSeconds": 0.2,
+      "lines": 550,
+      "fanIn": 2,
+      "fanOut": 3
+    },
+    {
+      "project": "src/NotificationChannels/Sms/Twilio/ToolUp.NotificationChannels.Sms.Twilio.fsproj",
+      "compileSeconds": 9.4,
+      "evaluationSeconds": 0.7,
+      "lines": 269,
+      "fanIn": 2,
+      "fanOut": 2
+    },
+    {
+      "project": "src/ToolUp.Scheduling.Tests/ToolUp.Scheduling.Tests.fsproj",
+      "compileSeconds": 9.4,
+      "evaluationSeconds": 0.7,
+      "lines": 7875,
+      "fanIn": 0,
+      "fanOut": 7
+    },
+    {
+      "project": "src/ToolUp.Platform.Tests.Remoting/ToolUp.Platform.Tests.Remoting.fsproj",
+      "compileSeconds": 9.2,
+      "evaluationSeconds": 0.2,
+      "lines": 48614,
+      "fanIn": 0,
+      "fanOut": 27
+    },
+    {
+      "project": "src/DataSources/Redshift/ToolUp.DataSources.Redshift.fsproj",
+      "compileSeconds": 9.2,
+      "evaluationSeconds": 0.2,
+      "lines": 545,
+      "fanIn": 2,
+      "fanOut": 3
+    },
+    {
+      "project": "src/Calendar/Microsoft/ToolUp.Calendar.Microsoft.fsproj",
+      "compileSeconds": 9.1,
+      "evaluationSeconds": 0.2,
+      "lines": 2497,
+      "fanIn": 3,
+      "fanOut": 4
+    },
+    {
+      "project": "src/ToolUp.Facts.Core/ToolUp.Facts.Core.fsproj",
+      "compileSeconds": 9,
+      "evaluationSeconds": 0.2,
+      "lines": 5136,
+      "fanIn": 5,
+      "fanOut": 1
+    },
+    {
+      "project": "src/Cloud/Azure/ToolUp.Cloud.Azure.fsproj",
+      "compileSeconds": 9,
       "evaluationSeconds": 0.2,
       "lines": 0,
       "fanIn": 1,
       "fanOut": 4
     },
     {
-      "project": "src/VoiceProviders/AzureSpeech/AzureSpeechTranscriptionProvider.fsproj",
-      "compileSeconds": 5.9,
-      "evaluationSeconds": 0.2,
-      "lines": 365,
-      "fanIn": 2,
-      "fanOut": 2
-    },
-    {
-      "project": "src/ToolUp.Remoting.Generator/ToolUp.Remoting.Generator.fsproj",
-      "compileSeconds": 5.9,
-      "evaluationSeconds": 0.2,
-      "lines": 3366,
-      "fanIn": 4,
-      "fanOut": 0
-    },
-    {
-      "project": "src/Feliz.AgGrid/Feliz.AgGrid.fsproj",
-      "compileSeconds": 5.8,
-      "evaluationSeconds": 0.3,
-      "lines": 1884,
-      "fanIn": 3,
-      "fanOut": 0
-    },
-    {
-      "project": "src/ToolUp.Platform.Server.Config/ToolUp.Platform.Server.Config.fsproj",
-      "compileSeconds": 5.8,
-      "evaluationSeconds": 0.3,
-      "lines": 18123,
-      "fanIn": 9,
-      "fanOut": 2
-    },
-    {
-      "project": "src/ToolUp.Cli/ToolUp.Cli.fsproj",
-      "compileSeconds": 5.8,
-      "evaluationSeconds": 0.2,
-      "lines": 4476,
-      "fanIn": 2,
-      "fanOut": 0
-    },
-    {
-      "project": "src/ToolUp.Tabular/ToolUp.Tabular.fsproj",
-      "compileSeconds": 5.7,
-      "evaluationSeconds": 0.2,
-      "lines": 2035,
+      "project": "src/EmbeddingProviders/Local/LocalEmbeddingProvider.fsproj",
+      "compileSeconds": 9,
+      "evaluationSeconds": 0.7,
+      "lines": 961,
       "fanIn": 5,
-      "fanOut": 0
+      "fanOut": 2
     },
     {
-      "project": "src/TimeSeriesStores/Timescale/TimescaleTimeSeriesStore.fsproj",
-      "compileSeconds": 5.6,
+      "project": "src/AuditSinks/SplunkHec/ToolUp.AuditSinks.SplunkHec.fsproj",
+      "compileSeconds": 8.9,
+      "evaluationSeconds": 0.7,
+      "lines": 193,
+      "fanIn": 3,
+      "fanOut": 2
+    },
+    {
+      "project": "src/DataSources/BigQuery/ToolUp.DataSources.BigQuery.fsproj",
+      "compileSeconds": 8.8,
       "evaluationSeconds": 0.2,
-      "lines": 199,
+      "lines": 320,
+      "fanIn": 2,
+      "fanOut": 3
+    },
+    {
+      "project": "src/DataSources/Synapse/ToolUp.DataSources.Synapse.fsproj",
+      "compileSeconds": 8.8,
+      "evaluationSeconds": 0.2,
+      "lines": 740,
+      "fanIn": 2,
+      "fanOut": 3
+    },
+    {
+      "project": "src/EmbeddingProviders/OpenAI/OpenAIEmbeddingProvider.fsproj",
+      "compileSeconds": 8.8,
+      "evaluationSeconds": 0.8,
+      "lines": 1007,
+      "fanIn": 5,
+      "fanOut": 2
+    },
+    {
+      "project": "src/DataSources/Excel/ToolUp.DataSources.Excel.fsproj",
+      "compileSeconds": 8.7,
+      "evaluationSeconds": 0.2,
+      "lines": 654,
+      "fanIn": 2,
+      "fanOut": 4
+    },
+    {
+      "project": "src/RateLimit/Redis/ToolUp.RateLimit.Redis.fsproj",
+      "compileSeconds": 8.7,
+      "evaluationSeconds": 0.2,
+      "lines": 276,
+      "fanIn": 1,
+      "fanOut": 1
+    },
+    {
+      "project": "src/ToolUp.Algorithms.Tests/ToolUp.Algorithms.Tests.fsproj",
+      "compileSeconds": 8.3,
+      "evaluationSeconds": 0.2,
+      "lines": 1768,
+      "fanIn": 1,
+      "fanOut": 4
+    },
+    {
+      "project": "src/ToolUp.Platform.UI/ToolUp.Platform.UI.fsproj",
+      "compileSeconds": 8.3,
+      "evaluationSeconds": 0.2,
+      "lines": 2579,
+      "fanIn": 2,
+      "fanOut": 1
+    },
+    {
+      "project": "src/Media/ToolUp.Media.Tests/ToolUp.Media.Tests.fsproj",
+      "compileSeconds": 8.3,
+      "evaluationSeconds": 0.1,
+      "lines": 6894,
+      "fanIn": 0,
+      "fanOut": 4
+    },
+    {
+      "project": "src/ToolUp.Facts.Shared/ToolUp.Facts.Shared.fsproj",
+      "compileSeconds": 8.3,
+      "evaluationSeconds": 0.2,
+      "lines": 1940,
+      "fanIn": 5,
+      "fanOut": 1
+    },
+    {
+      "project": "src/ToolUp.Stripe.Server/ToolUp.Stripe.Server.fsproj",
+      "compileSeconds": 8.2,
+      "evaluationSeconds": 0.2,
+      "lines": 1280,
+      "fanIn": 3,
+      "fanOut": 2
+    },
+    {
+      "project": "src/Rerankers/Local/ToolUp.Rerankers.Local.fsproj",
+      "compileSeconds": 8.2,
+      "evaluationSeconds": 0.2,
+      "lines": 210,
+      "fanIn": 1,
+      "fanOut": 2
+    },
+    {
+      "project": "src/ToolUp.Offline.Server/ToolUp.Offline.Server.fsproj",
+      "compileSeconds": 8.2,
+      "evaluationSeconds": 0.2,
+      "lines": 569,
+      "fanIn": 2,
+      "fanOut": 3
+    },
+    {
+      "project": "src/AuthProviders/EntraDirectory/EntraDirectory.fsproj",
+      "compileSeconds": 8.1,
+      "evaluationSeconds": 0.7,
+      "lines": 725,
       "fanIn": 2,
       "fanOut": 1
     },
     {
       "project": "src/AIProviders/Microsoft365Copilot/Microsoft365CopilotAIProvider.fsproj",
-      "compileSeconds": 5.5,
+      "compileSeconds": 8.1,
       "evaluationSeconds": 0.2,
       "lines": 597,
       "fanIn": 1,
       "fanOut": 3
     },
     {
-      "project": "src/AIProviders/SelfHosted/SelfHostedProvider.fsproj",
-      "compileSeconds": 5.5,
-      "evaluationSeconds": 0.1,
-      "lines": 1098,
-      "fanIn": 1,
+      "project": "src/ToolUp.Scheduling.Core/ToolUp.Scheduling.Core.fsproj",
+      "compileSeconds": 8.1,
+      "evaluationSeconds": 0.2,
+      "lines": 1670,
+      "fanIn": 6,
+      "fanOut": 1
+    },
+    {
+      "project": "src/AI.Samples/ToolUp.AI.SampleClientTool.Server/ToolUp.AI.SampleClientTool.Server.fsproj",
+      "compileSeconds": 8,
+      "evaluationSeconds": 0.2,
+      "lines": 110,
+      "fanIn": 2,
+      "fanOut": 5
+    },
+    {
+      "project": "src/OcrProviders/Tesseract/ToolUp.OcrProviders.Tesseract.fsproj",
+      "compileSeconds": 8,
+      "evaluationSeconds": 0.2,
+      "lines": 751,
+      "fanIn": 3,
       "fanOut": 3
+    },
+    {
+      "project": "samples/ProviderProfileBYOK/src/ProviderProfileBYOK.Server/ProviderProfileBYOK.Server.fsproj",
+      "compileSeconds": 7.9,
+      "evaluationSeconds": 0.2,
+      "lines": 44,
+      "fanIn": 0,
+      "fanOut": 2
+    },
+    {
+      "project": "src/AIProviders/OpenAI/OpenAIProvider.fsproj",
+      "compileSeconds": 7.9,
+      "evaluationSeconds": 0.7,
+      "lines": 481,
+      "fanIn": 5,
+      "fanOut": 3
+    },
+    {
+      "project": "src/AIProviders/Copilot/CopilotAIProvider.fsproj",
+      "compileSeconds": 7.9,
+      "evaluationSeconds": 0.1,
+      "lines": 522,
+      "fanIn": 2,
+      "fanOut": 3
+    },
+    {
+      "project": "src/Cloud/Aws/ToolUp.Cloud.Aws.fsproj",
+      "compileSeconds": 7.8,
+      "evaluationSeconds": 0.2,
+      "lines": 0,
+      "fanIn": 1,
+      "fanOut": 4
+    },
+    {
+      "project": "src/ToolUp.Stripe.Tests/ToolUp.Stripe.Tests.fsproj",
+      "compileSeconds": 7.8,
+      "evaluationSeconds": 0.2,
+      "lines": 2946,
+      "fanIn": 0,
+      "fanOut": 5
+    },
+    {
+      "project": "src/ToolUp.Offline.Core/ToolUp.Offline.Core.fsproj",
+      "compileSeconds": 7.7,
+      "evaluationSeconds": 0.1,
+      "lines": 554,
+      "fanIn": 4,
+      "fanOut": 1
+    },
+    {
+      "project": "src/AuthProviders/GoogleDirectory/GoogleDirectory.fsproj",
+      "compileSeconds": 7.7,
+      "evaluationSeconds": 0.7,
+      "lines": 1308,
+      "fanIn": 3,
+      "fanOut": 1
+    },
+    {
+      "project": "samples/NativeClient/NativeClient.fsproj",
+      "compileSeconds": 7.5,
+      "evaluationSeconds": 0.2,
+      "lines": 117,
+      "fanIn": 0,
+      "fanOut": 1
+    },
+    {
+      "project": "src/NotificationChannels/ToolUp.NotificationChannels.Tests/ToolUp.NotificationChannels.Tests.fsproj",
+      "compileSeconds": 7.4,
+      "evaluationSeconds": 0.2,
+      "lines": 4494,
+      "fanIn": 0,
+      "fanOut": 11
+    },
+    {
+      "project": "src/ToolUp.Platform.Server.Jobs/ToolUp.Platform.Server.Jobs.fsproj",
+      "compileSeconds": 7.4,
+      "evaluationSeconds": 0.1,
+      "lines": 29458,
+      "fanIn": 5,
+      "fanOut": 4
+    },
+    {
+      "project": "src/ToolUp.AI.Client.Tests/ToolUp.AI.Client.Tests.fsproj",
+      "compileSeconds": 7.4,
+      "evaluationSeconds": 0.7,
+      "lines": 41792,
+      "fanIn": 0,
+      "fanOut": 4
+    },
+    {
+      "project": "src/Storage/AzureBlobStorage/AzureBlobStorage.fsproj",
+      "compileSeconds": 7.3,
+      "evaluationSeconds": 0.7,
+      "lines": 660,
+      "fanIn": 5,
+      "fanOut": 1
+    },
+    {
+      "project": "src/DataSources/Csv/ToolUp.DataSources.Csv.fsproj",
+      "compileSeconds": 7.1,
+      "evaluationSeconds": 0.2,
+      "lines": 436,
+      "fanIn": 2,
+      "fanOut": 3
+    },
+    {
+      "project": "src/Secrets/AzureKeyVault/AzureKeyVault.fsproj",
+      "compileSeconds": 7,
+      "evaluationSeconds": 0.7,
+      "lines": 290,
+      "fanIn": 4,
+      "fanOut": 1
+    },
+    {
+      "project": "src/ToolUp.Forms.Core/ToolUp.Forms.Core.fsproj",
+      "compileSeconds": 7,
+      "evaluationSeconds": 0.2,
+      "lines": 1393,
+      "fanIn": 5,
+      "fanOut": 1
+    },
+    {
+      "project": "src/AIProviders/Claude/ClaudeAIProvider.fsproj",
+      "compileSeconds": 7,
+      "evaluationSeconds": 0.7,
+      "lines": 947,
+      "fanIn": 5,
+      "fanOut": 4
+    },
+    {
+      "project": "src/VoiceProviders/AzureSpeech/AzureSpeechTranscriptionProvider.fsproj",
+      "compileSeconds": 6.9,
+      "evaluationSeconds": 0.2,
+      "lines": 365,
+      "fanIn": 2,
+      "fanOut": 2
+    },
+    {
+      "project": "src/ToolUp.KnowledgeBase.Core/ToolUp.KnowledgeBase.Core.fsproj",
+      "compileSeconds": 6.9,
+      "evaluationSeconds": 0.2,
+      "lines": 1796,
+      "fanIn": 3,
+      "fanOut": 1
+    },
+    {
+      "project": "src/ToolUp.AI.Core/ToolUp.AI.Core.fsproj",
+      "compileSeconds": 6.9,
+      "evaluationSeconds": 0.2,
+      "lines": 4132,
+      "fanIn": 15,
+      "fanOut": 1
+    },
+    {
+      "project": "src/AIProviders/Gemini/Gemini.fsproj",
+      "compileSeconds": 6.8,
+      "evaluationSeconds": 0.7,
+      "lines": 415,
+      "fanIn": 4,
+      "fanOut": 3
+    },
+    {
+      "project": "src/Secrets/GcpSecretManager/ToolUp.Secrets.GcpSecretManager.fsproj",
+      "compileSeconds": 6.8,
+      "evaluationSeconds": 0.2,
+      "lines": 704,
+      "fanIn": 4,
+      "fanOut": 1
+    },
+    {
+      "project": "src/Storage/AwsS3Storage/AwsS3Storage.fsproj",
+      "compileSeconds": 6.8,
+      "evaluationSeconds": 0.7,
+      "lines": 785,
+      "fanIn": 4,
+      "fanOut": 1
+    },
+    {
+      "project": "src/ContentScanners/ClamAv/ToolUp.ContentScanners.ClamAv.fsproj",
+      "compileSeconds": 6.8,
+      "evaluationSeconds": 0.2,
+      "lines": 322,
+      "fanIn": 2,
+      "fanOut": 1
+    },
+    {
+      "project": "tools/ToolUp.TriageCalibration/ToolUp.TriageCalibration.fsproj",
+      "compileSeconds": 6.8,
+      "evaluationSeconds": 0.2,
+      "lines": 1289,
+      "fanIn": 1,
+      "fanOut": 4
+    },
+    {
+      "project": "src/VoiceProviders/Whisper/WhisperTranscriptionProvider.fsproj",
+      "compileSeconds": 6.8,
+      "evaluationSeconds": 0.1,
+      "lines": 331,
+      "fanIn": 2,
+      "fanOut": 2
+    },
+    {
+      "project": "src/Secrets/AwsSecretsManager/AwsSecretsManager.fsproj",
+      "compileSeconds": 6.7,
+      "evaluationSeconds": 0.2,
+      "lines": 318,
+      "fanIn": 4,
+      "fanOut": 1
+    },
+    {
+      "project": "src/ToolUp.AI.Client/ToolUp.AI.Client.fsproj",
+      "compileSeconds": 6.7,
+      "evaluationSeconds": 0.2,
+      "lines": 8143,
+      "fanIn": 5,
+      "fanOut": 4
+    },
+    {
+      "project": "src/AICookbooks/AgChart/AgChartAICookbook.fsproj",
+      "compileSeconds": 6.6,
+      "evaluationSeconds": 0.1,
+      "lines": 156,
+      "fanIn": 3,
+      "fanOut": 2
+    },
+    {
+      "project": "src/ToolUp.Remoting.Generator/ToolUp.Remoting.Generator.fsproj",
+      "compileSeconds": 6.6,
+      "evaluationSeconds": 0.2,
+      "lines": 3366,
+      "fanIn": 4,
+      "fanOut": 0
+    },
+    {
+      "project": "src/ToolUp.RAG.StaticCorpus.Build/ToolUp.RAG.StaticCorpus.Build.fsproj",
+      "compileSeconds": 6.6,
+      "evaluationSeconds": 0.2,
+      "lines": 683,
+      "fanIn": 2,
+      "fanOut": 3
+    },
+    {
+      "project": "src/ToolUp.RAG.Core/ToolUp.RAG.Core.fsproj",
+      "compileSeconds": 6.6,
+      "evaluationSeconds": 0.3,
+      "lines": 926,
+      "fanIn": 9,
+      "fanOut": 1
+    },
+    {
+      "project": "src/ArtefactSigning/GoogleCloudKms/GoogleCloudKmsArtefactSigning.fsproj",
+      "compileSeconds": 6.5,
+      "evaluationSeconds": 0.2,
+      "lines": 121,
+      "fanIn": 2,
+      "fanOut": 1
+    },
+    {
+      "project": "src/ToolUp.Algorithms.Core/ToolUp.Algorithms.Core.fsproj",
+      "compileSeconds": 6.5,
+      "evaluationSeconds": 0.1,
+      "lines": 1080,
+      "fanIn": 6,
+      "fanOut": 1
+    },
+    {
+      "project": "src/ToolUp.Platform.Tests.Infra/ToolUp.Platform.Tests.Infra.fsproj",
+      "compileSeconds": 6.5,
+      "evaluationSeconds": 0.2,
+      "lines": 22094,
+      "fanIn": 0,
+      "fanOut": 7
+    },
+    {
+      "project": "src/Hosts/AwsLambda/ToolUp.Hosts.AwsLambda.fsproj",
+      "compileSeconds": 6.5,
+      "evaluationSeconds": 0.2,
+      "lines": 487,
+      "fanIn": 2,
+      "fanOut": 1
+    },
+    {
+      "project": "src/ToolUp.AssetStore.Tests/ToolUp.AssetStore.Tests.fsproj",
+      "compileSeconds": 6.4,
+      "evaluationSeconds": 0.2,
+      "lines": 2446,
+      "fanIn": 0,
+      "fanOut": 1
+    },
+    {
+      "project": "src/TelemetrySinks/Ga4/Ga4TelemetrySink.fsproj",
+      "compileSeconds": 6.4,
+      "evaluationSeconds": 0.2,
+      "lines": 66,
+      "fanIn": 3,
+      "fanOut": 1
+    },
+    {
+      "project": "src/ToolUp.Platform.Tests.Support/ToolUp.Platform.Tests.Support.fsproj",
+      "compileSeconds": 6.4,
+      "evaluationSeconds": 0.1,
+      "lines": 3534,
+      "fanIn": 8,
+      "fanOut": 0
+    },
+    {
+      "project": "src/ToolUp.AI.Evaluation/ToolUp.AI.Evaluation.fsproj",
+      "compileSeconds": 6.3,
+      "evaluationSeconds": 0.2,
+      "lines": 2258,
+      "fanIn": 0,
+      "fanOut": 5
+    },
+    {
+      "project": "src/Feliz.AgCharts/Feliz.AgCharts.fsproj",
+      "compileSeconds": 6.3,
+      "evaluationSeconds": 0.1,
+      "lines": 868,
+      "fanIn": 3,
+      "fanOut": 0
+    },
+    {
+      "project": "src/AIExtensions/UiAwareness/ToolUp.AI.UiAwareness.Server/ToolUp.AI.UiAwareness.Server.fsproj",
+      "compileSeconds": 6.2,
+      "evaluationSeconds": 0.2,
+      "lines": 191,
+      "fanIn": 2,
+      "fanOut": 4
+    },
+    {
+      "project": "src/ToolUp.KnowledgeBase.Server/ToolUp.KnowledgeBase.Server.fsproj",
+      "compileSeconds": 6.2,
+      "evaluationSeconds": 0.2,
+      "lines": 11322,
+      "fanIn": 4,
+      "fanOut": 9
+    },
+    {
+      "project": "src/ToolUp.AIProviders.Tests/ToolUp.AIProviders.Tests.fsproj",
+      "compileSeconds": 6.1,
+      "evaluationSeconds": 0.2,
+      "lines": 3849,
+      "fanIn": 0,
+      "fanOut": 10
+    },
+    {
+      "project": "src/Storage/GoogleCloudStorage/GoogleCloudStorage.fsproj",
+      "compileSeconds": 6.1,
+      "evaluationSeconds": 0.7,
+      "lines": 877,
+      "fanIn": 4,
+      "fanOut": 1
+    },
+    {
+      "project": "src/ToolUp.Platform.Build.Tests/ToolUp.Platform.Build.Tests.fsproj",
+      "compileSeconds": 6.1,
+      "evaluationSeconds": 0.2,
+      "lines": 36313,
+      "fanIn": 0,
+      "fanOut": 1
+    },
+    {
+      "project": "src/ToolUp.Remoting.Analyzers/ToolUp.Remoting.Analyzers.fsproj",
+      "compileSeconds": 5.8,
+      "evaluationSeconds": 0.2,
+      "lines": 1703,
+      "fanIn": 1,
+      "fanOut": 0
+    },
+    {
+      "project": "src/ToolUp.Reporting.Core/ToolUp.Reporting.Core.fsproj",
+      "compileSeconds": 5.8,
+      "evaluationSeconds": 0.2,
+      "lines": 1772,
+      "fanIn": 7,
+      "fanOut": 1
+    },
+    {
+      "project": "src/Feliz.AgGrid/Feliz.AgGrid.fsproj",
+      "compileSeconds": 5.7,
+      "evaluationSeconds": 0.1,
+      "lines": 1884,
+      "fanIn": 3,
+      "fanOut": 0
+    },
+    {
+      "project": "src/ArtefactSigning/AzureKeyVault/AzureKeyVaultArtefactSigning.fsproj",
+      "compileSeconds": 5.7,
+      "evaluationSeconds": 0.2,
+      "lines": 143,
+      "fanIn": 2,
+      "fanOut": 1
+    },
+    {
+      "project": "src/ToolUp.Stripe.TierToken/ToolUp.Stripe.TierToken.fsproj",
+      "compileSeconds": 5.7,
+      "evaluationSeconds": 0.2,
+      "lines": 691,
+      "fanIn": 2,
+      "fanOut": 0
+    },
+    {
+      "project": "src/Secrets/HashiCorpVault/HashiCorpVault.fsproj",
+      "compileSeconds": 5.7,
+      "evaluationSeconds": 0.2,
+      "lines": 402,
+      "fanIn": 2,
+      "fanOut": 1
+    },
+    {
+      "project": "src/ToolUp.Companions.Isolation.Tests/ToolUp.Companions.Isolation.Tests.fsproj",
+      "compileSeconds": 5.7,
+      "evaluationSeconds": 0.3,
+      "lines": 1389,
+      "fanIn": 0,
+      "fanOut": 3
+    },
+    {
+      "project": "src/AuditSinks/S3Archive/ToolUp.AuditSinks.S3Archive.fsproj",
+      "compileSeconds": 5.7,
+      "evaluationSeconds": 0.7,
+      "lines": 183,
+      "fanIn": 5,
+      "fanOut": 2
     },
     {
       "project": "src/ToolUp.OpenXml/ToolUp.OpenXml.fsproj",
@@ -1279,154 +1375,146 @@
       "fanOut": 0
     },
     {
-      "project": "src/VoiceProviders/Whisper/WhisperTranscriptionProvider.fsproj",
+      "project": "src/ToolUp.Tabular/ToolUp.Tabular.fsproj",
       "compileSeconds": 5.5,
-      "evaluationSeconds": 0.1,
-      "lines": 331,
-      "fanIn": 2,
-      "fanOut": 2
-    },
-    {
-      "project": "src/ToolUp.KnowledgeBase.Server/ToolUp.KnowledgeBase.Server.fsproj",
-      "compileSeconds": 5.4,
       "evaluationSeconds": 0.2,
-      "lines": 11322,
-      "fanIn": 4,
-      "fanOut": 9
-    },
-    {
-      "project": "src/ToolUp.OpenXml.Spreadsheet/ToolUp.OpenXml.Spreadsheet.fsproj",
-      "compileSeconds": 5.4,
-      "evaluationSeconds": 0.2,
-      "lines": 914,
-      "fanIn": 2,
-      "fanOut": 0
-    },
-    {
-      "project": "src/AIProviders/OpenAI/OpenAIProvider.fsproj",
-      "compileSeconds": 5.4,
-      "evaluationSeconds": 0.7,
-      "lines": 481,
+      "lines": 2035,
       "fanIn": 5,
-      "fanOut": 3
-    },
-    {
-      "project": "src/ToolUp.Graph.Core/ToolUp.Graph.Core.fsproj",
-      "compileSeconds": 5.3,
-      "evaluationSeconds": 0.2,
-      "lines": 904,
-      "fanIn": 7,
       "fanOut": 0
-    },
-    {
-      "project": "src/AIProviders/Claude/ClaudeAIProvider.fsproj",
-      "compileSeconds": 5.3,
-      "evaluationSeconds": 0.7,
-      "lines": 947,
-      "fanIn": 5,
-      "fanOut": 4
-    },
-    {
-      "project": "src/Feliz.AgCharts/Feliz.AgCharts.fsproj",
-      "compileSeconds": 5.3,
-      "evaluationSeconds": 0.3,
-      "lines": 868,
-      "fanIn": 3,
-      "fanOut": 0
-    },
-    {
-      "project": "samples/NativeClient/NativeClient.fsproj",
-      "compileSeconds": 5.2,
-      "evaluationSeconds": 0.1,
-      "lines": 117,
-      "fanIn": 0,
-      "fanOut": 1
-    },
-    {
-      "project": "src/ToolUp.Remoting.Analyzers/ToolUp.Remoting.Analyzers.fsproj",
-      "compileSeconds": 5.2,
-      "evaluationSeconds": 0.2,
-      "lines": 1703,
-      "fanIn": 1,
-      "fanOut": 0
-    },
-    {
-      "project": "src/ToolUp.Stripe.TierToken/ToolUp.Stripe.TierToken.fsproj",
-      "compileSeconds": 5.1,
-      "evaluationSeconds": 0.2,
-      "lines": 691,
-      "fanIn": 2,
-      "fanOut": 0
-    },
-    {
-      "project": "src/AIProviders/Gemini/Gemini.fsproj",
-      "compileSeconds": 5.1,
-      "evaluationSeconds": 0.7,
-      "lines": 415,
-      "fanIn": 4,
-      "fanOut": 3
-    },
-    {
-      "project": "src/TelemetrySinks/Ga4/Ga4TelemetrySink.fsproj",
-      "compileSeconds": 5.1,
-      "evaluationSeconds": 0.2,
-      "lines": 66,
-      "fanIn": 3,
-      "fanOut": 1
     },
     {
       "project": "src/ToolUp.KnowledgeBase.Client/ToolUp.KnowledgeBase.Client.fsproj",
-      "compileSeconds": 5.1,
+      "compileSeconds": 5.4,
       "evaluationSeconds": 0.2,
       "lines": 3878,
       "fanIn": 2,
       "fanOut": 3
     },
     {
-      "project": "src/AICookbooks/AgChart/AgChartAICookbook.fsproj",
+      "project": "src/ToolUp.Cli/ToolUp.Cli.fsproj",
+      "compileSeconds": 5.3,
+      "evaluationSeconds": 0.2,
+      "lines": 4476,
+      "fanIn": 2,
+      "fanOut": 0
+    },
+    {
+      "project": "src/ArtefactSigning/AwsKms/AwsKmsArtefactSigning.fsproj",
       "compileSeconds": 5.1,
       "evaluationSeconds": 0.2,
-      "lines": 156,
+      "lines": 123,
+      "fanIn": 2,
+      "fanOut": 1
+    },
+    {
+      "project": "src/Observability/Datadog/ToolUp.Observability.Datadog.fsproj",
+      "compileSeconds": 5.1,
+      "evaluationSeconds": 0.2,
+      "lines": 383,
       "fanIn": 3,
-      "fanOut": 2
+      "fanOut": 1
     },
     {
       "project": "src/ToolUp.Facts.Client/ToolUp.Facts.Client.fsproj",
-      "compileSeconds": 5,
-      "evaluationSeconds": 0.3,
+      "compileSeconds": 5.1,
+      "evaluationSeconds": 0.2,
       "lines": 1676,
       "fanIn": 2,
       "fanOut": 3
     },
     {
-      "project": "src/ContentAuthoring/ToolUp.ContentAuthoring.fsproj",
+      "project": "src/ToolUp.Platform.Classification.Tests/ToolUp.Platform.Classification.Tests.fsproj",
       "compileSeconds": 5,
       "evaluationSeconds": 0.2,
-      "lines": 741,
-      "fanIn": 2,
-      "fanOut": 5
-    },
-    {
-      "project": "src/ToolUp.Forms.Client/ToolUp.Forms.Client.fsproj",
-      "compileSeconds": 4.8,
-      "evaluationSeconds": 0.2,
-      "lines": 1371,
-      "fanIn": 1,
-      "fanOut": 3
-    },
-    {
-      "project": "src/Secrets/AwsSecretsManager/AwsSecretsManager.fsproj",
-      "compileSeconds": 4.8,
-      "evaluationSeconds": 0.2,
-      "lines": 318,
-      "fanIn": 4,
+      "lines": 2312,
+      "fanIn": 0,
       "fanOut": 1
     },
     {
-      "project": "src/Feliz.AgGrid.Enterprise/Feliz.AgGrid.Enterprise.fsproj",
+      "project": "src/AICookbooks/AgGridEnterprise/AgGridEnterpriseAICookbook.fsproj",
+      "compileSeconds": 5,
+      "evaluationSeconds": 0.2,
+      "lines": 73,
+      "fanIn": 2,
+      "fanOut": 3
+    },
+    {
+      "project": "src/AuditSinks/DatadogLogs/ToolUp.AuditSinks.DatadogLogs.fsproj",
+      "compileSeconds": 5,
+      "evaluationSeconds": 0.2,
+      "lines": 219,
+      "fanIn": 3,
+      "fanOut": 2
+    },
+    {
+      "project": "src/ToolUp.Graph.Core/ToolUp.Graph.Core.fsproj",
+      "compileSeconds": 5,
+      "evaluationSeconds": 0.2,
+      "lines": 904,
+      "fanIn": 7,
+      "fanOut": 0
+    },
+    {
+      "project": "src/ToolUp.Platform.Server.Config/ToolUp.Platform.Server.Config.fsproj",
+      "compileSeconds": 4.9,
+      "evaluationSeconds": 0.1,
+      "lines": 18123,
+      "fanIn": 9,
+      "fanOut": 2
+    },
+    {
+      "project": "src/Webhooks/ToolUp.Webhooks.Core/ToolUp.Webhooks.Core.fsproj",
+      "compileSeconds": 4.9,
+      "evaluationSeconds": 0.2,
+      "lines": 359,
+      "fanIn": 5,
+      "fanOut": 0
+    },
+    {
+      "project": "src/ToolUp.BrandKit/ToolUp.BrandKit.fsproj",
+      "compileSeconds": 4.9,
+      "evaluationSeconds": 0.2,
+      "lines": 1063,
+      "fanIn": 4,
+      "fanOut": 0
+    },
+    {
+      "project": "src/Cloud/Gcp/ToolUp.Cloud.Gcp.fsproj",
       "compileSeconds": 4.8,
       "evaluationSeconds": 0.2,
-      "lines": 1165,
+      "lines": 0,
+      "fanIn": 1,
+      "fanOut": 4
+    },
+    {
+      "project": "src/ToolUp.Client.ModelViewer/ToolUp.Client.ModelViewer.fsproj",
+      "compileSeconds": 4.8,
+      "evaluationSeconds": 0.2,
+      "lines": 230,
+      "fanIn": 1,
+      "fanOut": 0
+    },
+    {
+      "project": "src/TimeSeriesStores/Timescale/TimescaleTimeSeriesStore.fsproj",
+      "compileSeconds": 4.8,
+      "evaluationSeconds": 0.2,
+      "lines": 199,
+      "fanIn": 2,
+      "fanOut": 1
+    },
+    {
+      "project": "src/ToolUp.RAG.Evaluation/ToolUp.RAG.Evaluation.fsproj",
+      "compileSeconds": 4.8,
+      "evaluationSeconds": 0.9,
+      "lines": 1485,
+      "fanIn": 0,
+      "fanOut": 11
+    },
+    {
+      "project": "src/ToolUp.Offline.Client/ToolUp.Offline.Client.fsproj",
+      "compileSeconds": 4.7,
+      "evaluationSeconds": 0.2,
+      "lines": 1473,
       "fanIn": 1,
       "fanOut": 3
     },
@@ -1439,124 +1527,140 @@
       "fanOut": 0
     },
     {
-      "project": "src/AIProviders/Copilot/CopilotAIProvider.fsproj",
-      "compileSeconds": 4.7,
-      "evaluationSeconds": 0.2,
-      "lines": 522,
-      "fanIn": 2,
+      "project": "src/ToolUp.Forms.Client/ToolUp.Forms.Client.fsproj",
+      "compileSeconds": 4.6,
+      "evaluationSeconds": 0.3,
+      "lines": 1371,
+      "fanIn": 1,
       "fanOut": 3
     },
     {
-      "project": "src/DataSources/GoogleAnalytics/Client/ToolUp.DataSources.GoogleAnalytics.Client.fsproj",
-      "compileSeconds": 4.7,
-      "evaluationSeconds": 0.1,
-      "lines": 437,
+      "project": "src/AuthProviders/PasskeyClient/PasskeyClient.fsproj",
+      "compileSeconds": 4.6,
+      "evaluationSeconds": 0.2,
+      "lines": 393,
       "fanIn": 1,
       "fanOut": 2
     },
     {
-      "project": "src/ToolUp.Offline.Client/ToolUp.Offline.Client.fsproj",
-      "compileSeconds": 4.6,
-      "evaluationSeconds": 0.3,
-      "lines": 1473,
-      "fanIn": 1,
-      "fanOut": 3
-    },
-    {
-      "project": "src/AIExtensions/UiAwareness/ToolUp.AI.UiAwareness.Server/ToolUp.AI.UiAwareness.Server.fsproj",
-      "compileSeconds": 4.6,
-      "evaluationSeconds": 0.3,
-      "lines": 191,
-      "fanIn": 2,
-      "fanOut": 4
-    },
-    {
       "project": "src/ToolUp.Platform.Tests.Scope/ToolUp.Platform.Tests.Scope.fsproj",
-      "compileSeconds": 4.6,
+      "compileSeconds": 4.5,
       "evaluationSeconds": 0.2,
       "lines": 15616,
       "fanIn": 0,
       "fanOut": 9
     },
     {
-      "project": "src/Secrets/HashiCorpVault/HashiCorpVault.fsproj",
+      "project": "src/DataSources/GoogleAnalytics/Client/ToolUp.DataSources.GoogleAnalytics.Client.fsproj",
       "compileSeconds": 4.5,
       "evaluationSeconds": 0.2,
-      "lines": 402,
-      "fanIn": 2,
-      "fanOut": 1
-    },
-    {
-      "project": "src/ToolUp.Platform.Transport/ToolUp.Platform.Transport.fsproj",
-      "compileSeconds": 4.5,
-      "evaluationSeconds": 0.2,
-      "lines": 474,
-      "fanIn": 4,
-      "fanOut": 0
-    },
-    {
-      "project": "src/ToolUp.BrandKit/ToolUp.BrandKit.fsproj",
-      "compileSeconds": 4.5,
-      "evaluationSeconds": 0.2,
-      "lines": 1063,
-      "fanIn": 4,
-      "fanOut": 0
-    },
-    {
-      "project": "src/AI.Samples/ToolUp.AI.SampleClientTool.Server/ToolUp.AI.SampleClientTool.Server.fsproj",
-      "compileSeconds": 4.5,
-      "evaluationSeconds": 0.2,
-      "lines": 110,
-      "fanIn": 2,
-      "fanOut": 5
-    },
-    {
-      "project": "src/FactStores/Postgres/PostgresFactStore.fsproj",
-      "compileSeconds": 4.4,
-      "evaluationSeconds": 0.2,
-      "lines": 5354,
-      "fanIn": 5,
-      "fanOut": 4
-    },
-    {
-      "project": "src/Cloud/Gcp/ToolUp.Cloud.Gcp.fsproj",
-      "compileSeconds": 4.4,
-      "evaluationSeconds": 0.2,
-      "lines": 0,
+      "lines": 437,
       "fanIn": 1,
-      "fanOut": 4
-    },
-    {
-      "project": "src/ToolUp.Offline.Core/ToolUp.Offline.Core.fsproj",
-      "compileSeconds": 4.3,
-      "evaluationSeconds": 0.2,
-      "lines": 554,
-      "fanIn": 4,
-      "fanOut": 1
+      "fanOut": 2
     },
     {
       "project": "src/ToolUp.Stripe.Webhook/ToolUp.Stripe.Webhook.fsproj",
-      "compileSeconds": 4.3,
+      "compileSeconds": 4.4,
       "evaluationSeconds": 0.2,
       "lines": 471,
       "fanIn": 3,
       "fanOut": 0
     },
     {
-      "project": "src/AuthProviders/ClerkUI/ClerkUI.fsproj",
-      "compileSeconds": 4.2,
-      "evaluationSeconds": 0.8,
-      "lines": 141,
-      "fanIn": 1,
-      "fanOut": 2
+      "project": "src/ToolUp.Experiments.Core/ToolUp.Experiments.Core.fsproj",
+      "compileSeconds": 4.4,
+      "evaluationSeconds": 0.2,
+      "lines": 112,
+      "fanIn": 4,
+      "fanOut": 0
     },
     {
-      "project": "src/Webhooks/ToolUp.Webhooks.Core/ToolUp.Webhooks.Core.fsproj",
-      "compileSeconds": 4.1,
+      "project": "src/ToolUp.Platform.Transport/ToolUp.Platform.Transport.fsproj",
+      "compileSeconds": 4.4,
       "evaluationSeconds": 0.2,
-      "lines": 359,
+      "lines": 474,
+      "fanIn": 4,
+      "fanOut": 0
+    },
+    {
+      "project": "src/ToolUp.RAG.Benchmarks/ToolUp.RAG.Benchmarks.fsproj",
+      "compileSeconds": 4.3,
+      "evaluationSeconds": 0.9,
+      "lines": 4162,
+      "fanIn": 0,
+      "fanOut": 14
+    },
+    {
+      "project": "src/ToolUp.Voice.Core/ToolUp.Voice.Core.fsproj",
+      "compileSeconds": 4.3,
+      "evaluationSeconds": 0.2,
+      "lines": 246,
       "fanIn": 5,
       "fanOut": 0
+    },
+    {
+      "project": "src/FactStores/Postgres/PostgresFactStore.fsproj",
+      "compileSeconds": 4.2,
+      "evaluationSeconds": 0.2,
+      "lines": 5671,
+      "fanIn": 5,
+      "fanOut": 4
+    },
+    {
+      "project": "src/ToolUp.Sdk/ToolUp.Sdk.fsproj",
+      "compileSeconds": 4.2,
+      "evaluationSeconds": 0.2,
+      "lines": 0,
+      "fanIn": 1,
+      "fanOut": 0
+    },
+    {
+      "project": "src/ToolUp.OpenXml.Spreadsheet/ToolUp.OpenXml.Spreadsheet.fsproj",
+      "compileSeconds": 4.2,
+      "evaluationSeconds": 0.2,
+      "lines": 914,
+      "fanIn": 2,
+      "fanOut": 0
+    },
+    {
+      "project": "src/ToolUp.ArtefactSigning.Tests/ToolUp.ArtefactSigning.Tests.fsproj",
+      "compileSeconds": 4.2,
+      "evaluationSeconds": 0.2,
+      "lines": 5513,
+      "fanIn": 0,
+      "fanOut": 5
+    },
+    {
+      "project": "src/Feliz.AgGrid.Enterprise/Feliz.AgGrid.Enterprise.fsproj",
+      "compileSeconds": 4.1,
+      "evaluationSeconds": 0.2,
+      "lines": 1165,
+      "fanIn": 1,
+      "fanOut": 3
+    },
+    {
+      "project": "src/ToolUp.Workflow.Core/ToolUp.Workflow.Core.fsproj",
+      "compileSeconds": 4.1,
+      "evaluationSeconds": 0.2,
+      "lines": 78,
+      "fanIn": 4,
+      "fanOut": 0
+    },
+    {
+      "project": "src/ToolUp.Platform.Server.Scope/ToolUp.Platform.Server.Scope.fsproj",
+      "compileSeconds": 4.1,
+      "evaluationSeconds": 0.2,
+      "lines": 17924,
+      "fanIn": 7,
+      "fanOut": 3
+    },
+    {
+      "project": "src/ToolUp.Facts.Presentation.Server/ToolUp.Facts.Presentation.Server.fsproj",
+      "compileSeconds": 4.1,
+      "evaluationSeconds": 0.2,
+      "lines": 4893,
+      "fanIn": 2,
+      "fanOut": 3
     },
     {
       "project": "src/JobSchedulers/ToolUp.JobSchedulers.Tests/ToolUp.JobSchedulers.Tests.fsproj",
@@ -1567,52 +1671,12 @@
       "fanOut": 4
     },
     {
-      "project": "src/ToolUp.Voice.Core/ToolUp.Voice.Core.fsproj",
-      "compileSeconds": 4.1,
-      "evaluationSeconds": 0.2,
-      "lines": 246,
-      "fanIn": 5,
-      "fanOut": 0
-    },
-    {
-      "project": "src/ToolUp.Experiments.Core/ToolUp.Experiments.Core.fsproj",
+      "project": "src/AuthProviders/ClerkUI/ClerkUI.fsproj",
       "compileSeconds": 4,
-      "evaluationSeconds": 0.2,
-      "lines": 112,
-      "fanIn": 4,
-      "fanOut": 0
-    },
-    {
-      "project": "src/ToolUp.Algorithms.Client/ToolUp.Algorithms.Client.fsproj",
-      "compileSeconds": 4,
-      "evaluationSeconds": 0.2,
-      "lines": 37,
+      "evaluationSeconds": 0.7,
+      "lines": 141,
       "fanIn": 1,
-      "fanOut": 3
-    },
-    {
-      "project": "src/ToolUp.RAG.Benchmarks/ToolUp.RAG.Benchmarks.fsproj",
-      "compileSeconds": 4,
-      "evaluationSeconds": 0.8,
-      "lines": 4162,
-      "fanIn": 0,
-      "fanOut": 14
-    },
-    {
-      "project": "src/ToolUp.RAG.Evaluation/ToolUp.RAG.Evaluation.fsproj",
-      "compileSeconds": 4,
-      "evaluationSeconds": 0.9,
-      "lines": 1485,
-      "fanIn": 0,
-      "fanOut": 11
-    },
-    {
-      "project": "src/ToolUp.Client.ModelViewer/ToolUp.Client.ModelViewer.fsproj",
-      "compileSeconds": 4,
-      "evaluationSeconds": 0.2,
-      "lines": 230,
-      "fanIn": 1,
-      "fanOut": 0
+      "fanOut": 2
     },
     {
       "project": "src/ToolUp.AuthProviders.Oidc.Shared/ToolUp.AuthProviders.Oidc.Shared.fsproj",
@@ -1623,36 +1687,12 @@
       "fanOut": 2
     },
     {
-      "project": "src/ToolUp.Facts.Presentation.Server/ToolUp.Facts.Presentation.Server.fsproj",
-      "compileSeconds": 3.9,
+      "project": "src/AI.Samples/ToolUp.AI.SampleClientTool.Core/ToolUp.AI.SampleClientTool.Core.fsproj",
+      "compileSeconds": 4,
       "evaluationSeconds": 0.2,
-      "lines": 4893,
-      "fanIn": 2,
-      "fanOut": 3
-    },
-    {
-      "project": "src/ToolUp.Workflow.Core/ToolUp.Workflow.Core.fsproj",
-      "compileSeconds": 3.9,
-      "evaluationSeconds": 0.2,
-      "lines": 78,
+      "lines": 56,
       "fanIn": 4,
-      "fanOut": 0
-    },
-    {
-      "project": "src/ToolUp.Facts.Presentation/ToolUp.Facts.Presentation.fsproj",
-      "compileSeconds": 3.9,
-      "evaluationSeconds": 0.2,
-      "lines": 3054,
-      "fanIn": 5,
-      "fanOut": 2
-    },
-    {
-      "project": "src/AuthProviders/PasskeyClient/PasskeyClient.fsproj",
-      "compileSeconds": 3.9,
-      "evaluationSeconds": 0.3,
-      "lines": 393,
-      "fanIn": 1,
-      "fanOut": 2
+      "fanOut": 1
     },
     {
       "project": "src/ToolUp.Platform.Server.Audit/ToolUp.Platform.Server.Audit.fsproj",
@@ -1663,68 +1703,20 @@
       "fanOut": 5
     },
     {
-      "project": "src/AuthProviders/GoogleIdentityClient/GoogleIdentityClient.fsproj",
-      "compileSeconds": 3.9,
-      "evaluationSeconds": 0.1,
-      "lines": 935,
-      "fanIn": 3,
-      "fanOut": 3
-    },
-    {
-      "project": "src/AIProviders/Claude.Client/ClaudeAIProvider.Client.fsproj",
+      "project": "src/Hosts/Docker/ToolUp.Hosts.Docker.fsproj",
       "compileSeconds": 3.9,
       "evaluationSeconds": 0.2,
-      "lines": 18,
+      "lines": 0,
       "fanIn": 1,
-      "fanOut": 2
+      "fanOut": 0
     },
     {
-      "project": "src/ToolUp.AI.Evaluation/ToolUp.AI.Evaluation.fsproj",
-      "compileSeconds": 3.9,
-      "evaluationSeconds": 0.2,
-      "lines": 2258,
-      "fanIn": 0,
-      "fanOut": 5
-    },
-    {
-      "project": "src/ToolUp.AssetStore.Tests/ToolUp.AssetStore.Tests.fsproj",
+      "project": "src/ContentAuthoring/ToolUp.ContentAuthoring.fsproj",
       "compileSeconds": 3.8,
       "evaluationSeconds": 0.2,
-      "lines": 2446,
-      "fanIn": 0,
-      "fanOut": 1
-    },
-    {
-      "project": "tools/ToolUp.TriageCalibration/ToolUp.TriageCalibration.fsproj",
-      "compileSeconds": 3.8,
-      "evaluationSeconds": 0.2,
-      "lines": 1289,
-      "fanIn": 1,
-      "fanOut": 4
-    },
-    {
-      "project": "src/ToolUp.Platform.Server.Scope/ToolUp.Platform.Server.Scope.fsproj",
-      "compileSeconds": 3.8,
-      "evaluationSeconds": 0.3,
-      "lines": 17924,
-      "fanIn": 7,
-      "fanOut": 3
-    },
-    {
-      "project": "src/ToolUp.AIProviders.Tests/ToolUp.AIProviders.Tests.fsproj",
-      "compileSeconds": 3.8,
-      "evaluationSeconds": 0.2,
-      "lines": 3809,
-      "fanIn": 0,
-      "fanOut": 10
-    },
-    {
-      "project": "samples/HelloWorld-AOT/HelloWorld.AOT.Contract/HelloWorld.AOT.Contract.fsproj",
-      "compileSeconds": 3.8,
-      "evaluationSeconds": 0.2,
-      "lines": 1851,
+      "lines": 741,
       "fanIn": 2,
-      "fanOut": 2
+      "fanOut": 5
     },
     {
       "project": "src/KnowledgeStores/Postgres.Tests/ToolUp.KnowledgeStores.Postgres.Tests.fsproj",
@@ -1735,76 +1727,68 @@
       "fanOut": 5
     },
     {
-      "project": "src/ToolUp.Companions.Isolation.Tests/ToolUp.Companions.Isolation.Tests.fsproj",
-      "compileSeconds": 3.8,
-      "evaluationSeconds": 0.2,
-      "lines": 1389,
-      "fanIn": 0,
-      "fanOut": 3
-    },
-    {
-      "project": "src/ToolUp.Cli.Tests/ToolUp.Cli.Tests.fsproj",
+      "project": "samples/PublicSiteWithModules/PublicSiteWithModules.fsproj",
       "compileSeconds": 3.7,
-      "evaluationSeconds": 0.2,
-      "lines": 4065,
+      "evaluationSeconds": 0.3,
+      "lines": 332,
       "fanIn": 0,
       "fanOut": 4
     },
     {
-      "project": "src/ToolUp.Platform.Tests.Jobs/ToolUp.Platform.Tests.Jobs.fsproj",
+      "project": "src/AIProviders/Claude.Client/ClaudeAIProvider.Client.fsproj",
       "compileSeconds": 3.7,
       "evaluationSeconds": 0.2,
+      "lines": 18,
+      "fanIn": 1,
+      "fanOut": 2
+    },
+    {
+      "project": "src/AIExtensions/UiAwareness/ToolUp.AI.UiAwareness.Core/ToolUp.AI.UiAwareness.Core.fsproj",
+      "compileSeconds": 3.6,
+      "evaluationSeconds": 0.2,
+      "lines": 49,
+      "fanIn": 4,
+      "fanOut": 0
+    },
+    {
+      "project": "src/ToolUp.Platform.Tests.Jobs/ToolUp.Platform.Tests.Jobs.fsproj",
+      "compileSeconds": 3.6,
+      "evaluationSeconds": 0.1,
       "lines": 19364,
       "fanIn": 0,
       "fanOut": 7
     },
     {
-      "project": "src/Hosts/Docker/ToolUp.Hosts.Docker.fsproj",
+      "project": "src/ToolUp.AICookbooks.Tests/ToolUp.AICookbooks.Tests.fsproj",
       "compileSeconds": 3.6,
       "evaluationSeconds": 0.2,
-      "lines": 0,
-      "fanIn": 1,
-      "fanOut": 0
-    },
-    {
-      "project": "src/ToolUp.Voice.Client/ToolUp.Voice.Client.fsproj",
-      "compileSeconds": 3.6,
-      "evaluationSeconds": 0.1,
-      "lines": 264,
-      "fanIn": 1,
+      "lines": 1118,
+      "fanIn": 0,
       "fanOut": 2
     },
     {
-      "project": "src/OcrProviders/Tesseract/ToolUp.OcrProviders.Tesseract.fsproj",
+      "project": "src/ToolUp.Cli.Tests/ToolUp.Cli.Tests.fsproj",
       "compileSeconds": 3.6,
-      "evaluationSeconds": 0.3,
-      "lines": 751,
-      "fanIn": 3,
+      "evaluationSeconds": 0.1,
+      "lines": 4065,
+      "fanIn": 0,
+      "fanOut": 4
+    },
+    {
+      "project": "src/ToolUp.Algorithms.Client/ToolUp.Algorithms.Client.fsproj",
+      "compileSeconds": 3.6,
+      "evaluationSeconds": 0.2,
+      "lines": 37,
+      "fanIn": 1,
       "fanOut": 3
     },
     {
-      "project": "src/Reporting/Docx.Tests/ToolUp.Reporting.Docx.Tests.fsproj",
-      "compileSeconds": 3.6,
-      "evaluationSeconds": 0.2,
-      "lines": 1338,
-      "fanIn": 0,
-      "fanOut": 1
-    },
-    {
-      "project": "src/ToolUp.Sdk/ToolUp.Sdk.fsproj",
+      "project": "src/AuthProviders/GoogleIdentityClient/GoogleIdentityClient.fsproj",
       "compileSeconds": 3.4,
-      "evaluationSeconds": 0.2,
-      "lines": 0,
-      "fanIn": 1,
-      "fanOut": 0
-    },
-    {
-      "project": "src/Reporting/Xlsx.Tests/ToolUp.Reporting.Xlsx.Tests.fsproj",
-      "compileSeconds": 3.4,
-      "evaluationSeconds": 0.2,
-      "lines": 949,
-      "fanIn": 0,
-      "fanOut": 1
+      "evaluationSeconds": 0.1,
+      "lines": 935,
+      "fanIn": 3,
+      "fanOut": 3
     },
     {
       "project": "src/ToolUp.Platform.Tests.Config/ToolUp.Platform.Tests.Config.fsproj",
@@ -1816,39 +1800,55 @@
     },
     {
       "project": "src/Storage/ToolUp.Storage.Tests/ToolUp.Storage.Tests.fsproj",
-      "compileSeconds": 3.4,
+      "compileSeconds": 3.3,
       "evaluationSeconds": 0.2,
       "lines": 2462,
       "fanIn": 0,
       "fanOut": 9
     },
     {
-      "project": "src/Reporting/HtmlPdf.Tests/ToolUp.Reporting.HtmlPdf.Tests.fsproj",
-      "compileSeconds": 3.3,
-      "evaluationSeconds": 0.2,
-      "lines": 1249,
-      "fanIn": 0,
-      "fanOut": 1
+      "project": "src/ToolUp.Voice.Client/ToolUp.Voice.Client.fsproj",
+      "compileSeconds": 3.2,
+      "evaluationSeconds": 0.1,
+      "lines": 264,
+      "fanIn": 1,
+      "fanOut": 2
     },
     {
       "project": "src/Reporting/HtmlPdf/ToolUp.Reporting.HtmlPdf.fsproj",
-      "compileSeconds": 3.3,
+      "compileSeconds": 3.1,
       "evaluationSeconds": 0.2,
       "lines": 571,
       "fanIn": 2,
       "fanOut": 1
     },
     {
-      "project": "src/AIExtensions/UiAwareness/ToolUp.AI.UiAwareness.Core/ToolUp.AI.UiAwareness.Core.fsproj",
-      "compileSeconds": 3.2,
+      "project": "src/AIExtensions/UiAwareness/ToolUp.AI.UiAwareness.Client/ToolUp.AI.UiAwareness.Client.fsproj",
+      "compileSeconds": 2.9,
       "evaluationSeconds": 0.2,
-      "lines": 49,
-      "fanIn": 4,
-      "fanOut": 0
+      "lines": 164,
+      "fanIn": 2,
+      "fanOut": 5
+    },
+    {
+      "project": "tools/ToolUp.TriageCalibration.Tests/ToolUp.TriageCalibration.Tests.fsproj",
+      "compileSeconds": 2.9,
+      "evaluationSeconds": 0.2,
+      "lines": 732,
+      "fanIn": 0,
+      "fanOut": 1
+    },
+    {
+      "project": "src/AI.Samples/ToolUp.AI.SampleClientTool.Client/ToolUp.AI.SampleClientTool.Client.fsproj",
+      "compileSeconds": 2.8,
+      "evaluationSeconds": 0.2,
+      "lines": 55,
+      "fanIn": 1,
+      "fanOut": 4
     },
     {
       "project": "src/ToolUp.Platform.Tests.Audit/ToolUp.Platform.Tests.Audit.fsproj",
-      "compileSeconds": 3.1,
+      "compileSeconds": 2.8,
       "evaluationSeconds": 0.2,
       "lines": 10413,
       "fanIn": 0,
@@ -1856,146 +1856,130 @@
     },
     {
       "project": "src/ToolUp.OpenXml.Tests/ToolUp.OpenXml.Tests.fsproj",
-      "compileSeconds": 3.1,
-      "evaluationSeconds": 0.2,
+      "compileSeconds": 2.8,
+      "evaluationSeconds": 0.1,
       "lines": 4526,
       "fanIn": 0,
       "fanOut": 2
     },
     {
-      "project": "src/ToolUp.Platform.Tests.PublicApi/ToolUp.Platform.Tests.PublicApi.fsproj",
-      "compileSeconds": 3,
+      "project": "src/ToolUp.Facts.Presentation/ToolUp.Facts.Presentation.fsproj",
+      "compileSeconds": 2.7,
       "evaluationSeconds": 0.2,
-      "lines": 3749,
-      "fanIn": 0,
-      "fanOut": 193
-    },
-    {
-      "project": "src/AIExtensions/UiAwareness/ToolUp.AI.UiAwareness.Client/ToolUp.AI.UiAwareness.Client.fsproj",
-      "compileSeconds": 3,
-      "evaluationSeconds": 0.2,
-      "lines": 164,
-      "fanIn": 2,
-      "fanOut": 5
-    },
-    {
-      "project": "src/ToolUp.AICookbooks.Tests/ToolUp.AICookbooks.Tests.fsproj",
-      "compileSeconds": 2.9,
-      "evaluationSeconds": 0.1,
-      "lines": 1118,
-      "fanIn": 0,
+      "lines": 3054,
+      "fanIn": 5,
       "fanOut": 2
     },
     {
-      "project": "src/AICookbooks/AgGridEnterprise/AgGridEnterpriseAICookbook.fsproj",
-      "compileSeconds": 2.9,
-      "evaluationSeconds": 0.2,
-      "lines": 73,
-      "fanIn": 2,
-      "fanOut": 3
-    },
-    {
-      "project": "src/AuthProviders/OidcClient/OidcClient.fsproj",
-      "compileSeconds": 2.9,
-      "evaluationSeconds": 0.7,
-      "lines": 3869,
-      "fanIn": 5,
-      "fanOut": 3
-    },
-    {
-      "project": "src/SparseIndices/Cjk/ToolUp.SparseIndices.Cjk.fsproj",
-      "compileSeconds": 2.7,
-      "evaluationSeconds": 0.2,
-      "lines": 156,
-      "fanIn": 3,
-      "fanOut": 1
-    },
-    {
-      "project": "src/ToolUp.Voice.Tests/ToolUp.Voice.Tests.fsproj",
-      "compileSeconds": 2.7,
-      "evaluationSeconds": 0.1,
-      "lines": 366,
-      "fanIn": 0,
-      "fanOut": 3
-    },
-    {
-      "project": "src/SparseIndices/Snowball/ToolUp.SparseIndices.Snowball.fsproj",
-      "compileSeconds": 2.7,
-      "evaluationSeconds": 0.2,
-      "lines": 1315,
-      "fanIn": 3,
-      "fanOut": 1
-    },
-    {
-      "project": "src/AI.Samples/ToolUp.AI.SampleClientTool.Client/ToolUp.AI.SampleClientTool.Client.fsproj",
-      "compileSeconds": 2.6,
-      "evaluationSeconds": 0.2,
-      "lines": 55,
-      "fanIn": 1,
-      "fanOut": 4
-    },
-    {
-      "project": "src/ToolUp.Graph.InMemory/ToolUp.Graph.InMemory.fsproj",
-      "compileSeconds": 2.6,
-      "evaluationSeconds": 0.2,
-      "lines": 1307,
-      "fanIn": 4,
-      "fanOut": 1
-    },
-    {
-      "project": "tools/ToolUp.TriageCalibration.Tests/ToolUp.TriageCalibration.Tests.fsproj",
-      "compileSeconds": 2.6,
-      "evaluationSeconds": 0.2,
-      "lines": 732,
-      "fanIn": 0,
-      "fanOut": 1
-    },
-    {
-      "project": "src/Reporting/Xlsx/ToolUp.Reporting.Xlsx.fsproj",
-      "compileSeconds": 2.6,
-      "evaluationSeconds": 0.2,
-      "lines": 395,
-      "fanIn": 2,
-      "fanOut": 1
-    },
-    {
-      "project": "src/ToolUp.Graph.Neo4j/ToolUp.Graph.Neo4j.fsproj",
-      "compileSeconds": 2.6,
-      "evaluationSeconds": 0.2,
-      "lines": 783,
-      "fanIn": 3,
-      "fanOut": 1
-    },
-    {
       "project": "src/Reporting/Docx/ToolUp.Reporting.Docx.fsproj",
-      "compileSeconds": 2.5,
+      "compileSeconds": 2.7,
       "evaluationSeconds": 0.2,
       "lines": 840,
       "fanIn": 3,
       "fanOut": 2
     },
     {
+      "project": "src/ToolUp.Platform.Tests.PublicApi/ToolUp.Platform.Tests.PublicApi.fsproj",
+      "compileSeconds": 2.7,
+      "evaluationSeconds": 0.2,
+      "lines": 3749,
+      "fanIn": 0,
+      "fanOut": 193
+    },
+    {
       "project": "src/ToolUp.AI.Wire/ToolUp.AI.Wire.fsproj",
-      "compileSeconds": 2.5,
+      "compileSeconds": 2.7,
       "evaluationSeconds": 0.2,
       "lines": 2923,
       "fanIn": 11,
       "fanOut": 1
     },
     {
-      "project": "src/ToolUp.Graph.AGE/ToolUp.Graph.AGE.fsproj",
-      "compileSeconds": 2.4,
+      "project": "src/Reporting/Xlsx/ToolUp.Reporting.Xlsx.fsproj",
+      "compileSeconds": 2.7,
       "evaluationSeconds": 0.2,
+      "lines": 395,
+      "fanIn": 2,
+      "fanOut": 1
+    },
+    {
+      "project": "src/AuthProviders/OidcClient/OidcClient.fsproj",
+      "compileSeconds": 2.5,
+      "evaluationSeconds": 0.7,
+      "lines": 3869,
+      "fanIn": 5,
+      "fanOut": 3
+    },
+    {
+      "project": "src/ToolUp.Graph.AGE/ToolUp.Graph.AGE.fsproj",
+      "compileSeconds": 2.5,
+      "evaluationSeconds": 0.1,
       "lines": 1262,
       "fanIn": 3,
       "fanOut": 1
     },
     {
-      "project": "src/Webhooks/ToolUp.Webhooks.Server/ToolUp.Webhooks.Server.fsproj",
-      "compileSeconds": 2.1,
-      "evaluationSeconds": 0.1,
-      "lines": 227,
+      "project": "src/ToolUp.Voice.Tests/ToolUp.Voice.Tests.fsproj",
+      "compileSeconds": 2.4,
+      "evaluationSeconds": 0.2,
+      "lines": 366,
+      "fanIn": 0,
+      "fanOut": 3
+    },
+    {
+      "project": "src/SparseIndices/Cjk/ToolUp.SparseIndices.Cjk.fsproj",
+      "compileSeconds": 2.4,
+      "evaluationSeconds": 0.2,
+      "lines": 156,
+      "fanIn": 3,
+      "fanOut": 1
+    },
+    {
+      "project": "src/ToolUp.Graph.InMemory/ToolUp.Graph.InMemory.fsproj",
+      "compileSeconds": 2.3,
+      "evaluationSeconds": 0.2,
+      "lines": 1307,
       "fanIn": 4,
+      "fanOut": 1
+    },
+    {
+      "project": "samples/HelloWorld-AOT/HelloWorld.AOT.Contract/HelloWorld.AOT.Contract.fsproj",
+      "compileSeconds": 2.3,
+      "evaluationSeconds": 0.1,
+      "lines": 1851,
+      "fanIn": 2,
+      "fanOut": 2
+    },
+    {
+      "project": "src/SparseIndices/Snowball/ToolUp.SparseIndices.Snowball.fsproj",
+      "compileSeconds": 2.2,
+      "evaluationSeconds": 0.2,
+      "lines": 1315,
+      "fanIn": 3,
+      "fanOut": 1
+    },
+    {
+      "project": "src/ToolUp.Graph.Neo4j/ToolUp.Graph.Neo4j.fsproj",
+      "compileSeconds": 2.2,
+      "evaluationSeconds": 0.2,
+      "lines": 783,
+      "fanIn": 3,
+      "fanOut": 1
+    },
+    {
+      "project": "src/Reporting/Docx.Tests/ToolUp.Reporting.Docx.Tests.fsproj",
+      "compileSeconds": 2.2,
+      "evaluationSeconds": 0.2,
+      "lines": 1338,
+      "fanIn": 0,
+      "fanOut": 1
+    },
+    {
+      "project": "src/ToolUp.Tabular.Tests/ToolUp.Tabular.Tests.fsproj",
+      "compileSeconds": 2.1,
+      "evaluationSeconds": 0.2,
+      "lines": 1619,
+      "fanIn": 0,
       "fanOut": 1
     },
     {
@@ -2008,42 +1992,82 @@
     },
     {
       "project": "src/ToolUp.OpenXml.Spreadsheet.Tests/ToolUp.OpenXml.Spreadsheet.Tests.fsproj",
-      "compileSeconds": 2,
+      "compileSeconds": 2.1,
       "evaluationSeconds": 0.2,
       "lines": 1238,
       "fanIn": 0,
       "fanOut": 2
     },
     {
-      "project": "src/ToolUp.AI.Wire.Conformance/ToolUp.AI.Wire.Conformance.fsproj",
-      "compileSeconds": 1.9,
+      "project": "src/Webhooks/ToolUp.Webhooks.Server/ToolUp.Webhooks.Server.fsproj",
+      "compileSeconds": 2.1,
       "evaluationSeconds": 0.2,
-      "lines": 2490,
+      "lines": 227,
+      "fanIn": 4,
+      "fanOut": 1
+    },
+    {
+      "project": "src/Reporting/Xlsx.Tests/ToolUp.Reporting.Xlsx.Tests.fsproj",
+      "compileSeconds": 2.1,
+      "evaluationSeconds": 0.1,
+      "lines": 949,
       "fanIn": 0,
       "fanOut": 1
     },
     {
+      "project": "src/Reporting/HtmlPdf.Tests/ToolUp.Reporting.HtmlPdf.Tests.fsproj",
+      "compileSeconds": 2,
+      "evaluationSeconds": 0.2,
+      "lines": 1249,
+      "fanIn": 0,
+      "fanOut": 1
+    },
+    {
+      "project": "src/ToolUp.Workflow.Server/ToolUp.Workflow.Server.fsproj",
+      "compileSeconds": 2,
+      "evaluationSeconds": 0.2,
+      "lines": 192,
+      "fanIn": 3,
+      "fanOut": 1
+    },
+    {
       "project": "src/ToolUp.AI.Wire.Fable.Tests/ToolUp.AI.Wire.Fable.Tests.fsproj",
-      "compileSeconds": 1.8,
+      "compileSeconds": 2,
       "evaluationSeconds": 0.1,
       "lines": 2030,
       "fanIn": 0,
       "fanOut": 1
     },
     {
-      "project": "src/ToolUp.Tabular.Tests/ToolUp.Tabular.Tests.fsproj",
-      "compileSeconds": 1.8,
-      "evaluationSeconds": 0.2,
-      "lines": 1619,
+      "project": "src/ToolUp.AI.Wire.Conformance/Fable/ToolUp.AI.Wire.Conformance.Fable.fsproj",
+      "compileSeconds": 2,
+      "evaluationSeconds": 0.1,
+      "lines": 2548,
       "fanIn": 0,
       "fanOut": 1
     },
     {
-      "project": "src/ToolUp.Workflow.Server/ToolUp.Workflow.Server.fsproj",
-      "compileSeconds": 1.8,
+      "project": "src/ToolUp.AI.Wire.Tests/ToolUp.AI.Wire.Tests.fsproj",
+      "compileSeconds": 1.9,
       "evaluationSeconds": 0.2,
-      "lines": 192,
-      "fanIn": 3,
+      "lines": 2728,
+      "fanIn": 0,
+      "fanOut": 1
+    },
+    {
+      "project": "src/SvgRasterizers/Skia/ToolUp.OpenXml.SvgRasterizer.Skia.fsproj",
+      "compileSeconds": 1.9,
+      "evaluationSeconds": 0.1,
+      "lines": 139,
+      "fanIn": 2,
+      "fanOut": 1
+    },
+    {
+      "project": "src/SvgRasterizers/Skia.Tests/ToolUp.OpenXml.SvgRasterizer.Skia.Tests.fsproj",
+      "compileSeconds": 1.8,
+      "evaluationSeconds": 0.1,
+      "lines": 458,
+      "fanIn": 0,
       "fanOut": 1
     },
     {
@@ -2055,35 +2079,11 @@
       "fanOut": 1
     },
     {
-      "project": "src/ToolUp.AI.Wire.Tests/ToolUp.AI.Wire.Tests.fsproj",
-      "compileSeconds": 1.8,
-      "evaluationSeconds": 0.1,
-      "lines": 2728,
-      "fanIn": 0,
-      "fanOut": 1
-    },
-    {
-      "project": "src/SvgRasterizers/Skia.Tests/ToolUp.OpenXml.SvgRasterizer.Skia.Tests.fsproj",
+      "project": "src/ToolUp.AI.Wire.Conformance/ToolUp.AI.Wire.Conformance.fsproj",
       "compileSeconds": 1.8,
       "evaluationSeconds": 0.2,
-      "lines": 458,
+      "lines": 2490,
       "fanIn": 0,
-      "fanOut": 1
-    },
-    {
-      "project": "src/ToolUp.AI.Wire.Conformance/Fable/ToolUp.AI.Wire.Conformance.Fable.fsproj",
-      "compileSeconds": 1.7,
-      "evaluationSeconds": 0.1,
-      "lines": 2548,
-      "fanIn": 0,
-      "fanOut": 1
-    },
-    {
-      "project": "src/SvgRasterizers/Skia/ToolUp.OpenXml.SvgRasterizer.Skia.fsproj",
-      "compileSeconds": 1.7,
-      "evaluationSeconds": 0.2,
-      "lines": 139,
-      "fanIn": 2,
       "fanOut": 1
     }
   ]
