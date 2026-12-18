@@ -405,7 +405,7 @@ let private lambdaAlb = {
 
 /// The invocation context the worker hands a trigger; the bridge reads none
 /// of it.
-type private ProbeFunctionContext() =
+type internal ProbeFunctionContext() =
     inherit FunctionContext()
     override _.InvocationId = "probe-invocation"
     override _.FunctionId = "probe-function"
@@ -417,13 +417,13 @@ type private ProbeFunctionContext() =
     override val Items: IDictionary<obj, obj> = Dictionary<obj, obj>() with get, set
     override _.Features = null
 
-type private ProbeCookies() =
+type internal ProbeCookies() =
     inherit HttpCookies()
     override _.Append(_: string, _: string) = ()
     override _.Append(_: IHttpCookie) = ()
     override _.CreateNew() = null
 
-type private ProbeResponseData(context: FunctionContext) =
+type internal ProbeResponseData(context: FunctionContext) =
     inherit HttpResponseData(context)
     override val StatusCode = HttpStatusCode.OK with get, set
     override val Headers = HttpHeadersCollection() with get, set
@@ -476,7 +476,7 @@ type ProbeFunction(host: IServerHost) =
 /// The Functions Framework hosting `ProbeFunction`, on a test server. With
 /// `withAccessor` the framework's own container registers the context
 /// accessor, as a consumer's `FunctionsStartup` may.
-let private functionsFramework (d: Deployment) (withAccessor: bool) =
+let internal functionsFramework (host: IServerHost) (withAccessor: bool) =
     Host
         .CreateDefaultBuilder()
         .ConfigureLogging(fun logging -> logging.ClearProviders() |> ignore)
@@ -484,7 +484,7 @@ let private functionsFramework (d: Deployment) (withAccessor: bool) =
             web
                 .UseTestServer()
                 .ConfigureServices(fun (_: WebHostBuilderContext) (services: IServiceCollection) ->
-                    services.AddSingleton<IServerHost>(d.Host) |> ignore
+                    services.AddSingleton<IServerHost>(host) |> ignore
 
                     if withAccessor then
                         services.AddHttpContextAccessor() |> ignore
@@ -518,7 +518,7 @@ let private google withAccessor = {
     CarriesSourceIp = false
     Attach =
         fun d ->
-            let framework = functionsFramework d withAccessor
+            let framework = functionsFramework d.Host withAccessor
             framework.StartAsync().GetAwaiter().GetResult()
 
             {
