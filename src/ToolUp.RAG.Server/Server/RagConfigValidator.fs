@@ -169,7 +169,7 @@ let ragPersistenceValidator
 /// could only see that a deployment MIGHT diverge, never that the operator
 /// had already addressed it, so it warned at a deployment doing the right
 /// thing. `RagOptions.withEmbeddingCache` composing a cross-replica cache
-/// (the shipped backing is `ToolUp.EmbeddingCaches.Redis`) removes the
+/// (such as `ToolUp.KnowledgeStores.Postgres` or `ToolUp.EmbeddingCaches.Redis`) removes the
 /// divergence outright, so the warning is **lifted** — the premise it rests
 /// on no longer holds. It is not silenced: an operator who composed nothing,
 /// or composed the process-local `InMemoryEmbeddingCache` explicitly, still
@@ -190,7 +190,7 @@ let teamModeSharedEmbeddingCacheValidator (serverConfig: ServerConfig, crossRepl
                     + "The cache key (EmbeddingCacheKey in ToolUp.Platform.IEmbeddingCache) carries no tenant "
                     + "component, so each replica maintains an independent cache for the same text — retrieval "
                     + "and per-call latency become non-deterministic across replicas. Compose a cross-replica "
-                    + "cache (RagOptions.withEmbeddingCache — e.g. the ToolUp.EmbeddingCaches.Redis companion), "
+                    + "cache (RagOptions.withEmbeddingCache — e.g. ToolUp.KnowledgeStores.Postgres or ToolUp.EmbeddingCaches.Redis), "
                     + "which removes the divergence and lifts this warning; or accept best-effort per-replica "
                     + "hit-rate via ServerConfig.RiskAcknowledgements.AcceptSharedEmbeddingCacheInTeamMode = true "
                     + "(TOOLUP_ACCEPT_SHARED_EMBEDDING_CACHE_IN_TEAM_MODE=1). Verify in the HealthMonitorUI admin "
@@ -342,7 +342,7 @@ let ragIngestionInstanceValidator
             return
                 Error(
                     sprintf
-                        "RAG is composed with the in-process ingestion queue and ReplicaCount = %d. The queue is a process-local channel with no leasing or redelivery: only the replica that handled an upload can drain its ingestion job, and a crash/redeploy between dequeue and completion loses that document silently (the corpus becomes quietly incomplete). Compose a durable ingestion queue (RagOptions.withDurableIngestionQueue — e.g. the ToolUp.IngestionQueues.Redis companion), keep RAG single-instance, or set ServerConfig.RiskAcknowledgements.AcceptInProcessIngestionInMultiInstance = true (TOOLUP_ACCEPT_INPROCESS_INGESTION_MULTI_INSTANCE=1) if you accept best-effort per-instance ingestion. Verify in the HealthMonitorUI admin tab or /dev/inspect Validators panel."
+                        "RAG is composed with the in-process ingestion queue and ReplicaCount = %d. The queue is a process-local channel with no leasing or redelivery: only the replica that handled an upload can drain its ingestion job, and a crash/redeploy between dequeue and completion loses that document silently (the corpus becomes quietly incomplete). Compose a durable ingestion queue (RagOptions.withDurableIngestionQueue — e.g. ToolUp.KnowledgeStores.Postgres or ToolUp.IngestionQueues.Redis), keep RAG single-instance, or set ServerConfig.RiskAcknowledgements.AcceptInProcessIngestionInMultiInstance = true (TOOLUP_ACCEPT_INPROCESS_INGESTION_MULTI_INSTANCE=1) if you accept best-effort per-instance ingestion. Verify in the HealthMonitorUI admin tab or /dev/inspect Validators panel."
                         serverConfig.MultiInstance.ReplicaCount
                 )
         elif saturated then

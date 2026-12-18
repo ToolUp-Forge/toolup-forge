@@ -117,7 +117,7 @@ ToolUp.JobSchedulers.Quartz 34/43
 ToolUp.KnowledgeBase.Client 63/404
 ToolUp.KnowledgeBase.Core 216/497
 ToolUp.KnowledgeBase.Server 337/585
-ToolUp.KnowledgeStores.Postgres 123/189
+ToolUp.KnowledgeStores.Postgres 218/289
 ToolUp.Media.CloudTranscode 2/3
 ToolUp.Media.FFmpeg 13/33
 ToolUp.MediaLibrary 279/658
@@ -153,7 +153,7 @@ ToolUp.Platform.Transport 48/96
 ToolUp.Platform.UI 158/328
 ToolUp.PublicRendering 695/1184
 ToolUp.RAG.Core 80/130
-ToolUp.RAG.Server 352/624
+ToolUp.RAG.Server 355/627
 ToolUp.RAG.StaticCorpus.Build 23/40
 ToolUp.RAG.StaticCorpus.Core 5/19
 ToolUp.RAG.StaticCorpus.Server 7/9
