@@ -1468,6 +1468,16 @@ module Client =
     let internal loadsDataSnapshotOnBoot (dataManagerModuleId: string option) (info: PlatformInfo) : bool =
         dataManagerModuleId.IsSome && info.FileManagementMounted
 
+    /// What the server's platform info says of the presence API, as the
+    /// shell's presence mount reads it: served, not served, or not known
+    /// (the server cannot read what the deployment mounts, so the heartbeat
+    /// runs as it always did).
+    let internal presenceServed (info: PlatformInfo) : ApiServed =
+        match info.PresenceServed with
+        | Some true -> ApiServed.Served
+        | Some false -> ApiServed.NotServed
+        | None -> ApiServed.NotKnown
+
     /// Module-derived processed data, plus the boot-prefetched snapshot while
     /// the DataManager module hasn't been mounted yet — so data modules see
     /// uploaded data on load without first visiting the Data Manager page.
@@ -1819,7 +1829,15 @@ module Client =
                         NotificationClient.setServerStream streamAnswer)
                     |> Do
 
-                model, List.concat fileLoads @ [ streamStep ]
+                // The presence mount follows the same answer for its API.
+                let presenceAnswer = presenceServed info
+
+                let presenceStep =
+                    RemoteEffect.signal ("PresenceMount.setServerPresence " + string presenceAnswer) (fun () ->
+                        PresenceMount.setServerPresence presenceAnswer)
+                    |> Do
+
+                model, List.concat fileLoads @ [ streamStep; presenceStep ]
 
             // Phase 567 — the two-surface area switcher fires through the
             // same onSelect as modules; its reserved ids flip the rendered
@@ -2081,11 +2099,17 @@ module Client =
                 // A platform info that could not be read must not
                 // silence notifications: the stream opens as it did before the
                 // shell waited for the answer (a later successful read applies).
+                // Nor hold presence for good: with no answer yet in, the
+                // heartbeat runs as before; an answer already read stands.
                 let streamSteps =
                     if source = BootSources.Key.PlatformInfo then
                         [
                             RemoteEffect.signal "NotificationClient.setServerStream Assumed" (fun () ->
                                 NotificationClient.setServerStream NotificationClient.ServerStream.Assumed)
+                            |> Do
+                            RemoteEffect.signal
+                                "PresenceMount.serverPresenceUnreadable"
+                                PresenceMount.serverPresenceUnreadable
                             |> Do
                         ]
                     else
@@ -3645,11 +3669,12 @@ module Client =
         // mounted shell and the prerender pass take; the write is idempotent.
         Feliz.AgGrid.configure config.Shell.GridModules
 
-        // Phase 622 — wrap in the presence + soft-lock provider so module
-        // views can read "who else is here" / "is this entity locked" via
-        // the Phase 442 hooks with no deployment wiring. The active module
-        // id is passed through as the peer's location descriptor, so the
-        // roster shows *where* each collaborator is.
+        // Wrap in the presence + soft-lock provider so module views can read
+        // "who else is here" / "is this entity locked" via the presence
+        // hooks with no deployment wiring. The active module id is passed
+        // through as the peer's location descriptor, so the roster shows
+        // *where* each collaborator is. The mount sends nothing until the
+        // server says it serves presence (`PlatformInfoLoaded`).
         //
         // Gated on `ClientConfig.Shell.Presence`, default `FeatureMode.Disabled`: an
         // unconfigured deployment evaluates one `match` and renders

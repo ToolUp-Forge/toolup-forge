@@ -433,6 +433,7 @@ let tests =
                 RequiresAuth = false
                 FileManagementMounted = false
                 NotificationsMounted = notificationsMounted
+                PresenceServed = None
             }
 
             testCase
@@ -469,6 +470,62 @@ let tests =
                 finally
                     unsubscribe ()
                     NotificationClient.reset ())
+        ]
+
+        testList "presence follows the server's answer" [
+            let info (presence: bool option) : PlatformInfo = {
+                RequiresAuth = false
+                FileManagementMounted = false
+                NotificationsMounted = false
+                PresenceServed = presence
+            }
+
+            let answerAfter (msg: Client.Msg) =
+                PresenceMount.resetServerPresence ()
+                let _, steps = update [] msg (shellModel "m1" [])
+                let before = PresenceMount.serverPresence ()
+                record steps |> ignore
+                before, PresenceMount.serverPresence ()
+
+            testCase "platform info hands the presence mount the server's answer, through a signal" (fun () ->
+                try
+                    for served, expected in
+                        [
+                            Some true, ApiServed.Served
+                            Some false, ApiServed.NotServed
+                            None, ApiServed.NotKnown
+                        ] do
+                        let before, after = answerAfter (Client.PlatformInfoLoaded(info served))
+                        Expect.equal before None (sprintf "%A: update sets nothing inline" served)
+                        Expect.equal after (Some expected) (sprintf "%A: the signal hands it over" served)
+                finally
+                    PresenceMount.resetServerPresence ())
+
+            testCase "platform info that cannot be read lets presence run as before" (fun () ->
+                try
+                    let _, after =
+                        answerAfter (Client.BootLoadFailed(BootSources.Key.PlatformInfo, "502"))
+
+                    Expect.equal after (Some ApiServed.NotKnown) "no answer: not known, so the heartbeat runs"
+                finally
+                    PresenceMount.resetServerPresence ())
+
+            testCase "a later read that fails does not overturn an answer already read" (fun () ->
+                try
+                    PresenceMount.resetServerPresence ()
+                    PresenceMount.setServerPresence ApiServed.NotServed
+
+                    let _, steps =
+                        update [] (Client.BootLoadFailed(BootSources.Key.PlatformInfo, "502")) (shellModel "m1" [])
+
+                    record steps |> ignore
+
+                    Expect.equal
+                        (PresenceMount.serverPresence ())
+                        (Some ApiServed.NotServed)
+                        "still not served: no failed request"
+                finally
+                    PresenceMount.resetServerPresence ())
         ]
 
         testList "toasts" [

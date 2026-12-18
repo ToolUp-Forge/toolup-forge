@@ -334,6 +334,9 @@
         <!-- The request guard tells a server that uses no CSRF tokens from a
              token endpoint that failed (Platform.Client). -->
         <Compile Include="CsrfClientTests.fs" />
+        <!-- The shell's presence mount sends only where the server serves
+             presence, mounted in jsdom (after RenderScope.fs). -->
+        <Compile Include="PresenceMountTests.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
     <ItemGroup>

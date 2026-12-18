@@ -183,6 +183,8 @@ let allTests =
         // client narrative renderer render a refused URL as text.
         MarkdownLinkTests.tests
         CsrfClientTests.tests
+        // The presence mount sends only where the server serves presence.
+        PresenceMountTests.tests
         // What a module listens to, held as resources: started and stopped
         // as its model lists them while it is live, in the plain shell and
         // in the chat composer.

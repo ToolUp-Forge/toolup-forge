@@ -3569,14 +3569,16 @@ module PlatformClientProxies =
 
     /// Generated JSON decoder for `PlatformInfo` — members by name, cases by case name, read off the type's own shape.
     let decodePlatformInfo: JsonDecoder<PlatformInfo> =
-        JsonDecode.succeed (fun requiresAuth fileManagementMounted notificationsMounted -> ({
+        JsonDecode.succeed (fun requiresAuth fileManagementMounted notificationsMounted presenceServed -> ({
             RequiresAuth = requiresAuth
             FileManagementMounted = fileManagementMounted
             NotificationsMounted = notificationsMounted
+            PresenceServed = presenceServed
         }: PlatformInfo))
         |> JsonDecode.apply (JsonDecode.field "RequiresAuth" JsonDecode.asBool)
         |> JsonDecode.apply (JsonDecode.field "FileManagementMounted" JsonDecode.asBool)
         |> JsonDecode.apply (JsonDecode.field "NotificationsMounted" JsonDecode.asBool)
+        |> JsonDecode.apply (JsonDecode.optionalField "PresenceServed" JsonDecode.asBool)
 
     /// Generated JSON decoder for `TeamMembership` — members by name, cases by case name, read off the type's own shape.
     let decodeTeamMembership: JsonDecoder<TeamMembership> =
