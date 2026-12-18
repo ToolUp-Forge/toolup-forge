@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 8.20**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 8.21**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -280,7 +280,8 @@ keeps the records (`blob`, the default, or `postgres`) and whose `assistantTools
 ```
 
 The node reduces to `FactsCompose.withModelledFactStore`, and a `postgres` backend besides to
-`PostgresModelledFactStoreCompose.withPostgresModelledFactStore`, whose store replaces the blob one in either order.
+`PostgresModelledFactStoreCompose.withPostgresModelledFactStoreSignIn`, whose store replaces the blob one in either
+order and signs in as `TOOLUP_FACT_STORE_SIGN_IN` selects.
 `assistantTools` reduces to `FactsCompose.withModelledFactTools`, which declares `query_modelled_facts` and
 `list_modelled_fact_models`: they read the modelled store and never the fact store, so an observed figure never comes back
 from them, and each record they give carries its `mfact:` reference, the model's provenance, its run mode and its
@@ -455,6 +456,17 @@ the bound's number and widens only while superseded addresses leave it short, ne
 `DeclaredPages.shapeRefusals` refuses what §P4.128 refuses. A composition valid at 8.19 carries no `recent`, keeps its
 bytes, its verdict and its meaning, and a page declaring no list is served as before. The migration note is
 [`docs/migrations/1751-a-latest-page-lists-its-producers-recent-narratives.md`](../migrations/1751-a-latest-page-lists-its-producers-recent-narratives.md).
+
+8.21 lets a deployment sign the PostgreSQL fact stores in with a credential its host renews (§P9.2). A `Postgres`
+`FactStoreBackend` now reduces to `PostgresFactStoreCompose.withPostgresFactStoreSignIn`, and a `postgres` modelled
+store to `PostgresModelledFactStoreCompose.withPostgresModelledFactStoreSignIn`, each given the connection string and
+the `PostgresSignIn` that `PostgresSignIn.fromSetting` reads from `TOOLUP_FACT_STORE_SIGN_IN`: `connection-string`, the
+default, signs in as the connection string says, as the earlier builders do; `renewed-credential` signs in with the
+`PostgresRenewedCredential` the composition root supplies, the function that obtains a credential with its renewal and
+failure intervals. The environment profile's data adds that setting and names it as the `relationalStore` demand's
+`carriedBy`; no member, token or class is added, and a composition valid at 8.20 keeps its bytes, its verdict and its
+meaning. The migration note is
+[`docs/migrations/1752-the-postgresql-fact-stores-sign-in-with-a-credential-the-host-renews.md`](../migrations/1752-the-postgresql-fact-stores-sign-in-with-a-credential-the-host-renews.md).
 
 ## How the check works
 

@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.20.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.21.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P9 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.20 |
+| Profile version | 8.21 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -867,6 +867,18 @@ bound, and a narrative a reader may not see is neither listed nor counted (§P3.
 a page they lead to whose audience is not the latest page's (`narrative-page-recent-audience`). It is additive: the
 member was unregistered at 8.19, so a composition valid at 8.19 carries none, encodes byte for byte as before and is
 valid at 8.20 with the same verdict and the same meaning, and a host serves its pages as before.
+
+**8.20 → 8.21 lets a deployment sign the PostgreSQL fact stores in with a credential its host renews, additively.**
+Until 8.21 a composition whose `FactStoreBackend` is `Postgres` (§P2.5), or whose `modelledFacts` names the `backend`
+`postgres` (§P3.27), reached its database with the connection string its composition root supplies, so a database that
+admits only a short-lived credential could be reached only with a stored password. 8.21 adds one setting to the
+environment profile, `TOOLUP_FACT_STORE_SIGN_IN` (§P9.2), whose rule admits `connection-string`, the default, and
+`renewed-credential`. Under the second the host signs both stores in with a credential its composition root obtains and
+renews, refuses a connection string that carries a password beside it, and never signs in with a credential past its
+renewal or with a password when a renewal fails. The setting carries the `relationalStore` demand (§P9.3). No member,
+token, composition rule or refusal class is added. It is additive: a composition valid at 8.20 encodes byte for byte as
+before and is valid at 8.21 with the same verdict and the same meaning, and a deployment that leaves the setting unset
+signs in as before.
 
 ## §P2. Token vocabularies
 
@@ -3147,8 +3159,9 @@ reader may see. Neither tool writes anything.
 
 **What it reduces to.** On forge the node reduces to `FactsCompose.withModelledFactStore` (`ToolUp.Facts.Server`), the
 store over the composed blob storage. A `backend` of `postgres` reduces, besides, to
-`PostgresModelledFactStoreCompose.withPostgresModelledFactStore` (`ToolUp.FactStores.Postgres`), whose store replaces
-the blob one in either order, given the connection string the deployment supplies. An `assistantTools` of `"true"`
+`PostgresModelledFactStoreCompose.withPostgresModelledFactStoreSignIn` (`ToolUp.FactStores.Postgres`), whose store
+replaces the blob one in either order, given the connection string the deployment supplies and the sign-in
+`TOOLUP_FACT_STORE_SIGN_IN` selects (§P9.2). An `assistantTools` of `"true"`
 reduces to `FactsCompose.withModelledFactTools`, which declares `query_modelled_facts` and `list_modelled_fact_models`
 beside the fact tools; they arm where the model-inference tier composes.
 
@@ -4681,6 +4694,14 @@ of those three unset, or `TOOLUP_SMTP_PORT` not an integer in 1-65535, it refuse
 none. The `SendGrid` sink reads the `TOOLUP_SENDGRID_*` settings the same way, `TOOLUP_SENDGRID_FROM` the one it cannot
 send without; its API key is not a setting, and is read from the secret store at each send. The data states this in
 each of those four settings' `whenUnset`.
+
+`TOOLUP_FACT_STORE_SIGN_IN` (8.21) says how the host signs in to the database of a `Postgres` fact store and of a
+`postgres` modelled store: `connection-string` as the connection string the composition root supplies says, or
+`renewed-credential` with a credential the composition root obtains and renews, which is no setting. Under
+`renewed-credential` a connection string that carries a password or a password file is refused at start, by name; a
+credential is used for its renewal interval and never after it; and a renewal that fails refuses every new connection
+by one fixed description, which never carries the credential, until a later attempt succeeds. One composition
+therefore signs in with a password in one deployment and without one in another.
 The gate sets each token of every setting that has a rule, alone, reads what the start refuses, and fails when a refusal
 names a setting whose own value clears it and the data states no condition for it, or when a condition the data states
 is not one the host refuses on.
@@ -4688,8 +4709,10 @@ is not one the host refuses on.
 The table is the settings array of the data, in its order, without the settings of §P9.5. forge's registry of configuration keys is the source of
 both, and the gate fails when a key the host reads is missing here, when an entry names a key the host does not read,
 when a form or a secret differs from the registry's, or when a rule and the host disagree: the gate runs the host's
-own readers over every token a rule admits and over a value it refuses: the server configuration, and the auth
-provider in an authenticated deployment, which is the only one that reads the `TOOLUP_OIDC_*` settings. Keys the build
+own readers over every token a rule admits and over a value it refuses: the server configuration, the auth
+provider in an authenticated deployment, which is the only one that reads the `TOOLUP_OIDC_*` settings, and the
+start's admission of each setting against its rule, which every start runs before either and which is how the host
+refuses `TOOLUP_FACT_STORE_SIGN_IN`, a setting a companion reads and the server configuration does not (8.21). Keys the build
 and test tooling read, and a running host does not, are not settings of a host and are not listed.
 
 | Setting | Secret slot | Rule: one of, in any letter case | Form |
@@ -4776,6 +4799,7 @@ and test tooling read, and a running host does not, are not settings of a host a
 | `TOOLUP_EXTERNAL_COMPUTE` | none | none | Selects the external-compute companion. |
 | `TOOLUP_EXTERNAL_COMPUTE_HTTP_` | none | none | Prefix for the HTTP external-compute companion settings; the suffix names the setting. Not read as a variable in its own right. |
 | `TOOLUP_EXTERNAL_CONTACT_STORE` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the external address book: recipients with no platform account, each reachable only on the channels they have consented to. Requires TOOLUP_ENTITY_STORE=enabled. |
+| `TOOLUP_FACT_STORE_SIGN_IN` | none | `connection-string`, `renewed-credential` | How the PostgreSQL fact stores sign in to their database. 'connection-string' signs in as the connection string says, with its password where it carries one; 'renewed-credential' signs in with a short-lived credential the host obtains and renews, and refuses a connection string that carries a password. Read by PostgresSignIn.fromSetting. An unrecognised value refuses startup. |
 | `TOOLUP_GCP_PROJECT_ID` | none | none | GCP project id for the Secret Manager and Cloud Storage companions. |
 | `TOOLUP_GCS_BUCKET` | none | none | Target Google Cloud Storage bucket name used when TOOLUP_BLOB_STORAGE=gcs. |
 | `TOOLUP_GCS_CREDENTIALS_JSON` | `toolup-gcs-credentials-json` | none | Service-account credentials JSON for the Google Cloud Storage companion. |
@@ -4942,6 +4966,11 @@ a `keyStore` for a key-management signer, whose key never leaves it, and the com
 signer. A composition selects its signer by `slot:artefactSigner` (§P2.3), and a local loopback run signs with the
 in-process signer whichever signer the composition selects, so a demand the slot or the fact tier selected would state
 a key store that run does not need.
+
+The relational store's connection string comes from the composition root, and no setting carries it. How the host
+signs in to it is a setting, `TOOLUP_FACT_STORE_SIGN_IN` (§P9.2), so it is the demand's `carriedBy` (8.21). The
+credential a `renewed-credential` sign-in uses is no setting either: the composition root obtains it and the host
+renews it.
 
 ### §P9.4 The host's checks
 

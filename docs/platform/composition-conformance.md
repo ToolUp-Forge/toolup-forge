@@ -86,6 +86,14 @@ page's narrative goes through, that a narrative of another scope or another run 
 refused reader is read and recorded nothing, and that the read costs the bound. Those are runtime properties, and the
 declared-page tests of the Platform pack hold them against a store, not against the profile.
 
+**The fact stores' sign-in.** `TOOLUP_FACT_STORE_SIGN_IN` (§P9.2, 8.21) is a setting of the environment profile, held to
+forge's configuration registry like every other: its rule's tokens are the key's, and the host refuses to start on any
+other value. The `FactStoreBackend` and `modelledFacts.backend` bindings name the sign-in builders, and the surface
+check holds that each exists. What the profile cannot show is how a renewed credential behaves: that both stores read
+and write with it and no password, sign in with the renewed credential after a renewal, refuse by one fixed description
+and never fall back when a renewal fails, refuse a password beside the credential, and leave the credential in no log,
+error, metric or audit record. The sign-in tests of the Platform pack hold those against a live database.
+
 ## Conformance is a test-time property
 
 No `ToolUp.*` package references the specification, the profile or the pinned vectors, and nothing in `spec/` is

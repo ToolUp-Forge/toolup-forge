@@ -168,6 +168,7 @@ ToolUp.FactStores.Postgres.PostgresFactStore.ExplainQuery(System.String, ToolUp.
 ToolUp.FactStores.Postgres.PostgresFactStore.FactsDecoded : System.Int64 { get }
 ToolUp.FactStores.Postgres.PostgresFactStoreCompose (class)
 ToolUp.FactStores.Postgres.PostgresFactStoreCompose.withPostgresFactStore(System.String, ToolUp.FactStores.Postgres.PostgresFactStoreOptions, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
+ToolUp.FactStores.Postgres.PostgresFactStoreCompose.withPostgresFactStoreSignIn(System.String, ToolUp.FactStores.Postgres.PostgresSignIn, ToolUp.FactStores.Postgres.PostgresFactStoreOptions, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.FactStores.Postgres.PostgresFactStoreException (class)
 ToolUp.FactStores.Postgres.PostgresFactStoreException..ctor()
 ToolUp.FactStores.Postgres.PostgresFactStoreException..ctor(System.String)
@@ -175,6 +176,7 @@ ToolUp.FactStores.Postgres.PostgresFactStoreException.message : System.String { 
 ToolUp.FactStores.Postgres.PostgresFactStoreModule (class)
 ToolUp.FactStores.Postgres.PostgresFactStoreModule.create(System.String, ToolUp.FactStores.Postgres.PostgresFactStoreOptions, ToolUp.Platform.IEventStore, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTime]) : ToolUp.FactStores.Postgres.PostgresFactStore
 ToolUp.FactStores.Postgres.PostgresFactStoreModule.createWithDataSource(Npgsql.NpgsqlDataSource, ToolUp.FactStores.Postgres.PostgresFactStoreOptions, ToolUp.Platform.IEventStore, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTime]) : ToolUp.FactStores.Postgres.PostgresFactStore
+ToolUp.FactStores.Postgres.PostgresFactStoreModule.createWithSignIn(System.String, ToolUp.FactStores.Postgres.PostgresSignIn, ToolUp.FactStores.Postgres.PostgresFactStoreOptions, ToolUp.Platform.IEventStore, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTime]) : ToolUp.FactStores.Postgres.PostgresFactStore
 ToolUp.FactStores.Postgres.PostgresFactStoreOptions (class)
 ToolUp.FactStores.Postgres.PostgresFactStoreOptions..ctor(System.String, ToolUp.FactStores.Postgres.PostgresFactSchemaMode, System.Int32, System.Int32)
 ToolUp.FactStores.Postgres.PostgresFactStoreOptions.CommandTimeoutSeconds : System.Int32 { get }
@@ -189,6 +191,7 @@ ToolUp.FactStores.Postgres.PostgresFactStoreOptionsModule.validate(ToolUp.FactSt
 ToolUp.FactStores.Postgres.PostgresModelledFactStore (class)
 ToolUp.FactStores.Postgres.PostgresModelledFactStoreCompose (class)
 ToolUp.FactStores.Postgres.PostgresModelledFactStoreCompose.withPostgresModelledFactStore(System.String, ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
+ToolUp.FactStores.Postgres.PostgresModelledFactStoreCompose.withPostgresModelledFactStoreSignIn(System.String, ToolUp.FactStores.Postgres.PostgresSignIn, ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.FactStores.Postgres.PostgresModelledFactStoreException (class)
 ToolUp.FactStores.Postgres.PostgresModelledFactStoreException..ctor()
 ToolUp.FactStores.Postgres.PostgresModelledFactStoreException..ctor(System.String)
@@ -196,6 +199,7 @@ ToolUp.FactStores.Postgres.PostgresModelledFactStoreException.message : System.S
 ToolUp.FactStores.Postgres.PostgresModelledFactStoreModule (class)
 ToolUp.FactStores.Postgres.PostgresModelledFactStoreModule.create(System.String, ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions, ToolUp.Platform.IEventStore, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTime]) : ToolUp.FactStores.Postgres.PostgresModelledFactStore
 ToolUp.FactStores.Postgres.PostgresModelledFactStoreModule.createWithDataSource(Npgsql.NpgsqlDataSource, ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions, ToolUp.Platform.IEventStore, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTime]) : ToolUp.FactStores.Postgres.PostgresModelledFactStore
+ToolUp.FactStores.Postgres.PostgresModelledFactStoreModule.createWithSignIn(System.String, ToolUp.FactStores.Postgres.PostgresSignIn, ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions, ToolUp.Platform.IEventStore, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTime]) : ToolUp.FactStores.Postgres.PostgresModelledFactStore
 ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions (class)
 ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions..ctor(System.String, ToolUp.FactStores.Postgres.PostgresFactSchemaMode, System.Int32)
 ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions.CommandTimeoutSeconds : System.Int32 { get }
@@ -204,6 +208,28 @@ ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions.Table : System.Strin
 ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptionsModule (class)
 ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptionsModule.defaults : ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions { get }
 ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptionsModule.validate(ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.FactStores.Postgres.PostgresRenewedCredential (class)
+ToolUp.FactStores.Postgres.PostgresRenewedCredential..ctor(Microsoft.FSharp.Core.FSharpFunc`2[System.Threading.CancellationToken, System.Threading.Tasks.Task`1[System.String]], System.TimeSpan, System.TimeSpan)
+ToolUp.FactStores.Postgres.PostgresRenewedCredential.FailureInterval : System.TimeSpan { get }
+ToolUp.FactStores.Postgres.PostgresRenewedCredential.Obtain : Microsoft.FSharp.Core.FSharpFunc`2[System.Threading.CancellationToken, System.Threading.Tasks.Task`1[System.String]] { get }
+ToolUp.FactStores.Postgres.PostgresRenewedCredential.RenewalInterval : System.TimeSpan { get }
+ToolUp.FactStores.Postgres.PostgresSignIn (class)
+ToolUp.FactStores.Postgres.PostgresSignIn.ConnectionString : ToolUp.FactStores.Postgres.PostgresSignIn { get }
+ToolUp.FactStores.Postgres.PostgresSignIn.IsConnectionString : System.Boolean { get }
+ToolUp.FactStores.Postgres.PostgresSignIn.IsRenewedCredential : System.Boolean { get }
+ToolUp.FactStores.Postgres.PostgresSignIn.Tag : System.Int32 { get }
+ToolUp.FactStores.Postgres.PostgresSignIn+RenewedCredential (class)
+ToolUp.FactStores.Postgres.PostgresSignIn+RenewedCredential.Item : ToolUp.FactStores.Postgres.PostgresRenewedCredential { get }
+ToolUp.FactStores.Postgres.PostgresSignIn+Tags (class)
+ToolUp.FactStores.Postgres.PostgresSignIn+Tags.ConnectionString : System.Int32 (literal)
+ToolUp.FactStores.Postgres.PostgresSignIn+Tags.RenewedCredential : System.Int32 (literal)
+ToolUp.FactStores.Postgres.PostgresSignInModule (class)
+ToolUp.FactStores.Postgres.PostgresSignInModule.ConnectionStringToken : System.String (literal)
+ToolUp.FactStores.Postgres.PostgresSignInModule.CredentialUnavailable : System.String (literal)
+ToolUp.FactStores.Postgres.PostgresSignInModule.RenewedCredentialToken : System.String (literal)
+ToolUp.FactStores.Postgres.PostgresSignInModule.Setting : System.String (literal)
+ToolUp.FactStores.Postgres.PostgresSignInModule.fromSetting(ToolUp.FactStores.Postgres.PostgresRenewedCredential) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.FactStores.Postgres.PostgresSignIn, System.String]
+ToolUp.FactStores.Postgres.PostgresSignInModule.select(Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.FactStores.Postgres.PostgresRenewedCredential) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.FactStores.Postgres.PostgresSignIn, System.String]
 ToolUp.FactStores.Postgres.ScopeMigrationOutcome (class)
 ToolUp.FactStores.Postgres.ScopeMigrationOutcome.AlreadyVerified : ToolUp.FactStores.Postgres.ScopeMigrationOutcome { get }
 ToolUp.FactStores.Postgres.ScopeMigrationOutcome.IsAlreadyVerified : System.Boolean { get }

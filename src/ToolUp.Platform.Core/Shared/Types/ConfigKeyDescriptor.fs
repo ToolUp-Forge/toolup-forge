@@ -995,6 +995,11 @@ module Names =
     [<Literal>]
     let groundingCertificateSigningKey = "TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY"
 
+    /// How the PostgreSQL fact stores sign in to their database: as their
+    /// connection string says, or with a credential the host renews.
+    [<Literal>]
+    let factStoreSignIn = "TOOLUP_FACT_STORE_SIGN_IN"
+
     [<Literal>]
     let gcpProjectId = "TOOLUP_GCP_PROJECT_ID"
 
@@ -3101,6 +3106,20 @@ let keys: ConfigKey list = [
         Seal = SealPosture.SealValue
     }
     {
+        EnvVar = Names.factStoreSignIn
+        Description =
+            "How the PostgreSQL fact stores sign in to their database. 'connection-string' signs in as the connection string says, with its password where it carries one; 'renewed-credential' signs in with a short-lived credential the host obtains and renews, and refuses a connection string that carries a password. Read by PostgresSignIn.fromSetting. An unrecognised value refuses startup."
+        Kind =
+            ConfigKeyKind.EnumKey(
+                [ "connection-string"; "renewed-credential" ],
+                Direction.Protective,
+                Some "connection-string"
+            )
+        IsSecret = false
+        Category = "Storage & secrets"
+        Seal = SealPosture.SealValue
+    }
+    {
         EnvVar = Names.gcpProjectId
         Description = "GCP project id for the Secret Manager and Cloud Storage companions."
         Kind = ConfigKeyKind.StringKey None
@@ -3659,6 +3678,7 @@ let manifestBindable: Set<string> =
         Names.eventStore
         Names.eventTriggerCatchUp
         Names.externalContactStore
+        Names.factStoreSignIn
         Names.groundingCertificateSigningKey
         Names.healthStateTracking
         Names.includePlatformDefaults

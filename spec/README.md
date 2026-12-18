@@ -1,6 +1,6 @@
 # forge composition profile
 
-This folder publishes **forge's composition profile**, `server-app-host` 8.20: the vocabulary a composition carries when
+This folder publishes **forge's composition profile**, `server-app-host` 8.21: the vocabulary a composition carries when
 forge is the evaluator it reduces to. It is a profile of the
 [App-composition wire specification](https://github.com/Fuaran-Build/fuaran-app-composition-specification), format
 version 1, which registers it in its §8.5 and names this folder as its home. forge is the evaluator Fuaran app
@@ -110,6 +110,9 @@ nothing else. Every 8.18 composition is unchanged.
 a bound from 1 to 50, newest first, each leading to its dated page or, failing one, its permalink page. The list is read
 through the gates that decide the narrative the page serves, at the bound's cost, and lists nothing a reader may not
 see. Every 8.19 composition is unchanged.
+8.21 lets a deployment sign the PostgreSQL fact stores in with a credential its host renews, with no password anywhere:
+`TOOLUP_FACT_STORE_SIGN_IN` selects `connection-string`, the default, or `renewed-credential`, and carries the relational
+store's demand. No composition changes.
 
 ## Licence
 

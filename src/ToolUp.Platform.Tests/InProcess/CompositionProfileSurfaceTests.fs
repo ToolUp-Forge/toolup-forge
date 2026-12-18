@@ -7173,10 +7173,12 @@ let private readCombinationValidators () =
     | ConfigValidation.ValidationResult.Error message -> Some message
     | _ -> None
 
-/// Whether the host refuses to start with `name` set to `value`. Two readers resolve the host's settings at start: the
-/// server configuration, read with every other variable as the process holds it, and the auth provider, read in an
-/// authenticated deployment (`TOOLUP_AUTH_MODE=oidc` with an issuer), where the OIDC settings are read. A refusal is
-/// one that names the setting.
+/// Whether the host refuses to start with `name` set to `value`. Three readers resolve the host's settings at start: the
+/// server configuration, read with every other variable as the process holds it; the auth provider, read in an
+/// authenticated deployment (`TOOLUP_AUTH_MODE=oidc` with an issuer), where the OIDC settings are read; and the start's
+/// admission of each setting against its rule (`ConfigResolver.admitRules`, which every start runs before a reader),
+/// read for `name` alone, which is how a host refuses a setting a companion reads and the server configuration does
+/// not. A refusal is one that names the setting.
 let private hostRefuses (name: string) (value: string) : bool =
     let authenticated = [
         ConfigKeys.Names.authMode, "oidc"
@@ -7185,8 +7187,14 @@ let private hostRefuses (name: string) (value: string) : bool =
 
     let names = Option.exists (fun (m: string) -> m.Contains name)
 
+    let readAdmission () =
+        ConfigResolver.ruleViolations ()
+        |> List.tryFind (fun (setting, _) -> setting = name)
+        |> Option.map snd
+
     names (refusalWith [ name, value ] readServerConfig)
     || names (refusalWith (authenticated @ [ name, value ]) readAuthProvider)
+    || names (refusalWith [ name, value ] readAdmission)
 
 /// What a start answers with `pairs` set: the server configuration, the auth provider and the combination validators,
 /// each read with every other variable as the process holds it.
@@ -7898,7 +7906,7 @@ let tests =
                 surfaceFindings
                     (withBinding (fun t ->
                         t.Replace(
-                            "\"member\": \"withPostgresModelledFactStore\"",
+                            "\"member\": \"withPostgresModelledFactStoreSignIn\"",
                             "\"member\": \"withPlantedModelledFactStore\""
                         )))
                     surface

@@ -7785,3 +7785,618 @@ let taintRekeyTests =
             ptestCase "skipped — TOOLUP_TEST_POSTGRES not set" <| fun _ -> ()
         ]
     | conn -> taintRekeyLive conn
+// ─── Sign-in with a credential the host renews ───────────────────────
+//
+// Both stores opened with a credential the host obtains and renews, and no
+// password anywhere: they read and write, keep working across a renewal,
+// refuse by one fixed description when a renewal fails and never fall back to
+// the credential held before it, and refuse a password beside the
+// credential. The canary is a marker credential searched for in every log
+// line, error, metric and audit record over each failure path. The live half
+// signs in as a role of its own, made and dropped by each case, under
+// `TOOLUP_TEST_POSTGRES`; unset, it is one Pending case, never Failed.
+
+/// What a host's credential function answers next.
+type private Answer =
+    | Give of string
+    | Fail of message: string
+
+/// A host's credential function, counting the times it is asked.
+type private HostCredential(first: Answer) =
+    let mutable answer = first
+    let mutable asked = 0
+
+    member _.Answer
+        with set (value: Answer) = answer <- value
+
+    member _.Asked = asked
+
+    member this.Renewed(renewal: TimeSpan, failure: TimeSpan) : PostgresRenewedCredential = {
+        Obtain =
+            fun _ ->
+                asked <- asked + 1
+
+                match answer with
+                | Give secret -> System.Threading.Tasks.Task.FromResult secret
+                | Fail message -> System.Threading.Tasks.Task.FromException<string>(InvalidOperationException message)
+        RenewalInterval = renewal
+        FailureInterval = failure
+    }
+
+    member this.SignIn(renewal: TimeSpan, failure: TimeSpan) =
+        PostgresSignIn.RenewedCredential(this.Renewed(renewal, failure))
+
+/// A credential renewed every 300 ms, retried 2 s after a failure.
+let private quickly (host: HostCredential) =
+    host.SignIn(TimeSpan.FromMilliseconds 300., TimeSpan.FromSeconds 2.)
+
+/// Collects every log line written to the trace while it is listening.
+type private TraceCapture() =
+    inherit System.Diagnostics.TraceListener()
+    let lines = ResizeArray<string>()
+
+    override _.Write(message: string) =
+        lock lines (fun () -> lines.Add message)
+
+    override _.WriteLine(message: string) =
+        lock lines (fun () -> lines.Add message)
+
+    member _.Lines = lock lines (fun () -> List.ofSeq lines)
+
+/// Collects every log line a composed service writes through `ILogger`.
+type private LogCapture() =
+    let lines = ResizeArray<string>()
+    member _.Lines = lock lines (fun () -> List.ofSeq lines)
+
+    interface Microsoft.Extensions.Logging.ILoggerProvider with
+        member _.CreateLogger(category: string) =
+            { new Microsoft.Extensions.Logging.ILogger with
+                member _.BeginScope _ = null
+                member _.IsEnabled _ = true
+
+                member _.Log(level, _, state, ex, format) =
+                    let line =
+                        sprintf
+                            "%s %O %s %s"
+                            category
+                            level
+                            (format.Invoke(state, ex))
+                            (if isNull ex then "" else string ex)
+
+                    lock lines (fun () -> lines.Add line)
+            }
+
+        member _.Dispose() = ()
+
+/// A measurement's tags as text.
+type private Tags =
+    static member Render(tags: ReadOnlySpan<System.Collections.Generic.KeyValuePair<string, obj>>) : string =
+        let rendered = StringBuilder()
+
+        for tag in tags do
+            rendered.Append(tag.Key).Append('=').Append(string tag.Value).Append(';')
+            |> ignore
+
+        string rendered
+
+/// Every text a failure path leaves where a reader could see it: the trace and
+/// `ILogger` lines, every metric published (meter, instrument, description,
+/// tags), and the errors, results and audit records a case adds. A case runs
+/// inside `Watch` and then holds the marker absent from all of it.
+type private Canary(marker: string) =
+    let trace = new TraceCapture()
+    let logs = new LogCapture()
+    let seen = ResizeArray<string>()
+    let listener = new System.Diagnostics.Metrics.MeterListener()
+
+    do
+        System.Diagnostics.Trace.Listeners.Add trace |> ignore
+
+        listener.InstrumentPublished <-
+            fun instrument l ->
+                lock seen (fun () ->
+                    seen.Add(
+                        sprintf
+                            "%s %s %s %s"
+                            instrument.Meter.Name
+                            instrument.Name
+                            instrument.Description
+                            (string instrument.Tags)
+                    ))
+
+                l.EnableMeasurementEvents instrument
+
+        let measured (instrument: System.Diagnostics.Metrics.Instrument) (value: obj) (tags: string) =
+            lock seen (fun () -> seen.Add(sprintf "%s %O %s" instrument.Name value tags))
+
+        listener.SetMeasurementEventCallback<int64>(fun i v tags _ -> measured i (box v) (Tags.Render tags))
+        listener.SetMeasurementEventCallback<int>(fun i v tags _ -> measured i (box v) (Tags.Render tags))
+        listener.SetMeasurementEventCallback<double>(fun i v tags _ -> measured i (box v) (Tags.Render tags))
+        listener.Start()
+
+    member _.Marker = marker
+    member _.Logs = logs
+
+    /// Records a text a case could show a reader: an error, a result, an
+    /// audit record.
+    member _.Saw(text: string) = lock seen (fun () -> seen.Add text)
+
+    /// Records an exception whole: its type, message, data, inner exceptions
+    /// and stack, as a log of it would print it.
+    member this.Raised(ex: exn) =
+        this.Saw(string ex)
+
+        for key in ex.Data.Keys do
+            this.Saw(sprintf "%O=%O" key ex.Data[key])
+
+    /// Every text it holds that names the marker, in any letter case.
+    member _.Leaks() =
+        listener.RecordObservableInstruments()
+
+        [
+            yield! trace.Lines
+            yield! logs.Lines
+            yield! lock seen (fun () -> List.ofSeq seen)
+        ]
+        |> List.filter (fun text -> not (isNull text) && text.Contains(marker, StringComparison.OrdinalIgnoreCase))
+
+    interface IDisposable with
+        member _.Dispose() =
+            System.Diagnostics.Trace.Listeners.Remove trace
+            listener.Dispose()
+
+/// A marker credential: a value that appears in no text unless it leaked.
+let private markerCredential () =
+    "canary-" + Guid.NewGuid().ToString("N")
+
+/// The error a store's result carries, whole.
+let private errorText (result: Result<'T, FactStoreError>) =
+    match result with
+    | Ok _ -> None
+    | Error e -> Some(sprintf "%A" e)
+
+/// The audit records a scope holds, of both stores, rendered whole.
+let private auditOf (events: IEventStore) (scope: string) = async {
+    let! observed = events.ReadBySource(scope, FactEvents.SourceModule)
+    let! modelled = events.ReadBySource(scope, ModelledFactEvents.SourceModule)
+    return [ for e in observed @ modelled -> sprintf "%A" e ]
+}
+
+/// A connection string with a password beside it, for the cases no database
+/// is needed for: the refusal comes before anything is built.
+let private withPassword (password: string) =
+    sprintf "Host=localhost;Username=reader;Password=%s;Database=facts" password
+
+let private signInOfflineTests =
+    testList "PostgreSQL sign-in (no database)" [
+
+        testCase "the deployment's setting selects the sign-in, in any letter case, unset the connection string"
+        <| fun _ ->
+            let host = HostCredential(Give "unused")
+            let credential = host.Renewed(TimeSpan.FromMinutes 5., TimeSpan.FromSeconds 10.)
+
+            for value in [ None; Some ""; Some "  "; Some "connection-string"; Some "Connection-String" ] do
+                match PostgresSignIn.select value credential with
+                | Ok PostgresSignIn.ConnectionString -> ()
+                | other -> failtestf "%A selected %A" value other
+
+            for value in [ "renewed-credential"; " RENEWED-credential " ] do
+                match PostgresSignIn.select (Some value) credential with
+                | Ok(PostgresSignIn.RenewedCredential c) ->
+                    Expect.equal c.RenewalInterval credential.RenewalInterval value
+                | other -> failtestf "%s selected %A" value other
+
+            match PostgresSignIn.select (Some "token") credential with
+            | Error why ->
+                Expect.stringContains why ConfigKeys.Names.factStoreSignIn "the refusal names the setting"
+                Expect.stringContains why PostgresSignIn.RenewedCredentialToken "and the tokens it takes"
+            | other -> failtestf "an unknown token was selected: %A" other
+
+            Expect.equal host.Asked 0 "selecting a sign-in asks the host for nothing"
+
+        testCase "the setting is a registered key whose rule is the sign-in's tokens, the connection string its default"
+        <| fun _ ->
+            let key = ConfigKeys.key PostgresSignIn.Setting
+
+            Expect.equal
+                (ConfigKeys.ConfigKey.ruleTokens key)
+                (Some [ PostgresSignIn.ConnectionStringToken; PostgresSignIn.RenewedCredentialToken ])
+                "the host refuses to start on any other value"
+
+            Expect.equal (ConfigKeys.ConfigKey.defaultText key) (Some PostgresSignIn.ConnectionStringToken) "default"
+            Expect.isFalse key.IsSecret "the selection is not a secret"
+            Expect.isTrue (ConfigKeys.isManifestBindable PostgresSignIn.Setting) "it is read through the seam"
+
+        testCase "a password beside the credential is refused by name, for both stores, asking the host nothing"
+        <| fun _ ->
+            let marker = markerCredential ()
+            let host = HostCredential(Give marker)
+            use canary = new Canary(marker)
+
+            let refusal (create: unit -> unit) =
+                try
+                    create ()
+                    failtest "a password beside the credential was accepted"
+                with
+                | PostgresFactStoreException message
+                | PostgresModelledFactStoreException message ->
+                    canary.Saw message
+                    message
+
+            for connectionString in
+                [
+                    withPassword marker
+                    sprintf "Host=localhost;Username=reader;Passfile=%s;Database=facts" marker
+                ] do
+                let observed =
+                    refusal (fun () ->
+                        PostgresFactStore.createWithSignIn
+                            connectionString
+                            (quickly host)
+                            PostgresFactStoreOptions.defaults
+                            (InMemoryEventStore.InMemoryEventStore())
+                            None
+                            (fun () -> DateTime.UtcNow)
+                        |> ignore)
+
+                let modelled =
+                    refusal (fun () ->
+                        PostgresModelledFactStore.createWithSignIn
+                            connectionString
+                            (quickly host)
+                            PostgresModelledFactStoreOptions.defaults
+                            (InMemoryEventStore.InMemoryEventStore())
+                            (fun () -> DateTime.UtcNow)
+                        |> ignore)
+
+                for message in [ observed; modelled ] do
+                    Expect.stringContains
+                        message
+                        "a password or a password file beside a renewed credential"
+                        "refused by name"
+
+                    Expect.stringContains message PostgresSignIn.Setting "naming the setting that would admit it"
+
+            Expect.equal host.Asked 0 "nothing was built, so the host was asked for nothing"
+            Expect.isEmpty (canary.Leaks()) "the password beside the credential appears nowhere"
+
+        testCase "a renewal or failure interval that is not positive is refused by name"
+        <| fun _ ->
+            let host = HostCredential(Give "unused")
+
+            for renewal, failure, named in
+                [
+                    TimeSpan.Zero, TimeSpan.FromSeconds 1., "RenewalInterval"
+                    TimeSpan.FromSeconds 1., TimeSpan.FromSeconds -1., "FailureInterval"
+                ] do
+                let refused =
+                    try
+                        PostgresFactStore.createWithSignIn
+                            "Host=localhost;Username=reader;Database=facts"
+                            (host.SignIn(renewal, failure))
+                            PostgresFactStoreOptions.defaults
+                            (InMemoryEventStore.InMemoryEventStore())
+                            None
+                            (fun () -> DateTime.UtcNow)
+                        |> ignore
+
+                        None
+                    with PostgresFactStoreException message ->
+                        Some message
+
+                match refused with
+                | Some message -> Expect.stringContains message named "the interval is named"
+                | None -> failtestf "%s was accepted" named
+    ]
+
+let private signInLive (conn: string) =
+    let admin = NpgsqlDataSource.Create conn
+
+    let execute (sql: string) = async {
+        use cmd = admin.CreateCommand sql
+        let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+        return ()
+    }
+
+    let shortId () =
+        Guid.NewGuid().ToString("N").Substring(0, 10)
+
+    /// A login role of the case's own with `password`, allowed to make its
+    /// tables, and a connection string that signs in as it with no password.
+    /// Pooling is off, so every connection opens with the credential held at
+    /// that moment. The role and what it made are dropped afterwards.
+    let asRole (password: string) (body: string -> (string -> Async<unit>) -> Async<unit>) = async {
+        let role = "fact_signin_" + shortId ()
+        do! execute (sprintf "CREATE ROLE %s LOGIN PASSWORD '%s'" role password)
+        do! execute (sprintf "GRANT USAGE, CREATE ON SCHEMA public TO %s" role)
+
+        let roleConnection =
+            let b = NpgsqlConnectionStringBuilder conn
+            b.Username <- role
+            b.Password <- null
+            b.Passfile <- null
+            b.Pooling <- false
+            b.ConnectionString
+
+        let setPassword (next: string) =
+            execute (sprintf "ALTER ROLE %s PASSWORD '%s'" role next)
+
+        try
+            do! body roleConnection setPassword
+        finally
+            execute (sprintf "DROP OWNED BY %s" role) |> Async.RunSynchronously
+            execute (sprintf "DROP ROLE IF EXISTS %s" role) |> Async.RunSynchronously
+    }
+
+    let observedOptions () = {
+        PostgresFactStoreOptions.defaults with
+            Table = "toolup_facts_signin_" + shortId ()
+    }
+
+    let modelledOptions () = {
+        PostgresModelledFactStoreOptions.defaults with
+            Table = "toolup_mfacts_signin_" + shortId ()
+    }
+
+    let observed (connection: string) (signIn: PostgresSignIn) (events: IEventStore) =
+        PostgresFactStore.createWithSignIn connection signIn (observedOptions ()) events None (fun () ->
+            DateTime.UtcNow)
+
+    let modelledStore (connection: string) (signIn: PostgresSignIn) (events: IEventStore) =
+        PostgresModelledFactStore.createWithSignIn connection signIn (modelledOptions ()) events (fun () ->
+            DateTime.UtcNow)
+
+    /// One write and one read through each store, each `Error` text recorded.
+    let writeAndRead (facts: IFactStore) (modelled: IModelledFactStore) (scope: string) (n: int) = async {
+        let resolved = TestScope.resolved scope
+        let! asserted = facts.Assert(resolved, draftFor (sprintf "s%d" n) "revenue" (sprintf "h%d" n) 10m)
+        let! read = facts.Query(resolved, FactQuery.all)
+
+        let! published =
+            modelled.Publish(
+                resolved,
+                [
+                    IModelledFactStoreContract.Fixtures.modelled
+                        (sprintf "s%d" n)
+                        "revenue"
+                        n
+                        10m
+                        IModelledFactStoreContract.Fixtures.shopModel
+                ]
+            )
+
+        let! listed = modelled.Query(resolved, ModelledFactQuery.all)
+
+        return
+            [ errorText asserted; errorText read; errorText published; errorText listed ]
+            |> List.choose id,
+            (match read, listed with
+             | Ok f, Ok m -> Some(f.Length, m.Length)
+             | _ -> None)
+    }
+
+    let fresh () =
+        InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+    testSequenced
+    <| testList "PostgreSQL sign-in (live)" [
+
+        testCaseAsync "both stores signed in with a renewed credential and no password read and write"
+        <| async {
+            let secret = markerCredential ()
+
+            do!
+                asRole secret (fun connection _ -> async {
+                    let host = HostCredential(Give secret)
+                    let events = fresh ()
+                    use facts = observed connection (quickly host) events
+                    use modelled = modelledStore connection (quickly host) events
+                    let scope = newScope ()
+                    let! errors, counts = writeAndRead facts modelled scope 1
+                    Expect.isEmpty errors "every write and read answered"
+                    Expect.equal counts (Some(1, 1)) "each store reads what it wrote"
+                    Expect.isGreaterThanOrEqual host.Asked 2 "each store asked the host for its credential"
+                })
+        }
+
+        testCaseAsync "both stores keep working across a renewal, signing in with the renewed credential"
+        <| async {
+            let first = markerCredential ()
+
+            do!
+                asRole first (fun connection setPassword -> async {
+                    let host = HostCredential(Give first)
+                    let events = fresh ()
+                    use facts = observed connection (quickly host) events
+                    use modelled = modelledStore connection (quickly host) events
+                    let scope = newScope ()
+                    let! errors, _ = writeAndRead facts modelled scope 1
+                    Expect.isEmpty errors "before the renewal"
+
+                    // The database now admits only the second credential, so
+                    // a store that signed in with the first would be refused.
+                    let second = markerCredential ()
+                    do! setPassword second
+                    host.Answer <- Give second
+                    let asked = host.Asked
+                    do! Async.Sleep 500
+                    let! errors, counts = writeAndRead facts modelled scope 2
+                    Expect.isEmpty errors "after the renewal, every write and read answered"
+                    Expect.equal counts (Some(2, 2)) "and each store reads both writes"
+                    Expect.isGreaterThan host.Asked asked "the credential was renewed"
+                })
+        }
+
+        testCaseAsync
+            "a failed renewal refuses by the fixed description and falls back to nothing, until a renewal succeeds"
+        <| async {
+            let secret = markerCredential ()
+
+            do!
+                asRole secret (fun connection _ -> async {
+                    let host = HostCredential(Give secret)
+                    let events = fresh ()
+                    use facts = observed connection (quickly host) events
+                    use modelled = modelledStore connection (quickly host) events
+                    let scope = newScope ()
+                    let! errors, _ = writeAndRead facts modelled scope 1
+                    Expect.isEmpty errors "before the renewal fails"
+
+                    // The database still admits the credential held before:
+                    // only a store that fell back to it could answer now.
+                    host.Answer <- Fail "the identity service is down"
+                    do! Async.Sleep 500
+                    let asked = host.Asked
+                    let! errors, counts = writeAndRead facts modelled scope 2
+                    Expect.hasLength errors 4 "every write and read is refused"
+                    Expect.isNone counts "nothing was read"
+
+                    for e in errors do
+                        Expect.stringContains e PostgresSignIn.CredentialUnavailable "by the fixed description"
+                        Expect.isFalse (e.Contains "identity service") "never by what the host's function raised"
+
+                    Expect.isLessThanOrEqual
+                        (host.Asked - asked)
+                        2
+                        "inside the failure interval the host is asked once per store, not once per connection"
+
+                    host.Answer <- Give secret
+                    do! Async.Sleep 2200
+                    let! errors, counts = writeAndRead facts modelled scope 3
+                    Expect.isEmpty errors "after the failure interval a renewal succeeds and the stores answer"
+                    Expect.equal counts (Some(2, 2)) "the refused writes wrote nothing"
+                })
+        }
+
+        testCaseAsync "the compose steps build both stores signed in with a renewed credential"
+        <| async {
+            let secret = markerCredential ()
+
+            do!
+                asRole secret (fun connection _ -> async {
+                    let host = HostCredential(Give secret)
+                    let signIn = quickly host
+
+                    let _, sp =
+                        composed
+                            1
+                            (PostgresFactStoreCompose.withPostgresFactStoreSignIn
+                                connection
+                                signIn
+                                (observedOptions ())
+                             >> PostgresModelledFactStoreCompose.withPostgresModelledFactStoreSignIn
+                                 connection
+                                 signIn
+                                 (modelledOptions ()))
+
+                    use _ = sp
+                    let facts = sp.GetRequiredService<IFactStore>()
+                    let modelled = sp.GetRequiredService<IModelledFactStore>()
+                    Expect.isTrue (facts :? PostgresFactStore) "the composed fact store is the PostgreSQL store"
+                    let! errors, counts = writeAndRead facts modelled (newScope ()) 1
+                    Expect.isEmpty errors "it reads and writes"
+                    Expect.equal counts (Some(1, 1)) "both stores"
+                })
+        }
+
+        testCaseAsync "the marker credential appears in no log, error, metric or audit record on any failure path"
+        <| async {
+            let marker = markerCredential ()
+
+            do!
+                asRole marker (fun connection _ -> async {
+                    use canary = new Canary(marker)
+
+                    // A store whose construction fails: the error, whole.
+                    let construct (build: unit -> IDisposable) =
+                        try
+                            use _ = build ()
+                            failtest "the store was built"
+                        with
+                        | PostgresFactStoreException _
+                        | PostgresModelledFactStoreException _ as ex -> canary.Raised ex
+
+                    let constructBoth (signIn: PostgresSignIn) =
+                        construct (fun () -> observed connection signIn (fresh ()) :> IDisposable)
+                        construct (fun () -> modelledStore connection signIn (fresh ()) :> IDisposable)
+
+                    // 1. The host's function fails at the first sign-in, its
+                    //    error naming the credential.
+                    constructBoth (quickly (HostCredential(Fail(sprintf "no token: %s" marker))))
+
+                    // 2. The host's function answers blank.
+                    constructBoth (quickly (HostCredential(Give " ")))
+
+                    // 3. The credential is wrong: the database refuses it.
+                    constructBoth (quickly (HostCredential(Give(marker + "-wrong"))))
+
+                    // 4. The compose step's store fails at its first resolution.
+                    let _, sp =
+                        composed
+                            1
+                            (ServerApp.addContribution (
+                                Contribution.service (ComponentId.forCompanionSlot "test.logging") (fun services ->
+                                    services.AddLogging(fun b ->
+                                        Microsoft.Extensions.Logging.LoggingBuilderExtensions.AddProvider(
+                                            b,
+                                            canary.Logs
+                                        )
+                                        |> ignore))
+                             )
+                             >> PostgresFactStoreCompose.withPostgresFactStoreSignIn
+                                 connection
+                                 (quickly (HostCredential(Fail marker)))
+                                 (observedOptions ()))
+
+                    try
+                        try
+                            sp.GetRequiredService<IFactStore>() |> ignore
+                            failtest "the composed store was built"
+                        with ex ->
+                            canary.Raised ex
+                    finally
+                        sp.Dispose()
+
+                    // 5. A renewal fails after the stores answered, its error
+                    //    naming the credential, and every write and read after it.
+                    let host = HostCredential(Give marker)
+                    let events = fresh ()
+                    use facts = observed connection (quickly host) events
+                    use modelled = modelledStore connection (quickly host) events
+                    let scope = newScope ()
+                    let! errors, _ = writeAndRead facts modelled scope 1
+                    Expect.isEmpty errors "the stores answered before the renewal failed"
+                    host.Answer <- Fail(sprintf "renewal refused for %s" marker)
+                    do! Async.Sleep 500
+                    let! errors, _ = writeAndRead facts modelled scope 2
+                    Expect.hasLength errors 4 "every write and read after it is refused"
+                    errors |> List.iter canary.Saw
+                    let! audit = auditOf events scope
+                    Expect.isNonEmpty audit "the writes before it left audit records"
+                    audit |> List.iter canary.Saw
+
+                    Expect.isEmpty (canary.Leaks()) "the marker credential appears nowhere"
+                })
+        }
+
+        testCaseAsync "the role the cases sign in as is dropped"
+        <| async {
+            use cmd =
+                admin.CreateCommand "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'fact_signin_%'"
+
+            let! remaining = cmd.ExecuteScalarAsync() |> Async.AwaitTask
+            Expect.equal (Convert.ToInt64 remaining) 0L "no role is left behind"
+        }
+    ]
+
+/// The sign-in's lists: the offline half always, the live half under
+/// `TOOLUP_TEST_POSTGRES` (one Pending case without it, never Failed).
+let signInTests =
+    testList "PostgreSQL sign-in with a credential the host renews" [
+        signInOfflineTests
+        match Environment.GetEnvironmentVariable "TOOLUP_TEST_POSTGRES" with
+        | null
+        | "" ->
+            testList "PostgreSQL sign-in (live)" [ ptestCase "skipped — TOOLUP_TEST_POSTGRES not set" <| fun _ -> () ]
+        | conn -> signInLive conn
+    ]

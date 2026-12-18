@@ -59,6 +59,69 @@ deferred failure on the first read of a live request.
 | `CommandTimeoutSeconds` | `0` | `0` inherits the data source's timeout; the start-up migration runs with none |
 | `MaxWriteAttempts` | `5` | Attempts for a write that loses a race to a concurrent writer |
 
+## Signing in with a credential the host renews
+
+Some databases admit a short-lived credential in place of a stored password: the host obtains it from whatever
+identity service its deployment trusts, and obtains a fresh one before the old one lapses. Both stores sign in that way
+when they are given a `PostgresSignIn.RenewedCredential`. This package obtains no credential itself and depends on no
+identity service: the host supplies the function that does.
+
+```fsharp skip=fragment
+// The host's own function: it asks the deployment's identity service for a
+// database credential. Nothing in this package knows which service that is.
+let obtain (cancel: CancellationToken) : Task<string> = identityClient.GetDatabaseCredentialAsync cancel
+
+let credential: PostgresRenewedCredential = {
+    Obtain = obtain
+    RenewalInterval = TimeSpan.FromMinutes 30.  // inside the credential's life
+    FailureInterval = TimeSpan.FromSeconds 15.  // how long new connections are refused after a failed attempt
+}
+
+// No password in the connection string: the credential is the password.
+let connectionString = "Host=db.internal;Database=facts;Username=fact-writer;SSL Mode=VerifyFull"
+
+let signIn =
+    match PostgresSignIn.fromSetting credential with
+    | Ok signIn -> signIn
+    | Error problem -> failwith problem
+
+ServerApp.empty
+|> ServerApp.withStorage blob
+|> FactsCompose.withOptions FactsComposeOptions.defaults
+|> PostgresFactStoreCompose.withPostgresFactStoreSignIn connectionString signIn PostgresFactStoreOptions.defaults
+|> PostgresModelledFactStoreCompose.withPostgresModelledFactStoreSignIn
+    connectionString
+    signIn
+    PostgresModelledFactStoreOptions.defaults
+|> ServerApp.run
+```
+
+**The deployment chooses.** `PostgresSignIn.fromSetting` reads `TOOLUP_FACT_STORE_SIGN_IN`: unset or
+`connection-string` signs in as the connection string says, exactly as `withPostgresFactStore` and
+`withPostgresModelledFactStore` do; `renewed-credential` signs in with the credential. So one composition signs in
+with a password in one deployment and without one in another. The host refuses to start on any other value.
+`PostgresFactStore.createWithSignIn` and `PostgresModelledFactStore.createWithSignIn` take the same `PostgresSignIn`
+when you build a store directly; the store owns the data source it builds and disposes it with itself.
+
+**What a renewed credential does.**
+
+- The credential is handed to the driver as each new physical connection opens. One obtained is used for
+  `RenewalInterval` and never after it; the next connection to open asks the host again. Concurrent opens wait for one
+  call. A pooled connection already open keeps its session, since PostgreSQL authenticates a session only as it
+  starts; the pool's `Connection Lifetime` (an hour by default) retires it.
+- A renewal that fails, or answers blank, is never answered with the credential held before it, nor with a password.
+  Every new connection is refused until an attempt made after `FailureInterval` succeeds, and every operation it
+  refuses reports one fixed description, `PostgresSignIn.CredentialUnavailable`. That description never carries the
+  credential or what the host's function raised, so no log, error, metric or audit record can repeat either. A first
+  sign-in that fails refuses construction with the same description.
+- A connection string that carries a password or a password file beside the credential is refused at construction,
+  by name, before anything is built: the two are never combined.
+- Both intervals must be positive. Set `RenewalInterval` comfortably inside the credential's life, so that a
+  connection opened at the end of the interval still signs in.
+
+The driver's own periodic password provider is not used: when a renewal fails it keeps signing in with the last
+credential it obtained, which is the fallback this package refuses.
+
 ## Schema
 
 ```sql
