@@ -77,6 +77,15 @@ the fingerprint must answer a string for one key and the verifier must be built 
 or a verifier that reads keys from elsewhere fails it. Binding the member was a binding change, not a profile version
 event.
 
+**A latest page's list.** A `latest` entry's `recent` (§P3.4, 8.20) is bound to `ServedNarrative.Listing` in
+`ToolUp.PublicRendering`, an option of the `NarrativeListing` whose `Bound` is the count, and the registry's ceiling of
+50 is held to `NarrativeListing.Ceiling`. The surface check executes §P4.128 over the vectors and holds the binding,
+so a member that is not an option of the listing, or a ceiling that differs from the registry's, fails it. What the
+vectors cannot show is what a reader is listed: that the list goes through the audience and publication reads the
+page's narrative goes through, that a narrative of another scope or another run is neither listed nor counted, that a
+refused reader is read and recorded nothing, and that the read costs the bound. Those are runtime properties, and the
+declared-page tests of the Platform pack hold them against a store, not against the profile.
+
 ## Conformance is a test-time property
 
 No `ToolUp.*` package references the specification, the profile or the pinned vectors, and nothing in `spec/` is

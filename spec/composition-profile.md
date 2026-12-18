@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.19.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.20.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P9 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.19 |
+| Profile version | 8.20 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -852,6 +852,21 @@ it cannot read, it refuses to start, naming each, and nothing is defaulted. The 
 token, rule, refusal class or setting is added. It is additive: a composition valid at 8.18 encodes byte for byte as
 before and is valid at 8.19 with the same verdict and the same meaning, a deployment that sets the mail settings starts
 and sends as before, and the one start that changes is one 8.18 refused.
+
+**8.19 → 8.20 lets a latest page list its run's recent narratives, additively.** Since 8.12 a run could be served at
+its latest page, at a dated page per address and at a permalink page per stored id, but nothing led a reader from
+today's report to yesterday's: the latest page was handed one narrative, and no read listed a run's narratives for a
+reader. 8.20 registers one OPTIONAL member of a `latest` entry of §P3.4's `pages`, `recent`: the most narratives the
+page lists, a count string from 1 to 50. A host gives the page's body the run's newest narratives, newest first, at most
+that many, each by the page that serves it: the run's `dated` page at the address it was published under, or, where
+the run has none, its `permalink` page at its stored id. The list is read through the audience and publication reads
+that decide the narrative the page serves, in the scope that read is made in, with a read whose cost is that of the
+bound, and a narrative a reader may not see is neither listed nor counted (§P3.4). §P4.128 adds four refusal classes:
+`recent` on a `dated` or `permalink` entry (`narrative-page-recent-unfit`), a value that is not a count from 1 to 50
+(`narrative-page-recent-invalid`), a run with no page its entries could lead to (`narrative-page-recent-unlinked`), and
+a page they lead to whose audience is not the latest page's (`narrative-page-recent-audience`). It is additive: the
+member was unregistered at 8.19, so a composition valid at 8.19 carries none, encodes byte for byte as before and is
+valid at 8.20 with the same verdict and the same meaning, and a host serves its pages as before.
 
 ## §P2. Token vocabularies
 
@@ -1881,6 +1896,7 @@ A page entry object (8.12), its members in this order:
 | `page` | string | REQUIRED; the `id` of a declared `pageRef` (§P4.22) |
 | `form` | profile token (§P2.34) | REQUIRED |
 | `capture` | string | REQUIRED when `form` is `dated` or `permalink`; absent beside `latest` (§P4.23) |
+| `recent` | count string | OPTIONAL (8.20) when `form` is `latest`, from 1 to 50; absent otherwise (§P4.128) |
 
 A trigger object, its members in this order:
 
@@ -1960,6 +1976,24 @@ surface may disclose. The node's `id` is the run's stable key. Its one admissibl
   carries no meaning, since each page is served at its own route. On forge each entry is a `DeclaredPage` whose
   `ServedNarrative.Capture` is absent for `latest`, `NarrativeCapture.ByAddress` over the capture for `dated`, and
   `NarrativeCapture.ById` over it for `permalink`.
+- `recent`, when present on a `latest` entry (8.20), is the most narratives the page lists beside the one it serves: the
+  run's newest, newest first, each by the path of the page that serves it, the address it was published under, if
+  any, and when it was published, and nothing it says. The page an entry leads to is one whose route carries no
+  capture but the entry's (§P4.128): the run's `dated` page where it is such a page, at the address the narrative was
+  published under, and otherwise its `permalink` page, at its stored id. One address is listed once, for
+  the newest narrative published under it, which is the one its `dated` page serves, and a narrative whose address or
+  id that page's route does not admit is not listed. The list is read for a reader exactly where the narrative the
+  page serves is read: in the reader's own scope once the page's audience admits the reader, or, for a `publication`
+  page, under its publishing scope once its audience admits the reader (§P2.7), the read recorded in that scope's audit
+  trail as the narrative read is, naming each page listed. A reader the audience refuses is listed nothing, and
+  nothing is read for it. A narrative of another scope or of another run is never listed and never counted, so the
+  list holds the bound's number whenever the reader's own scope holds that many, and its length, order and entries say
+  nothing of what the reader may not see. The read costs
+  what the bound does, however much the run has published: a host asks its store for the run's newest narratives, the
+  bound's number, and asks again for a wider window only while superseded addresses leave the list short, never for
+  more than four times the bound, so a run whose newest narratives mostly re-publish one address lists fewer. On forge
+  it is `ServedNarrative.Listing`, a `NarrativeListing` whose `Bound` is the value, and the page's body is given the
+  list as `ListedNarrative` values.
 - `cadence`, when present, is a five-field cron expression (§P4.62) on each tick of which the host runs the
   narrative, as the `subscriptionPrincipal` named by `runsAs` (6.3): the run reads and publishes in the scope
   the host's resolver maps that principal to, exactly as a pull or a watch runs as one (§P3.8). A schedule has
@@ -4352,6 +4386,30 @@ a fingerprint named twice reads as two keys and is one; and a third key widens t
 beyond the one being replaced and the one replacing it, which is all a change of key needs. A key id in place of a
 fingerprint is refused here too. Refused once, however many elements are at fault. A `signedStart` §P4.126 refuses is
 not also refused here.
+
+### §P4.128 A latest page's list is bounded and leads to pages its readers can open — `narrative-page-recent-unfit`, `narrative-page-recent-invalid`, `narrative-page-recent-unlinked`, `narrative-page-recent-audience`
+
+A `recent` (8.20) on an entry of a `groundedNarrative`'s `pages` is held to this rule, which refuses under the class it
+names:
+
+- **A list beside a page that selects its narrative** — `narrative-page-recent-unfit`. `recent` stands on a `latest`
+  entry only. A `dated` or `permalink` page serves the narrative its capture names, not the run's newest, so a list
+  beside it would list from a narrative the reader did not ask for.
+- **A bound that is not a count from 1 to 50** — `narrative-page-recent-invalid`. The value is a count string
+  (§P3.23) from 1 to 50. A list of none says nothing, and the ceiling holds the read's cost to a page's worth however
+  much a run publishes and whatever a composition asks.
+- **A list with nowhere to lead** — `narrative-page-recent-unlinked`. The narrative's `pages` holds a `dated` entry or
+  a `permalink` entry whose page's route carries no `{name}` capture but the entry's `capture`. A listed narrative is
+  reached at its own page: the `dated` one where it qualifies, and otherwise the `permalink` one. Without either, an
+  entry could lead nowhere, and a route with a second capture names a path the narrative alone cannot fill.
+- **A list leading to pages of another audience** — `narrative-page-recent-audience`. The page the entries lead to
+  carries the same `audience` as the latest page, and the same `roles`, `relationship`, `readers` and
+  `publishingScope` as written, each present on both or on neither. A reader the latest page admits and the page it leads to refuses would be shown
+  that narratives exist that the reader may not open; a lead page read in another publishing scope would list one
+  scope's narratives at another's pages.
+
+Each fault is refused once for the narrative that commits it. A narrative §P4.23 refuses is not also refused here
+under `narrative-page-recent-unlinked` or `narrative-page-recent-audience`.
 
 ## §P5. Extension
 

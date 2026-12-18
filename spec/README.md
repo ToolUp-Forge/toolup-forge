@@ -1,6 +1,6 @@
 # forge composition profile
 
-This folder publishes **forge's composition profile**, `server-app-host` 8.19: the vocabulary a composition carries when
+This folder publishes **forge's composition profile**, `server-app-host` 8.20: the vocabulary a composition carries when
 forge is the evaluator it reduces to. It is a profile of the
 [App-composition wire specification](https://github.com/Fuaran-Build/fuaran-app-composition-specification), format
 version 1, which registers it in its §8.5 and names this folder as its home. forge is the evaluator Fuaran app
@@ -106,6 +106,10 @@ composition is unchanged.
 starts, says mail is not configured, reports the sink degraded and refuses every email by naming the settings; a partly
 set sink is still refused at start, by name. The environment profile's data changes four settings' `whenUnset` and
 nothing else. Every 8.18 composition is unchanged.
+8.20 lets a narrative's latest page list the run's recent narratives (`recent` on a `latest` entry of `pages`), at most
+a bound from 1 to 50, newest first, each leading to its dated page or, failing one, its permalink page. The list is read
+through the gates that decide the narrative the page serves, at the bound's cost, and lists nothing a reader may not
+see. Every 8.19 composition is unchanged.
 
 ## Licence
 

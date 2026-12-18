@@ -7199,6 +7199,188 @@ let private expectNone (findings: string list) =
     if not findings.IsEmpty then
         failtestf "%d disagreement(s):\n  %s" findings.Length (String.concat "\n  " findings)
 
+// ── 3z. a latest page's list ─────────────────────────────────────────
+
+/// The classes §P4.128 refuses a `recent` under that the member's grammar does not judge.
+let private narrativeRecentRules = [ "narrative-page-recent-unlinked"; "narrative-page-recent-audience" ]
+
+/// The classes §P4.128 names for the faults the member's grammar judges: its fitness beside a form, and its value.
+let private narrativeRecentGrammarRules = [ "narrative-page-recent-unfit"; "narrative-page-recent-invalid" ]
+
+/// A page's audience as §P4.128 compares it: its `audience` and each member that qualifies it, as written.
+let private audienceAsWritten (page: JsonElement) : string list =
+    [ "audience"; "roles"; "relationship"; "readers"; "publishingScope" ]
+    |> List.map (fun name -> prop name page |> Option.map (fun v -> v.GetRawText()) |> Option.defaultValue "")
+
+/// The page a narrative's latest list leads to (§P4.128): its `dated` page where that page's route carries no capture
+/// but the entry's, else its `permalink` page where that one's does, else none.
+let private recentLead (pages: Map<string, JsonElement>) (n: JsonElement) : JsonElement option =
+    let qualifying form =
+        elements "pages" n
+        |> List.tryPick (fun e ->
+            match str "form" e, str "page" e |> Option.bind pages.TryFind, str "capture" e with
+            | Some f, Some page, Some capture when
+                f = form && (str "route" page |> Option.map routeCaptures) = Some [ capture ]
+                ->
+                Some page
+            | _ -> None)
+
+    qualifying "dated" |> Option.orElse (qualifying "permalink")
+
+/// §P4.128's two rules beyond the grammar, as (class, narrative id), over every `latest` entry carrying `recent`. A
+/// narrative §P4.23 refuses is not judged here.
+let private narrativeRecentFaults (doc: JsonElement) : (string * string) list = [
+    let pages =
+        nodesOfKind "pageRef" doc
+        |> List.choose (fun p -> str "id" p |> Option.map (fun id -> id, p))
+        |> Map.ofList
+
+    let refusedByPageRule =
+        narrativePageFaults doc |> List.map (fun (_, _, at) -> at) |> Set.ofList
+
+    for n in nodesOfKind "groundedNarrative" doc do
+        let id = str "id" n |> Option.defaultValue "?"
+
+        if not (refusedByPageRule.Contains id) then
+            for e in elements "pages" n do
+                if str "form" e = Some "latest" && (prop "recent" e).IsSome then
+                    match recentLead pages n, str "page" e |> Option.bind pages.TryFind with
+                    | None, _ -> "narrative-page-recent-unlinked", id
+                    | Some lead, Some page when audienceAsWritten lead <> audienceAsWritten page ->
+                        "narrative-page-recent-audience", id
+                    | _ -> ()
+]
+
+/// §P4.128 over every vector, beside §P3.0's grammar, which judges the member's fitness and value. The registry refuses
+/// the grammar's two faults under the rule's classes and bounds the count by forge's ceiling; a vector refused under one
+/// of the rule's two other classes fails it under that class only, and every other vector passes it; each class is
+/// exhibited by a vector refused under it, the grammar's by a vector the grammar refuses under it; and an accepted
+/// vector lists, so a vector accepted or refused for the wrong reason goes red.
+let narrativeRecentFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let registered = strings (prop "refusalClasses" p.Registry)
+
+    for rule in narrativeRecentRules @ narrativeRecentGrammarRules do
+        if not (List.contains rule registered) then
+            sprintf "the registry does not list %s, which the document refuses a latest page's list under" rule
+
+    let recent =
+        prop "shapes" p.Registry
+        |> Option.map (elements "groundedNarrative.pages")
+        |> Option.defaultValue []
+        |> List.tryFind (fun m -> str "name" m = Some "recent")
+
+    match recent |> Option.bind (prop "refusedAs") with
+    | Some refused when
+        str "unfit" refused = Some "narrative-page-recent-unfit"
+        && str "value" refused = Some "narrative-page-recent-invalid"
+        ->
+        ()
+    | other -> sprintf "the registry's recent does not refuse its unfit and value faults as §P4.128 does: %A" other
+
+    let ceiling = ToolUp.PublicRendering.NarrativeListing.Ceiling
+
+    match recent |> Option.bind (prop "type") |> Option.bind (prop "countString") with
+    | Some b when
+        (prop "min" b |> Option.map (fun v -> v.GetInt32())) = Some 1
+        && (prop "max" b |> Option.map (fun v -> v.GetInt32())) = Some ceiling
+        ->
+        ()
+    | other -> sprintf "the registry's recent is not a count from 1 to forge's ceiling of %d: %A" ceiling other
+
+    let exhibited = Collections.Generic.HashSet<string>()
+    let mutable listed = false
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+        let faults = narrativeRecentFaults doc
+
+        match str "reject" e with
+        | Some refusal when List.contains refusal narrativeRecentRules ->
+            if faults |> List.exists (fst >> (=) refusal) |> not then
+                sprintf "%s: refused as %s, and it meets that rule" id refusal
+
+            for c, at in faults do
+                if c = refusal then
+                    exhibited.Add c |> ignore
+                else
+                    sprintf "%s: refused as %s, and it also fails %s at %s" id refusal c at
+        | refusal ->
+            if not faults.IsEmpty then
+                sprintf "%s: §P4.128 refuses it, and the vector does not say so: %A" id faults
+
+            match refusal with
+            | Some r when List.contains r narrativeRecentGrammarRules ->
+                if memberFaults p doc |> List.exists (fun f -> f.Class = Some r) then
+                    exhibited.Add r |> ignore
+                else
+                    sprintf "%s: refused as %s, and the member grammar finds no fault of that class" id r
+            | None when str "kind" e = Some "round-trip" || str "kind" e = Some "accept" ->
+                for n in nodesOfKind "groundedNarrative" doc do
+                    if elements "pages" n |> List.exists (fun entry -> (prop "recent" entry).IsSome) then
+                        listed <- true
+            | _ -> ()
+
+    for rule in narrativeRecentRules @ narrativeRecentGrammarRules do
+        if not (exhibited.Contains rule) then
+            sprintf "no vector is refused as %s, so that clause of §P4.128 went untested" rule
+
+    if not listed then
+        "no accepted narrative lists its run's narratives, so §P3.4's recent went untested"
+]
+
+/// What a composition's latest lists reduce to on forge's declared pages (§P3.4), as (narrative id, page id, bound):
+/// one per page each narrative serves, with the `Bound` of the `NarrativeListing` its `ServedNarrative` carries, or
+/// `None` where the entry carries no `recent` and the page's `Listing` is `None`.
+let reduceNarrativeRecent (doc: JsonElement) : (string * string * int option) list = [
+    for n in nodesOfKind "groundedNarrative" doc do
+        for page, _, _ in servedPages n do
+            let bound =
+                elements "pages" n
+                |> List.tryFind (fun e -> str "page" e = Some page)
+                |> Option.bind (str "recent")
+                |> fun recent -> countString recent
+
+            str "id" n |> Option.defaultValue "?", page, bound
+]
+
+/// The surface binding of a latest page's list: `recent` reduces to a member of `ServedNarrative` that is an option of
+/// the listing its `bound` names, and its `bound` and `ceiling` resolve.
+let narrativeRecentBindingFindings (binding: JsonElement) : string list = [
+    let path = "groundedNarrative.pages.recent"
+
+    match
+        prop "groundedNarrative" binding
+        |> Option.bind (prop "pages")
+        |> Option.bind (prop "recent")
+    with
+    | None -> sprintf "%s: the surface binding names nothing it reduces to" path
+    | Some target ->
+        if (str "reducesTo" target |> Option.defaultValue "").Trim() = "" then
+            sprintf "%s: the binding states nothing it reduces to" path
+
+        yield! resolveTarget path target
+
+        for role in [ "bound"; "ceiling" ] do
+            match prop role target with
+            | Some r when (str "member" r).IsSome -> yield! resolveTarget (path + "." + role) r
+            | _ -> sprintf "%s: the binding names no %s" path role
+
+        let resolved (e: JsonElement) =
+            resolveType (str "assembly" e |> Option.defaultValue "?") (str "type" e |> Option.defaultValue "?")
+
+        match resolved target, prop "bound" target |> Option.map resolved, str "member" target with
+        | Ok served, Some(Ok listing), Some name ->
+            let field = served.GetProperty name
+
+            if
+                isNull field
+                || field.PropertyType <> typedefof<option<_>>.MakeGenericType listing
+            then
+                sprintf "%s: %s.%s is not an option of %s" path served.FullName name listing.FullName
+        | _ -> ()
+]
+
 let tests =
     testList "Composition profile — spec/ against its renderings and forge's surface" [
         test "the fixtures hold their recorded digests and the profile version agrees everywhere" {
@@ -9310,5 +9492,179 @@ let tests =
                                 n
                     ]
                     (sprintf "%s carries no citedTo, so it is a composition 8.17 could write" id)
+        }
+
+        test "a latest page's list: §P4.128 over every vector, reduced to forge's listing and bound to it" {
+            let p = load ()
+            expectNone (narrativeRecentFindings p (readVector p))
+            expectNone (narrativeRecentBindingFindings p.Binding)
+
+            Expect.equal
+                (reduceNarrativeRecent (readVector p "profile-server-app-host/grounded-narrative-pages-recent.json"))
+                [
+                    "daily-insights", "insights-latest", Some 7
+                    "daily-insights", "insights-day", None
+                    "daily-insights", "insights-permalink", None
+                    "board-briefing", "board", None
+                ]
+                "the latest page lists the bound recent names, and no other page lists"
+        }
+
+        test
+            "a latest page's list: a vector accepted or refused for the wrong reason, or a binding gone wrong, is reported" {
+            let p = load ()
+
+            // A vector edited as text in each place `edits` names, through `check`; every edit must land or the plant
+            // proves nothing.
+            let recentWith (check: Profile -> (string -> JsonElement) -> string list) (vector: string) edits =
+                check p (fun file ->
+                    if file.EndsWith("/" + vector + ".json") then
+                        edits
+                        |> List.fold
+                            (fun (text: string) (from: string, into: string) ->
+                                Expect.stringContains text from (sprintf "the plant must land in %s" vector)
+                                text.Replace(from, into))
+                            ((readVector p file).GetRawText())
+                        |> fun text -> JsonDocument.Parse(text).RootElement
+                    else
+                        readVector p file)
+
+            let withBinding (edit: string -> string) =
+                let text = File.ReadAllText(Path.Combine(p.Dir, "surface-binding.json"))
+
+                let edited = edit text
+                Expect.notEqual edited text "the plant must land in the surface binding"
+                narrativeRecentBindingFindings (JsonDocument.Parse(edited).RootElement)
+
+            let accepted = "grounded-narrative-pages-recent"
+            let recent = "\"recent\":\"7\""
+
+            let datedRoles =
+                "\"route\":\"insights/{date}\",\"audience\":\"scope\",\"roles\":[\"insights-reader\"]"
+
+            let planted = [
+                "the accepted list's dated page read by another role",
+                recentWith narrativeRecentFindings accepted [
+                    datedRoles, "\"route\":\"insights/{date}\",\"audience\":\"scope\",\"roles\":[\"insights-editor\"]"
+                ]
+                "the accepted list's dated page made public",
+                recentWith narrativeRecentFindings accepted [
+                    datedRoles, "\"route\":\"insights/{date}\",\"audience\":\"public\""
+                ]
+                "the accepted list with neither its dated nor its permalink entry",
+                recentWith narrativeRecentFindings accepted [
+                    ",{\"page\":\"insights-day\",\"form\":\"dated\",\"capture\":\"date\"},{\"page\":\"insights-permalink\",\"form\":\"permalink\",\"capture\":\"id\"}",
+                    ""
+                ]
+                "the accepted list whose dated and permalink routes each carry a second capture",
+                recentWith narrativeRecentFindings accepted [
+                    "\"route\":\"insights/{date}\"", "\"route\":\"insights/{site}/{date}\""
+                    "\"route\":\"insights/by-id/{id}\"", "\"route\":\"insights/{site}/by-id/{id}\""
+                ]
+                "a list of none", recentWith memberGrammarFindings accepted [ recent, "\"recent\":\"0\"" ]
+                "a list written with a leading zero",
+                recentWith memberGrammarFindings accepted [ recent, "\"recent\":\"07\"" ]
+                "a list written as a number", recentWith memberGrammarFindings accepted [ recent, "\"recent\":7" ]
+                "a list on the permalink page",
+                recentWith memberGrammarFindings accepted [
+                    "\"form\":\"permalink\",\"capture\":\"id\"}",
+                    "\"form\":\"permalink\",\"capture\":\"id\",\"recent\":\"7\"}"
+                ]
+                "the audience vector with its dated page's role restored",
+                recentWith narrativeRecentFindings "reject-narrative-page-recent-audience" [
+                    "\"roles\":[\"insights-editor\"]", "\"roles\":[\"insights-reader\"]"
+                ]
+                "the unlinked vector given back its dated page",
+                recentWith narrativeRecentFindings "reject-narrative-page-recent-unlinked" [
+                    "\"pages\":[{\"page\":\"insights-latest\",\"form\":\"latest\",\"recent\":\"7\"}]",
+                    "\"pages\":[{\"page\":\"insights-latest\",\"form\":\"latest\",\"recent\":\"7\"},{\"page\":\"insights-day\",\"form\":\"dated\",\"capture\":\"date\"}]"
+                ]
+                "the above-ceiling vector at the ceiling",
+                recentWith narrativeRecentFindings "reject-narrative-page-recent-above-ceiling" [
+                    "\"recent\":\"51\"", "\"recent\":\"50\""
+                ]
+                "the unfit vector listing on its latest page only",
+                recentWith narrativeRecentFindings "reject-narrative-page-recent-unfit" [
+                    "\"capture\":\"date\",\"recent\":\"7\"", "\"capture\":\"date\""
+                ]
+                "the list bound to a member forge does not have",
+                withBinding (fun t -> t.Replace("\"member\": \"Listing\"", "\"member\": \"PlantedListing\""))
+                "the list bound to a member that is not an option of the listing",
+                withBinding (fun t -> t.Replace("\"member\": \"Listing\"", "\"member\": \"Capture\""))
+                "the list's ceiling bound to no member",
+                withBinding (fun t -> t.Replace("\"member\": \"Ceiling\"", "\"member\": \"PlantedCeiling\""))
+            ]
+
+            for what, findings in planted do
+                Expect.isNonEmpty findings (sprintf "planting %s must be reported" what)
+
+            // A dated page with a second capture is passed over for the permalink page, which the list then leads to.
+            expectNone (
+                recentWith narrativeRecentFindings accepted [
+                    "\"route\":\"insights/{date}\"", "\"route\":\"insights/{site}/{date}\""
+                ]
+            )
+        }
+
+        test "a latest page's list: every 8.19 vector keeps its bytes and its verdict" {
+            // Every vector the manifest held at 8.19 carries no recent and lists nothing on forge's pages, and the
+            // three-page vector a list is written beside encodes byte for byte as it did at 8.12.
+            let p = load ()
+
+            let added =
+                set [
+                    "grounded-narrative-pages-recent"
+                    "reject-narrative-page-recent-unfit"
+                    "reject-narrative-page-recent-above-ceiling"
+                    "reject-narrative-page-recent-unlinked"
+                    "reject-narrative-page-recent-audience"
+                ]
+
+            let earlier =
+                vectorEntries p
+                |> List.filter (fun e ->
+                    str "id" e
+                    |> Option.forall (fun id -> not (added.Contains(id.Substring(id.IndexOf '/' + 1)))))
+
+            Expect.isNonEmpty earlier "the 8.19 vectors are read"
+
+            for e in earlier do
+                let doc = readVector p (str "file" e |> Option.defaultValue "")
+                let id = str "id" e |> Option.defaultValue "?"
+
+                for n in nodesOfKind "groundedNarrative" doc do
+                    for entry in elements "pages" n do
+                        Expect.isNone (prop "recent" entry) (sprintf "%s carries no recent" id)
+
+                for narrative, page, bound in reduceNarrativeRecent doc do
+                    Expect.isNone bound (sprintf "%s: %s's page %s lists nothing" id narrative page)
+
+                Expect.isEmpty (narrativeRecentFaults doc) (sprintf "%s: §P4.128 finds nothing in it" id)
+
+            let file =
+                Path.Combine(p.Dir, "fixtures", "profile-server-app-host", "grounded-narrative-pages.json")
+
+            let bytes = File.ReadAllBytes file
+
+            Expect.equal
+                (sha256Hex bytes)
+                "bf4cc79d6e6166da32f831b510107b916ee55ebbba6d3a3987d12ae44ba0dcca"
+                "the three-page vector holds the digest it was recorded with at 8.12"
+
+            use written = new MemoryStream()
+
+            do
+                use writer =
+                    new Utf8JsonWriter(
+                        written,
+                        JsonWriterOptions(Encoder = Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping)
+                    )
+
+                JsonDocument.Parse(bytes).RootElement.WriteTo writer
+
+            Expect.sequenceEqual
+                (written.ToArray())
+                bytes
+                "the three-page vector, read and written again, is the same bytes: a page with no list adds nothing"
         }
     ]

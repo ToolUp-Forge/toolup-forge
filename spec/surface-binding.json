@@ -1,6 +1,6 @@
 {
   "profile": "server-app-host",
-  "profileVersion": "8.19",
+  "profileVersion": "8.20",
   "note": "forge's binding of the profile's registered tokens to its own composable surface. Not part of the wire format and not normative for any other evaluator: a token is a wire spelling, and this file says which forge type, field or builder each one reduces to. It also names the parts of forge's reflected surface the profile deliberately does not register, each with its reason, so a forge release that grows its surface fails the surface check until the profile either registers the addition or says here why it does not.",
   "bases": {
     "serverApp": { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.ServerApp" },
@@ -164,7 +164,15 @@
         "dated": "ByAddress",
         "permalink": "ById"
       },
-      "capture": { "assembly": "ToolUp.PublicRendering", "type": "ToolUp.PublicRendering.NarrativeCapture" }
+      "capture": { "assembly": "ToolUp.PublicRendering", "type": "ToolUp.PublicRendering.NarrativeCapture" },
+      "recent": {
+        "reducesTo": "The Listing of the ServedNarrative the reduction declares on a latest entry's page: a NarrativeListing whose Bound is the count, its body given the run's newest narratives as ListedNarrative values, read through the page's audience and, for a publication page, its publishing scope, and refused at compose outside 1 to NarrativeListing.Ceiling. Absent, the Listing is None and the page serves as before.",
+        "assembly": "ToolUp.PublicRendering",
+        "type": "ToolUp.PublicRendering.ServedNarrative",
+        "member": "Listing",
+        "bound": { "assembly": "ToolUp.PublicRendering", "type": "ToolUp.PublicRendering.NarrativeListing", "member": "Bound" },
+        "ceiling": { "assembly": "ToolUp.PublicRendering", "type": "ToolUp.PublicRendering.NarrativeListingModule", "member": "Ceiling" }
+      }
     }
   },
   "pageRef": {
