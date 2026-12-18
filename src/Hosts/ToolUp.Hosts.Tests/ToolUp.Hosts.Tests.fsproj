@@ -13,6 +13,7 @@
          this pack builds against the adapters' closure only. -->
     <ItemGroup>
         <Compile Include="ServerlessRequestScopeTests.fs" />
+        <Compile Include="ServerlessHostHeadersTests.fs" />
         <Compile Include="..\..\ToolUp.Platform.Tests\Support\TestRegistrationGuard.fs" Link="Support\TestRegistrationGuard.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
