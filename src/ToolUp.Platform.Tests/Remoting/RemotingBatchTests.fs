@@ -17,7 +17,7 @@ open Giraffe
 open ToolUp.Remoting.Server
 open ToolUp.Remoting.Giraffe
 
-// ─── Phase 855.B / 855.D — the remoting batch route ───────────────────
+// ─── The remoting batch route ─────────────────────────────────────────
 //
 // An envelope's elements are each run through the ordinary per-call
 // pipeline, so every seam the dispatcher holds (authorisation, rate limit,

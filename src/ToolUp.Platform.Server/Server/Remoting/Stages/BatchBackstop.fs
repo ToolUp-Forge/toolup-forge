@@ -375,7 +375,14 @@ module RemotingBatch =
 
         do! response.Start()
         do! responseBodyFeature.CompleteAsync()
-        do! response.Complete()
+
+        do!
+            response.Complete(fun ex ->
+                eprintfn
+                    "[remoting] batch element %s completion callback threw %s: %s"
+                    element.Route
+                    (ex.GetType().FullName)
+                    ex.Message)
 
         let cookies = response.Headers.SetCookie.ToArray()
         return response.StatusCode, Encoding.UTF8.GetString(responseBody.ToArray()), cookies
