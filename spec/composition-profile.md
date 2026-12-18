@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.18.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.19.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P9 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.18 |
+| Profile version | 8.19 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -839,6 +839,19 @@ admits only by a publication, at the page, unless the collection names that read
 publication's reader need not be a user of the application, and may be one. It is additive: a composition valid at 8.17
 carries no `citedTo`, since the member was unregistered there, so it encodes byte for byte as before and is valid at 8.18
 with the same verdict and the same meaning.
+
+**8.18 → 8.19 lets a host start with an email sink its deployment has not set up, additively.** Until 8.19 a host that
+composed an email sink (§P4.50) read its settings at start and refused to start when one it sends with was unset, so a
+composition declaring a `standingSubscription`, which must select one, could not run in a deployment not yet ready to
+send mail. 8.19 states what a host that reads the sink's settings through its setup does (§P9.2): with none of the
+sink's settings set it starts, states a start-up finding that mail is not configured, naming the settings it cannot
+send without, reports the sink degraded through its health, and refuses every email by naming them, each refusal
+recorded as a failed delivery and never as sent; with some of them set and one it cannot send without unset, or a port
+it cannot read, it refuses to start, naming each, and nothing is defaulted. The data changes only the `whenUnset` of
+`TOOLUP_SMTP_HOST`, `TOOLUP_SMTP_PORT`, `TOOLUP_SMTP_FROM` and `TOOLUP_SENDGRID_FROM`, each already optional; no member,
+token, rule, refusal class or setting is added. It is additive: a composition valid at 8.18 encodes byte for byte as
+before and is valid at 8.19 with the same verdict and the same meaning, a deployment that sets the mail settings starts
+and sends as before, and the one start that changes is one 8.18 refused.
 
 ## §P2. Token vocabularies
 
@@ -4599,6 +4612,17 @@ other condition of this kind: `TOOLUP_NOTIFICATION_CHANNEL` or `TOOLUP_DISTRIBUT
 `TOOLUP_REDIS_CONNECTION` falls back to the in-process backend with a warning; and the GitHub sign-in companion takes a
 client id from the composition root first and reads `TOOLUP_GITHUB_CLIENT_ID` only when that is blank, so whether the
 setting is needed is the composition's, not a value's.
+
+An email sink's settings are required together, which no condition states, since a condition reads one setting's value
+and this requirement reads whether any of several is set (8.19). A host that composes the `Smtp` sink of §P4.50 through
+its setup and finds none of the `TOOLUP_SMTP_*` settings set starts: it states a start-up finding, a warning of the
+`validate-config` check (§P9.4) saying that mail is not configured and naming `TOOLUP_SMTP_HOST`, `TOOLUP_SMTP_PORT` and
+`TOOLUP_SMTP_FROM`; its health reports the sink `Degraded`, which leaves the host ready; and the sink refuses every
+email by naming them, a refusal the host records as a failed delivery, never as sent. Finding some of them set and one
+of those three unset, or `TOOLUP_SMTP_PORT` not an integer in 1-65535, it refuses to start, naming each, and defaults
+none. The `SendGrid` sink reads the `TOOLUP_SENDGRID_*` settings the same way, `TOOLUP_SENDGRID_FROM` the one it cannot
+send without; its API key is not a setting, and is read from the secret store at each send. The data states this in
+each of those four settings' `whenUnset`.
 The gate sets each token of every setting that has a rule, alone, reads what the start refuses, and fails when a refusal
 names a setting whose own value clears it and the data states no condition for it, or when a condition the data states
 is not one the host refuses on.
@@ -4843,7 +4867,9 @@ every companion does, and a demand reached that way alone has no `carriedBy`.
 A selector names a slot, never the implementation composed in it (§P2.3 registers nothing for `impl`), so a slot
 demands a dependency only when every implementation the host ships for it reaches one. `aiProvider` and
 `transactionalSink` do: each provider calls a model a third party runs, and each sink hands a message to a delivery
-service. The other slots demand nothing. `jobScheduler` runs in the process. `embeddingProvider`, `vectorStore`,
+service. A deployment that sets none of an email sink's settings reaches no such service and its host still starts,
+refusing each email (§P9.2): the demand states the service a deployment that sends mail reaches. The other slots
+demand nothing. `jobScheduler` runs in the process. `embeddingProvider`, `vectorStore`,
 `auditSink`, `metricsSink` and `artefactSigner` each have an implementation that runs in the process (the local
 embedder, the in-memory and graph vector stores, the audit sinks that write to the host's own stores, the in-process
 meters, the in-process signer) beside ones that reach a service, and a slot selector cannot tell them apart. `authProvider` reaches an identity provider when the composition

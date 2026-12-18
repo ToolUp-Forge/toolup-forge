@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 8.18**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 8.19**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -434,6 +434,16 @@ reader the host admits only by a publication unless the collection names it. No 
 valid at 8.17 keeps its bytes, its verdict and its meaning. §P2.7 now says that a publication's reader need not be an
 app user, and may be one. The migration note is
 [`docs/migrations/1741-a-collection-names-the-publication-readers-who-may-see-it-cited.md`](../migrations/1741-a-collection-names-the-publication-readers-who-may-see-it-cited.md).
+
+8.19 lets a host start with an email sink its deployment has not set up (§P9.2). Each email sink reads its settings
+through a setup: `SmtpSetup.fromEnv` and `SendGridSetup.fromEnv` answer `Configured` or, when none of the sink's
+settings is set, `Unconfigured`, and refuse a partly set sink or an unreadable port at start, naming each setting.
+`SmtpNotificationSink.ofSetup`, `SmtpHealth.ofSetup` and `SmtpValidator.ofSetup` (and the SendGrid three) turn an
+unconfigured setup into a sink that refuses every email as a `PermanentFailure` naming the settings, a `Degraded`
+probe and one start-up warning. The environment profile's data changes the `whenUnset` of four settings and nothing
+else; no member, token or class is added, and a composition valid at 8.18 keeps its bytes, its verdict and its meaning.
+The migration note is
+[`docs/migrations/1750-a-mail-sink-a-deployment-has-not-set-up-does-not-stop-the-host.md`](../migrations/1750-a-mail-sink-a-deployment-has-not-set-up-does-not-stop-the-host.md).
 
 ## How the check works
 

@@ -1,6 +1,6 @@
 # forge composition profile
 
-This folder publishes **forge's composition profile**, `server-app-host` 8.18: the vocabulary a composition carries when
+This folder publishes **forge's composition profile**, `server-app-host` 8.19: the vocabulary a composition carries when
 forge is the evaluator it reduces to. It is a profile of the
 [App-composition wire specification](https://github.com/Fuaran-Build/fuaran-app-composition-specification), format
 version 1, which registers it in its §8.5 and names this folder as its home. forge is the evaluator Fuaran app
@@ -102,6 +102,10 @@ with no record, and refuses any other start. Every 8.16 composition is unchanged
 a reader role with the publishing scope it is read for. A narrative citing it may serve a `publication` page only when
 every reader of the page is named for the page's scope, and naming a reader admits it to no retrieval. Every 8.17
 composition is unchanged.
+8.19 lets a host start with an email sink its deployment has not set up: with none of the sink's settings set it
+starts, says mail is not configured, reports the sink degraded and refuses every email by naming the settings; a partly
+set sink is still refused at start, by name. The environment profile's data changes four settings' `whenUnset` and
+nothing else. Every 8.18 composition is unchanged.
 
 ## Licence
 
