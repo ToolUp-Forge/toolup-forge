@@ -114,30 +114,108 @@ let private recordAudit (ctx: HttpContext) (auditLog: IAuditLog) : string -> Aud
         with ex ->
             warn what ex
 
+/// The typed APIs a composition serves, as the fluent root composed them:
+/// each module's `ServerModule.withGuardedApi` route types and the APIs its
+/// described application-level handlers serve (`DescribedHandler`), by route
+/// type name, and whether any route handler the composition cannot read is
+/// mounted (a module's `withHandlers`, or an extension handler or `Routes`
+/// contribution appended without a description), which could serve any
+/// route. Registered in DI by
+/// `ServerApp`; a composition built without it registers none, and the answer
+/// is then "not known".
+type internal ServedModuleApis = {
+    /// Each module's name, with the route type names its guarded APIs serve.
+    ByModule: (string * string list) list
+    /// The route type names of the APIs the composition's own described
+    /// application-level handlers serve (a tier's APIs), which no module
+    /// guard gates.
+    AppApis: string list
+    /// Whether a handler the composition cannot read is mounted.
+    Opaque: bool
+}
+
+module internal ServedModuleApis =
+    /// What the composition registered as served, from the request's
+    /// container, or `None` where nothing was registered.
+    let tryResolve (ctx: HttpContext) : ServedModuleApis option =
+        match ctx.RequestServices.GetService(typeof<ServedModuleApis>) with
+        | :? ServedModuleApis as served -> Some served
+        | _ -> None
+
+    /// What a caller learns: the APIs of the modules whose route guard admits
+    /// it (`admits`, the guard's own predicate) and the application-level
+    /// APIs, or `None` ("not known") where an opaque handler could serve a
+    /// route too.
+    let answerFor (admits: string -> bool) (served: ServedModuleApis) : string list option =
+        if served.Opaque then
+            None
+        else
+            (served.ByModule
+             |> List.filter (fun (moduleName, _) -> admits moduleName)
+             |> List.collect snd)
+            @ served.AppApis
+            |> List.distinct
+            |> Some
+
+    /// Whether the composition serves the API whose route type name is
+    /// `apiName` through a handler of its own, as any caller may learn it:
+    /// `Some true` where a described application-level handler serves it,
+    /// `Some false` where nothing the composition mounts does, and `None`
+    /// ("not known") where an opaque handler could serve it, or a module serves
+    /// it (which only a caller that module admits may learn).
+    let serves (apiName: string) (served: ServedModuleApis) : bool option =
+        if served.Opaque || served.ByModule |> List.exists (snd >> List.contains apiName) then
+            None
+        else
+            Some(List.contains apiName served.AppApis)
+
+    /// Whether the composition that registered `served` serves the presence
+    /// API (`IPresenceApi`): `Some true` where the platform mounts it
+    /// (`platformMounted`), otherwise `serves` over the composition's own
+    /// handlers, and `None` where no composition registered what it serves.
+    let presence (platformMounted: bool) (served: ServedModuleApis option) : bool option =
+        if platformMounted then
+            Some true
+        else
+            served |> Option.bind (serves typeof<IPresenceApi>.Name)
+
 // ─── PlatformInfoApi — mode + auth posture (1 method) ───────────────
 
-/// Build the `PlatformInfoApi` handler. Stateless; only reads
-/// `ServerConfig` and the composition's file-API mount decision.
+/// Build the `PlatformInfoApi` handler. Stateless; reads `ServerConfig`,
+/// the composition's mount decisions and what it registered that it serves
+/// (`ServedModuleApis`).
 /// Always-on; no auth gating because the client shell needs this before
-/// it can decide whether to render a login affordance.
+/// it can decide whether to render a login affordance. Nothing it answers
+/// depends on the caller.
 ///
 /// `fileManagementMounted` is the SAME answer the route composition used
 /// to decide whether to mount `FileManagementApi`
 /// (`BuildRouteHandlers.fileManagementMounted`), passed in rather than
 /// re-derived so the advertisement cannot disagree with the mount.
-/// `notificationsMounted` is the stream's answer, on the same terms
-/// (`BuildRouteHandlers.notificationsMounted`).
-let platformInfoApiHandler (config: ServerConfig) (fileManagementMounted: bool) (notificationsMounted: bool) =
-    makeApi (fun (_: HttpContext) -> {
-        GetPlatformInfo =
-            fun () -> async {
-                return {
-                    RequiresAuth = DeploymentConfig.requiresAnyAuth config
-                    FileManagementMounted = fileManagementMounted
-                    NotificationsMounted = notificationsMounted
+/// `notificationsMounted` is the stream's answer, and `presenceMounted` the
+/// presence API's, on the same terms (`BuildRouteHandlers.notificationsMounted`,
+/// `BuildRouteHandlers.presenceMounted`).
+let platformInfoApiHandler
+    (config: ServerConfig)
+    (fileManagementMounted: bool)
+    (notificationsMounted: bool)
+    (presenceMounted: bool)
+    =
+    makeApi (fun (ctx: HttpContext) ->
+        let presenceServed =
+            ServedModuleApis.presence presenceMounted (ServedModuleApis.tryResolve ctx)
+
+        {
+            GetPlatformInfo =
+                fun () -> async {
+                    return {
+                        RequiresAuth = DeploymentConfig.requiresAnyAuth config
+                        FileManagementMounted = fileManagementMounted
+                        NotificationsMounted = notificationsMounted
+                        PresenceServed = presenceServed
+                    }
                 }
-            }
-    })
+        })
 
 // ─── TeamApi — team CRUD + membership + admin lifecycle (14 methods) ─
 
@@ -1067,42 +1145,6 @@ let computeAccessibleModules
         ServedApis = None
     }
 
-/// The typed APIs a composition serves, as the fluent root composed them:
-/// each module's `ServerModule.withGuardedApi` route types and the APIs its
-/// described application-level handlers serve (`DescribedHandler`), by route
-/// type name, and whether any route handler the composition cannot read is
-/// mounted (a module's `withHandlers`, or an extension handler or `Routes`
-/// contribution appended without a description), which could serve any
-/// route. Registered in DI by
-/// `ServerApp`; a composition built without it registers none, and the answer
-/// is then "not known".
-type internal ServedModuleApis = {
-    /// Each module's name, with the route type names its guarded APIs serve.
-    ByModule: (string * string list) list
-    /// The route type names of the APIs the composition's own described
-    /// application-level handlers serve (a tier's APIs), which no module
-    /// guard gates.
-    AppApis: string list
-    /// Whether a handler the composition cannot read is mounted.
-    Opaque: bool
-}
-
-module internal ServedModuleApis =
-    /// What a caller learns: the APIs of the modules whose route guard admits
-    /// it (`admits`, the guard's own predicate) and the application-level
-    /// APIs, or `None` ("not known") where an opaque handler could serve a
-    /// route too.
-    let answerFor (admits: string -> bool) (served: ServedModuleApis) : string list option =
-        if served.Opaque then
-            None
-        else
-            (served.ByModule
-             |> List.filter (fun (moduleName, _) -> admits moduleName)
-             |> List.collect snd)
-            @ served.AppApis
-            |> List.distinct
-            |> Some
-
 /// Attach a resolved module-visibility profile to an accessible-modules
 /// response.
 ///
@@ -1199,9 +1241,8 @@ let accessibilityApiHandler (config: ServerConfig) =
                             let admits moduleName =
                                 AccessContext.canAccessModule moduleName accessCtx
 
-                            match ctx.RequestServices.GetService(typeof<ServedModuleApis>) with
-                            | :? ServedModuleApis as served -> ServedModuleApis.answerFor admits served
-                            | _ -> None
+                            ServedModuleApis.tryResolve ctx
+                            |> Option.bind (ServedModuleApis.answerFor admits)
 
                     return {
                         response with
