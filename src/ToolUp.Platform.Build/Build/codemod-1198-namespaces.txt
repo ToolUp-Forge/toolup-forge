@@ -226,6 +226,7 @@ case ToolUp.Platform FilledSlot ToolUp.Platform.Compose
 case ToolUp.Platform Filter ToolUp.Platform.Infra
 case ToolUp.Platform Fitted ToolUp.Platform.Infra
 case ToolUp.Platform Float ToolUp.Platform.Infra
+case ToolUp.Platform Follow ToolUp.Platform.Compose
 case ToolUp.Platform FontSrc ToolUp.Platform.Scope
 case ToolUp.Platform Forbidden ToolUp.Platform.Infra
 case ToolUp.Platform ForwardedSecureCookie ToolUp.Platform.Compose
@@ -398,6 +399,7 @@ case ToolUp.Platform OutOfPathDrift ToolUp.Platform.Compose
 case ToolUp.Platform OutsideVocabulary ToolUp.Platform.Compose
 case ToolUp.Platform OverwriteExisting ToolUp.Platform.Compose
 case ToolUp.Platform Page ToolUp.Platform.Infra
+case ToolUp.Platform PassThrough ToolUp.Platform.Compose
 case ToolUp.Platform PatchBump ToolUp.Platform.Compose
 case ToolUp.Platform PayloadConflict ToolUp.Platform.Infra
 case ToolUp.Platform Peer ToolUp.Platform.Infra
@@ -1156,6 +1158,7 @@ type ToolUp.Platform EgressGate ToolUp.Platform.Audit
 type ToolUp.Platform EgressIntegrity ToolUp.Platform.Compose
 type ToolUp.Platform EgressLabelContext ToolUp.Platform.Compose
 type ToolUp.Platform EgressPolicyHandler ToolUp.Platform.Compose
+type ToolUp.Platform EgressRedirects ToolUp.Platform.Compose
 type ToolUp.Platform EgressRouteContext ToolUp.Platform.Compose
 type ToolUp.Platform EmbeddingProviderEnv ToolUp.Platform.Config
 type ToolUp.Platform EncryptedBlobStorage ToolUp.Platform.Infra
@@ -1902,6 +1905,7 @@ type ToolUp.Platform RateLimitVerdict ToolUp.Platform.Infra
 type ToolUp.Platform RateLimiterInstanceValidator ToolUp.Platform.Config
 type ToolUp.Platform RateLimiting ToolUp.Platform.Infra
 type ToolUp.Platform RedactionAllowlist ToolUp.Platform.Config
+type ToolUp.Platform RedirectMode ToolUp.Platform.Compose
 type ToolUp.Platform ReevaluationSweepRequest ToolUp.Platform.Jobs
 type ToolUp.Platform ReferenceCell ToolUp.Platform.Compose
 type ToolUp.Platform ReferenceColumn ToolUp.Platform.Compose

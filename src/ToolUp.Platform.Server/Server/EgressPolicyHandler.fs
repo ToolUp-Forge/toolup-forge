@@ -578,44 +578,30 @@ type EgressPolicyHandler(surface: EgressSurface) =
 
     member private _.ForwardSync
         (request: HttpRequestMessage, cancellationToken: CancellationToken)
-        : Task<HttpResponseMessage> =
-        Task.FromResult(base.Send(request, cancellationToken))
+        : HttpResponseMessage =
+        base.Send(request, cancellationToken)
 
-    /// Judge `request`, send it through `forward`, and follow the redirects
-    /// `mode` follows, judging each hop before it is sent.
-    member private _.Judged
-        (
-            request: HttpRequestMessage,
-            destination: EgressDestination,
-            mode: RedirectMode,
-            forward: HttpRequestMessage -> Task<HttpResponseMessage>
-        ) : Task<HttpResponseMessage> =
+    /// The next hop to judge after `response`, when `mode` follows it within
+    /// its limit: the 3xx is disposed and `request` rewritten for the hop.
+    /// `None` when `response` is the answer the caller gets.
+    static member private NextHop
+        (mode: RedirectMode, request: HttpRequestMessage, response: HttpResponseMessage, followed: int)
+        : EgressDestination option =
         let limit =
             match mode with
             | RedirectMode.Follow(limit, _) -> limit
             | RedirectMode.PassThrough -> 0
 
-        let rec hop (destination: EgressDestination) (followed: int) : Task<HttpResponseMessage> = task {
-            let! verdict = EgressEnforcement.check destination surface |> Async.StartAsTask
-
-            match verdict with
-            | Error denied -> return raise denied
-            | Ok() ->
-                let! response = forward request
-
-                match EgressRedirects.target request response with
-                | Some next when followed < limit && EgressRedirects.mayFollow mode request next ->
-                    match EgressPolicyHandler.DestinationOf next with
-                    | None -> return response
-                    | Some nextDestination ->
-                        let status = int response.StatusCode
-                        response.Dispose()
-                        EgressRedirects.rewrite request status next
-                        return! hop nextDestination (followed + 1)
-                | _ -> return response
-        }
-
-        hop destination 0
+        match EgressRedirects.target request response with
+        | Some next when followed < limit && EgressRedirects.mayFollow mode request next ->
+            match EgressPolicyHandler.DestinationOf next with
+            | None -> None
+            | Some nextDestination ->
+                let status = int response.StatusCode
+                response.Dispose()
+                EgressRedirects.rewrite request status next
+                Some nextDestination
+        | _ -> None
 
     override this.SendAsync
         (request: HttpRequestMessage, cancellationToken: CancellationToken)
@@ -623,16 +609,40 @@ type EgressPolicyHandler(surface: EgressSurface) =
         match EgressPolicyHandler.DestinationOf request.RequestUri with
         | None -> this.Forward(request, cancellationToken)
         | Some destination ->
-            this.Judged(request, destination, this.RedirectMode, (fun r -> this.Forward(r, cancellationToken)))
+            let mode = this.RedirectMode
+
+            let rec hop (destination: EgressDestination) (followed: int) : Task<HttpResponseMessage> = task {
+                let! verdict = EgressEnforcement.check destination surface |> Async.StartAsTask
+
+                match verdict with
+                | Error denied -> return raise denied
+                | Ok() ->
+                    let! response = this.Forward(request, cancellationToken)
+
+                    match EgressPolicyHandler.NextHop(mode, request, response, followed) with
+                    | Some next -> return! hop next (followed + 1)
+                    | None -> return response
+            }
+
+            hop destination 0
 
     override this.Send(request: HttpRequestMessage, cancellationToken: CancellationToken) : HttpResponseMessage =
         match EgressPolicyHandler.DestinationOf request.RequestUri with
         | None -> base.Send(request, cancellationToken)
         | Some destination ->
-            this
-                .Judged(request, destination, this.RedirectMode, (fun r -> this.ForwardSync(r, cancellationToken)))
-                .GetAwaiter()
-                .GetResult()
+            let mode = this.RedirectMode
+
+            let rec hop (destination: EgressDestination) (followed: int) : HttpResponseMessage =
+                match EgressEnforcement.check destination surface |> Async.RunSynchronously with
+                | Error denied -> raise denied
+                | Ok() ->
+                    let response = this.ForwardSync(request, cancellationToken)
+
+                    match EgressPolicyHandler.NextHop(mode, request, response, followed) with
+                    | Some next -> hop next (followed + 1)
+                    | None -> response
+
+            hop destination 0
 
 /// The platform client factory — the ONE construction path for an
 /// outbound `HttpClient` in this codebase. Every `create` puts an
