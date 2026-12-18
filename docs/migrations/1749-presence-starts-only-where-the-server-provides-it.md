@@ -28,6 +28,10 @@ serve the presence API sends no presence request, and says once, in the console,
   routes, or any handler appended without a description, could serve the presence API, so a
   composition with one is sent the heartbeat as before, and a failed request is what it shows. Describe
   those handlers (`ServerModule.withGuardedApi`, `DescribedHandler`) for a definite answer.
+- **A route added by middleware is not seen.** A deployment that serves `IPresenceApi` only from
+  `ServerApp.withPreMiddleware` or `withPostMiddleware`, with `ServerConfig.Presence` off and no raw
+  handler, is answered "not served", and its shell stops sending the heartbeat. Serve the API through a
+  described handler instead, as under "Presence wiring of your own" below.
 
 ## What breaks, and the edit
 

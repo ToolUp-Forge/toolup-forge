@@ -75,7 +75,8 @@ type PlatformInfo = {
     /// or a described application-level handler serves it; `Some false`
     /// where nothing the composition mounts does; `None` ("not known") where
     /// a handler the server cannot read is mounted, a module serves it, or the
-    /// routes were composed without the fluent root. A shell that enables
+    /// routes were composed without the fluent root. A route added by
+    /// middleware is not seen, so it does not count. A shell that enables
     /// presence holds its heartbeat until it has this answer, sends nothing
     /// on `Some false`, and on `None` sends as it always did.
     PresenceServed: bool option
