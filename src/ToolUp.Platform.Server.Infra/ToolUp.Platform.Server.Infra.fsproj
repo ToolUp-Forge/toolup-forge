@@ -52,6 +52,9 @@
              and the data-source connectors reference. No deps on other
              Server files. -->
         <Compile Include="..\ToolUp.Platform.Server\Server\HttpClientTransport.fs" />
+        <!-- The one address classifier every guard on a connection to a
+             host someone else named asks; no deps on other Server files. -->
+        <Compile Include="..\ToolUp.Platform.Server\Server\AddressClassifier.fs" />
         <Compile Include="..\ToolUp.Platform.Server\Server\JwtCrypto.fs" />
         <Compile Include="..\ToolUp.Platform.Server\Server\DataVocabularyPins.fs" />
         <Compile Include="..\ToolUp.Platform.Server\Server\BlobStorageSignedUrl.fs" />

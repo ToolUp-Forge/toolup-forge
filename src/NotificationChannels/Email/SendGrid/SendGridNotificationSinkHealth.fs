@@ -4,8 +4,9 @@ open System
 open ToolUp.Platform
 open ToolUp.Platform.HealthChecks
 open ToolUp.Platform.Secrets
+open ToolUp.Platform.NotificationChannels.Email.SendGrid
 
-// ─── Phase 9k SendGrid transactional sink health probe ───────────────
+// ─── SendGrid transactional sink health probe ───────────────
 //
 // Verifies the SendGrid API key resolves from `ISecretStore` (matches
 // the key the sink itself reads on every send). Same trade-off as the
@@ -38,3 +39,18 @@ type SendGridNotificationSinkHealthCheck(secretStore: ISecretStore) =
 
 let create (secretStore: ISecretStore) : IHealthCheck =
     SendGridNotificationSinkHealthCheck(secretStore) :> IHealthCheck
+
+/// The probe a setup comes to: a configured setup probes as `create` does; an unconfigured one reports `Degraded`,
+/// naming the settings the sink cannot send without, so the host stays ready and the absence stays visible.
+let ofSetup (secretStore: ISecretStore) (setup: SendGridSetup) : IHealthCheck =
+    match setup with
+    | SendGridSetup.Configured _ -> create secretStore
+    | SendGridSetup.Unconfigured missing ->
+        let finding = notConfigured missing
+
+        { new IHealthCheck with
+            member _.Name = "transactional_sink:sendgrid"
+            member _.Kind = Readiness
+            member _.Timeout = TimeSpan.FromSeconds 3.0
+            member _.Check() = async { return Degraded finding }
+        }

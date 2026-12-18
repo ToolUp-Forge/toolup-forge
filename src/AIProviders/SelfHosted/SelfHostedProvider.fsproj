@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <PackageId>ToolUp.AIProviders.SelfHosted</PackageId>
+    <AssemblyName>ToolUp.AIProviders.SelfHosted</AssemblyName>
+    <Description>IAIProvider for a chat-completions model server the deployment runs itself. Knows no address or model of its own, follows no redirect, claims no ability it is not told, checks structured answers against their schema, and puts no sent or returned text in an error.</Description>
+    <PackageTags>fsharp;sdk;ai;llm;self-hosted;local-model;provider</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The server speaks the OpenAI chat-completions wire, so the OpenAI
+         wire source is compiled in rather than duplicated. It stays
+         `module internal` within this assembly. -->
+    <Compile Include="..\OpenAI\OpenAIProvider.Wire.fs">
+      <Link>OpenAIProvider.Wire.fs</Link>
+    </Compile>
+    <Compile Include="SelfHostedProvider.fs" />
+    <Compile Include="SelfHostedProviderHealth.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\ToolUp.Platform.Core\ToolUp.Platform.Core.fsproj" />
+    <ProjectReference Include="..\..\ToolUp.Platform.Server\ToolUp.Platform.Server.fsproj" />
+    <ProjectReference Include="..\..\ToolUp.AI.Server\ToolUp.AI.Server.fsproj" />
+  </ItemGroup>
+</Project>

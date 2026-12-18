@@ -29,6 +29,8 @@ let private registeredTests =
         ProviderCallTests.tests
         // a refused AI-settings revert is reported, never as "not saved".
         AISettingsRevertTests.tests
+        // a model the deployment hosts itself, against local servers.
+        SelfHostedProviderTests.tests
     ]
 
 /// the registered list plus the guard that makes an

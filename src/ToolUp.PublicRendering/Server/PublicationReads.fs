@@ -41,6 +41,9 @@ open ToolUp.Platform.Compose
 //      (`NarrativeSupersession.flag`), the narrative still served. A withheld
 //      citation is never flagged. The `…In` reads apply it whenever the fact
 //      tier's `IFactLineageHeads` is composed.
+//   4. `PublicationRead.recentIn` — a latest page's list of the run's recent
+//      narratives, through the same audience decision, read under the
+//      publishing scope with a bounded read and audited (`listed`).
 //
 // The reader never gains the publishing scope: nothing here hands it an
 // `AccessContext` for that scope. The read is the SDK's, made on the
@@ -57,7 +60,8 @@ type PublicationAuditRow = {
     Slug: string
     /// A page decision: `served` | `refused`. A narrative read: `read`
     /// (served, nothing withheld) | `withheld` (served, some citation
-    /// withheld) | `nothing-published`.
+    /// withheld) | `nothing-published`. A latest page's list of the run's
+    /// recent narratives: `listed`.
     Outcome: string
     /// The narrative served, when there was one.
     NarrativeId: string option
@@ -91,12 +95,19 @@ module PublicationAudit =
     [<Literal>]
     let WithheldType = "PublicationWithheld"
 
+    /// A latest publication page listed its run's recent narratives for a
+    /// reader, under the publishing scope: the pages it listed, never what
+    /// any narrative says.
+    [<Literal>]
+    let ListedType = "PublicationNarrativesListed"
+
     let private jsonOptions = JsonSerializerOptions(JsonSerializerDefaults.Web)
 
     let private eventTypeOf (row: PublicationAuditRow) =
         match row.Outcome with
         | "refused" -> RefusedType
         | "withheld" -> WithheldType
+        | "listed" -> ListedType
         | "read"
         | "nothing-published" -> NarrativeReadType
         | _ -> ServedType
@@ -225,6 +236,64 @@ module internal NarrativeLookup =
                 return entry |> Option.filter (fun found -> List.contains tag found.Tags)
             | None -> return None
     }
+
+/// One narrative a latest page lists: where it is served and when it was
+/// published, and nothing of what it says.
+type ListedNarrative = {
+    /// The path of the page that serves it.
+    Slug: string
+    /// The address it was published under; `None` for one published under none.
+    Address: string option
+    /// When it was published, in UTC.
+    PublishedAt: DateTime
+}
+
+/// The bounded read behind a latest page's list: a run's newest narratives in
+/// one scope, as the page lists them.
+module internal RecentNarratives =
+
+    /// How far past its bound the read looks, at most, for narratives the list
+    /// keeps: this many times the bound.
+    [<Literal>]
+    let Widening = 4
+
+    /// The address the narrative of run `run` described by `info` was published
+    /// under, read off its addressed tag.
+    let addressOf (run: string) (info: NarrativeEntryInfo) : string option =
+        let prefix = GroundedNarrativeTags.addressed run ""
+
+        info.Tags
+        |> List.tryPick (fun tag ->
+            if tag.StartsWith(prefix, StringComparison.Ordinal) then
+                Some(tag.Substring prefix.Length)
+            else
+                None)
+
+    /// The first `bound` narratives `listed` keeps of run `run`'s in `scope`,
+    /// newest first. The store is asked for the newest `bound`, then for a
+    /// window twice the last while `listed` keeps fewer than `bound` and the
+    /// store had more to give, never for more than `Widening` times the bound:
+    /// the read costs what the bound does, however much the run has published.
+    let find
+        (store: INarrativeStore)
+        (scope: string)
+        (run: string)
+        (bound: int)
+        (listed: NarrativeEntryInfo list -> ListedNarrative list)
+        : Async<ListedNarrative list> =
+        let widest = bound * Widening
+
+        let rec widen (window: int) = async {
+            let! found = store.ListByTag(scope, window, Some(GroundedNarrativeTags.run run))
+            let kept = listed found
+
+            if kept.Length >= bound || found.Length < window || window >= widest then
+                return List.truncate bound kept
+            else
+                return! widen (min widest (window * 2))
+        }
+
+        if bound < 1 then async.Return [] else widen bound
 
 /// The `Accept-Language` a render carries as a value (`RenderLanguage.carrying`).
 type private CarriedLanguage = { AcceptLanguage: string option }
@@ -524,6 +593,46 @@ module PublicationRead =
         (acceptLanguage: string option)
         : Async<PublicationNarrative> =
         readIn services publishing audience slug (NarrativeLookup.ById(tag, id)) reader acceptLanguage
+
+    // ── A latest page's list of its run's recent narratives ──
+
+    /// The run's recent narratives `listed` keeps in `audience.PublishingScope`
+    /// of `narratives`, at most `bound`, newest first, for `reader` on the
+    /// latest page `slug`, audited to the `IEventStore` composed in `services`.
+    /// The audience decides first, as it does for the narrative the page
+    /// serves, and a reader it refuses is listed nothing and nothing is read
+    /// or recorded: the page it belongs to is refused, and recorded, by the
+    /// page handler. An admitted reader's list is read under the publishing
+    /// scope (`RecentNarratives.find`, bounded) and audited, under that scope,
+    /// naming each page it listed.
+    let internal recentIn
+        (narratives: INarrativeStore option)
+        (services: IServiceProvider)
+        (audience: PublicationAudience)
+        (slug: string)
+        (run: string)
+        (bound: int)
+        (listed: NarrativeEntryInfo list -> ListedNarrative list)
+        (reader: AccessContext)
+        : Async<ListedNarrative list> =
+        async {
+            match AudienceGate.evaluate reader (PageAudience.Publication audience) with
+            | AudienceDecision.Allow ->
+                let events = PublicationAudit.eventsIn services
+
+                let! found, detail =
+                    match narratives with
+                    | Some store -> async {
+                        let! found = RecentNarratives.find store audience.PublishingScope run bound listed
+                        let pages = found |> List.map _.Slug |> String.concat ", "
+                        return found, sprintf "listed %d of at most %d [%s]" found.Length bound pages
+                      }
+                    | None -> async.Return([], "no narrative store is composed")
+
+                do! PublicationAudit.record events (narrativeRow reader audience slug "listed" None (Some detail))
+                return found
+            | _ -> return []
+        }
 
 /// The reader roles a publishing scope's publications declare,
 /// read off the pages the content API lists. The platform's publication

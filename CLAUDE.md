@@ -219,7 +219,7 @@ The lanes, what each runs and what each costs: [`docs/platform/testing-conventio
 
 ### Phase citations in source comments
 
-New code cites no phase in a source comment: the phase's recorded outcome is the record of why a thing exists, and a number in a comment goes stale the first time the thing is reshaped. An existing phase-history comment is removed from any file a change touches (the tidy rule).
+New code cites no phase in a source comment: the phase's recorded outcome is the record of why a thing exists, and a number in a comment goes stale the first time the thing is reshaped. An existing phase-history comment is removed when a change edits the code it describes; the other comments in the file are left for the change that reaches them.
 
 ### Fast iteration
 
