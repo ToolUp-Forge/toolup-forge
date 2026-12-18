@@ -5,7 +5,7 @@ open System.Net.Sockets
 open ToolUp.Platform.ConfigValidation
 open ToolUp.Platform.NotificationChannels.Email.Smtp
 
-// ─── Phase 9m SMTP config preflight ──────────────────────────────────
+// ─── SMTP config preflight ──────────────────────────────────
 //
 // TCP-connect to the configured `Host:Port`. We deliberately do NOT
 // authenticate, issue STARTTLS, or send SMTP commands — credential-
@@ -16,7 +16,7 @@ open ToolUp.Platform.NotificationChannels.Email.Smtp
 // runtime concern surfaced through the existing
 // `TransactionalDispatcher` retry / dead-letter path.
 //
-// Mirrors the Phase 9k `SmtpNotificationSinkHealth` probe exactly; the
+// Mirrors the `SmtpNotificationSinkHealth` probe exactly; the
 // validator runs once at compose end while the health probe runs on
 // every `/ready` poll.
 
@@ -46,3 +46,18 @@ let create (settings: SmtpSettings) : IConfigValidator = Impl(settings) :> IConf
 /// `TOOLUP_TRANSACTIONAL_EMAIL=smtp` env-var check) so the failure
 /// shape matches the sink's.
 let fromEnv () : IConfigValidator = create (SmtpSettings.fromEnv ())
+
+/// The start-up check a setup comes to: a configured setup checks as `create` does; an unconfigured one answers one
+/// `Warning` line, the start-up finding, saying mail is not configured, which settings are missing and that every
+/// email is refused until they are set.
+let ofSetup (setup: SmtpSetup) : IConfigValidator =
+    match setup with
+    | SmtpSetup.Configured settings -> create settings
+    | SmtpSetup.Unconfigured missing ->
+        let finding = notConfigured missing
+
+        { new IConfigValidator with
+            member _.Name = "smtp-notification (not configured)"
+            member _.Timeout = TimeSpan.FromSeconds 1.0
+            member _.Validate() = async { return Warning finding }
+        }

@@ -9,6 +9,7 @@ ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridNotificationSink..ct
 ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridNotificationSinkModule (class)
 ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridNotificationSinkModule.create(ToolUp.Platform.Jobs.INotificationAddressBook, ToolUp.Platform.Secrets+ISecretStore, ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSettings, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ILogger]) : ToolUp.Platform.Jobs.INotificationSink
 ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridNotificationSinkModule.fromEnv(ToolUp.Platform.Jobs.INotificationAddressBook, ToolUp.Platform.Secrets+ISecretStore, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ILogger]) : ToolUp.Platform.Jobs.INotificationSink
+ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridNotificationSinkModule.ofSetup(ToolUp.Platform.Jobs.INotificationAddressBook, ToolUp.Platform.Secrets+ISecretStore, ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSetup, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ILogger]) : ToolUp.Platform.Jobs.INotificationSink
 ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSettings (class)
 ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSettings..ctor(System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String])
 ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSettings.DefaultFromAddress : System.String { get }
@@ -16,7 +17,24 @@ ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSettings.DefaultFrom
 ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSettings.EndpointOverride : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSettingsModule (class)
 ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSettingsModule.fromEnv() : ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSettings
+ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSettingsModule.read(Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String]]) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSetup, System.String]
+ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSetup (class)
+ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSetup.IsConfigured : System.Boolean { get }
+ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSetup.IsUnconfigured : System.Boolean { get }
+ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSetup.Tag : System.Int32 { get }
+ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSetup+Configured (class)
+ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSetup+Configured.settings : ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSettings { get }
+ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSetup+Tags (class)
+ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSetup+Tags.Configured : System.Int32 (literal)
+ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSetup+Tags.Unconfigured : System.Int32 (literal)
+ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSetup+Unconfigured (class)
+ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSetup+Unconfigured.missing : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSetupModule (class)
+ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSetupModule.fromEnv() : ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSetup
 ToolUp.Platform.NotificationChannels.Email.SendGridHealth (class)
 ToolUp.Platform.NotificationChannels.Email.SendGridHealth.create(ToolUp.Platform.Secrets+ISecretStore) : ToolUp.Platform.HealthChecks+IHealthCheck
+ToolUp.Platform.NotificationChannels.Email.SendGridHealth.ofSetup(ToolUp.Platform.Secrets+ISecretStore, ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSetup) : ToolUp.Platform.HealthChecks+IHealthCheck
 ToolUp.Platform.NotificationChannels.Email.SendGridHealth+SendGridNotificationSinkHealthCheck (class)
 ToolUp.Platform.NotificationChannels.Email.SendGridHealth+SendGridNotificationSinkHealthCheck..ctor(ToolUp.Platform.Secrets+ISecretStore)
+ToolUp.Platform.NotificationChannels.Email.SendGridValidator (class)
+ToolUp.Platform.NotificationChannels.Email.SendGridValidator.ofSetup(ToolUp.Platform.NotificationChannels.Email.SendGrid+SendGridSetup) : ToolUp.Platform.ConfigValidation+IConfigValidator

@@ -430,6 +430,8 @@ records them.
 | `TOOLUP_ENTITY_STORE` | protective — **stops startup** | enabled, on, yes, disabled, no, off | `disabled` |
 | `TOOLUP_EVENT_STORE` | protective — **stops startup** | inmemory, in-memory, persistent | `inmemory` |
 | `TOOLUP_EXTERNAL_CONTACT_STORE` | protective — **stops startup** | enabled, on, yes, disabled, no, off | `disabled` |
+| `TOOLUP_FACT_STORE_SCHEMA` | protective — **stops startup** | auto-migrate, verify-only | `auto-migrate` |
+| `TOOLUP_FACT_STORE_SIGN_IN` | protective — **stops startup** | connection-string, renewed-credential | `connection-string` |
 | `TOOLUP_JOB_SCHEDULER` | protective — **stops startup** | enabled, on, yes, disabled, no, off | `disabled` |
 | `TOOLUP_LINEAGE` | protective — **stops startup** | enabled, on, yes, disabled, no, off | `disabled` |
 | `TOOLUP_LINEAGE_DURABILITY` | protective — **stops startup** | enabled, on, yes, disabled, no, off | `disabled` |
@@ -459,7 +461,7 @@ records them.
 
 ### Boot seal coverage
 
-194 keys are sealed by value. 8 secrets are sealed by presence only (set or unset), so the credential is never written into the seal: `TOOLUP_ADMIN_TOKEN`, `TOOLUP_AZURE_STORAGE_CONNECTION_STRING`, `TOOLUP_GCS_CREDENTIALS_JSON`, `TOOLUP_MODULE_BINDING_ANCHORS`, `TOOLUP_REDIS_CONNECTION`, `TOOLUP_SECRETS_MASTER_KEY`, `TOOLUP_SMOKE_TOKEN`, `TOOLUP_SMTP_PASSWORD`.
+196 keys are sealed by value. 8 secrets are sealed by presence only (set or unset), so the credential is never written into the seal: `TOOLUP_ADMIN_TOKEN`, `TOOLUP_AZURE_STORAGE_CONNECTION_STRING`, `TOOLUP_GCS_CREDENTIALS_JSON`, `TOOLUP_MODULE_BINDING_ANCHORS`, `TOOLUP_REDIS_CONNECTION`, `TOOLUP_SECRETS_MASTER_KEY`, `TOOLUP_SMOKE_TOKEN`, `TOOLUP_SMTP_PASSWORD`.
 
 The 24 keys in the reference's Build & tooling section are not sealed: they are read by build, test and analyzer tooling, never by a running server. Nor are these, so changing one is not drift:
 

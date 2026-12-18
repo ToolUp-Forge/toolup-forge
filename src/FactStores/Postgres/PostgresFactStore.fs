@@ -8,6 +8,8 @@ open System.Collections.Generic
 open System.Globalization
 open System.Text
 open System.Text.Json
+open System.Threading
+open System.Threading.Tasks
 open Microsoft.Extensions.DependencyInjection
 open Npgsql
 open NpgsqlTypes
@@ -16,6 +18,7 @@ open ToolUp.Platform
 open Fuaran.Facts
 open ToolUp.Facts
 open ToolUp.Platform.ProviderExceptions
+open ToolUp.Platform.Config
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
@@ -164,6 +167,48 @@ type PostgresFactSchemaMode =
     /// with no DDL grant, whose schema a migration tool provisions.
     | VerifyOnly
 
+/// The deployment's selection of a schema mode, which both stores' compose
+/// steps read into their options as a store is built.
+[<RequireQualifiedAccess>]
+module PostgresFactSchemaMode =
+
+    /// The setting a deployment selects the schema mode with.
+    [<Literal>]
+    let Setting = ConfigKeys.Names.factStoreSchema
+
+    /// The token selecting `AutoMigrate`.
+    [<Literal>]
+    let AutoMigrateToken = "auto-migrate"
+
+    /// The token selecting `VerifyOnly`.
+    [<Literal>]
+    let VerifyOnlyToken = "verify-only"
+
+    /// The mode `value` selects for a store whose options name `composed`:
+    /// unset or blank keeps `composed`. A token is read in any letter case;
+    /// any other value is an `Error` naming the setting and its tokens, and
+    /// is read as neither mode.
+    let select (value: string option) (composed: PostgresFactSchemaMode) : Result<PostgresFactSchemaMode, string> =
+        match value |> Option.map _.Trim() |> Option.filter (fun v -> v <> "") with
+        | None -> Ok composed
+        | Some v when v.Equals(AutoMigrateToken, StringComparison.OrdinalIgnoreCase) -> Ok AutoMigrate
+        | Some v when v.Equals(VerifyOnlyToken, StringComparison.OrdinalIgnoreCase) -> Ok VerifyOnly
+        | Some v ->
+            Error(
+                sprintf
+                    "%s=%s is not a schema mode: expected %s or %s (case-insensitive)."
+                    Setting
+                    v
+                    AutoMigrateToken
+                    VerifyOnlyToken
+            )
+
+    /// The mode the deployment's `TOOLUP_FACT_STORE_SCHEMA` selects, read
+    /// through the configuration seam, for a store whose options name
+    /// `composed`.
+    let fromSetting (composed: PostgresFactSchemaMode) : Result<PostgresFactSchemaMode, string> =
+        select (ConfigResolution.tryValue ConfigKeys.Names.factStoreSchema) composed
+
 /// Companion configuration.
 type PostgresFactStoreOptions = {
     /// Unqualified table name. Validated as a plain SQL identifier —
@@ -222,6 +267,213 @@ module PostgresFactStoreOptions =
         if options.MaxWriteAttempts < 1 then
             sprintf "MaxWriteAttempts is %d; it must be at least 1." options.MaxWriteAttempts
     ]
+
+// ─── Sign-in ─────────────────────────────────────────────────────────
+//
+// Both stores sign in to their database one of two ways: as the connection
+// string says, or with a credential the host obtains and renews, for a
+// database that admits a short-lived credential in place of a stored
+// password. This package obtains no credential itself: the host supplies the
+// function that does, so no identity provider reaches this dependency graph.
+//
+// The credential is handed to the driver on each new physical connection,
+// never through the driver's periodic provider, because that provider keeps
+// signing in with the last credential it obtained when a renewal fails. Here
+// a credential is used for its renewal interval and never after it: a renewal
+// that fails refuses every new connection, by one fixed description, until an
+// attempt after the failure interval succeeds. A connection already open is
+// not affected, since PostgreSQL authenticates a session only as it starts.
+// The description never carries the credential or what the host's function
+// raised, so no log, error, metric or audit record can repeat either.
+
+/// A credential the host obtains for its database and renews.
+[<NoEquality; NoComparison>]
+type PostgresRenewedCredential = {
+    /// Obtains a fresh credential: the password sent to PostgreSQL. Called
+    /// as a new connection opens when no credential is held or the one held
+    /// is due for renewal; a blank answer is a failure.
+    Obtain: CancellationToken -> Task<string>
+    /// How long a credential is used after it is obtained. Set it inside the
+    /// credential's life: a credential is never used after this interval.
+    RenewalInterval: TimeSpan
+    /// After a failed attempt, how long new connections are refused before
+    /// `Obtain` is asked again.
+    FailureInterval: TimeSpan
+}
+
+/// How a store signs in to its database.
+[<RequireQualifiedAccess; NoEquality; NoComparison>]
+type PostgresSignIn =
+    /// As the connection string says, with its password where it carries one.
+    | ConnectionString
+    /// With the credential the host renews. The connection string carries no
+    /// password: one beside the credential is refused.
+    | RenewedCredential of PostgresRenewedCredential
+
+/// The deployment's selection of a sign-in, and the data source a store opens.
+[<RequireQualifiedAccess>]
+module PostgresSignIn =
+
+    /// The one description of a credential that cannot be had.
+    [<Literal>]
+    let CredentialUnavailable =
+        "The host's credential for the database could not be obtained or renewed. No connection is opened with an earlier credential or with a password; the next attempt is made after the failure interval."
+
+    /// Raised where the host's credential cannot be had. Its message is
+    /// `CredentialUnavailable` and nothing else: it carries no inner exception.
+    exception internal PostgresCredentialUnavailable with
+        override _.Message = CredentialUnavailable
+
+    /// The setting a deployment selects its sign-in with.
+    [<Literal>]
+    let Setting = ConfigKeys.Names.factStoreSignIn
+
+    /// The token selecting `PostgresSignIn.ConnectionString`, the default.
+    [<Literal>]
+    let ConnectionStringToken = "connection-string"
+
+    /// The token selecting `PostgresSignIn.RenewedCredential`.
+    [<Literal>]
+    let RenewedCredentialToken = "renewed-credential"
+
+    /// The sign-in `value` selects, `credential` serving a renewed one: unset
+    /// or blank selects the connection string. A token is read in any letter
+    /// case; any other value is an `Error` naming the setting and its tokens.
+    let select (value: string option) (credential: PostgresRenewedCredential) : Result<PostgresSignIn, string> =
+        match value |> Option.map _.Trim() |> Option.filter (fun v -> v <> "") with
+        | None -> Ok PostgresSignIn.ConnectionString
+        | Some v when v.Equals(ConnectionStringToken, StringComparison.OrdinalIgnoreCase) ->
+            Ok PostgresSignIn.ConnectionString
+        | Some v when v.Equals(RenewedCredentialToken, StringComparison.OrdinalIgnoreCase) ->
+            Ok(PostgresSignIn.RenewedCredential credential)
+        | Some v ->
+            Error(
+                sprintf
+                    "%s=%s is not a sign-in: expected %s or %s (case-insensitive)."
+                    Setting
+                    v
+                    ConnectionStringToken
+                    RenewedCredentialToken
+            )
+
+    /// The sign-in the deployment's `TOOLUP_FACT_STORE_SIGN_IN` selects, read
+    /// through the configuration seam, `credential` serving a renewed one.
+    let fromSetting (credential: PostgresRenewedCredential) : Result<PostgresSignIn, string> =
+        select (ConfigResolution.tryValue Setting) credential
+
+    /// The credential the data source signs in with, renewed as `credential`
+    /// says. One obtain at a time: concurrent opens wait for it.
+    type private Held(credential: PostgresRenewedCredential) =
+        let gate = new SemaphoreSlim(1, 1)
+        let mutable held: (string * DateTimeOffset) option = None
+        let mutable failedAt: DateTimeOffset option = None
+
+        member _.Get(cancel: CancellationToken) : Task<string> = task {
+            do! gate.WaitAsync cancel
+
+            try
+                let now = DateTimeOffset.UtcNow
+
+                match held with
+                | Some(secret, at) when now - at < credential.RenewalInterval -> return secret
+                | _ ->
+                    held <- None
+
+                    match failedAt with
+                    | Some at when now - at < credential.FailureInterval -> return raise PostgresCredentialUnavailable
+                    | _ ->
+                        let! obtained = task {
+                            try
+                                let! secret = credential.Obtain cancel
+                                return Option.ofObj secret |> Option.filter (String.IsNullOrWhiteSpace >> not)
+                            with
+                            | :? OperationCanceledException when cancel.IsCancellationRequested ->
+                                return raise (OperationCanceledException cancel)
+                            | _ -> return None
+                        }
+
+                        match obtained with
+                        | Some secret ->
+                            held <- Some(secret, DateTimeOffset.UtcNow)
+                            failedAt <- None
+                            return secret
+                        | None ->
+                            failedAt <- Some DateTimeOffset.UtcNow
+                            return raise PostgresCredentialUnavailable
+            finally
+                gate.Release() |> ignore
+        }
+
+    /// Whether `ex` is, or wraps, a credential that could not be had.
+    let rec internal isUnavailable (ex: exn) : bool =
+        match ex with
+        | PostgresCredentialUnavailable -> true
+        | :? AggregateException as a -> a.InnerExceptions |> Seq.exists isUnavailable
+        | null -> false
+        | _ -> not (isNull ex.InnerException) && isUnavailable ex.InnerException
+
+    /// What a store reports of `ex`: the fixed description when the
+    /// credential could not be had, else the exception's own message.
+    let internal describe (ex: exn) : string =
+        if isUnavailable ex then
+            CredentialUnavailable
+        else
+            ex.Message
+
+    /// Open a connection, raising a credential that cannot be had as
+    /// `PostgresCredentialUnavailable` alone, out of the driver's wrapping.
+    let internal openConnection (dataSource: NpgsqlDataSource) : Async<NpgsqlConnection> = async {
+        try
+            return! dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+        with ex when isUnavailable ex ->
+            return raise PostgresCredentialUnavailable
+    }
+
+    /// The data source a store opens from `connectionString` under `signIn`,
+    /// or the problem, never repeating the connection string. Under a renewed
+    /// credential a password or password file in the connection string is
+    /// refused, and nothing is built.
+    let internal dataSource (connectionString: string) (signIn: PostgresSignIn) : Result<NpgsqlDataSource, string> =
+        if String.IsNullOrWhiteSpace connectionString then
+            Error "The connection string is empty. Supply it from ISecretStore / configuration at compose time."
+        else
+            match signIn with
+            | PostgresSignIn.ConnectionString ->
+                try
+                    Ok(NpgsqlDataSource.Create connectionString)
+                with ex ->
+                    Error(sprintf "The connection string could not be parsed: %s" ex.Message)
+            | PostgresSignIn.RenewedCredential credential ->
+                let parsed =
+                    try
+                        Ok(NpgsqlConnectionStringBuilder connectionString)
+                    with ex ->
+                        Error(sprintf "The connection string could not be parsed: %s" ex.Message)
+
+                match parsed with
+                | Error problem -> Error problem
+                | Ok parsed when not (String.IsNullOrEmpty parsed.Password && String.IsNullOrEmpty parsed.Passfile) ->
+                    Error(
+                        sprintf
+                            "The connection string carries a password or a password file beside a renewed credential, and the two are not combined. Remove it from the connection string, or set %s to %s."
+                            Setting
+                            ConnectionStringToken
+                    )
+                | Ok _ when credential.RenewalInterval <= TimeSpan.Zero ->
+                    Error(sprintf "RenewalInterval is %O; it must be positive." credential.RenewalInterval)
+                | Ok _ when credential.FailureInterval <= TimeSpan.Zero ->
+                    Error(sprintf "FailureInterval is %O; it must be positive." credential.FailureInterval)
+                | Ok _ ->
+                    let held = Held credential
+                    let builder = NpgsqlDataSourceBuilder connectionString
+
+                    builder.UsePasswordProvider(
+                        (fun _ -> held.Get(CancellationToken.None).GetAwaiter().GetResult()),
+                        (fun _ cancel -> ValueTask<string>(held.Get cancel))
+                    )
+                    |> ignore
+
+                    Ok(builder.Build())
 
 /// The column filter one read applies. Every clause is optional and
 /// AND-combined; `scope` is not here because it is never optional.
@@ -1016,7 +1268,7 @@ type PostgresFactStore
 
     // One read-only round trip on a pooled connection.
     let withConnection (work: NpgsqlConnection -> Async<'T>) : Async<'T> = async {
-        use! conn = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+        use! conn = PostgresSignIn.openConnection dataSource
         return! work conn
     }
 
@@ -1941,7 +2193,7 @@ type PostgresFactStore
     let taintTableProbe =
         lazy
             (async {
-                use! conn = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+                use! conn = PostgresSignIn.openConnection dataSource
                 use cmd = command Sql.tableRegclass conn null
                 addText cmd "table" (table + "_taint")
                 let! result = cmd.ExecuteScalarAsync() |> Async.AwaitTask
@@ -1992,7 +2244,7 @@ type PostgresFactStore
             let! unindexed = queryPayloads (Sql.factsWithoutTaintNode table) (fun cmd -> addText cmd "scope" scopeId)
 
             if not (List.isEmpty unindexed) then
-                use! conn = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+                use! conn = PostgresSignIn.openConnection dataSource
                 use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
                 do! insertTaintNodes conn tx scopeId (DisclosureTaintIndex.deltaOfFacts unindexed)
                 do! tx.CommitAsync() |> Async.AwaitTask
@@ -2035,7 +2287,7 @@ type PostgresFactStore
     // facts and applies its head moves (`IndexDeltas`); the derivation is
     // the plan's alone, so a batch settles here exactly as there.
     let attemptWrite (scopeId: string) (request: WriteRequest) : Async<WritePlan> = async {
-        use! conn = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+        use! conn = PostgresSignIn.openConnection dataSource
         use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
 
         let addressed = request.Drafts
@@ -2486,7 +2738,7 @@ module PostgresFactStore =
             fail (
                 sprintf
                     "[PostgresFactStore] Cannot reach the configured PostgreSQL database: %s. The store is not composed — check the connection string, network reachability and credentials."
-                    ex.Message
+                    ((PostgresSignIn.describe ex).TrimEnd '.')
             )
 
         match options.SchemaMode with
@@ -2499,7 +2751,7 @@ module PostgresFactStore =
                 with ex ->
                     fail (
                         sprintf
-                            "[PostgresFactStore] Schema migration failed on `%s`: %s. Grant this role DDL rights on the target schema, or provision the table out of band (the DDL is in the companion README) and compose with SchemaMode = VerifyOnly."
+                            "[PostgresFactStore] Schema migration failed on `%s`: %s. Grant this role DDL rights on the target schema, or provision the table out of band (the DDL is in the companion README) and set TOOLUP_FACT_STORE_SCHEMA=verify-only (or compose with SchemaMode = VerifyOnly)."
                             (statement.Split '\n' |> Array.head)
                             ex.Message
                     )
@@ -2511,7 +2763,7 @@ module PostgresFactStore =
             if isNull result || result = box DBNull.Value then
                 fail (
                     sprintf
-                        "[PostgresFactStore] Table '%s' does not exist and SchemaMode = VerifyOnly. Provision it with the DDL in the companion README, or compose with SchemaMode = AutoMigrate."
+                        "[PostgresFactStore] Table '%s' does not exist and SchemaMode = VerifyOnly. Provision it with the DDL in the companion README, or set TOOLUP_FACT_STORE_SCHEMA=auto-migrate (or compose with SchemaMode = AutoMigrate) for a role that may change the schema."
                         options.Table
                 )
 
@@ -2549,7 +2801,7 @@ module PostgresFactStore =
                     with ex ->
                         fail (
                             sprintf
-                                "[PostgresFactStore] Schema migration failed on `%s`: %s. Grant this role DDL rights on the target schema, or add the columns out of band (the DDL is in the companion README) and compose with SchemaMode = VerifyOnly."
+                                "[PostgresFactStore] Schema migration failed on `%s`: %s. Grant this role DDL rights on the target schema, or add the columns out of band (the DDL is in the companion README) and set TOOLUP_FACT_STORE_SCHEMA=verify-only (or compose with SchemaMode = VerifyOnly)."
                                 statement
                                 ex.Message
                         )
@@ -2607,10 +2859,13 @@ module PostgresFactStore =
 
         new PostgresFactStore(dataSource, options, events, registry, clock, false, spanBounded, rowColumns)
 
-    /// Build a store from a connection string. The store owns the pooled
-    /// `NpgsqlDataSource` it creates and disposes it with itself.
-    let create
+    /// Build a store from a connection string, signing in as `signIn` says.
+    /// The store owns the pooled `NpgsqlDataSource` it creates and disposes it
+    /// with itself. Under a renewed credential, a connection string carrying
+    /// a password is refused before anything is built.
+    let createWithSignIn
         (connectionString: string)
+        (signIn: PostgresSignIn)
         (options: PostgresFactStoreOptions)
         (events: IEventStore)
         (registry: Grounding.IMetricRegistry option)
@@ -2618,15 +2873,10 @@ module PostgresFactStore =
         : PostgresFactStore =
         validateOrFail options
 
-        if String.IsNullOrWhiteSpace connectionString then
-            fail
-                "[PostgresFactStore] The connection string is empty. Supply it from ISecretStore / configuration at compose time."
-
         let dataSource =
-            try
-                NpgsqlDataSource.Create connectionString
-            with ex ->
-                fail (sprintf "[PostgresFactStore] The connection string could not be parsed: %s" ex.Message)
+            match PostgresSignIn.dataSource connectionString signIn with
+            | Ok dataSource -> dataSource
+            | Error problem -> fail ("[PostgresFactStore] " + problem)
 
         let spanBounded, rowColumns =
             try
@@ -2636,6 +2886,18 @@ module PostgresFactStore =
                 reraise ()
 
         new PostgresFactStore(dataSource, options, events, registry, clock, true, spanBounded, rowColumns)
+
+    /// Build a store from a connection string, signing in as it says. The
+    /// store owns the pooled `NpgsqlDataSource` it creates and disposes it
+    /// with itself.
+    let create
+        (connectionString: string)
+        (options: PostgresFactStoreOptions)
+        (events: IEventStore)
+        (registry: Grounding.IMetricRegistry option)
+        (clock: unit -> DateTime)
+        : PostgresFactStore =
+        createWithSignIn connectionString PostgresSignIn.ConnectionString options events registry clock
 
 /// The `PostgresFactStore` a composition composed, built on first use, and
 /// whether the composed fact store serves facts from it, whatever decorates
@@ -2686,8 +2948,17 @@ module PostgresFactStoreCompose =
     /// }
     /// |> ServerApp.run
     /// ```
-    let withPostgresFactStore
+    ///
+    /// The store signs in as `signIn` says: `PostgresSignIn.fromSetting`
+    /// reads the deployment's selection, so one composition signs in with a
+    /// password in one deployment and with a renewed credential in another.
+    /// Its schema mode is the one `TOOLUP_FACT_STORE_SCHEMA` selects where the
+    /// deployment sets it (`PostgresFactSchemaMode.fromSetting`), read as the
+    /// store is built, and otherwise the one `options` names; a value that
+    /// selects neither refuses the build before any statement is issued.
+    let withPostgresFactStoreSignIn
         (connectionString: string)
+        (signIn: PostgresSignIn)
         (options: PostgresFactStoreOptions)
         (app: ServerApp)
         : ServerApp =
@@ -2700,13 +2971,19 @@ module PostgresFactStoreCompose =
             services.AddSingleton<PostgresFactStoreServed>(
                 Func<IServiceProvider, PostgresFactStoreServed>(fun sp ->
                     PostgresFactStoreServed(fun () ->
+                        let options =
+                            match PostgresFactSchemaMode.fromSetting options.SchemaMode with
+                            | Ok mode -> { options with SchemaMode = mode }
+                            | Error problem -> raise (PostgresFactStoreException("[PostgresFactStore] " + problem))
+
                         let registry =
                             match sp.GetService(typeof<Grounding.IMetricRegistry>) with
                             | :? Grounding.IMetricRegistry as r -> Some r
                             | _ -> None
 
-                        PostgresFactStore.create
+                        PostgresFactStore.createWithSignIn
                             connectionString
+                            signIn
                             options
                             (sp.GetRequiredService<IEventStore>())
                             registry
@@ -2727,3 +3004,11 @@ module PostgresFactStoreCompose =
             |> ServerApp.addContribution (
                 Contribution.service (ComponentId.forCompanionSlot "ToolUp.FactStores.Postgres") register
             )
+
+    /// `withPostgresFactStoreSignIn` signing in as the connection string says.
+    let withPostgresFactStore
+        (connectionString: string)
+        (options: PostgresFactStoreOptions)
+        (app: ServerApp)
+        : ServerApp =
+        withPostgresFactStoreSignIn connectionString PostgresSignIn.ConnectionString options app

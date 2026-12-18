@@ -1385,6 +1385,7 @@ let private declaredPageNoted (acceptLanguage: string option) : NarrativeDocumen
         Capture = None
         Body = fun _ document -> Narrative document
         PublishingPrincipal = Some "svc-publisher"
+        Listing = None
     }
 
     match

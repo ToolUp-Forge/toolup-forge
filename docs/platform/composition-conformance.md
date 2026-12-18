@@ -77,6 +77,41 @@ the fingerprint must answer a string for one key and the verifier must be built 
 or a verifier that reads keys from elsewhere fails it. Binding the member was a binding change, not a profile version
 event.
 
+**A latest page's list.** A `latest` entry's `recent` (§P3.4, 8.20) is bound to `ServedNarrative.Listing` in
+`ToolUp.PublicRendering`, an option of the `NarrativeListing` whose `Bound` is the count, and the registry's ceiling of
+50 is held to `NarrativeListing.Ceiling`. The surface check executes §P4.128 over the vectors and holds the binding,
+so a member that is not an option of the listing, or a ceiling that differs from the registry's, fails it. What the
+vectors cannot show is what a reader is listed: that the list goes through the audience and publication reads the
+page's narrative goes through, that a narrative of another scope or another run is neither listed nor counted, that a
+refused reader is read and recorded nothing, and that the read costs the bound. Those are runtime properties, and the
+declared-page tests of the Platform pack hold them against a store, not against the profile.
+
+**The fact stores' sign-in.** `TOOLUP_FACT_STORE_SIGN_IN` (§P9.2, 8.21) is a setting of the environment profile, held to
+forge's configuration registry like every other: its rule's tokens are the key's, and the host refuses to start on any
+other value. The `FactStoreBackend` and `modelledFacts.backend` bindings name the sign-in builders, and the surface
+check holds that each exists. What the profile cannot show is how a renewed credential behaves: that both stores read
+and write with it and no password, sign in with the renewed credential after a renewal, refuse by one fixed description
+and never fall back when a renewal fails, refuse a password beside the credential, and leave the credential in no log,
+error, metric or audit record. The sign-in tests of the Platform pack hold those against a live database.
+
+**The fact stores' schema mode.** `TOOLUP_FACT_STORE_SCHEMA` (§P9.2, 8.22) is held to the registry the same way, and the
+surface check reads the start's rule admission for it and for the sign-in alone, so every other setting's rule is still
+held to the reader that consumes it. What the profile cannot show is that `verify-only` changes nothing: that both
+stores start on a provisioned schema as a role with no schema rights, under either sign-in, read and write, refuse a
+missing table at start by name, and issue no statement that changes the schema at start, at first use, on a read or on
+a write. The schema-mode tests of the Platform pack record every statement the driver traces for that role and hold it.
+
+**A model the deployment hosts itself.** A `selfHostedModel` (§P3.29, 8.23) is held to the provider it reduces to: the
+surface check builds `SelfHostedSettings` from each vector's declaration through the binding and runs
+`SelfHostedSettings.validate` over them, so a vector's address or model is refused exactly when the provider refuses it,
+and a start's address setting is read from the vector's environment as a host reads it. It also holds the selector in
+both directions: the self-hosted vector demands everything its vendor twin demands but the inference service, and its
+twin, the same vector with the declaration removed, and a vendor selection beside a declaration each still demand it.
+What the profile cannot show is the provider's behaviour on the wire: that every call goes to the declared address and
+follows no redirect, that an answer naming another model is refused, that no text leaves in an error, and that an absent
+key fails the readiness probe. The provider's own test pack holds those against a stub server. Nothing shows which
+weights a server loads, and the profile says so.
+
 ## Conformance is a test-time property
 
 No `ToolUp.*` package references the specification, the profile or the pinned vectors, and nothing in `spec/` is

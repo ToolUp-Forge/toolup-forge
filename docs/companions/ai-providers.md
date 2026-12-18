@@ -12,6 +12,7 @@ For full details on the `IAIProvider` contract, agent loop, system-prompt compos
 | `ToolUp.AIProviders.OpenAI` | OpenAI | `gpt-4o` (configurable) |
 | `ToolUp.AIProviders.Gemini` | Google | `models/gemini-2.5-flash` (configurable) |
 | `ToolUp.AIProviders.Microsoft365Copilot` | Microsoft 365 Copilot (Work IQ Chat API) | none — Copilot chooses its own model |
+| `ToolUp.AIProviders.SelfHosted` | a chat-completions server the deployment runs itself | none — the settings name it |
 
 Claude, OpenAI and Gemini are BYOK-capable — API keys resolved per call from `ISecretStore`, never hardcoded. Microsoft 365 Copilot takes no key: it acts as the signed-in user (see [its section](#toolupaiprovidersmicrosoft365copilot-microsoft-365-copilot)).
 
@@ -207,6 +208,54 @@ let copilot = createWithTokenSource userToken options
 With an `Azure.Core` credential that yields a user token, such as `OnBehalfOfCredential`, use `createWithOptions credential options` instead. The provider requests `WorkIQAskScope` from it. For the BYOK factory, `createWithAccessTokenAndModel` fits the `apiKey -> model -> IAIProvider` builder shape; a Work IQ token expires after about an hour, so prefer a credential or a token source in a deployment. `descriptor` is the provider's `AIProviderDescriptor`.
 
 Options: `withBaseUrl` selects the `/beta` route, `withTimeZone` sets the required `locationHint`, `withWebSearch` toggles web grounding, and `withFiles` adds OneDrive or SharePoint file URIs as context on every call.
+
+### `ToolUp.AIProviders.SelfHosted` (a model the deployment hosts itself)
+
+Calls a chat-completions server the deployment runs itself (vLLM, llama.cpp's `llama-server`, Ollama and others that speak the OpenAI chat-completions format), so the text of a conversation goes to a model the deployment controls and to nothing else. It knows no address and no model of its own: both are settings, and settings that are missing or malformed are refused by name when the provider is built.
+
+```fsharp skip=fragment
+open SelfHostedProvider
+
+let settings = {
+    SelfHostedSettings.create "http://10.0.4.20:8000" "llama-3.1-8b-instruct" with
+        KeySecret = Some "MODEL_SERVER_KEY"     // optional: read from the secret store, sent as a bearer token
+        Abilities = { SelfHostedAbilities.none with Streaming = true; ConstrainedAnswers = true }
+}
+
+let provider =
+    match SelfHostedProvider.create secretStore settings with
+    | Ok provider -> provider
+    | Error refusals -> failwith (refusals |> List.map SelfHostedSettingError.describe |> String.concat " ")
+
+let factory = DefaultAIProviderFactory.singleProvider (SelfHostedProvider.descriptor settings) provider
+let probe = SelfHostedProviderHealth.create secretStore settings   // GET /v1/models; sends no prompt
+```
+
+What the settings admit:
+- `Address` is the server's root URL; calls go to `{Address}/v1/chat/completions` and the probe to `{Address}/v1/models`. It is refused with credentials, a query or a fragment in it, or on a link-local, cloud-metadata, multicast, broadcast, reserved or transition address. Plain `http` is admitted only to a loopback, private (RFC 1918), shared (RFC 6598) or unique-local address, to `localhost`, or to a single-label host name such as a container's service name: the text then stays on the host or the deployment's own network. Any other host needs `https`, because a dotted name can resolve anywhere.
+- `Model` is the name the server reports for the model. It is required, and no other model is served: a per-call override naming another model is served on this one and reported as `OverrideFellBack`.
+- `Abilities` states what the server does: `Tools`, `Vision`, `ConstrainedAnswers` and `Streaming`, each off unless it is set. The provider's capabilities are exactly these; prompt caching and triage are never claimed. Tools sent to a server not stated to take them, or an image to one not stated to see, are refused before anything is sent. With `Streaming` off, a call that asks for a stream is answered whole and the stream callback is not called.
+
+What it refuses:
+- **Redirects and proxies.** Its client follows no redirect and uses no proxy, and goes through the egress policy on the `AIProvider` surface. A redirect is a `PermanentClient` error with the redirect's status, and the address it names receives nothing.
+- **Text in an error.** Every failure carries a status and a fixed description, never the server's reply body, the part of a stream that arrived, or an exception's message. A stream that stops before its finish is `StreamingAborted` with no partial text; the text already forwarded reached the stream callback, which is the caller's.
+- **An answer outside its schema.** `SendStructuredMessage` sends the schema as `response_format` when `ConstrainedAnswers` is stated, and as an instruction in the system prompt otherwise, and checks the answer against it either way. An answer that does not fit is `SchemaUnsupported("structured-output", …)` naming where it first fails, by the schema's own property names and array indices, without quoting it. The check covers `type` (one name or several), `properties`, `required`, `additionalProperties` as `true` or `false`, `items` as one schema, and `enum`; `title`, `description`, `$schema`, `$id`, `$comment`, `default` and `examples` are read as annotations. A schema using any other keyword (`oneOf`, `$ref`, `pattern`, `minimum`, `format`, …) is refused as `SchemaUnsupported(<keyword>, …)` before anything is sent.
+- **Another model's answer.** The server must report which model answered, and it must be `Model`, compared exactly. A reply that names another model, or none, is a `MalformedResponse`; a stream that names another model forwards nothing more. The served model in `SendMessageWith`'s outcome is the server's own report.
+
+Running it so that nothing leaves: install an egress policy that admits only the model server's origin for every component an AI call can run as: the platform component, which an unclaimed call is attributed to, and each module that claims its own. Under `EgressPolicy.bind false` a component with no declared grant is unrestricted, so declare one for each.
+
+```fsharp skip=fragment
+EgressEnforcement.install (
+    EgressPolicy.bind false (Some(Map.ofList [ EgressPolicy.platformComponent, EgressGrant.ofOrigins [ "http://10.0.4.20:8000" ] ]))
+)
+```
+
+What it does not prove:
+- **Which weights answered.** The model name is the server's own word. It shows the server is configured as declared; it proves nothing about the weights it loaded.
+- **What the server does with the text.** The provider controls where the text goes, not what the server logs, stores or forwards. A server that is itself configured to call out is outside this provider's reach.
+- **What a host does with an answer.** The guarantees cover what this package sends, returns and reports; logging a reply after it is returned is the host's act.
+
+Server notes: `llama-server` reports the model file's path as the model's id unless `--alias` names it, so set an alias and use it as `Model`; it needs `--jinja` for tool calls. vLLM reports the name given by `--served-model-name`, and checks `--api-key` on its `/v1` routes. A server that does not send `usage` leaves `Usage` as `None`.
 
 ## Using multiple providers
 

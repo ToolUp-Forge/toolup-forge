@@ -1,6 +1,6 @@
 # forge composition profile
 
-This folder publishes **forge's composition profile**, `server-app-host` 8.18: the vocabulary a composition carries when
+This folder publishes **forge's composition profile**, `server-app-host` 8.23: the vocabulary a composition carries when
 forge is the evaluator it reduces to. It is a profile of the
 [App-composition wire specification](https://github.com/Fuaran-Build/fuaran-app-composition-specification), format
 version 1, which registers it in its §8.5 and names this folder as its home. forge is the evaluator Fuaran app
@@ -102,6 +102,25 @@ with no record, and refuses any other start. Every 8.16 composition is unchanged
 a reader role with the publishing scope it is read for. A narrative citing it may serve a `publication` page only when
 every reader of the page is named for the page's scope, and naming a reader admits it to no retrieval. Every 8.17
 composition is unchanged.
+8.19 lets a host start with an email sink its deployment has not set up: with none of the sink's settings set it
+starts, says mail is not configured, reports the sink degraded and refuses every email by naming the settings; a partly
+set sink is still refused at start, by name. The environment profile's data changes four settings' `whenUnset` and
+nothing else. Every 8.18 composition is unchanged.
+8.20 lets a narrative's latest page list the run's recent narratives (`recent` on a `latest` entry of `pages`), at most
+a bound from 1 to 50, newest first, each leading to its dated page or, failing one, its permalink page. The list is read
+through the gates that decide the narrative the page serves, at the bound's cost, and lists nothing a reader may not
+see. Every 8.19 composition is unchanged.
+8.21 lets a deployment sign the PostgreSQL fact stores in with a credential its host renews, with no password anywhere:
+`TOOLUP_FACT_STORE_SIGN_IN` selects `connection-string`, the default, or `renewed-credential`, and carries the relational
+store's demand. No composition changes.
+8.22 lets a deployment run the PostgreSQL fact stores with a database role that holds no schema rights:
+`TOOLUP_FACT_STORE_SCHEMA` selects `auto-migrate`, the default, or `verify-only`, under which neither store changes the
+schema, and carries the relational store's demand beside the sign-in. No composition changes.
+8.23 lets a composition declare a model its deployment hosts itself (`selfHostedModel`, on an `aiProvider` selection):
+the server's address or the setting that carries it, the model's name, the SHA-256 digest of its weights, and the
+secret its key is held under, named and never valued. Such a composition demands no inference service, composes no
+other model provider and carries no funding; its host calls the declared address only and refuses an answer from
+another model. Every 8.22 composition is unchanged.
 
 ## Licence
 
