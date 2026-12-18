@@ -308,7 +308,7 @@ type PostgresModelledFactStore
     // One publish, one transaction. `Error` before the commit rolls back
     // everything this publish wrote.
     let publish (scopeId: string) (total: int) (prepared: ModelledFactPublish.Prepared list) = async {
-        use! conn = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+        use! conn = PostgresSignIn.openConnection dataSource
         use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
 
         let! stored = storedUnder conn tx scopeId (prepared |> List.map _.Fact.ModelledFactId)
@@ -385,7 +385,7 @@ type PostgresModelledFactStore
                 return Ok None
             else
                 try
-                    use! conn = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+                    use! conn = PostgresSignIn.openConnection dataSource
                     let! stored = storedUnder conn null scope.ScopeId [ modelledFactId ]
                     return Ok(List.tryHead stored)
                 with
@@ -395,7 +395,7 @@ type PostgresModelledFactStore
 
         member _.Query(scope: ResolvedScope, query: ModelledFactQuery) = async {
             try
-                use! conn = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+                use! conn = PostgresSignIn.openConnection dataSource
                 use cmd = command (ModelledFactSql.select table query) conn null
                 addText cmd "scope" scope.ScopeId
                 bindQuery cmd query
@@ -436,7 +436,7 @@ module PostgresModelledFactStore =
             fail (
                 sprintf
                     "[PostgresModelledFactStore] Cannot reach the configured PostgreSQL database: %s. The store is not composed — check the connection string, network reachability and credentials."
-                    ex.Message
+                    ((PostgresSignIn.describe ex).TrimEnd '.')
             )
 
         // A table that exists is checked BEFORE any statement runs against it,
@@ -466,14 +466,14 @@ module PostgresModelledFactStore =
                 with ex ->
                     fail (
                         sprintf
-                            "[PostgresModelledFactStore] Schema migration failed on `%s`: %s. Grant this role DDL rights on the target schema, or provision the table out of band (ModelledFactSql.migration, also in the companion README) and compose with SchemaMode = VerifyOnly."
+                            "[PostgresModelledFactStore] Schema migration failed on `%s`: %s. Grant this role DDL rights on the target schema, or provision the table out of band (ModelledFactSql.migration, also in the companion README) and set TOOLUP_FACT_STORE_SCHEMA=verify-only (or compose with SchemaMode = VerifyOnly)."
                             (statement.Split '\n' |> Array.head)
                             ex.Message
                     )
         | VerifyOnly when absent ->
             fail (
                 sprintf
-                    "[PostgresModelledFactStore] Table '%s' does not exist and SchemaMode = VerifyOnly. Provision it with ModelledFactSql.migration (also in the companion README), or compose with SchemaMode = AutoMigrate."
+                    "[PostgresModelledFactStore] Table '%s' does not exist and SchemaMode = VerifyOnly. Provision it with ModelledFactSql.migration (also in the companion README), or set TOOLUP_FACT_STORE_SCHEMA=auto-migrate (or compose with SchemaMode = AutoMigrate) for a role that may change the schema."
                     options.Table
             )
         | VerifyOnly -> ()
@@ -493,25 +493,23 @@ module PostgresModelledFactStore =
         probeAndMigrate dataSource options
         new PostgresModelledFactStore(dataSource, options, events, clock, false)
 
-    /// Build a store from a connection string. The store owns the pooled data
-    /// source it creates and disposes it with itself.
-    let create
+    /// Build a store from a connection string, signing in as `signIn` says.
+    /// The store owns the pooled data source it creates and disposes it with
+    /// itself. Under a renewed credential, a connection string carrying a
+    /// password is refused before anything is built.
+    let createWithSignIn
         (connectionString: string)
+        (signIn: PostgresSignIn)
         (options: PostgresModelledFactStoreOptions)
         (events: IEventStore)
         (clock: unit -> DateTime)
         : PostgresModelledFactStore =
         validateOrFail options
 
-        if String.IsNullOrWhiteSpace connectionString then
-            fail
-                "[PostgresModelledFactStore] The connection string is empty. Supply it from ISecretStore / configuration at compose time."
-
         let dataSource =
-            try
-                NpgsqlDataSource.Create connectionString
-            with ex ->
-                fail (sprintf "[PostgresModelledFactStore] The connection string could not be parsed: %s" ex.Message)
+            match PostgresSignIn.dataSource connectionString signIn with
+            | Ok dataSource -> dataSource
+            | Error problem -> fail ("[PostgresModelledFactStore] " + problem)
 
         try
             probeAndMigrate dataSource options
@@ -520,6 +518,17 @@ module PostgresModelledFactStore =
             reraise ()
 
         new PostgresModelledFactStore(dataSource, options, events, clock, true)
+
+    /// Build a store from a connection string, signing in as it says. The
+    /// store owns the pooled data source it creates and disposes it with
+    /// itself.
+    let create
+        (connectionString: string)
+        (options: PostgresModelledFactStoreOptions)
+        (events: IEventStore)
+        (clock: unit -> DateTime)
+        : PostgresModelledFactStore =
+        createWithSignIn connectionString PostgresSignIn.ConnectionString options events clock
 
 /// Composition for `PostgresModelledFactStore`.
 [<RequireQualifiedAccess>]
@@ -546,8 +555,15 @@ module PostgresModelledFactStoreCompose =
     /// |> PostgresModelledFactStoreCompose.withPostgresModelledFactStore connectionString PostgresModelledFactStoreOptions.defaults
     /// |> ServerApp.run
     /// ```
-    let withPostgresModelledFactStore
+    ///
+    /// The store signs in as `signIn` says: `PostgresSignIn.fromSetting`
+    /// reads the deployment's selection, the observed store's too. So does
+    /// `PostgresFactSchemaMode.fromSetting`: where the deployment sets
+    /// `TOOLUP_FACT_STORE_SCHEMA`, the store runs in the mode it selects, read
+    /// as the store is built, and otherwise in the one `options` names.
+    let withPostgresModelledFactStoreSignIn
         (connectionString: string)
+        (signIn: PostgresSignIn)
         (options: PostgresModelledFactStoreOptions)
         (app: ServerApp)
         : ServerApp =
@@ -556,8 +572,15 @@ module PostgresModelledFactStoreCompose =
 
             services.AddSingleton<IModelledFactStore>(
                 Func<IServiceProvider, IModelledFactStore>(fun sp ->
-                    PostgresModelledFactStore.create
+                    let options =
+                        match PostgresFactSchemaMode.fromSetting options.SchemaMode with
+                        | Ok mode -> { options with SchemaMode = mode }
+                        | Error problem ->
+                            raise (PostgresModelledFactStoreException("[PostgresModelledFactStore] " + problem))
+
+                    PostgresModelledFactStore.createWithSignIn
                         connectionString
+                        signIn
                         options
                         (sp.GetRequiredService<IEventStore>())
                         (fun () -> DateTime.UtcNow)
@@ -565,3 +588,12 @@ module PostgresModelledFactStoreCompose =
             )
 
         app |> ServerApp.addContribution (Contribution.service owner register)
+
+    /// `withPostgresModelledFactStoreSignIn` signing in as the connection
+    /// string says.
+    let withPostgresModelledFactStore
+        (connectionString: string)
+        (options: PostgresModelledFactStoreOptions)
+        (app: ServerApp)
+        : ServerApp =
+        withPostgresModelledFactStoreSignIn connectionString PostgresSignIn.ConnectionString options app

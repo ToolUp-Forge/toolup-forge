@@ -3,6 +3,56 @@
 # Do not edit by hand. Drift in EITHER direction fails the gate (Phase 618): a
 # removal is breaking and must be reviewed; an addition is non-breaking but must
 # still be folded into this file in the same PR.
+ToolUp.Platform.Infra.AddressClass (class)
+ToolUp.Platform.Infra.AddressClass.Broadcast : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass.CloudMetadata : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass.IsBroadcast : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.IsCloudMetadata : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.IsLinkLocal : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.IsLoopback : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.IsMulticast : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.IsPrivateNetwork : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.IsPublic : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.IsReserved : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.IsSharedAddressSpace : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.IsSiteLocal : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.IsTransitionTunnel : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.IsUniqueLocal : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.IsUnknownFamily : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.IsUnspecified : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.LinkLocal : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass.Loopback : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass.Multicast : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass.PrivateNetwork : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass.Public : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass.Reserved : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass.SharedAddressSpace : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass.SiteLocal : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass.Tag : System.Int32 { get }
+ToolUp.Platform.Infra.AddressClass.TransitionTunnel : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass.UniqueLocal : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass.UnknownFamily : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass.Unspecified : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass+Tags (class)
+ToolUp.Platform.Infra.AddressClass+Tags.Broadcast : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClass+Tags.CloudMetadata : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClass+Tags.LinkLocal : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClass+Tags.Loopback : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClass+Tags.Multicast : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClass+Tags.PrivateNetwork : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClass+Tags.Public : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClass+Tags.Reserved : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClass+Tags.SharedAddressSpace : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClass+Tags.SiteLocal : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClass+Tags.TransitionTunnel : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClass+Tags.UniqueLocal : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClass+Tags.UnknownFamily : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClass+Tags.Unspecified : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClassModule (class)
+ToolUp.Platform.Infra.AddressClassModule.classify(System.Net.IPAddress) : ToolUp.Platform.Infra.AddressClass
+ToolUp.Platform.Infra.AddressClassModule.firstNonPublic(System.Collections.Generic.IEnumerable`1[System.Net.IPAddress]) : Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[System.Net.IPAddress, ToolUp.Platform.Infra.AddressClass]]
+ToolUp.Platform.Infra.AddressClassModule.isPublic(ToolUp.Platform.Infra.AddressClass) : System.Boolean
+ToolUp.Platform.Infra.AddressClassModule.label(ToolUp.Platform.Infra.AddressClass) : System.String
 ToolUp.Platform.Infra.AlertRuleEngine (class)
 ToolUp.Platform.Infra.AlertRuleEngine.advance(ToolUp.Platform.AlertRule, ToolUp.Platform.Infra.AlertRuleEngine+RuleState, Microsoft.FSharp.Core.FSharpOption`1[System.Boolean], System.DateTime) : System.Tuple`2[ToolUp.Platform.Infra.AlertRuleEngine+RuleState, System.Boolean]
 ToolUp.Platform.Infra.AlertRuleEngine.buildNotifications(ToolUp.Platform.AlertRule) : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, ToolUp.Platform.Notification]]

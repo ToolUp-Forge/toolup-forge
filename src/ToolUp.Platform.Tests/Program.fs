@@ -174,6 +174,8 @@ let private registeredTests =
         PostgresFactStoreTests.offlineTests
         PostgresFactStoreTests.tests
         PostgresFactStoreTests.taintRekeyTests
+        PostgresFactStoreTests.signInTests
+        PostgresFactStoreTests.schemaModeTests
         ModelledFactStoreTests.tests
         ModelledFactStoreTests.liveListTests
         TransactionalDispatcherTests.tests
@@ -789,6 +791,7 @@ let private registeredTests =
         NarrativeDoorConsistencyTests.tests
         FactStorageJsonDecodeTests.tests
         FactStorageJsonDecodeTests.legacyTests
+        WebhookDeliveryPinTests.tests
     ]
 
 let private deliberatelyUnregistered: TestRegistrationGuard.Exemption list = []

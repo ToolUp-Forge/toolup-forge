@@ -9,6 +9,7 @@ ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpNotificationSink..ctor(ToolU
 ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpNotificationSinkModule (class)
 ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpNotificationSinkModule.create(ToolUp.Platform.Jobs.INotificationAddressBook, ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSettings, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ILogger]) : ToolUp.Platform.Jobs.INotificationSink
 ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpNotificationSinkModule.fromEnv(ToolUp.Platform.Jobs.INotificationAddressBook, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ILogger]) : ToolUp.Platform.Jobs.INotificationSink
+ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpNotificationSinkModule.ofSetup(ToolUp.Platform.Jobs.INotificationAddressBook, ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSetup, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ILogger]) : ToolUp.Platform.Jobs.INotificationSink
 ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSettings (class)
 ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSettings..ctor(System.String, System.Int32, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], System.Boolean, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String])
 ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSettings.DefaultFromAddress : System.String { get }
@@ -20,10 +21,26 @@ ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSettings.UseTls : System.Boo
 ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSettings.Username : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSettingsModule (class)
 ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSettingsModule.fromEnv() : ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSettings
+ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSettingsModule.read(Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String]]) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSetup, System.String]
+ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSetup (class)
+ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSetup.IsConfigured : System.Boolean { get }
+ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSetup.IsUnconfigured : System.Boolean { get }
+ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSetup.Tag : System.Int32 { get }
+ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSetup+Configured (class)
+ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSetup+Configured.settings : ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSettings { get }
+ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSetup+Tags (class)
+ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSetup+Tags.Configured : System.Int32 (literal)
+ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSetup+Tags.Unconfigured : System.Int32 (literal)
+ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSetup+Unconfigured (class)
+ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSetup+Unconfigured.missing : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSetupModule (class)
+ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSetupModule.fromEnv() : ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSetup
 ToolUp.Platform.NotificationChannels.Email.SmtpHealth (class)
 ToolUp.Platform.NotificationChannels.Email.SmtpHealth.create(ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSettings) : ToolUp.Platform.HealthChecks+IHealthCheck
+ToolUp.Platform.NotificationChannels.Email.SmtpHealth.ofSetup(ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSetup) : ToolUp.Platform.HealthChecks+IHealthCheck
 ToolUp.Platform.NotificationChannels.Email.SmtpHealth+SmtpNotificationSinkHealthCheck (class)
 ToolUp.Platform.NotificationChannels.Email.SmtpHealth+SmtpNotificationSinkHealthCheck..ctor(ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSettings)
 ToolUp.Platform.NotificationChannels.Email.SmtpValidator (class)
 ToolUp.Platform.NotificationChannels.Email.SmtpValidator.create(ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSettings) : ToolUp.Platform.ConfigValidation+IConfigValidator
 ToolUp.Platform.NotificationChannels.Email.SmtpValidator.fromEnv() : ToolUp.Platform.ConfigValidation+IConfigValidator
+ToolUp.Platform.NotificationChannels.Email.SmtpValidator.ofSetup(ToolUp.Platform.NotificationChannels.Email.Smtp+SmtpSetup) : ToolUp.Platform.ConfigValidation+IConfigValidator

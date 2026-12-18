@@ -1,4 +1,4 @@
-# SMTP transactional notification sink (Phase 6f)
+# SMTP transactional notification sink
 
 The SDK-default email backend. Implements `INotificationSink` over
 [MailKit](https://github.com/jstedfast/MailKit) — MIT-licensed, no
@@ -42,6 +42,31 @@ Two paths:
    |> ServerApp.withTransactionalSink smtpSink
    |> ServerApp.run
    ```
+
+## Starting before mail is set up
+
+`SmtpSettings.fromEnv ()` throws when the host, port or sender is unset.
+A host that may start before its deployment has set up mail reads
+`SmtpSetup.fromEnv ()` instead:
+
+- **none of the `TOOLUP_SMTP_*` variables set** — `Unconfigured`. The
+  host starts; the sink refuses every email as `PermanentFailure` naming
+  `TOOLUP_SMTP_HOST`, `TOOLUP_SMTP_PORT` and `TOOLUP_SMTP_FROM` (recorded
+  as `NotificationDeliveryFailed`, never as sent); the health probe
+  reports `Degraded`; and the start-up check is one warning line.
+- **some set, one of those three missing, or an unreadable port** — it
+  raises at start, naming each. Nothing is defaulted.
+- **all set** — `Configured`, exactly as `create` builds.
+
+```fsharp skip=fragment
+let setup = SmtpSetup.fromEnv ()
+
+ServerApp.empty
+|> ServerApp.withTransactionalSink (SmtpNotificationSink.ofSetup addressBook setup (Some logger))
+|> ServerApp.withHealthCheck (SmtpHealth.ofSetup setup)
+|> ServerApp.withConfigValidator (SmtpValidator.ofSetup setup)
+|> ServerApp.run
+```
 
 ## Failure classification
 

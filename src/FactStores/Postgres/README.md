@@ -17,7 +17,8 @@ scope and refuses above 300,000, naming this package.
 
 - PostgreSQL 13 or later (any build; no extension is needed).
 - A role with DDL rights on the target schema for `AutoMigrate`, or a table
-  provisioned from the DDL below for `VerifyOnly`.
+  provisioned from the DDL below for `VerifyOnly`, which a role with no schema
+  rights runs (see [The schema mode](#the-schema-mode)).
 
 ## Composition
 
@@ -55,9 +56,111 @@ deferred failure on the first read of a live request.
 | Option | Default | Meaning |
 |---|---|---|
 | `Table` | `toolup_facts` | Plain SQL identifier, at most 48 characters |
-| `SchemaMode` | `AutoMigrate` | `AutoMigrate` issues the idempotent DDL; `VerifyOnly` refuses a missing table |
+| `SchemaMode` | `AutoMigrate` | `AutoMigrate` issues the idempotent DDL; `VerifyOnly` refuses a missing table and changes no schema. In the compose steps `TOOLUP_FACT_STORE_SCHEMA`, where set, decides it ([The schema mode](#the-schema-mode)) |
 | `CommandTimeoutSeconds` | `0` | `0` inherits the data source's timeout; the start-up migration runs with none |
 | `MaxWriteAttempts` | `5` | Attempts for a write that loses a race to a concurrent writer |
+
+## Signing in with a credential the host renews
+
+Some databases admit a short-lived credential in place of a stored password: the host obtains it from whatever
+identity service its deployment trusts, and obtains a fresh one before the old one lapses. Both stores sign in that way
+when they are given a `PostgresSignIn.RenewedCredential`. This package obtains no credential itself and depends on no
+identity service: the host supplies the function that does.
+
+```fsharp skip=fragment
+// The host's own function: it asks the deployment's identity service for a
+// database credential. Nothing in this package knows which service that is.
+let obtain (cancel: CancellationToken) : Task<string> = identityClient.GetDatabaseCredentialAsync cancel
+
+let credential: PostgresRenewedCredential = {
+    Obtain = obtain
+    RenewalInterval = TimeSpan.FromMinutes 30.  // inside the credential's life
+    FailureInterval = TimeSpan.FromSeconds 15.  // how long new connections are refused after a failed attempt
+}
+
+// No password in the connection string: the credential is the password.
+let connectionString = "Host=db.internal;Database=facts;Username=fact-writer;SSL Mode=VerifyFull"
+
+let signIn =
+    match PostgresSignIn.fromSetting credential with
+    | Ok signIn -> signIn
+    | Error problem -> failwith problem
+
+ServerApp.empty
+|> ServerApp.withStorage blob
+|> FactsCompose.withOptions FactsComposeOptions.defaults
+|> PostgresFactStoreCompose.withPostgresFactStoreSignIn connectionString signIn PostgresFactStoreOptions.defaults
+|> PostgresModelledFactStoreCompose.withPostgresModelledFactStoreSignIn
+    connectionString
+    signIn
+    PostgresModelledFactStoreOptions.defaults
+|> ServerApp.run
+```
+
+**The deployment chooses.** `PostgresSignIn.fromSetting` reads `TOOLUP_FACT_STORE_SIGN_IN`: unset or
+`connection-string` signs in as the connection string says, exactly as `withPostgresFactStore` and
+`withPostgresModelledFactStore` do; `renewed-credential` signs in with the credential. So one composition signs in
+with a password in one deployment and without one in another. The host refuses to start on any other value.
+`PostgresFactStore.createWithSignIn` and `PostgresModelledFactStore.createWithSignIn` take the same `PostgresSignIn`
+when you build a store directly; the store owns the data source it builds and disposes it with itself.
+
+**What a renewed credential does.**
+
+- The credential is handed to the driver as each new physical connection opens. One obtained is used for
+  `RenewalInterval` and never after it; the next connection to open asks the host again. Concurrent opens wait for one
+  call. A pooled connection already open keeps its session, since PostgreSQL authenticates a session only as it
+  starts; the pool's `Connection Lifetime` (an hour by default) retires it.
+- A renewal that fails, or answers blank, is never answered with the credential held before it, nor with a password.
+  Every new connection is refused until an attempt made after `FailureInterval` succeeds, and every operation it
+  refuses reports one fixed description, `PostgresSignIn.CredentialUnavailable`. That description never carries the
+  credential or what the host's function raised, so no log, error, metric or audit record can repeat either. A first
+  sign-in that fails refuses construction with the same description.
+- A connection string that carries a password or a password file beside the credential is refused at construction,
+  by name, before anything is built: the two are never combined.
+- Both intervals must be positive. Set `RenewalInterval` comfortably inside the credential's life, so that a
+  connection opened at the end of the interval still signs in.
+
+The driver's own periodic password provider is not used: when a renewal fails it keeps signing in with the last
+credential it obtained, which is the fallback this package refuses.
+
+## The schema mode
+
+`AutoMigrate` issues the migration below as each store starts, which needs a role with the right to change the schema.
+`VerifyOnly` checks that the tables are present, refuses a missing one at start by name, and issues no statement that
+changes the schema, at start or later, so the role needs only to read and write the tables (`SELECT`, `INSERT`,
+`UPDATE`, `DELETE`) and to use their schema.
+
+**The deployment chooses.** Both compose steps (`withPostgresFactStore`, `withPostgresFactStoreSignIn`,
+`withPostgresModelledFactStore`, `withPostgresModelledFactStoreSignIn`) read `TOOLUP_FACT_STORE_SCHEMA` as each store is
+built, through `PostgresFactSchemaMode.fromSetting`: `auto-migrate` or `verify-only`, in any letter case, is the mode of
+both stores whatever options the composition gave them; unset, each store keeps the mode its options name, which is
+`AutoMigrate` in `defaults`. Any other value is refused by the host at start, naming the setting and the two values it
+admits, and a store asked to build under it refuses with the same words before it issues any statement: it is read as
+neither mode. `PostgresFactStore.create*` and `PostgresModelledFactStore.create*` take the mode from their options alone.
+
+```powershell
+$env:TOOLUP_FACT_STORE_SCHEMA = 'verify-only'
+```
+
+**Provisioning for `VerifyOnly`.** The statements are the ones `AutoMigrate` issues, and the package ships them as
+functions, so a deployment's migration tool takes them from the package it runs rather than from a copy:
+
+```fsharp skip=fragment
+let observed =
+    Sql.migration options.Table
+    @ Sql.rowColumns options.Table
+    @ [ Sql.citationIndex options.Table ]
+
+let modelled = ModelledFactSql.migration modelledOptions.Table
+```
+
+Run them in that order, each on its own (two build an index `CONCURRENTLY`, which no transaction block admits), as a
+role that may change the schema, then grant the store's role `USAGE` on the schema and `SELECT, INSERT, UPDATE, DELETE`
+on the three tables (the observed table, its `_taint` table and the modelled table). These are the functions
+`AutoMigrate` itself runs, so what they provision is what `AutoMigrate` would have made, and the schema-mode tests of
+the test pack provision a schema from them and start both stores on it under `VerifyOnly`. The DDL in [Schema](#schema)
+and [Modelled facts](#modelled-facts) is a reading copy for the default table names; provision from the functions. Every
+statement is idempotent, so a migration tool runs them again at each upgrade, before the stores start.
 
 ## Schema
 
