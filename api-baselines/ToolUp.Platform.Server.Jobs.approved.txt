@@ -1800,12 +1800,18 @@ ToolUp.Platform.Jobs.WebhookSecretValidator (class)
 ToolUp.Platform.Jobs.WebhookSecretValidator+WebhookSecretAtRestValidator (class)
 ToolUp.Platform.Jobs.WebhookSecretValidator+WebhookSecretAtRestValidator..ctor(ToolUp.Platform.BlobStorage+IBlobStorage, Microsoft.FSharp.Core.FSharpOption`1[System.TimeSpan])
 ToolUp.Platform.Jobs.WebhookUrlValidator (class)
+ToolUp.Platform.Jobs.WebhookUrlValidator.check(ToolUp.Platform.Jobs.WebhookUrlValidator+WebhookUrlPolicy, System.String) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Platform.Jobs.WebhookUrlValidator+WebhookUrlRefusal]
+ToolUp.Platform.Jobs.WebhookUrlValidator.deliveryHandler(ToolUp.Platform.Jobs.WebhookUrlValidator+WebhookUrlPolicy, ToolUp.Platform.ILogger) : System.Net.Http.SocketsHttpHandler
 ToolUp.Platform.Jobs.WebhookUrlValidator.validate(ToolUp.Platform.Jobs.WebhookUrlValidator+WebhookUrlPolicy, System.String) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]
 ToolUp.Platform.Jobs.WebhookUrlValidator+WebhookUrlPolicy (class)
 ToolUp.Platform.Jobs.WebhookUrlValidator+WebhookUrlPolicy..ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String])
 ToolUp.Platform.Jobs.WebhookUrlValidator+WebhookUrlPolicy.AllowedHosts : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Platform.Jobs.WebhookUrlValidator+WebhookUrlPolicyModule (class)
 ToolUp.Platform.Jobs.WebhookUrlValidator+WebhookUrlPolicyModule.empty : ToolUp.Platform.Jobs.WebhookUrlValidator+WebhookUrlPolicy { get }
+ToolUp.Platform.Jobs.WebhookUrlValidator+WebhookUrlRefusal (class)
+ToolUp.Platform.Jobs.WebhookUrlValidator+WebhookUrlRefusal..ctor(System.String, System.String)
+ToolUp.Platform.Jobs.WebhookUrlValidator+WebhookUrlRefusal.Detail : System.String { get }
+ToolUp.Platform.Jobs.WebhookUrlValidator+WebhookUrlRefusal.Reason : System.String { get }
 ToolUp.Platform.Jobs.WhatsAppSendPolicy (class)
 ToolUp.Platform.Jobs.WhatsAppSendPolicy.CustomerCareWindow : System.TimeSpan { get }
 ToolUp.Platform.Jobs.WhatsAppSendPolicy.NoContentReason : System.String (literal)

@@ -1169,6 +1169,47 @@ section eliminates structurally.
 > `docs/migrations/1586-publication-reads-fail-closed-and-taint-rekey.md` (Phase 1586) ·
 > `docs/migrations/1642-report-rendering-withholds-with-no-disclosure-gate.md` (Phase 1642)
 
+> **AZ-13 — A tenant's webhook cannot make the server connect to an internal
+> address: not by its URL, not by a redirect, and not by changing its DNS after
+> the URL was checked.**
+> *Enablement:* Default on wherever webhooks are enabled. An operator weakens it
+> only by naming a host in `ServerConfig.SecurityPosture.WebhookUrlAllowedHosts`,
+> which exempts exactly that host.
+> A webhook URL is checked when it is registered and again before each delivery:
+> it must be absolute http(s), and every address its host resolves to must be
+> public. Delivery then runs on a transport that follows no redirect (a
+> receiver's 3xx is recorded as its answer) and whose connect step resolves the
+> host itself, classifies every address it may connect to, and connects only to
+> those, so a name repointed at an internal address between the check and the
+> connection is refused at the socket. Both steps ask one classifier
+> (`AddressClass`), which refuses loopback, private (RFC 1918), carrier-grade NAT
+> shared (`100.64.0.0/10`), link-local, cloud instance-metadata, unique-local and
+> site-local IPv6, multicast, broadcast, reserved and documentation ranges, and
+> the IPv6 transition tunnels, and which judges an IPv4 address carried in IPv6
+> (mapped, or under the well-known NAT64 prefix) as the IPv4 address it carries.
+> A refusal names the class of address and the host the tenant supplied, never a
+> resolved address, so it cannot be used to map internal DNS; the address goes to
+> the operator's log. A failed delivery reads the response headers and at most
+> 1,028 bytes of the body, for the delivery log's 256-character excerpt.
+> *Not covered:* a deployment that sends webhooks through a forward proxy
+> (`HTTP_PROXY`, `HTTPS_PROXY`) connects to its proxy, and the proxy resolves the
+> receiver's name; only the URL check stands in front of a proxied delivery.
+> **Evidence:**
+> `src/ToolUp.Platform.Server/Server/AddressClassifier.fs` (`AddressClass`) ·
+> `src/ToolUp.Platform.Server/Server/WebhookUrlValidator.fs` (`check`,
+> `deliveryHandler`) ·
+> `src/ToolUp.Platform.Server/Server/WebhookDispatcher.fs` (`readExcerpt`, the
+> re-check before each delivery and test fire) ·
+> `src/ToolUp.Platform.Server/Server/WebhookApiHandler.fs` (the check at
+> registration) ·
+> `src/ToolUp.Platform.Server/Server/Compose/ComposeJobs.fs`
+> (`buildWebhookSubsystem`, which builds the delivery client on the transport) ·
+> `src/ToolUp.Platform.Tests/InProcess/WebhookDeliveryPinTests.fs` (each attack
+> against a real loopback listener that must see no connection: a redirect, a
+> rebound name, an IPv4-mapped literal, a name with one private answer among
+> several; and a 256 MiB error body) ·
+> `docs/migrations/1319-webhook-delivery-connects-only-to-the-address-it-validated.md` (Phase 1319)
+
 ---
 
 ## 4. Encryption
