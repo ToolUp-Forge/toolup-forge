@@ -139,10 +139,15 @@ type AzureFunctionHost =
         let response = req.CreateResponse(statusCode)
 
         // Copy headers from the populated HttpContext.Response onto
-        // the HttpResponseData. Functions Worker handles header
-        // serialisation; we just need to forward each pair.
+        // the HttpResponseData verbatim. The collection's `Add` parses
+        // each value and refuses a valid one it cannot type, such as the
+        // `Expires: -1` the session middleware sends; a name it refuses
+        // outright still throws.
         for header in ctx.Response.Headers do
-            response.Headers.Add(header.Key, header.Value :> string seq)
+            let values = header.Value :> string seq
+
+            if not (response.Headers.TryAddWithoutValidation(header.Key, values)) then
+                response.Headers.Add(header.Key, values)
 
         // Body — flip the MemoryStream back to position 0 and copy
         // into the HttpResponseData body stream. The Functions runtime

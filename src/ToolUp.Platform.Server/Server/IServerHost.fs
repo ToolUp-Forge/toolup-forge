@@ -11,8 +11,12 @@ open System.Threading
 open System.Threading.Tasks
 open Microsoft.AspNetCore.Builder
 open Microsoft.AspNetCore.Http
+open Microsoft.AspNetCore.Http.Features
 open Microsoft.Extensions.DependencyInjection
 open Microsoft.Extensions.Hosting
+open Microsoft.Extensions.Logging
+open Microsoft.Extensions.Logging.Abstractions
+open ToolUp.Remoting.Giraffe.RemotingBatch
 
 // ─── IServerHost — the host abstraction ──────────────────────────────
 //
@@ -85,6 +89,20 @@ type IServerHost =
     /// itself. A call made from inside another request leaves that
     /// request's context and accessor alone.
     ///
+    /// The response callbacks run as a server runs them. A context whose
+    /// response feature is the one `DefaultHttpContext` builds, which drops
+    /// every callback, is given one that keeps them: when the pipeline
+    /// returns, the `OnStarting` callbacks run (latest first), then the
+    /// `OnCompleted` callbacks and every value given to `RegisterForDispose`,
+    /// all before the task completes, while the call's scope is still open.
+    /// A callback that runs at response start and throws stops the others
+    /// that would have run after it and is logged, and the response becomes
+    /// an empty `500`. A callback that runs after the response and throws is
+    /// logged and the rest still run. When the pipeline itself throws, the
+    /// `OnCompleted` callbacks run and the exception reaches the caller. A
+    /// context with a response feature of its own (a server's, or one the
+    /// caller set) runs its own callbacks, and `Invoke` leaves it alone.
+    ///
     /// The adapter is responsible for calling `Host.StartAsync()`
     /// once at cold-start so any non-Kestrel `IHostedService`s
     /// (transactional dispatcher, audit replicator) start. A
@@ -108,6 +126,68 @@ type IServerHost =
 [<AutoOpen>]
 module ServerHost =
 
+    /// A response feature that keeps the response callbacks, in place of the
+    /// one `DefaultHttpContext` builds, which drops them. `None` when the
+    /// context's feature is any other: that one runs its own callbacks.
+    let private keepingCallbacks (ctx: HttpContext) : ElementResponseFeature option =
+        match ctx.Features.Get<IHttpResponseFeature>() with
+        | null -> None
+        | given when given.GetType() <> typeof<HttpResponseFeature> -> None
+        | given ->
+            let response = ElementResponseFeature()
+            response.StatusCode <- given.StatusCode
+            response.ReasonPhrase <- given.ReasonPhrase
+            response.Headers <- given.Headers
+            ctx.Features.Set<IHttpResponseFeature> response
+            Some response
+
+    /// Run `pipeline`, then the response callbacks `response` kept: those for
+    /// the response's start, then those for after it. A failed start is
+    /// logged and answered with an empty `500`, as a server answers it.
+    let private invokeKeepingCallbacks
+        (logger: ILogger)
+        (pipeline: RequestDelegate)
+        (ctx: HttpContext)
+        (response: ElementResponseFeature)
+        : Task =
+        task {
+            let! failure = task {
+                try
+                    do! pipeline.Invoke ctx
+                    return None
+                with ex ->
+                    return Some(Runtime.ExceptionServices.ExceptionDispatchInfo.Capture ex)
+            }
+
+            if failure.IsNone then
+                do!
+                    response.Start(fun ex ->
+                        logger.LogError(
+                            ex,
+                            "A response-start callback threw for {Method} {Path}; the response is an empty 500",
+                            ctx.Request.Method,
+                            ctx.Request.Path
+                        )
+
+                        response.StatusCode <- StatusCodes.Status500InternalServerError
+                        response.ReasonPhrase <- null
+                        response.Headers.Clear()
+
+                        if ctx.Response.Body.CanSeek then
+                            ctx.Response.Body.SetLength 0L)
+
+            do!
+                response.Complete(fun ex ->
+                    logger.LogError(
+                        ex,
+                        "A callback registered to run after the response threw for {Method} {Path}; the others still ran",
+                        ctx.Request.Method,
+                        ctx.Request.Path
+                    ))
+
+            failure |> Option.iter _.Throw()
+        }
+
     /// Run `pipeline` for `ctx` in a request scope from `scopes`, with
     /// `accessor` (when the app registers one) reading `ctx`. When the
     /// pipeline completes, the caller's `RequestServices` are put back and
@@ -117,6 +197,7 @@ module ServerHost =
     let private invokeInRequestScope
         (scopes: IServiceScopeFactory)
         (accessor: IHttpContextAccessor option)
+        (logger: ILogger)
         (pipeline: RequestDelegate)
         (ctx: HttpContext)
         : Task =
@@ -131,7 +212,10 @@ module ServerHost =
             try
                 ctx.RequestServices <- scope.ServiceProvider
                 unset |> Option.iter (fun a -> a.HttpContext <- ctx)
-                do! pipeline.Invoke ctx
+
+                match keepingCallbacks ctx with
+                | Some response -> do! invokeKeepingCallbacks logger pipeline ctx response
+                | None -> do! pipeline.Invoke ctx
             finally
                 ctx.RequestServices <- callerServices
                 unset |> Option.iter (fun a -> a.HttpContext <- null)
@@ -173,6 +257,12 @@ module ServerHost =
         let accessor =
             lazy (app.Services.GetService<IHttpContextAccessor>() |> Option.ofObj)
 
+        let logger =
+            lazy
+                (match app.Services.GetService<ILoggerFactory>() with
+                 | null -> NullLogger.Instance :> ILogger
+                 | factory -> factory.CreateLogger "ToolUp.Platform.Compose.ServerHost")
+
         { new IServerHost with
             member _.App = Some app
 
@@ -182,7 +272,7 @@ module ServerHost =
 
             member _.Invoke(ctx: HttpContext) : Task =
                 let run () =
-                    invokeInRequestScope scopes.Value accessor.Value pipeline.Value ctx
+                    invokeInRequestScope scopes.Value accessor.Value logger.Value pipeline.Value ctx
 
                 match accessor.Value |> Option.bind (fun a -> Option.ofObj a.HttpContext) with
                 | Some outer when not (obj.ReferenceEquals(outer, ctx)) -> onItsOwnFlow run

@@ -20,16 +20,14 @@ open Microsoft.AspNetCore.RateLimiting
 open Microsoft.Extensions.DependencyInjection
 open Microsoft.Extensions.Options
 
-// ─── Phase 771 — the hardening baseline, observed ────────────────────
+// ─── The hardening baseline, observed ────────────────────────────────
 //
 // The pieces of a hardened host already ship as separate mechanisms: the
-// CSP middleware and its contributor aggregation (Phase 9j), the
-// security-headers floor (Phase 129d), the credentials-with-wildcard CORS
-// refusal (Phase 462), the unknown-config-key guard (Phase 695), the
-// configuration manifest (Phase 696), rate limiting (Phases 9 and 56) and
-// forwarded-headers trust (Phase 325). Nothing declared them as ONE
-// baseline, and nothing proved at boot which of them this process actually
-// serves. This file is that proof, and its one rule is that every control
+// CSP middleware and its contributor aggregation, the security-headers
+// floor, the credentials-with-wildcard CORS refusal, the unknown-config-key
+// guard, the configuration manifest, rate limiting and forwarded-headers
+// trust. Nothing declared them as ONE baseline, and nothing proved at boot
+// which of them this process actually serves. This file is that proof, and its one rule is that every control
 // is OBSERVED, never read from `ServerConfig`:
 //
 //   * the header controls are read off the response to a probe request
@@ -61,7 +59,7 @@ open Microsoft.Extensions.Options
 // **What it refuses.** Nothing, under `CompositionProfile.Standard`: the
 // section is informational (GP 11). Under `Verified`, a control the declared
 // floor names and the probe observed off refuses the start through the
-// Phase 657 profile refusal (`HostingBaselineBelowFloor`). The config
+// composition-profile refusal (`HostingBaselineBelowFloor`). The config
 // preflight runs inside `compose`, so its refusals — the wildcard-CORS one
 // among them — always win first.
 //
@@ -70,7 +68,7 @@ open Microsoft.Extensions.Options
 // the report reads it through the tier-neutral mirror in
 // `DeploymentVerificationReport.fs`, the way it reads the egress handler.
 
-/// The closed list of hardening-baseline controls (Phase 771). Closed on
+/// The closed list of hardening-baseline controls. Closed on
 /// purpose: a baseline is a statement about a fixed set, and a control added
 /// later is a new phase with its own observation, not an open slot.
 [<RequireQualifiedAccess>]
@@ -89,10 +87,10 @@ type HostingControl =
     | ReferrerPolicy
     /// No credentialed CORS grant to an arbitrary origin.
     | CorsCredentials
-    /// The Phase 695 unknown-config-key guard ran at this boot in refusing
+    /// The unknown-config-key guard ran at this boot in refusing
     /// (strict) mode.
     | UnknownConfigKeyRefusal
-    /// A Phase 696 configuration manifest is bound.
+    /// A configuration manifest is bound.
     | ConfigManifestBound
     /// A rate limiter is composed.
     | RateLimiting
@@ -134,7 +132,7 @@ module HostingControl =
         | HostingControl.RateLimiting -> "rate-limiting"
         | HostingControl.ForwardedSecureCookie -> "forwarded-secure-cookie"
 
-/// One control as observed (Phase 771).
+/// One control as observed.
 type BaselineControl = {
     Control: HostingControl
     /// What the composed pipeline was observed to do.
@@ -143,7 +141,7 @@ type BaselineControl = {
     InFloor: bool
 }
 
-/// The floor a deployment declares (Phase 771): which controls must be
+/// The floor a deployment declares: which controls must be
 /// observed on. Under `CompositionProfile.Verified` a floor control observed
 /// off refuses the start; under `Standard` the floor only marks rows in the
 /// report (GP 11).
@@ -173,7 +171,7 @@ module HostingBaselinePolicy =
         Floor = floor
     }
 
-/// What one probe request came back with (Phase 771).
+/// What one probe request came back with.
 type ProbeResponse = {
     ProbeStatus: int
     /// Response headers, keyed by lower-cased name, multiple values joined
@@ -188,7 +186,7 @@ type ProbeResponse = {
     ProbeFault: string option
 }
 
-/// How the Phase 695 guard fared at this boot.
+/// How the unknown-config-key guard fared at this boot.
 [<RequireQualifiedAccess>]
 type UnknownKeyGuardObservation =
     /// It did not run: preflight was skipped, or nothing composed it.
@@ -198,7 +196,7 @@ type UnknownKeyGuardObservation =
     /// It ran in strict mode, so an unknown key refuses the boot.
     | Refuses
 
-/// Everything one boot's observation read (Phase 771). Pure data, so the
+/// Everything one boot's observation read. Pure data, so the
 /// classification below is testable without a pipeline.
 type HostingObservation = {
     /// The listen URLs, as the host configuration resolves them.
@@ -214,7 +212,7 @@ type HostingObservation = {
     RateLimiters: string list
 }
 
-/// The hardening baseline (Phase 771): every control as observed, the
+/// The hardening baseline: every control as observed, the
 /// policy it was judged against, and the verdict.
 type HostingBaseline = {
     BaselinePolicy: HostingBaselinePolicy
@@ -290,7 +288,10 @@ module HostingBaseline =
             // `OnStarting` / `OnCompleted` callbacks a bare
             // `DefaultHttpContext` drops — without them every header control
             // would read as off — and fires them in reverse registration
-            // order, as a server does.
+            // order, as a server does. `Invoke` gives a serverless adapter's
+            // context the same feature, so what the probe reads is what a
+            // serverless response carries; it leaves this one alone, and the
+            // probe fires it itself.
             let response = ToolUp.Remoting.Giraffe.RemotingBatch.ElementResponseFeature()
             features.Set<IHttpResponseFeature> response
             use body = new MemoryStream()
@@ -572,7 +573,7 @@ module HostingBaseline =
             BaselineVerdict = verdict
         }
 
-    /// The Phase 657 refusal a `Refused` baseline carries: every floor
+    /// The composition-profile refusal a `Refused` baseline carries: every floor
     /// control observed off, named. `Ok` for any other verdict.
     let enforce (baseline: HostingBaseline) : Result<unit, CompositionProfileRefusal> =
         match baseline.BaselineVerdict with
@@ -709,7 +710,7 @@ module HostingBaseline =
     /// when nothing will read the result: no `HostingBaselinePolicy` and no
     /// `HostingBaselineRecord` registered (GP 13). Records the result for the
     /// report, logs one line, and under the verified profile REFUSES the
-    /// start (`failwith` the Phase 657 refusal) when a floor control was
+    /// start (`failwith` the composition-profile refusal) when a floor control was
     /// observed off.
     let atBoot (host: IServerHost) (config: ServerConfig) : HostingBaseline option =
         match host.App with
