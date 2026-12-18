@@ -10,9 +10,9 @@ SMTP-mode endpoints, etc.
 
 Two paths:
 
-1. **Env-driven** (the reference app's wiring):
+1. **Env-driven** (`SmtpSettings.fromEnv ()` reads these; the composition
+   root still chooses the sink with `ServerApp.withTransactionalSink`):
    ```bash
-   TOOLUP_TRANSACTIONAL_EMAIL=smtp
    TOOLUP_SMTP_HOST=smtp.example.com
    TOOLUP_SMTP_PORT=587
    TOOLUP_SMTP_USERNAME=apikey

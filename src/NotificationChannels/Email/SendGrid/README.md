@@ -8,8 +8,10 @@ pattern).
 
 ## Activation
 
+`SendGridSettings.fromEnv ()` reads these; the composition root still
+chooses the sink with `ServerApp.withTransactionalSink`.
+
 ```bash
-TOOLUP_TRANSACTIONAL_EMAIL=sendgrid
 TOOLUP_SENDGRID_FROM=noreply@example.com
 TOOLUP_SENDGRID_FROM_NAME=ExampleCo  # optional
 ```
