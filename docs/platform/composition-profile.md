@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 8.22**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 8.23**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -477,6 +477,21 @@ keeps the mode its options name. The environment profile's data adds the setting
 bytes, its verdict and its meaning. The migration note is
 [`docs/migrations/1753-a-deployment-sets-the-postgresql-fact-stores-schema-mode.md`](../migrations/1753-a-deployment-sets-the-postgresql-fact-stores-schema-mode.md).
 
+8.23 lets a composition declare a model its deployment hosts itself (§P3.29): the node kind `selfHostedModel`, a child of
+an `aiProvider` selection, at most one, naming the server's `address` or the `addressSetting` that carries it, its
+`model`, its `weights` as `sha256:` and the 64 lowercase hexadecimal digits of the digest of the weight files (of a
+`sha256sum` listing of them where there are several), and optionally the `keySecret` its key is held under, named and
+never valued, and its `abilities` (§P2.37). It reduces to `SelfHostedProvider.create` over the composed secret store and
+the `SelfHostedSettings` the declaration gives, composed as the AI tier's one provider with
+`DefaultAIProviderFactory.singleProvider` over `SelfHostedProvider.descriptor`, and `SelfHostedProviderHealth.create` as
+its readiness probe: every model call goes to the declared address, through the egress policy, and an answer naming
+another model is refused. Nine classes are new (§P4.129 to §P4.137), the last a start whose address setting gives no
+address. Such a composition selects no selector with its model provider, so it demands no inference service, and the
+address setting is a setting a composition names (§P9.5). What it does not prove is stated with it: nothing reads the
+weights, and an absent key secret fails each call and the readiness probe rather than the start. A composition that
+declares none keeps its bytes, its verdict, its demands and its meaning. The migration note is
+[`docs/migrations/1743-a-composition-declares-a-model-it-hosts-itself.md`](../migrations/1743-a-composition-declares-a-model-it-hosts-itself.md).
+
 ## How the check works
 
 `CompositionProfileSurfaceTests`, in the Platform test pack that `verify.ps1` runs, is the profile's §P7 gate. It is a
@@ -632,6 +647,15 @@ the registry declares; and the compose step, `BootVerificationPreflight.runWithR
 which must resolve, and so must the compose step
 (`AICompose.withCollections`) and the retrieval seam its audiences are applied through (`IRetrievalAdmission.Admit`,
 `RetrievalAdmission.admitting`).
+
+**A self-hosted model.** Every member the registry gives `selfHostedModel` is bound: `address`, `addressSetting`, `model`
+and `keySecret` to the fields of `SelfHostedSettings` they set, and `weights` named unbound with its reason, since no
+option takes it. Each `abilities` token is bound to a boolean field of `SelfHostedAbilities`, every field must be a
+token's, and the absent list is bound to `SelfHostedAbilities.none`, so an ability the provider adds fails the check
+until the profile registers it. The settings are held to `SelfHostedSettings.validate`, which the check runs over every
+vector's declaration, and every case of `SelfHostedSettingError` is mapped to the class that refuses it. The compose
+steps (`SelfHostedProvider.create`, `SelfHostedProvider.descriptor`, `DefaultAIProviderFactory.singleProvider`,
+`SelfHostedProviderHealth.create`) must resolve and be ones §P3.29 names.
 
 So a forge change that adds a companion slot, a composition-mode setting or a mode value fails the check until the
 same change either registers it in the profile (a profile version event, §P7) or says in the binding why the profile

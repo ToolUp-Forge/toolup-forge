@@ -101,6 +101,17 @@ stores start on a provisioned schema as a role with no schema rights, under eith
 missing table at start by name, and issue no statement that changes the schema at start, at first use, on a read or on
 a write. The schema-mode tests of the Platform pack record every statement the driver traces for that role and hold it.
 
+**A model the deployment hosts itself.** A `selfHostedModel` (§P3.29, 8.23) is held to the provider it reduces to: the
+surface check builds `SelfHostedSettings` from each vector's declaration through the binding and runs
+`SelfHostedSettings.validate` over them, so a vector's address or model is refused exactly when the provider refuses it,
+and a start's address setting is read from the vector's environment as a host reads it. It also holds the selector in
+both directions: the self-hosted vector demands everything its vendor twin demands but the inference service, and its
+twin, the same vector with the declaration removed, and a vendor selection beside a declaration each still demand it.
+What the profile cannot show is the provider's behaviour on the wire: that every call goes to the declared address and
+follows no redirect, that an answer naming another model is refused, that no text leaves in an error, and that an absent
+key fails the readiness probe. The provider's own test pack holds those against a stub server. Nothing shows which
+weights a server loads, and the profile says so.
+
 ## Conformance is a test-time property
 
 No `ToolUp.*` package references the specification, the profile or the pinned vectors, and nothing in `spec/` is
