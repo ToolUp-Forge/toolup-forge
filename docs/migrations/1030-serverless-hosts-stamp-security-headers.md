@@ -33,7 +33,9 @@ runs these callbacks itself. Kestrel hosting (`ServerApp.run`) was not affected.
   are written to the app's own logger (`WebApplication.Logger`).
 - **Azure Functions passes response headers through as written.** The bridge used to fail on a valid header
   value the worker's header collection could not parse, such as the `Expires: -1` the session middleware sends
-  with a new session cookie.
+  with a new session cookie. This fix is in the host package, so take the `ToolUp.Hosts.AzureFunctions` version
+  released beside this SDK version (the default when only `ToolUpSdkVersion` is pinned): with the earlier host
+  package, a response that starts a session now carries that header and the bridge fails on it.
 
 A response for which the pipeline registered no callback is unchanged, byte for byte.
 

@@ -256,7 +256,6 @@ module ServerHost =
         let accessor =
             lazy (app.Services.GetService<IHttpContextAccessor>() |> Option.ofObj)
 
-
         { new IServerHost with
             member _.App = Some app
 
