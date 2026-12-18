@@ -151,6 +151,7 @@ let private registeredTests =
         ModelInputProofOracleTests.tests
         FactPresentationTests.tests
         AppCompositionConformanceTests.tests
+        StjStreamingReadTests.tests
     ]
 
 let private deliberatelyUnregistered: TestRegistrationGuard.Exemption list = []
