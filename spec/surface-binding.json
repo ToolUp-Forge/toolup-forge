@@ -1,6 +1,6 @@
 {
   "profile": "server-app-host",
-  "profileVersion": "8.22",
+  "profileVersion": "8.23",
   "note": "forge's binding of the profile's registered tokens to its own composable surface. Not part of the wire format and not normative for any other evaluator: a token is a wire spelling, and this file says which forge type, field or builder each one reduces to. It also names the parts of forge's reflected surface the profile deliberately does not register, each with its reason, so a forge release that grows its surface fails the surface check until the profile either registers the addition or says here why it does not.",
   "bases": {
     "serverApp": { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.ServerApp" },
@@ -725,6 +725,100 @@
       "type": "ToolUp.Platform.Infra.DataSourceDelivery.ScheduledPull",
       "member": "timeZone"
     }
+  },
+  "selfHostedModel": {
+    "note": "What each member of the node kind of profile section P3.29 reduces to in forge: a field of the SelfHostedSettings the reduction builds, or a case of its SelfHostedAbilities, and the steps the kind reduces to. No member is a ServerConfig field, so each is bound here and not under settings. Each ability token reduces to a boolean field of SelfHostedAbilities, and every such field is a token, so an ability forge adds fails the surface check until the profile registers it. The settings are held to SelfHostedSettings.validate, whose refusals SelfHostedSettingError.describe names, and every refusal case is one a rule of the kind names.",
+    "members": {
+      "address": {
+        "reducesTo": "SelfHostedSettings.Address, the server's root URL, as written in the composition. SelfHostedSettings.validate refuses what profile section P4.131 refuses, as AddressMissing or AddressRefused.",
+        "assembly": "ToolUp.AIProviders.SelfHosted",
+        "type": "SelfHostedProvider.SelfHostedSettings",
+        "member": "Address"
+      },
+      "addressSetting": {
+        "reducesTo": "SelfHostedSettings.Address, read from the setting the member names once, as the host starts: unset or blank it is AddressMissing, and a value profile section P4.131 refuses is AddressRefused, either of which refuses the start (profile section P4.137).",
+        "assembly": "ToolUp.AIProviders.SelfHosted",
+        "type": "SelfHostedProvider.SelfHostedSettings",
+        "member": "Address"
+      },
+      "model": {
+        "reducesTo": "SelfHostedSettings.Model, the name the provider asks for, the one model its descriptor lists, and the name an answer must report or be refused. SelfHostedSettings.validate refuses what profile section P4.132 refuses, as ModelMissing or ModelRefused.",
+        "assembly": "ToolUp.AIProviders.SelfHosted",
+        "type": "SelfHostedProvider.SelfHostedSettings",
+        "member": "Model"
+      },
+      "weights": {
+        "reducesTo": "Nothing forge sets: the declared identity of the weights the deployment means its server to load (profile section P3.29).",
+        "unbound": "No option of the provider takes the weights' digest, and nothing on forge reads the weights or asks the server for their digest: the declaration states what the deployment means to run and proves nothing about what the server loads."
+      },
+      "keySecret": {
+        "reducesTo": "SelfHostedSettings.KeySecret, Some of the name, None when the member is absent: the secret-store key, in the platform scope, the provider reads the server's key from for each call and sends as a bearer token. SelfHostedSettings.validate refuses a blank name as KeySecretBlank.",
+        "assembly": "ToolUp.AIProviders.SelfHosted",
+        "type": "SelfHostedProvider.SelfHostedSettings",
+        "member": "KeySecret"
+      },
+      "abilities": {
+        "reducesTo": "SelfHostedSettings.Abilities: each named ability's field true and every other false; absent, SelfHostedAbilities.none. The provider's capabilities are exactly these.",
+        "assembly": "ToolUp.AIProviders.SelfHosted",
+        "type": "SelfHostedProvider.SelfHostedAbilities",
+        "absent": "none",
+        "tokens": {
+          "tools": "Tools",
+          "vision": "Vision",
+          "constrainedAnswers": "ConstrainedAnswers",
+          "streaming": "Streaming"
+        }
+      }
+    },
+    "validate": {
+      "reducesTo": "Every refusal the settings earn, or the settings as given, without building a provider: the rules of profile sections P4.131, P4.132 and P4.134 a host answers, over the same settings create builds from.",
+      "assembly": "ToolUp.AIProviders.SelfHosted",
+      "type": "SelfHostedProvider.SelfHostedSettingsModule",
+      "member": "validate"
+    },
+    "refusals": {
+      "reducesTo": "The refusals a start names: each case of SelfHostedSettingError, described in one sentence naming the setting by SelfHostedSettingError.describe.",
+      "assembly": "ToolUp.AIProviders.SelfHosted",
+      "type": "SelfHostedProvider.SelfHostedSettingError",
+      "describe": "SelfHostedProvider.SelfHostedSettingErrorModule",
+      "cases": {
+        "AddressMissing": "self-hosted-model-address-unresolved",
+        "AddressRefused": "self-hosted-model-address-invalid",
+        "ModelMissing": "self-hosted-model-name-invalid",
+        "ModelRefused": "self-hosted-model-name-invalid",
+        "KeySecretBlank": "self-hosted-model-malformed"
+      }
+    },
+    "compose": [
+      {
+        "assembly": "ToolUp.AIProviders.SelfHosted",
+        "type": "SelfHostedProvider",
+        "member": "create",
+        "since": "profile 8.23; first carried by the forge release after 0.53.0",
+        "reducesTo": "The one IAIProvider the host composes, over the composed secret store and the settings the declaration gives, its client following no redirect and using no proxy, through the egress policy on the AIProvider surface. An Error refuses the start, naming each refusal."
+      },
+      {
+        "assembly": "ToolUp.AIProviders.SelfHosted",
+        "type": "SelfHostedProvider",
+        "member": "descriptor",
+        "since": "profile 8.23; first carried by the forge release after 0.53.0",
+        "reducesTo": "The descriptor the factory reports: the provider's id, and the declared model as the one model it supports and its default."
+      },
+      {
+        "assembly": "ToolUp.AI.Server",
+        "type": "ToolUp.AI.DefaultAIProviderFactory",
+        "member": "singleProvider",
+        "since": "profile 8.23; first carried by the forge release after 0.53.0",
+        "reducesTo": "The AI tier's factory, over the descriptor and the provider create built: every request is served by that provider, and no caller's configuration and no host key is read, so no other model provider is composed."
+      },
+      {
+        "assembly": "ToolUp.AIProviders.SelfHosted",
+        "type": "SelfHostedProviderHealth",
+        "member": "create",
+        "since": "profile 8.23; first carried by the forge release after 0.53.0",
+        "reducesTo": "The readiness probe ai_provider:self-hosted over the same store and settings, registered as a health check: ready only when the server lists the declared model; not ready when the key secret the settings name is absent from the store."
+      }
+    ]
   },
   "unregisteredSettings": {
     "reason": "The setting key space is open (§P2.5): forge composes these modes and the profile gives none of them a meaning, so a composition may carry any of them and is never refused for it. Registering one is a profile change (§P7).",

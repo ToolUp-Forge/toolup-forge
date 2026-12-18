@@ -674,6 +674,7 @@
         <ProjectReference Include="..\NotificationChannels\WhatsApp\MetaCloud\ToolUp.NotificationChannels.WhatsApp.MetaCloud.fsproj" />
         <ProjectReference Include="..\AIProviders\Claude\ClaudeAIProvider.fsproj" />
         <ProjectReference Include="..\AIProviders\OpenAI\OpenAIProvider.fsproj" />
+        <ProjectReference Include="..\AIProviders\SelfHosted\SelfHostedProvider.fsproj" />
         <ProjectReference Include="..\AuditSinks\S3Archive\ToolUp.AuditSinks.S3Archive.fsproj" />
         <ProjectReference Include="..\AuditSinks\SplunkHec\ToolUp.AuditSinks.SplunkHec.fsproj" />
         <ProjectReference Include="..\AuditSinks\DatadogLogs\ToolUp.AuditSinks.DatadogLogs.fsproj" />

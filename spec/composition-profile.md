@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.22.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.23.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P9 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.22 |
+| Profile version | 8.23 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -890,6 +890,20 @@ setting carries the `relationalStore` demand beside the sign-in (§P9.3). No mem
 class is added. It is additive: a composition valid at 8.21 encodes byte for byte as before and is valid at 8.22 with the
 same verdict and the same meaning, and a deployment that leaves the setting unset migrates as before.
 
+**8.22 → 8.23 lets a composition declare a model its deployment hosts itself, additively, and refines one selector.**
+Until 8.23 an `aiProvider` selection composed a provider that calls a model a third party runs, and a composition whose
+deployment runs its own model server had no word for it: its contract demanded an outside inference service it does not
+use. 8.23 registers the node kind `selfHostedModel` (§P3.29), a child of an `aiProvider` selection naming the server's
+address, or the setting that carries it, the model's name, the digest of its weights, and optionally the secret the
+server's key is held under and the abilities it is stated to have (§P2.37). Nine rules and their classes are added
+(§P4.129 to §P4.137): a declaration under any other parent, a second declaration, an address or setting name a host
+refuses, a model name it refuses, a malformed digest, a blank key name or a malformed list of abilities, another model
+provider beside it, a funding beside it, and a start whose address setting gives the host no address. §P9.1's `slot:`
+selector no longer selects an `aiProvider` selection that declares a self-hosted model, so such a composition demands no
+inference service; one setting a composition names is added to §P9.5 for the address. It is additive: a composition
+valid at 8.22 carries no `selfHostedModel`, since the kind was unregistered there, so it encodes byte for byte as before,
+selects the selectors it selected, and is valid at 8.23 with the same verdict, the same demands and the same meaning.
+
 ## §P2. Token vocabularies
 
 ### §P2.1 `appRoot.base` — **closed**
@@ -967,6 +981,10 @@ compares the key a signer reports with the setting only for an instance and judg
 alone. And it composes one signer. The check then refuses the in-process signer's start outside a local loopback run,
 so a deployment that forgot the setting is refused rather than signing with a development key. forge's runtime makes no
 substitution of its own: its check refuses a start, and the composition root decides which signer is composed.
+
+**`aiProvider`** composes a provider that calls a model a third party runs, unless the selection declares a model its
+deployment hosts itself (`selfHostedModel`, 8.23, §P3.29), in which case it composes forge's self-hosted provider for the
+declared server and no other. The declaration decides which, not `impl`.
 
 ### §P2.4 `moduleRef.view` — **closed**
 
@@ -1684,6 +1702,20 @@ includes the ones above it in the table.
 
 A token outside this set is `token-unregistered`.
 
+### §P2.37 `selfHostedModel.abilities` element — **closed**
+
+What the model server a `selfHostedModel` declares is stated to do (8.23, §P3.29). Each is off unless the declaration
+names it.
+
+| Token | The server |
+|---|---|
+| `tools` | Takes tool definitions and answers with tool calls. |
+| `vision` | Takes image input. |
+| `constrainedAnswers` | Constrains an answer to the JSON Schema a call sends. Without it the schema rides the system prompt; either way the host checks the answer against it. |
+| `streaming` | Streams its reply. Without it a call that asks for a stream is served whole. |
+
+A token outside this set is `token-unregistered`.
+
 ## §P3. Profile-only node kinds
 
 All of them are declared by this profile and none exists in the core (core §5.9). A `core` reader
@@ -2106,7 +2138,8 @@ written `[]`, one spelling for one meaning.
 | `keyEnv` | string | REQUIRED under `platformOnly` and `permissiveWithPlatformFallback`; absent under `strictBYOK` (§P4.26) |
 
 **Who pays** for the model inference the `companionSelection` holding it binds. It is the child of an
-`aiProvider` selection and of nothing else (§P4.1), and a leaf.
+`aiProvider` selection and of nothing else (§P4.1), and a leaf. A selection that declares a model its deployment hosts
+itself carries none (§P4.136).
 
 - `policy` says who pays (§P2.10).
 - `keyEnv`, when present, names the **environment variable** the host's own key is read from when the
@@ -3266,6 +3299,90 @@ unsealed is `BootVerificationPreflight.mayStartUnsealed`, which answers with the
 configuration only, and the host's start-up check `unsealed-start` judges the listener's addresses before the host
 serves.
 
+### §P3.29 `selfHostedModel`
+
+| Member | Type | Presence |
+|---|---|---|
+| `address` | string | exactly one of `address` and `addressSetting` (8.23, §P4.131) |
+| `addressSetting` | string | exactly one of `address` and `addressSetting` (8.23, §P4.131) |
+| `model` | string | REQUIRED (8.23, §P4.132) |
+| `weights` | string | REQUIRED (8.23); a digest (§P4.133) |
+| `keySecret` | string | OPTIONAL (8.23); absent when the server takes no key, never blank (§P4.134) |
+| `abilities` | array of profile token (§P2.37) | OPTIONAL (8.23); absent for none, never empty (§P4.134) |
+
+**A model the deployment hosts itself** (8.23): the selection holding it composes a provider for a model server the
+deployment runs, not one a third party runs. A child of a `companionSelection` whose `slot` is `aiProvider` and of
+nothing else, and a leaf; a composition carries at most one (§P4.1, §P4.129, §P4.130). A composition carrying none
+composes its model provider exactly as before 8.23.
+
+- `address` is the server's root URL, under which it answers chat completions (`/v1/chat/completions`) and lists its
+  models (`/v1/models`), fixed when the composition is written. `addressSetting` names instead the setting the host
+  reads the address from when it starts, for an address the deployment supplies (§P9.5), and its value is held to
+  everything `address` is. Either way the address is an absolute `http` or `https` URL carrying no user, password,
+  query or fragment, on a host §P4.131 admits.
+- `model` is the model's name as the server reports it in each answer and in its list of models.
+- `weights` identifies the weights the deployment means the server to load, as an algorithm and a digest: `sha256:`
+  followed by the 64 lowercase hexadecimal digits of a SHA-256 digest. The digest is taken over the files the server is
+  given to load the model's parameters from. Where that is one file, it is the digest of the file's bytes, the value a
+  published checksum of that file states. Where it is several, it is the digest of a listing of them in UTF-8: for each
+  file, the 64 lowercase hexadecimal digits of its own digest, two spaces, its path relative to the directory holding
+  the files with `/` between the parts, and a line feed, the lines ordered by path compared byte by byte, which is what
+  `sha256sum` prints for the files in the C locale, sorted. Two people with the same files reach the same value however
+  they fetched them; renaming a file of a set changes it.
+- `keySecret`, when present, names the secret the server's key is held under in the composed secret store, in the
+  platform's own scope; the host sends the key as a bearer token. It names a place, never a value: no key is ever
+  carried by a composition (§P3.5). Absent, the host sends no credential.
+- `abilities` names what the server is stated to do (§P2.37), each once. Absent, it is stated to do none of them: a
+  plain, whole, text-only chat. A host claims no ability the declaration does not name.
+
+The node carries no funding and no choice of provider. The selection's `impl` stays opaque (§P2.3): the declaration,
+not `impl`, decides that the selection composes the self-hosted provider, and an evaluator composes it for a selection
+carrying a declaration and for no other.
+
+**What a deployment supplies, and a composition never carries.** The model server and the weights it loads; the
+address, where the composition names its setting; the key, stored under `keySecret` in the composed secret store; and
+the egress policy the host's calls go through. A composition carrying a key or a password would publish it, so an
+address carrying either is refused (§P4.131) and a key is only ever named.
+
+**What it obliges.** A host whose composition declares a self-hosted model:
+
+1. composes one model provider, for the declared server, and no other, so every model call it makes goes to the
+   declared address and nowhere else. It follows no redirect and uses no proxy, and its calls go through the egress
+   policy on the model-provider surface, so a policy admitting the server's origin alone is all a call can reach;
+2. refuses to start when a part the declaration needs is missing or refused, naming each: the address setting unset or
+   blank, or its value an address §P4.131 refuses (§P4.137). The composition's own parts are refused before it is ever
+   started (§P4.131 to §P4.134), and the host reads the setting once, at start;
+3. serves only what the server says the declared model answered: an answer reporting another model, or none, is
+   refused and never returned, and a call naming another model is refused before it is sent;
+4. claims exactly the declared abilities, and checks a structured answer against its schema before it returns it,
+   whatever the server says it constrained;
+5. reports the server ready only when the server answers its list of models and the list names the declared model.
+
+**Still open.** A host does not refuse to start when the secret `keySecret` names is absent from its secret store. The
+key is read for each call, so the host starts, its readiness reports the server not ready, naming no value, and each
+model call fails naming the secret, while the host serves everything else. A deployment that wants an absent key to
+stop a rollout waits for readiness before it serves.
+
+**What it does not prove.** Not which weights the server loads: no host reads the weights or asks the server for their
+digest, and a server reports a name, which anyone can give any model. `weights` is the deployment's statement of what
+it means to run, recorded where a reader of the composition can compare it with what was deployed. Not that the server
+at the address is the deployment's own: an address names a place, and who answers there is the deployment's network's
+affair. Not that the model behaves in any particular way: the name check says which name the server reports, not what
+produced the answer. And not that the server keeps what it is sent to itself, which is the deployment's to settle with
+whoever runs the machine it is on.
+
+**What it reduces to.** On forge the node reduces to `SelfHostedProvider.create` (`ToolUp.AIProviders.SelfHosted`) over
+the composed secret store and a `SelfHostedSettings` whose `Address` is `address`, or the value of the setting
+`addressSetting` names as the host reads it at start; whose `Model` is `model`; whose `KeySecret` is `keySecret`, `None`
+when it is absent; and whose `Abilities` is a `SelfHostedAbilities` with each named ability on (`tools` is `Tools`,
+`vision` `Vision`, `constrainedAnswers` `ConstrainedAnswers`, `streaming` `Streaming`) and every other off, which absent
+is `SelfHostedAbilities.none`. The AI tier's factory is `DefaultAIProviderFactory.singleProvider` over
+`SelfHostedProvider.descriptor` of the same settings and that provider, so every request is served by it and no
+caller's configuration is read; and the readiness probe is `SelfHostedProviderHealth.create` over the same store and
+settings, registered as a health check. Each refusal is a `SelfHostedSettingError`, described by
+`SelfHostedSettingError.describe`, and `SelfHostedSettings.validate` answers the refusals settings earn without building
+a provider. `weights` reduces to nothing: forge has no option it sets, and nothing on forge compares it.
+
 ## §P4. Composition rules
 
 Each rule names the class it is refused under. All are profile classes (core §9.2) and none is
@@ -3277,14 +3394,15 @@ numbered into the core set.
 |---|---|
 | `appRoot` (root) | `serverConfig`, `dataType`, `moduleRef`, `clientShell`, `portAllocation`, `layoutRef`, `pageRef`, `groundedNarrative`, `referenceData`, `dataDelivery`, `reportTemplate`, `reportProducer`, `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`, `storedPage`, `knowledgeCollection`, `answerGate`, `forecasts`, `narrativeLearning`, `delegateFacts`, `declassificationRoutine`, `modelledFacts`, `signedStart`, `extensionRef` |
 | `serverConfig` | `companionSelection`, `connectorRef`, `configKnob` |
-| `companionSelection` whose `slot` is `aiProvider` | `aiFunding` |
+| `companionSelection` whose `slot` is `aiProvider` | `aiFunding`, `selfHostedModel` |
 | `companionSelection` whose `slot` is `vectorStore` or `embeddingProvider` | `entityReads` |
 | `pageRef`, `layoutRef`, `groundedNarrative` | `entityReads` |
 | everything else | none — every other kind is a leaf |
 
 At most one `serverConfig`, at most one `clientShell`, at most one `portAllocation`, at most one
-`factBrowse`, at most one `theme`, at most one `uiControl`, at most one `answerGate`, at most one `forecasts`, at most one `narrativeLearning`, at most one `delegateFacts`, at most one `modelledFacts` and at most one `signedStart` per composition, at most one `aiFunding` per `companionSelection`, and at most one `entityReads` per
-surface.
+`factBrowse`, at most one `theme`, at most one `uiControl`, at most one `answerGate`, at most one `forecasts`, at most one `narrativeLearning`, at most one `delegateFacts`, at most one `modelledFacts`, at most one `signedStart` and at most one `selfHostedModel` per composition, at most one `aiFunding` per `companionSelection`, and at most one `entityReads` per
+surface. A `selfHostedModel` anywhere but under an `aiProvider` selection, or a second one, is refused under the classes
+of §P4.129 and §P4.130, not `containment-invalid`.
 
 ### §P4.2 Layers — `layer-duplicate`
 
@@ -4434,6 +4552,78 @@ names:
 Each fault is refused once for the narrative that commits it. A narrative §P4.23 refuses is not also refused here
 under `narrative-page-recent-unlinked` or `narrative-page-recent-audience`.
 
+### §P4.129 A self-hosted model is declared on a model provider — `self-hosted-model-misplaced`
+
+A `selfHostedModel` is the child of a `companionSelection` whose `slot` is `aiProvider`, under the root's
+`serverConfig`, and of nothing else (8.23). Declared on any other selection it would name a server for a seam that calls
+no model; declared anywhere else it would name a server no selection composes, and a reader would take the composition
+for one whose model runs in its deployment when no provider would call it. It is refused under this class rather than
+`containment-invalid` (§P4.1), once per node, and a node refused here is judged by no other rule of the kind.
+
+### §P4.130 A composition declares one self-hosted model — `self-hosted-model-duplicate`
+
+A composition carries at most one `selfHostedModel` (8.23), whether two stand under one selection or under two. A host
+composes one model provider, so a second declaration names a server it never calls, and a reader could not tell which
+of the two answers. Refused once, however many it carries; two declarations under two selections are not also refused by
+§P4.135.
+
+### §P4.131 A self-hosted model's address is one a host admits — `self-hosted-model-address-invalid`
+
+A `selfHostedModel` carries exactly one of `address` and `addressSetting` (8.23). An `address` is an absolute URL whose
+scheme is `http` or `https`, that carries no user and no password, and no query and no fragment. A host
+given as an IP address is not link-local, a cloud metadata endpoint, multicast, broadcast, reserved, a transition range
+or "this network": no model server a deployment runs sits there. Plain `http` is admitted only to a loopback, private
+(RFC 1918), shared (RFC 6598) or unique-local address, to `localhost`, or to a single-label host name; every other host
+is reached over `https`, since a dotted name may resolve anywhere and what the application sends would cross it in the
+clear. A user or password would publish a credential in the composition, and the key is named by `keySecret` instead;
+a query or fragment is no part of a server's root. An `addressSetting` is a name in §P4.26's grammar for `keyEnv`, a
+letter or `_`, then letters, digits and `_`, so that an environment can carry it. Carrying both members says two things
+about where the server is, and carrying neither says nothing. Refused once per node.
+
+### §P4.132 A self-hosted model's name is one a server can report — `self-hosted-model-name-invalid`
+
+A `selfHostedModel` carries `model`, and it is not blank, is at most 256 characters, and holds no whitespace and no
+control character (8.23). The host refuses every answer whose reported model is not this name, so a blank name refuses
+every answer, and a name no server reports in one token is one no answer could carry. Refused once per node.
+
+### §P4.133 A self-hosted model's weights are a digest — `self-hosted-model-weights-malformed`
+
+A `selfHostedModel` carries `weights`, and it is `sha256:` followed by exactly 64 characters, each a digit or a
+lowercase letter from `a` to `f` (8.23, §P3.29). Absent, the declaration names no weights, and a reader could not tell
+what the deployment means to run. A digest of another algorithm, of another length or in another case is not the value
+two people with the same files reach, so it identifies nothing. Refused once per node.
+
+### §P4.134 A self-hosted model's key and abilities are stated once — `self-hosted-model-malformed`
+
+A `selfHostedModel`'s `keySecret`, when present, is not blank, and its `abilities`, when present, name at least one
+ability and none twice (8.23). A blank key name names no secret, so the host would send a credential it cannot read; an
+empty list says what the absent member says, and an ability named twice reads as two. Refused once per node, however
+many of the three it commits. An ability outside §P2.37 is `token-unregistered`, and is not refused here.
+
+### §P4.135 A self-hosted model is the composition's only model provider — `self-hosted-model-beside-provider`
+
+A composition that declares a `selfHostedModel` carries no other `companionSelection` whose `slot` is `aiProvider`
+(8.23). A host composes one model provider, so the other selection would compose a provider that calls a model a third
+party runs beside the server the composition declares, or be dropped in silence; either way a reader could not tell
+where a model call goes, and the composition would read as demanding no outside inference service when it composes
+one. Refused once. A composition §P4.130 refuses is not also refused here.
+
+### §P4.136 A self-hosted model carries no funding — `self-hosted-model-funded`
+
+An `aiProvider` selection that declares a `selfHostedModel` carries no `aiFunding` (8.23). A funding says who pays a
+third party for model calls (§P2.10): a caller's own key, the host's key, or the one under the other. The deployment
+pays for its own server by running it, and its host serves every request with that server and reads no caller's
+configuration and no host key, so every policy would read as honoured and none would be. Refused once.
+
+### §P4.137 A self-hosted model's address setting gives a host an address — `self-hosted-model-address-unresolved`
+
+When it starts, a host reads the setting a `selfHostedModel`'s `addressSetting` names, and refuses to start when the
+setting has no value, when its value is blank, or when the value is an address §P4.131 refuses (8.23). The refusal is
+the host's start failing, not a warning and not a provider skipped, and it names this class and the setting; it does
+not print the value. The composition alone cannot answer this rule, because it does not carry the deployment: the rule
+is detected at the `runtime` layer (core §12.4), and a vector of it states the environment it runs under (§P6), as
+§P4.83's do.
+
 ## §P5. Extension
 
 This profile registers no extension declaration of its own. The core registry (core §7.4) applies
@@ -4656,7 +4846,7 @@ composition selects a selector when it carries what the selector names anywhere 
 
 | Selector | Selected when the composition carries |
 |---|---|
-| `slot:<token>` | a `companionSelection` whose `slot` is `<token>`, a token of §P2.3 |
+| `slot:<token>` | a `companionSelection` whose `slot` is `<token>`, a token of §P2.3, other than an `aiProvider` selection that declares a `selfHostedModel` (8.23) |
 | `knob:<Key>=<Value>` | a `configKnob` whose `key` is `<Key>`, a key §P2.5 registers, and whose `value` is `<Value>` |
 
 No setting carries a selector. A host of this profile reads every setting of §P9.2 on every start, whatever the
@@ -4664,6 +4854,13 @@ composition selects, so a contract resolved for any composition carries all of t
 alone (§P9.3), and the settings of §P9.5 are declared by the composition's own members, not by a selector. The vectors
 `environment-every-demand` and `environment-no-demand` are a composition that selects every selector the data names and
 one that selects none of them.
+
+An `aiProvider` selection that declares a model its deployment hosts itself (§P3.29) selects no selector (8.23): it
+composes no provider that calls a model a third party runs, so it demands no inference service, and its demands are
+otherwise those of the same composition without it. The selector's spelling is unchanged, so a reader of 8.22 that
+matches it the earlier way demands more of such a composition, never less. The vector `environment-self-hosted-model`
+is `environment-every-demand` with its model provider declaring a self-hosted model: it selects every selector but
+`slot:aiProvider`.
 
 ### §P9.2 Settings
 
@@ -4968,8 +5165,8 @@ every companion does, and a demand reached that way alone has no `carriedBy`.
 
 A selector names a slot, never the implementation composed in it (§P2.3 registers nothing for `impl`), so a slot
 demands a dependency only when every implementation the host ships for it reaches one. `aiProvider` and
-`transactionalSink` do: each provider calls a model a third party runs, and each sink hands a message to a delivery
-service. A deployment that sets none of an email sink's settings reaches no such service and its host still starts,
+`transactionalSink` do: each provider composed for a selection that declares no self-hosted model calls a model a third
+party runs, and each sink hands a message to a delivery service. A deployment that sets none of an email sink's settings reaches no such service and its host still starts,
 refusing each email (§P9.2): the demand states the service a deployment that sends mail reaches. The other slots
 demand nothing. `jobScheduler` runs in the process. `embeddingProvider`, `vectorStore`,
 `auditSink`, `metricsSink` and `artefactSigner` each have an implementation that runs in the process (the local
@@ -4993,6 +5190,13 @@ credential a `renewed-credential` sign-in uses is no setting either: the composi
 renews it.
 Whether the host may change the store's schema is a setting too, `TOOLUP_FACT_STORE_SCHEMA` (§P9.2), so it is the
 demand's `carriedBy` beside the sign-in (8.22): under `verify-only` the store's tables are the deployment's to provision.
+
+A composition whose model provider declares a self-hosted model (§P3.29) demands no inference service (8.23, §P9.1).
+The server it calls is the deployment's own, and format 0.2 cannot say so: `inferenceService` names a service that runs
+a model, not who runs it, so a demand of that kind would read as the outside service the composition does not call. The
+deployment is told what it runs by the declaration, and, where the deployment supplies the address, by the setting the
+composition names for it, which a contract declares as required (§P9.5). `TOOLUP_AI_PROVIDER` does not redirect such a
+host: it names one of the providers a host offers to choose between, and this host offers one.
 
 ### §P9.4 The host's checks
 
@@ -5061,15 +5265,15 @@ prose, on Linux and on Windows alike.
 
 ### §P9.5 Settings a composition names
 
-Four members of this profile name a setting rather than carry a value: `keyEnv` (§P3.5), `userIdSetting` (§P3.13),
-`signingKeySetting` (§P3.20) and `operationalRecipientsSetting` (§P3.14). The setting's name is the composition's, so the
+Five members of this profile name a setting rather than carry a value: `keyEnv` (§P3.5), `userIdSetting` (§P3.13),
+`signingKeySetting` (§P3.20), `operationalRecipientsSetting` (§P3.14) and `addressSetting` (§P3.29, 8.23). The setting's name is the composition's, so the
 data cannot give it; it declares each as a setting a composition names (environment §E10.5), under an id of its own,
 with `namedBy` naming the member as `<kind>.<member>`: a node of that kind in the composition carrying that member, whose
 value is the setting's name. A contract resolved for a composition declares the setting once for each distinct name
 those members give, and not at all when they give none, supplied by the `operator`, and, where the table says so, as a
-secret whose slot is the given name. The first three are `required` (the data states no `required`, which the format
-reads as true); `operationalRecipientsSetting`'s is not, since its absence is a start-up finding rather than a refused
-start, and its `whenUnset` says so. A `subscriptionPrincipal` gives a name only where something names the principal
+secret whose slot is the given name. All but `operationalRecipientsSetting`'s are `required` (the data states no
+`required`, which the format reads as true); `operationalRecipientsSetting`'s is not, since its absence is a start-up
+finding rather than a refused start, and its `whenUnset` says so. A `subscriptionPrincipal` gives a name only where something names the principal
 (§P3.13). This is the entry the sections above mean by the deployment's environment contract. The host reads it once,
 at start, and a start with a required one unset is refused as each section says.
 
@@ -5079,6 +5283,7 @@ at start, and a start with a required one unset is refused as each section says.
 | `subscriptionPrincipal.userIdSetting` | `USER_ID_SETTING` | no | yes |
 | `storedPage.signingKeySetting` | `SIGNING_KEY_SETTING` | yes, slot `SIGNING_KEY_SETTING` | yes |
 | `standingSubscription.operationalRecipientsSetting` | `OPERATIONAL_RECIPIENTS_SETTING` | no | no |
+| `selfHostedModel.addressSetting` | `MODEL_ADDRESS_SETTING` | no | yes |
 
 No condition names one of these settings, since a condition needs one value and a composition may give several names
 (environment §E3.3).
