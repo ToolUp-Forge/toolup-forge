@@ -12,7 +12,7 @@ open System.Net.Http
 open System.Threading
 open System.Threading.Tasks
 
-// ─── Phase 772 — server-side egress policy: the enforcing half ───────
+// ─── Server-side egress policy: the enforcing half ───────────────────
 //
 // `EgressPolicyTypes.fs` (Core) holds the decision; this file holds
 // everything that makes the decision bind: the `DelegatingHandler` that
@@ -26,7 +26,7 @@ open System.Threading.Tasks
 // The in-tree clients this seam must cover are built from module-level
 // `lazy (new HttpClient())` values inside companion projects — the AI
 // providers, the auth validators, the notification sinks — at a point
-// where no `IServiceProvider` exists and none is reachable (the Phase 70
+// where no `IServiceProvider` exists and none is reachable (the module
 // factory builds a fresh provider per `Resolve`; the config validators
 // run before the container is built). A seam those clients can reach has
 // to be ambient, exactly as `ConfigResolution.install` is for the
@@ -100,7 +100,7 @@ module EgressComponentContext =
             claimed.Value <- prior
     }
 
-/// Phase 796 — the ambient payload-label carrier. The same `AsyncLocal`
+/// The ambient payload-label carrier. The same `AsyncLocal`
 /// shape `EgressComponentContext` above uses, and for the same reason: an
 /// `HttpRequestMessage` has nowhere to carry a disclosure label, and the
 /// surfaces that KNOW a payload's lineage (a report render, a
@@ -159,7 +159,7 @@ module EgressLabelContext =
             claimed.Value <- prior
     }
 
-/// Phase 773 — the ambient route egress grant. A module route that
+/// The ambient route egress grant. A module route that
 /// declared an egress grant (or a `Pure` effect envelope, which permits no
 /// outbound call) claims it for the async chain its handler runs on, with
 /// the route it belongs to; `EgressEnforcement.check` then refuses any
@@ -262,7 +262,7 @@ module EgressEnforcement =
             auditLog)
 
     /// Ask the installed policy about one outbound call on behalf of the
-    /// ambient component — then, on a declared route (Phase 773), whether the
+    /// ambient component — then, on a declared route, whether the
     /// route's own grant admits the origin — and on a deny leave the trail: one ledger entry,
     /// one `EgressDenied` audit row (best-effort, per `IAuditLog.Record`'s
     /// contract), and the typed exception for the caller to raise. Nothing
@@ -342,12 +342,194 @@ module EgressEnforcement =
             EgressLabelVocabulary = DisclosurePolicyRefSnapshot.Version
         }
 
+/// How the egress handler treats a redirect its primary handler answers.
+[<RequireQualifiedAccess>]
+type internal RedirectMode =
+    /// The primary handler hands every 3xx back, so this handler does too:
+    /// the caller walks its own redirects, and each hop it sends is a
+    /// request this handler judges.
+    | PassThrough
+    /// The primary handler would have followed redirects itself, below
+    /// the policy. It no longer does; this handler follows them instead,
+    /// judging each hop, at most `limit` hops. `credentialed` is a primary
+    /// that answers authentication challenges with configured credentials,
+    /// which a redirect to another origin must not reach.
+    | Follow of limit: int * credentialed: bool
+
+/// The redirect takeover: a redirect the primary handler follows by itself
+/// never meets the policy, so a primary configured to follow redirects has
+/// that switched off and the egress handler follows them instead, hop by
+/// hop, under the same policy and the same audit as the first request.
+[<RequireQualifiedAccess>]
+module internal EgressRedirects =
+
+    // Primaries already taken over, with the mode they follow under: a
+    // primary shared by two clients is switched off by the first, and the
+    // second must still follow rather than read the switched-off flag as
+    // the caller's own choice. Weak keys, so a disposed primary is not
+    // held alive by having once been taken over.
+    let private takenOver =
+        System.Runtime.CompilerServices.ConditionalWeakTable<HttpMessageHandler, RedirectMode>()
+
+    let private gate = obj ()
+
+    let rec private primaryOf (handler: HttpMessageHandler) : HttpMessageHandler =
+        match handler with
+        | :? DelegatingHandler as delegating when not (isNull delegating.InnerHandler) ->
+            primaryOf delegating.InnerHandler
+        | primary -> primary
+
+    let private takeOver (primary: HttpMessageHandler) (switchOff: unit -> unit) (mode: RedirectMode) =
+        try
+            switchOff ()
+        with :? InvalidOperationException as started ->
+            raise (
+                InvalidOperationException(
+                    "The primary handler under the egress policy follows redirects itself and has already sent a request, so its redirects cannot be judged. Give the platform client a primary handler of its own, or one constructed with AllowAutoRedirect = false.",
+                    started
+                )
+            )
+
+        takenOver.Add(primary, mode)
+        mode
+
+    /// Record that `primary` hands 3xx back because the egress handler follows
+    /// its redirects. The takeover itself does this; a test double that cannot
+    /// follow redirects is adopted the same way.
+    let adopt (primary: HttpMessageHandler) (limit: int) : unit =
+        lock gate (fun () -> takenOver.AddOrUpdate(primary, RedirectMode.Follow(limit, false)))
+
+    /// The mode for the chain below an egress handler, taking the primary
+    /// over when it follows redirects. Called once per egress handler, at its
+    /// first request, because a client factory assigns the inner handler
+    /// after construction.
+    let resolve (inner: HttpMessageHandler) : RedirectMode =
+        match inner with
+        | null -> RedirectMode.PassThrough
+        | inner ->
+            let primary = primaryOf inner
+
+            lock gate (fun () ->
+                match takenOver.TryGetValue primary with
+                | true, mode -> mode
+                | _ ->
+                    match primary with
+                    | :? HttpClientHandler as h when h.AllowAutoRedirect ->
+                        let credentialed = not (isNull h.Credentials) || h.UseDefaultCredentials
+
+                        takeOver
+                            primary
+                            (fun () -> h.AllowAutoRedirect <- false)
+                            (RedirectMode.Follow(h.MaxAutomaticRedirections, credentialed))
+                    | :? SocketsHttpHandler as h when h.AllowAutoRedirect ->
+                        takeOver
+                            primary
+                            (fun () -> h.AllowAutoRedirect <- false)
+                            (RedirectMode.Follow(h.MaxAutomaticRedirections, not (isNull h.Credentials)))
+                    | _ -> RedirectMode.PassThrough)
+
+    // The request headers a hop to ANOTHER origin keeps. Everything else (a
+    // vendor's API-key header, a cookie, a signature) was meant for the origin
+    // that redirected, and is not carried to one it named.
+    let private crossOriginHeaders =
+        set [
+            "accept"
+            "accept-charset"
+            "accept-encoding"
+            "accept-language"
+            "cache-control"
+            "pragma"
+            "user-agent"
+        ]
+
+    let private sameOrigin (a: Uri) (b: Uri) =
+        Uri.Compare(a, b, UriComponents.SchemeAndServer, UriFormat.Unescaped, StringComparison.OrdinalIgnoreCase) = 0
+
+    /// Where a response redirects to, or `None` when it is not a redirect
+    /// this handler follows: not one of 300, 301, 302, 303, 307, 308; no
+    /// `Location`; a target that is not http(s); or https to http. A
+    /// relative `Location` is resolved against the hop that answered it.
+    let target (request: HttpRequestMessage) (response: HttpResponseMessage) : Uri option =
+        match int response.StatusCode with
+        | 300
+        | 301
+        | 302
+        | 303
+        | 307
+        | 308 ->
+            match response.Headers.Location with
+            | null -> None
+            | location ->
+                let next =
+                    if location.IsAbsoluteUri then
+                        location
+                    else
+                        Uri(request.RequestUri, location)
+
+                if next.Scheme <> Uri.UriSchemeHttp && next.Scheme <> Uri.UriSchemeHttps then
+                    None
+                elif
+                    request.RequestUri.Scheme = Uri.UriSchemeHttps
+                    && next.Scheme = Uri.UriSchemeHttp
+                then
+                    None
+                else
+                    Some next
+        | _ -> None
+
+    /// Whether a hop to `next` may be taken at all under `mode`: a
+    /// credentialed primary is not led to another origin.
+    let mayFollow (mode: RedirectMode) (request: HttpRequestMessage) (next: Uri) : bool =
+        match mode with
+        | RedirectMode.PassThrough -> false
+        | RedirectMode.Follow(_, credentialed) -> not credentialed || sameOrigin request.RequestUri next
+
+    /// Rewrite `request` in place for the hop to `next`, as the transport's
+    /// own redirect handling does: 300, 301 and 302 turn a POST into a GET,
+    /// 303 turns anything but GET or HEAD into a GET, and the body goes with
+    /// the method; 307 and 308 keep both. `Authorization` is dropped on every
+    /// hop, and a hop to another origin keeps only the content-neutral
+    /// headers above.
+    let rewrite (request: HttpRequestMessage) (status: int) (next: Uri) : unit =
+        let toGet =
+            match status with
+            | 300
+            | 301
+            | 302 -> request.Method = HttpMethod.Post
+            | 303 -> request.Method <> HttpMethod.Get && request.Method <> HttpMethod.Head
+            | _ -> false
+
+        if toGet then
+            request.Method <- HttpMethod.Get
+            request.Content <- null
+
+            if request.Headers.TransferEncodingChunked = Nullable true then
+                request.Headers.TransferEncodingChunked <- Nullable false
+
+        request.Headers.Authorization <- null
+
+        if not (sameOrigin request.RequestUri next) then
+            for name in [ for header in request.Headers -> header.Key ] do
+                if not (crossOriginHeaders.Contains(name.ToLowerInvariant())) then
+                    request.Headers.Remove name |> ignore
+
+        request.RequestUri <- next
+
 /// The handler in front of every platform-issued client. Consults the
 /// installed policy with the ambient component and the surface it was
 /// constructed for; a permit forwards the request untouched (byte-for-
 /// byte — no header, no rewrite), a deny raises `EgressDeniedException`
 /// before the inner handler is reached, so the request never leaves the
 /// process and no partial response exists.
+///
+/// **Every redirect hop is a request it judges.** A primary handler that
+/// follows redirects by itself is switched to handing them back, at this
+/// handler's first request, and this handler follows them: each hop is
+/// asked of the policy and audited exactly as the first request is, up to
+/// the primary's own redirect limit, and a refused hop raises
+/// `EgressDeniedException` before anything is sent to it. A primary that
+/// already hands redirects back (a caller that walks them itself) is left
+/// as it is, and the 3xx reaches the caller.
 ///
 /// A request whose URI is not absolute is forwarded as-is: `HttpClient`
 /// has already applied `BaseAddress` by the time a handler sees it, so
@@ -356,6 +538,9 @@ module EgressEnforcement =
 /// before this handler existed.
 type EgressPolicyHandler(surface: EgressSurface) =
     inherit DelegatingHandler()
+
+    let modeGate = obj ()
+    let mutable redirectMode: RedirectMode voption = ValueNone
 
     /// The `EgressSurface.Other` handler — for the named
     /// `IHttpClientFactory` client and any caller with no better label.
@@ -366,11 +551,23 @@ type EgressPolicyHandler(surface: EgressSurface) =
     /// The surface every request through this handler is attributed to.
     member _.Surface = surface
 
-    static member private DestinationOf(request: HttpRequestMessage) : EgressDestination option =
-        match request.RequestUri with
+    static member private DestinationOf(uri: Uri) : EgressDestination option =
+        match uri with
         | null -> None
         | uri when not uri.IsAbsoluteUri -> None
         | uri -> EgressDestination.ofParts uri.Scheme uri.Host (if uri.IsDefaultPort then None else Some uri.Port)
+
+    member private this.RedirectMode: RedirectMode =
+        match redirectMode with
+        | ValueSome mode -> mode
+        | ValueNone ->
+            lock modeGate (fun () ->
+                match redirectMode with
+                | ValueSome mode -> mode
+                | ValueNone ->
+                    let mode = EgressRedirects.resolve this.InnerHandler
+                    redirectMode <- ValueSome mode
+                    mode)
 
     // `base` cannot be named inside the task builder's closure, so the
     // forward is a member of its own.
@@ -379,38 +576,78 @@ type EgressPolicyHandler(surface: EgressSurface) =
         : Task<HttpResponseMessage> =
         base.SendAsync(request, cancellationToken)
 
-    override this.SendAsync
+    member private _.ForwardSync
         (request: HttpRequestMessage, cancellationToken: CancellationToken)
         : Task<HttpResponseMessage> =
-        match EgressPolicyHandler.DestinationOf request with
-        | None -> this.Forward(request, cancellationToken)
-        | Some destination -> task {
+        Task.FromResult(base.Send(request, cancellationToken))
+
+    /// Judge `request`, send it through `forward`, and follow the redirects
+    /// `mode` follows, judging each hop before it is sent.
+    member private _.Judged
+        (
+            request: HttpRequestMessage,
+            destination: EgressDestination,
+            mode: RedirectMode,
+            forward: HttpRequestMessage -> Task<HttpResponseMessage>
+        ) : Task<HttpResponseMessage> =
+        let limit =
+            match mode with
+            | RedirectMode.Follow(limit, _) -> limit
+            | RedirectMode.PassThrough -> 0
+
+        let rec hop (destination: EgressDestination) (followed: int) : Task<HttpResponseMessage> = task {
             let! verdict = EgressEnforcement.check destination surface |> Async.StartAsTask
 
             match verdict with
-            | Ok() -> return! this.Forward(request, cancellationToken)
             | Error denied -> return raise denied
-          }
+            | Ok() ->
+                let! response = forward request
+
+                match EgressRedirects.target request response with
+                | Some next when followed < limit && EgressRedirects.mayFollow mode request next ->
+                    match EgressPolicyHandler.DestinationOf next with
+                    | None -> return response
+                    | Some nextDestination ->
+                        let status = int response.StatusCode
+                        response.Dispose()
+                        EgressRedirects.rewrite request status next
+                        return! hop nextDestination (followed + 1)
+                | _ -> return response
+        }
+
+        hop destination 0
+
+    override this.SendAsync
+        (request: HttpRequestMessage, cancellationToken: CancellationToken)
+        : Task<HttpResponseMessage> =
+        match EgressPolicyHandler.DestinationOf request.RequestUri with
+        | None -> this.Forward(request, cancellationToken)
+        | Some destination ->
+            this.Judged(request, destination, this.RedirectMode, (fun r -> this.Forward(r, cancellationToken)))
 
     override this.Send(request: HttpRequestMessage, cancellationToken: CancellationToken) : HttpResponseMessage =
-        match EgressPolicyHandler.DestinationOf request with
+        match EgressPolicyHandler.DestinationOf request.RequestUri with
         | None -> base.Send(request, cancellationToken)
         | Some destination ->
-            match EgressEnforcement.check destination surface |> Async.RunSynchronously with
-            | Ok() -> base.Send(request, cancellationToken)
-            | Error denied -> raise denied
+            this
+                .Judged(request, destination, this.RedirectMode, (fun r -> this.ForwardSync(r, cancellationToken)))
+                .GetAwaiter()
+                .GetResult()
 
 /// The platform client factory — the ONE construction path for an
 /// outbound `HttpClient` in this codebase. Every `create` puts an
 /// `EgressPolicyHandler` in front of exactly the primary handler
 /// `new HttpClient()` would have used, so under the permit-all default a
-/// client from here behaves byte-for-byte as a hand-constructed one: same
-/// connection pool per client, same defaults, one extra pass-through hop.
+/// client from here behaves as a hand-constructed one: same connection
+/// pool per client, same defaults, one extra pass-through hop. The one
+/// difference is redirects: the egress handler follows them in place of the
+/// primary, so every hop is judged, and a hop to another origin carries no
+/// `Authorization` and only content-neutral headers.
 ///
 /// The honest limit, stated where a reader will meet it: a client
 /// constructed by hand anywhere else never meets the handler. In this
 /// tree that is a documented hatch; making it a compile-time finding is
-/// Phase 776's analyser rule.
+/// the TUA002 analyser rule.
 [<RequireQualifiedAccess>]
 module PlatformHttpClient =
 
@@ -422,7 +659,11 @@ module PlatformHttpClient =
 
     /// Put the egress handler in front of a caller-supplied primary
     /// handler — for a client that needs its own transport (a Docker
-    /// socket, a redirect-refusing `HttpClientHandler`, a test stub).
+    /// socket, a redirect-refusing `HttpClientHandler`, a test stub). A
+    /// primary that follows redirects has that switched off at the first
+    /// request, and the egress handler follows them, judging each hop; so
+    /// the primary must not have sent a request on its own before then. A
+    /// redirect-refusing primary keeps handing the 3xx to the caller.
     let wrap (surface: EgressSurface) (inner: HttpMessageHandler) : HttpMessageHandler =
         new EgressPolicyHandler(surface, InnerHandler = inner) :> HttpMessageHandler
 
