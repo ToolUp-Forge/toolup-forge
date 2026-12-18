@@ -631,6 +631,7 @@
         <Compile Include="InProcess\NarrativeToolCitationTests.fs" />
         <Compile Include="InProcess\NarrativeDoorConsistencyTests.fs" />
         <Compile Include="InProcess\FactStorageJsonDecodeTests.fs" />
+        <Compile Include="InProcess\WebhookDeliveryPinTests.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
     <ItemGroup>

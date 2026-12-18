@@ -176,10 +176,12 @@ let webhookApi (ctx: HttpContext) : IWebhookApi =
                     // list before the URL hits the registry. Refusal
                     // returns the structured Error string straight to
                     // the registrar — no audit emit, no registry write.
-                    match WebhookUrlValidator.validate webhookUrlPolicy req.TargetUrl with
-                    | Error reason ->
-                        logger.Warn $"Webhook: target rejected scope={scope.ScopeId} target={req.TargetUrl}: {reason}"
-                        return Error reason
+                    match WebhookUrlValidator.check webhookUrlPolicy req.TargetUrl with
+                    | Error refusal ->
+                        logger.Warn
+                            $"Webhook: target rejected scope={scope.ScopeId} target={req.TargetUrl}: {refusal.Detail}"
+
+                        return Error refusal.Reason
                     | Ok() ->
 
                         let subscriptionId = Guid.NewGuid()

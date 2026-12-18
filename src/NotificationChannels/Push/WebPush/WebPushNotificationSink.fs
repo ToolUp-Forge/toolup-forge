@@ -1,15 +1,18 @@
 module ToolUp.Platform.NotificationChannels.Push.WebPush
 
 open System
+open System.Net
 open WebPush
 open ToolUp.Platform
 open ToolUp.Platform.Secrets
 open ToolUp.Platform.ProviderExceptions
 open ToolUp.Platform.Jobs
+open ToolUp.Platform.Infra
+open ToolUp.Platform.Compose
 
 // ─── Public surface ──────────────────────────────────────────────
 //
-// Phase 6f Web Push sink. Implements `INotificationSink` over the
+// The Web Push sink. Implements `INotificationSink` over the
 // `WebPush` NuGet package (MIT-licensed; wraps RFC 8030 Web Push
 // protocol with VAPID auth). Activated via
 // `TOOLUP_TRANSACTIONAL_PUSH=webpush` in the reference app composition
@@ -34,10 +37,22 @@ open ToolUp.Platform.Jobs
 //
 // **iOS / Android native push.** Out of scope. Native APNs / FCM
 // pipelines need device-token management (registration, expiry, badge
-// counts) that Phase 6f doesn't ship. WebPush works in PWA-context
+// counts) that this sink doesn't ship. WebPush works in PWA-context
 // browsers including iOS Safari 16.4+; deployments needing strict
 // mobile-app delivery write their own `INotificationSink` against
 // FCM / APNs and register it instead.
+//
+// **The endpoint is someone else's choice.** A subscription's endpoint is
+// whatever the browser, or whoever stored the subscription, said it was,
+// so the sink would otherwise POST wherever a user pointed it. Before a
+// send, the endpoint must be an absolute https URL whose host resolves
+// only to public addresses (the shared `AddressClass` classifier); a
+// refusal names the class, never the address. The send itself runs on the
+// platform client, so the deployment's egress policy (its allow-list of
+// push services, when it declares one) judges it, over the webhook
+// delivery transport, whose connect step re-classifies every address it
+// connects to and follows no redirect, so a name that resolves public at
+// the check and private at the connection is refused at the socket.
 
 [<Literal>]
 let private ProviderName = "WebPush"
@@ -112,8 +127,54 @@ let private buildPayload (envelope: PushEnvelope) : string =
 // flatten and take the single inner exception a one-Task await
 // carries; a bare exception passes through unchanged.
 //
-// Phase 972: the private `(|Unwrapped|)` this note introduced is now the
-// shared `ToolUp.Platform.ProviderExceptions` (`ProviderException` / `Unwrapped`).
+// The match is the shared `ToolUp.Platform.ProviderExceptions`
+// (`ProviderException` / `Unwrapped`).
+
+/// What the sink does with a subscription's endpoint: send to it, refuse it
+/// for good, or leave it for a later attempt because its name did not
+/// resolve now.
+type private EndpointVerdict =
+    | Sendable
+    | Refused of reason: string
+    | Unresolved of reason: string
+
+/// Judge an endpoint before anything is encrypted or sent: an absolute https
+/// URL whose host resolves only to public addresses. The reason names the
+/// host and the class of address, never the address.
+let private judgeEndpoint (endpoint: string) : Async<EndpointVerdict> = async {
+    match Uri.TryCreate(endpoint, UriKind.Absolute) with
+    | true, uri when uri.Scheme = Uri.UriSchemeHttps ->
+        try
+            let! addresses = Dns.GetHostAddressesAsync uri.DnsSafeHost |> Async.AwaitTask
+
+            if Array.isEmpty addresses then
+                return Unresolved(sprintf "WebPush endpoint host '%s' did not resolve to any address" uri.Host)
+            else
+                match AddressClass.firstNonPublic addresses with
+                | Some(_, addressClass) ->
+                    return
+                        Refused(
+                            sprintf
+                                "WebPush endpoint host '%s' resolves to %s; a push endpoint must be a public push service"
+                                uri.Host
+                                (AddressClass.label addressClass)
+                        )
+                | None -> return Sendable
+        with ex ->
+            return
+                Unresolved(
+                    sprintf "WebPush endpoint host '%s' did not resolve: %s" uri.Host (ex.GetBaseException().Message)
+                )
+    | _ -> return Refused "WebPush endpoint must be an absolute https URL"
+}
+
+let private silentLogger =
+    { new ILogger with
+        member _.Debug _ = ()
+        member _.Info _ = ()
+        member _.Warn _ = ()
+        member _.Error(_, _) = ()
+    }
 
 /// Web Push sink.
 type WebPushNotificationSink
@@ -125,8 +186,18 @@ type WebPushNotificationSink
         | Some l -> l.Warn message
         | None -> ()
 
-    /// Resolve every recipient's registered push tokens. Phase 6f.A
-    /// widened the parameter to `RecipientId list`; an `External`
+    // One client per sink: the platform client, so the egress policy judges
+    // every send, over the webhook delivery transport, whose connect step
+    // connects only to addresses it classified public and follows no redirect.
+    let pushClient =
+        lazy
+            (PlatformHttpClient.createWith
+                EgressSurface.Notification
+                (WebhookUrlValidator.deliveryHandler
+                    WebhookUrlValidator.WebhookUrlPolicy.empty
+                    (logger |> Option.defaultValue silentLogger)))
+
+    /// Resolve every recipient's registered push tokens. An `External`
     /// recipient has no device registration in the shipped model and
     /// resolves to no tokens.
     let resolveTokens (scopeId: string) (recipients: RecipientId list) : Async<PushToken list> = async {
@@ -227,7 +298,7 @@ type WebPushNotificationSink
                     | Some privKey ->
                         let vapid = VapidDetails(settings.VapidSubject, settings.VapidPublicKey, privKey)
 
-                        use webPushClient = new WebPushClient()
+                        use webPushClient = new WebPushClient(pushClient.Value)
                         let payload = buildPayload push
 
                         // Per-token send. First permanent failure
@@ -247,20 +318,27 @@ type WebPushNotificationSink
                             match parseSubscription head with
                             | Error err -> lastResult <- SinkResult.PermanentFailure err
                             | Ok subscription ->
-                                try
-                                    do!
-                                        webPushClient.SendNotificationAsync(subscription, payload, vapid)
-                                        |> Async.AwaitTask
+                                match! judgeEndpoint subscription.Endpoint with
+                                | Refused reason ->
+                                    logWarn $"[WebPushNotificationSink] endpoint refused: {reason}"
+                                    lastResult <- SinkResult.PermanentFailure reason
+                                | Unresolved reason -> lastResult <- SinkResult.TransientFailure reason
+                                | Sendable ->
+                                    try
+                                        do!
+                                            webPushClient.SendNotificationAsync(subscription, payload, vapid)
+                                            |> Async.AwaitTask
 
-                                    lastResult <- SinkResult.Delivered None
-                                with
-                                | ProviderException(ex: WebPushException) -> lastResult <- classifyWebPushException ex
-                                | Unwrapped ex ->
-                                    logWarn
-                                        $"[WebPushNotificationSink] unhandled exception: {ex.GetType().Name}: {ex.Message}"
+                                        lastResult <- SinkResult.Delivered None
+                                    with
+                                    | ProviderException(ex: WebPushException) ->
+                                        lastResult <- classifyWebPushException ex
+                                    | Unwrapped ex ->
+                                        logWarn
+                                            $"[WebPushNotificationSink] unhandled exception: {ex.GetType().Name}: {ex.Message}"
 
-                                    lastResult <-
-                                        SinkResult.TransientFailure(sprintf "%s: %s" (ex.GetType().Name) ex.Message)
+                                        lastResult <-
+                                            SinkResult.TransientFailure(sprintf "%s: %s" (ex.GetType().Name) ex.Message)
 
                         return lastResult
             | other ->
