@@ -671,6 +671,10 @@ let private callTests =
         }
 
         test "a stream the caller cancels part way leaves none of its text in what is raised or returned" {
+            // Set when the caller's cancellation reaches the server as an aborted request: a provider that
+            // stopped reading but left the request running would leave it unset until the server gave up.
+            let aborted = TaskCompletionSource()
+
             use server =
                 new ModelServer(fun _ ctx ->
                     task {
@@ -682,7 +686,8 @@ let private callTests =
                         try
                             do! Task.Delay(TimeSpan.FromSeconds 30.0, ctx.RequestAborted)
                         with _ ->
-                            ()
+                            if ctx.RequestAborted.IsCancellationRequested then
+                                aborted.TrySetResult() |> ignore
                     }
                     :> Task)
 
@@ -708,6 +713,10 @@ let private callTests =
 
             Expect.isTrue cancel.IsCancellationRequested "the stream reached the caller before it was cancelled"
             Expect.isEmpty (leaks outcome) "no marker in what was raised or returned"
+
+            Expect.isTrue
+                (aborted.Task.Wait(TimeSpan.FromSeconds 10.0))
+                "the cancellation reached the model server: the request was aborted, not left running"
         }
     ]
 

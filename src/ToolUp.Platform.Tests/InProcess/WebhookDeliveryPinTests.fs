@@ -467,6 +467,30 @@ let private transportTests =
             Expect.equal internalHost.Connections 0 "the internal listener was never connected to"
             Expect.isTrue (log.Contains "127.0.0.1") "the operator's log has the address"
 
+        testCase "a refusal at the socket names no channel, since push delivery runs on the same transport"
+        <| fun _ ->
+            use internalHost = new Listener(Ok200)
+
+            let refusalOf (addresses: string list) =
+                let handler =
+                    WebhookUrlValidator.deliveryHandlerWith
+                        (resolvingTo addresses)
+                        WebhookUrlValidator.WebhookUrlPolicy.empty
+                        Logger.silent
+
+                match post handler $"http://push.tenant.test:{internalHost.Port}/in" with
+                | Ok status -> failtestf "the host answered %d" status
+                | Error message -> message
+
+            for message in [ refusalOf [ "127.0.0.1" ]; refusalOf [] ] do
+                Expect.stringContains message "push.tenant.test" "the refusal names the host"
+
+                Expect.isFalse
+                    (message.Contains("webhook", StringComparison.OrdinalIgnoreCase))
+                    $"the refusal is channel-neutral: {message}"
+
+            Expect.equal internalHost.Connections 0 "the internal listener was never connected to"
+
         testCase "an IPv4-mapped IPv6 literal for loopback is refused at the socket"
         <| fun _ ->
             use internalHost = new Listener(Ok200)

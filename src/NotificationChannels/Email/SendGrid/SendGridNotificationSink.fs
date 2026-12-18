@@ -15,9 +15,8 @@ open ToolUp.Platform.Compose
 // ─── Public surface ──────────────────────────────────────────────
 //
 // SendGrid email sink. Implements `INotificationSink` over
-// the SendGrid v3 REST API (`POST /v3/mail/send`). Activated via
-// `TOOLUP_TRANSACTIONAL_EMAIL=sendgrid` in the reference app
-// composition root, or constructed directly via
+// the SendGrid v3 REST API (`POST /v3/mail/send`). Composed with
+// `ServerApp.withTransactionalSink` after construction via
 // `SendGridNotificationSink.create addressBook secretStore settings`.
 //
 // **Why HTTP-direct instead of the SendGrid NuGet SDK.** The official
@@ -88,7 +87,7 @@ module SendGridSettings =
         let fromAddress =
             match read ConfigKeys.Names.sendGridFrom with
             | Some v -> v
-            | None -> failwithf "Phase 6f SendGrid: env var TOOLUP_SENDGRID_FROM is required"
+            | None -> failwithf "SendGrid: env var TOOLUP_SENDGRID_FROM is required"
 
         {
             DefaultFromAddress = fromAddress

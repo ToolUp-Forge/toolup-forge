@@ -94,12 +94,12 @@ module SmtpSettings =
         let readRequired name =
             match read name with
             | Some v -> v
-            | None -> failwithf "Phase 6f Smtp: env var %s is required" name
+            | None -> failwithf "Smtp: env var %s is required" name
 
         let port =
             match Int32.TryParse(readRequired ConfigKeys.Names.smtpPort) with
             | true, n when n >= 1 && n <= 65535 -> n
-            | _ -> failwithf "Phase 6f Smtp: TOOLUP_SMTP_PORT must be an integer in 1-65535"
+            | _ -> failwithf "Smtp: TOOLUP_SMTP_PORT must be an integer in 1-65535"
 
         let useTls =
             match read ConfigKeys.Names.smtpTls with

@@ -61,17 +61,30 @@ let private isHostAllowed (policy: WebhookUrlPolicy) (host: string) : bool =
 
 let private plainRefusal (reason: string) = { Reason = reason; Detail = reason }
 
+let private withAddress (reason: string) (address: IPAddress) (addressClass: AddressClass) = {
+    Reason = reason
+    Detail = sprintf "%s (resolved address %s, class %A)" reason (string address) addressClass
+}
+
 let private addressRefusal (host: string) (address: IPAddress) (addressClass: AddressClass) =
-    let reason =
-        sprintf
+    withAddress
+        (sprintf
             "TargetUrl host '%s' resolves to %s. Webhook URLs must point at routable public addresses to prevent SSRF against internal services. If this is an intentional internal target (staging deployment, internal mock), add the host to ServerConfig.SecurityPosture.WebhookUrlAllowedHosts."
             host
-            (AddressClass.label addressClass)
+            (AddressClass.label addressClass))
+        address
+        addressClass
 
-    {
-        Reason = reason
-        Detail = sprintf "%s (resolved address %s, class %A)" reason (string address) addressClass
-    }
+/// The refusal the delivery transport's connect step raises. Web Push runs on
+/// the same transport as webhook delivery, so it names no channel.
+let private connectRefusal (host: string) (address: IPAddress) (addressClass: AddressClass) =
+    withAddress
+        (sprintf
+            "host '%s' resolves to %s. Outbound delivery connects only to routable public addresses, to prevent SSRF against internal services."
+            host
+            (AddressClass.label addressClass))
+        address
+        addressClass
 
 /// `check` over a caller-supplied resolver — the seam a test uses to answer
 /// a name the way an attacker's DNS would.
@@ -210,12 +223,12 @@ let internal deliveryHandlerWith
                 let! addresses = resolve host ct
 
                 if Array.isEmpty addresses then
-                    raise (HttpRequestException(sprintf "webhook host '%s' did not resolve to any IP address" host))
+                    raise (HttpRequestException(sprintf "host '%s' did not resolve to any IP address" host))
 
                 if not trusted then
                     match AddressClass.firstNonPublic addresses with
                     | Some(address, addressClass) ->
-                        let refusal = addressRefusal host address addressClass
+                        let refusal = connectRefusal host address addressClass
 
                         logger.Warn
                             $"[WebhookDispatcher] event=ssrf_blocked_at_connect host={host} port={port}: {refusal.Detail}"
