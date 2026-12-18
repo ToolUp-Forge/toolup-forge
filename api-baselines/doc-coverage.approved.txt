@@ -151,7 +151,7 @@ ToolUp.Platform.Server.Scope 467/837
 ToolUp.Platform.Testing 185/377
 ToolUp.Platform.Transport 48/96
 ToolUp.Platform.UI 158/328
-ToolUp.PublicRendering 695/1184
+ToolUp.PublicRendering 705/1197
 ToolUp.RAG.Core 80/130
 ToolUp.RAG.Server 352/624
 ToolUp.RAG.StaticCorpus.Build 23/40

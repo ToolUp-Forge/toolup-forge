@@ -39,6 +39,18 @@ type NarrativeCapture =
     /// run, one naming nothing and one not well-formed are all missing alike.
     | ById of capture: string
 
+/// A latest page's list of its run's recent narratives: how many it holds at
+/// most and the page's body over the list. Each entry leads to the run's dated
+/// page at the address the narrative was published under, or, where the run
+/// has no dated page, to its permalink page at the narrative's stored id.
+type NarrativeListing = {
+    /// The most narratives the list holds: 1 to `NarrativeListing.Ceiling`.
+    Bound: int
+    /// The page's body over the route's captures, the narrative it serves and
+    /// the list, newest first.
+    Body: Map<string, string> -> NarrativeDocument -> ListedNarrative list -> ContentBody
+}
+
 /// The grounded narrative a declared page serves: the latest one its run
 /// published, or the one a route capture selects, with the page's own body
 /// over it.
@@ -56,6 +68,11 @@ type ServedNarrative = {
     /// scope through. `None` serves the narrative with every citation it
     /// carries withheld and named.
     PublishingPrincipal: string option
+    /// For a page that serves the run's latest narrative (no `Capture`): the
+    /// list of the run's recent narratives its body is given beside it, read
+    /// through the gates that decide the narrative it serves. `None` lists
+    /// nothing, and the page's body is `Body`.
+    Listing: NarrativeListing option
 }
 
 /// One page an application declares.
@@ -86,6 +103,19 @@ type DeclaredPage = {
 type DeclaredNarrativeRead =
     ServedNarrative -> string option -> PageAudience -> string -> AccessContext -> Async<NarrativeDocument option>
 
+/// How a latest page reads its run's recent narratives for one reader: the
+/// page's served narrative, the list's bound, what the list keeps of the
+/// narratives the store answers, newest first, the page's audience and slug,
+/// and the reader.
+type internal DeclaredNarrativeList =
+    ServedNarrative
+        -> int
+        -> (NarrativeEntryInfo list -> ListedNarrative list)
+        -> PageAudience
+        -> string
+        -> AccessContext
+        -> Async<ListedNarrative list>
+
 [<RequireQualifiedAccess>]
 module NarrativeCapture =
     /// The name of the route capture `capture` reads.
@@ -93,6 +123,13 @@ module NarrativeCapture =
         match capture with
         | NarrativeCapture.ByAddress name
         | NarrativeCapture.ById name -> name
+
+[<RequireQualifiedAccess>]
+module NarrativeListing =
+    /// The most narratives a list may hold. The read behind it costs what this
+    /// bound does, however much the run has published.
+    [<Literal>]
+    let Ceiling = 50
 
 [<RequireQualifiedAccess>]
 module DeclaredPages =
@@ -158,11 +195,76 @@ module DeclaredPages =
     /// no declaration served.
     let idOf (page: PublicPage) : string option = page.Frontmatter.TryFind IdKey
 
+    // ── A latest page's list ──
+
+    /// The page a latest page's list over `served` leads to, and the capture
+    /// its entries fill: the run's dated page, else its permalink page, among
+    /// `pages`, whose route carries no capture but the one that selects its
+    /// narrative.
+    let private leadOf (pages: DeclaredPage list) (served: ServedNarrative) : (DeclaredPage * NarrativeCapture) option =
+        let leads =
+            pages
+            |> List.choose (fun page ->
+                match page.Narrative with
+                | Some other when other.Run = served.Run ->
+                    other.Capture
+                    |> Option.filter (fun capture ->
+                        page.Route.Split('{').Length = 2
+                        && hasCapture page (NarrativeCapture.name capture))
+                    |> Option.map (fun capture -> page, capture)
+                | _ -> None)
+
+        let first (byAddress: bool) =
+            leads
+            |> List.tryFind (fun (_, capture) ->
+                match capture with
+                | NarrativeCapture.ByAddress _ -> byAddress
+                | NarrativeCapture.ById _ -> not byAddress)
+
+        first true |> Option.orElse (first false)
+
+    /// What is wrong with the lists the declarations declare: a list on a
+    /// page that serves a narrative a capture selects, a bound outside 1 to
+    /// `NarrativeListing.Ceiling`, a run with no page its entries could lead
+    /// to, and a page they lead to whose audience is not the list's own, which
+    /// would list to a reader narratives it may not open.
+    let private listingRefusals (pages: DeclaredPage list) : string list = [
+        for page in pages do
+            match page.Narrative with
+            | Some({ Listing = Some listing } as served) ->
+                if served.Capture.IsSome then
+                    sprintf
+                        "route '%s' lists its run's narratives, and only a page serving the latest one does"
+                        page.Route
+
+                if listing.Bound < 1 || listing.Bound > NarrativeListing.Ceiling then
+                    sprintf
+                        "route '%s' lists %d narratives, outside 1 to %d"
+                        page.Route
+                        listing.Bound
+                        NarrativeListing.Ceiling
+
+                match leadOf pages served with
+                | None ->
+                    sprintf
+                        "route '%s' lists run '%s', and no dated or permalink page of that run with one capture serves its entries"
+                        page.Route
+                        served.Run
+                | Some(lead, _) when lead.Audience <> page.Audience ->
+                    sprintf
+                        "route '%s' lists narratives served at '%s', whose audience is not its own"
+                        page.Route
+                        lead.Route
+                | Some _ -> ()
+            | _ -> ()
+    ]
+
     /// What is wrong with the declarations themselves, apart from their
     /// layouts: a blank id, an id or a route declared twice, a predicate on a
     /// capture its route does not have, which would never run and leave the
-    /// segment unchecked, and a narrative selected by a capture the route
-    /// does not have, which no request could ever name.
+    /// segment unchecked, a narrative selected by a capture the route
+    /// does not have, which no request could ever name, and a list
+    /// `listingRefusals` refuses.
     let shapeRefusals (pages: DeclaredPage list) : string list =
         let twice (what: string) (key: DeclaredPage -> string) =
             pages
@@ -198,6 +300,7 @@ module DeclaredPages =
         @ twice "route" _.Route
         @ unknownCaptures
         @ unknownNarrativeCaptures
+        @ listingRefusals pages
 
     /// Refuse declarations no request could serve: a layout nobody registered
     /// (`LayoutRefusedException`, the refusal the handler would otherwise answer
@@ -236,13 +339,18 @@ module DeclaredPages =
             page.Captures
             |> List.forall (fun (name, holds) -> found |> Map.tryFind name |> Option.forall holds))
 
-    /// The declared pages in front of `inner`, which answers every slug none of
-    /// them matches. Literal routes match before captured ones, whatever the
-    /// declaration order, so a capture never shadows a literal. A captured route
-    /// names a family of pages nobody listed, so it is never enumerated. No
-    /// pages leaves `inner` as it is.
-    let over
+    /// A list read that lists nothing.
+    let internal noListing: DeclaredNarrativeList = fun _ _ _ _ _ _ -> async.Return []
+
+    /// `over`, with a latest page that declares a list given the narratives
+    /// `listNarratives` reads for its reader. Each entry leads to the page
+    /// `leadOf` names, at the value the narrative fills its capture with, and
+    /// only where that page answers the path; one address is listed once, for
+    /// the newest narrative published under it, which is the one its page
+    /// serves.
+    let internal overListing
         (readNarrative: DeclaredNarrativeRead)
+        (listNarratives: DeclaredNarrativeList)
         (pages: DeclaredPage list)
         (inner: IPublicContentApi)
         : IPublicContentApi =
@@ -251,6 +359,45 @@ module DeclaredPages =
         let matching (slug: string) =
             literalFirst
             |> List.tryPick (fun page -> capturesOf page slug |> Option.map (fun found -> page, found))
+
+        let keeps (served: ServedNarrative) (lead: DeclaredPage, capture: NarrativeCapture) =
+            fun (window: NarrativeEntryInfo list) ->
+                window
+                |> List.choose (fun info ->
+                    let address = RecentNarratives.addressOf served.Run info
+
+                    match capture with
+                    | NarrativeCapture.ByAddress _ -> address
+                    | NarrativeCapture.ById _ -> Some(string info.Id)
+                    |> Option.map (fun value -> lead.Route.Replace("{" + NarrativeCapture.name capture + "}", value))
+                    |> Option.filter (fun slug -> matching slug |> Option.exists (fun (page, _) -> page.Id = lead.Id))
+                    |> Option.map (fun slug -> {
+                        Slug = slug
+                        Address = address
+                        PublishedAt = info.PublishedAt
+                    }))
+                |> List.distinctBy _.Slug
+
+        let kept =
+            pages
+            |> List.choose (fun page ->
+                match page.Narrative with
+                | Some({ Listing = Some _; Capture = None } as served) ->
+                    leadOf pages served |> Option.map (fun lead -> page.Id, keeps served lead)
+                | _ -> None)
+            |> Map.ofList
+
+        let bodyOver (page: DeclaredPage) (served: ServedNarrative) slug ctx found document = async {
+            match served.Listing, served.Capture with
+            | Some listing, None ->
+                let! listed =
+                    match kept.TryFind page.Id with
+                    | Some keep -> listNarratives served listing.Bound keep page.Audience slug ctx
+                    | None -> async.Return []
+
+                return listing.Body found document listed
+            | _ -> return served.Body found document
+        }
 
         let listed = pages |> List.filter (isCaptured >> not)
 
@@ -276,11 +423,8 @@ module DeclaredPages =
 
                             match! readNarrative served value page.Audience slug ctx with
                             | Some document ->
-                                return
-                                    Some {
-                                        plain with
-                                            Body = served.Body found document
-                                    }
+                                let! body = bodyOver page served slug ctx found document
+                                return Some { plain with Body = body }
                             | None when
                                 served.Capture.IsSome
                                 && AudienceGate.evaluate ctx page.Audience = AudienceDecision.Allow
@@ -315,6 +459,20 @@ module DeclaredPages =
 
                 member _.GetCollection collectionId = inner.GetCollection collectionId
             }
+
+    /// The declared pages in front of `inner`, which answers every slug none of
+    /// them matches. Literal routes match before captured ones, whatever the
+    /// declaration order, so a capture never shadows a literal. A captured route
+    /// names a family of pages nobody listed, so it is never enumerated. No
+    /// pages leaves `inner` as it is. A page declaring a list is given an empty
+    /// one: the composed content API (`withDeclaredPages`) lists through the
+    /// gates that decide the narrative it serves.
+    let over
+        (readNarrative: DeclaredNarrativeRead)
+        (pages: DeclaredPage list)
+        (inner: IPublicContentApi)
+        : IPublicContentApi =
+        overListing readNarrative noListing pages inner
 
     /// How the narrative a page serves is found: by the run's own tag, by the
     /// addressed tag when its capture holds an address, or by the stored id
@@ -356,6 +514,25 @@ module DeclaredPages =
             | _ -> return None
         }
 
+    /// The store and the reader's own scope a page that is not a publication
+    /// reads in, once the page's audience admits the reader: none when it
+    /// refuses, when no store is composed, or when the reader resolves to no
+    /// scope.
+    let private readersStore
+        (config: ServerConfig)
+        (logger: ILogger)
+        (narratives: INarrativeStore option)
+        (audience: PageAudience)
+        (reader: AccessContext)
+        : (INarrativeStore * string) option =
+        match
+            AudienceGate.evaluate reader audience,
+            narratives,
+            Middleware.StorageScopeDerivation.tryFromSubject (Some logger) config reader.Subject
+        with
+        | AudienceDecision.Allow, Some store, Some scope -> Some(store, scope.ScopeId)
+        | _ -> None
+
     /// The narrative read over composed services. A `Publication` page reads the
     /// publishing scope through `PublicationRead`: the audience decides, disclosure
     /// is re-checked and the read is audited, and its notes are worded in the
@@ -395,16 +572,33 @@ module DeclaredPages =
                 | PublicationNarrative.Served(_, document, _) -> return Some document
                 | _ -> return None
             | _ ->
-                match
-                    AudienceGate.evaluate reader audience,
-                    narratives,
-                    Middleware.StorageScopeDerivation.tryFromSubject (Some logger) config reader.Subject
-                with
-                | AudienceDecision.Allow, Some store, Some scope ->
-                    let! entry = NarrativeLookup.find store scope.ScopeId lookup
+                match readersStore config logger narratives audience reader with
+                | Some(store, scope) ->
+                    let! entry = NarrativeLookup.find store scope lookup
                     return entry |> Option.map _.Document
-                | _ -> return None
+                | None -> return None
         }
+
+    /// The list read over composed services, through the gates `narrativeReadIn`
+    /// reads the narrative the page serves through: a `Publication` page's
+    /// audience decides and its list is read under the publishing scope and
+    /// audited (`PublicationRead.recentIn`); any other page's is read in the
+    /// reader's own scope once its audience admits the reader. Either read is
+    /// bounded (`RecentNarratives.find`).
+    let internal narrativeListIn
+        (config: ServerConfig)
+        (logger: ILogger)
+        (narratives: INarrativeStore option)
+        (services: IServiceProvider)
+        : DeclaredNarrativeList =
+        fun served bound keep audience slug reader ->
+            match audience with
+            | PageAudience.Publication publication ->
+                PublicationRead.recentIn services publication slug served.Run bound keep reader
+            | _ ->
+                match readersStore config logger narratives audience reader with
+                | Some(store, scope) -> RecentNarratives.find store scope served.Run bound keep
+                | None -> async.Return []
 
     /// A read that serves nothing: where no request is in hand, as in a static
     /// export, a page answers its own body.
