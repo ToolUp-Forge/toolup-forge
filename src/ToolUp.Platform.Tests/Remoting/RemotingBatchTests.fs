@@ -373,6 +373,64 @@ let tests =
                     })
         }
 
+        testAsync "a throwing completion callback of an element is logged and the rest still run" {
+            let sentinel = "completion-callback-" + Guid.NewGuid().ToString "N"
+            let ran = ResizeArray<string>()
+
+            // Callbacks run latest first: the recorder is registered first so
+            // it runs after the one that throws.
+            let callbacks (next: RequestDelegate) : RequestDelegate =
+                RequestDelegate(fun ctx ->
+                    if ctx.Request.Path.Value = "/BatchedApi/Answer" then
+                        ctx.Response.OnCompleted(fun () ->
+                            lock ran (fun () -> ran.Add "recorder")
+                            Task.CompletedTask)
+
+                        ctx.Response.OnCompleted(fun () -> raise (InvalidOperationException sentinel))
+
+                    next.Invoke ctx)
+
+            let priorErr = Console.Error
+            use err = new IO.StringWriter()
+            let synced = IO.TextWriter.Synchronized err
+
+            let answered = ResizeArray<HttpStatusCode * string>()
+            Console.SetError synced
+
+            try
+                do!
+                    withHarness
+                        {
+                            RemotingBatch.defaults with
+                                ElementPipeline = callbacks
+                        }
+                        (fun harness -> async {
+                            let! answer = sendEnvelope harness [ element "/BatchedApi/Answer" None ]
+                            answered.Add answer
+                        })
+            finally
+                Console.SetError priorErr
+
+            let status, text = Seq.exactlyOne answered
+            Expect.equal status HttpStatusCode.OK "the envelope is answered"
+            Expect.equal (answers text) [ 200, "41" ] "the element's answer is unchanged"
+            Expect.equal (lock ran (fun () -> List.ofSeq ran)) [ "recorder" ] "the later callback still ran"
+
+            let line =
+                synced.Flush()
+
+                err.ToString().Split('\n') |> Array.tryFind (fun l -> l.Contains sentinel)
+
+            Expect.isSome line "the throwing callback is logged"
+
+            Expect.stringContains
+                line.Value
+                "[remoting] batch element /BatchedApi/Answer"
+                "the line names the element's route"
+
+            Expect.stringContains line.Value "System.InvalidOperationException" "the line names the exception type"
+        }
+
         testAsync "a request that is not the batch route passes straight through" {
             do!
                 withHarness RemotingBatch.defaults (fun harness -> async {
