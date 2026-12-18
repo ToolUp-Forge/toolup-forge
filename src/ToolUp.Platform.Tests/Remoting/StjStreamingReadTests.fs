@@ -236,6 +236,31 @@ module StjStreamingReadTests =
                     ("q", inner, true, None, true, true)
                     "the record"
 
+            testCase "member and case names are compared unescaped, and with case where the options say so"
+            <| fun () ->
+                bothBy
+                    """{"N\u0061me":"o","Kind":{"Circl\u0065":1}}"""
+                    (fun (r: Outer) -> r.Name, r.Kind)
+                    ("o", Circle 1.0)
+                    "escaped names"
+
+                let strict = FableConverters.create ()
+                strict.PropertyNameCaseInsensitive <- false
+
+                let read =
+                    JsonSerializer.Deserialize<Outer>("""{"name":"o","Name":"p","inner":{"Count":1}}""", strict)
+
+                Expect.equal read.Name "p" "only the exact name is read"
+                Expect.isTrue (isNull (box read.Inner)) "a name in another case is not read"
+
+            testCase "a lenient shape inside a record read from the reader"
+            <| fun () ->
+                bothBy
+                    """{"Items":[{"Count":1,"Label":"a"}],"Kind":{"tag":2,"name":"Rect","fields":[1,2]},"Tags":[["a",1]]}"""
+                    (fun (r: Outer) -> r.Items, r.Kind, r.Tags)
+                    ([ { Count = 1; Label = "a" } ], Rect(1.0, 2.0), Map.ofList [ "a", 1 ])
+                    "the runtime form and the pair form, members of a record"
+
             testCase "missing members are their type's default, null members are null"
             <| fun () ->
                 bothBy
@@ -543,18 +568,26 @@ module StjStreamingReadTests =
 
     let private allocation =
         testList "a member is read from the reader, not from a document of it" [
-            testCase "a chain four times as deep allocates at most about four times as much"
+            testCase "a nested level allocates its own values and little more"
             <| fun () ->
                 // A read that parses each member's text into a document of
-                // its own allocates for every level the text of every level
-                // below it, which grows with the square of the depth: here
-                // about sixteen times. One that reads the members from the
-                // reader allocates for each level once.
-                let shallow = allocated<Chain> (chainText 7)
-                let deeper = allocated<Chain> (chainText 31)
-                let ratio = float deeper / float shallow
-                printfn "chain read: depth 8 %d B, depth 32 %d B, ratio %.2f" shallow deeper ratio
-                Expect.isLessThan ratio 6.0 "the allocation grows with the depth, not with its square"
+                // its own allocates a document, its enumerators and a nested
+                // read for every member it reads: about 800 bytes a level of
+                // this chain. Read from the reader, a level allocates its
+                // record, its list cell and the constructor's arguments.
+                let bytes = allocated<Chain> (chainText 31)
+                printfn "chain read, 32 levels: %d B, %d B a level" bytes (bytes / 32L)
+                Expect.isLessThan (bytes / 32L) 300L "a level allocates under 300 bytes"
+
+            testCase "a list of records allocates its records and little more"
+            <| fun () ->
+                // About 770 bytes a record read through a document of each,
+                // about 160 read from the reader: the record, its label, the
+                // boxed count, the constructor's arguments and the list cell.
+                let rows = List.init 1000 (fun i -> { Count = i; Label = "row" })
+                let bytes = allocated<Inner list> (JsonSerializer.Serialize(rows, options))
+                printfn "list read, 1000 records: %d B, %d B a record" bytes (bytes / 1000L)
+                Expect.isLessThan (bytes / 1000L) 300L "a record allocates under 300 bytes"
         ]
 
     [<Tests>]

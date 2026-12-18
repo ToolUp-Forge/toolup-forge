@@ -9,8 +9,10 @@ open System.Text
 open System.Text.Encodings.Web
 open System.Text.Json
 open System.Text.Json.Serialization
+open System.Text.Json.Serialization.Metadata
 open System.Text.Unicode
 open FSharp.Reflection
+open Microsoft.FSharp.Core.CompilerServices
 // The closed decode-refusal vocabulary (`DecodeError`), used
 // by `FableConverters.tryDeserialiseElement` at the bottom of this file.
 open ToolUp.Remoting
@@ -18,6 +20,17 @@ open ToolUp.Remoting
 // =============================================================================
 // Reflection caches
 // =============================================================================
+
+/// The value a member the JSON does not name takes, by its type.
+module private TypeDefaults =
+    let private cache = ConcurrentDictionary<Type, obj>()
+
+    /// The type's zero, boxed once per type, for a value type; null otherwise.
+    let zeroOf (t: Type) : obj =
+        if t.IsValueType then
+            cache.GetOrAdd(t, (fun t -> Activator.CreateInstance t))
+        else
+            null
 
 [<AutoOpen>]
 module private UnionReflection =
@@ -36,6 +49,8 @@ module private UnionReflection =
         TagReader: obj -> int
         Cases: UnionCase[]
         CaseByName: IReadOnlyDictionary<string, UnionCase>
+        /// Each case's name as UTF-8, in case order.
+        Utf8Names: byte[][]
     }
 
     let private cache = ConcurrentDictionary<Type, UnionInfo>()
@@ -78,6 +93,7 @@ module private UnionReflection =
                     TagReader = FSharpValue.PreComputeUnionTagReader(union, bindingFlags)
                     Cases = cases
                     CaseByName = byName
+                    Utf8Names = cases |> Array.map (fun c -> Encoding.UTF8.GetBytes c.Uci.Name)
                 }
         )
 
@@ -93,6 +109,12 @@ module private RecordReflection =
         Constructor: obj[] -> obj
         FieldIndexByName: IReadOnlyDictionary<string, int>
         FieldIndexByNameInsensitive: IReadOnlyDictionary<string, int>
+        /// Each field's name as UTF-8, in declaration order.
+        Utf8Names: byte[][]
+        /// The value a field the JSON does not name takes: its type's zero,
+        /// boxed once, for a value type (a record constructor unboxes each
+        /// position, so a null there would throw), and null otherwise.
+        Defaults: obj[]
     }
 
     let private cache = ConcurrentDictionary<Type, RecordInfo>()
@@ -131,6 +153,8 @@ module private RecordReflection =
                     Constructor = FSharpValue.PreComputeRecordConstructor(t, UnionReflection.bindingFlags)
                     FieldIndexByName = nameIndex
                     FieldIndexByNameInsensitive = nameIndexInsensitive
+                    Utf8Names = fields |> Array.map (fun f -> Encoding.UTF8.GetBytes f.Name)
+                    Defaults = fields |> Array.map (fun f -> TypeDefaults.zeroOf f.PropertyType)
                 }
         )
 
@@ -160,10 +184,10 @@ module private TupleReflection =
 // Nested member reads
 // =============================================================================
 //
-// The record, union, tuple, collection and map converters below read each
-// member through a NESTED `JsonElement.Deserialize`, which starts a fresh
-// System.Text.Json read with its own path. A refusal raised inside a member
-// therefore carried the member's own root (`$`) and no member name, and the
+// The document reads of the record, union, tuple, collection and map
+// converters below read each member through a NESTED
+// `JsonElement.Deserialize`, which starts a fresh System.Text.Json read with
+// its own path. A refusal raised inside a member therefore carried the member's own root (`$`) and no member name, and the
 // argument seam (`FableConverters.tryDeserialiseElement`) reported it at the
 // argument. Each nested read now goes through `NestedRead`, which re-raises
 // a `JsonException` with the member's segment prefixed onto the inner path:
@@ -216,6 +240,132 @@ module private NestedRead =
             rethrow segment ex
 
 // =============================================================================
+// Reading from the serializer's reader
+// =============================================================================
+//
+// The record, union, list, set, tuple and map converters read the shapes their
+// writers emit straight from the serializer's reader, member by member, each
+// member through the serializer with the member type's `JsonTypeInfo`. Their
+// document reads beside them (`JsonDocument.ParseValue`, then each member's
+// element through `NestedRead`) are the definition of every other shape they
+// accept and of every refusal. A shape the reader read does not take, and any
+// fault met reading one, sends the value back to where it began and through
+// the document read, and while that runs every converter it reaches reads
+// through its own document read too, so a malformed text is refused with the
+// type, path, message and positions the document read gives it.
+
+/// A shape the reader read leaves to the document read.
+type private ReadElsewhere() =
+    inherit Exception("the value is read through its document")
+
+/// A read of one value from where the reader stands.
+type private ReadValue<'T> = delegate of byref<Utf8JsonReader> * JsonSerializerOptions -> 'T
+
+/// Whether a document read is under way on this thread. A converter's read
+/// runs to completion on the thread that started it.
+type private DocumentRead() =
+    [<ThreadStatic; DefaultValue>]
+    static val mutable private depth: int
+
+    static member Active = DocumentRead.depth > 0
+
+    /// `document` from where the reader stands, every converter it reaches
+    /// reading through its document read.
+    static member Read(reader: byref<Utf8JsonReader>, options: JsonSerializerOptions, document: ReadValue<'T>) : 'T =
+        DocumentRead.depth <- DocumentRead.depth + 1
+
+        try
+            document.Invoke(&reader, options)
+        finally
+            DocumentRead.depth <- DocumentRead.depth - 1
+
+module private Streamed =
+
+    /// Leaves the value to the document read.
+    let elsewhere () : 'a = raise (ReadElsewhere())
+
+    /// The value the reader stands on, read by `stream`, or by `document`
+    /// from the same place when `stream` does not finish it.
+    let read
+        (reader: byref<Utf8JsonReader>)
+        (options: JsonSerializerOptions)
+        (stream: ReadValue<'T>)
+        (document: ReadValue<'T>)
+        : 'T =
+        if DocumentRead.Active then
+            document.Invoke(&reader, options)
+        else
+            let start = reader
+
+            try
+                stream.Invoke(&reader, options)
+            with _ ->
+                reader <- start
+                DocumentRead.Read(&reader, options, document)
+
+    /// Moves to the next token, which the value holds.
+    let next (reader: byref<Utf8JsonReader>) =
+        if not (reader.Read()) then
+            elsewhere ()
+
+    /// Moves to the last token of the value the reader stands on.
+    let skip (reader: byref<Utf8JsonReader>) =
+        if not (reader.TrySkip()) then
+            elsewhere ()
+
+    /// The place in `names` of the name the reader stands on, compared
+    /// unescaped and exactly, trying `hint` first, or -1.
+    let indexOf (reader: byref<Utf8JsonReader>) (names: byte[][]) (hint: int) : int =
+        if
+            hint >= 0
+            && hint < names.Length
+            && reader.ValueTextEquals(ReadOnlySpan names.[hint])
+        then
+            hint
+        else
+            let mutable found = -1
+            let mutable i = 0
+
+            while found < 0 && i < names.Length do
+                if reader.ValueTextEquals(ReadOnlySpan names.[i]) then
+                    found <- i
+
+                i <- i + 1
+
+            found
+
+/// Each member type's `JsonTypeInfo` under the options a converter last
+/// used, resolved once per options instance.
+type private MemberInfos(types: Type[]) =
+    let mutable cached: (JsonSerializerOptions * JsonTypeInfo[]) =
+        Unchecked.defaultof<_>
+
+    member _.For(options: JsonSerializerOptions) : JsonTypeInfo[] =
+        let last = cached
+
+        if not (isNull (box last)) && obj.ReferenceEquals(fst last, options) then
+            snd last
+        else
+            let infos = types |> Array.map options.GetTypeInfo
+            cached <- (options, infos)
+            infos
+
+/// The `JsonTypeInfo` of one type under the options a converter last used.
+type private ValueInfo<'V>() =
+    let mutable cached: (JsonSerializerOptions * JsonTypeInfo<'V>) =
+        Unchecked.defaultof<_>
+
+    member _.For(options: JsonSerializerOptions) : JsonTypeInfo<'V> =
+        let last = cached
+
+        if not (isNull (box last)) && obj.ReferenceEquals(fst last, options) then
+            snd last
+        else
+            let info = options.GetTypeInfo typeof<'V> :?> JsonTypeInfo<'V>
+            cached <- (options, info)
+            info
+
+// =============================================================================
 // F# Union converter (Kind.Union)
 // =============================================================================
 //
@@ -231,6 +381,9 @@ module private NestedRead =
 //   3. StartObject with __typename   → union-of-records, case-insensitive match
 //   4. StartObject {tag,name,fields} → Fable runtime form
 //   5. StartArray ["<Case>", ...]    → string-prefixed array form
+//
+// Shapes 2 and 5 are read from the reader; shapes 3 and 4, and an object of
+// more than one member, from a document of the value.
 
 type FSharpUnionConverter<'T>() =
     inherit JsonConverter<'T>()
@@ -245,23 +398,246 @@ type FSharpUnionConverter<'T>() =
         let upper = name.ToUpperInvariant()
         info.Cases |> Array.tryFind (fun c -> c.Uci.Name.ToUpperInvariant() = upper)
 
+    let fields = info.Cases |> Array.map (fun case -> MemberInfos case.FieldTypes)
+
+    /// The case the member name or string the reader stands on names.
+    let caseAt (reader: byref<Utf8JsonReader>) : UnionCase =
+        match Streamed.indexOf &reader info.Utf8Names -1 with
+        | -1 -> Streamed.elsewhere ()
+        | i -> info.Cases.[i]
+
+    /// The writer's object, `{"<Case>": <field>}` or `{"<Case>": [<f1>, ...]}`,
+    /// and the array form, `["<Case>", <f1>, ...]`: a value the reader stands
+    /// on, read from it. An object of any other number of members is the
+    /// document read's.
+    let stream =
+        ReadValue<'T>(fun reader options ->
+            match reader.TokenType with
+            | JsonTokenType.StartObject ->
+                Streamed.next &reader
+
+                if reader.TokenType <> JsonTokenType.PropertyName then
+                    Streamed.elsewhere ()
+
+                let case = caseAt &reader
+                let infos = fields.[case.Uci.Tag].For options
+                Streamed.next &reader
+
+                let values =
+                    match case.FieldTypes.Length with
+                    | 0 ->
+                        Streamed.skip &reader
+                        [||]
+                    | 1 -> [| JsonSerializer.Deserialize(&reader, infos.[0]) |]
+                    | n ->
+                        if reader.TokenType <> JsonTokenType.StartArray then
+                            Streamed.elsewhere ()
+
+                        let values = Array.zeroCreate n
+
+                        for i in 0 .. n - 1 do
+                            Streamed.next &reader
+
+                            if reader.TokenType = JsonTokenType.EndArray then
+                                Streamed.elsewhere ()
+
+                            values.[i] <- JsonSerializer.Deserialize(&reader, infos.[i])
+
+                        Streamed.next &reader
+
+                        if reader.TokenType <> JsonTokenType.EndArray then
+                            Streamed.elsewhere ()
+
+                        values
+
+                Streamed.next &reader
+
+                if reader.TokenType <> JsonTokenType.EndObject then
+                    Streamed.elsewhere ()
+
+                case.Constructor values :?> 'T
+            | _ ->
+                Streamed.next &reader
+
+                if reader.TokenType <> JsonTokenType.String then
+                    Streamed.elsewhere ()
+
+                let case = caseAt &reader
+                let infos = fields.[case.Uci.Tag].For options
+                let values = Array.zeroCreate case.FieldTypes.Length
+
+                for i in 0 .. values.Length - 1 do
+                    Streamed.next &reader
+
+                    if reader.TokenType = JsonTokenType.EndArray then
+                        Streamed.elsewhere ()
+
+                    values.[i] <- JsonSerializer.Deserialize(&reader, infos.[i])
+
+                // Members past the case's fields are not read.
+                Streamed.next &reader
+
+                while reader.TokenType <> JsonTokenType.EndArray do
+                    Streamed.skip &reader
+                    Streamed.next &reader
+
+                case.Constructor values :?> 'T)
+
+    /// Every shape the converter accepts, from a document of the value: the
+    /// writer's object, the `__typename` form of a union of records, the
+    /// Fable runtime form `{tag, name, fields}` and the array form.
+    let document =
+        ReadValue<'T>(fun reader options ->
+            match reader.TokenType with
+            | JsonTokenType.StartObject ->
+                use doc = JsonDocument.ParseValue(&reader)
+                let root = doc.RootElement
+
+                // Shape 4: Fable runtime form {tag, name, fields}.
+                let hasTagShape =
+                    let tagP, _ = root.TryGetProperty("tag")
+                    let nameP, _ = root.TryGetProperty("name")
+                    let fieldsP, _ = root.TryGetProperty("fields")
+                    tagP && nameP && fieldsP
+
+                // Shape 3: __typename-keyed (union of records).
+                let hasTypename, typenameElement = root.TryGetProperty("__typename")
+
+                if hasTagShape then
+                    let caseName = root.GetProperty("name").GetString()
+
+                    let case =
+                        match info.CaseByName.TryGetValue(caseName) with
+                        | true, c -> c
+                        | false, _ ->
+                            failwithf
+                                "Unknown case '%s' (Fable-runtime shape) for union type %s"
+                                caseName
+                                typeof<'T>.FullName
+
+                    let fieldsArr = root.GetProperty("fields")
+
+                    if case.FieldTypes.Length = 0 then
+                        case.Constructor [||] :?> 'T
+                    elif case.FieldTypes.Length = 1 then
+                        // Per Newtonsoft path: single-field case reads fields.[0].
+                        let element = fieldsArr.[0]
+                        let v = NestedRead.read ".fields[0]" element case.FieldTypes.[0] options
+                        case.Constructor [| v |] :?> 'T
+                    else
+                        let elements = fieldsArr.EnumerateArray() |> Seq.toArray
+
+                        let values =
+                            Array.init case.FieldTypes.Length (fun i ->
+                                NestedRead.read (sprintf ".fields[%d]" i) elements.[i] case.FieldTypes.[i] options)
+
+                        case.Constructor values :?> 'T
+
+                elif hasTypename && unionOfRecords then
+                    let caseName = typenameElement.GetString()
+
+                    let case =
+                        match lookupCaseInsensitive caseName with
+                        | Some c -> c
+                        | None -> failwithf "Unknown __typename '%s' for union type %s" caseName typeof<'T>.FullName
+                    // The whole root deserialises to the single record field.
+                    let v = root.Deserialize(case.FieldTypes.[0], options)
+                    case.Constructor [| v |] :?> 'T
+
+                else
+                    // Shape 2: single-property writer roundtrip — {"<Case>": value-or-array}.
+                    let mutable enumerator = root.EnumerateObject()
+
+                    if not (enumerator.MoveNext()) then
+                        failwithf "Empty object cannot be deserialised as union %s" typeof<'T>.FullName
+
+                    let prop = enumerator.Current
+                    let caseName = prop.Name
+
+                    match info.CaseByName.TryGetValue(caseName) with
+                    | true, case ->
+                        let values =
+                            if case.FieldTypes.Length = 0 then
+                                [||]
+                            elif case.FieldTypes.Length = 1 then
+                                [|
+                                    NestedRead.read
+                                        (NestedRead.property caseName)
+                                        prop.Value
+                                        case.FieldTypes.[0]
+                                        options
+                                |]
+                            else
+                                if prop.Value.ValueKind <> JsonValueKind.Array then
+                                    failwithf
+                                        "Union case '%s' of %s has %d fields but JSON value is %A, not an array"
+                                        caseName
+                                        typeof<'T>.FullName
+                                        case.FieldTypes.Length
+                                        prop.Value.ValueKind
+
+                                let elements = prop.Value.EnumerateArray() |> Seq.toArray
+
+                                if elements.Length <> case.FieldTypes.Length then
+                                    failwithf
+                                        "Union case '%s' of %s expected %d fields, got %d"
+                                        caseName
+                                        typeof<'T>.FullName
+                                        case.FieldTypes.Length
+                                        elements.Length
+
+                                Array.init case.FieldTypes.Length (fun i ->
+                                    NestedRead.read
+                                        (NestedRead.property caseName + NestedRead.index i)
+                                        elements.[i]
+                                        case.FieldTypes.[i]
+                                        options)
+
+                        case.Constructor values :?> 'T
+                    | false, _ -> failwithf "Unknown case '%s' for union type %s" caseName typeof<'T>.FullName
+            | _ ->
+                // Shape 5: ["<Case>", <f1>, ...].
+                use doc = JsonDocument.ParseValue(&reader)
+                let elements = doc.RootElement.EnumerateArray() |> Seq.toArray
+
+                if elements.Length = 0 then
+                    failwithf "Empty array cannot be deserialised as union %s" typeof<'T>.FullName
+
+                let caseName = elements.[0].GetString()
+
+                let case =
+                    match info.CaseByName.TryGetValue(caseName) with
+                    | true, c -> c
+                    | false, _ ->
+                        failwithf "Unknown case '%s' (array shape) for union type %s" caseName typeof<'T>.FullName
+
+                if case.FieldTypes.Length = 0 then
+                    case.Constructor [||] :?> 'T
+                else
+                    let values =
+                        Array.init case.FieldTypes.Length (fun i ->
+                            NestedRead.read (NestedRead.index (i + 1)) elements.[i + 1] case.FieldTypes.[i] options)
+
+                    case.Constructor values :?> 'T)
+
     override _.Write(writer: Utf8JsonWriter, value: 'T, options: JsonSerializerOptions) =
         let case = info.Cases.[info.TagReader(box value)]
 
         match case.FieldReader with
         | ValueNone -> writer.WriteStringValue(case.Uci.Name)
         | ValueSome reader ->
-            let fields = reader (box value)
+            let values = reader (box value)
+            let infos = fields.[case.Uci.Tag].For options
             writer.WriteStartObject()
             writer.WritePropertyName(case.Uci.Name)
 
-            if fields.Length = 1 then
-                JsonSerializer.Serialize(writer, fields.[0], case.FieldTypes.[0], options)
+            if values.Length = 1 then
+                JsonSerializer.Serialize(writer, values.[0], infos.[0])
             else
                 writer.WriteStartArray()
 
-                for i in 0 .. fields.Length - 1 do
-                    JsonSerializer.Serialize(writer, fields.[i], case.FieldTypes.[i], options)
+                for i in 0 .. values.Length - 1 do
+                    JsonSerializer.Serialize(writer, values.[i], infos.[i])
 
                 writer.WriteEndArray()
 
@@ -278,132 +654,8 @@ type FSharpUnionConverter<'T>() =
             | true, case -> case.Constructor [||] :?> 'T
             | false, _ -> failwithf "Unknown case '%s' for union type %s" name typeof<'T>.FullName
 
-        | JsonTokenType.StartObject ->
-            use doc = JsonDocument.ParseValue(&reader)
-            let root = doc.RootElement
-
-            // Shape 4: Fable runtime form {tag, name, fields}.
-            let hasTagShape =
-                let tagP, _ = root.TryGetProperty("tag")
-                let nameP, _ = root.TryGetProperty("name")
-                let fieldsP, _ = root.TryGetProperty("fields")
-                tagP && nameP && fieldsP
-
-            // Shape 3: __typename-keyed (union of records).
-            let hasTypename, typenameElement = root.TryGetProperty("__typename")
-
-            if hasTagShape then
-                let caseName = root.GetProperty("name").GetString()
-
-                let case =
-                    match info.CaseByName.TryGetValue(caseName) with
-                    | true, c -> c
-                    | false, _ ->
-                        failwithf
-                            "Unknown case '%s' (Fable-runtime shape) for union type %s"
-                            caseName
-                            typeof<'T>.FullName
-
-                let fieldsArr = root.GetProperty("fields")
-
-                if case.FieldTypes.Length = 0 then
-                    case.Constructor [||] :?> 'T
-                elif case.FieldTypes.Length = 1 then
-                    // Per Newtonsoft path: single-field case reads fields.[0].
-                    let element = fieldsArr.[0]
-                    let v = NestedRead.read ".fields[0]" element case.FieldTypes.[0] options
-                    case.Constructor [| v |] :?> 'T
-                else
-                    let elements = fieldsArr.EnumerateArray() |> Seq.toArray
-
-                    let values =
-                        Array.init case.FieldTypes.Length (fun i ->
-                            NestedRead.read (sprintf ".fields[%d]" i) elements.[i] case.FieldTypes.[i] options)
-
-                    case.Constructor values :?> 'T
-
-            elif hasTypename && unionOfRecords then
-                let caseName = typenameElement.GetString()
-
-                let case =
-                    match lookupCaseInsensitive caseName with
-                    | Some c -> c
-                    | None -> failwithf "Unknown __typename '%s' for union type %s" caseName typeof<'T>.FullName
-                // The whole root deserialises to the single record field.
-                let v = root.Deserialize(case.FieldTypes.[0], options)
-                case.Constructor [| v |] :?> 'T
-
-            else
-                // Shape 2: single-property writer roundtrip — {"<Case>": value-or-array}.
-                let mutable enumerator = root.EnumerateObject()
-
-                if not (enumerator.MoveNext()) then
-                    failwithf "Empty object cannot be deserialised as union %s" typeof<'T>.FullName
-
-                let prop = enumerator.Current
-                let caseName = prop.Name
-
-                match info.CaseByName.TryGetValue(caseName) with
-                | true, case ->
-                    let values =
-                        if case.FieldTypes.Length = 0 then
-                            [||]
-                        elif case.FieldTypes.Length = 1 then
-                            [|
-                                NestedRead.read (NestedRead.property caseName) prop.Value case.FieldTypes.[0] options
-                            |]
-                        else
-                            if prop.Value.ValueKind <> JsonValueKind.Array then
-                                failwithf
-                                    "Union case '%s' of %s has %d fields but JSON value is %A, not an array"
-                                    caseName
-                                    typeof<'T>.FullName
-                                    case.FieldTypes.Length
-                                    prop.Value.ValueKind
-
-                            let elements = prop.Value.EnumerateArray() |> Seq.toArray
-
-                            if elements.Length <> case.FieldTypes.Length then
-                                failwithf
-                                    "Union case '%s' of %s expected %d fields, got %d"
-                                    caseName
-                                    typeof<'T>.FullName
-                                    case.FieldTypes.Length
-                                    elements.Length
-
-                            Array.init case.FieldTypes.Length (fun i ->
-                                NestedRead.read
-                                    (NestedRead.property caseName + NestedRead.index i)
-                                    elements.[i]
-                                    case.FieldTypes.[i]
-                                    options)
-
-                    case.Constructor values :?> 'T
-                | false, _ -> failwithf "Unknown case '%s' for union type %s" caseName typeof<'T>.FullName
-
-        | JsonTokenType.StartArray ->
-            // Shape 5: ["<Case>", <f1>, ...].
-            use doc = JsonDocument.ParseValue(&reader)
-            let elements = doc.RootElement.EnumerateArray() |> Seq.toArray
-
-            if elements.Length = 0 then
-                failwithf "Empty array cannot be deserialised as union %s" typeof<'T>.FullName
-
-            let caseName = elements.[0].GetString()
-
-            let case =
-                match info.CaseByName.TryGetValue(caseName) with
-                | true, c -> c
-                | false, _ -> failwithf "Unknown case '%s' (array shape) for union type %s" caseName typeof<'T>.FullName
-
-            if case.FieldTypes.Length = 0 then
-                case.Constructor [||] :?> 'T
-            else
-                let values =
-                    Array.init case.FieldTypes.Length (fun i ->
-                        NestedRead.read (NestedRead.index (i + 1)) elements.[i + 1] case.FieldTypes.[i] options)
-
-                case.Constructor values :?> 'T
+        | JsonTokenType.StartObject
+        | JsonTokenType.StartArray -> Streamed.read &reader options stream document
 
         | other -> failwithf "Unexpected token %A when reading union %s" other typeof<'T>.FullName
 
@@ -465,6 +717,12 @@ type FSharpPojoDUConverter<'T>() =
     [<Literal>]
     let PojoDuTag = "type"
 
+    /// Each case's field names, in case order.
+    let fieldNames =
+        info.Cases |> Array.map (fun case -> case.Uci.GetFields() |> Array.map _.Name)
+
+    let fields = info.Cases |> Array.map (fun case -> MemberInfos case.FieldTypes)
+
     override _.Write(writer: Utf8JsonWriter, value: 'T, options: JsonSerializerOptions) =
         let case = info.Cases.[info.TagReader(box value)]
         writer.WriteStartObject()
@@ -473,12 +731,13 @@ type FSharpPojoDUConverter<'T>() =
         match case.FieldReader with
         | ValueNone -> ()
         | ValueSome reader ->
-            let fields = reader (box value)
-            let fieldInfos = case.Uci.GetFields()
+            let values = reader (box value)
+            let names = fieldNames.[case.Uci.Tag]
+            let infos = fields.[case.Uci.Tag].For options
 
-            for i in 0 .. fields.Length - 1 do
-                writer.WritePropertyName(fieldInfos.[i].Name)
-                JsonSerializer.Serialize(writer, fields.[i], case.FieldTypes.[i], options)
+            for i in 0 .. values.Length - 1 do
+                writer.WritePropertyName(names.[i])
+                JsonSerializer.Serialize(writer, values.[i], infos.[i])
 
         writer.WriteEndObject()
 
@@ -501,14 +760,12 @@ type FSharpPojoDUConverter<'T>() =
                 // reasoning as FSharpRecordConverter (value-type positions
                 // cannot accept null at union-constructor time).
                 let values =
-                    case.Uci.GetFields()
-                    |> Array.mapi (fun i fi ->
-                        match root.TryGetProperty(fi.Name) with
+                    fieldNames.[case.Uci.Tag]
+                    |> Array.mapi (fun i name ->
+                        match root.TryGetProperty(name) with
                         | true, fieldEl ->
-                            NestedRead.read (NestedRead.property fi.Name) fieldEl case.FieldTypes.[i] options
-                        | false, _ ->
-                            let t = case.FieldTypes.[i]
-                            if t.IsValueType then Activator.CreateInstance(t) else null)
+                            NestedRead.read (NestedRead.property name) fieldEl case.FieldTypes.[i] options
+                        | false, _ -> TypeDefaults.zeroOf case.FieldTypes.[i])
 
                 case.Constructor values :?> 'T
             | false, _ -> failwithf "PojoDU JSON missing 'type' discriminator for %s" typeof<'T>.FullName
@@ -541,25 +798,27 @@ type FSharpStringEnumConverter<'T>() =
 
     let info = UnionReflection.getInfo typeof<'T>
 
-    let nameForCase (uci: UnionCaseInfo) =
-        match uci.GetCustomAttributes(typeof<CompiledNameAttribute>) with
-        | [| :? CompiledNameAttribute as att |] -> att.CompiledName
-        | _ -> uci.Name.Substring(0, 1).ToLowerInvariant() + uci.Name.Substring(1)
+    /// Each case's wire name, in case order.
+    let names =
+        info.Cases
+        |> Array.map (fun case ->
+            match case.Uci.GetCustomAttributes(typeof<CompiledNameAttribute>) with
+            | [| :? CompiledNameAttribute as att |] -> att.CompiledName
+            | _ -> case.Uci.Name.Substring(0, 1).ToLowerInvariant() + case.Uci.Name.Substring(1))
 
     override _.Write(writer: Utf8JsonWriter, value: 'T, _: JsonSerializerOptions) =
-        let case = info.Cases.[info.TagReader(box value)]
-        writer.WriteStringValue(nameForCase case.Uci)
+        writer.WriteStringValue(names.[info.TagReader(box value)])
 
     override _.Read(reader: byref<Utf8JsonReader>, _: Type, _: JsonSerializerOptions) =
         match reader.TokenType with
         | JsonTokenType.Null -> Unchecked.defaultof<'T>
         | JsonTokenType.String ->
             let wire = reader.GetString()
-            let matched = info.Cases |> Array.tryFind (fun c -> nameForCase c.Uci = wire)
 
-            match matched with
-            | Some case -> case.Constructor [||] :?> 'T
-            | None -> failwithf "Unknown StringEnum value '%s' for %s" wire typeof<'T>.FullName
+            // The first case whose wire name it is.
+            match Array.IndexOf(names, wire) with
+            | -1 -> failwithf "Unknown StringEnum value '%s' for %s" wire typeof<'T>.FullName
+            | i -> info.Cases.[i].Constructor [||] :?> 'T
         | other -> failwithf "Unexpected token %A when reading StringEnum %s" other typeof<'T>.FullName
 
 type FSharpStringEnumConverterFactory() =
@@ -618,9 +877,11 @@ type FSharpErasedWrapperConverterFactory() =
 type FSharpOptionConverter<'T>() =
     inherit JsonConverter<'T option>()
 
+    let inner = ValueInfo<'T>()
+
     override _.Write(writer: Utf8JsonWriter, value: 'T option, options: JsonSerializerOptions) =
         match value with
-        | Some inner -> JsonSerializer.Serialize(writer, inner, typeof<'T>, options)
+        | Some value -> JsonSerializer.Serialize(writer, value, inner.For options)
         | None ->
             // Defensive — STJ's default null-handling means this is unlikely
             // to fire (None has runtime value null for the ref-typed Option<'T>).
@@ -630,8 +891,8 @@ type FSharpOptionConverter<'T>() =
         match reader.TokenType with
         | JsonTokenType.Null -> None
         | _ ->
-            let inner = JsonSerializer.Deserialize<'T>(&reader, options)
-            if isNull (box inner) then None else Some inner
+            let value = JsonSerializer.Deserialize<'T>(&reader, inner.For options)
+            if isNull (box value) then None else Some value
 
 type FSharpOptionConverterFactory() =
     inherit JsonConverterFactory()
@@ -654,20 +915,32 @@ type FSharpTupleConverter<'T>() =
     inherit JsonConverter<'T>()
 
     let info = TupleReflection.getInfo typeof<'T>
+    let members = MemberInfos info.ElementTypes
 
-    override _.Write(writer: Utf8JsonWriter, value: 'T, options: JsonSerializerOptions) =
-        let elements = info.Reader(box value)
-        writer.WriteStartArray()
+    /// The elements in order; elements past the tuple's are not read.
+    let stream =
+        ReadValue<'T>(fun reader options ->
+            let infos = members.For options
+            let values = Array.zeroCreate infos.Length
 
-        for i in 0 .. elements.Length - 1 do
-            JsonSerializer.Serialize(writer, elements.[i], info.ElementTypes.[i], options)
+            for i in 0 .. values.Length - 1 do
+                Streamed.next &reader
 
-        writer.WriteEndArray()
+                if reader.TokenType = JsonTokenType.EndArray then
+                    Streamed.elsewhere ()
 
-    override _.Read(reader: byref<Utf8JsonReader>, _: Type, options: JsonSerializerOptions) =
-        match reader.TokenType with
-        | JsonTokenType.Null -> Unchecked.defaultof<'T>
-        | JsonTokenType.StartArray ->
+                values.[i] <- JsonSerializer.Deserialize(&reader, infos.[i])
+
+            Streamed.next &reader
+
+            while reader.TokenType <> JsonTokenType.EndArray do
+                Streamed.skip &reader
+                Streamed.next &reader
+
+            info.Constructor values :?> 'T)
+
+    let document =
+        ReadValue<'T>(fun reader options ->
             use doc = JsonDocument.ParseValue(&reader)
             let elements = doc.RootElement.EnumerateArray() |> Seq.toArray
 
@@ -675,7 +948,22 @@ type FSharpTupleConverter<'T>() =
                 Array.init info.ElementTypes.Length (fun i ->
                     NestedRead.read (NestedRead.index i) elements.[i] info.ElementTypes.[i] options)
 
-            info.Constructor values :?> 'T
+            info.Constructor values :?> 'T)
+
+    override _.Write(writer: Utf8JsonWriter, value: 'T, options: JsonSerializerOptions) =
+        let elements = info.Reader(box value)
+        let infos = members.For options
+        writer.WriteStartArray()
+
+        for i in 0 .. elements.Length - 1 do
+            JsonSerializer.Serialize(writer, elements.[i], infos.[i])
+
+        writer.WriteEndArray()
+
+    override _.Read(reader: byref<Utf8JsonReader>, _: Type, options: JsonSerializerOptions) =
+        match reader.TokenType with
+        | JsonTokenType.Null -> Unchecked.defaultof<'T>
+        | JsonTokenType.StartArray -> Streamed.read &reader options stream document
         | other -> failwithf "Unexpected token %A when reading tuple %s" other typeof<'T>.FullName
 
 type FSharpTupleConverterFactory() =
@@ -697,37 +985,50 @@ type FSharpRecordConverter<'T>() =
     inherit JsonConverter<'T>()
 
     let info = RecordReflection.getInfo typeof<'T>
+    let members = MemberInfos info.FieldTypes
 
-    override _.Write(writer: Utf8JsonWriter, value: 'T, options: JsonSerializerOptions) =
-        let values = info.Reader(box value)
-        writer.WriteStartObject()
+    /// The field a member name the reader stands on names, or -1: exactly,
+    /// trying `hint` first, then without regard to case where the options
+    /// match that way.
+    let fieldAt (reader: byref<Utf8JsonReader>) (options: JsonSerializerOptions) (hint: int) : int =
+        match Streamed.indexOf &reader info.Utf8Names hint with
+        | -1 when options.PropertyNameCaseInsensitive ->
+            match info.FieldIndexByNameInsensitive.TryGetValue(reader.GetString()) with
+            | true, idx -> idx
+            | false, _ -> -1
+        | idx -> idx
 
-        for i in 0 .. info.FieldNames.Length - 1 do
-            writer.WritePropertyName(info.FieldNames.[i])
-            JsonSerializer.Serialize(writer, values.[i], info.FieldTypes.[i], options)
+    /// Every member in document order: a field's member read from the
+    /// reader, a repeat replacing the earlier value, and a member that names
+    /// no field skipped.
+    let stream =
+        ReadValue<'T>(fun reader options ->
+            let infos = members.For options
+            let values = Array.copy info.Defaults
+            let mutable hint = 0
+            Streamed.next &reader
 
-        writer.WriteEndObject()
+            while reader.TokenType <> JsonTokenType.EndObject do
+                let idx = fieldAt &reader options hint
+                Streamed.next &reader
 
-    override _.Read(reader: byref<Utf8JsonReader>, _: Type, options: JsonSerializerOptions) =
-        match reader.TokenType with
-        | JsonTokenType.Null -> Unchecked.defaultof<'T>
-        | JsonTokenType.StartObject ->
+                if idx < 0 then
+                    Streamed.skip &reader
+                else
+                    values.[idx] <- JsonSerializer.Deserialize(&reader, infos.[idx])
+                    hint <- idx + 1
+
+                Streamed.next &reader
+
+            info.Constructor values :?> 'T)
+
+    let document =
+        ReadValue<'T>(fun reader options ->
             use doc = JsonDocument.ParseValue(&reader)
-            // F# record constructors take an obj[] of field values via
-            // PreComputeRecordConstructor. Value-type fields (int64, bool,
-            // DateTime, struct DUs, etc.) cannot accept null — passing null
-            // for a value-type field at construction throws
-            // NullReferenceException via the unbox. So initialise each
-            // position with the type-appropriate default: zero for value
-            // types (so a missing JSON property yields 0L / false / etc.),
-            // null for reference types (string / list / Option / DU — F#
-            // None is null, the empty list is null, etc.). Matches the
-            // Newtonsoft.Json behaviour of leniently absorbing missing
-            // properties without throwing.
-            let values =
-                Array.init info.FieldNames.Length (fun i ->
-                    let t = info.FieldTypes.[i]
-                    if t.IsValueType then Activator.CreateInstance(t) else null)
+            // A field the JSON does not name takes its type's default
+            // (`RecordInfo.Defaults`), which matches the Newtonsoft.Json
+            // behaviour of leniently absorbing missing properties.
+            let values = Array.copy info.Defaults
             // Newtonsoft's default JsonConvert.DeserializeObject is
             // case-insensitive for record property matching; FableConverters
             // sets PropertyNameCaseInsensitive = true by default so the
@@ -749,7 +1050,23 @@ type FSharpRecordConverter<'T>() =
                         NestedRead.read (NestedRead.property prop.Name) prop.Value info.FieldTypes.[idx] options
                 | false, _ -> () // ignore extra fields
 
-            info.Constructor values :?> 'T
+            info.Constructor values :?> 'T)
+
+    override _.Write(writer: Utf8JsonWriter, value: 'T, options: JsonSerializerOptions) =
+        let values = info.Reader(box value)
+        let infos = members.For options
+        writer.WriteStartObject()
+
+        for i in 0 .. info.FieldNames.Length - 1 do
+            writer.WritePropertyName(info.FieldNames.[i])
+            JsonSerializer.Serialize(writer, values.[i], infos.[i])
+
+        writer.WriteEndObject()
+
+    override _.Read(reader: byref<Utf8JsonReader>, _: Type, options: JsonSerializerOptions) =
+        match reader.TokenType with
+        | JsonTokenType.Null -> Unchecked.defaultof<'T>
+        | JsonTokenType.StartObject -> Streamed.read &reader options stream document
         | other -> failwithf "Unexpected token %A when reading record %s" other typeof<'T>.FullName
 
 type FSharpRecordConverterFactory() =
@@ -797,53 +1114,87 @@ type FSharpCliMutableRecordConverter<'T>() =
         else
             FSharpType.GetRecordFields(typeof<'T>, UnionReflection.bindingFlags)
 
+    let propertyTypes = properties |> Array.map _.PropertyType
+    let members = MemberInfos propertyTypes
+    let names = properties |> Array.map (fun p -> Encoding.UTF8.GetBytes p.Name)
+    let defaults = propertyTypes |> Array.map TypeDefaults.zeroOf
+
+    // NonPublic binding so non-public records (assembly-level constructor)
+    // construct as well as public ones.
+    let constructorFlags =
+        BindingFlags.Instance
+        ||| BindingFlags.Public
+        ||| BindingFlags.NonPublic
+        ||| BindingFlags.CreateInstance
+
+    /// The constructor taking the properties in order, where the type has
+    /// one; otherwise the binder chooses on every construction, as it did.
+    let construct =
+        match typeof<'T>.GetConstructor(constructorFlags, null, propertyTypes, null) with
+        | null -> fun (args: obj[]) -> Activator.CreateInstance(typeof<'T>, constructorFlags, null, args, null)
+        | ctor -> fun args -> ctor.Invoke args
+
+    /// Each property's member, compared exactly; a property named twice is
+    /// the document read's, which reads one of the two.
+    let stream =
+        ReadValue<'T>(fun reader options ->
+            let infos = members.For options
+            let args = Array.copy defaults
+            let seen = Array.zeroCreate<bool> args.Length
+            let mutable hint = 0
+            Streamed.next &reader
+
+            while reader.TokenType <> JsonTokenType.EndObject do
+                let idx = Streamed.indexOf &reader names hint
+                Streamed.next &reader
+
+                if idx < 0 then
+                    Streamed.skip &reader
+                else
+                    if seen.[idx] then
+                        Streamed.elsewhere ()
+
+                    seen.[idx] <- true
+                    args.[idx] <- JsonSerializer.Deserialize(&reader, infos.[idx])
+                    hint <- idx + 1
+
+                Streamed.next &reader
+
+            construct args :?> 'T)
+
+    let document =
+        ReadValue<'T>(fun reader options ->
+            use doc = JsonDocument.ParseValue(&reader)
+            let root = doc.RootElement
+            // A property the JSON does not name takes its type's default: a
+            // value type's zero (null would unbox to a NullReferenceException
+            // in the constructor), null otherwise.
+            let args =
+                properties
+                |> Array.mapi (fun i prop ->
+                    match root.TryGetProperty(prop.Name) with
+                    | true, el -> NestedRead.read (NestedRead.property prop.Name) el prop.PropertyType options
+                    | false, _ -> defaults.[i])
+
+            construct args :?> 'T)
+
     override _.Write(writer: Utf8JsonWriter, value: 'T, options: JsonSerializerOptions) =
+        let infos = members.For options
         writer.WriteStartObject()
 
-        for prop in properties do
-            let v = prop.GetValue(value, null)
+        for i in 0 .. properties.Length - 1 do
+            let v = properties.[i].GetValue(value, null)
 
             if not (isNull v) then
-                writer.WritePropertyName(prop.Name)
-                JsonSerializer.Serialize(writer, v, prop.PropertyType, options)
+                writer.WritePropertyName(properties.[i].Name)
+                JsonSerializer.Serialize(writer, v, infos.[i])
 
         writer.WriteEndObject()
 
     override _.Read(reader: byref<Utf8JsonReader>, _: Type, options: JsonSerializerOptions) =
         match reader.TokenType with
         | JsonTokenType.Null -> Unchecked.defaultof<'T>
-        | JsonTokenType.StartObject ->
-            use doc = JsonDocument.ParseValue(&reader)
-            let root = doc.RootElement
-            // Missing properties → type-appropriate default. For value-type
-            // properties (int64, bool, DateTime, etc.) passing null to the
-            // record constructor unboxes to NullReferenceException; supply
-            // the zero value of the type instead. Reference types stay null
-            // (matches the prior behaviour for string / list / Option).
-            let args =
-                properties
-                |> Array.map (fun prop ->
-                    match root.TryGetProperty(prop.Name) with
-                    | true, el -> NestedRead.read (NestedRead.property prop.Name) el prop.PropertyType options
-                    | false, _ ->
-                        if prop.PropertyType.IsValueType then
-                            Activator.CreateInstance(prop.PropertyType)
-                        else
-                            null)
-
-            // NonPublic binding so non-public records (assembly-level
-            // constructor) construct as well as public ones.
-            Activator.CreateInstance(
-                typeof<'T>,
-                BindingFlags.Instance
-                ||| BindingFlags.Public
-                ||| BindingFlags.NonPublic
-                ||| BindingFlags.CreateInstance,
-                null,
-                args,
-                null
-            )
-            :?> 'T
+        | JsonTokenType.StartObject -> Streamed.read &reader options stream document
         | other -> failwithf "Unexpected token %A when reading CLIMutable record %s" other typeof<'T>.FullName
 
 type FSharpCliMutableRecordConverterFactory() =
@@ -870,18 +1221,22 @@ type FSharpCliMutableRecordConverterFactory() =
 type FSharpSetConverter<'T when 'T: comparison>() =
     inherit JsonConverter<Set<'T>>()
 
-    override _.Write(writer: Utf8JsonWriter, value: Set<'T>, options: JsonSerializerOptions) =
-        writer.WriteStartArray()
+    let item = ValueInfo<'T>()
 
-        for item in value do
-            JsonSerializer.Serialize(writer, item, typeof<'T>, options)
+    let stream =
+        ReadValue<Set<'T>>(fun reader options ->
+            let info = item.For options
+            let mutable result = Set.empty
+            Streamed.next &reader
 
-        writer.WriteEndArray()
+            while reader.TokenType <> JsonTokenType.EndArray do
+                result <- Set.add (JsonSerializer.Deserialize<'T>(&reader, info)) result
+                Streamed.next &reader
 
-    override _.Read(reader: byref<Utf8JsonReader>, _: Type, options: JsonSerializerOptions) =
-        match reader.TokenType with
-        | JsonTokenType.Null -> Set.empty
-        | JsonTokenType.StartArray ->
+            result)
+
+    let document =
+        ReadValue<Set<'T>>(fun reader options ->
             use doc = JsonDocument.ParseValue(&reader)
             let mutable result = Set.empty
 
@@ -889,7 +1244,21 @@ type FSharpSetConverter<'T when 'T: comparison>() =
                 let item = NestedRead.readAs<'T> (NestedRead.index i) el options
                 result <- Set.add item result
 
-            result
+            result)
+
+    override _.Write(writer: Utf8JsonWriter, value: Set<'T>, options: JsonSerializerOptions) =
+        let info = item.For options
+        writer.WriteStartArray()
+
+        for v in value do
+            JsonSerializer.Serialize(writer, v, info)
+
+        writer.WriteEndArray()
+
+    override _.Read(reader: byref<Utf8JsonReader>, _: Type, options: JsonSerializerOptions) =
+        match reader.TokenType with
+        | JsonTokenType.Null -> Set.empty
+        | JsonTokenType.StartArray -> Streamed.read &reader options stream document
         | other -> failwithf "Unexpected token %A when reading Set<%s>" other typeof<'T>.FullName
 
 type FSharpSetConverterFactory() =
@@ -916,23 +1285,41 @@ type FSharpSetConverterFactory() =
 type FSharpListConverter<'T>() =
     inherit JsonConverter<'T list>()
 
+    let item = ValueInfo<'T>()
+
+    let stream =
+        ReadValue<'T list>(fun reader options ->
+            let info = item.For options
+            let mutable items = ListCollector<'T>()
+            Streamed.next &reader
+
+            while reader.TokenType <> JsonTokenType.EndArray do
+                items.Add(JsonSerializer.Deserialize<'T>(&reader, info))
+                Streamed.next &reader
+
+            items.Close())
+
+    let document =
+        ReadValue<'T list>(fun reader options ->
+            use doc = JsonDocument.ParseValue(&reader)
+
+            doc.RootElement.EnumerateArray()
+            |> Seq.mapi (fun i el -> NestedRead.readAs<'T> (NestedRead.index i) el options)
+            |> List.ofSeq)
+
     override _.Write(writer: Utf8JsonWriter, value: 'T list, options: JsonSerializerOptions) =
+        let info = item.For options
         writer.WriteStartArray()
 
-        for item in value do
-            JsonSerializer.Serialize(writer, item, typeof<'T>, options)
+        for v in value do
+            JsonSerializer.Serialize(writer, v, info)
 
         writer.WriteEndArray()
 
     override _.Read(reader: byref<Utf8JsonReader>, _: Type, options: JsonSerializerOptions) =
         match reader.TokenType with
         | JsonTokenType.Null -> []
-        | JsonTokenType.StartArray ->
-            use doc = JsonDocument.ParseValue(&reader)
-
-            doc.RootElement.EnumerateArray()
-            |> Seq.mapi (fun i el -> NestedRead.readAs<'T> (NestedRead.index i) el options)
-            |> List.ofSeq
+        | JsonTokenType.StartArray -> Streamed.read &reader options stream document
         | other -> failwithf "Unexpected token %A when reading %s list" other typeof<'T>.FullName
 
 type FSharpListConverterFactory() =
@@ -955,42 +1342,67 @@ type FSharpListConverterFactory() =
 type FSharpMapStringKeyConverter<'V>() =
     inherit JsonConverter<Map<string, 'V>>()
 
+    let valueInfo = ValueInfo<'V>()
+
+    /// The object form, member by member.
+    let stream =
+        ReadValue<Map<string, 'V>>(fun reader options ->
+            let info = valueInfo.For options
+            let mutable result = Map.empty
+            Streamed.next &reader
+
+            while reader.TokenType <> JsonTokenType.EndObject do
+                let key = reader.GetString()
+                Streamed.next &reader
+                result <- Map.add key (JsonSerializer.Deserialize<'V>(&reader, info)) result
+                Streamed.next &reader
+
+            result)
+
+    let document =
+        ReadValue<Map<string, 'V>>(fun reader options ->
+            match reader.TokenType with
+            | JsonTokenType.StartObject ->
+                use doc = JsonDocument.ParseValue(&reader)
+                let mutable result = Map.empty
+
+                for prop in doc.RootElement.EnumerateObject() do
+                    let v = NestedRead.readAs<'V> (NestedRead.property prop.Name) prop.Value options
+                    result <- Map.add prop.Name v result
+
+                result
+            | _ ->
+                // Accept array-of-pairs form: [["k", v], ...]
+                use doc = JsonDocument.ParseValue(&reader)
+                let mutable result = Map.empty
+
+                for i, pair in doc.RootElement.EnumerateArray() |> Seq.indexed do
+                    let elements = pair.EnumerateArray() |> Seq.toArray
+                    let k = elements.[0].GetString()
+
+                    let v =
+                        NestedRead.readAs<'V> (NestedRead.index i + NestedRead.index 1) elements.[1] options
+
+                    result <- Map.add k v result
+
+                result)
+
     override _.Write(writer: Utf8JsonWriter, value: Map<string, 'V>, options: JsonSerializerOptions) =
+        let info = valueInfo.For options
         writer.WriteStartObject()
 
         for KeyValue(k, v) in value do
             writer.WritePropertyName(k)
-            JsonSerializer.Serialize(writer, v, typeof<'V>, options)
+            JsonSerializer.Serialize(writer, v, info)
 
         writer.WriteEndObject()
 
     override _.Read(reader: byref<Utf8JsonReader>, _: Type, options: JsonSerializerOptions) =
         match reader.TokenType with
         | JsonTokenType.Null -> Map.empty
-        | JsonTokenType.StartObject ->
-            use doc = JsonDocument.ParseValue(&reader)
-            let mutable result = Map.empty
-
-            for prop in doc.RootElement.EnumerateObject() do
-                let v = NestedRead.readAs<'V> (NestedRead.property prop.Name) prop.Value options
-                result <- Map.add prop.Name v result
-
-            result
-        | JsonTokenType.StartArray ->
-            // Accept array-of-pairs form: [["k", v], ...]
-            use doc = JsonDocument.ParseValue(&reader)
-            let mutable result = Map.empty
-
-            for i, pair in doc.RootElement.EnumerateArray() |> Seq.indexed do
-                let elements = pair.EnumerateArray() |> Seq.toArray
-                let k = elements.[0].GetString()
-
-                let v =
-                    NestedRead.readAs<'V> (NestedRead.index i + NestedRead.index 1) elements.[1] options
-
-                result <- Map.add k v result
-
-            result
+        | JsonTokenType.StartObject -> Streamed.read &reader options stream document
+        // The array-of-pairs form, `[["k", v], ...]`, is read from its document.
+        | JsonTokenType.StartArray -> DocumentRead.Read(&reader, options, document)
         | other -> failwithf "Unexpected token %A when reading Map<string,%s>" other typeof<'V>.FullName
 
 type FSharpMapStringKeyConverterFactory() =
@@ -1017,12 +1429,6 @@ type FSharpMapStringKeyConverterFactory() =
 // (including surrounding quotes for primitives), and uses it verbatim as the
 // property name. This produces escaped-quote property names like
 // {"\"Red\"":10} for Map<Color,int>, matching Newtonsoft's wire format.
-
-[<AbstractClass>]
-type private NonStringKeyMapReaderHelper() =
-    // Subclassed by FSharpMapNonStringKeyConverter<'K,'V> for the typed read path.
-    abstract member ReadFromArray: JsonElement * JsonSerializerOptions -> obj
-    abstract member ReadFromObject: JsonElement * JsonSerializerOptions -> obj
 
 type FSharpMapNonStringKeyConverter<'K, 'V when 'K: comparison>() =
     inherit JsonConverter<Map<'K, 'V>>()
@@ -1083,7 +1489,6 @@ type FSharpMapNonStringKeyConverter<'K, 'V when 'K: comparison>() =
     // quote TimeOnly (causing STJ to see a number instead of a string). The
     // current list aligns the read-side quoting with each type's actual
     // wire form.
-    // root cause analysis.
     let isNonStringPrimitive (t: Type) =
         t = typeof<DateTimeOffset>
         || t = typeof<DateTime>
@@ -1094,7 +1499,72 @@ type FSharpMapNonStringKeyConverter<'K, 'V when 'K: comparison>() =
 
     let quoted (s: string) = s.StartsWith "\"" && s.EndsWith "\""
 
+    /// The key a member name reads to.
+    let keyOf (name: string) (options: JsonSerializerOptions) : 'K =
+        if typeof<'K> = typeof<Guid> then
+            let cleaned = name.Replace("\"", "")
+            box (Guid.Parse cleaned) :?> 'K
+        else
+            let shouldQuoteKey =
+                not (quoted name)
+                && (isUnionCaseWithoutFields typeof<'K> name || isNonStringPrimitive typeof<'K>)
+
+            let quotedKey = if shouldQuoteKey then "\"" + name + "\"" else name
+
+            JsonSerializer.Deserialize<'K>(quotedKey, options)
+
+    let keyInfo = ValueInfo<'K>()
+    let valueInfo = ValueInfo<'V>()
+
+    /// The object form, member by member.
+    let stream =
+        ReadValue<Map<'K, 'V>>(fun reader options ->
+            let info = valueInfo.For options
+            let mutable result = Map.empty
+            Streamed.next &reader
+
+            while reader.TokenType <> JsonTokenType.EndObject do
+                let key = keyOf (reader.GetString()) options
+                Streamed.next &reader
+                result <- Map.add key (JsonSerializer.Deserialize<'V>(&reader, info)) result
+                Streamed.next &reader
+
+            result)
+
+    let document =
+        ReadValue<Map<'K, 'V>>(fun reader options ->
+            match reader.TokenType with
+            | JsonTokenType.StartObject ->
+                use doc = JsonDocument.ParseValue(&reader)
+                let mutable result = Map.empty
+
+                for prop in doc.RootElement.EnumerateObject() do
+                    let key = keyOf prop.Name options
+                    let value = NestedRead.readAs<'V> (NestedRead.property prop.Name) prop.Value options
+                    result <- Map.add key value result
+
+                result
+            | _ ->
+                // Array-of-pairs form: [[k, v], ...] where each k uses its native JSON form.
+                use doc = JsonDocument.ParseValue(&reader)
+                let mutable result = Map.empty
+
+                for i, pair in doc.RootElement.EnumerateArray() |> Seq.indexed do
+                    let elements = pair.EnumerateArray() |> Seq.toArray
+
+                    let k =
+                        NestedRead.readAs<'K> (NestedRead.index i + NestedRead.index 0) elements.[0] options
+
+                    let v =
+                        NestedRead.readAs<'V> (NestedRead.index i + NestedRead.index 1) elements.[1] options
+
+                    result <- Map.add k v result
+
+                result)
+
     override _.Write(writer: Utf8JsonWriter, value: Map<'K, 'V>, options: JsonSerializerOptions) =
+        let keyInfo = keyInfo.For options
+        let valueInfo = valueInfo.For options
         // Allocate the temp stream + writer ONCE per Map (not per key) — reset
         // between keys via stream.SetLength(0L) + keyWriter.Reset(). Saves N
         // pairs of allocations for an N-entry map; correctness unchanged
@@ -1110,60 +1580,19 @@ type FSharpMapNonStringKeyConverter<'K, 'V when 'K: comparison>() =
             // by routing through a temp StringWriter.
             stream.SetLength 0L
             keyWriter.Reset()
-            JsonSerializer.Serialize(keyWriter, k, typeof<'K>, options)
+            JsonSerializer.Serialize(keyWriter, k, keyInfo)
             keyWriter.Flush()
-            let keyJson = Encoding.UTF8.GetString(stream.ToArray())
+            let keyJson = Encoding.UTF8.GetString(stream.GetBuffer(), 0, int stream.Length)
             writer.WritePropertyName(keyJson)
-            JsonSerializer.Serialize(writer, v, typeof<'V>, options)
+            JsonSerializer.Serialize(writer, v, valueInfo)
 
         writer.WriteEndObject()
 
     override _.Read(reader: byref<Utf8JsonReader>, _: Type, options: JsonSerializerOptions) =
         match reader.TokenType with
         | JsonTokenType.Null -> Map.empty
-        | JsonTokenType.StartObject ->
-            use doc = JsonDocument.ParseValue(&reader)
-            let mutable result = Map.empty
-
-            for prop in doc.RootElement.EnumerateObject() do
-                let key =
-                    if typeof<'K> = typeof<Guid> then
-                        let cleaned = prop.Name.Replace("\"", "")
-                        box (Guid.Parse cleaned) :?> 'K
-                    else
-                        let shouldQuoteKey =
-                            not (quoted prop.Name)
-                            && (isUnionCaseWithoutFields typeof<'K> prop.Name || isNonStringPrimitive typeof<'K>)
-
-                        let quotedKey =
-                            if shouldQuoteKey then
-                                "\"" + prop.Name + "\""
-                            else
-                                prop.Name
-
-                        JsonSerializer.Deserialize<'K>(quotedKey, options)
-
-                let value = NestedRead.readAs<'V> (NestedRead.property prop.Name) prop.Value options
-                result <- Map.add key value result
-
-            result
-        | JsonTokenType.StartArray ->
-            // Array-of-pairs form: [[k, v], ...] where each k uses its native JSON form.
-            use doc = JsonDocument.ParseValue(&reader)
-            let mutable result = Map.empty
-
-            for i, pair in doc.RootElement.EnumerateArray() |> Seq.indexed do
-                let elements = pair.EnumerateArray() |> Seq.toArray
-
-                let k =
-                    NestedRead.readAs<'K> (NestedRead.index i + NestedRead.index 0) elements.[0] options
-
-                let v =
-                    NestedRead.readAs<'V> (NestedRead.index i + NestedRead.index 1) elements.[1] options
-
-                result <- Map.add k v result
-
-            result
+        | JsonTokenType.StartObject -> Streamed.read &reader options stream document
+        | JsonTokenType.StartArray -> DocumentRead.Read(&reader, options, document)
         | other -> failwithf "Unexpected token %A when reading Map<%s,%s>" other typeof<'K>.FullName typeof<'V>.FullName
 
 type FSharpMapNonStringKeyConverterFactory() =
