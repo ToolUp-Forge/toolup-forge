@@ -195,6 +195,7 @@
     <PackageVersion Include="ToolUp.AIProviders.Gemini" Version="$(ToolUpAIProvidersVersion)" />
     <PackageVersion Include="ToolUp.AIProviders.Microsoft365Copilot" Version="$(ToolUpAIProvidersVersion)" />
     <PackageVersion Include="ToolUp.AIProviders.OpenAI" Version="$(ToolUpAIProvidersVersion)" />
+    <PackageVersion Include="ToolUp.AIProviders.SelfHosted" Version="$(ToolUpAIProvidersVersion)" />
     <PackageVersion Include="ToolUp.AlgorithmProviders.MathNet" Version="$(ToolUpAlgorithmProvidersVersion)" />
     <PackageVersion Include="ToolUp.Algorithms.Client" Version="$(ToolUpSdkVersion)" />
     <PackageVersion Include="ToolUp.Algorithms.Core" Version="$(ToolUpSdkVersion)" />
