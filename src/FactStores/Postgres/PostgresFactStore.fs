@@ -167,6 +167,48 @@ type PostgresFactSchemaMode =
     /// with no DDL grant, whose schema a migration tool provisions.
     | VerifyOnly
 
+/// The deployment's selection of a schema mode, which both stores' compose
+/// steps read into their options as a store is built.
+[<RequireQualifiedAccess>]
+module PostgresFactSchemaMode =
+
+    /// The setting a deployment selects the schema mode with.
+    [<Literal>]
+    let Setting = ConfigKeys.Names.factStoreSchema
+
+    /// The token selecting `AutoMigrate`.
+    [<Literal>]
+    let AutoMigrateToken = "auto-migrate"
+
+    /// The token selecting `VerifyOnly`.
+    [<Literal>]
+    let VerifyOnlyToken = "verify-only"
+
+    /// The mode `value` selects for a store whose options name `composed`:
+    /// unset or blank keeps `composed`. A token is read in any letter case;
+    /// any other value is an `Error` naming the setting and its tokens, and
+    /// is read as neither mode.
+    let select (value: string option) (composed: PostgresFactSchemaMode) : Result<PostgresFactSchemaMode, string> =
+        match value |> Option.map _.Trim() |> Option.filter (fun v -> v <> "") with
+        | None -> Ok composed
+        | Some v when v.Equals(AutoMigrateToken, StringComparison.OrdinalIgnoreCase) -> Ok AutoMigrate
+        | Some v when v.Equals(VerifyOnlyToken, StringComparison.OrdinalIgnoreCase) -> Ok VerifyOnly
+        | Some v ->
+            Error(
+                sprintf
+                    "%s=%s is not a schema mode: expected %s or %s (case-insensitive)."
+                    Setting
+                    v
+                    AutoMigrateToken
+                    VerifyOnlyToken
+            )
+
+    /// The mode the deployment's `TOOLUP_FACT_STORE_SCHEMA` selects, read
+    /// through the configuration seam, for a store whose options name
+    /// `composed`.
+    let fromSetting (composed: PostgresFactSchemaMode) : Result<PostgresFactSchemaMode, string> =
+        select (ConfigResolution.tryValue ConfigKeys.Names.factStoreSchema) composed
+
 /// Companion configuration.
 type PostgresFactStoreOptions = {
     /// Unqualified table name. Validated as a plain SQL identifier —
@@ -2709,7 +2751,7 @@ module PostgresFactStore =
                 with ex ->
                     fail (
                         sprintf
-                            "[PostgresFactStore] Schema migration failed on `%s`: %s. Grant this role DDL rights on the target schema, or provision the table out of band (the DDL is in the companion README) and compose with SchemaMode = VerifyOnly."
+                            "[PostgresFactStore] Schema migration failed on `%s`: %s. Grant this role DDL rights on the target schema, or provision the table out of band (the DDL is in the companion README) and set TOOLUP_FACT_STORE_SCHEMA=verify-only (or compose with SchemaMode = VerifyOnly)."
                             (statement.Split '\n' |> Array.head)
                             ex.Message
                     )
@@ -2721,7 +2763,7 @@ module PostgresFactStore =
             if isNull result || result = box DBNull.Value then
                 fail (
                     sprintf
-                        "[PostgresFactStore] Table '%s' does not exist and SchemaMode = VerifyOnly. Provision it with the DDL in the companion README, or compose with SchemaMode = AutoMigrate."
+                        "[PostgresFactStore] Table '%s' does not exist and SchemaMode = VerifyOnly. Provision it with the DDL in the companion README, or set TOOLUP_FACT_STORE_SCHEMA=auto-migrate (or compose with SchemaMode = AutoMigrate) for a role that may change the schema."
                         options.Table
                 )
 
@@ -2759,7 +2801,7 @@ module PostgresFactStore =
                     with ex ->
                         fail (
                             sprintf
-                                "[PostgresFactStore] Schema migration failed on `%s`: %s. Grant this role DDL rights on the target schema, or add the columns out of band (the DDL is in the companion README) and compose with SchemaMode = VerifyOnly."
+                                "[PostgresFactStore] Schema migration failed on `%s`: %s. Grant this role DDL rights on the target schema, or add the columns out of band (the DDL is in the companion README) and set TOOLUP_FACT_STORE_SCHEMA=verify-only (or compose with SchemaMode = VerifyOnly)."
                                 statement
                                 ex.Message
                         )
@@ -2910,6 +2952,10 @@ module PostgresFactStoreCompose =
     /// The store signs in as `signIn` says: `PostgresSignIn.fromSetting`
     /// reads the deployment's selection, so one composition signs in with a
     /// password in one deployment and with a renewed credential in another.
+    /// Its schema mode is the one `TOOLUP_FACT_STORE_SCHEMA` selects where the
+    /// deployment sets it (`PostgresFactSchemaMode.fromSetting`), read as the
+    /// store is built, and otherwise the one `options` names; a value that
+    /// selects neither refuses the build before any statement is issued.
     let withPostgresFactStoreSignIn
         (connectionString: string)
         (signIn: PostgresSignIn)
@@ -2925,6 +2971,11 @@ module PostgresFactStoreCompose =
             services.AddSingleton<PostgresFactStoreServed>(
                 Func<IServiceProvider, PostgresFactStoreServed>(fun sp ->
                     PostgresFactStoreServed(fun () ->
+                        let options =
+                            match PostgresFactSchemaMode.fromSetting options.SchemaMode with
+                            | Ok mode -> { options with SchemaMode = mode }
+                            | Error problem -> raise (PostgresFactStoreException("[PostgresFactStore] " + problem))
+
                         let registry =
                             match sp.GetService(typeof<Grounding.IMetricRegistry>) with
                             | :? Grounding.IMetricRegistry as r -> Some r

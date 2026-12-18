@@ -175,6 +175,7 @@ let private registeredTests =
         PostgresFactStoreTests.tests
         PostgresFactStoreTests.taintRekeyTests
         PostgresFactStoreTests.signInTests
+        PostgresFactStoreTests.schemaModeTests
         ModelledFactStoreTests.tests
         ModelledFactStoreTests.liveListTests
         TransactionalDispatcherTests.tests

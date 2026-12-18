@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 8.21**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 8.22**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -467,6 +467,15 @@ failure intervals. The environment profile's data adds that setting and names it
 `carriedBy`; no member, token or class is added, and a composition valid at 8.20 keeps its bytes, its verdict and its
 meaning. The migration note is
 [`docs/migrations/1752-the-postgresql-fact-stores-sign-in-with-a-credential-the-host-renews.md`](../migrations/1752-the-postgresql-fact-stores-sign-in-with-a-credential-the-host-renews.md).
+
+8.22 lets a deployment set the PostgreSQL fact stores' schema mode (§P9.2). The same two builders read
+`TOOLUP_FACT_STORE_SCHEMA` through `PostgresFactSchemaMode.fromSetting` as each store is built: `auto-migrate`, the
+default, migrates as before; `verify-only` checks the tables the deployment provisioned, refuses a missing one at start by
+name and issues no statement that changes the schema, so the database role needs no schema rights. Unset, each store
+keeps the mode its options name. The environment profile's data adds the setting and names it beside the sign-in as the
+`relationalStore` demand's `carriedBy`; no member, token or class is added, and a composition valid at 8.21 keeps its
+bytes, its verdict and its meaning. The migration note is
+[`docs/migrations/1753-a-deployment-sets-the-postgresql-fact-stores-schema-mode.md`](../migrations/1753-a-deployment-sets-the-postgresql-fact-stores-schema-mode.md).
 
 ## How the check works
 

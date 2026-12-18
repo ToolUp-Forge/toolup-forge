@@ -4276,33 +4276,40 @@ let private lastSlice (days: int) (periods: int) (metrics: int) : FactSliceQuery
     Metrics = List.truncate metrics sliceMetrics
 }
 
-/// The statements the driver traces while it listens that select from
-/// `table`: a word match, so the table's taint index is not one of them.
-type private TableReads(table: string) =
-    let mutable reads = 0
-    let pattern = Text.RegularExpressions.Regex($@"\bFROM\s+{table}\b")
+/// The text of a statement the driver traced.
+let private tracedText (activity: Diagnostics.Activity) =
+    [ "db.query.text"; "db.statement" ]
+    |> List.tryPick (fun tag ->
+        match activity.GetTagItem tag with
+        | :? string as text -> Some text
+        | _ -> None)
+    |> Option.defaultValue activity.DisplayName
 
-    let textOf (activity: Diagnostics.Activity) =
-        [ "db.query.text"; "db.statement" ]
-        |> List.tryPick (fun tag ->
-            match activity.GetTagItem tag with
-            | :? string as text -> Some text
-            | _ -> None)
-        |> Option.defaultValue activity.DisplayName
-
+/// Listens to every statement the driver traces, calling `stopped` as each
+/// ends, whether it succeeded or failed, until the listener is disposed.
+let private npgsqlListener (stopped: Diagnostics.Activity -> unit) : Diagnostics.ActivityListener =
     let listener =
         new Diagnostics.ActivityListener(
             ShouldListenTo = (fun source -> source.Name = "Npgsql"),
             Sample =
                 Diagnostics.SampleActivity<Diagnostics.ActivityContext>(fun _ ->
                     Diagnostics.ActivitySamplingResult.AllDataAndRecorded),
-            ActivityStopped =
-                (fun activity ->
-                    if pattern.IsMatch(textOf activity) then
-                        Threading.Interlocked.Increment(&reads) |> ignore)
+            ActivityStopped = Action<Diagnostics.Activity> stopped
         )
 
-    do Diagnostics.ActivitySource.AddActivityListener listener
+    Diagnostics.ActivitySource.AddActivityListener listener
+    listener
+
+/// The statements the driver traces while it listens that select from
+/// `table`: a word match, so the table's taint index is not one of them.
+type private TableReads(table: string) =
+    let mutable reads = 0
+    let pattern = Text.RegularExpressions.Regex($@"\bFROM\s+{table}\b")
+
+    let listener =
+        npgsqlListener (fun activity ->
+            if pattern.IsMatch(tracedText activity) then
+                Threading.Interlocked.Increment(&reads) |> ignore)
 
     /// The reads counted so far.
     member _.Count = Threading.Volatile.Read(&reads)
@@ -8399,4 +8406,563 @@ let signInTests =
         | "" ->
             testList "PostgreSQL sign-in (live)" [ ptestCase "skipped — TOOLUP_TEST_POSTGRES not set" <| fun _ -> () ]
         | conn -> signInLive conn
+    ]
+
+// ─── The deployment's schema mode ────────────────────────────────────
+//
+// A deployment sets `TOOLUP_FACT_STORE_SCHEMA` and both stores' compose
+// steps run in the mode it names. Under `verify-only` neither store issues a
+// statement that changes the schema, on any path: every statement the driver
+// traces for the case's role is recorded at start, at first use, on each read
+// and each write, over the observed table, its taint table and the modelled
+// table, and none may be one. The live half signs in as a role of its own, in
+// a schema of its own that the role may use and not change, under each
+// sign-in; both are made and dropped by each case. Unset, `TOOLUP_TEST_POSTGRES`
+// leaves one Pending case, never Failed.
+
+/// The setting a deployment selects the stores' schema mode with.
+[<Literal>]
+let private SchemaSetting = "TOOLUP_FACT_STORE_SCHEMA"
+
+/// `body` with the variable `name` set to `value`, `None` unsetting it, and
+/// the variable restored after.
+let private underSetting (name: string) (value: string option) (body: unit -> Async<'T>) : Async<'T> = async {
+    let prior = Environment.GetEnvironmentVariable name
+    Environment.SetEnvironmentVariable(name, Option.toObj value)
+
+    try
+        return! body ()
+    finally
+        Environment.SetEnvironmentVariable(name, prior)
+}
+
+/// Whether `statement` changes the schema: its own leading keyword, or that
+/// of any statement batched in its text, comments set aside.
+let private changesSchema (statement: string) =
+    let plain =
+        Text.RegularExpressions.Regex.Replace(
+            statement,
+            @"--[^\n]*|/\*.*?\*/",
+            " ",
+            Text.RegularExpressions.RegexOptions.Singleline
+        )
+
+    Text.RegularExpressions.Regex.IsMatch(
+        plain,
+        @"(?:^|;)\s*(?:CREATE|ALTER|DROP|COMMENT|GRANT|REVOKE|TRUNCATE|REINDEX|CLUSTER|SECURITY\s+LABEL|REFRESH|IMPORT)\b",
+        Text.RegularExpressions.RegexOptions.IgnoreCase
+    )
+
+/// Every statement the driver traces on a connection signed in as `role`, in
+/// the order each ends, whether it succeeds or fails.
+type private StatementLog(role: string) =
+    let statements = ResizeArray<string>()
+
+    // The connection's own tags name the role it signed in as; the
+    // statement's text is not read for it.
+    let signedInAsRole (activity: Diagnostics.Activity) =
+        activity.TagObjects
+        |> Seq.exists (fun tag ->
+            tag.Key <> "db.query.text"
+            && tag.Key <> "db.statement"
+            && (match tag.Value with
+                | :? string as value -> value.Contains(role, StringComparison.OrdinalIgnoreCase)
+                | _ -> false))
+
+    let listener =
+        npgsqlListener (fun activity ->
+            if signedInAsRole activity then
+                lock statements (fun () -> statements.Add(tracedText activity)))
+
+    /// How many statements are recorded so far: a mark for `Since`.
+    member _.Count = lock statements (fun () -> statements.Count)
+
+    /// The statements recorded after `mark`.
+    member _.Since(mark: int) =
+        lock statements (fun () -> statements |> Seq.skip mark |> List.ofSeq)
+
+    interface IDisposable with
+        member _.Dispose() = listener.Dispose()
+
+/// How a case's stores sign in.
+type private SchemaSignIn =
+    | ByConnectionString
+    | ByRenewedCredential
+
+/// A case's own role and schema: the role may use the schema and, unless
+/// granted, not change it.
+type private SchemaFixture = {
+    Role: string
+    Schema: string
+    Password: string
+    /// Signs in as the role into its schema, with its password.
+    WithPassword: string
+    /// Signs in as the role into its schema, with no password.
+    NoPassword: string
+    /// Signs in as the administrator into the role's schema.
+    Admin: string
+}
+
+let private schemaModeLive (conn: string) =
+    let admin = NpgsqlDataSource.Create conn
+
+    let execute (sql: string) = async {
+        use cmd = admin.CreateCommand sql
+        let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+        return ()
+    }
+
+    let scalar (sql: string) = async {
+        use cmd = admin.CreateCommand sql
+        return! cmd.ExecuteScalarAsync() |> Async.AwaitTask
+    }
+
+    let shortId () =
+        Guid.NewGuid().ToString("N").Substring(0, 10)
+
+    /// A role of the case's own, LOGIN with a password, and a schema of its
+    /// own the role may use and read and write the tables of, and not change
+    /// unless `mayChange`. The schema and the role are dropped afterwards.
+    let asRole (mayChange: bool) (body: SchemaFixture -> Async<unit>) = async {
+        let id = shortId ()
+        let role = "fact_schema_" + id
+        let schema = "fact_tables_" + id
+        let password = "pw-" + Guid.NewGuid().ToString("N")
+        do! execute (sprintf "CREATE ROLE %s LOGIN PASSWORD '%s'" role password)
+        do! execute (sprintf "CREATE SCHEMA %s" schema)
+        do! execute (sprintf "GRANT USAGE ON SCHEMA %s TO %s" schema role)
+
+        do!
+            execute (
+                sprintf
+                    "ALTER DEFAULT PRIVILEGES IN SCHEMA %s GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO %s"
+                    schema
+                    role
+            )
+
+        if mayChange then
+            do! execute (sprintf "GRANT CREATE ON SCHEMA %s TO %s" schema role)
+
+        let connection (user: string option) (secret: string option) =
+            let b = NpgsqlConnectionStringBuilder conn
+
+            match user with
+            | Some u -> b.Username <- u
+            | None -> ()
+
+            match secret with
+            | Some s -> b.Password <- s
+            | None ->
+                if user.IsSome then
+                    b.Password <- null
+
+            b.Passfile <- null
+            b.SearchPath <- schema
+            b.Pooling <- false
+            b.ConnectionString
+
+        try
+            do!
+                body {
+                    Role = role
+                    Schema = schema
+                    Password = password
+                    WithPassword = connection (Some role) (Some password)
+                    NoPassword = connection (Some role) None
+                    Admin = connection None None
+                }
+        finally
+            execute (sprintf "DROP SCHEMA IF EXISTS %s CASCADE" schema)
+            |> Async.RunSynchronously
+
+            execute (sprintf "DROP OWNED BY %s" role) |> Async.RunSynchronously
+            execute (sprintf "DROP ROLE IF EXISTS %s" role) |> Async.RunSynchronously
+    }
+
+    /// Provisions both stores' tables in the fixture's schema as the
+    /// administrator, from the statements the package ships: what a
+    /// deployment's migration tool runs for `verify-only`.
+    let provision (fixture: SchemaFixture) (observed: string) (modelled: string) = async {
+        use ds = NpgsqlDataSource.Create fixture.Admin
+
+        for statement in
+            Sql.migration observed
+            @ Sql.rowColumns observed
+            @ [ Sql.citationIndex observed ]
+            @ ModelledFactSql.migration modelled do
+            use cmd = ds.CreateCommand statement
+            cmd.CommandTimeout <- 0
+            let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+            ()
+    }
+
+    let signedIn (fixture: SchemaFixture) (signIn: SchemaSignIn) =
+        match signIn with
+        | ByConnectionString -> fixture.WithPassword, PostgresSignIn.ConnectionString
+        | ByRenewedCredential -> fixture.NoPassword, quickly (HostCredential(Give fixture.Password))
+
+    /// Both stores composed with their default options, which name
+    /// `AutoMigrate`: the deployment's setting is all that changes the mode.
+    let composeBoth (fixture: SchemaFixture) (signIn: SchemaSignIn) (observed: string) (modelled: string) =
+        let connection, signIn = signedIn fixture signIn
+
+        composed
+            1
+            (PostgresFactStoreCompose.withPostgresFactStoreSignIn connection signIn {
+                PostgresFactStoreOptions.defaults with
+                    Table = observed
+             }
+             >> PostgresModelledFactStoreCompose.withPostgresModelledFactStoreSignIn connection signIn {
+                 PostgresModelledFactStoreOptions.defaults with
+                     Table = modelled
+             })
+
+    let exists (fixture: SchemaFixture) (table: string) = async {
+        let! found = scalar (sprintf "SELECT to_regclass('%s.%s')::text" fixture.Schema table)
+        return not (isNull found || found = box DBNull.Value)
+    }
+
+    let tables () =
+        let id = shortId ()
+        "facts_" + id, "mfacts_" + id
+
+    /// The statements of `log` after `mark` that change the schema.
+    let schemaChanges (log: StatementLog) (mark: int) =
+        log.Since mark |> List.filter changesSchema
+
+    /// Starts both stores under `verify-only`, then uses, reads and writes
+    /// each, recording every statement of each step: none may change the
+    /// schema, and every step must have been recorded.
+    let verifyOnlyRecorded (signIn: SchemaSignIn) =
+        testCaseAsync (
+            sprintf
+                "verify-only, signed in by %s: both stores start, read and write, and issue no statement that changes the schema"
+                (match signIn with
+                 | ByConnectionString -> "the connection string"
+                 | ByRenewedCredential -> "a renewed credential")
+        )
+        <| async {
+            do!
+                asRole false (fun fixture -> async {
+                    let observed, modelled = tables ()
+                    do! provision fixture observed modelled
+
+                    let! rights =
+                        scalar (
+                            sprintf "SELECT has_schema_privilege('%s', '%s', 'CREATE')" fixture.Role fixture.Schema
+                        )
+
+                    Expect.isFalse (unbox<bool> rights) "the role holds no right to change its schema"
+
+                    use log = new StatementLog(fixture.Role)
+
+                    do!
+                        underSetting SchemaSetting (Some "verify-only") (fun () -> async {
+                            let steps = ResizeArray<string * string list>()
+
+                            let step (name: string) (work: unit -> Async<'T>) = async {
+                                let mark = log.Count
+                                let! result = work ()
+                                steps.Add((name, log.Since mark))
+                                return result
+                            }
+
+                            let _, sp = composeBoth fixture signIn observed modelled
+                            use _ = sp
+
+                            let! facts, modelledStore =
+                                step "start" (fun () -> async {
+                                    return
+                                        sp.GetRequiredService<IFactStore>(),
+                                        sp.GetRequiredService<IModelledFactStore>()
+                                })
+
+                            Expect.isTrue
+                                (facts :? PostgresFactStore)
+                                "the composed fact store is the PostgreSQL store"
+
+                            let scope = TestScope.resolved (newScope ())
+
+                            let! asserted =
+                                step "first use: a write" (fun () ->
+                                    facts.Assert(scope, draftFor "s1" "revenue" "h1" 10m))
+
+                            let fact = Expect.wantOk asserted "the first write is stored"
+
+                            let! read = step "a read" (fun () -> facts.Query(scope, FactQuery.all))
+                            Expect.hasLength (Expect.wantOk read "the read answers") 1 "the read returns the write"
+
+                            let! byId = step "a read by id" (fun () -> facts.Get(scope, fact.FactId))
+                            Expect.isSome (Expect.wantOk byId "the read by id answers") "it finds the fact"
+
+                            let! taint =
+                                step "the taint index read" (fun () ->
+                                    (facts :?> IDisclosureTaintIndexSource).ReadTaintIndex scope)
+
+                            ignore taint
+
+                            let! second =
+                                step "a second write" (fun () ->
+                                    facts.Assert(scope, draftFor "s2" "revenue" "h2" 20m))
+
+                            Expect.isOk second "the second write is stored"
+
+                            let record =
+                                IModelledFactStoreContract.Fixtures.modelled
+                                    "s1"
+                                    "revenue"
+                                    1
+                                    10m
+                                    IModelledFactStoreContract.Fixtures.shopModel
+
+                            let! published =
+                                step "a modelled write" (fun () -> modelledStore.Publish(scope, [ record ]))
+
+                            Expect.isOk published "the modelled write is stored"
+
+                            let! listed =
+                                step "a modelled read" (fun () -> modelledStore.Query(scope, ModelledFactQuery.all))
+
+                            Expect.hasLength
+                                (Expect.wantOk listed "the modelled read answers")
+                                1
+                                "it returns the write"
+
+                            let! modelledById =
+                                step "a modelled read by id" (fun () ->
+                                    modelledStore.Get(scope, record.ModelledFactId))
+
+                            Expect.isSome
+                                (Expect.wantOk modelledById "the modelled read by id answers")
+                                "it finds the record"
+
+                            for name, statements in steps do
+                                Expect.isNonEmpty
+                                    statements
+                                    (sprintf "%s: the driver's statements were recorded" name)
+
+                            let all = steps |> Seq.collect snd |> List.ofSeq
+
+                            for table in [ observed; observed + "_taint"; modelled ] do
+                                Expect.isTrue
+                                    (all
+                                     |> List.exists (fun s ->
+                                         Text.RegularExpressions.Regex.IsMatch(s, $@"\b{table}\b")))
+                                    (sprintf "the recorded statements reach %s" table)
+
+                            let changes = [
+                                for name, statements in steps do
+                                    for s in statements do
+                                        if changesSchema s then
+                                            sprintf "%s: %s" name s
+                            ]
+
+                            Expect.isEmpty changes (sprintf "no statement changes the schema: %A" changes)
+                        })
+                })
+        }
+
+    testSequenced
+    <| testList "the deployment's schema mode (live)" [
+
+        verifyOnlyRecorded ByConnectionString
+        verifyOnlyRecorded ByRenewedCredential
+
+        testCaseAsync "verify-only refuses each store's missing table at start, by name, and changes nothing"
+        <| async {
+            do!
+                asRole false (fun fixture -> async {
+                    use log = new StatementLog(fixture.Role)
+                    let mark = log.Count
+
+                    do!
+                        underSetting SchemaSetting (Some "verify-only") (fun () -> async {
+                            for signIn in [ ByConnectionString; ByRenewedCredential ] do
+                                let observed, modelled = tables ()
+                                let _, sp = composeBoth fixture signIn observed modelled
+                                use _ = sp
+
+                                let refused (resolve: unit -> obj) =
+                                    try
+                                        resolve () |> ignore
+                                        failtest "the store started"
+                                    with
+                                    | PostgresFactStoreException message
+                                    | PostgresModelledFactStoreException message -> message
+                                    | :? InvalidOperationException as ex when not (isNull ex.InnerException) ->
+                                        ex.InnerException.Message
+
+                                let observedRefusal = refused (fun () -> box (sp.GetRequiredService<IFactStore>()))
+
+                                Expect.stringContains observedRefusal $"'{observed}'" "the observed table, by name"
+
+                                let modelledRefusal =
+                                    refused (fun () -> box (sp.GetRequiredService<IModelledFactStore>()))
+
+                                Expect.stringContains modelledRefusal $"'{modelled}'" "the modelled table, by name"
+
+                                let! made = exists fixture observed
+                                Expect.isFalse made "no table was made"
+                        })
+
+                    let changes = schemaChanges log mark
+                    Expect.isEmpty changes (sprintf "no statement changes the schema: %A" changes)
+                })
+        }
+
+        testCaseAsync "an unreadable value is refused at start by name with the admitted values, read as neither mode"
+        <| async {
+            do!
+                asRole true (fun fixture -> async {
+                    use log = new StatementLog(fixture.Role)
+                    let observed, modelled = tables ()
+
+                    do!
+                        underSetting SchemaSetting (Some "sometimes") (fun () -> async {
+                            let violation =
+                                ConfigResolver.ruleViolations () |> List.tryFind (fst >> (=) SchemaSetting)
+
+                            match violation with
+                            | Some(_, why) ->
+                                for token in [ "auto-migrate"; "verify-only" ] do
+                                    Expect.stringContains why token "the start's admission names the admitted values"
+                            | None -> failtest "the start's admission does not refuse the value"
+
+                            for signIn in [ ByConnectionString; ByRenewedCredential ] do
+                                let _, sp = composeBoth fixture signIn observed modelled
+                                use _ = sp
+
+                                for resolve in
+                                    [
+                                        fun () -> box (sp.GetRequiredService<IFactStore>())
+                                        fun () -> box (sp.GetRequiredService<IModelledFactStore>())
+                                    ] do
+                                    let refusal =
+                                        try
+                                            resolve () |> ignore
+                                            None
+                                        with ex ->
+                                            Some(string ex)
+
+                                    match refusal with
+                                    | None -> failtest "a store started on an unreadable value"
+                                    | Some text ->
+                                        for token in [ SchemaSetting; "sometimes"; "auto-migrate"; "verify-only" ] do
+                                            Expect.stringContains
+                                                text
+                                                token
+                                                "the refusal names the setting and the admitted values"
+                        })
+
+                    Expect.isEmpty (log.Since 0) "no statement was issued: the value is read as neither mode"
+                    let! made = exists fixture observed
+                    Expect.isFalse made "nothing was migrated"
+                })
+        }
+
+        testCaseAsync "unset, each sign-in migrates as before; auto-migrate migrates under a renewed credential"
+        <| async {
+            for signIn, value in
+                [
+                    ByConnectionString, None
+                    ByRenewedCredential, None
+                    ByRenewedCredential, Some "auto-migrate"
+                    ByConnectionString, Some "AUTO-MIGRATE"
+                ] do
+                do!
+                    asRole true (fun fixture -> async {
+                        let observed, modelled = tables ()
+
+                        do!
+                            underSetting SchemaSetting value (fun () -> async {
+                                let _, sp = composeBoth fixture signIn observed modelled
+                                use _ = sp
+                                let facts = sp.GetRequiredService<IFactStore>()
+                                let modelledStore = sp.GetRequiredService<IModelledFactStore>()
+                                let scope = TestScope.resolved (newScope ())
+                                let! asserted = facts.Assert(scope, draftFor "s1" "revenue" "h1" 10m)
+                                Expect.isOk asserted "the write is stored"
+                                let! listed = modelledStore.Query(scope, ModelledFactQuery.all)
+                                Expect.isOk listed "the modelled read answers"
+                            })
+
+                        for table in [ observed; observed + "_taint"; modelled ] do
+                            let! made = exists fixture table
+                            Expect.isTrue made (sprintf "%A, %A: the store made %s" signIn value table)
+                    })
+        }
+
+        testCaseAsync "the roles and schemas the cases made are dropped"
+        <| async {
+            let! roles = scalar "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'fact\\_schema\\_%'"
+            Expect.equal (Convert.ToInt64 roles) 0L "no role is left behind"
+
+            let! schemas = scalar "SELECT count(*) FROM pg_namespace WHERE nspname LIKE 'fact\\_tables\\_%'"
+
+            Expect.equal (Convert.ToInt64 schemas) 0L "no schema is left behind"
+        }
+    ]
+
+let private schemaModeOfflineTests =
+    testList "the deployment's schema mode (no database)" [
+
+        testCase "the setting selects a mode in any letter case; unset or blank keeps the options' mode"
+        <| fun _ ->
+            for composed in [ AutoMigrate; VerifyOnly ] do
+                for value in [ None; Some ""; Some "  " ] do
+                    Expect.equal
+                        (PostgresFactSchemaMode.select value composed)
+                        (Ok composed)
+                        (sprintf "%A keeps %A" value composed)
+
+                for value in [ "auto-migrate"; " AUTO-Migrate " ] do
+                    Expect.equal (PostgresFactSchemaMode.select (Some value) composed) (Ok AutoMigrate) value
+
+                for value in [ "verify-only"; "Verify-Only" ] do
+                    Expect.equal (PostgresFactSchemaMode.select (Some value) composed) (Ok VerifyOnly) value
+
+        testCase "any other value is an error naming the setting and its admitted values, never either mode"
+        <| fun _ ->
+            for value in [ "sometimes"; "verify"; "auto_migrate"; "verify-only,auto-migrate" ] do
+                for composed in [ AutoMigrate; VerifyOnly ] do
+                    match PostgresFactSchemaMode.select (Some value) composed with
+                    | Error problem ->
+                        for token in [ SchemaSetting; value; "auto-migrate"; "verify-only" ] do
+                            Expect.stringContains problem token (sprintf "%s: the error names %s" value token)
+                    | Ok mode -> failtestf "%s was read as %A" value mode
+
+        testCase "the setting is a registered protective key with the stores' tokens, read by the start's admission"
+        <| fun _ ->
+            Expect.equal PostgresFactSchemaMode.Setting SchemaSetting "the setting the stores read"
+
+            let key =
+                ConfigKeys.keys
+                |> List.tryFind (fun k -> k.EnvVar = SchemaSetting)
+                |> Option.defaultWith (fun () -> failtest "the setting is not registered")
+
+            Expect.equal
+                (ConfigKeys.ConfigKey.ruleTokens key)
+                (Some [
+                    PostgresFactSchemaMode.AutoMigrateToken
+                    PostgresFactSchemaMode.VerifyOnlyToken
+                ])
+                "its rule admits the two tokens the stores read"
+
+            match key.Kind with
+            | ConfigKeys.ConfigKeyKind.EnumKey(_, ConfigKeys.Direction.Protective, Some "auto-migrate") -> ()
+            | other -> failtestf "it is not a protective key defaulting to auto-migrate: %A" other
+    ]
+
+/// The schema mode's lists: the offline half always, the live half under
+/// `TOOLUP_TEST_POSTGRES` (one Pending case without it, never Failed).
+let schemaModeTests =
+    testList "the PostgreSQL fact stores' schema mode, set by the deployment" [
+        schemaModeOfflineTests
+        match Environment.GetEnvironmentVariable "TOOLUP_TEST_POSTGRES" with
+        | null
+        | "" ->
+            testList "the deployment's schema mode (live)" [
+                ptestCase "skipped — TOOLUP_TEST_POSTGRES not set" <| fun _ -> ()
+            ]
+        | conn -> schemaModeLive conn
     ]

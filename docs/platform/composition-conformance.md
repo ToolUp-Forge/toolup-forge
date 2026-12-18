@@ -94,6 +94,13 @@ and write with it and no password, sign in with the renewed credential after a r
 and never fall back when a renewal fails, refuse a password beside the credential, and leave the credential in no log,
 error, metric or audit record. The sign-in tests of the Platform pack hold those against a live database.
 
+**The fact stores' schema mode.** `TOOLUP_FACT_STORE_SCHEMA` (§P9.2, 8.22) is held to the registry the same way, and the
+surface check reads the start's rule admission for it and for the sign-in alone, so every other setting's rule is still
+held to the reader that consumes it. What the profile cannot show is that `verify-only` changes nothing: that both
+stores start on a provisioned schema as a role with no schema rights, under either sign-in, read and write, refuse a
+missing table at start by name, and issue no statement that changes the schema at start, at first use, on a read or on
+a write. The schema-mode tests of the Platform pack record every statement the driver traces for that role and hold it.
+
 ## Conformance is a test-time property
 
 No `ToolUp.*` package references the specification, the profile or the pinned vectors, and nothing in `spec/` is

@@ -7173,12 +7173,18 @@ let private readCombinationValidators () =
     | ConfigValidation.ValidationResult.Error message -> Some message
     | _ -> None
 
+/// The settings a companion reads and the server configuration does not, which the host refuses through the start's
+/// rule admission alone.
+let private admittedOnly =
+    set [ ConfigKeys.Names.factStoreSignIn; ConfigKeys.Names.factStoreSchema ]
+
 /// Whether the host refuses to start with `name` set to `value`. Three readers resolve the host's settings at start: the
 /// server configuration, read with every other variable as the process holds it; the auth provider, read in an
 /// authenticated deployment (`TOOLUP_AUTH_MODE=oidc` with an issuer), where the OIDC settings are read; and the start's
 /// admission of each setting against its rule (`ConfigResolver.admitRules`, which every start runs before a reader),
 /// read for `name` alone, which is how a host refuses a setting a companion reads and the server configuration does
-/// not. A refusal is one that names the setting.
+/// not. The admission is read only for those settings (`admittedOnly`), so every other setting's rule is held to the
+/// reader that consumes it. A refusal is one that names the setting.
 let private hostRefuses (name: string) (value: string) : bool =
     let authenticated = [
         ConfigKeys.Names.authMode, "oidc"
@@ -7194,7 +7200,7 @@ let private hostRefuses (name: string) (value: string) : bool =
 
     names (refusalWith [ name, value ] readServerConfig)
     || names (refusalWith (authenticated @ [ name, value ]) readAuthProvider)
-    || names (refusalWith [ name, value ] readAdmission)
+    || (admittedOnly.Contains name && names (refusalWith [ name, value ] readAdmission))
 
 /// What a start answers with `pairs` set: the server configuration, the auth provider and the combination validators,
 /// each read with every other variable as the process holds it.

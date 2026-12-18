@@ -434,6 +434,10 @@
       "Value": "disabled"
     },
     {
+      "Name": "TOOLUP_FACT_STORE_SCHEMA",
+      "Value": "auto-migrate"
+    },
+    {
       "Name": "TOOLUP_FACT_STORE_SIGN_IN",
       "Value": "connection-string"
     },

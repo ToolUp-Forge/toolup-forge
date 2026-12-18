@@ -1,6 +1,6 @@
 {
   "profile": "server-app-host",
-  "profileVersion": "8.21",
+  "profileVersion": "8.22",
   "note": "forge's binding of the profile's registered tokens to its own composable surface. Not part of the wire format and not normative for any other evaluator: a token is a wire spelling, and this file says which forge type, field or builder each one reduces to. It also names the parts of forge's reflected surface the profile deliberately does not register, each with its reason, so a forge release that grows its surface fails the surface check until the profile either registers the addition or says here why it does not.",
   "bases": {
     "serverApp": { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.ServerApp" },
@@ -73,7 +73,7 @@
       "assembly": "ToolUp.FactStores.Postgres",
       "type": "ToolUp.FactStores.Postgres.PostgresFactStoreCompose",
       "member": "withPostgresFactStoreSignIn",
-      "reason": "No ServerConfig field: Blob is the fact tier's default store, and Postgres is selected by composing the Postgres fact-store companion, given the connection string the composition root supplies and the sign-in PostgresSignIn.fromSetting reads from TOOLUP_FACT_STORE_SIGN_IN: the connection string as given, or a credential the composition root obtains and the store renews."
+      "reason": "No ServerConfig field: Blob is the fact tier's default store, and Postgres is selected by composing the Postgres fact-store companion, given the connection string the composition root supplies and the sign-in PostgresSignIn.fromSetting reads from TOOLUP_FACT_STORE_SIGN_IN: the connection string as given, or a credential the composition root obtains and the store renews. The builder reads the schema mode TOOLUP_FACT_STORE_SCHEMA selects through PostgresFactSchemaMode.fromSetting as the store is built: auto-migrate, or verify-only, which changes no schema."
     },
     "AuditLog": { "kind": "cases", "field": "AuditLog" },
     "ShareTokenStore": { "kind": "cases", "field": "ShareTokenStore" },
@@ -609,7 +609,7 @@
     "note": "What each member of the node kind of profile section P3.27 reduces to in forge, and the compose step the kind reduces to. Neither member is a ServerConfig field, so each is bound here and not under settings. Each backend token reduces to the builder that composes its store, and assistantTools to the builder that declares the tools, so a composition carrying the node and an application root composing the same builders compose the same store and the same tools.",
     "members": {
       "backend": {
-        "reducesTo": "The builder that composes the store the token names. blob is FactsCompose.withModelledFactStore alone, the store over the composed IBlobStorage under each scope's _modelled_facts/. postgres is PostgresModelledFactStoreCompose.withPostgresModelledFactStoreSignIn besides, given the connection string and options the deployment supplies and the sign-in PostgresSignIn.fromSetting reads from TOOLUP_FACT_STORE_SIGN_IN, whose store replaces the blob one in either order. Absent, blob.",
+        "reducesTo": "The builder that composes the store the token names. blob is FactsCompose.withModelledFactStore alone, the store over the composed IBlobStorage under each scope's _modelled_facts/. postgres is PostgresModelledFactStoreCompose.withPostgresModelledFactStoreSignIn besides, given the connection string and options the deployment supplies and the sign-in PostgresSignIn.fromSetting reads from TOOLUP_FACT_STORE_SIGN_IN, whose store replaces the blob one in either order and runs in the schema mode PostgresFactSchemaMode.fromSetting reads from TOOLUP_FACT_STORE_SCHEMA. Absent, blob.",
         "absent": "blob",
         "tokens": {
           "blob": { "assembly": "ToolUp.Facts.Server", "type": "ToolUp.Facts.FactsCompose", "member": "withModelledFactStore" },

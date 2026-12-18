@@ -1000,6 +1000,11 @@ module Names =
     [<Literal>]
     let factStoreSignIn = "TOOLUP_FACT_STORE_SIGN_IN"
 
+    /// How the PostgreSQL fact stores reconcile their schema as they start:
+    /// migrate it, or verify the tables a deployment provisioned.
+    [<Literal>]
+    let factStoreSchema = "TOOLUP_FACT_STORE_SCHEMA"
+
     [<Literal>]
     let gcpProjectId = "TOOLUP_GCP_PROJECT_ID"
 
@@ -3120,6 +3125,15 @@ let keys: ConfigKey list = [
         Seal = SealPosture.SealValue
     }
     {
+        EnvVar = Names.factStoreSchema
+        Description =
+            "How the PostgreSQL fact stores reconcile their schema as they start. 'auto-migrate' issues the idempotent migration, which needs a role with the right to change the schema; 'verify-only' checks that the provisioned tables are present and issues no statement that changes the schema, for a role that holds no schema rights. Unset, each store keeps the mode its options name, auto-migrate by default. Read by PostgresFactSchemaMode.fromSetting. An unrecognised value refuses startup."
+        Kind = ConfigKeyKind.EnumKey([ "auto-migrate"; "verify-only" ], Direction.Protective, Some "auto-migrate")
+        IsSecret = false
+        Category = "Storage & secrets"
+        Seal = SealPosture.SealValue
+    }
+    {
         EnvVar = Names.gcpProjectId
         Description = "GCP project id for the Secret Manager and Cloud Storage companions."
         Kind = ConfigKeyKind.StringKey None
@@ -3678,6 +3692,7 @@ let manifestBindable: Set<string> =
         Names.eventStore
         Names.eventTriggerCatchUp
         Names.externalContactStore
+        Names.factStoreSchema
         Names.factStoreSignIn
         Names.groundingCertificateSigningKey
         Names.healthStateTracking

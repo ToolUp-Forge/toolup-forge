@@ -466,14 +466,14 @@ module PostgresModelledFactStore =
                 with ex ->
                     fail (
                         sprintf
-                            "[PostgresModelledFactStore] Schema migration failed on `%s`: %s. Grant this role DDL rights on the target schema, or provision the table out of band (ModelledFactSql.migration, also in the companion README) and compose with SchemaMode = VerifyOnly."
+                            "[PostgresModelledFactStore] Schema migration failed on `%s`: %s. Grant this role DDL rights on the target schema, or provision the table out of band (ModelledFactSql.migration, also in the companion README) and set TOOLUP_FACT_STORE_SCHEMA=verify-only (or compose with SchemaMode = VerifyOnly)."
                             (statement.Split '\n' |> Array.head)
                             ex.Message
                     )
         | VerifyOnly when absent ->
             fail (
                 sprintf
-                    "[PostgresModelledFactStore] Table '%s' does not exist and SchemaMode = VerifyOnly. Provision it with ModelledFactSql.migration (also in the companion README), or compose with SchemaMode = AutoMigrate."
+                    "[PostgresModelledFactStore] Table '%s' does not exist and SchemaMode = VerifyOnly. Provision it with ModelledFactSql.migration (also in the companion README), or set TOOLUP_FACT_STORE_SCHEMA=auto-migrate (or compose with SchemaMode = AutoMigrate) for a role that may change the schema."
                     options.Table
             )
         | VerifyOnly -> ()
@@ -557,7 +557,10 @@ module PostgresModelledFactStoreCompose =
     /// ```
     ///
     /// The store signs in as `signIn` says: `PostgresSignIn.fromSetting`
-    /// reads the deployment's selection, the observed store's too.
+    /// reads the deployment's selection, the observed store's too. So does
+    /// `PostgresFactSchemaMode.fromSetting`: where the deployment sets
+    /// `TOOLUP_FACT_STORE_SCHEMA`, the store runs in the mode it selects, read
+    /// as the store is built, and otherwise in the one `options` names.
     let withPostgresModelledFactStoreSignIn
         (connectionString: string)
         (signIn: PostgresSignIn)
@@ -569,6 +572,12 @@ module PostgresModelledFactStoreCompose =
 
             services.AddSingleton<IModelledFactStore>(
                 Func<IServiceProvider, IModelledFactStore>(fun sp ->
+                    let options =
+                        match PostgresFactSchemaMode.fromSetting options.SchemaMode with
+                        | Ok mode -> { options with SchemaMode = mode }
+                        | Error problem ->
+                            raise (PostgresModelledFactStoreException("[PostgresModelledFactStore] " + problem))
+
                     PostgresModelledFactStore.createWithSignIn
                         connectionString
                         signIn

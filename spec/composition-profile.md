@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.21.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.22.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P9 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.21 |
+| Profile version | 8.22 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -879,6 +879,16 @@ renewal or with a password when a renewal fails. The setting carries the `relati
 token, composition rule or refusal class is added. It is additive: a composition valid at 8.20 encodes byte for byte as
 before and is valid at 8.21 with the same verdict and the same meaning, and a deployment that leaves the setting unset
 signs in as before.
+
+**8.21 → 8.22 lets a deployment set the PostgreSQL fact stores' schema mode, additively.** Until 8.22 a host that
+composed a `Postgres` `FactStoreBackend` (§P2.5) or a `postgres` modelled store (§P3.27) with the default options
+migrated the schema as each store started, so a deployment whose database role holds no right to change the schema could
+not run them. 8.22 adds one setting to the environment profile, `TOOLUP_FACT_STORE_SCHEMA` (§P9.2), whose rule admits
+`auto-migrate`, the default, and `verify-only`. Under the second both stores check that the tables the deployment
+provisioned are present, refuse a missing one at start by name, and issue no statement that changes the schema. The
+setting carries the `relationalStore` demand beside the sign-in (§P9.3). No member, token, composition rule or refusal
+class is added. It is additive: a composition valid at 8.21 encodes byte for byte as before and is valid at 8.22 with the
+same verdict and the same meaning, and a deployment that leaves the setting unset migrates as before.
 
 ## §P2. Token vocabularies
 
@@ -3161,7 +3171,7 @@ reader may see. Neither tool writes anything.
 store over the composed blob storage. A `backend` of `postgres` reduces, besides, to
 `PostgresModelledFactStoreCompose.withPostgresModelledFactStoreSignIn` (`ToolUp.FactStores.Postgres`), whose store
 replaces the blob one in either order, given the connection string the deployment supplies and the sign-in
-`TOOLUP_FACT_STORE_SIGN_IN` selects (§P9.2). An `assistantTools` of `"true"`
+`TOOLUP_FACT_STORE_SIGN_IN` selects (§P9.2), and runs in the schema mode `TOOLUP_FACT_STORE_SCHEMA` selects (§P9.2). An `assistantTools` of `"true"`
 reduces to `FactsCompose.withModelledFactTools`, which declares `query_modelled_facts` and `list_modelled_fact_models`
 beside the fact tools; they arm where the model-inference tier composes.
 
@@ -4702,6 +4712,13 @@ each of those four settings' `whenUnset`.
 credential is used for its renewal interval and never after it; and a renewal that fails refuses every new connection
 by one fixed description, which never carries the credential, until a later attempt succeeds. One composition
 therefore signs in with a password in one deployment and without one in another.
+
+`TOOLUP_FACT_STORE_SCHEMA` (8.22) says how the same two stores reconcile their schema as they start: `auto-migrate`
+issues the idempotent migration, which needs a role with the right to change the schema, and `verify-only` checks that
+the tables the deployment provisioned are present, refuses a missing one at start by name, and issues no statement that
+changes the schema on any path, so the role needs no schema rights. Set, it is the mode of both stores whatever options
+the composition root gave them; unset, each keeps the mode its options name, which is `auto-migrate` unless the root
+says otherwise. A value outside the rule is refused at start by name, with the two it admits, and is read as neither.
 The gate sets each token of every setting that has a rule, alone, reads what the start refuses, and fails when a refusal
 names a setting whose own value clears it and the data states no condition for it, or when a condition the data states
 is not one the host refuses on.
@@ -4712,7 +4729,9 @@ when a form or a secret differs from the registry's, or when a rule and the host
 own readers over every token a rule admits and over a value it refuses: the server configuration, the auth
 provider in an authenticated deployment, which is the only one that reads the `TOOLUP_OIDC_*` settings, and the
 start's admission of each setting against its rule, which every start runs before either and which is how the host
-refuses `TOOLUP_FACT_STORE_SIGN_IN`, a setting a companion reads and the server configuration does not (8.21). Keys the build
+refuses `TOOLUP_FACT_STORE_SIGN_IN` (8.21) and `TOOLUP_FACT_STORE_SCHEMA` (8.22), settings a companion reads and the
+server configuration does not. The gate reads that admission for those two settings alone, so every other setting's rule
+is held to the reader that consumes it. Keys the build
 and test tooling read, and a running host does not, are not settings of a host and are not listed.
 
 | Setting | Secret slot | Rule: one of, in any letter case | Form |
@@ -4799,6 +4818,7 @@ and test tooling read, and a running host does not, are not settings of a host a
 | `TOOLUP_EXTERNAL_COMPUTE` | none | none | Selects the external-compute companion. |
 | `TOOLUP_EXTERNAL_COMPUTE_HTTP_` | none | none | Prefix for the HTTP external-compute companion settings; the suffix names the setting. Not read as a variable in its own right. |
 | `TOOLUP_EXTERNAL_CONTACT_STORE` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the external address book: recipients with no platform account, each reachable only on the channels they have consented to. Requires TOOLUP_ENTITY_STORE=enabled. |
+| `TOOLUP_FACT_STORE_SCHEMA` | none | `auto-migrate`, `verify-only` | How the PostgreSQL fact stores reconcile their schema as they start. 'auto-migrate' issues the idempotent migration, which needs a role with the right to change the schema; 'verify-only' checks that the provisioned tables are present and issues no statement that changes the schema, for a role that holds no schema rights. Unset, each store keeps the mode its options name, auto-migrate by default. Read by PostgresFactSchemaMode.fromSetting. An unrecognised value refuses startup. |
 | `TOOLUP_FACT_STORE_SIGN_IN` | none | `connection-string`, `renewed-credential` | How the PostgreSQL fact stores sign in to their database. 'connection-string' signs in as the connection string says, with its password where it carries one; 'renewed-credential' signs in with a short-lived credential the host obtains and renews, and refuses a connection string that carries a password. Read by PostgresSignIn.fromSetting. An unrecognised value refuses startup. |
 | `TOOLUP_GCP_PROJECT_ID` | none | none | GCP project id for the Secret Manager and Cloud Storage companions. |
 | `TOOLUP_GCS_BUCKET` | none | none | Target Google Cloud Storage bucket name used when TOOLUP_BLOB_STORAGE=gcs. |
@@ -4971,6 +4991,8 @@ The relational store's connection string comes from the composition root, and no
 signs in to it is a setting, `TOOLUP_FACT_STORE_SIGN_IN` (§P9.2), so it is the demand's `carriedBy` (8.21). The
 credential a `renewed-credential` sign-in uses is no setting either: the composition root obtains it and the host
 renews it.
+Whether the host may change the store's schema is a setting too, `TOOLUP_FACT_STORE_SCHEMA` (§P9.2), so it is the
+demand's `carriedBy` beside the sign-in (8.22): under `verify-only` the store's tables are the deployment's to provision.
 
 ### §P9.4 The host's checks
 

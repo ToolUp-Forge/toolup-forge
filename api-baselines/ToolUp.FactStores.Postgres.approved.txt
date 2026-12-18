@@ -162,6 +162,12 @@ ToolUp.FactStores.Postgres.PostgresFactSchemaMode.VerifyOnly : ToolUp.FactStores
 ToolUp.FactStores.Postgres.PostgresFactSchemaMode+Tags (class)
 ToolUp.FactStores.Postgres.PostgresFactSchemaMode+Tags.AutoMigrate : System.Int32 (literal)
 ToolUp.FactStores.Postgres.PostgresFactSchemaMode+Tags.VerifyOnly : System.Int32 (literal)
+ToolUp.FactStores.Postgres.PostgresFactSchemaModeModule (class)
+ToolUp.FactStores.Postgres.PostgresFactSchemaModeModule.AutoMigrateToken : System.String (literal)
+ToolUp.FactStores.Postgres.PostgresFactSchemaModeModule.Setting : System.String (literal)
+ToolUp.FactStores.Postgres.PostgresFactSchemaModeModule.VerifyOnlyToken : System.String (literal)
+ToolUp.FactStores.Postgres.PostgresFactSchemaModeModule.fromSetting(ToolUp.FactStores.Postgres.PostgresFactSchemaMode) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.FactStores.Postgres.PostgresFactSchemaMode, System.String]
+ToolUp.FactStores.Postgres.PostgresFactSchemaModeModule.select(Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.FactStores.Postgres.PostgresFactSchemaMode) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.FactStores.Postgres.PostgresFactSchemaMode, System.String]
 ToolUp.FactStores.Postgres.PostgresFactStore (class)
 ToolUp.FactStores.Postgres.PostgresFactStore.ExplainPopulation(System.String, ToolUp.Facts.PopulationQuery) : Microsoft.FSharp.Control.FSharpAsync`1[System.String]
 ToolUp.FactStores.Postgres.PostgresFactStore.ExplainQuery(System.String, ToolUp.Facts.FactQuery) : Microsoft.FSharp.Control.FSharpAsync`1[System.String]

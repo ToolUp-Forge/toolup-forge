@@ -17,7 +17,8 @@ scope and refuses above 300,000, naming this package.
 
 - PostgreSQL 13 or later (any build; no extension is needed).
 - A role with DDL rights on the target schema for `AutoMigrate`, or a table
-  provisioned from the DDL below for `VerifyOnly`.
+  provisioned from the DDL below for `VerifyOnly`, which a role with no schema
+  rights runs (see [The schema mode](#the-schema-mode)).
 
 ## Composition
 
@@ -55,7 +56,7 @@ deferred failure on the first read of a live request.
 | Option | Default | Meaning |
 |---|---|---|
 | `Table` | `toolup_facts` | Plain SQL identifier, at most 48 characters |
-| `SchemaMode` | `AutoMigrate` | `AutoMigrate` issues the idempotent DDL; `VerifyOnly` refuses a missing table |
+| `SchemaMode` | `AutoMigrate` | `AutoMigrate` issues the idempotent DDL; `VerifyOnly` refuses a missing table and changes no schema. In the compose steps `TOOLUP_FACT_STORE_SCHEMA`, where set, decides it ([The schema mode](#the-schema-mode)) |
 | `CommandTimeoutSeconds` | `0` | `0` inherits the data source's timeout; the start-up migration runs with none |
 | `MaxWriteAttempts` | `5` | Attempts for a write that loses a race to a concurrent writer |
 
@@ -121,6 +122,45 @@ when you build a store directly; the store owns the data source it builds and di
 
 The driver's own periodic password provider is not used: when a renewal fails it keeps signing in with the last
 credential it obtained, which is the fallback this package refuses.
+
+## The schema mode
+
+`AutoMigrate` issues the migration below as each store starts, which needs a role with the right to change the schema.
+`VerifyOnly` checks that the tables are present, refuses a missing one at start by name, and issues no statement that
+changes the schema, at start or later, so the role needs only to read and write the tables (`SELECT`, `INSERT`,
+`UPDATE`, `DELETE`) and to use their schema.
+
+**The deployment chooses.** Both compose steps (`withPostgresFactStore`, `withPostgresFactStoreSignIn`,
+`withPostgresModelledFactStore`, `withPostgresModelledFactStoreSignIn`) read `TOOLUP_FACT_STORE_SCHEMA` as each store is
+built, through `PostgresFactSchemaMode.fromSetting`: `auto-migrate` or `verify-only`, in any letter case, is the mode of
+both stores whatever options the composition gave them; unset, each store keeps the mode its options name, which is
+`AutoMigrate` in `defaults`. Any other value is refused by the host at start, naming the setting and the two values it
+admits, and a store asked to build under it refuses with the same words before it issues any statement: it is read as
+neither mode. `PostgresFactStore.create*` and `PostgresModelledFactStore.create*` take the mode from their options alone.
+
+```powershell
+$env:TOOLUP_FACT_STORE_SCHEMA = 'verify-only'
+```
+
+**Provisioning for `VerifyOnly`.** The statements are the ones `AutoMigrate` issues, and the package ships them as
+functions, so a deployment's migration tool takes them from the package it runs rather than from a copy:
+
+```fsharp skip=fragment
+let observed =
+    Sql.migration options.Table
+    @ Sql.rowColumns options.Table
+    @ [ Sql.citationIndex options.Table ]
+
+let modelled = ModelledFactSql.migration modelledOptions.Table
+```
+
+Run them in that order, each on its own (two build an index `CONCURRENTLY`, which no transaction block admits), as a
+role that may change the schema, then grant the store's role `USAGE` on the schema and `SELECT, INSERT, UPDATE, DELETE`
+on the three tables (the observed table, its `_taint` table and the modelled table). These are the functions
+`AutoMigrate` itself runs, so what they provision is what `AutoMigrate` would have made, and the schema-mode tests of
+the test pack provision a schema from them and start both stores on it under `VerifyOnly`. The DDL in [Schema](#schema)
+and [Modelled facts](#modelled-facts) is a reading copy for the default table names; provision from the functions. Every
+statement is idempotent, so a migration tool runs them again at each upgrade, before the stores start.
 
 ## Schema
 
