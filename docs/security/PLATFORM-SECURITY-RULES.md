@@ -1210,6 +1210,63 @@ section eliminates structurally.
 > several; and a 256 MiB error body) ·
 > `docs/migrations/1319-webhook-delivery-connects-only-to-the-address-it-validated.md` (Phase 1319)
 
+> **AZ-14 — A redirect cannot carry a platform client past the egress policy,
+> and a Web Push send goes only to a public https push service.**
+> *Enablement:* Default on. The egress policy itself is the deployment's
+> (`EgressEnforcement.install`); with none installed every hop is permitted, and
+> the hops are still followed under the rules below.
+> A client built by `PlatformHttpClient` (or the named `IHttpClientFactory`
+> client) does not let its primary handler follow redirects: at its first request
+> the egress handler switches a following `HttpClientHandler` or
+> `SocketsHttpHandler` to handing redirects back and follows them itself, up to
+> the primary's own redirect limit. Each hop is asked of the installed policy and
+> the route's grant exactly as the first request is; a refused hop raises
+> `EgressDeniedException` and writes an `EgressDenied` audit row naming the
+> origin, and nothing is sent to it. A hop drops `Authorization`; a hop to
+> another origin keeps only content-neutral headers (`Accept*`, `Cache-Control`,
+> `Pragma`, `User-Agent`), so an API key, a cookie or a signature is not carried
+> to the origin a redirect named; a primary configured with credentials is not
+> led to another origin at all. A downgrade from https to http and a target that
+> is not http(s) are not followed. A primary that already refuses redirects is
+> left alone and its caller sees the 3xx (the Knowledge Base URL import walks
+> its own redirects that way, re-gating each against its ingestion allow-list).
+> A following primary that has already sent a request of its own cannot be
+> taken over, and the client refuses rather than follow below the policy.
+> The Web Push sink judges a subscription's endpoint before it encrypts
+> anything: an absolute https URL whose host resolves only to public addresses
+> (the `AddressClass` classifier of AZ-13), refused otherwise as a permanent
+> failure naming the class, never the address. The send runs on the platform
+> client, so the egress policy (a deployment's declared push-service origins)
+> judges it, over the webhook delivery transport of AZ-13, which re-classifies
+> every address at connect and follows no redirect.
+> *Not covered:* clients that do not reach the egress handler at all. In this
+> release those are the `new HttpClient` sites of the HashiCorp Vault and GCP
+> Secret Manager stores, the Stripe client, the Whisper and Azure Speech
+> providers, the Entra and Google directory providers and the Google directory
+> validator, the OAuth refresh-token and public form-submission clients built at
+> compose, the webhook delivery client (which has AZ-13's guard instead), and the
+> HTML-to-PDF renderer's asset client (which re-checks each hop against its
+> content policy); and every vendor SDK that brings its own transport (the AWS,
+> Azure and Google Cloud SDK clients of the storage, secrets, key-management,
+> signing and data-source companions, and the Snowflake driver). SMTP and
+> PostgreSQL connections are not HTTP and are outside this policy by design.
+> **Evidence:**
+> `src/ToolUp.Platform.Server/Server/EgressPolicyHandler.fs` (`EgressRedirects`,
+> `EgressPolicyHandler`, `PlatformHttpClient`) ·
+> `src/ToolUp.Platform.Tests/InProcess/EgressPolicyTests.fs` (a redirect to an
+> unlisted origin over a real loopback transport that must see no connection; a
+> shared primary; a credentialed primary; a primary that already sent; and per
+> hop a relative and a protocol-relative `Location`, a 307 carrying a body, the
+> method rewrites, a downgrade and non-http targets, headers carried to another
+> origin, a loop, and the synchronous path) ·
+> `src/NotificationChannels/Push/WebPush/WebPushNotificationSink.fs`
+> (`judgeEndpoint`, the sink's platform client) ·
+> `src/NotificationChannels/ToolUp.NotificationChannels.Tests/WebPushNotificationSinkTests.fs`
+> (http, loopback, a name resolving to loopback, private, link-local, metadata
+> and IPv6 local endpoints refused with a listener that must see no connection;
+> a public endpoint refused by a deny-all egress policy) ·
+> `docs/migrations/1320-the-egress-policy-judges-every-hop-and-every-outbound-client.md` (Phase 1320)
+
 ---
 
 ## 4. Encryption
