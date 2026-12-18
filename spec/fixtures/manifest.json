@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "8.18",
+  "profileVersion": "8.23",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -3881,6 +3881,221 @@
       "reject": "knowledge-collection-malformed",
       "detect": "profile",
       "description": "The knowledge-collection round-trip vector with policies made authenticated and its citedTo naming a publishing scope with a space in it (8.18, sections P4.94 and P4.31): a scope that is not a NAME is one no deployment can bind. One refusal."
+    },
+    {
+      "id": "profile-server-app-host/grounded-narrative-pages-recent",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/grounded-narrative-pages-recent.json",
+      "sha256": "b7923791961bbdc2053fb18f29e9da8e17d7df05990d2a5d23c7bc4f1d09f5af",
+      "description": "The three-page narrative whose latest page lists the run's seven newest narratives (8.20, sections P3.4 and P4.128): recent on the latest entry, each listed narrative leading to the dated page insights/{date} at its address, the page of the same audience. Synthetic: no application's composition is copied. An emitter that drops recent, writes it before the form or as a number fails it."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-page-recent-unfit",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-page-recent-unfit.json",
+      "sha256": "c7c6ada8eaaad681755b76067d67ad38285b94e43ffbca53ad616d6bdb18cd1a",
+      "reject": "narrative-page-recent-unfit",
+      "detect": "profile",
+      "description": "The listing three-page narrative with recent written on its dated entry as well (8.20, section P4.128): a dated page serves the narrative its capture names, not the run's newest, so it lists nothing. One refusal."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-page-recent-above-ceiling",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-page-recent-above-ceiling.json",
+      "sha256": "22ba1a82a4c9375c810d24f7140b6e99d35392edf0d9e7a11c38f9027baf6d1b",
+      "reject": "narrative-page-recent-invalid",
+      "detect": "profile",
+      "description": "The listing three-page narrative asking for 51 narratives, one above the ceiling of 50 (8.20, sections P3.4 and P4.128): the ceiling holds the read to a page's worth whatever a composition asks. One refusal."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-page-recent-unlinked",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-page-recent-unlinked.json",
+      "sha256": "f78b95cca69c70361d7de81027b493e5642765ba83c68103d0e446350c38fadc",
+      "reject": "narrative-page-recent-unlinked",
+      "detect": "profile",
+      "description": "A narrative served on its latest page alone, listing seven narratives (8.20, section P4.128): with no dated and no permalink page, a listed narrative leads nowhere. One refusal."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-page-recent-audience",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-page-recent-audience.json",
+      "sha256": "f9a0093e248ba8beb0d4ca9a3a03798fa2ced7358849292ef003eab59b351ca7",
+      "reject": "narrative-page-recent-audience",
+      "detect": "profile",
+      "description": "The listing three-page narrative whose dated page is read by another role than its latest page (8.20, section P4.128): a reader the latest page admits would be shown entries leading to pages it may not open. One refusal."
+    },
+    {
+      "id": "profile-server-app-host/self-hosted-model",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/self-hosted-model.json",
+      "sha256": "f64bece1369440f1dd3f8cd12f046fd26b3b188ef3f2108bf5036bb5fe4479d6",
+      "description": "A model the deployment hosts itself (8.23, section P3.29), stating every member: a fixed plain-http address on a single-label host name, which a host admits on the deployment's own network, the model's name, the SHA-256 digest of its weights, the secret its key is held under, named and never valued, and three of section P2.37's abilities. It is its composition's only model provider and carries no funding, so sections P4.129 to P4.136 are met. Synthetic: the digest is of no real weights, and no application's composition is copied. An emitter that drops the node's empty children, writes the absent address setting, or reorders the abilities fails it."
+    },
+    {
+      "id": "profile-server-app-host/self-hosted-model-address-setting",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/self-hosted-model-address-setting.json",
+      "sha256": "c5b753db573eb72a90def524e71b4b4a792de41393fe878de036251505793a62",
+      "environment": {
+        "MODEL_SERVER_ADDRESS": "https://models.internal.example.test"
+      },
+      "description": "A model the deployment hosts itself whose address the deployment supplies (8.23, sections P3.29 and P9.5): the composition names the setting MODEL_SERVER_ADDRESS, which the environment sets to an https address, and states no key and no ability, so the host sends no credential and claims a plain chat. A contract resolved for it declares the setting as required and not secret."
+    },
+    {
+      "id": "profile-server-app-host/environment-self-hosted-model",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/environment-self-hosted-model.json",
+      "sha256": "b96d9b3614a033bd2f8df4332752d419a9fb80ae8da0fd339ccecebb58cbff25",
+      "environment": {
+        "MODEL_SERVER_ADDRESS": "https://models.internal.example.test"
+      },
+      "description": "environment-every-demand with its model provider declaring a model the deployment hosts itself, its address carried by the setting MODEL_SERVER_ADDRESS (8.23, section P9.1): it selects every selector but slot:aiProvider, so a contract resolved for it from environment-profile.json carries every demand the every-demand vector's does but the inference service, and declares the address setting. Reading the selector the 8.22 way would demand the inference service, never fewer demands."
+    },
+    {
+      "id": "profile-server-app-host/reject-self-hosted-model-misplaced",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-self-hosted-model-misplaced.json",
+      "sha256": "0fdbc30e80d53b3e7c76c4b690f281b86ab652d65d5485fa928b889dffcc2cf3",
+      "reject": "self-hosted-model-misplaced",
+      "detect": "profile",
+      "description": "A self-hosted model declared on an embedding provider (section P4.129): it would name a model server for a seam that calls no model. The node is otherwise well formed, so the vector exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/reject-self-hosted-model-duplicate",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-self-hosted-model-duplicate.json",
+      "sha256": "873088678857b5bc31395197b1d26ea84c6996469c314856509962eeca5ba609",
+      "reject": "self-hosted-model-duplicate",
+      "detect": "profile",
+      "description": "Two self-hosted models under one model provider (section P4.130): a host composes one provider, and a reader could not tell which server answers. Each node alone is well formed."
+    },
+    {
+      "id": "profile-server-app-host/reject-self-hosted-model-address-invalid",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-self-hosted-model-address-invalid.json",
+      "sha256": "a0bb2a394dbf21c2eef7647d8e3d48624a73d85824e8cd0de916b6aa8fc8768c",
+      "reject": "self-hosted-model-address-invalid",
+      "detect": "profile",
+      "description": "A self-hosted model whose address carries a user (section P4.131): a user or password would publish a credential in the composition, and the key is named by keySecret instead. The address is otherwise an https URL a host admits, so the user is the vector's only fault."
+    },
+    {
+      "id": "profile-server-app-host/reject-self-hosted-model-name-invalid",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-self-hosted-model-name-invalid.json",
+      "sha256": "4c8947a45d931cf31fc393002bac535fb7725fe30e835dc963667daec93e0e85",
+      "reject": "self-hosted-model-name-invalid",
+      "detect": "profile",
+      "description": "A self-hosted model whose name is blank (section P4.132): the host refuses every answer reporting another name, so a blank one would refuse every answer. The member is carried, so the fault is the value and not its absence."
+    },
+    {
+      "id": "profile-server-app-host/reject-self-hosted-model-weights-malformed",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-self-hosted-model-weights-malformed.json",
+      "sha256": "cae88f099abe87f70eb0f3a3426c887a100869d9fd487a41bd7d89969df32acd",
+      "reject": "self-hosted-model-weights-malformed",
+      "detect": "profile",
+      "description": "A self-hosted model whose weights are a SHA-1 digest (section P4.133): the identity is sha256 and 64 lowercase hexadecimal digits, and a digest of another algorithm is not the value two people with the same files reach."
+    },
+    {
+      "id": "profile-server-app-host/reject-self-hosted-model-malformed",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-self-hosted-model-malformed.json",
+      "sha256": "a3bdda31eb0d3fe7cb6396c6a76572bc112f3b5bc945fa280ffced3a02f45a3f",
+      "reject": "self-hosted-model-malformed",
+      "detect": "profile",
+      "description": "A self-hosted model naming the tools ability twice (section P4.134): a list naming one ability twice reads as two. Each ability is registered, so the vector exhibits this class and not token-unregistered."
+    },
+    {
+      "id": "profile-server-app-host/reject-self-hosted-model-unknown-ability",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-self-hosted-model-unknown-ability.json",
+      "sha256": "903e0ddf511e425c851ed4feeb18549bf97252f59e0f15fce5d52c22b88ff627",
+      "reject": "token-unregistered",
+      "detect": "profile",
+      "description": "A self-hosted model naming reasoning, outside section P2.37's closed vocabulary of tools, vision, constrainedAnswers and streaming. It names each ability once, so the vector exhibits this class and not section P4.134's."
+    },
+    {
+      "id": "profile-server-app-host/reject-self-hosted-model-beside-provider",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-self-hosted-model-beside-provider.json",
+      "sha256": "b6e07a7a4bdf9f48d443cb2569cef08e6a2224e4e6c468a1375631bcfb6a3f0e",
+      "reject": "self-hosted-model-beside-provider",
+      "detect": "profile",
+      "description": "A self-hosted model beside a second model provider that declares none (section P4.135): the second would call a model a third party runs, or be dropped in silence, and the composition would read as demanding no outside inference service while composing one."
+    },
+    {
+      "id": "profile-server-app-host/reject-self-hosted-model-funded",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-self-hosted-model-funded.json",
+      "sha256": "6ecab25cf69903f698eba6c6d84b191c93178d05592f09b5d818307602ff3324",
+      "reject": "self-hosted-model-funded",
+      "detect": "profile",
+      "description": "A self-hosted model whose selection carries a strictBYOK funding (section P4.136): its host serves every request with the deployment's server and reads no caller's key, so the policy would read as honoured and would not be. The funding alone meets sections P4.25 to P4.27: the composition carries the ai layer and a secret store."
+    },
+    {
+      "id": "profile-server-app-host/reject-self-hosted-model-address-unresolved",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-self-hosted-model-address-unresolved.json",
+      "sha256": "9b3ee269f6a9dedaa8bb6ecba1b9ecb7cf35e920a4140f910ddb36444d052b6d",
+      "reject": "self-hosted-model-address-unresolved",
+      "detect": "runtime",
+      "environment": {},
+      "description": "A self-hosted model whose address setting the environment does not supply (section P4.137): the host refuses to start, naming the class and the setting. The composition alone is valid, so the start is what refuses it, at the runtime layer."
     }
   ]
 }

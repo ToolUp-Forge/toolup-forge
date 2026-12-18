@@ -1018,6 +1018,447 @@ let private snapshotTests =
         }
     ]
 
+// ─── Every redirect hop is judged ──────────────────────────────────────
+//
+// A primary handler that follows redirects itself does so below the egress
+// handler, where no policy is asked. These probes run over a real loopback
+// transport, two origins on two ports, so what they prove is what the
+// default `PlatformHttpClient.create` chain does on the wire.
+
+/// A one-request-at-a-time HTTP/1.1 server on a loopback port. Each
+/// connection is answered by `respond` from the request line and then
+/// closed; `Accepted` counts the connections made to it, so "this origin
+/// was never reached" is observable.
+type private LoopbackServer(respond: string -> int * (string * string) list) =
+    let listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0)
+    do listener.Start()
+    let accepted = ref 0
+    let stop = new System.Threading.CancellationTokenSource()
+
+    let serve = task {
+        try
+            while not stop.IsCancellationRequested do
+                let! client = listener.AcceptTcpClientAsync(stop.Token)
+                System.Threading.Interlocked.Increment(&accepted.contents) |> ignore
+                use client = client
+                use stream = client.GetStream()
+                let buffer = Array.zeroCreate<byte> 8192
+                let received = System.Text.StringBuilder()
+                let mutable headersRead = false
+
+                while not headersRead do
+                    let! n = stream.ReadAsync(buffer, 0, buffer.Length)
+
+                    if n = 0 then
+                        headersRead <- true
+                    else
+                        received.Append(System.Text.Encoding.ASCII.GetString(buffer, 0, n)) |> ignore
+                        headersRead <- received.ToString().Contains "\r\n\r\n"
+
+                let requestLine = received.ToString().Split("\r\n")[0]
+                let status, headers = respond requestLine
+
+                let head =
+                    headers
+                    |> List.map (fun (name, value) -> sprintf "%s: %s\r\n" name value)
+                    |> String.concat ""
+
+                let response =
+                    sprintf "HTTP/1.1 %d X\r\n%sContent-Length: 2\r\nConnection: close\r\n\r\nok" status head
+
+                let bytes = System.Text.Encoding.ASCII.GetBytes response
+                do! stream.WriteAsync(bytes, 0, bytes.Length)
+        with _ ->
+            ()
+    }
+
+    member _.Origin =
+        sprintf "http://127.0.0.1:%d" (listener.LocalEndpoint :?> IPEndPoint).Port
+
+    member _.Accepted = accepted.Value
+
+    interface IDisposable with
+        member _.Dispose() =
+            stop.Cancel()
+            listener.Stop()
+
+let private answering (status: int) (headers: (string * string) list) = fun (_: string) -> status, headers
+
+/// A policy that grants `moduleA` exactly `origins`, under a profile that
+/// makes declaration mandatory.
+let private grantingA (origins: string list) =
+    EgressPolicy.bind true (Some(Map.ofList [ moduleA, EgressGrant.ofOrigins origins ]))
+
+/// Send `request` as `moduleA`, carrying a clean payload label.
+let private sendAsA (client: HttpClient) (request: HttpRequestMessage) =
+    EgressComponentContext.runAs moduleA (fun () ->
+        EgressLabelContext.runLabelled EgressLabel.clean (fun () -> sendCatching client request))
+
+let private getAsA (client: HttpClient) (url: string) =
+    sendAsA client (new HttpRequestMessage(HttpMethod.Get, url))
+
+let private redirectTransportTests =
+    testSequenced
+    <| testList "a redirect cannot step around the egress policy (real transport)" [
+        testCaseAsync "a 302 from an allowed origin to an unlisted one is refused, audited, and never reached"
+        <| isolated (fun () -> async {
+            use unlisted = new LoopbackServer(answering 200 [])
+
+            use allowed =
+                new LoopbackServer(answering 302 [ "Location", unlisted.Origin + "/internal" ])
+
+            let audit = RecordingAudit()
+            EgressEnforcement.bindAudit audit
+            EgressEnforcement.install (grantingA [ allowed.Origin ])
+            use client = PlatformHttpClient.create EgressSurface.Other
+
+            match! getAsA client (allowed.Origin + "/start") with
+            | Error(:? EgressDeniedException as denied) ->
+                Expect.equal (EgressDestination.origin denied.Destination) unlisted.Origin "the hop is the refusal"
+            | Error other ->
+                failtestf "expected EgressDeniedException, got %s: %s" (other.GetType().Name) other.Message
+            | Ok response -> failtestf "expected a refusal, got HTTP %d" (int response.StatusCode)
+
+            Expect.equal allowed.Accepted 1 "the allowed origin was asked once"
+            Expect.equal unlisted.Accepted 0 "the unlisted origin was never reached"
+
+            Expect.equal
+                (deniedRows audit |> List.map (fun (_, p) -> p.Origin))
+                [ unlisted.Origin ]
+                "the refused hop is audited, by origin"
+        })
+
+        testCaseAsync "under permit-all the redirect is still followed, to the end"
+        <| isolated (fun () -> async {
+            use second = new LoopbackServer(answering 200 [])
+
+            use first =
+                new LoopbackServer(answering 302 [ "Location", second.Origin + "/next" ])
+
+            use client = PlatformHttpClient.create EgressSurface.Other
+
+            match! getAsA client (first.Origin + "/start") with
+            | Ok response ->
+                Expect.equal (int response.StatusCode) 200 "followed to the final answer"
+                Expect.equal (string response.RequestMessage.RequestUri) (second.Origin + "/next") "final hop"
+            | Error e -> failtestf "expected the redirect followed, got %s" e.Message
+
+            Expect.equal second.Accepted 1 "the second origin answered"
+        })
+
+        testCaseAsync "a primary that refuses redirects still hands the 3xx back to its caller"
+        <| isolated (fun () -> async {
+            use second = new LoopbackServer(answering 200 [])
+
+            use first =
+                new LoopbackServer(answering 302 [ "Location", second.Origin + "/next" ])
+
+            EgressEnforcement.install (grantingA [ first.Origin ])
+
+            use client =
+                PlatformHttpClient.createWith EgressSurface.Other (new HttpClientHandler(AllowAutoRedirect = false))
+
+            match! getAsA client (first.Origin + "/start") with
+            | Ok response -> Expect.equal (int response.StatusCode) 302 "the caller walks its own redirects"
+            | Error e -> failtestf "expected the 302 back, got %s" e.Message
+
+            Expect.equal second.Accepted 0 "nothing followed it"
+        })
+
+        testCaseAsync "a primary shared by two clients is followed by both, not read as redirect-refusing"
+        <| isolated (fun () -> async {
+            use unlisted = new LoopbackServer(answering 200 [])
+
+            use allowed =
+                new LoopbackServer(answering 302 [ "Location", unlisted.Origin + "/internal" ])
+
+            EgressEnforcement.install (grantingA [ allowed.Origin ])
+            let primary = new HttpClientHandler()
+            use first = PlatformHttpClient.createWith EgressSurface.Other primary
+            use second = PlatformHttpClient.createWith EgressSurface.Other primary
+
+            for client in [ first; second ] do
+                match! getAsA client (allowed.Origin + "/start") with
+                | Error(:? EgressDeniedException) -> ()
+                | Error other -> failtestf "expected EgressDeniedException, got %s" other.Message
+                | Ok response -> failtestf "expected a refusal, got HTTP %d" (int response.StatusCode)
+
+            Expect.equal unlisted.Accepted 0 "neither client reached the unlisted origin"
+        })
+
+        testCaseAsync "a primary with credentials is not led to another origin"
+        <| isolated (fun () -> async {
+            use other = new LoopbackServer(answering 200 [])
+
+            use first = new LoopbackServer(answering 302 [ "Location", other.Origin + "/next" ])
+
+            use client =
+                PlatformHttpClient.createWith
+                    EgressSurface.Other
+                    (new HttpClientHandler(Credentials = NetworkCredential("user", "pw")))
+
+            match! getAsA client (first.Origin + "/start") with
+            | Ok response -> Expect.equal (int response.StatusCode) 302 "the redirect is handed back, not followed"
+            | Error e -> failtestf "expected the 302 back, got %s" e.Message
+
+            Expect.equal other.Accepted 0 "the credentials never met the other origin"
+        })
+
+        testCaseAsync "a following primary that already sent on its own is refused, not silently left following"
+        <| isolated (fun () -> async {
+            use server = new LoopbackServer(answering 200 [])
+            let primary = new HttpClientHandler()
+            use bare = new HttpClient(primary, false)
+            let! _ = bare.GetAsync(server.Origin + "/warm") |> Async.AwaitTask
+            use client = PlatformHttpClient.createWith EgressSurface.Other primary
+
+            match! getAsA client (server.Origin + "/x") with
+            | Error(:? InvalidOperationException as e) -> Expect.stringContains e.Message "cannot be judged" "says why"
+            | Error other -> failtestf "expected InvalidOperationException, got %s" (other.GetType().Name)
+            | Ok _ -> failtest "expected the client to refuse"
+        })
+    ]
+
+/// A primary that answers from a script and records a snapshot of every
+/// request it is handed (the request is rewritten in place between hops,
+/// so a reference would show only the last hop).
+type private ScriptedHandler(script: HttpRequestMessage -> int * string option) =
+    inherit HttpMessageHandler()
+    let seen = ResizeArray<string * string * string list * string>()
+
+    /// Every (method, URI, header names, body) received, in order.
+    member _.Seen = lock seen (fun () -> List.ofSeq seen)
+
+    override _.SendAsync(request, _cancellationToken) = task {
+        let! body =
+            match request.Content with
+            | null -> Task.FromResult ""
+            | content -> content.ReadAsStringAsync()
+
+        let names =
+            [ for header in request.Headers -> header.Key.ToLowerInvariant() ] |> List.sort
+
+        lock seen (fun () -> seen.Add((request.Method.Method, string request.RequestUri, names, body)))
+        let status, location = script request
+
+        let response =
+            new HttpResponseMessage(enum<HttpStatusCode> status, RequestMessage = request)
+
+        match location with
+        | Some target -> response.Headers.Location <- Uri(target, UriKind.RelativeOrAbsolute)
+        | None -> ()
+
+        return response
+    }
+
+    override this.Send(request, cancellationToken) =
+        this.SendAsync(request, cancellationToken).GetAwaiter().GetResult()
+
+/// A scripted primary the egress handler follows redirects for, as it does
+/// for a taken-over `HttpClientHandler`, at most `limit` hops.
+let private following (limit: int) (script: HttpRequestMessage -> int * string option) =
+    let primary = new ScriptedHandler(script)
+    EgressRedirects.adopt primary limit
+    primary, PlatformHttpClient.createWith EgressSurface.Other primary
+
+/// Redirect `from` (an absolute URI prefix) to `location`; answer 200 elsewhere.
+let private redirectFrom (from: string) (status: int) (location: string) =
+    fun (request: HttpRequestMessage) ->
+        if (string request.RequestUri).StartsWith from then
+            status, Some location
+        else
+            200, None
+
+let private denied (outcome: Result<HttpResponseMessage, exn>) : string =
+    match outcome with
+    | Error(:? EgressDeniedException as d) -> EgressDestination.origin d.Destination
+    | Error other -> failtestf "expected EgressDeniedException, got %s: %s" (other.GetType().Name) other.Message
+    | Ok response -> failtestf "expected a refusal, got HTTP %d" (int response.StatusCode)
+
+let private answered (outcome: Result<HttpResponseMessage, exn>) : int =
+    match outcome with
+    | Ok response -> int response.StatusCode
+    | Error e -> failtestf "expected an answer, got %s: %s" (e.GetType().Name) e.Message
+
+let private uris (primary: ScriptedHandler) =
+    primary.Seen |> List.map (fun (_, uri, _, _) -> uri)
+
+let private redirectHopTests =
+    testSequenced
+    <| testList "each redirect hop is judged: the ways around it" [
+        testCaseAsync "a relative Location is resolved against the hop and judged as that origin"
+        <| isolated (fun () -> async {
+            EgressEnforcement.install (grantingA [ "https://api.example.com" ])
+
+            let primary, client =
+                following 5 (redirectFrom "https://api.example.com/v1" 302 "/v2/next")
+
+            use client = client
+            let! outcome = getAsA client "https://api.example.com/v1/start"
+            Expect.equal (answered outcome) 200 "followed within the origin"
+
+            Expect.equal
+                (uris primary)
+                [ "https://api.example.com/v1/start"; "https://api.example.com/v2/next" ]
+                "the relative hop stayed on the allowed origin"
+        })
+
+        testCaseAsync "a protocol-relative Location is judged as the origin it names"
+        <| isolated (fun () -> async {
+            EgressEnforcement.install (grantingA [ "https://api.example.com" ])
+
+            let primary, client =
+                following 5 (redirectFrom "https://api.example.com" 302 "//evil.example/x")
+
+            use client = client
+            let! outcome = getAsA client "https://api.example.com/start"
+            Expect.equal (denied outcome) "https://evil.example" "refused as the origin it names"
+            Expect.equal (List.length primary.Seen) 1 "nothing was sent to it"
+        })
+
+        testCaseAsync "a 307 keeping the body is refused before the body reaches an unlisted origin"
+        <| isolated (fun () -> async {
+            EgressEnforcement.install (grantingA [ "https://api.example.com" ])
+
+            let primary, client =
+                following 5 (redirectFrom "https://api.example.com" 307 "https://evil.example/collect")
+
+            use client = client
+
+            let! outcome =
+                sendAsA
+                    client
+                    (new HttpRequestMessage(
+                        HttpMethod.Post,
+                        "https://api.example.com/submit",
+                        Content = new StringContent "secret-body"
+                    ))
+
+            Expect.equal (denied outcome) "https://evil.example" "refused"
+
+            Expect.equal
+                (primary.Seen |> List.map (fun (_, _, _, body) -> body))
+                [ "secret-body" ]
+                "the body went only to the allowed origin"
+        })
+
+        testCaseAsync
+            "a 307 to an allowed origin keeps the method and the body; a 302 or 303 POST becomes a bodiless GET"
+        <| isolated (fun () -> async {
+            let check status (expectedMethod: string) (expectedBody: string) = async {
+                let primary, client =
+                    following 5 (redirectFrom "https://a.example/start" status "https://a.example/next")
+
+                use client = client
+
+                let! outcome =
+                    sendAsA
+                        client
+                        (new HttpRequestMessage(
+                            HttpMethod.Post,
+                            "https://a.example/start",
+                            Content = new StringContent "payload"
+                        ))
+
+                Expect.equal (answered outcome) 200 (sprintf "%d followed" status)
+
+                match primary.Seen with
+                | [ _; (method, _, _, body) ] ->
+                    Expect.equal method expectedMethod (sprintf "%d method" status)
+                    Expect.equal body expectedBody (sprintf "%d body" status)
+                | other -> failtestf "expected two hops for %d, saw %d" status (List.length other)
+            }
+
+            do! check 307 "POST" "payload"
+            do! check 308 "POST" "payload"
+            do! check 302 "GET" ""
+            do! check 303 "GET" ""
+        })
+
+        testCaseAsync "a scheme downgrade or a non-http Location is not followed"
+        <| isolated (fun () -> async {
+            for location in [ "http://a.example/plain"; "file:///etc/passwd"; "ftp://a.example/x" ] do
+                let primary, client = following 5 (redirectFrom "https://a.example" 302 location)
+                use client = client
+                let! outcome = getAsA client "https://a.example/start"
+                Expect.equal (answered outcome) 302 (sprintf "%s handed back" location)
+                Expect.equal (List.length primary.Seen) 1 (sprintf "%s not requested" location)
+        })
+
+        testCaseAsync "credentials and vendor headers are not carried to another origin"
+        <| isolated (fun () -> async {
+            let primary, client =
+                following 5 (fun request ->
+                    match request.RequestUri.AbsolutePath with
+                    | "/start" -> 302, Some "https://a.example/same"
+                    | "/same" -> 302, Some "https://b.example/other"
+                    | _ -> 200, None)
+
+            use client = client
+            let request = new HttpRequestMessage(HttpMethod.Get, "https://a.example/start")
+            request.Headers.Authorization <- Headers.AuthenticationHeaderValue("Bearer", "token")
+            request.Headers.Add("x-api-key", "key")
+            request.Headers.Add("Cookie", "session=1")
+            request.Headers.Add("Accept", "application/json")
+            request.Headers.Add("User-Agent", "probe/1")
+            let! outcome = sendAsA client request
+            Expect.equal (answered outcome) 200 "followed under permit-all"
+
+            match primary.Seen |> List.map (fun (_, _, names, _) -> names) with
+            | [ first; same; other ] ->
+                Expect.containsAll first [ "authorization"; "x-api-key"; "cookie" ] "the first hop as sent"
+                Expect.isFalse (List.contains "authorization" same) "Authorization dropped on every hop"
+                Expect.containsAll same [ "x-api-key"; "cookie" ] "a same-origin hop keeps the rest"
+                Expect.equal other [ "accept"; "user-agent" ] "another origin gets only content-neutral headers"
+            | hops -> failtestf "expected three hops, saw %d" (List.length hops)
+        })
+
+        testCaseAsync "a redirect loop stops at the hop limit with the last 3xx"
+        <| isolated (fun () -> async {
+            let primary, client =
+                following 3 (redirectFrom "https://a.example" 302 "https://a.example/again")
+
+            use client = client
+            let! outcome = getAsA client "https://a.example/start"
+            Expect.equal (answered outcome) 302 "the last redirect is the answer"
+            Expect.equal (List.length primary.Seen) 4 "the first request and three hops"
+        })
+
+        testCaseAsync "the synchronous Send judges each hop too"
+        <| isolated (fun () -> async {
+            let audit = RecordingAudit()
+            EgressEnforcement.bindAudit audit
+            EgressEnforcement.install (grantingA [ "https://api.example.com" ])
+
+            let primary, client =
+                following 5 (redirectFrom "https://api.example.com" 302 "https://evil.example/x")
+
+            use client = client
+
+            let! outcome =
+                EgressComponentContext.runAs moduleA (fun () ->
+                    EgressLabelContext.runLabelled EgressLabel.clean (fun () -> async {
+                        try
+                            return
+                                Ok(
+                                    client.Send(
+                                        new HttpRequestMessage(HttpMethod.Get, "https://api.example.com/start")
+                                    )
+                                )
+                        with e ->
+                            return Error e
+                    }))
+
+            Expect.equal (denied outcome) "https://evil.example" "refused on the synchronous path"
+            Expect.equal (List.length primary.Seen) 1 "nothing sent to the refused hop"
+
+            Expect.equal
+                (deniedRows audit |> List.map (fun (_, p) -> p.Origin))
+                [ "https://evil.example" ]
+                "and audited"
+        })
+    ]
+
 let tests =
     testList "Phase 772 / 796 — server-side egress policy, checked against the payload's label" [
         destinationTests
@@ -1029,4 +1470,6 @@ let tests =
         labelTests
         labelledGateTests
         snapshotTests
+        redirectTransportTests
+        redirectHopTests
     ]

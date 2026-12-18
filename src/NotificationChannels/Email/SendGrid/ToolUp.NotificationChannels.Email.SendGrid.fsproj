@@ -5,10 +5,10 @@
     <Description>SendGrid transactional-email INotificationSink for ToolUp.Platform — pure HTTP REST against api.sendgrid.com; API key from ISecretStore.</Description>
     <PackageTags>fsharp;sdk;notifications;email;sendgrid;sink</PackageTags>
   </PropertyGroup>
-  <!-- Phase 6f SendGrid INotificationSink companion. -->
   <ItemGroup>
     <Compile Include="SendGridNotificationSink.fs" />
     <Compile Include="SendGridNotificationSinkHealth.fs" />
+    <Compile Include="SendGridNotificationSinkValidator.fs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\..\ToolUp.Platform.Core\ToolUp.Platform.Core.fsproj" />

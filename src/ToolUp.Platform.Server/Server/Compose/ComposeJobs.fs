@@ -74,7 +74,6 @@ let buildWebhookSubsystem
             WebhookRegistry.createRegistryInstance resolvedBlobStorage resolvedLogger :> IWebhookRegistry
 
         let deliveryLog = WebhookRegistry.createDeliveryLog resolvedBlobStorage
-        let httpClient = new System.Net.Http.HttpClient()
 
         // Opt-in one-shot secret-at-rest migration. Runs
         // synchronously at compose (before preflight) so a deployment
@@ -94,6 +93,12 @@ let buildWebhookSubsystem
         let urlPolicy: WebhookUrlValidator.WebhookUrlPolicy = {
             AllowedHosts = config.SecurityPosture.WebhookUrlAllowedHosts
         }
+
+        // The delivery transport follows no redirect and connects only to an
+        // address its own connect step classified, under the same allowlist:
+        // the URL check above cannot see what DNS answers the socket.
+        let httpClient =
+            new System.Net.Http.HttpClient(WebhookUrlValidator.deliveryHandler urlPolicy resolvedLogger)
 
         let dispatcher =
             WebhookDispatcher.create

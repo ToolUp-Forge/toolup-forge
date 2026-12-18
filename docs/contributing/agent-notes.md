@@ -484,7 +484,7 @@ The `Publish` FAKE target (`dotnet run -- Publish`) packs every public-surface S
 
 ### Phase citations in source comments
 
-New code cites no phase in a source comment: the phase's recorded outcome is the record of why a thing exists, and a number in a comment goes stale the first time the thing is reshaped. An existing phase-history comment is removed from any file a change touches (the tidy rule). No sweep is scheduled. The two ledgers of the Platform test pack, `Program.fs` and `ToolUp.Platform.Tests.fsproj`, were stripped of their per-entry comments (Phase 1101) and now list the files and nothing else; a phase a stripped comment cited that its test file's own header did not carry was moved into that header.
+New code cites no phase in a source comment: the phase's recorded outcome is the record of why a thing exists, and a number in a comment goes stale the first time the thing is reshaped. An existing phase-history comment is removed when a change edits the code it describes; the other comments in the file are left for the change that reaches them. No sweep is scheduled. The two ledgers of the Platform test pack, `Program.fs` and `ToolUp.Platform.Tests.fsproj`, were stripped of their per-entry comments (Phase 1101) and now list the files and nothing else; a phase a stripped comment cited that its test file's own header did not carry was moved into that header.
 
 ### Fast iteration
 

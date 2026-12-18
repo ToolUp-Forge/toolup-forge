@@ -334,6 +334,39 @@ let private toAuditJson (value: 'T) =
 
 // ─── Single-attempt HTTP delivery ────────────────────────────────
 
+/// How many characters of a failed delivery's response body the delivery
+/// log keeps.
+[<Literal>]
+let private ExcerptChars = 256
+
+/// The most bytes read from a failed delivery's response body: enough for
+/// `ExcerptChars` of four-byte UTF-8 and the one more character that says
+/// there was more. Nothing past it is read.
+[<Literal>]
+let private ExcerptBytes = 1028
+
+/// The first `ExcerptChars` characters of a response body, with an ellipsis
+/// when the body ran on, read from at most `ExcerptBytes` bytes of it.
+let private readExcerpt (response: HttpResponseMessage) (ct: CancellationToken) : Async<string> = async {
+    use! stream = response.Content.ReadAsStreamAsync ct |> Async.AwaitTask
+    let buffer = Array.zeroCreate<byte> ExcerptBytes
+    let mutable filled = 0
+    let mutable ended = false
+
+    while not ended && filled < ExcerptBytes do
+        let! n = stream.ReadAsync(buffer, filled, ExcerptBytes - filled, ct) |> Async.AwaitTask
+
+        if n = 0 then ended <- true else filled <- filled + n
+
+    let text = Encoding.UTF8.GetString(buffer, 0, filled)
+
+    return
+        if text.Length > ExcerptChars then
+            text.Substring(0, ExcerptChars) + "…"
+        else
+            text
+}
+
 /// Run one POST attempt. Returns a `WebhookDeliveryOutcome` —
 /// `Success` for any 2xx, `Failure` for everything else (including
 /// network errors and timeouts). Never throws.
@@ -367,7 +400,11 @@ let private deliverOnce
 
             use cts = new CancellationTokenSource(deliveryTimeout)
 
-            let! response = httpClient.SendAsync(req, cts.Token) |> Async.AwaitTask
+            // Headers first: the body is the receiver's to size, so it is
+            // never buffered whole (a success's is not read at all).
+            use! response =
+                httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token)
+                |> Async.AwaitTask
 
             stopwatch.Stop()
             let status = int response.StatusCode
@@ -375,18 +412,12 @@ let private deliverOnce
             if response.IsSuccessStatusCode then
                 return WebhookDeliveryOutcome.Success(status, stopwatch.ElapsedMilliseconds)
             else
-                let! bodyText = response.Content.ReadAsStringAsync() |> Async.AwaitTask
-
-                let trimmed =
-                    if bodyText.Length > 256 then
-                        bodyText.Substring(0, 256) + "…"
-                    else
-                        bodyText
+                let! excerpt = readExcerpt response cts.Token
 
                 return
                     WebhookDeliveryOutcome.Failure(
                         Some status,
-                        $"HTTP {status}: {trimmed}",
+                        $"HTTP {status}: {excerpt}",
                         stopwatch.ElapsedMilliseconds
                     )
         with
@@ -405,6 +436,10 @@ type WebhookDeps = {
     Registry: IWebhookRegistry
     DeliveryLog: IWebhookDeliveryLog
     EventStore: IEventStore
+    /// The delivery client. `compose` builds it over
+    /// `WebhookUrlValidator.deliveryHandler`, which follows no redirect and
+    /// connects only to an address it classified; a client built any other
+    /// way carries neither guarantee.
     HttpClient: HttpClient
     RetryPolicy: WebhookRetryPolicy
     Logger: ILogger
@@ -420,8 +455,8 @@ type WebhookDeps = {
     /// `ExecuteAsync` runs, compose has populated it.
     GetRateLimiter: unit -> IRateLimiter
     /// The SSRF policy (the operator allowlist from
-    /// `ServerConfig.SecurityPosture.WebhookUrlAllowedHosts`), re-applied at delivery time
-    /// to defeat DNS rebinding past the registration-time guard.
+    /// `ServerConfig.SecurityPosture.WebhookUrlAllowedHosts`), re-applied before
+    /// each delivery, as at registration.
     UrlPolicy: WebhookUrlValidator.WebhookUrlPolicy
 }
 
@@ -887,12 +922,13 @@ type WebhookDispatcherService internal (deps: WebhookDeps, options: WebhookOptio
                 deliveryActivityOpt |> Option.iter _.Dispose()
     }
 
-    /// Gap audit pass-2 #1 (delivery-time) — SSRF re-validation wrapper around
-    /// `runDeliveryInner`. The registration-time guard (WebhookApiHandler) can
-    /// be defeated by DNS rebinding: a host that resolved to a public IP at
-    /// registration is repointed at 127.0.0.1 / 169.254.169.254 (cloud IMDS)
-    /// before delivery. Re-resolve + re-classify here so the dispatcher can't be
-    /// weaponised as an SSRF vehicle. A refusal dead-letters immediately
+    /// SSRF re-validation wrapper around `runDeliveryInner`. A host that
+    /// resolved to a public IP at registration may since have been repointed
+    /// at 127.0.0.1 / 169.254.169.254 (cloud IMDS); re-resolving and
+    /// re-classifying here refuses it before any attempt. A name repointed
+    /// between this check and the connection is refused by the delivery
+    /// transport's own connect step (`WebhookUrlValidator.deliveryHandler`),
+    /// which counts as a failed attempt. A refusal here dead-letters immediately
     /// (re-resolution would only re-fail) and emits the standard DeliveryFailed
     /// audit; it does NOT bump ConsecutiveFailures — a platform-side block is
     /// not a receiver-health signal (mirrors the rate-limit-refused treatment).
@@ -903,11 +939,11 @@ type WebhookDispatcherService internal (deps: WebhookDeps, options: WebhookOptio
         let errors = ResizeArray<WebhookDispatchError>()
         let recordDelivery = recordInto errors
 
-        match WebhookUrlValidator.validate urlPolicy sub.TargetUrl with
+        match WebhookUrlValidator.check urlPolicy sub.TargetUrl with
         | Ok() -> do! runDeliveryInner errors sub event
-        | Error reason ->
+        | Error refusal ->
             let blocked =
-                sprintf "SSRF policy refused target at delivery (DNS rebinding guard): %s" reason
+                sprintf "SSRF policy refused target at delivery (DNS rebinding guard): %s" refusal.Reason
 
             do!
                 recordDelivery sub.ScopeId {
@@ -928,7 +964,7 @@ type WebhookDispatcherService internal (deps: WebhookDeps, options: WebhookOptio
                 |}
 
             logger.Warn
-                $"[WebhookDispatcher] event=ssrf_blocked_at_delivery subscriptionId={sub.SubscriptionId} scope={sub.ScopeId}: {blocked}"
+                $"[WebhookDispatcher] event=ssrf_blocked_at_delivery subscriptionId={sub.SubscriptionId} scope={sub.ScopeId}: {refusal.Detail}"
 
         return List.ofSeq errors
     }
@@ -1020,12 +1056,17 @@ type WebhookDispatcherService internal (deps: WebhookDeps, options: WebhookOptio
                 let! outcome = async {
                     // Delivery-time SSRF re-validation (same DNS-rebinding guard
                     // as runDelivery) before the test fire leaves the process.
-                    match WebhookUrlValidator.validate urlPolicy sub.TargetUrl with
-                    | Error reason ->
+                    match WebhookUrlValidator.check urlPolicy sub.TargetUrl with
+                    | Error refusal ->
+                        logger.Warn
+                            $"[WebhookDispatcher] event=ssrf_blocked_at_test_fire subscriptionId={sub.SubscriptionId} scope={sub.ScopeId}: {refusal.Detail}"
+
                         return
                             WebhookDeliveryOutcome.Failure(
                                 None,
-                                sprintf "SSRF policy refused target at delivery (DNS rebinding guard): %s" reason,
+                                sprintf
+                                    "SSRF policy refused target at delivery (DNS rebinding guard): %s"
+                                    refusal.Reason,
                                 0L
                             )
                     | Ok() ->
