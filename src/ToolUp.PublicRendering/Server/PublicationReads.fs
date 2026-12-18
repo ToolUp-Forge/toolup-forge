@@ -596,8 +596,9 @@ module PublicationRead =
 
     // ── A latest page's list of its run's recent narratives ──
 
-    /// The run's recent narratives `listed` keeps in `audience.PublishingScope`,
-    /// at most `bound`, newest first, for `reader` on the latest page `slug`.
+    /// The run's recent narratives `listed` keeps in `audience.PublishingScope`
+    /// of `narratives`, at most `bound`, newest first, for `reader` on the
+    /// latest page `slug`, audited to the `IEventStore` composed in `services`.
     /// The audience decides first, as it does for the narrative the page
     /// serves, and a reader it refuses is listed nothing and nothing is read
     /// or recorded: the page it belongs to is refused, and recorded, by the
@@ -605,6 +606,7 @@ module PublicationRead =
     /// scope (`RecentNarratives.find`, bounded) and audited, under that scope,
     /// naming each page it listed.
     let internal recentIn
+        (narratives: INarrativeStore option)
         (services: IServiceProvider)
         (audience: PublicationAudience)
         (slug: string)
@@ -619,13 +621,13 @@ module PublicationRead =
                 let events = PublicationAudit.eventsIn services
 
                 let! found, detail =
-                    match services.GetService(typeof<INarrativeStore>) with
-                    | :? INarrativeStore as store -> async {
+                    match narratives with
+                    | Some store -> async {
                         let! found = RecentNarratives.find store audience.PublishingScope run bound listed
                         let pages = found |> List.map _.Slug |> String.concat ", "
                         return found, sprintf "listed %d of at most %d [%s]" found.Length bound pages
                       }
-                    | _ -> async.Return([], "no narrative store is composed")
+                    | None -> async.Return([], "no narrative store is composed")
 
                 do! PublicationAudit.record events (narrativeRow reader audience slug "listed" None (Some detail))
                 return found

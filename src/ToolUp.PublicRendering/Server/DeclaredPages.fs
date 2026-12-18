@@ -594,7 +594,7 @@ module DeclaredPages =
         fun served bound keep audience slug reader ->
             match audience with
             | PageAudience.Publication publication ->
-                PublicationRead.recentIn services publication slug served.Run bound keep reader
+                PublicationRead.recentIn narratives services publication slug served.Run bound keep reader
             | _ ->
                 match readersStore config logger narratives audience reader with
                 | Some(store, scope) -> RecentNarratives.find store scope served.Run bound keep
