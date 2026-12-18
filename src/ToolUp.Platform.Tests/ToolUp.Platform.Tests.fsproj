@@ -372,6 +372,9 @@
         <Compile Include="InProcess\RAGVacuumJobHandlerTests.fs" />
         <Compile Include="InProcess\ToolAwareRagFramingTests.fs" />
         <Compile Include="InProcess\FactFirstRetrievalTests.fs" />
+        <Compile Include="Contracts\IAnswerVerifierContract.fs" />
+        <Compile Include="Contracts\IAnswerTurnVerifierContract.fs" />
+        <Compile Include="Contracts\IAnswerPassageVerifierContract.fs" />
         <Compile Include="InProcess\AnswerVerifierTests.fs" />
         <Compile Include="InProcess\FactRenderToolTests.fs" />
         <Compile Include="InProcess\PipelineToolTests.fs" />
