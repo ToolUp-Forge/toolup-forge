@@ -789,6 +789,7 @@ let private registeredTests =
         NarrativeDoorConsistencyTests.tests
         FactStorageJsonDecodeTests.tests
         FactStorageJsonDecodeTests.legacyTests
+        WebhookDeliveryPinTests.tests
     ]
 
 let private deliberatelyUnregistered: TestRegistrationGuard.Exemption list = []
