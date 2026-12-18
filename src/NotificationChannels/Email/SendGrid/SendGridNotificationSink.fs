@@ -14,7 +14,7 @@ open ToolUp.Platform.Compose
 
 // ─── Public surface ──────────────────────────────────────────────
 //
-// Phase 6f SendGrid email sink. Implements `INotificationSink` over
+// SendGrid email sink. Implements `INotificationSink` over
 // the SendGrid v3 REST API (`POST /v3/mail/send`). Activated via
 // `TOOLUP_TRANSACTIONAL_EMAIL=sendgrid` in the reference app
 // composition root, or constructed directly via
@@ -57,11 +57,27 @@ type SendGridSettings = {
     EndpointOverride: string option
 }
 
+/// What a deployment's `TOOLUP_SENDGRID_*` settings come to at start. The API key is not one of them: it is read
+/// from `ISecretStore` on every send, and a send without it is refused there.
+[<RequireQualifiedAccess>]
+type SendGridSetup =
+    /// The sender is set: the sink sends with these settings.
+    | Configured of
+        /// The settings the sink sends with.
+        settings: SendGridSettings
+    /// None of the sink's settings is set. The host starts, says so at start and through health, and the sink
+    /// refuses every send by naming `missing`, the settings it cannot send without.
+    | Unconfigured of
+        /// The settings the sink cannot send without, each by its variable name.
+        missing: string list
+
 module SendGridSettings =
     /// Read the deployment-shape settings from env vars:
     ///   TOOLUP_SENDGRID_FROM        — required default sender
     ///   TOOLUP_SENDGRID_FROM_NAME   — optional sender display name
     ///   TOOLUP_SENDGRID_ENDPOINT    — optional REST endpoint override
+    /// Throws when the sender is unset. A host that may start before its
+    /// mail is set up reads `SendGridSetup.fromEnv` instead.
     let fromEnv () : SendGridSettings =
         let read name =
             match Environment.GetEnvironmentVariable name with
@@ -79,6 +95,56 @@ module SendGridSettings =
             DefaultFromDisplayName = read ConfigKeys.Names.sendGridFromName
             EndpointOverride = read ConfigKeys.Names.sendGridEndpoint
         }
+
+    /// Read the sink's settings through `lookup`, which gives a setting's value by name, `None` when it is unset.
+    /// `Ok Unconfigured` when none of the `TOOLUP_SENDGRID_*` settings is set; `Ok Configured` when the sender is
+    /// set. A sink with another of its settings set and no sender is `Error` naming the sender: it is never
+    /// defaulted.
+    let read (lookup: string -> string option) : Result<SendGridSetup, string> =
+        let value name =
+            lookup name |> Option.filter (String.IsNullOrWhiteSpace >> not)
+
+        let from = ConfigKeys.Names.sendGridFrom
+
+        match value from with
+        | Some address ->
+            Ok(
+                SendGridSetup.Configured {
+                    DefaultFromAddress = address
+                    DefaultFromDisplayName = value ConfigKeys.Names.sendGridFromName
+                    EndpointOverride = value ConfigKeys.Names.sendGridEndpoint
+                }
+            )
+        | None when
+            [ ConfigKeys.Names.sendGridFromName; ConfigKeys.Names.sendGridEndpoint ]
+            |> List.forall (value >> Option.isNone)
+            ->
+            Ok(SendGridSetup.Unconfigured [ from ])
+        | None ->
+            Error(
+                sprintf
+                    "the SendGrid sink is partly configured and cannot send: %s is not set. Set it, or none of the TOOLUP_SENDGRID_* settings to start without mail."
+                    from
+            )
+
+/// The one line an unconfigured sink refuses each send with, and its start-up finding says.
+let internal notConfigured (missing: string list) =
+    let are = if List.length missing = 1 then "is" else "are"
+
+    sprintf
+        "mail is not configured: %s %s not set, so the SendGrid sink refuses every email until %s set"
+        (String.concat ", " missing)
+        are
+        are
+
+/// Reading the SendGrid sink's setup at start.
+module SendGridSetup =
+    /// Read the setup from the process environment. Raises, naming the sender, when the sink is partly set, so a
+    /// host that composes the sink at start is refused there.
+    let fromEnv () : SendGridSetup =
+        match SendGridSettings.read (Environment.GetEnvironmentVariable >> Option.ofObj) with
+        | Ok setup -> setup
+        | Error refusal -> invalidOp refusal
 
 // ─── Wire DTOs ───────────────────────────────────────────────────
 //
@@ -199,7 +265,7 @@ type SendGridNotificationSink
 
     // Single shared HttpClient — SendGrid's REST endpoint reuses
     // connections happily. Construction is cheap; reuse keeps the
-    // socket pool warm. Phase 772 — through the platform client factory
+    // socket pool warm. It goes through the platform client factory
     // (egress policy handler in front of the same primary handler);
     // byte-identical under the default permit-all policy.
     let client = PlatformHttpClient.create EgressSurface.Notification
@@ -212,7 +278,7 @@ type SendGridNotificationSink
         | None -> ()
 
     /// Resolve every recipient to an address, dropping the ones with
-    /// none. Phase 6f.A widened the parameter from `userId list` to
+    /// none. The parameter is a
     /// `RecipientId list`: an `External` recipient resolves through the
     /// address book's consent-gated arm, so a contact with no live
     /// opt-in yields nothing here exactly as a user with no address
@@ -328,3 +394,23 @@ module SendGridNotificationSink =
     /// `ISecretStore` so rotation works.
     let fromEnv (addressBook: INotificationAddressBook) (secretStore: ISecretStore) (logger: ILogger option) =
         SendGridNotificationSink(addressBook, secretStore, SendGridSettings.fromEnv (), logger) :> INotificationSink
+
+    /// Construct the sink a setup comes to: a configured setup sends as `create` does; an unconfigured one yields
+    /// a sink that refuses every send as a `PermanentFailure` naming the settings it cannot send without, so the
+    /// dispatcher records each send as failed, never as delivered.
+    let ofSetup
+        (addressBook: INotificationAddressBook)
+        (secretStore: ISecretStore)
+        (setup: SendGridSetup)
+        (logger: ILogger option)
+        : INotificationSink =
+        match setup with
+        | SendGridSetup.Configured settings -> create addressBook secretStore settings logger
+        | SendGridSetup.Unconfigured missing ->
+            let refusal = notConfigured missing
+
+            { new INotificationSink with
+                member _.Kind = NotificationKind.SinkKind.Email
+                member _.Provider = ProviderName
+                member _.Send(_, _) = async { return SinkResult.PermanentFailure refusal }
+            }
