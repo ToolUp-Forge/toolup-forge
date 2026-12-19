@@ -1417,7 +1417,7 @@ ToolUp.Platform.Compose.CompositionDryRunVerdict+Tags.Composes : System.Int32 (l
 ToolUp.Platform.Compose.CompositionDryRunVerdict+Tags.DoesNotCompose : System.Int32 (literal)
 ToolUp.Platform.Compose.CompositionHotSwap (class)
 ToolUp.Platform.Compose.CompositionHotSwap.noEmit : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.Compose.HotSwapEvent, Microsoft.FSharp.Core.Unit] { get }
-ToolUp.Platform.Compose.CompositionHotSwap.swap`1(ToolUp.Platform.Compose.HotSwapMode, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.Compose.HotSwapEvent, Microsoft.FSharp.Core.Unit], ToolUp.Platform.Compose.ComponentOrder, ToolUp.Platform.Compose.ComponentRegistry`1[Impl], Microsoft.FSharp.Core.FSharpFunc`2[Impl, Microsoft.FSharp.Core.Unit], Microsoft.FSharp.Core.FSharpFunc`2[Impl, Microsoft.FSharp.Core.Unit], ToolUp.Platform.ComponentId, Impl) : ToolUp.Platform.Compose.HotSwapOutcome
+ToolUp.Platform.Compose.CompositionHotSwap.swap`1(ToolUp.Platform.FeatureMode, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.Compose.HotSwapEvent, Microsoft.FSharp.Core.Unit], ToolUp.Platform.Compose.ComponentOrder, ToolUp.Platform.Compose.ComponentRegistry`1[Impl], Microsoft.FSharp.Core.FSharpFunc`2[Impl, Microsoft.FSharp.Core.Unit], Microsoft.FSharp.Core.FSharpFunc`2[Impl, Microsoft.FSharp.Core.Unit], ToolUp.Platform.ComponentId, Impl) : ToolUp.Platform.Compose.HotSwapOutcome
 ToolUp.Platform.Compose.CompositionInspectorHandler (class)
 ToolUp.Platform.Compose.CompositionInspectorHandler.SnapshotMissingMessage : System.String (literal)
 ToolUp.Platform.Compose.CompositionInspectorHandler.SurfacesUnavailableNote : System.String (literal)
@@ -3498,15 +3498,6 @@ ToolUp.Platform.Compose.HotSwapEvent (class)
 ToolUp.Platform.Compose.HotSwapEvent..ctor(ToolUp.Platform.ComponentId, ToolUp.Platform.Compose.HotSwapOutcome)
 ToolUp.Platform.Compose.HotSwapEvent.Component : ToolUp.Platform.ComponentId { get }
 ToolUp.Platform.Compose.HotSwapEvent.Outcome : ToolUp.Platform.Compose.HotSwapOutcome { get }
-ToolUp.Platform.Compose.HotSwapMode (class)
-ToolUp.Platform.Compose.HotSwapMode.EnabledHotSwap : ToolUp.Platform.Compose.HotSwapMode { get }
-ToolUp.Platform.Compose.HotSwapMode.IsEnabledHotSwap : System.Boolean { get }
-ToolUp.Platform.Compose.HotSwapMode.IsNoHotSwap : System.Boolean { get }
-ToolUp.Platform.Compose.HotSwapMode.NoHotSwap : ToolUp.Platform.Compose.HotSwapMode { get }
-ToolUp.Platform.Compose.HotSwapMode.Tag : System.Int32 { get }
-ToolUp.Platform.Compose.HotSwapMode+Tags (class)
-ToolUp.Platform.Compose.HotSwapMode+Tags.EnabledHotSwap : System.Int32 (literal)
-ToolUp.Platform.Compose.HotSwapMode+Tags.NoHotSwap : System.Int32 (literal)
 ToolUp.Platform.Compose.HotSwapOutcome (class)
 ToolUp.Platform.Compose.HotSwapOutcome.IsSwapApplied : System.Boolean { get }
 ToolUp.Platform.Compose.HotSwapOutcome.IsSwapRejected : System.Boolean { get }
