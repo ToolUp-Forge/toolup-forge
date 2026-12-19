@@ -77,17 +77,48 @@ module Routes =
         | BodyParseError message -> sprintf "body parse error: %s" message
         | UnknownEventType eventType -> sprintf "unknown event type: %s" eventType
 
-    /// Read the raw request body (the exact bytes the HMAC covers).
-    let private readRawBody (ctx: HttpContext) : Task<string> = task {
-        use reader =
-            new StreamReader(
-                ctx.Request.Body,
-                Encoding.UTF8,
-                detectEncodingFromByteOrderMarks = false,
-                leaveOpen = true
-            )
+    /// The most raw body bytes a webhook request may carry (1 MiB; Stripe's
+    /// events are a few KiB). A larger body is refused with `413` before
+    /// signature verification, so an unauthenticated caller cannot make the
+    /// host buffer an unbounded payload.
+    [<Literal>]
+    let private MaxRawBodyBytes = 1048576
 
-        return! reader.ReadToEndAsync()
+    /// Read the raw request body (the exact bytes the HMAC covers), or
+    /// `None` when it exceeds `MaxRawBodyBytes`. A declared `Content-Length`
+    /// over the cap is refused without reading; an undeclared (chunked)
+    /// length is counted as it streams and stops one chunk past the cap.
+    let private readRawBody (ctx: HttpContext) : Task<string option> = task {
+        let declared = ctx.Request.ContentLength
+
+        if declared.HasValue && declared.Value > int64 MaxRawBodyBytes then
+            return None
+        else
+            use buffer = new MemoryStream()
+            let chunk = Array.zeroCreate<byte> 8192
+            let mutable overrun = false
+            let mutable finished = false
+
+            while not overrun && not finished do
+                let! read = ctx.Request.Body.ReadAsync(chunk, 0, chunk.Length)
+
+                if read = 0 then
+                    finished <- true
+                elif buffer.Length + int64 read > int64 MaxRawBodyBytes then
+                    overrun <- true
+                else
+                    buffer.Write(chunk, 0, read)
+
+            if overrun then
+                return None
+            else
+                buffer.Position <- 0L
+
+                use reader =
+                    new StreamReader(buffer, Encoding.UTF8, detectEncodingFromByteOrderMarks = false)
+
+                let! text = reader.ReadToEndAsync()
+                return Some text
     }
 
     /// Extract the Stripe event id (`evt_…`) from the body root for
@@ -118,6 +149,7 @@ module Routes =
     ///   * `400` — malformed header / signature mismatch / body parse
     ///     error.
     ///   * `408` — timestamp outside the freshness window.
+    ///   * `413` — raw body over the size cap, refused before verification.
     ///   * `500` — handler returned `Error` or threw (logged; no secret
     ///     leak). The event's claim is released when the store implements
     ///     `IWebhookIdempotencyRelease`, so Stripe's retry is processed.
@@ -152,7 +184,7 @@ module Routes =
                     "Stripe webhook is using the in-process InMemoryIdempotencyStore (dev default). Event-id deduplication is per-process and is lost on restart — under multiple replicas the same event is processed once per instance (e.g. duplicate billing operations). Compose a durable store via WebhookOptions.withStore for any multi-instance deployment."
                 )
 
-            let! body = readRawBody ctx
+            let! rawBody = readRawBody ctx
 
             let header =
                 match ctx.Request.Headers.TryGetValue StripeSignatureHeader with
@@ -161,75 +193,85 @@ module Routes =
 
             let finish (code: int) (payload: string) : HttpHandler = setStatusCode code >=> text payload
 
-            match WebhookSigner.verify config.WebhookSecret body header with
-            | Error err ->
-                logger.LogWarning("Stripe webhook verification failed: {Reason}", describe err)
-                return! finish (statusForError err) "verification failed" next ctx
-            | Ok verified ->
-                let eventId = tryEventId body
+            match rawBody with
+            | None ->
+                logger.LogWarning(
+                    "Stripe webhook body over the {Limit}-byte limit refused before verification",
+                    MaxRawBodyBytes
+                )
 
-                let! claimed =
-                    match eventId with
-                    | Some id -> options.Store.TryClaim id |> Async.StartImmediateAsTask
-                    | None ->
-                        // Silent-path observability: an event with no usable
-                        // `id` is processed WITHOUT dedup. A Stripe redelivery
-                        // of the same event would then be processed again.
-                        logger.LogWarning(
-                            "Stripe webhook event has no usable 'id' field — processing WITHOUT idempotency dedup. A redelivery of this event will be processed again."
-                        )
+                return! finish 413 "payload too large" next ctx
+            | Some body ->
 
-                        Task.FromResult true
+                match WebhookSigner.verify config.WebhookSecret body header with
+                | Error err ->
+                    logger.LogWarning("Stripe webhook verification failed: {Reason}", describe err)
+                    return! finish (statusForError err) "verification failed" next ctx
+                | Ok verified ->
+                    let eventId = tryEventId body
 
-                if not claimed then
-                    logger.LogInformation("Stripe webhook replay ignored — short-circuit 200")
-                    return! finish 200 "ok (replay)" next ctx
-                else
-                    // The claim is kept only once the handler succeeds: an
-                    // `Error` or a throw releases it, so Stripe's retry is
-                    // processed instead of answered as a replay.
-                    let! result = task {
-                        try
-                            let! r = handler verified ctx
-                            return r |> Result.mapError (fun message -> message, None)
-                        with ex ->
-                            return Error(ex.Message, Some ex)
-                    }
-
-                    match result with
-                    | Ok() ->
-                        // Fire the tier-token sink (if supplied) after a
-                        // successful handler, only on tier-changing events,
-                        // before the 200.
-                        match options.TierTokenSink with
-                        | Some sink when TierTokenSink.isTierChanging verified.Event ->
-                            do! sink.OnBillingEvent verified ctx
-                        | _ -> ()
-
-                        return! finish 200 "ok" next ctx
-                    | Error(message, ex) ->
-                        let thrown = Option.toObj ex
-
-                        match eventId, box options.Store with
-                        | Some id, (:? IWebhookIdempotencyRelease as release) ->
-                            do! release.Release id |> Async.StartImmediateAsTask
-
-                            logger.LogError(
-                                thrown,
-                                "Stripe webhook handler error, claim on {EventId} released for Stripe's retry: {Error}",
-                                id,
-                                message
+                    let! claimed =
+                        match eventId with
+                        | Some id -> options.Store.TryClaim id |> Async.StartImmediateAsTask
+                        | None ->
+                            // Silent-path observability: an event with no usable
+                            // `id` is processed WITHOUT dedup. A Stripe redelivery
+                            // of the same event would then be processed again.
+                            logger.LogWarning(
+                                "Stripe webhook event has no usable 'id' field — processing WITHOUT idempotency dedup. A redelivery of this event will be processed again."
                             )
-                        | Some id, _ ->
-                            logger.LogError(
-                                thrown,
-                                "Stripe webhook handler error: {Error}. The idempotency store cannot release event {EventId} (it does not implement IWebhookIdempotencyRelease), so Stripe's retry will be answered as a replay and this event will not be processed again.",
-                                message,
-                                id
-                            )
-                        | None, _ -> logger.LogError(thrown, "Stripe webhook handler error: {Error}", message)
 
-                        return! finish 500 "handler error" next ctx
+                            Task.FromResult true
+
+                    if not claimed then
+                        logger.LogInformation("Stripe webhook replay ignored — short-circuit 200")
+                        return! finish 200 "ok (replay)" next ctx
+                    else
+                        // The claim is kept only once the handler succeeds: an
+                        // `Error` or a throw releases it, so Stripe's retry is
+                        // processed instead of answered as a replay.
+                        let! result = task {
+                            try
+                                let! r = handler verified ctx
+                                return r |> Result.mapError (fun message -> message, None)
+                            with ex ->
+                                return Error(ex.Message, Some ex)
+                        }
+
+                        match result with
+                        | Ok() ->
+                            // Fire the tier-token sink (if supplied) after a
+                            // successful handler, only on tier-changing events,
+                            // before the 200.
+                            match options.TierTokenSink with
+                            | Some sink when TierTokenSink.isTierChanging verified.Event ->
+                                do! sink.OnBillingEvent verified ctx
+                            | _ -> ()
+
+                            return! finish 200 "ok" next ctx
+                        | Error(message, ex) ->
+                            let thrown = Option.toObj ex
+
+                            match eventId, box options.Store with
+                            | Some id, (:? IWebhookIdempotencyRelease as release) ->
+                                do! release.Release id |> Async.StartImmediateAsTask
+
+                                logger.LogError(
+                                    thrown,
+                                    "Stripe webhook handler error, claim on {EventId} released for Stripe's retry: {Error}",
+                                    id,
+                                    message
+                                )
+                            | Some id, _ ->
+                                logger.LogError(
+                                    thrown,
+                                    "Stripe webhook handler error: {Error}. The idempotency store cannot release event {EventId} (it does not implement IWebhookIdempotencyRelease), so Stripe's retry will be answered as a replay and this event will not be processed again.",
+                                    message,
+                                    id
+                                )
+                            | None, _ -> logger.LogError(thrown, "Stripe webhook handler error: {Error}", message)
+
+                            return! finish 500 "handler error" next ctx
         }
 
     /// The production webhook handler with default options (in-memory
