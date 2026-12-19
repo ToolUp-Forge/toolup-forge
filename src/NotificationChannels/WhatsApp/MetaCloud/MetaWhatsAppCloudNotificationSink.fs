@@ -127,8 +127,7 @@ module MetaWhatsAppSettings =
         let phoneNumberId =
             match read ConfigKeys.Names.metaWhatsAppPhoneNumberId with
             | Some v -> v
-            | None ->
-                failwithf "Phase 6f.C Meta WhatsApp: env var %s is required" ConfigKeys.Names.metaWhatsAppPhoneNumberId
+            | None -> failwithf "Meta WhatsApp: env var %s is required" ConfigKeys.Names.metaWhatsAppPhoneNumberId
 
         {
             PhoneNumberId = phoneNumberId

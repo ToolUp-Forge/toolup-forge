@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
+
+/// Unified composition helpers that wire PostgreSQL-backed chunk storage,
+/// durable `FOR UPDATE SKIP LOCKED` ingestion queuing, and `halfvec` embedding
+/// caching onto `RagOptions` over one shared `NpgsqlDataSource` — satisfying
+/// `ReplicaCount > 1` startup preflight with zero Redis dependency.
+module ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose
+
+open System
+open Npgsql
+open ToolUp.Platform.Infra.IVectorStore
+open ToolUp.Platform.Infra.ISparseIndex
+open ToolUp.Platform.Infra.IEmbeddingCache
+open ToolUp.RAG.IngestionTypes
+open ToolUp.RAG.RAGCompose
+open ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema
+open ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore
+open ToolUp.KnowledgeStores.Postgres.PostgresIngestionQueueStore
+open ToolUp.KnowledgeStores.Postgres.PostgresEmbeddingCache
+
+/// Bundled options for the unified PostgreSQL RAG / Knowledge Base stack.
+type PostgresKnowledgeStackOptions = {
+    /// Options for `PostgresKnowledgeChunkStore` (`toolup_kb_chunk` + citations).
+    Chunks: KnowledgeStoreOptions
+    /// Options for `PostgresIngestionQueueStore` (`toolup_kb_ingestion_queue`).
+    Queue: PostgresIngestionQueueOptions
+    /// Options for `PostgresEmbeddingCache` (`toolup_embedding_cache`).
+    EmbeddingCache: PostgresEmbeddingCacheOptions
+}
+
+/// Defaults for `PostgresKnowledgeStackOptions`.
+[<RequireQualifiedAccess>]
+module PostgresKnowledgeStackOptions =
+
+    /// Default unified stack options for `dimensions`-wide embeddings.
+    let forDimensions (dimensions: int) : PostgresKnowledgeStackOptions = {
+        Chunks = KnowledgeStoreOptions.forDimensions dimensions
+        Queue = PostgresIngestionQueueOptions.defaults
+        EmbeddingCache = PostgresEmbeddingCacheOptions.defaults
+    }
+
+/// All three PostgreSQL knowledge-plane stores sharing one `NpgsqlDataSource`.
+type PostgresKnowledgeStack
+    internal
+    (
+        dataSource: NpgsqlDataSource,
+        chunks: PostgresKnowledgeChunkStore,
+        queue: PostgresIngestionQueueStore,
+        embeddingCache: PostgresEmbeddingCache,
+        ownsDataSource: bool
+    ) =
+
+    /// The shared PostgreSQL data source.
+    member _.DataSource = dataSource
+
+    /// The unified `halfvec` + `tsvector` chunk and citation store.
+    member _.Chunks = chunks
+
+    /// The `FOR UPDATE SKIP LOCKED` durable ingestion queue store.
+    member _.Queue = queue
+
+    /// The cross-replica `halfvec` embedding cache.
+    member _.EmbeddingCache = embeddingCache
+
+    interface IDisposable with
+        member _.Dispose() =
+            (chunks :> IDisposable).Dispose()
+            (queue :> IDisposable).Dispose()
+            (embeddingCache :> IDisposable).Dispose()
+
+            if ownsDataSource then
+                dataSource.Dispose()
+
+/// Construct the unified PostgreSQL knowledge stack over an existing
+/// `NpgsqlDataSource` (for example the one shared with `ToolUp.FactStores.Postgres`).
+/// The caller retains ownership of `dataSource`.
+let createWithDataSource
+    (dataSource: NpgsqlDataSource)
+    (options: PostgresKnowledgeStackOptions)
+    : PostgresKnowledgeStack =
+    let chunks =
+        PostgresKnowledgeChunkStore.createWithDataSource dataSource options.Chunks
+
+    let queue =
+        PostgresIngestionQueueStore.createWithDataSource dataSource options.Queue
+
+    let cache =
+        PostgresEmbeddingCache.createWithDataSource dataSource options.EmbeddingCache
+
+    new PostgresKnowledgeStack(dataSource, chunks, queue, cache, false)
+
+/// Construct the unified PostgreSQL knowledge stack over its own
+/// `NpgsqlDataSource`, disposed when the returned stack is disposed.
+let create (connectionString: string) (options: PostgresKnowledgeStackOptions) : PostgresKnowledgeStack =
+    if String.IsNullOrWhiteSpace connectionString then
+        fail
+            "[KnowledgeStore] The connection string is empty. Supply it from ISecretStore / configuration at compose time."
+
+    let dataSource =
+        try
+            NpgsqlDataSource.Create connectionString
+        with ex ->
+            fail (sprintf "[KnowledgeStore] The connection string could not be parsed: %s" ex.Message)
+
+    try
+        let chunks =
+            PostgresKnowledgeChunkStore.createWithDataSource dataSource options.Chunks
+
+        let queue =
+            PostgresIngestionQueueStore.createWithDataSource dataSource options.Queue
+
+        let cache =
+            PostgresEmbeddingCache.createWithDataSource dataSource options.EmbeddingCache
+
+        new PostgresKnowledgeStack(dataSource, chunks, queue, cache, true)
+    with _ ->
+        dataSource.Dispose()
+        reraise ()
+
+/// Wire every PostgreSQL store in `stack` onto `options`:
+/// - `withVectorStore` (`PostgresKnowledgeChunkStore`, `VectorIndexLocality.Shared`)
+/// - `withSparseIndex` (`PostgresKnowledgeChunkStore`, `VectorIndexLocality.Shared`)
+/// - `withDurableIngestionQueue` (`PostgresIngestionQueueStore`, `IsDurable = true`)
+/// - `withEmbeddingCache` (`PostgresEmbeddingCache`, `EmbeddingCacheLocality.Shared`)
+///
+/// A `ReplicaCount > 1` host composed with this helper passes RAG startup
+/// preflight and `--validate-config` with zero Redis configuration.
+let withPostgresKnowledgeStores (stack: PostgresKnowledgeStack) (options: RagOptions) : RagOptions =
+    options
+    |> RagOptions.withVectorStore (stack.Chunks :> IVectorStore)
+    |> RagOptions.withSparseIndex (stack.Chunks :> ISparseIndex)
+    |> RagOptions.withDurableIngestionQueue (stack.Queue :> IIngestionQueueStore)
+    |> RagOptions.withEmbeddingCache (stack.EmbeddingCache :> IEmbeddingCache)
