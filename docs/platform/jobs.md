@@ -138,10 +138,12 @@ Supports five-field expressions: `minute hour day-of-month month day-of-week`.
 - Literal values (`0`, `15`, `30`, `45`)
 - Lists (`0,15,30,45`)
 - Step values (`*/15`)
+- Ranges (`9-17`) and stepped ranges (`0-30/10`), in every field; a list may mix values and ranges (`1,10-12`)
+- Month names (`JAN`..`DEC`) and weekday names (`SUN`..`SAT`), in any case, singly, in lists and as range bounds (`MON-FRI`); a name in any other field is refused. `SUN` closes a range as 7, so `FRI-SUN` runs Friday to Sunday.
 
-Not yet supported:
-- Ranges (`9-17`) — deferred.
-- Named months / days (`MON-FRI`, `JAN-DEC`) — deferred.
+A range runs low to high and both bounds lie inside the field; `n/s` without a range is refused. Each refusal names the field.
+
+Not supported:
 - Seconds field — deferred. (And `Precision = Second` is rejected at registration via rule 6.)
 
 For richer expressions, write a custom `IJobScheduler` impl with a more capable parser (Quartz.NET supports the full Quartz Cron format).
@@ -536,7 +538,7 @@ Jobs with the same `JobId` execute in order (rule 5). Across different `JobId`s 
 
 ### Cron expressions are limited
 
-Five-field, `*` / values / commas / `*/N`. Not POSIX cron, not Quartz cron. For richer expressions, write a custom scheduler.
+Five-field: `*`, values, commas, ranges, `n-m/s`, `*/N` and month / weekday names. Not POSIX cron, not Quartz cron. For richer expressions, write a custom scheduler.
 
 ## Configuration
 
