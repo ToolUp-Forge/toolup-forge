@@ -1423,6 +1423,7 @@ type ToolUp.Platform IHostedTreeUsageExport ToolUp.Platform.Compose
 type ToolUp.Platform IHostingBaselineEvidence ToolUp.Platform.Compose
 type ToolUp.Platform IImageEmbedder ToolUp.Platform.Infra
 type ToolUp.Platform IIndexLifecycle ToolUp.Platform.Infra
+type ToolUp.Platform IIndexedNarrativeStaleQuery ToolUp.Platform.Compose
 type ToolUp.Platform IIngestionAttemptStore ToolUp.Platform.Infra
 type ToolUp.Platform IIngestionRecoverySurface ToolUp.Platform.Compose
 type ToolUp.Platform IIngestionStatusStore ToolUp.Platform.Infra
