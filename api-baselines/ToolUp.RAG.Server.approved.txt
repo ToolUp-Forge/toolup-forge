@@ -7,6 +7,9 @@ ToolUp.RAG.CachingEmbeddingProvider (class)
 ToolUp.RAG.CachingEmbeddingProvider.create(ToolUp.Platform.Infra.IEmbeddingProvider+IEmbeddingProvider, ToolUp.Platform.Infra.IEmbeddingCache+IEmbeddingCache) : ToolUp.Platform.Infra.IEmbeddingProvider+IEmbeddingProvider
 ToolUp.RAG.CachingEmbeddingProvider+CachingEmbeddingProvider (class)
 ToolUp.RAG.CachingEmbeddingProvider+CachingEmbeddingProvider..ctor(ToolUp.Platform.Infra.IEmbeddingProvider+IEmbeddingProvider, ToolUp.Platform.Infra.IEmbeddingCache+IEmbeddingCache)
+ToolUp.RAG.CachingEmbeddingProvider+IEmbeddingCacheBatch (interface)
+ToolUp.RAG.CachingEmbeddingProvider+IEmbeddingCacheBatch.SetBatch(System.Tuple`2[ToolUp.Platform.Infra.IEmbeddingCache+EmbeddingCacheKey, System.Single[]][]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
+ToolUp.RAG.CachingEmbeddingProvider+IEmbeddingCacheBatch.TryGetBatch(ToolUp.Platform.Infra.IEmbeddingCache+EmbeddingCacheKey[]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpMap`2[ToolUp.Platform.Infra.IEmbeddingCache+EmbeddingCacheKey, System.Single[]]]
 ToolUp.RAG.CachingEmbeddingProvider+ScopedCachingEmbeddingProvider (class)
 ToolUp.RAG.CachingEmbeddingProvider+ScopedCachingEmbeddingProvider..ctor(ToolUp.Platform.Infra.IEmbeddingProvider+IEmbeddingProvider, ToolUp.Platform.Infra.IEmbeddingCache+IEmbeddingCache)
 ToolUp.RAG.Chunking (class)

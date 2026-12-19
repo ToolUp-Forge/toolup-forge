@@ -179,6 +179,116 @@ module KnowledgeStoreOptions =
             Error "CollectionKey, when set, must name a metadata key."
         | _ -> Ok()
 
+/// Configuration for `PostgresIngestionQueueStore`. Start from
+/// `PostgresIngestionQueueOptions.defaults`.
+type PostgresIngestionQueueOptions = {
+    /// Queue table name. Validated as a plain SQL identifier.
+    TableName: string
+    /// Maximum delivery attempts before a job transitions to dead-letter state.
+    MaxDeliveryAttempts: int
+    /// Backoff before the first redelivery after a release or lease expiry.
+    /// `TimeSpan.Zero` schedules immediate redelivery.
+    InitialRetryBackoff: TimeSpan
+    /// Upper bound on exponential retry backoff.
+    MaxRetryBackoff: TimeSpan
+    /// Schema reconciliation at construction.
+    SchemaMode: KnowledgeSchemaMode
+    /// Per-command timeout in seconds. `0` inherits the data source's.
+    CommandTimeoutSeconds: int
+}
+
+/// Defaults, validation and retry backoff for `PostgresIngestionQueueOptions`.
+[<RequireQualifiedAccess>]
+module PostgresIngestionQueueOptions =
+
+    /// `toolup_kb_ingestion_queue`, 3 delivery attempts, 2 s initial backoff,
+    /// 5 min max backoff, `AutoMigrate`.
+    let defaults: PostgresIngestionQueueOptions = {
+        TableName = "toolup_kb_ingestion_queue"
+        MaxDeliveryAttempts = 3
+        InitialRetryBackoff = TimeSpan.FromSeconds 2.0
+        MaxRetryBackoff = TimeSpan.FromMinutes 5.0
+        SchemaMode = AutoMigrate
+        CommandTimeoutSeconds = 0
+    }
+
+    /// Bounds-check before any I/O, naming the offending field.
+    let validate (o: PostgresIngestionQueueOptions) : Result<unit, string> =
+        if not (KnowledgeStoreOptions.isSafeIdentifier o.TableName) then
+            Error(
+                sprintf
+                    "TableName must be a plain SQL identifier (letter or underscore, then letters/digits/underscores, max 63 chars); got '%s'."
+                    o.TableName
+            )
+        elif o.MaxDeliveryAttempts < 1 then
+            Error(sprintf "MaxDeliveryAttempts must be >= 1; got %d." o.MaxDeliveryAttempts)
+        elif o.InitialRetryBackoff < TimeSpan.Zero then
+            Error(sprintf "InitialRetryBackoff must be >= 0; got %O." o.InitialRetryBackoff)
+        elif o.MaxRetryBackoff < o.InitialRetryBackoff then
+            Error(
+                sprintf
+                    "MaxRetryBackoff (%O) must be >= InitialRetryBackoff (%O)."
+                    o.MaxRetryBackoff
+                    o.InitialRetryBackoff
+            )
+        elif o.CommandTimeoutSeconds < 0 then
+            Error(sprintf "CommandTimeoutSeconds must be >= 0; got %d." o.CommandTimeoutSeconds)
+        else
+            Ok()
+
+    /// Exponential retry delay after 1-based failed delivery `attempt`:
+    /// `min(InitialRetryBackoff * 2^(attempt - 1), MaxRetryBackoff)`.
+    let backoffForAttempt (o: PostgresIngestionQueueOptions) (attempt: int) : TimeSpan =
+        if o.InitialRetryBackoff <= TimeSpan.Zero then
+            TimeSpan.Zero
+        else
+            let exponent = max 0 (attempt - 1)
+
+            let scaledMs =
+                o.InitialRetryBackoff.TotalMilliseconds * Math.Pow(2.0, float exponent)
+
+            let cappedMs = min scaledMs o.MaxRetryBackoff.TotalMilliseconds
+            TimeSpan.FromMilliseconds cappedMs
+
+/// Configuration for `PostgresEmbeddingCache`. Start from
+/// `PostgresEmbeddingCacheOptions.defaults`.
+type PostgresEmbeddingCacheOptions = {
+    /// Cache table name. Validated as a plain SQL identifier.
+    TableName: string
+    /// `Halfvec` (the default) halves storage bytes; `Vector` keeps full
+    /// single precision.
+    Storage: EmbeddingStorage
+    /// Schema reconciliation at construction.
+    SchemaMode: KnowledgeSchemaMode
+    /// Per-command timeout in seconds. `0` inherits the data source's.
+    CommandTimeoutSeconds: int
+}
+
+/// Defaults and validation for `PostgresEmbeddingCacheOptions`.
+[<RequireQualifiedAccess>]
+module PostgresEmbeddingCacheOptions =
+
+    /// `toolup_embedding_cache`, `halfvec` storage, `AutoMigrate`.
+    let defaults: PostgresEmbeddingCacheOptions = {
+        TableName = "toolup_embedding_cache"
+        Storage = EmbeddingStorage.Halfvec
+        SchemaMode = AutoMigrate
+        CommandTimeoutSeconds = 0
+    }
+
+    /// Bounds-check before any I/O, naming the offending field.
+    let validate (o: PostgresEmbeddingCacheOptions) : Result<unit, string> =
+        if not (KnowledgeStoreOptions.isSafeIdentifier o.TableName) then
+            Error(
+                sprintf
+                    "TableName must be a plain SQL identifier (letter or underscore, then letters/digits/underscores, max 63 chars); got '%s'."
+                    o.TableName
+            )
+        elif o.CommandTimeoutSeconds < 0 then
+            Error(sprintf "CommandTimeoutSeconds must be >= 0; got %d." o.CommandTimeoutSeconds)
+        else
+            Ok()
+
 /// The pgvector releases the store's features need.
 [<RequireQualifiedAccess>]
 module ExtensionVersion =
@@ -295,6 +405,57 @@ module Ddl =
     /// The fact table's citation index's name.
     let factsCitationIndexName (factsTable: string) = factsTable + "_cite_idx"
 
+    /// The durable ingestion queue table (`FOR UPDATE SKIP LOCKED`).
+    let ingestionQueueTable (o: PostgresIngestionQueueOptions) : string =
+        $"""CREATE TABLE IF NOT EXISTS {o.TableName} (
+    job_id uuid PRIMARY KEY,
+    scope text NOT NULL,
+    document_id text NOT NULL,
+    payload jsonb NOT NULL,
+    attempts integer NOT NULL DEFAULT 0,
+    lease_id text NULL,
+    lease_expires_at timestamptz NULL,
+    available_at timestamptz NOT NULL DEFAULT now(),
+    enqueued_at timestamptz NOT NULL DEFAULT now(),
+    dead_letter_reason text NULL,
+    dead_lettered_at timestamptz NULL
+)"""
+
+    /// The ingestion queue's indexes: a partial ready-queue index
+    /// (`WHERE dead_letter_reason IS NULL`), a partial active-lease index for
+    /// expiry reclamation, and a scope index for metrics and DSR erasure.
+    let ingestionQueueIndexes (o: PostgresIngestionQueueOptions) : string list = [
+        $"CREATE INDEX IF NOT EXISTS {o.TableName}_ready_idx ON {o.TableName} (available_at, enqueued_at, job_id) WHERE dead_letter_reason IS NULL"
+        $"CREATE INDEX IF NOT EXISTS {o.TableName}_lease_idx ON {o.TableName} (lease_expires_at) WHERE lease_id IS NOT NULL AND dead_letter_reason IS NULL"
+        $"CREATE INDEX IF NOT EXISTS {o.TableName}_scope_idx ON {o.TableName} (scope)"
+    ]
+
+    /// The unconstrained pgvector column type (`halfvec` or `vector`) used by
+    /// the multi-model embedding cache table.
+    let embeddingCacheColumnType (storage: EmbeddingStorage) : string =
+        match storage with
+        | EmbeddingStorage.Halfvec -> "halfvec"
+        | EmbeddingStorage.Vector -> "vector"
+
+    /// The cross-replica embedding cache table, keyed by
+    /// `(provider_id, model_id, dimensions, text_sha256)`.
+    let embeddingCacheTable (o: PostgresEmbeddingCacheOptions) : string =
+        $"""CREATE TABLE IF NOT EXISTS {o.TableName} (
+    provider_id text NOT NULL,
+    model_id text NOT NULL,
+    dimensions integer NOT NULL,
+    text_sha256 text NOT NULL,
+    embedding {embeddingCacheColumnType o.Storage} NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    last_hit_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (provider_id, model_id, dimensions, text_sha256)
+)"""
+
+    /// The embedding cache's retention-pruning index over `last_hit_at`.
+    let embeddingCacheIndexes (o: PostgresEmbeddingCacheOptions) : string list = [
+        $"CREATE INDEX IF NOT EXISTS {o.TableName}_last_hit_idx ON {o.TableName} (last_hit_at)"
+    ]
+
 /// The catalogue reads reconciliation runs.
 [<RequireQualifiedAccess>]
 module Probe =
@@ -360,6 +521,16 @@ let private scalar (dataSource: NpgsqlDataSource) (sql: string) (bind: NpgsqlCom
         | v when v = box DBNull.Value -> None
         | v -> Some v
 }
+
+let private scalarSync (dataSource: NpgsqlDataSource) (sql: string) (bind: NpgsqlCommand -> unit) =
+    use cmd = dataSource.CreateCommand sql
+    bind cmd
+    let value = cmd.ExecuteScalar()
+
+    match value with
+    | null -> None
+    | v when v = box DBNull.Value -> None
+    | v -> Some v
 
 let private param (name: string) (value: obj) (cmd: NpgsqlCommand) =
     cmd.Parameters.AddWithValue(name, value) |> ignore
@@ -529,3 +700,290 @@ let reconcile (dataSource: NpgsqlDataSource) (o: KnowledgeStoreOptions) : Async<
         FactsCovered = factsCovered
     }
 }
+
+/// Reconcile the ingestion queue table and its indexes with `o`.
+let reconcileQueue (dataSource: NpgsqlDataSource) (o: PostgresIngestionQueueOptions) : Async<unit> = async {
+    try
+        let! _ = scalar dataSource "SELECT 1" ignore
+        ()
+    with ex ->
+        fail (
+            sprintf
+                "[KnowledgeStore] Cannot reach the configured PostgreSQL database: %s. Check the connection string, network reachability and credentials."
+                ex.Message
+        )
+
+    match o.SchemaMode with
+    | AutoMigrate ->
+        use! conn = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+        use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
+
+        let exec (sql: string) (bind: NpgsqlCommand -> unit) = async {
+            use cmd = new NpgsqlCommand(sql, conn, tx)
+            cmd.CommandTimeout <- 0
+            bind cmd
+            let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+            return ()
+        }
+
+        let statement sql = async {
+            try
+                do! exec sql ignore
+            with ex ->
+                fail (
+                    sprintf
+                        "[KnowledgeStore] Queue schema migration failed on `%s`: %s. Grant this role DDL rights, or provision the schema out of band and compose with SchemaMode = VerifyOnly."
+                        ((sql.Split '\n').[0])
+                        ex.Message
+                )
+        }
+
+        do! exec Ddl.MigrationLock (param "lock_key" ("toolup-kb-queue:" + o.TableName))
+        do! statement (Ddl.ingestionQueueTable o)
+
+        for index in Ddl.ingestionQueueIndexes o do
+            do! statement index
+
+        do! tx.CommitAsync() |> Async.AwaitTask
+    | VerifyOnly ->
+        let! present = scalar dataSource Probe.TablePresent (param "table" o.TableName)
+
+        if present <> Some(box true) then
+            fail (
+                sprintf
+                    "[KnowledgeStore] Table '%s' does not exist and SchemaMode = VerifyOnly. Provision it with the DDL, or compose with SchemaMode = AutoMigrate."
+                    o.TableName
+            )
+}
+
+/// Reconcile the embedding cache table, its index and the pgvector extension
+/// with `o`. Returns the installed pgvector extension version.
+let reconcileEmbeddingCache (dataSource: NpgsqlDataSource) (o: PostgresEmbeddingCacheOptions) : Async<string> = async {
+    try
+        let! _ = scalar dataSource "SELECT 1" ignore
+        ()
+    with ex ->
+        fail (
+            sprintf
+                "[KnowledgeStore] Cannot reach the configured PostgreSQL database: %s. Check the connection string, network reachability and credentials."
+                ex.Message
+        )
+
+    match o.SchemaMode with
+    | AutoMigrate ->
+        use! conn = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+        use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
+
+        let exec (sql: string) (bind: NpgsqlCommand -> unit) = async {
+            use cmd = new NpgsqlCommand(sql, conn, tx)
+            cmd.CommandTimeout <- 0
+            bind cmd
+            let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+            return ()
+        }
+
+        let statement sql = async {
+            try
+                do! exec sql ignore
+            with ex ->
+                fail (
+                    sprintf
+                        "[KnowledgeStore] Embedding cache schema migration failed on `%s`: %s. Grant this role DDL rights (and the right to create the vector extension), or provision the schema out of band and compose with SchemaMode = VerifyOnly."
+                        ((sql.Split '\n').[0])
+                        ex.Message
+                )
+        }
+
+        do! exec Ddl.MigrationLock (param "lock_key" ("toolup-embedding-cache:" + o.TableName))
+        do! statement Ddl.CreateExtension
+        do! statement (Ddl.embeddingCacheTable o)
+
+        for index in Ddl.embeddingCacheIndexes o do
+            do! statement index
+
+        do! tx.CommitAsync() |> Async.AwaitTask
+    | VerifyOnly ->
+        let! present = scalar dataSource Probe.TablePresent (param "table" o.TableName)
+
+        if present <> Some(box true) then
+            fail (
+                sprintf
+                    "[KnowledgeStore] Table '%s' does not exist and SchemaMode = VerifyOnly. Provision it with the DDL, or compose with SchemaMode = AutoMigrate."
+                    o.TableName
+            )
+
+    let! version = scalar dataSource Probe.ExtensionVersion ignore
+    let version = version |> Option.map string
+
+    match version with
+    | None ->
+        return
+            fail
+                "[KnowledgeStore] The pgvector extension is not installed in this database. Install it (CREATE EXTENSION vector) or compose with SchemaMode = AutoMigrate and a role that may create it."
+    | Some v when
+        o.Storage = EmbeddingStorage.Halfvec
+        && not (ExtensionVersion.atLeast ExtensionVersion.halfvecSince (Some v))
+        ->
+        return
+            fail (
+                sprintf
+                    "[KnowledgeStore] pgvector %s has no halfvec type (it arrived in %O). Upgrade the extension, or compose with Storage = EmbeddingStorage.Vector."
+                    v
+                    ExtensionVersion.halfvecSince
+            )
+    | Some v ->
+        let! columnType =
+            scalar dataSource Probe.ColumnType (fun cmd ->
+                param "table" o.TableName cmd
+                param "column" "embedding" cmd)
+
+        let expected = Ddl.embeddingCacheColumnType o.Storage
+        let actual = columnType |> Option.map string
+
+        if actual <> Some expected then
+            fail (
+                sprintf
+                    "[KnowledgeStore] Table '%s' stores its cached embedding as %s; the options ask for %s. Compose with options that match it, or name a new TableName."
+                    o.TableName
+                    (actual |> Option.defaultValue "no column")
+                    expected
+            )
+
+        return v
+}
+
+let internal reconcileQueueSync (dataSource: NpgsqlDataSource) (o: PostgresIngestionQueueOptions) : unit =
+    try
+        scalarSync dataSource "SELECT 1" ignore |> ignore
+    with ex ->
+        fail (
+            sprintf
+                "[KnowledgeStore] Cannot reach the configured PostgreSQL database: %s. Check the connection string, network reachability and credentials."
+                ex.Message
+        )
+
+    match o.SchemaMode with
+    | AutoMigrate ->
+        use conn = dataSource.OpenConnection()
+        use tx = conn.BeginTransaction()
+
+        let exec (sql: string) (bind: NpgsqlCommand -> unit) =
+            use cmd = new NpgsqlCommand(sql, conn, tx)
+            cmd.CommandTimeout <- 0
+            bind cmd
+            cmd.ExecuteNonQuery() |> ignore
+
+        let statement sql =
+            try
+                exec sql ignore
+            with ex ->
+                fail (
+                    sprintf
+                        "[KnowledgeStore] Queue schema migration failed on `%s`: %s. Grant this role DDL rights, or provision the schema out of band and compose with SchemaMode = VerifyOnly."
+                        ((sql.Split '\n').[0])
+                        ex.Message
+                )
+
+        exec Ddl.MigrationLock (param "lock_key" ("toolup-kb-queue:" + o.TableName))
+        statement (Ddl.ingestionQueueTable o)
+
+        for index in Ddl.ingestionQueueIndexes o do
+            statement index
+
+        tx.Commit()
+    | VerifyOnly ->
+        let present = scalarSync dataSource Probe.TablePresent (param "table" o.TableName)
+
+        if present <> Some(box true) then
+            fail (
+                sprintf
+                    "[KnowledgeStore] Table '%s' does not exist and SchemaMode = VerifyOnly. Provision it with the DDL, or compose with SchemaMode = AutoMigrate."
+                    o.TableName
+            )
+
+let internal reconcileEmbeddingCacheSync (dataSource: NpgsqlDataSource) (o: PostgresEmbeddingCacheOptions) : string =
+    try
+        scalarSync dataSource "SELECT 1" ignore |> ignore
+    with ex ->
+        fail (
+            sprintf
+                "[KnowledgeStore] Cannot reach the configured PostgreSQL database: %s. Check the connection string, network reachability and credentials."
+                ex.Message
+        )
+
+    match o.SchemaMode with
+    | AutoMigrate ->
+        use conn = dataSource.OpenConnection()
+        use tx = conn.BeginTransaction()
+
+        let exec (sql: string) (bind: NpgsqlCommand -> unit) =
+            use cmd = new NpgsqlCommand(sql, conn, tx)
+            cmd.CommandTimeout <- 0
+            bind cmd
+            cmd.ExecuteNonQuery() |> ignore
+
+        let statement sql =
+            try
+                exec sql ignore
+            with ex ->
+                fail (
+                    sprintf
+                        "[KnowledgeStore] Embedding cache schema migration failed on `%s`: %s. Grant this role DDL rights (and the right to create the vector extension), or provision the schema out of band and compose with SchemaMode = VerifyOnly."
+                        ((sql.Split '\n').[0])
+                        ex.Message
+                )
+
+        exec Ddl.MigrationLock (param "lock_key" ("toolup-embedding-cache:" + o.TableName))
+        statement Ddl.CreateExtension
+        statement (Ddl.embeddingCacheTable o)
+
+        for index in Ddl.embeddingCacheIndexes o do
+            statement index
+
+        tx.Commit()
+    | VerifyOnly ->
+        let present = scalarSync dataSource Probe.TablePresent (param "table" o.TableName)
+
+        if present <> Some(box true) then
+            fail (
+                sprintf
+                    "[KnowledgeStore] Table '%s' does not exist and SchemaMode = VerifyOnly. Provision it with the DDL, or compose with SchemaMode = AutoMigrate."
+                    o.TableName
+            )
+
+    let version =
+        scalarSync dataSource Probe.ExtensionVersion ignore |> Option.map string
+
+    match version with
+    | None ->
+        fail
+            "[KnowledgeStore] The pgvector extension is not installed in this database. Install it (CREATE EXTENSION vector) or compose with SchemaMode = AutoMigrate and a role that may create it."
+    | Some v when
+        o.Storage = EmbeddingStorage.Halfvec
+        && not (ExtensionVersion.atLeast ExtensionVersion.halfvecSince (Some v))
+        ->
+        fail (
+            sprintf
+                "[KnowledgeStore] pgvector %s has no halfvec type (it arrived in %O). Upgrade the extension, or compose with Storage = EmbeddingStorage.Vector."
+                v
+                ExtensionVersion.halfvecSince
+        )
+    | Some v ->
+        let columnType =
+            scalarSync dataSource Probe.ColumnType (fun cmd ->
+                param "table" o.TableName cmd
+                param "column" "embedding" cmd)
+
+        let expected = Ddl.embeddingCacheColumnType o.Storage
+        let actual = columnType |> Option.map string
+
+        if actual <> Some expected then
+            fail (
+                sprintf
+                    "[KnowledgeStore] Table '%s' stores its cached embedding as %s; the options ask for %s. Compose with options that match it, or name a new TableName."
+                    o.TableName
+                    (actual |> Option.defaultValue "no column")
+                    expected
+            )
+
+        v

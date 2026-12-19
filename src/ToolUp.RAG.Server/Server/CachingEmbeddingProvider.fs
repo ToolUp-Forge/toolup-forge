@@ -20,6 +20,16 @@ let private sha256Hex (text: string) =
 
     sb.ToString()
 
+/// Optional batch capability for an `IEmbeddingCache` (for example a
+/// network-backed cache such as `PostgresEmbeddingCache`) so
+/// `CachingEmbeddingProvider.GenerateEmbeddings` resolves all chunk hashes
+/// in one round-trip and persists all misses in one batch.
+type IEmbeddingCacheBatch =
+    /// Look up `keys` in one round-trip and return a map of cache hits.
+    abstract TryGetBatch: keys: EmbeddingCacheKey array -> Async<Map<EmbeddingCacheKey, float32 array>>
+    /// Persist `entries` in one batch.
+    abstract SetBatch: entries: (EmbeddingCacheKey * float32 array) array -> Async<unit>
+
 /// Decorator that wraps an existing `IEmbeddingProvider` with an
 /// `IEmbeddingCache` lookup. On `GenerateEmbedding`:
 ///
@@ -41,12 +51,12 @@ type CachingEmbeddingProvider(inner: IEmbeddingProvider, cache: IEmbeddingCache)
         Dimensions = inner.Dimensions
     }
 
-    // Phase 894 — single-key provider calls in flight, for coalescing.
+    // Single-key provider calls in flight, for coalescing.
     // An entry lives exactly as long as its call: the call removes it on
     // completion, success or failure, so the map never outgrows the
     // concurrency of the moment.
     //
-    // Phase 945 — keyed by the call's override too, so a query embed under
+    // Keyed by the call's override too, so a query embed under
     // its single-attempt override coalesces with other query embeds and
     // never waits on an ingestion call that is working through the
     // provider's own retries.
@@ -57,7 +67,7 @@ type CachingEmbeddingProvider(inner: IEmbeddingProvider, cache: IEmbeddingCache)
          >()
 
     /// One cached, coalesced single-text embed. `callOverride` is passed
-    /// to the inner provider when it accepts one (Phase 945).
+    /// to the inner provider when it accepts one.
     let embedOne (callOverride: EmbedCallOverride option) (text: string) = async {
         let key = {
             Version = version
@@ -67,7 +77,7 @@ type CachingEmbeddingProvider(inner: IEmbeddingProvider, cache: IEmbeddingCache)
         match! cache.TryGet key with
         | Some hit -> return hit
         | None ->
-            // Phase 894 — coalesce concurrent misses for one key onto a
+            // Coalesce concurrent misses for one key onto a
             // single provider call. The first miss registers the call;
             // every miss that arrives while it is in flight awaits the
             // same task. The call re-probes the cache before reaching the
@@ -139,16 +149,23 @@ type CachingEmbeddingProvider(inner: IEmbeddingProvider, cache: IEmbeddingCache)
                         TextHash = sha256Hex text
                     })
 
-                // Sequential probes — IEmbeddingCache implementations are
-                // typically backed by a process-local store, so the
-                // overhead of Async.Parallel here would dominate the work.
                 let results = Array.zeroCreate<float32 array> arr.Length
                 let misses = ResizeArray<int>()
 
-                for i in 0 .. arr.Length - 1 do
-                    match! cache.TryGet keys[i] with
-                    | Some hit -> results[i] <- hit
-                    | None -> misses.Add i
+                match cache with
+                | :? IEmbeddingCacheBatch as batchCache ->
+                    let! hits = batchCache.TryGetBatch keys
+
+                    for i in 0 .. arr.Length - 1 do
+                        match Map.tryFind keys[i] hits with
+                        | Some hit -> results[i] <- hit
+                        | None -> misses.Add i
+                | _ ->
+                    // Sequential probes — in-process caches avoid Async.Parallel overhead.
+                    for i in 0 .. arr.Length - 1 do
+                        match! cache.TryGet keys[i] with
+                        | Some hit -> results[i] <- hit
+                        | None -> misses.Add i
 
                 if misses.Count > 0 then
                     let missTexts = misses |> Seq.map (fun i -> arr[i]) |> Seq.toArray
@@ -171,16 +188,28 @@ type CachingEmbeddingProvider(inner: IEmbeddingProvider, cache: IEmbeddingCache)
                                 misses.Count
                         )
 
-                    for j in 0 .. misses.Count - 1 do
-                        let idx = misses[j]
-                        let embedding = freshResults[j]
-                        results[idx] <- embedding
-                        do! cache.Set keys[idx] embedding
+                    match cache with
+                    | :? IEmbeddingCacheBatch as batchCache ->
+                        let toStore = Array.zeroCreate<EmbeddingCacheKey * float32 array> misses.Count
+
+                        for j in 0 .. misses.Count - 1 do
+                            let idx = misses[j]
+                            let embedding = freshResults[j]
+                            results[idx] <- embedding
+                            toStore[j] <- (keys[idx], embedding)
+
+                        do! batchCache.SetBatch toStore
+                    | _ ->
+                        for j in 0 .. misses.Count - 1 do
+                            let idx = misses[j]
+                            let embedding = freshResults[j]
+                            results[idx] <- embedding
+                            do! cache.Set keys[idx] embedding
 
                 return results
         }
 
-    // Phase 945 — forwards the per-call override, so the query path's
+    // Forwards the per-call override, so the query path's
     // single-attempt request reaches the provider through the cache. F#
     // implements interfaces statically, so this answers the probe even
     // over a provider without the capability; `EmbedCallOverride.generate`
@@ -190,7 +219,7 @@ type CachingEmbeddingProvider(inner: IEmbeddingProvider, cache: IEmbeddingCache)
         member _.GenerateEmbeddingWith(callOverride: EmbedCallOverride, text: string) =
             embedOne (Some callOverride) text
 
-/// Phase 14z — the caching decorator over a SCOPE-KEYED provider.
+/// The caching decorator over a SCOPE-KEYED provider.
 ///
 /// `CachingEmbeddingProvider` above is opaque: wrapping a scope-keyed
 /// family in it would hide the `IScopedEmbeddingProviderFactory`
@@ -226,7 +255,7 @@ type ScopedCachingEmbeddingProvider(inner: IEmbeddingProvider, cache: IEmbedding
         member _.GenerateEmbedding text = unscoped.GenerateEmbedding text
         member _.GenerateEmbeddings texts = unscoped.GenerateEmbeddings texts
 
-    // Phase 945 — forwarded like the unscoped decorator's.
+    // Forwarded like the unscoped decorator's.
     interface IEmbeddingProviderCallOverride with
         member _.GenerateEmbeddingWith(callOverride, text) =
             EmbedCallOverride.generate unscoped callOverride text
@@ -254,8 +283,8 @@ type ScopedCachingEmbeddingProvider(inner: IEmbeddingProvider, cache: IEmbedding
 /// decorator — there is no "no-op cache" type, missing the cache means
 /// missing the wrapper.
 ///
-/// Phase 14z — a scope-keyed `inner` gets the capability-forwarding
-/// wrapper; everything else gets exactly the wrapper it got before, which
+/// A scope-keyed `inner` gets the capability-forwarding
+/// wrapper; everything else gets the standard wrapper, which
 /// cannot answer the scope probe (GP 11).
 let create (inner: IEmbeddingProvider) (cache: IEmbeddingCache) : IEmbeddingProvider =
     if ScopedEmbedding.isScopeKeyed inner then

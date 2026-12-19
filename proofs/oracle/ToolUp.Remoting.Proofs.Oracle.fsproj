@@ -54,5 +54,6 @@
         <Compile Include="custard/ToolGate.fs" />
         <Compile Include="custard/ModelInput.fs" />
         <Compile Include="custard/TaintFlow.fs" />
+        <Compile Include="custard/RetrievalAlgebra.fs" />
     </ItemGroup>
 </Project>

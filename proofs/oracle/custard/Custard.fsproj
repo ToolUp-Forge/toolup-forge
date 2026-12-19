@@ -15,6 +15,7 @@
     <Compile Include="ToolGate.fs" />
     <Compile Include="ModelInput.fs" />
     <Compile Include="TaintFlow.fs" />
+    <Compile Include="RetrievalAlgebra.fs" />
   </ItemGroup>
 </Project>
 

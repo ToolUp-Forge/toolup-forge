@@ -31,7 +31,7 @@ type AIAssistantClientBranding = {
     ShowSidePanel: bool
 }
 
-/// Phase 1074 — what fills each of the AI companion's shell slots. The
+/// What fills each of the AI companion's shell slots. The
 /// assistant family is three slots of the shell's slot table (declared
 /// through `ShellSlotFills.Extensions`), so a deployment can empty or
 /// replace any of them as it can every built-in: the assistant page, the
@@ -76,3 +76,75 @@ module AISlotFills =
         AISettings = SlotFill.Empty
         PlatformAIKeys = SlotFill.Empty
     }
+
+/// Provenance badge model derived from an assistant message's
+/// `AnswerVerification`, distinguishing figures quoted from uploaded
+/// document or note citations from `FactVerified` grounded figures.
+type AnswerProvenanceBadge = {
+    /// Visible badge label.
+    Label: string
+    /// Hover tooltip detailing the attributed chunk ids and Fact counts.
+    Title: string
+    /// Distinct chunk ids backing `DocumentAttributed` figures.
+    DocumentChunkIds: string list
+    /// Number of `DocumentAttributed` tokens in the message.
+    DocumentAttributedCount: int
+    /// Number of `FactVerified` or `CalculationVerified` tokens in the message.
+    FactOrCalculationCount: int
+}
+
+/// Helpers for deriving provenance badge content from `AnswerVerification`.
+[<RequireQualifiedAccess>]
+module AnswerProvenanceBadge =
+    /// Return the amber document-attributed badge data when `verification`
+    /// contains at least one `DocumentAttributed` figure; `None` otherwise.
+    let tryOfVerification (verification: AnswerVerification option) : AnswerProvenanceBadge option =
+        match verification with
+        | None -> None
+        | Some v ->
+            let docTokens = AnswerVerification.documentAttributed v
+
+            if List.isEmpty docTokens then
+                None
+            else
+                let docCount = docTokens.Length
+                let chunkIds = AnswerVerification.documentAttributedChunkIds v
+
+                let factOrCalcCount =
+                    v.Numbers
+                    |> List.filter (fun n ->
+                        match NumberVerificationClass.tryOfVerifiedNumber n with
+                        | Some NumberVerificationClass.FactVerified
+                        | Some NumberVerificationClass.CalculationVerified -> true
+                        | _ -> false)
+                    |> List.length
+
+                let label =
+                    if docCount = 1 then
+                        "From document citation (1 figure) — not a verified Fact"
+                    else
+                        $"From document citation ({docCount} figures) — not a verified Fact"
+
+                let chunksNote =
+                    if List.isEmpty chunkIds then
+                        ""
+                    else
+                        let joined = String.concat ", " chunkIds
+                        $" ({joined})"
+
+                let factNote =
+                    if factOrCalcCount = 0 then
+                        ""
+                    elif factOrCalcCount = 1 then
+                        "; 1 other figure verified against Facts or calculations"
+                    else
+                        $"; {factOrCalcCount} other figures verified against Facts or calculations"
+
+                Some {
+                    Label = label
+                    Title =
+                        $"Quoted from uploaded document or note citation{chunksNote}, not a verified Fact{factNote}."
+                    DocumentChunkIds = chunkIds
+                    DocumentAttributedCount = docCount
+                    FactOrCalculationCount = factOrCalcCount
+                }

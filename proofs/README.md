@@ -5,8 +5,8 @@ Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
 
 # `proofs/` — the machine-checked theorems
 
-This directory holds five theorems and the machinery that keeps them honest. Each has its own
-claims ladder below, because the five say different things and a reader should not have to work
+This directory holds six theorems and the machinery that keeps them honest. Each has its own
+claims ladder below, because the six say different things and a reader should not have to work
 out which rung a sentence about one belongs to by reading the others.
 
 **The decoder totality theorem (Phase 787).** Given a parsed `Value`, no combinator in
@@ -63,6 +63,18 @@ contributor only through a declassification routine that contributor's own scope
 nothing else lowers a label at all. Its ladder is
 [further down still](#the-claims-ladder--the-taint-flow-phase-795).
 
+**The retrieval algebra theorems.** Over exact rational scores, the pure ranking, RRF fusion,
+slice/derived-disclosure/audience pre-filter, widening, min-max normalisation, boost, `MinScore`,
+adaptive-K, truncation, and merge kernel (`RetrievalPipeline.RetrievalAlgebraKernel`) satisfies
+three formally verified properties: `rrf_total_order_invariant` (permutation invariance across
+enumeration order with `(Scope, ChunkId)` tie-breaking), `prefilter_pushdown_sound_and_complete`
+(doubling widening equals unbounded pre-filter top-K and filtering commutes with sorting, while
+post-top-K filtering is constructively incomplete), and `score_normalisation_noninterference`
+(inserting, deleting, or score-independently rescoring inadmissible chunks leaves the returned
+`ScoredPool` identical when admission precedes normalisation, whereas post-normalisation admission
+constructively drops admitted chunks below `MinScore`). Its ladder is
+[below](#the-claims-ladder--the-retrieval-algebra).
+
 **The MVU runtime's evidence lives with the runtime.** The client tier's MVU runtime was forge's own
 until it moved to the published `Fuaran.MVU` package. The models of its ring buffer, subscription
 diff, dispatch loop and array ring, their extractions and both differential hosts left forge with it:
@@ -78,6 +90,7 @@ own repository, and no claim in [`../proofs.json`](../proofs.json) names it.
 | `ToolGate.fst` | the tool gate model — `ToolGate.decideDeclared`, `AIToolRegistry.ListAccessible`, `FindByName` and the dispatch re-check clause for clause, each definition naming its F# counterpart; RBAC and grant liveness taken from the host as predicates |
 | `ModelInput.fst` | the model-input model — the closed value, its smart constructor, the assembly a caller folds over it, and `render` clause for clause, each definition naming its F# counterpart |
 | `TaintFlow.fst` | the taint-flow model — the label lattice, `AssemblyLabelling.contributedBy` / `label`, `DisclosureTaintConfig.routineClears` and the derivation walk clause for clause, each definition naming its F# counterpart |
+| `RetrievalAlgebra.fst` | the retrieval algebra model — exact rational scoring, `RetrievalFilter.admits`, `derivedChunkDisclosed`, doubling widening, `fuseRRF`, `normaliseWithinPool`, `boostUnitOf`, boosts, `MinScore`, `adaptiveCount`, and `mergeMatches` |
 | `fstar-pin.json` | the pinned prover (an F\* release, which bundles Z3), with its hash, and three flag sets: the check, the one extraction route (Custard's F# backend, one whole-program run split per module — since **Phase 957** the only route the release has), and `--quake` |
 | `check.ps1` | the whole proof leg, over a module list: resolve the pin; check each module; extract all five in ONE run of Custard's F# backend (`--codegen FSharp --custard_split`, every module a root); drop FS0025 from the `#nowarn` line Custard heads each module with and cut the Fable host's support stand-in out of the generated library; byte-diff every generated file and the stand-in against the committed copies; build Custard's project as generated, the .NET oracle and the Fable-host oracle; run each module's differential host (**Phase 957** — until it the eight first-order models went through the legacy printer and a layout normaliser, both retired) |
 | `oracle/custard/` | **generated, Phase 957** — the whole program Custard's F# backend writes for the five models in one run: one F# module per model under the model's own name (`RemotingDecode.fs` … `ElmishRingArray.fs`), the support library `FStarCustard.fs` every module opens, and `Custard.fsproj` listing them in compile order. Every file is byte-held by the leg and the project is built as generated; committed so the repository never needs a prover to build. The one edit the leg makes to Custard's output (**Phase 1037**) is to drop FS0025 from the `#nowarn` line Custard heads each module with, so every extraction is under the incomplete-match rule; the other ids on that line are Custard's and stay. Until Phase 957 the eight first-order models were committed one level up, as the legacy printer's output re-laid by the normaliser, and the array ring alone lived here with a project of its own |
@@ -941,6 +954,83 @@ layout parser and two hand-written runtimes.
 a tampered derived stand-in fails it; a module file added under `oracle/custard/` that Custard did not
 write fails the listing check; and each host's committed go-red case still catches the bridge or
 model it was written to catch.
+
+## The claims ladder — the retrieval algebra
+
+The same four rungs are declared as data in [`../proofs.json`](../proofs.json) under the
+`retrieval-algebra-` prefix.
+
+### Rung 1 — Proved
+
+The words **formally verified** apply here solely to the three named theorems below, checked on
+the pinned prover (`v2026.10.11`, Z3 `4.13.3`) with `--report_assumes error`, `--z3rlimit 60`,
+`--quake 3`, and zero `admit`:
+
+* **`rrf_total_order_invariant`** (with `rrf_sort_permutation_invariant`, `sum_rrf_perm`,
+  `best_hit_perm`, `sorted_unique`). Conditional on `is_str_total_order cmp_str` and
+  `distinct_hit_positions h1` (and `no_dup_keys xs` for `rrf_sort_permutation_invariant`), fusing
+  any permutation of rank-tagged candidate hits yields the exact same sequence of
+  `(Scope, ChunkId, payload)` with rationally-equal RRF scores matching the independent
+  specifications `sum_rrf_for_key` and `best_hit_for_key`; `sort_rrf` is structurally identical
+  (`==`) under permutation of distinct-key entries.
+* **`prefilter_pushdown_sound_and_complete`** (with `widen_from_eq_prefilter`,
+  `filter_commutes_with_sort`, `prefilter_eligible_sound`, `post_filter_sound`,
+  `post_filter_incomplete_witness`). Conditional on `is_str_total_order cmp_str`, doubling widening
+  (`widened_prefilter`) returns only admitted candidates and equals filtering the unbounded corpus
+  and taking top-K (`==`); filtering commutes with strict total score sorting; every returned
+  candidate satisfies scope, required metadata, origin filter, derived-citation disclosure
+  (fail-closed on unknown or malformed citations), and audience admission; and post-top-K
+  filtering is sound yet constructively incomplete.
+* **`score_normalisation_noninterference`** (with `insert_inadmissible_invisible`,
+  `delete_inadmissible_invisible`, `rescore_inadmissible_invisible`, `min_max_in_unit_interval`,
+  `post_normalise_interferes_witness`). Conditional on equal admitted dense and sparse
+  subsequences (and score-independent inadmissibility for `rescore_inadmissible_invisible`),
+  inserting, deleting, or rescoring any inadmissible chunk leaves the returned `scored_pool`
+  (space, unit, IDs, order, normalised/boosted scores, and dense similarity) identical when
+  admission precedes widening, RRF fusion, min-max normalisation, boost, `MinScore`, and `TopK`.
+  Post-normalisation admission is constructively refuted via `post_normalise_interferes_witness`.
+
+**Solver headroom (`--query_stats`, `--z3rlimit 60`, `--quake 3`).** Slowest query by rlimit:
+`min_max_in_unit_interval` goal 7 used `1.992 / 60` (`3.3%`, **30.1× headroom**, `0.73 s`);
+`sum_rrf_perm` goal 10 used `1.494 / 60` (`2.5%`, **40.2× headroom**, `0.78 s`);
+`not_before_trans` goal 2 used `1.494 / 60` (`2.5%`, **40.2× headroom**, `0.62 s`). Total check
+time: `36.9 s`.
+
+**Model parameters (explicit assumptions when instantiating the theorems):** `cmp_str` (ordinal
+string comparator constrained by `is_str_total_order`), `rrf_k: pos`, `admit` (per-candidate
+admission predicate matching `IRetrievalAdmission.Admit`), `verdict_for: string -> bool`, and
+`boost_fn: rat -> candidate p -> rat`.
+
+### Rung 2 — Differentially tested
+
+`src/ToolUp.Platform.Tests/InProcess/RetrievalAlgebraDifferentialTests.fs` runs production
+`RetrievalPipeline` and `RetrievalAlgebraKernel` beside the committed Custard extraction over
+linked `ToolUp.RAG.Evaluation` fixtures (`eval-filtered.json`, `platform-readme.json`) and
+adversarial multi-scope pools (`Platform`, `Deployment`, `Team`, `User`), checking permuted RRF
+fusion/sort, slice and derived-citation disclosure, widening vs `IFilteredRetrievalStore`
+pushdown, exact normalisation, boosts, `adaptiveCount`, `MinScore`, merge strategies, and
+`DenseSimilarity`. Its committed go-red mutant wraps `RetrievalPipeline` in
+`RetrievalAdmission.admitting` and asserts failure on both recall starvation and `MinScore`
+perturbation, and separately verifies that the differential comparator catches a
+post-normalisation mutant oracle.
+
+### Rung 3 — Assumed and stated
+
+* `String.CompareOrdinal` satisfies `is_str_total_order`.
+* Caller-supplied `IRetrievalAdmission.Admit` implementations are pure per-candidate predicates
+  independent of batch membership (stated in the XML contract on `IRetrievalAdmission.Admit`).
+
+### Rung 4 — Not covered (policy exclusions)
+
+* **HNSW approximate graph traversal** — not covered. The model reasons over exact candidate lists
+  returned by retrieval legs, not approximate graph navigation, `ef_search`, or iterative-scan
+  heuristics.
+* **Neural reranker weights** — not covered. `IReranker` promises an ordering on an uncalibrated
+  scale; the model covers pre-rerank admission, RRF fusion, exact fused-pool normalisation, boost
+  unit calculation, `MinScore`, and truncation.
+* **Runtime `Int32.MaxValue / 2` widening cap and IEEE-754 projection** — not covered. Exact
+  rationals flow through fused-pool normalisation and are projected to `float` on output; page
+  doubling stops below `Int32.MaxValue / 2` to prevent signed integer overflow.
 
 ## Method, and where it comes from
 

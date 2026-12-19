@@ -465,7 +465,7 @@ type RagOptions = {
     /// `Some store` moves the queue into that store, so documents survive
     /// a restart (an unacknowledged lease is redelivered) and N replicas
     /// drain one queue — which lifts the multi-replica refusal. The
-    /// shipped durable backing is the `ToolUp.IngestionQueues.Redis`
+    /// shipped durable backings include `ToolUp.KnowledgeStores.Postgres` and `ToolUp.IngestionQueues.Redis`
     /// companion. Set via `RagOptions.withDurableIngestionQueue`.
     IngestionQueueStore: IIngestionQueueStore option
     /// Storage containers swept at startup for documents
@@ -500,7 +500,7 @@ type RagOptions = {
     /// so the same text hits on replica A and misses on replica B — which
     /// is what `teamModeSharedEmbeddingCacheValidator` warns about under
     /// `ReplicaCount > 1`. Composing a cross-replica cache (the shipped
-    /// backing is the `ToolUp.EmbeddingCaches.Redis` companion) removes the
+    /// backing is `ToolUp.KnowledgeStores.Postgres` or `ToolUp.EmbeddingCaches.Redis`) removes the
     /// divergence **and lifts that warning**, because the premise it rests
     /// on no longer holds. Set via `RagOptions.withEmbeddingCache`.
     EmbeddingCache: IEmbeddingCache option
@@ -2067,8 +2067,8 @@ module RagOptions =
     /// warning** rather than merely silencing it.
     ///
     /// The shipped cross-replica backing is the
-    /// `ToolUp.EmbeddingCaches.Redis` companion
-    /// (`RedisEmbeddingCache.create connectionString logger`); any store
+    /// `ToolUp.KnowledgeStores.Postgres` (`PostgresEmbeddingCache`) or
+    /// `ToolUp.EmbeddingCaches.Redis` (`RedisEmbeddingCache.create connectionString logger`); any store
     /// every replica can read and write can implement `IEmbeddingCache`.
     /// Composing `InMemoryEmbeddingCache` explicitly is accepted and
     /// behaves exactly as the default — including the warning, because it
@@ -2172,7 +2172,8 @@ module RagOptions =
     /// store removes both — **and lifts that refusal**, because the
     /// premise it rests on no longer holds.
     ///
-    /// The shipped backing is `ToolUp.IngestionQueues.Redis`; any store
+    /// Shipped backings include `ToolUp.KnowledgeStores.Postgres` and
+    /// `ToolUp.IngestionQueues.Redis`; any store
     /// with an atomic pop-and-claim can implement `IIngestionQueueStore`.
     /// Delivery is at-least-once (a drainer that dies leaves its lease to
     /// expire, and the job is redelivered), which ingestion already
