@@ -112,30 +112,41 @@ let private resolvePlatformProvider
     }
 
 /// Resolve the model override the user has set against the
-/// `ai.platform` surface, validated against the active provider's
-/// supported models. Returns the active provider's `DefaultModel`
-/// when no override is set or the stored value is no longer valid
-/// for the active provider (e.g. the user previously chose Anthropic
-/// + Opus, then switched provider to OpenAI — the Opus model is
-/// silently ignored).
-let private resolvePlatformModel (active: AIPlatformProvider) (providerProfile: IProviderProfile) (ctx: AccessContext) = async {
-    match AccessContext.configScope ctx with
-    | None -> return active.Descriptor.DefaultModel
-    | Some scope ->
-        let! profile = providerProfile.Get scope
+/// `ai.platform` surface. An override the active provider lists is used;
+/// so is one NO wired platform provider lists (a model released after
+/// the build is served as-is, never refused). One that ANOTHER wired
+/// platform provider lists is ignored for the `DefaultModel` (e.g. the
+/// user chose Anthropic + Opus, then switched provider to OpenAI — the
+/// Opus model is not sent to OpenAI).
+let private resolvePlatformModel
+    (active: AIPlatformProvider)
+    (platformProviders: AIPlatformProvider list)
+    (providerProfile: IProviderProfile)
+    (ctx: AccessContext)
+    =
+    async {
+        let lists (d: AIProviderDescriptor) (m: string) =
+            d.SupportedModels |> List.contains m || m = d.DefaultModel
 
-        let overrideModel =
-            profile
-            |> Option.bind (ProviderProfile.surfaceModelOverride AIProviderSurface.platformModelKey)
+        match AccessContext.configScope ctx with
+        | None -> return active.Descriptor.DefaultModel
+        | Some scope ->
+            let! profile = providerProfile.Get scope
 
-        match overrideModel with
-        | Some m when
-            active.Descriptor.SupportedModels |> List.contains m
-            || m = active.Descriptor.DefaultModel
-            ->
-            return m
-        | _ -> return active.Descriptor.DefaultModel
-}
+            let overrideModel =
+                profile
+                |> Option.bind (ProviderProfile.surfaceModelOverride AIProviderSurface.platformModelKey)
+
+            match overrideModel with
+            | Some m when lists active.Descriptor m -> return m
+            | Some m when
+                platformProviders
+                |> List.exists (fun p -> p.Descriptor.Id <> active.Descriptor.Id && lists p.Descriptor m)
+                |> not
+                ->
+                return m
+            | _ -> return active.Descriptor.DefaultModel
+    }
 
 /// Resolve the API key for the active platform provider against the
 /// Phase 70 four-step chain: team-scope key store → platform-scope
@@ -191,7 +202,8 @@ let private resolvePlatformApiKey
 /// 3. Fall back to `BootstrapKeyFromEnv` from the wired bundle.
 /// 4. If still no key → `MissingApiKey`.
 /// 5. Resolve the model via the `ai.platform` surface override
-///    (validated against the active provider's `SupportedModels`).
+///    (one another wired provider lists is ignored; see
+///    `resolvePlatformModel`).
 /// 6. Build the provider via `bundle.Build apiKey model`.
 ///
 /// `platformProviders` is the deployment's wired-platform-provider
@@ -262,7 +274,7 @@ let create
 
                     return Error(MissingApiKey(active.Descriptor.Id, hint))
                 | Some apiKey ->
-                    let! model = resolvePlatformModel active providerProfile ctx
+                    let! model = resolvePlatformModel active platformProviders providerProfile ctx
                     return Ok(active.Build apiKey model)
     }
 

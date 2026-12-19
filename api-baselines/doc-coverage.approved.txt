@@ -21,7 +21,7 @@ ToolUp.AI.UiAwareness.Server 6/9
 ToolUp.AI.Wire 241/397
 ToolUp.AICookbooks.AgChart 9/9
 ToolUp.AICookbooks.AgGridEnterprise 7/7
-ToolUp.AIProviders.Claude 24/29
+ToolUp.AIProviders.Claude 28/33
 ToolUp.AIProviders.Claude.Client 0/2
 ToolUp.AIProviders.Copilot 21/34
 ToolUp.AIProviders.Gemini 12/17

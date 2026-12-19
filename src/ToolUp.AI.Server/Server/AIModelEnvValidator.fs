@@ -5,14 +5,14 @@ open ToolUp.AI
 open ToolUp.Platform.ConfigValidation
 open ToolUp.Platform.Infra
 
-// ─── Phase 9m.A AI model env-var preflight ───────────────────────────
+// ─── AI model env-var preflight ──────────────────────────────────────
 //
-// Sibling to `AIProviderEnvValidator` — catches an operator setting
+// Sibling to `AIProviderEnvValidator` — flags an operator setting
 // TOOLUP_AI_MODEL to a value the chosen provider does not list under
-// its `SupportedModels`. Silent-fallthrough class: today the typo'd
-// model produces a 400 / 404 from the upstream provider on the first
-// chat request, with a stack trace surfaced to the user instead of
-// the operator.
+// its `SupportedModels`. It warns and never refuses: a provider serves
+// models released after the build, so an unlisted id may be current,
+// and only a typo'd one fails (HTTP 400 / 404 on the first chat
+// request). The warning puts that in front of the operator at boot.
 //
 // Resolution strategy for the "which provider's SupportedModels do I
 // check against?" question:
@@ -91,7 +91,7 @@ type private Impl(factory: IAIProviderFactory, ?timeout: TimeSpan) =
                     return
                         Warning(
                             sprintf
-                                "%s='%s' is not a known model%s. Known models: %s. Upstream provider will reject the call (HTTP 400 / 404) on the first chat request unless the model identifier was released after this build — in which case the value can be left as-is. Likely cause: typo or stale model id."
+                                "%s='%s' is not a listed model%s. Listed models: %s. The value is used as configured and startup continues: a model released after this build is served as-is, while a typo or retired id fails the first chat request (HTTP 400 / 404)."
                                 modelEnvVarName
                                 configuredModel
                                 scopeNote
