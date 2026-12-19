@@ -8,8 +8,10 @@ Browser push backend over the
 
 ## Activation
 
+`WebPushSettings.fromEnv ()` reads these; the composition root still
+chooses the sink with `ServerApp.withTransactionalSink`.
+
 ```bash
-TOOLUP_TRANSACTIONAL_PUSH=webpush
 WEBPUSH_VAPID_PUBLIC=BEl62iU…   # base64url-encoded VAPID public key
 WEBPUSH_VAPID_SUBJECT=mailto:noreply@example.com
 ```
