@@ -1460,6 +1460,12 @@ module BootVerificationPreflight =
     let verify (options: BootVerificationOptions) (observed: CompositionManifest) : Async<BootVerificationVerdict> =
         verifyWithRetirement options None observed
 
+    let private levelProvenanceLabel =
+        function
+        | VerificationLevelProvenance.DeclaredByRecord -> "declared"
+        | VerificationLevelProvenance.InferredFromSchema _ -> "inferred"
+        | VerificationLevelProvenance.ObservedByAttestor _ -> "observed"
+
     /// Record a verdict through the audit seam.
     ///
     /// Emitted as an ordinary `AuditEvent`, so whichever sinks the
@@ -1475,6 +1481,12 @@ module BootVerificationPreflight =
             RefusedStart = result.RefusedStart
             Findings = BootVerificationVerdict.findings result.Verdict
             Summary = BootVerificationVerdict.describe result.Verdict
+            Level =
+                result.Level
+                |> Option.map (fun reading -> VerificationLevel.label reading.Level)
+            LevelProvenance =
+                result.Level
+                |> Option.map (fun reading -> levelProvenanceLabel reading.Provenance)
             OccurredAt = DateTimeOffset.UtcNow
         }
 

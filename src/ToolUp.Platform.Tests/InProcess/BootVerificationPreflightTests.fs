@@ -1378,6 +1378,93 @@ let tests =
                 | other -> failtestf "expected exactly one verification row, got %A" other
             }
 
+            test "an affirmative boot records its level and where it came from" {
+                let auditLog = TestAuditLog()
+                let sealedRecord, sealedBinding = sealPair baseRecord composition
+
+                let options =
+                    optionsFor
+                        CompositionProfile.Standard
+                        BootVerificationPolicy.LogAndServe
+                        (Some sealedRecord)
+                        (Some sealedBinding)
+                        (auditLog :> IAuditLog)
+
+                BootVerificationPreflight.run options composition
+                |> Async.RunSynchronously
+                |> ignore
+
+                match auditRows auditLog with
+                | [ _, CompositionVerificationRecorded payload ] ->
+                    Expect.equal payload.Level (Some "attributed") "the level the boot is credited with"
+
+                    Expect.equal payload.LevelProvenance (Some "declared") "the sealed record declares it"
+                | other -> failtestf "expected exactly one verification row, got %A" other
+            }
+
+            test "a below-floor refusal records the observed level and names the floor" {
+                let auditLog = TestAuditLog()
+                let sealedRecord, sealedBinding = sealPair baseRecord composition
+
+                let options = {
+                    optionsFor
+                        CompositionProfile.Verified
+                        BootVerificationPolicy.LogAndServe
+                        (Some sealedRecord)
+                        (Some sealedBinding)
+                        (auditLog :> IAuditLog) with
+                        MinimumLevel = Some VerificationLevel.IsolatedSigner
+                }
+
+                BootVerificationPreflight.run options composition
+                |> Async.RunSynchronously
+                |> ignore
+
+                match auditRows auditLog with
+                | [ _, CompositionVerificationRecorded payload ] ->
+                    Expect.isTrue payload.RefusedStart "the verified profile refuses"
+                    Expect.equal payload.Level (Some "attributed") "the level actually observed, not the floor"
+
+                    Expect.stringContains
+                        (String.concat " | " payload.Findings)
+                        "isolated-signer"
+                        "the floor is on the row beside it"
+                | other -> failtestf "expected exactly one verification row, got %A" other
+            }
+
+            test "a sealless row omits both level fields, and a row written before them decodes with both None" {
+                let sealless: CompositionVerificationRecordedPayload = {
+                    Verdict = "unsealed"
+                    Profile = "standard"
+                    Policy = "log-and-serve"
+                    RefusedStart = false
+                    Findings = []
+                    Summary = "unsealed"
+                    Level = None
+                    LevelProvenance = None
+                    OccurredAt = DateTimeOffset.UnixEpoch
+                }
+
+                let row = CompositionVerificationRecorded sealless
+                let json = AuditLog.serialiseAuditEvent row
+
+                Expect.isFalse (json.Contains "Level") "no level field is written when none was read"
+
+                Expect.equal
+                    (AuditLog.tryDecodeAuditEvent "CompositionVerificationRecorded" json)
+                    (Ok row)
+                    "and the row decodes unchanged"
+
+                let atRest =
+                    "{\"Verdict\":\"verified\",\"Profile\":\"standard\",\"Policy\":\"log-and-serve\",\"RefusedStart\":false,\"Findings\":[],\"Summary\":\"s\",\"OccurredAt\":\"1970-01-01T00:00:00+00:00\"}"
+
+                match AuditLog.tryDecodeAuditEvent "CompositionVerificationRecorded" atRest with
+                | Ok(CompositionVerificationRecorded payload) ->
+                    Expect.equal payload.Level None "a pre-1034 row has no level"
+                    Expect.equal payload.LevelProvenance None "and no provenance"
+                | other -> failtestf "expected a decoded verification row, got %A" other
+            }
+
             test "no audit log composed records nothing and still decides" {
                 let options =
                     optionsFor CompositionProfile.Standard BootVerificationPolicy.LogAndServe None None (NoOpAuditLog())
