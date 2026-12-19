@@ -194,7 +194,7 @@ let tests =
             Expect.equal names [ "a"; "b" ] "events keyed correctly per probe"
         }
 
-        testCase "GP 13: HealthStateTracking = false does not register the BackgroundService"
+        testCase "GP 13: HealthStateTracking = FeatureMode.Disabled does not register the BackgroundService"
         <| fun _ ->
             // GP 13 contract: a deployment that doesn't enable the
             // tracker pays nothing. We can't easily invoke
@@ -203,7 +203,7 @@ let tests =
             // building a minimal service collection and verifying no
             // HealthStateTrackerService is resolved when the flag is
             // false. The actual `compose` registration is the
-            // `if config.Observability.HealthStateTracking then services.AddSingleton...`
+            // `if config.Observability.HealthStateTracking = FeatureMode.Enabled then services.AddSingleton...`
             // block in SDK.Server.fs — this test asserts that pattern
             // does the right thing by checking presence/absence
             // against an explicit toggle.
@@ -233,9 +233,9 @@ let tests =
             let withFlagOff = buildWithFlag false
             let withFlagOn = buildWithFlag true
 
-            Expect.isEmpty withFlagOff "tracker is not registered when HealthStateTracking = false"
+            Expect.isEmpty withFlagOff "tracker is not registered when HealthStateTracking = FeatureMode.Disabled"
 
-            Expect.equal withFlagOn.Length 1 "tracker is registered when HealthStateTracking = true"
+            Expect.equal withFlagOn.Length 1 "tracker is registered when HealthStateTracking = FeatureMode.Enabled"
 
             Expect.isTrue
                 (withFlagOn[0] :? HealthStateTrackerService)

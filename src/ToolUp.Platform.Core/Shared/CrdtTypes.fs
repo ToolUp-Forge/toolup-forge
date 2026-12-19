@@ -252,8 +252,8 @@ module CrdtSnapshotPolicy =
 /// store (Phase 535). Default `NoCrdtDocuments` — no
 /// `ICrdtDocumentStore` in DI, no allocation, no `_platform.crdt`
 /// fan-out; an existing deployment that upgrades stays byte-for-byte
-/// identical until it opts in (GP 11 + GP 13). Mirrors `FeatureMode` /
-/// `FeatureMode` (binary, opt-in).
+/// identical until it opts in (GP 11 + GP 13). Mirrors `FeatureMode`
+/// (binary, opt-in).
 type CrdtDocumentMode =
     /// No co-editing substrate registered. The default.
     | NoCrdtDocuments
