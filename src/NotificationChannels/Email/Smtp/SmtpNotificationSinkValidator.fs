@@ -42,8 +42,7 @@ let create (settings: SmtpSettings) : IConfigValidator = Impl(settings) :> IConf
 /// Read SMTP settings from env via `SmtpSettings.fromEnv` and return a
 /// validator. Fails fast on missing required vars — same contract as
 /// `SmtpNotificationSink.fromEnv`. Use only when the deployment has
-/// already decided to run the SMTP companion (i.e. behind a
-/// `TOOLUP_TRANSACTIONAL_EMAIL=smtp` env-var check) so the failure
+/// already decided to compose the SMTP companion, so the failure
 /// shape matches the sink's.
 let fromEnv () : IConfigValidator = create (SmtpSettings.fromEnv ())
 

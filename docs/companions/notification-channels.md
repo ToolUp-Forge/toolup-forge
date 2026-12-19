@@ -64,7 +64,6 @@ Generic SMTP via MailKit. Vendor-agnostic (works with Mailgun, Postmark, Amazon 
 Setup:
 
 ```bash
-TOOLUP_TRANSACTIONAL_EMAIL=smtp
 TOOLUP_SMTP_HOST=smtp.example.com
 TOOLUP_SMTP_PORT=587
 TOOLUP_SMTP_USERNAME=...
@@ -121,7 +120,6 @@ SendGrid API (pure HTTP REST against `api.sendgrid.com/v3/mail/send`).
 Setup:
 
 ```bash
-TOOLUP_TRANSACTIONAL_EMAIL=sendgrid
 TOOLUP_SENDGRID_FROM=noreply@example.com
 TOOLUP_SENDGRID_FROM_NAME="My App"
 ```
@@ -158,7 +156,6 @@ Twilio API (pure HTTP REST against `api.twilio.com/2010-04-01/Accounts/...`).
 Setup:
 
 ```bash
-TOOLUP_TRANSACTIONAL_SMS=twilio
 TOOLUP_TWILIO_ACCOUNT_SID=AC...
 TOOLUP_TWILIO_FROM_NUMBER=+14155551234
 ```
@@ -185,12 +182,11 @@ RFC 8030 + VAPID via the `WebPush` NuGet package. Browser-side Service Worker ha
 Setup:
 
 ```bash
-TOOLUP_TRANSACTIONAL_PUSH=webpush
-TOOLUP_VAPID_SUBJECT=mailto:admin@example.com
-TOOLUP_VAPID_PUBLIC_KEY=...   # generated once; safe to expose
+WEBPUSH_VAPID_SUBJECT=mailto:admin@example.com
+WEBPUSH_VAPID_PUBLIC=...       # generated once; safe to expose
 ```
 
-Private key in `ISecretStore`, key `VAPID_PRIVATE_KEY`.
+Private key in `ISecretStore`, key `WEBPUSH_VAPID_PRIVATE`.
 
 ```fsharp
 open ToolUp.Platform.NotificationChannels.Push.WebPush
@@ -421,15 +417,7 @@ The decorator is auto-wired by `ServerApp.run` when transactional sinks are regi
 
 ## Activation
 
-Per-deployment env-var-driven activation:
-
-```bash
-TOOLUP_TRANSACTIONAL_EMAIL=smtp        # or sendgrid; or unset to disable
-TOOLUP_TRANSACTIONAL_SMS=twilio        # or unset
-TOOLUP_TRANSACTIONAL_PUSH=webpush      # or unset
-```
-
-The reference deployment reads these and wires the corresponding sinks. For explicit programmatic wiring, use `ServerApp.withTransactionalSink` directly.
+No setting chooses a sink: the SDK registers no selector variable for email, SMS or push. The composition root chooses which sinks run, one `ServerApp.withTransactionalSink` call each, and each sink reads only its own registered settings (`TOOLUP_SMTP_*`, `TOOLUP_SENDGRID_*`, `TOOLUP_TWILIO_*`, `TOOLUP_VAPID_*`) through its `fromEnv` / `Setup.fromEnv` helpers, as the sections above show. A deployment that wants a per-environment switch reads its own variable in its composition root.
 
 Deployments without any sinks skip the dispatcher hosted-service entirely — zero runtime cost.
 

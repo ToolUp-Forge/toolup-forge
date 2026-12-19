@@ -2734,7 +2734,7 @@ let private liveTests (conn: string) =
             delegated
 
     let seed (storage: IBlobStorage) (events: IEventStore) (scopeId: string) =
-        let source = BlobFactStore.create storage events :> IFactStore
+        let source: IFactStore = BlobFactStore.create storage events
 
         match
             source.AssertBatch(

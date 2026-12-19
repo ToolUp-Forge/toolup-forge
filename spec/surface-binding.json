@@ -686,7 +686,8 @@
         "reducesTo": "The check over ServerApp.compositionManifest of the finished application, run after every other composition step and before the application runs, with the supplied record, binding, transcript and retirement: Ok serves, and Error refuses the start, carrying the verdict and every difference it names."
       }
     ]
-  },  "standingSubscription": {
+  },
+  "standingSubscription": {
     "timeZone": {
       "reducesTo": "The TimeZone of the StandingReportSubscription the reduction declares: the subscription's job is registered on a ZonedCronTrigger, so its schedule is read on that zone's wall clock, and a zone the host cannot resolve as an IANA id refuses the start with UnknownTimeZone (profile section P4.103). Absent, it is None and the job is the UTC CronTrigger it always was. A subscription's zone is not a ServerConfig setting, so the member is bound here and not under settings.",
       "assembly": "ToolUp.Reporting.Core",

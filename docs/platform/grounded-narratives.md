@@ -956,6 +956,7 @@ A declared page reads it by a route capture: `ServedNarrative.Capture` names the
         Capture = Some(NarrativeCapture.ByAddress "date")
         Body = fun _ document -> Narrative document
         PublishingPrincipal = Some "svc-publisher"
+        Listing = None
     }
 }
 ```
