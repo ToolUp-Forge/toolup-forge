@@ -51,7 +51,9 @@ ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy+EmbeddingStorageModule.cosineO
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema (class)
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema.SearchablePredicate : System.String (literal)
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema.reconcile(Npgsql.NpgsqlDataSource, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptions) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+SchemaState]
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema.reconcileCatalog(Npgsql.NpgsqlDataSource, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema.reconcileEmbeddingCache(Npgsql.NpgsqlDataSource, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresEmbeddingCacheOptions) : Microsoft.FSharp.Control.FSharpAsync`1[System.String]
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema.reconcileNarratives(Npgsql.NpgsqlDataSource, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema.reconcileQueue(Npgsql.NpgsqlDataSource, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresIngestionQueueOptions) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl (class)
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.CreateExtension : System.String (literal)
@@ -60,6 +62,8 @@ ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.chunkIndexes(ToolUp.Kno
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.chunkTable(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptions) : System.String
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.citationTable(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptions) : System.String
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.collectionIndex(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.documentIndexes(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.documentTable(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.embeddingCacheColumnType(ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy+EmbeddingStorage) : System.String
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.embeddingCacheIndexes(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresEmbeddingCacheOptions) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.embeddingCacheTable(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresEmbeddingCacheOptions) : System.String
@@ -68,6 +72,10 @@ ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.factsCitationIndexName(
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.hnswIndex(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptions) : System.String
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.ingestionQueueIndexes(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresIngestionQueueOptions) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.ingestionQueueTable(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresIngestionQueueOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.narrativeIndexes(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.narrativeTable(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.versionIndexes(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.versionTable(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+ExtensionVersion (class)
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+ExtensionVersion.atLeast(System.Version, Microsoft.FSharp.Core.FSharpOption`1[System.String]) : System.Boolean
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+ExtensionVersion.halfvecSince : System.Version { get }
@@ -130,6 +138,24 @@ ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresIngestionQueueOptio
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresIngestionQueueOptionsModule.backoffForAttempt(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresIngestionQueueOptions, System.Int32) : System.TimeSpan
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresIngestionQueueOptionsModule.defaults : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresIngestionQueueOptions { get }
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresIngestionQueueOptionsModule.validate(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresIngestionQueueOptions) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions..ctor(System.String, System.String, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeSchemaMode, System.Int32)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions.CommandTimeoutSeconds : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions.DocumentTable : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions.SchemaMode : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeSchemaMode { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions.VersionTable : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptionsModule (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptionsModule.defaults : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptionsModule.validate(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions..ctor(System.String, ToolUp.Platform.Narrative.NarrativeRetentionPolicy, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeSchemaMode, System.Int32)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions.CommandTimeoutSeconds : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions.RetentionPolicy : ToolUp.Platform.Narrative.NarrativeRetentionPolicy { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions.SchemaMode : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeSchemaMode { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions.TableName : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptionsModule (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptionsModule.defaults : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptionsModule.validate(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Probe (class)
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Probe.ColumnType : System.String (literal)
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Probe.ExtensionVersion : System.String (literal)
@@ -145,8 +171,12 @@ ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+SchemaState.FactsJoined : S
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+SchemaState.IterativeScan : System.Boolean { get }
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose (class)
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose.create(System.String, ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose+PostgresKnowledgeStackOptions) : ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose+PostgresKnowledgeStack
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose.createCatalogForStack(ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose+PostgresKnowledgeStack, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+PostgresKnowledgeCatalogStore
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose.createNarrativeStoreForStack(ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose+PostgresKnowledgeStack, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions) : ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+PostgresNarrativeStore
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose.createWithDataSource(Npgsql.NpgsqlDataSource, ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose+PostgresKnowledgeStackOptions) : ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose+PostgresKnowledgeStack
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose.withPostgresKnowledgeCatalog(ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+PostgresKnowledgeCatalogStore, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose.withPostgresKnowledgeStores(ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose+PostgresKnowledgeStack, ToolUp.RAG.RAGCompose+RagOptions) : ToolUp.RAG.RAGCompose+RagOptions
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose.withPostgresNarrativeStore(ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+PostgresNarrativeStore, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose+PostgresKnowledgeStack (class)
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose+PostgresKnowledgeStack.Chunks : ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore+PostgresKnowledgeChunkStore { get }
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose+PostgresKnowledgeStack.DataSource : Npgsql.NpgsqlDataSource { get }
@@ -215,6 +245,34 @@ ToolUp.KnowledgeStores.Postgres.PostgresIngestionQueueStore+Sql.metrics(ToolUp.K
 ToolUp.KnowledgeStores.Postgres.PostgresIngestionQueueStore+Sql.reclaimExpired(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresIngestionQueueOptions) : System.String
 ToolUp.KnowledgeStores.Postgres.PostgresIngestionQueueStore+Sql.release(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresIngestionQueueOptions) : System.String
 ToolUp.KnowledgeStores.Postgres.PostgresIngestionQueueStore+Sql.renewLease(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresIngestionQueueOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore (class)
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore.create(System.String, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+PostgresKnowledgeCatalogStore
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore.createWithDataSource(Npgsql.NpgsqlDataSource, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+PostgresKnowledgeCatalogStore
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+PostgresKnowledgeCatalogStore (class)
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+PostgresKnowledgeCatalogStore.Options : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions { get }
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+PostgresKnowledgeCatalogStore.Probe() : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+Sql (class)
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+Sql.appendVersion(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+Sql.compareAndSwapDocument(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+Sql.currentVersion(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+Sql.eraseScopeDocuments(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+Sql.eraseScopeVersions(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+Sql.findByContentHash(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+Sql.findByFileName(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+Sql.findByProvenance(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+Sql.getChunkHashes(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+Sql.insertProvenanceIgnoreConflict(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+Sql.listDocuments(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+Sql.listVersions(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+Sql.purgeDocumentVersions(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+Sql.purgeDocuments(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+Sql.purgeSoftDeletedBefore(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+Sql.saveChunkHashes(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+Sql.softDeleteDocuments(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+Sql.transitionStatus(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+Sql.tryGetDocument(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+Sql.updateTags(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+Sql.upsertDocument(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
 ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore (class)
 ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore.create(System.String, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptions) : ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore+PostgresKnowledgeChunkStore
 ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore.createWithDataSource(Npgsql.NpgsqlDataSource, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptions) : ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore+PostgresKnowledgeChunkStore
@@ -292,3 +350,42 @@ ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore+TableRunWatermark.Cl
 ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore+TableRunWatermark.RootHash : System.String { get }
 ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore+TableRunWatermark.RunId : System.String { get }
 ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore+TableRunWatermark.TableId : System.String { get }
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore (class)
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore.create(System.String, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions) : ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+PostgresNarrativeStore
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore.createWithDataSource(Npgsql.NpgsqlDataSource, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions) : ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+PostgresNarrativeStore
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore.publishToKnowledgeBaseAtomic(Npgsql.NpgsqlDataSource, ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+PostgresNarrativeStore, ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+PostgresKnowledgeCatalogStore, ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore+PostgresKnowledgeChunkStore, ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+NarrativeKnowledgePublishRequest) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+NarrativeKnowledgePublishResult, KnowledgeBase.ServerKnowledgeCatalogStore+ProvenanceUpsertOutcome]]
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+NarrativeKnowledgePublishRequest (class)
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+NarrativeKnowledgePublishRequest..ctor(System.String, System.String, ToolUp.Platform.VectorKnowledgeTypes+VectorScope, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Platform.Narrative.NarrativeDocument, SharedTypes+KnowledgeDocument, System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[SharedTypes+KnowledgeDocumentVersion, Microsoft.FSharp.Core.FSharpOption`1[KnowledgeBase.ServerKnowledgeCatalogStore+CatalogTemporalWindow]]], Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`3[System.String, System.Single[], ToolUp.Platform.VectorKnowledgeTypes+TextChunk]], Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore+TableRunWatermark]]]]], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]])
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+NarrativeKnowledgePublishRequest.CatalogDocument : SharedTypes+KnowledgeDocument { get }
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+NarrativeKnowledgePublishRequest.CatalogScope : System.String { get }
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+NarrativeKnowledgePublishRequest.ChunkHashes : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]] { get }
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+NarrativeKnowledgePublishRequest.Chunks : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`3[System.String, System.Single[], ToolUp.Platform.VectorKnowledgeTypes+TextChunk]] { get }
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+NarrativeKnowledgePublishRequest.Document : ToolUp.Platform.Narrative.NarrativeDocument { get }
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+NarrativeKnowledgePublishRequest.ExplicitCitations : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore+TableRunWatermark]]]]] { get }
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+NarrativeKnowledgePublishRequest.ModuleId : System.String { get }
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+NarrativeKnowledgePublishRequest.NarrativeScopeId : System.String { get }
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+NarrativeKnowledgePublishRequest.NarrativeTags : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+NarrativeKnowledgePublishRequest.OrphanChunkIds : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+NarrativeKnowledgePublishRequest.OverwriteCatalog : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+NarrativeKnowledgePublishRequest.PageRoute : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+NarrativeKnowledgePublishRequest.ReplaceLatestNarrative : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+NarrativeKnowledgePublishRequest.SubtitleKey : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+NarrativeKnowledgePublishRequest.VectorScope : ToolUp.Platform.VectorKnowledgeTypes+VectorScope { get }
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+NarrativeKnowledgePublishRequest.VersionRecord : Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[SharedTypes+KnowledgeDocumentVersion, Microsoft.FSharp.Core.FSharpOption`1[KnowledgeBase.ServerKnowledgeCatalogStore+CatalogTemporalWindow]]] { get }
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+NarrativeKnowledgePublishResult (class)
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+NarrativeKnowledgePublishResult..ctor(System.Guid, SharedTypes+KnowledgeDocument)
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+NarrativeKnowledgePublishResult.CatalogDocument : SharedTypes+KnowledgeDocument { get }
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+NarrativeKnowledgePublishResult.NarrativeId : System.Guid { get }
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+PostgresNarrativeStore (class)
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+PostgresNarrativeStore.Options : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions { get }
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+PostgresNarrativeStore.Probe() : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+Sql (class)
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+Sql.deleteMatchingForReplace(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+Sql.deleteScope(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+Sql.evictOlderThan(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+Sql.evictOverLimit(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+Sql.findStale(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+Sql.getById(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+Sql.insert(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+Sql.list(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+Sql.listByTag(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions) : System.String

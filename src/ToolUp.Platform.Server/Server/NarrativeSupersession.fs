@@ -162,7 +162,7 @@ type IFactLineageHeads =
     /// hold, is absent from the map.
     abstract Superseded: scope: ResolvedScope * factIds: string list -> Async<Map<string, string option>>
 
-/// Phase 521.C — stale-narrative discovery over the narrative store.
+/// Stale-narrative discovery over the narrative store.
 ///
 /// Given a set of fact ids known to be superseded, enumerate the
 /// committed narratives visible to a scope that cite any of them, and
@@ -187,11 +187,10 @@ module NarrativeSupersession =
     /// caller doesn't know the head. An empty map short-circuits to `[]`
     /// (no fact-store round-trips, no per-entry reads).
     ///
-    /// Reads are per-entry (`List` for the visible summaries, then `Get`
-    /// for each entry's full document) so the walk works against any
-    /// `INarrativeStore` implementation without a bespoke query method;
-    /// the in-memory default holds the recent tail per scope, which is the
-    /// intended discovery surface.
+    /// When `store` implements `IIndexedNarrativeStaleQuery`, answers in a
+    /// single indexed query without per-entry full-document reads; otherwise
+    /// falls back to `List` followed by `Get` per entry so every
+    /// `INarrativeStore` implementation stays supported.
     let findStaleNarratives
         (store: INarrativeStore)
         (scopeId: string)
@@ -199,26 +198,30 @@ module NarrativeSupersession =
         (supersededBy: Map<string, string option>)
         : Async<(NarrativeEntryInfo * NarrativeFacts.StaleNarrativeFlag list) list> =
         async {
-            if Map.isEmpty supersededBy then
+            if Map.isEmpty supersededBy || limit <= 0 then
                 return []
             else
-                let! infos = store.List(scopeId, limit)
+                match store with
+                | :? IIndexedNarrativeStaleQuery as indexed ->
+                    return! indexed.FindStaleNarratives(scopeId, limit, supersededBy)
+                | _ ->
+                    let! infos = store.List(scopeId, limit)
 
-                let! flagged =
-                    infos
-                    |> List.map (fun info -> async {
-                        let! entry = store.Get(scopeId, info.Id)
+                    let! flagged =
+                        infos
+                        |> List.map (fun info -> async {
+                            let! entry = store.Get(scopeId, info.Id)
 
-                        match entry with
-                        | Some e ->
-                            match NarrativeFacts.staleFlags supersededBy e.Document with
-                            | [] -> return None
-                            | flags -> return Some(info, flags)
-                        | None -> return None
-                    })
-                    |> Async.Sequential
+                            match entry with
+                            | Some e ->
+                                match NarrativeFacts.staleFlags supersededBy e.Document with
+                                | [] -> return None
+                                | flags -> return Some(info, flags)
+                            | None -> return None
+                        })
+                        |> Async.Sequential
 
-                return flagged |> Array.toList |> List.choose id
+                    return flagged |> Array.toList |> List.choose id
         }
 
     /// The staleness flags of `document` as a door serving it in `scope`

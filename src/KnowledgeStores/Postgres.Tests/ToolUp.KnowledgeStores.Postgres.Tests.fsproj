@@ -19,8 +19,10 @@
         <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\ISparseIndexBatchContract.fs" Link="Contracts\ISparseIndexBatchContract.fs" />
         <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\ISparseIndexLifecycleContract.fs" Link="Contracts\ISparseIndexLifecycleContract.fs" />
         <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IScoredRetrievalPipelineContract.fs" Link="Contracts\IScoredRetrievalPipelineContract.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IKnowledgeCatalogStoreContract.fs" Link="Contracts\IKnowledgeCatalogStoreContract.fs" />
         <Compile Include="PostgresKnowledgeChunkStoreTests.fs" />
         <Compile Include="PostgresQueueAndEmbeddingCacheTests.fs" />
+        <Compile Include="PostgresCatalogAndNarrativeStoreTests.fs" />
         <Compile Include="..\..\ToolUp.Platform.Tests\Support\TestRegistrationGuard.fs" Link="Support\TestRegistrationGuard.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
@@ -28,6 +30,8 @@
         <ProjectReference Include="..\..\ToolUp.Platform.Core\ToolUp.Platform.Core.fsproj" />
         <ProjectReference Include="..\..\ToolUp.Platform.Server\ToolUp.Platform.Server.fsproj" />
         <ProjectReference Include="..\..\ToolUp.RAG.Server\ToolUp.RAG.Server.fsproj" />
+        <ProjectReference Include="..\..\ToolUp.KnowledgeBase.Core\ToolUp.KnowledgeBase.Core.fsproj" />
+        <ProjectReference Include="..\..\ToolUp.KnowledgeBase.Server\ToolUp.KnowledgeBase.Server.fsproj" />
         <ProjectReference Include="..\..\FactStores\Postgres\PostgresFactStore.fsproj" />
         <ProjectReference Include="..\Postgres\ToolUp.KnowledgeStores.Postgres.fsproj" />
     </ItemGroup>

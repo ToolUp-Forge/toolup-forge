@@ -802,89 +802,139 @@ type PostgresKnowledgeChunkStore
     let sorted (matches: VectorMatch list) =
         matches |> List.sortBy (fun m -> -m.Score, m.Scope, m.ChunkId)
 
+    let writeInTransaction
+        (conn: NpgsqlConnection)
+        (tx: NpgsqlTransaction)
+        (scope: VectorScope)
+        (withEmbedding: bool)
+        (rows: ChunkRow list)
+        =
+        async {
+            // A chunk id repeated in the batch: the later entry wins, as
+            // sequential upserts would leave it.
+            let rows = rows |> List.rev |> List.distinctBy _.ChunkId |> List.rev
+
+            if not rows.IsEmpty then
+                let scopeKey = VectorScope.key scope
+
+                match rows with
+                | [ row ] ->
+                    use cmd = command conn tx (Sql.upsert options withEmbedding)
+                    add cmd "scope" scopeKey
+                    add cmd "chunk_id" row.ChunkId
+                    add cmd "doc_id" (optional row.DocId)
+                    add cmd "ordinal" (optional row.Ordinal)
+                    add cmd "collection" (optional row.Collection)
+                    add cmd "origin" (optional row.Origin)
+                    add cmd "content" row.Content
+                    add cmd "metadata" row.MetadataJson
+
+                    if withEmbedding then
+                        add cmd "embedding" (Option.get row.Embedding)
+
+                    let! _ = exec cmd
+                    ()
+                | _ ->
+                    use stage = command conn tx (Sql.createStage options)
+                    let! _ = exec stage
+
+                    do! async {
+                        use copy = conn.BeginRawBinaryCopy Sql.CopyStage
+                        CopyStream.write copy (rows |> List.mapi (stageRow options.Storage))
+                    }
+
+                    use insert = command conn tx (Sql.upsertStaged options withEmbedding)
+                    add insert "scope" scopeKey
+                    let! _ = exec insert
+                    ()
+
+                let edges =
+                    rows
+                    |> List.collect (fun r -> r.Citations |> List.map (fun (k, i) -> r.ChunkId, k, i))
+
+                let edgeChunks = edges |> List.map (fun (c, _, _) -> c) |> Array.ofList
+                let edgeKinds = edges |> List.map (fun (_, k, _) -> k) |> Array.ofList
+                let edgeIds = edges |> List.map (fun (_, _, i) -> i) |> Array.ofList
+
+                let bindEdges (cmd: NpgsqlCommand) =
+                    add cmd "scope" scopeKey
+                    add cmd "edge_chunks" edgeChunks
+                    add cmd "edge_kinds" edgeKinds
+                    add cmd "edge_ids" edgeIds
+
+                use drop = command conn tx (Sql.dropStaleEdges options)
+                bindEdges drop
+                add drop "chunk_ids" (rows |> List.map _.ChunkId |> Array.ofList)
+                let! _ = exec drop
+
+                if not edges.IsEmpty then
+                    use insert = command conn tx (Sql.addEdges options)
+                    bindEdges insert
+                    let! _ = exec insert
+                    ()
+        }
+
     /// Write `rows` into `scope` and reconcile their citation edges, in one
     /// transaction: one parameterised statement for a single row, a binary
     /// `COPY` through the staging table for more.
     let write (scope: VectorScope) (withEmbedding: bool) (rows: ChunkRow list) = async {
-        // A chunk id repeated in the batch: the later entry wins, as
-        // sequential upserts would leave it.
-        let rows = rows |> List.rev |> List.distinctBy _.ChunkId |> List.rev
-
         if not rows.IsEmpty then
-            let scopeKey = VectorScope.key scope
-
-            do!
-                inTransaction false (fun conn tx -> async {
-                    match rows with
-                    | [ row ] ->
-                        use cmd = command conn tx (Sql.upsert options withEmbedding)
-                        add cmd "scope" scopeKey
-                        add cmd "chunk_id" row.ChunkId
-                        add cmd "doc_id" (optional row.DocId)
-                        add cmd "ordinal" (optional row.Ordinal)
-                        add cmd "collection" (optional row.Collection)
-                        add cmd "origin" (optional row.Origin)
-                        add cmd "content" row.Content
-                        add cmd "metadata" row.MetadataJson
-
-                        if withEmbedding then
-                            add cmd "embedding" (Option.get row.Embedding)
-
-                        let! _ = exec cmd
-                        ()
-                    | _ ->
-                        use stage = command conn tx (Sql.createStage options)
-                        let! _ = exec stage
-
-                        do! async {
-                            use copy = conn.BeginRawBinaryCopy Sql.CopyStage
-                            CopyStream.write copy (rows |> List.mapi (stageRow options.Storage))
-                        }
-
-                        use insert = command conn tx (Sql.upsertStaged options withEmbedding)
-                        add insert "scope" scopeKey
-                        let! _ = exec insert
-                        ()
-
-                    let edges =
-                        rows
-                        |> List.collect (fun r -> r.Citations |> List.map (fun (k, i) -> r.ChunkId, k, i))
-
-                    let edgeChunks = edges |> List.map (fun (c, _, _) -> c) |> Array.ofList
-                    let edgeKinds = edges |> List.map (fun (_, k, _) -> k) |> Array.ofList
-                    let edgeIds = edges |> List.map (fun (_, _, i) -> i) |> Array.ofList
-
-                    let bindEdges (cmd: NpgsqlCommand) =
-                        add cmd "scope" scopeKey
-                        add cmd "edge_chunks" edgeChunks
-                        add cmd "edge_kinds" edgeKinds
-                        add cmd "edge_ids" edgeIds
-
-                    use drop = command conn tx (Sql.dropStaleEdges options)
-                    bindEdges drop
-                    add drop "chunk_ids" (rows |> List.map _.ChunkId |> Array.ofList)
-                    let! _ = exec drop
-
-                    if not edges.IsEmpty then
-                        use insert = command conn tx (Sql.addEdges options)
-                        bindEdges insert
-                        let! _ = exec insert
-                        ()
-                })
+            do! inTransaction false (fun conn tx -> writeInTransaction conn tx scope withEmbedding rows)
     }
+
+    let tombstoneInTransaction
+        (conn: NpgsqlConnection)
+        (tx: NpgsqlTransaction)
+        (scope: VectorScope)
+        (chunkIds: string list)
+        =
+        async {
+            if not chunkIds.IsEmpty then
+                use cmd = command conn tx (Sql.tombstone options)
+                add cmd "scope" (VectorScope.key scope)
+                add cmd "chunk_ids" (Array.ofList chunkIds)
+                add cmd "deleted_at" DateTime.UtcNow
+                let! _ = exec cmd
+                ()
+        }
 
     let tombstone (scope: VectorScope) (chunkIds: string list) = async {
         if not chunkIds.IsEmpty then
-            do!
-                inTransaction false (fun conn tx -> async {
-                    use cmd = command conn tx (Sql.tombstone options)
-                    add cmd "scope" (VectorScope.key scope)
-                    add cmd "chunk_ids" (Array.ofList chunkIds)
-                    add cmd "deleted_at" DateTime.UtcNow
-                    let! _ = exec cmd
-                    ()
-                })
+            do! inTransaction false (fun conn tx -> tombstoneInTransaction conn tx scope chunkIds)
     }
+
+    let writeCitationsInTransaction
+        (conn: NpgsqlConnection)
+        (tx: NpgsqlTransaction)
+        (scope: VectorScope)
+        (chunkId: string)
+        (citations: (NarrativeFacts.CitationRef * TableRunWatermark option) list)
+        =
+        async {
+            let citations = citations |> List.distinctBy fst
+            let edges = citations |> List.map (fst >> CitationEdge.ofReference)
+
+            let column (pick: TableRunWatermark -> string) =
+                citations
+                |> List.map (fun (_, w) -> w |> Option.map pick |> Option.toObj)
+                |> Array.ofList
+
+            use clear = command conn tx (Sql.clearEdges options)
+            add clear "scope" (VectorScope.key scope)
+            add clear "chunk_id" chunkId
+            let! _ = exec clear
+            use cmd = command conn tx (Sql.insertEdges options)
+            add cmd "scope" (VectorScope.key scope)
+            add cmd "chunk_id" chunkId
+            add cmd "kinds" (edges |> List.map fst |> Array.ofList)
+            add cmd "ids" (edges |> List.map snd |> Array.ofList)
+            add cmd "table_ids" (column _.TableId)
+            add cmd "run_ids" (column _.RunId)
+            add cmd "root_hashes" (column _.RootHash)
+            add cmd "classes" (column (fun w -> String.Join('\u001f', w.Classifications)))
+            let! _ = exec cmd
+            ()
+        }
 
     let scoped (sql: string) (scope: VectorScope) (bind: NpgsqlCommand -> unit) = async {
         return!
@@ -1045,33 +1095,48 @@ type PostgresKnowledgeChunkStore
     member _.WriteCitations
         (scope: VectorScope, chunkId: string, citations: (NarrativeFacts.CitationRef * TableRunWatermark option) list)
         : Async<unit> =
+        inTransaction false (fun conn tx -> writeCitationsInTransaction conn tx scope chunkId citations)
+
+    member internal _.WriteBatchInTransaction
+        (
+            conn: NpgsqlConnection,
+            tx: NpgsqlTransaction,
+            scope: VectorScope,
+            chunks: (string * float32 array * TextChunk) list
+        ) : Async<unit> =
         async {
-            let citations = citations |> List.distinctBy fst
-            let edges = citations |> List.map (fst >> CitationEdge.ofReference)
+            for _, vector, _ in chunks do
+                checkWidth vector
 
-            let column (pick: TableRunWatermark -> string) =
-                citations
-                |> List.map (fun (_, w) -> w |> Option.map pick |> Option.toObj)
-                |> Array.ofList
+            let rows =
+                chunks |> List.map (fun (id, v, c) -> ChunkRow.ofChunk options id (Some v) c)
 
-            do!
-                inTransaction false (fun conn tx -> async {
-                    use clear = command conn tx (Sql.clearEdges options)
-                    add clear "scope" (VectorScope.key scope)
-                    add clear "chunk_id" chunkId
-                    let! _ = exec clear
-                    use cmd = command conn tx (Sql.insertEdges options)
-                    add cmd "scope" (VectorScope.key scope)
-                    add cmd "chunk_id" chunkId
-                    add cmd "kinds" (edges |> List.map fst |> Array.ofList)
-                    add cmd "ids" (edges |> List.map snd |> Array.ofList)
-                    add cmd "table_ids" (column _.TableId)
-                    add cmd "run_ids" (column _.RunId)
-                    add cmd "root_hashes" (column _.RootHash)
-                    add cmd "classes" (column (fun w -> String.Join('\u001f', w.Classifications)))
-                    let! _ = exec cmd
-                    ()
-                })
+            do! writeInTransaction conn tx scope true rows
+        }
+
+    member internal _.WriteCitationsInTransaction
+        (
+            conn: NpgsqlConnection,
+            tx: NpgsqlTransaction,
+            scope: VectorScope,
+            chunkId: string,
+            citations: (NarrativeFacts.CitationRef * TableRunWatermark option) list
+        ) : Async<unit> =
+        writeCitationsInTransaction conn tx scope chunkId citations
+
+    member internal _.TombstoneInTransaction
+        (conn: NpgsqlConnection, tx: NpgsqlTransaction, scope: VectorScope, chunkIds: string list)
+        : Async<unit> =
+        tombstoneInTransaction conn tx scope chunkIds
+
+    member internal _.EraseScopeInTransaction
+        (conn: NpgsqlConnection, tx: NpgsqlTransaction, scope: VectorScope)
+        : Async<unit> =
+        async {
+            use cmd = command conn tx (Sql.deleteByScope options)
+            add cmd "scope" (VectorScope.key scope)
+            let! _ = exec cmd
+            ()
         }
 
     interface IVectorStoreLocality with

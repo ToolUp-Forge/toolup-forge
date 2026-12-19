@@ -8,6 +8,7 @@ open ToolUp.Platform
 open ToolUp.Platform.BlobStorage
 open SharedTypes
 open KnowledgeBase.ServerJsonHelpers
+open KnowledgeBase.ServerKnowledgeCatalogStore
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Config
 
@@ -24,7 +25,7 @@ let indexBlobName = "knowledge/index.json"
 /// sanitised title happens to be `note`.
 let noteBodyBlobName (docId: string) = sprintf "knowledge/%s/note.md" docId
 
-/// normalise a document read off the wire. A pre-510
+/// Normalise a document read off the wire. A legacy
 /// `index.json` record carries no `Version` property, and a missing
 /// JSON *number* deserialises to `0`, not to anything we could detect
 /// downstream — so the coercion has to happen once, here at the store,
@@ -40,7 +41,7 @@ let private normaliseVersion (doc: KnowledgeDocument) : KnowledgeDocument =
 /// the same treatment for `Tags`, and for a sharper
 /// reason than `Version`'s.
 ///
-/// A pre-502.C `index.json` record carries no `Tags` property, and a
+/// A legacy `index.json` record carries no `Tags` property, and a
 /// missing JSON *list* deserialises to `null`. F# `[]` is NOT null, so
 /// every `doc.Tags |> List.map …` on a legacy record would throw —
 /// silently, on read, in a document list that had worked for months.
@@ -61,7 +62,7 @@ let private normaliseTags (doc: KnowledgeDocument) : KnowledgeDocument =
 /// failed, or the retry budget was exhausted. Nothing was written. Every
 /// caller runs inside a `try … with` that logs or routes the failure (the
 /// upload handler surfaces it to the client, the ingestion observer logs
-/// it), which is the point: before Phase 864 each of these cases was a
+/// it), which is the point: previously each of these cases was a
 /// silent success. `saveIndex` raises it too, for a refused
 /// whole-index write.
 exception KnowledgeIndexWriteFailed of message: string
@@ -241,14 +242,14 @@ let versionsBlobName (docId: string) =
 /// Index-ordered content hashes of the chunks the CURRENT version
 /// indexed. Read at re-ingest to decide which chunk positions actually
 /// changed; absent (first ingest, legacy document, versioning never
-/// composed) means "everything is new", which is precisely the pre-510
+/// composed) means "everything is new", which is precisely the unversioned
 /// behaviour.
 let chunkHashesBlobName (docId: string) =
     sprintf "knowledge/%s/chunk-hashes.json" docId
 
 /// Where a superseded version's original bytes are preserved. The live
 /// version keeps the conventional `knowledge/{docId}/{fileName}` path so
-/// every pre-510 reader (`IOriginalSourceResolver`, the preview seam)
+/// every existing reader (`IOriginalSourceResolver`, the preview seam)
 /// keeps resolving the current original with no change at all.
 let versionedOriginalBlobName (docId: string) (version: int) (fileName: string) =
     sprintf "knowledge/%s/versions/%d/%s" docId version fileName
@@ -453,7 +454,7 @@ let appendVersion (storage: IBlobStorage) (container: string) (record: Knowledge
 /// and have the second save clobber the first (one document silently
 /// lost from the index while its blob + chunks persist orphaned).
 ///
-/// The lock is the in-process serialisation. Since Phase 864 the write is
+/// The lock is the in-process serialisation. The write is
 /// also a guarded read-modify-write (see "guarded index writes" above): on a
 /// backend implementing `IConditionalBlobStorage` it holds across replicas,
 /// and an unreadable or undecodable index raises `KnowledgeIndexWriteFailed`
@@ -569,3 +570,412 @@ let removeIndexEntries (storage: IBlobStorage) (container: string) (docIds: stri
     finally
         lock.Release() |> ignore
 }
+
+type private TombstoneEntry = { DocId: string; DeletedAtTicks: int64 }
+
+let private tombstonesBlobName = "knowledge/_tombstones.json"
+
+let private toCatalogReadError (error: IndexReadError) : CatalogReadError =
+    match error with
+    | IndexReadError.Unreadable reason -> CatalogReadError.Unreadable reason
+    | IndexReadError.Corrupt reason -> CatalogReadError.Corrupt reason
+
+let private withContainerLock (container: string) (work: Async<'a>) : Async<'a> = async {
+    let sem = acquireContainerLock container
+    do! sem.WaitAsync() |> Async.AwaitTask
+
+    try
+        return! work
+    finally
+        sem.Release() |> ignore
+}
+
+let private loadTombstones (storage: IBlobStorage) (container: string) : Async<TombstoneEntry list> = async {
+    match! storage.Download(container, tombstonesBlobName) with
+    | Ok bytes ->
+        try
+            match fromJson<TombstoneEntry list> (Encoding.UTF8.GetString bytes) with
+            | entries when isNull (box entries) -> return []
+            | entries -> return entries
+        with _ ->
+            return []
+    | Error _ -> return []
+}
+
+let private saveTombstones (storage: IBlobStorage) (container: string) (entries: TombstoneEntry list) : Async<unit> = async {
+    if entries.IsEmpty then
+        match! storage.Delete(container, tombstonesBlobName) with
+        | Ok() -> return ()
+        | Error err ->
+            indexLogger.Warn(sprintf "[KnowledgeBase] could not clear empty tombstones in '%s': %s" container err)
+    else
+        let bytes = (toJson entries: string) |> Encoding.UTF8.GetBytes
+
+        match! storage.Upload(container, tombstonesBlobName, bytes) with
+        | Ok _ -> return ()
+        | Error err -> return raise (KnowledgeIndexWriteFailed(sprintf "tombstones write refused: %s" err))
+}
+
+let private clearTombstonesFor (storage: IBlobStorage) (container: string) (docIds: Set<string>) : Async<int> = async {
+    let! existing = loadTombstones storage container
+    let removed, kept = existing |> List.partition (fun t -> docIds.Contains t.DocId)
+
+    if not removed.IsEmpty then
+        do! saveTombstones storage container kept
+
+    return removed.Length
+}
+
+let private deleteSidecarsFor (storage: IBlobStorage) (container: string) (docIds: string list) : Async<unit> = async {
+    for docId in docIds do
+        match! storage.Delete(container, versionsBlobName docId) with
+        | Ok() -> ()
+        | Error err ->
+            indexLogger.Warn(
+                sprintf "[KnowledgeBase] could not delete versions sidecar for %s in '%s': %s" docId container err
+            )
+
+        match! storage.Delete(container, chunkHashesBlobName docId) with
+        | Ok() -> ()
+        | Error err ->
+            indexLogger.Warn(
+                sprintf "[KnowledgeBase] could not delete chunk-hashes sidecar for %s in '%s': %s" docId container err
+            )
+}
+
+/// Default JSON-blob `IKnowledgeCatalogStore` over `IBlobStorage` (`knowledge/index.json`,
+/// `knowledge/{docId}/versions.json`, `knowledge/{docId}/chunk-hashes.json`, and
+/// `knowledge/_tombstones.json`). Raw uploaded binary originals remain in `IBlobStorage`
+/// untouched by catalog purges and scope erasures.
+type BlobKnowledgeCatalogStore(storage: IBlobStorage) =
+
+    let matchesProvenance (provModule: string) (provKey: string) (doc: KnowledgeDocument) =
+        match doc.Source with
+        | FromNarrative n -> n.ModuleId = provModule && n.SettingsKey = provKey
+        | UploadedFile
+        | Note _ -> false
+
+    interface IKnowledgeCatalogStore with
+        member _.ListDocuments(scope) = async {
+            let! res = loadIndex storage scope
+            return res |> Result.mapError toCatalogReadError
+        }
+
+        member _.TryGetDocument(scope, docId) = async {
+            let! res = loadIndex storage scope
+
+            return
+                res
+                |> Result.mapError toCatalogReadError
+                |> Result.map (List.tryFind (fun d -> d.Id = docId))
+        }
+
+        member _.FindByProvenance(scope, provenanceModule, provenanceKey) = async {
+            let! res = loadIndex storage scope
+
+            return
+                res
+                |> Result.mapError toCatalogReadError
+                |> Result.map (List.tryFind (matchesProvenance provenanceModule provenanceKey))
+        }
+
+        member _.FindByContentHash(scope, contentHash) = async {
+            let! res = loadIndex storage scope
+
+            return
+                res
+                |> Result.mapError toCatalogReadError
+                |> Result.map (
+                    List.tryFind (fun d ->
+                        d.ContentHash = Some contentHash
+                        && (match d.Status with
+                            | Failed _ -> false
+                            | _ -> true))
+                )
+        }
+
+        member _.FindByFileName(scope, fileName) = async {
+            let! res = loadIndex storage scope
+
+            return
+                res
+                |> Result.mapError toCatalogReadError
+                |> Result.map (
+                    List.tryFind (fun d ->
+                        d.FileName = fileName
+                        && (match d.Source with
+                            | UploadedFile -> true
+                            | FromNarrative _
+                            | Note _ -> false)
+                        && (match d.Status with
+                            | Failed _
+                            | UploadRejected _ -> false
+                            | _ -> true))
+                )
+        }
+
+        member _.UpsertDocument(scope, document) =
+            withContainerLock
+                scope
+                (async {
+                    do!
+                        updateIndex storage scope (fun existing ->
+                            Some((existing |> List.filter (fun d -> d.Id <> document.Id)) @ [ document ]))
+
+                    let! _ = clearTombstonesFor storage scope (Set.singleton document.Id)
+                    return ()
+                })
+
+        member _.UpsertByProvenance(scope, provenanceModule, provenanceKey, document, overwrite) =
+            withContainerLock
+                scope
+                (async {
+                    let! outcome =
+                        updateIndexEntries storage scope (fun existing ->
+                            match existing |> List.tryFind (matchesProvenance provenanceModule provenanceKey) with
+                            | Some current when not overwrite -> BlobUpdate.Keep(ProvenanceConflict current)
+                            | Some current ->
+                                let updated =
+                                    (existing |> List.filter (fun d -> d.Id <> current.Id && d.Id <> document.Id))
+                                    @ [ document ]
+
+                                BlobUpdate.Write(updated, Upserted document)
+                            | None ->
+                                let updated =
+                                    (existing |> List.filter (fun d -> d.Id <> document.Id)) @ [ document ]
+
+                                BlobUpdate.Write(updated, Upserted document))
+
+                    match outcome with
+                    | Upserted _ ->
+                        let! _ = clearTombstonesFor storage scope (Set.singleton document.Id)
+                        return outcome
+                    | ProvenanceConflict _ -> return outcome
+                })
+
+        member _.CompareAndSwapDocument(scope, expectedVersion, document) =
+            withContainerLock
+                scope
+                (async {
+                    return!
+                        updateIndexEntries storage scope (fun existing ->
+                            match existing |> List.tryFind (fun d -> d.Id = document.Id) with
+                            | None -> BlobUpdate.Keep NotFound
+                            | Some current when current.Version <> expectedVersion ->
+                                BlobUpdate.Keep(
+                                    Conflict(sprintf "expected version %d, found %d" expectedVersion current.Version)
+                                )
+                            | Some _ ->
+                                let updated =
+                                    existing |> List.map (fun d -> if d.Id = document.Id then document else d)
+
+                                BlobUpdate.Write(updated, Applied document))
+                })
+
+        member _.TransitionStatus(scope, docId, status, chunkCount, expectedVersion) =
+            withContainerLock
+                scope
+                (async {
+                    return!
+                        updateIndexEntries storage scope (fun existing ->
+                            match existing |> List.tryFind (fun d -> d.Id = docId) with
+                            | None -> BlobUpdate.Keep NotFound
+                            | Some current when expectedVersion |> Option.exists (fun v -> current.Version <> v) ->
+                                BlobUpdate.Keep(
+                                    Conflict(
+                                        sprintf
+                                            "expected version %d, found %d"
+                                            (Option.get expectedVersion)
+                                            current.Version
+                                    )
+                                )
+                            | Some current ->
+                                let updatedDoc = {
+                                    current with
+                                        Status = status
+                                        ChunkCount = defaultArg chunkCount current.ChunkCount
+                                }
+
+                                let updated = existing |> List.map (fun d -> if d.Id = docId then updatedDoc else d)
+
+                                BlobUpdate.Write(updated, Applied updatedDoc))
+                })
+
+        member _.UpdateTags(scope, docId, tags, expectedVersion) =
+            withContainerLock
+                scope
+                (async {
+                    return!
+                        updateIndexEntries storage scope (fun existing ->
+                            match existing |> List.tryFind (fun d -> d.Id = docId) with
+                            | None -> BlobUpdate.Keep NotFound
+                            | Some current when expectedVersion |> Option.exists (fun v -> current.Version <> v) ->
+                                BlobUpdate.Keep(
+                                    Conflict(
+                                        sprintf
+                                            "expected version %d, found %d"
+                                            (Option.get expectedVersion)
+                                            current.Version
+                                    )
+                                )
+                            | Some current ->
+                                let updatedDoc = { current with Tags = tags }
+
+                                let updated = existing |> List.map (fun d -> if d.Id = docId then updatedDoc else d)
+
+                                BlobUpdate.Write(updated, Applied updatedDoc))
+                })
+
+        member _.AppendVersion(scope, version, _temporal) = appendVersion storage scope version
+
+        member _.ListVersions(scope, docId) = loadVersions storage scope docId
+
+        member _.GetChunkHashes(scope, docId) = loadChunkHashes storage scope docId
+
+        member _.SaveChunkHashes(scope, docId, hashes) =
+            saveChunkHashes storage scope docId hashes
+
+        member _.SoftDeleteDocuments(scope, docIds, deletedAt) =
+            let targets = Set.ofList docIds
+
+            if targets.IsEmpty then
+                async.Return 0
+            else
+                withContainerLock
+                    scope
+                    (async {
+                        let! removedIds =
+                            updateIndexEntries storage scope (fun existing ->
+                                let removed, kept = existing |> List.partition (fun d -> targets.Contains d.Id)
+
+                                if removed.IsEmpty then
+                                    BlobUpdate.Keep []
+                                else
+                                    BlobUpdate.Write(kept, removed |> List.map _.Id))
+
+                        if not removedIds.IsEmpty then
+                            let removedSet = Set.ofList removedIds
+                            let! priorTombstones = loadTombstones storage scope
+
+                            let nextTombstones =
+                                (priorTombstones |> List.filter (fun t -> not (removedSet.Contains t.DocId)))
+                                @ (removedIds
+                                   |> List.map (fun id -> {
+                                       DocId = id
+                                       DeletedAtTicks = deletedAt.UtcTicks
+                                   }))
+
+                            do! saveTombstones storage scope nextTombstones
+
+                        return removedIds.Length
+                    })
+
+        member _.PurgeDocuments(scope, docIds) =
+            let targets = Set.ofList docIds
+
+            if targets.IsEmpty then
+                async.Return 0
+            else
+                withContainerLock
+                    scope
+                    (async {
+                        let! removedLive =
+                            updateIndexEntries storage scope (fun existing ->
+                                let removed, kept = existing |> List.partition (fun d -> targets.Contains d.Id)
+
+                                if removed.IsEmpty then
+                                    BlobUpdate.Keep []
+                                else
+                                    BlobUpdate.Write(kept, removed |> List.map _.Id))
+
+                        let! priorTombstones = loadTombstones storage scope
+
+                        let removedTomb, keptTomb =
+                            priorTombstones |> List.partition (fun t -> targets.Contains t.DocId)
+
+                        if not removedTomb.IsEmpty then
+                            do! saveTombstones storage scope keptTomb
+
+                        do! deleteSidecarsFor storage scope docIds
+
+                        let distinctRemoved =
+                            Set.union (Set.ofList removedLive) (removedTomb |> List.map _.DocId |> Set.ofList)
+
+                        return distinctRemoved.Count
+                    })
+
+        member _.PurgeSoftDeletedBefore(scope, cutoff) =
+            withContainerLock
+                scope
+                (async {
+                    let! tombstones = loadTombstones storage scope
+
+                    let expired, kept =
+                        tombstones |> List.partition (fun t -> t.DeletedAtTicks < cutoff.UtcTicks)
+
+                    if expired.IsEmpty then
+                        return []
+                    else
+                        let expiredIds = expired |> List.map _.DocId
+                        do! deleteSidecarsFor storage scope expiredIds
+                        do! saveTombstones storage scope kept
+                        return expiredIds
+                })
+
+        member _.EraseScope(scope) =
+            withContainerLock
+                scope
+                (async {
+                    let! liveIds = async {
+                        match! loadIndex storage scope with
+                        | Ok docs -> return docs |> List.map _.Id |> Set.ofList
+                        | Error _ -> return Set.empty
+                    }
+
+                    let! tombstones = loadTombstones storage scope
+                    let tombIds = tombstones |> List.map _.DocId |> Set.ofList
+
+                    match! storage.Delete(scope, indexBlobName) with
+                    | Ok() -> ()
+                    | Error err ->
+                        indexLogger.Warn(
+                            sprintf "[KnowledgeBase] EraseScope could not delete index in '%s': %s" scope err
+                        )
+
+                    match! storage.Delete(scope, tombstonesBlobName) with
+                    | Ok() -> ()
+                    | Error err ->
+                        indexLogger.Warn(
+                            sprintf "[KnowledgeBase] EraseScope could not delete tombstones in '%s': %s" scope err
+                        )
+
+                    let! blobs = storage.List(scope, "knowledge/")
+
+                    for b in blobs do
+                        if
+                            b.EndsWith("/versions.json", StringComparison.Ordinal)
+                            || b.EndsWith("/chunk-hashes.json", StringComparison.Ordinal)
+                        then
+                            match! storage.Delete(scope, b) with
+                            | Ok() -> ()
+                            | Error err ->
+                                indexLogger.Warn(
+                                    sprintf
+                                        "[KnowledgeBase] EraseScope could not delete sidecar '%s' in '%s': %s"
+                                        b
+                                        scope
+                                        err
+                                )
+
+                    return (Set.union liveIds tombIds).Count
+                })
+
+/// Helpers for obtaining a cached `BlobKnowledgeCatalogStore` over an `IBlobStorage`.
+[<RequireQualifiedAccess>]
+module BlobKnowledgeCatalogStore =
+    let private catalogStores =
+        System.Runtime.CompilerServices.ConditionalWeakTable<IBlobStorage, IKnowledgeCatalogStore>()
+
+    /// Return the default blob-backed `IKnowledgeCatalogStore` for `storage`.
+    let forStorage (storage: IBlobStorage) : IKnowledgeCatalogStore =
+        catalogStores.GetValue(storage, fun s -> BlobKnowledgeCatalogStore(s) :> IKnowledgeCatalogStore)

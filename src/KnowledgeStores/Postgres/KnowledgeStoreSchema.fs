@@ -23,6 +23,7 @@ module ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema
 
 open System
 open Npgsql
+open ToolUp.Platform.Narrative
 open ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy
 
 /// What the store does to the schema at construction.
@@ -289,6 +290,90 @@ module PostgresEmbeddingCacheOptions =
         else
             Ok()
 
+/// Configuration for `PostgresKnowledgeCatalogStore`. Start from
+/// `PostgresKnowledgeCatalogOptions.defaults`.
+type PostgresKnowledgeCatalogOptions = {
+    /// Document head table name. Validated as a plain SQL identifier.
+    DocumentTable: string
+    /// Immutable bitemporal version ledger table name. Validated as a plain SQL identifier.
+    VersionTable: string
+    /// Schema reconciliation at construction.
+    SchemaMode: KnowledgeSchemaMode
+    /// Per-command timeout in seconds. `0` inherits the data source's.
+    CommandTimeoutSeconds: int
+}
+
+/// Defaults and validation for `PostgresKnowledgeCatalogOptions`.
+[<RequireQualifiedAccess>]
+module PostgresKnowledgeCatalogOptions =
+
+    /// `toolup_kb_document` and `toolup_kb_document_version`, `AutoMigrate`.
+    let defaults: PostgresKnowledgeCatalogOptions = {
+        DocumentTable = "toolup_kb_document"
+        VersionTable = "toolup_kb_document_version"
+        SchemaMode = AutoMigrate
+        CommandTimeoutSeconds = 0
+    }
+
+    /// Bounds-check before any I/O, naming the offending field.
+    let validate (o: PostgresKnowledgeCatalogOptions) : Result<unit, string> =
+        if not (KnowledgeStoreOptions.isSafeIdentifier o.DocumentTable) then
+            Error(
+                sprintf
+                    "DocumentTable must be a plain SQL identifier (letter or underscore, then letters/digits/underscores, max 63 chars); got '%s'."
+                    o.DocumentTable
+            )
+        elif not (KnowledgeStoreOptions.isSafeIdentifier o.VersionTable) then
+            Error(
+                sprintf
+                    "VersionTable must be a plain SQL identifier (letter or underscore, then letters/digits/underscores, max 63 chars); got '%s'."
+                    o.VersionTable
+            )
+        elif o.DocumentTable = o.VersionTable then
+            Error "DocumentTable and VersionTable must name different tables."
+        elif o.CommandTimeoutSeconds < 0 then
+            Error(sprintf "CommandTimeoutSeconds must be >= 0; got %d." o.CommandTimeoutSeconds)
+        else
+            Ok()
+
+/// Configuration for `PostgresNarrativeStore`. Start from
+/// `PostgresNarrativeStoreOptions.defaults`.
+type PostgresNarrativeStoreOptions = {
+    /// Narratives table name. Validated as a plain SQL identifier.
+    TableName: string
+    /// Per-scope retention policy (age and count limits applied on publish).
+    RetentionPolicy: NarrativeRetentionPolicy
+    /// Schema reconciliation at construction.
+    SchemaMode: KnowledgeSchemaMode
+    /// Per-command timeout in seconds. `0` inherits the data source's.
+    CommandTimeoutSeconds: int
+}
+
+/// Defaults and validation for `PostgresNarrativeStoreOptions`.
+[<RequireQualifiedAccess>]
+module PostgresNarrativeStoreOptions =
+
+    /// `toolup_narratives`, `NarrativeRetentionPolicy.defaults`, `AutoMigrate`.
+    let defaults: PostgresNarrativeStoreOptions = {
+        TableName = "toolup_narratives"
+        RetentionPolicy = NarrativeRetentionPolicy.defaults
+        SchemaMode = AutoMigrate
+        CommandTimeoutSeconds = 0
+    }
+
+    /// Bounds-check before any I/O, naming the offending field.
+    let validate (o: PostgresNarrativeStoreOptions) : Result<unit, string> =
+        if not (KnowledgeStoreOptions.isSafeIdentifier o.TableName) then
+            Error(
+                sprintf
+                    "TableName must be a plain SQL identifier (letter or underscore, then letters/digits/underscores, max 63 chars); got '%s'."
+                    o.TableName
+            )
+        elif o.CommandTimeoutSeconds < 0 then
+            Error(sprintf "CommandTimeoutSeconds must be >= 0; got %d." o.CommandTimeoutSeconds)
+        else
+            Ok()
+
 /// The pgvector releases the store's features need.
 [<RequireQualifiedAccess>]
 module ExtensionVersion =
@@ -454,6 +539,106 @@ module Ddl =
     /// The embedding cache's retention-pruning index over `last_hit_at`.
     let embeddingCacheIndexes (o: PostgresEmbeddingCacheOptions) : string list = [
         $"CREATE INDEX IF NOT EXISTS {o.TableName}_last_hit_idx ON {o.TableName} (last_hit_at)"
+    ]
+
+    /// The Knowledge Base document lineage head table (replaces
+    /// `knowledge/index.json` and `chunk-hashes.json`). Raw binary originals
+    /// stay in `IBlobStorage`.
+    let documentTable (o: PostgresKnowledgeCatalogOptions) : string =
+        $"""CREATE TABLE IF NOT EXISTS {o.DocumentTable} (
+    scope text NOT NULL,
+    doc_id text NOT NULL,
+    current_version integer NOT NULL,
+    file_name text NOT NULL,
+    file_type text NOT NULL,
+    source_kind text NOT NULL,
+    provenance_module text NULL,
+    provenance_key text NULL,
+    collection_id text NULL,
+    tags text[] NOT NULL DEFAULT '{{}}',
+    status text NOT NULL,
+    status_detail text NULL,
+    content_sha256 text NULL,
+    size_bytes bigint NOT NULL,
+    chunk_count integer NOT NULL,
+    uploaded_by text NOT NULL,
+    uploaded_at_ticks bigint NOT NULL,
+    valid_from_ticks bigint NULL,
+    valid_to_ticks bigint NULL,
+    source_metadata jsonb NOT NULL DEFAULT '{{}}'::jsonb,
+    chunk_hashes text[] NOT NULL DEFAULT '{{}}',
+    deleted_at timestamptz NULL,
+    PRIMARY KEY (scope, doc_id)
+)"""
+
+    /// The document table's indexes, including the partial unique index for
+    /// programmatic provenance deduplication (`WHERE provenance_module IS NOT
+    /// NULL AND deleted_at IS NULL`).
+    let documentIndexes (o: PostgresKnowledgeCatalogOptions) : string list = [
+        $"CREATE UNIQUE INDEX IF NOT EXISTS {o.DocumentTable}_provenance_uidx ON {o.DocumentTable} (scope, provenance_module, provenance_key) WHERE provenance_module IS NOT NULL AND deleted_at IS NULL"
+        $"CREATE INDEX IF NOT EXISTS {o.DocumentTable}_content_sha256_idx ON {o.DocumentTable} (scope, content_sha256) WHERE content_sha256 IS NOT NULL AND deleted_at IS NULL"
+        $"CREATE INDEX IF NOT EXISTS {o.DocumentTable}_file_name_idx ON {o.DocumentTable} (scope, file_name) WHERE deleted_at IS NULL"
+        $"CREATE INDEX IF NOT EXISTS {o.DocumentTable}_tags_gin ON {o.DocumentTable} USING gin (tags) WHERE deleted_at IS NULL"
+        $"CREATE INDEX IF NOT EXISTS {o.DocumentTable}_deleted_idx ON {o.DocumentTable} (scope, deleted_at) WHERE deleted_at IS NOT NULL"
+    ]
+
+    /// The immutable bitemporal version ledger table (replaces
+    /// `knowledge/{docId}/versions.json`), carrying `as_of_ticks`,
+    /// `valid_from_ticks`, `valid_to_ticks`, and `superseded_at_ticks`.
+    let versionTable (o: PostgresKnowledgeCatalogOptions) : string =
+        $"""CREATE TABLE IF NOT EXISTS {o.VersionTable} (
+    scope text NOT NULL,
+    doc_id text NOT NULL,
+    version integer NOT NULL,
+    file_name text NOT NULL,
+    file_type text NOT NULL,
+    size_bytes bigint NOT NULL,
+    content_sha256 text NULL,
+    raw_blob_path text NULL,
+    chunk_count integer NOT NULL,
+    created_by text NOT NULL,
+    uploaded_at_ticks bigint NOT NULL,
+    as_of_ticks bigint NOT NULL,
+    valid_from_ticks bigint NULL,
+    valid_to_ticks bigint NULL,
+    superseded_at_ticks bigint NULL,
+    PRIMARY KEY (scope, doc_id, version)
+)"""
+
+    /// The version ledger's `AsOf` history index.
+    let versionIndexes (o: PostgresKnowledgeCatalogOptions) : string list = [
+        $"CREATE INDEX IF NOT EXISTS {o.VersionTable}_asof_idx ON {o.VersionTable} (scope, doc_id, as_of_ticks DESC)"
+    ]
+
+    /// The indexed PostgreSQL narrative store table (`toolup_narratives`),
+    /// turning `List`, `ListByTag`, `ReplaceLatest`, and stale-narrative
+    /// discovery into indexed SQL queries.
+    let narrativeTable (o: PostgresNarrativeStoreOptions) : string =
+        $"""CREATE TABLE IF NOT EXISTS {o.TableName} (
+    scope text NOT NULL,
+    narrative_id uuid NOT NULL,
+    module_id text NOT NULL,
+    page_route text NULL,
+    title text NOT NULL,
+    subtitle text NULL,
+    published_at_ticks bigint NOT NULL,
+    tags text[] NOT NULL DEFAULT '{{}}',
+    provenance_module text NULL,
+    provenance_key text NULL,
+    cited_fact_ids text[] NOT NULL DEFAULT '{{}}',
+    document_json jsonb NOT NULL,
+    PRIMARY KEY (scope, narrative_id)
+)"""
+
+    /// The narratives table's indexes: `(scope, published_at_ticks DESC)`
+    /// B-tree, `(scope, provenance_module, provenance_key)` lookup,
+    /// `ReplaceLatest` lookup, GIN `tags`, and GIN `cited_fact_ids`.
+    let narrativeIndexes (o: PostgresNarrativeStoreOptions) : string list = [
+        $"CREATE INDEX IF NOT EXISTS {o.TableName}_published_idx ON {o.TableName} (scope, published_at_ticks DESC, narrative_id DESC)"
+        $"CREATE INDEX IF NOT EXISTS {o.TableName}_provenance_idx ON {o.TableName} (scope, provenance_module, provenance_key) WHERE provenance_module IS NOT NULL"
+        $"CREATE INDEX IF NOT EXISTS {o.TableName}_replace_idx ON {o.TableName} (scope, module_id, page_route, subtitle)"
+        $"CREATE INDEX IF NOT EXISTS {o.TableName}_tags_gin ON {o.TableName} USING gin (tags)"
+        $"CREATE INDEX IF NOT EXISTS {o.TableName}_cited_facts_gin ON {o.TableName} USING gin (cited_fact_ids)"
     ]
 
 /// The catalogue reads reconciliation runs.
@@ -987,3 +1172,224 @@ let internal reconcileEmbeddingCacheSync (dataSource: NpgsqlDataSource) (o: Post
             )
 
         v
+
+/// Reconcile the Knowledge Base document and version catalog tables and indexes
+/// with `o`.
+let reconcileCatalog (dataSource: NpgsqlDataSource) (o: PostgresKnowledgeCatalogOptions) : Async<unit> = async {
+    try
+        let! _ = scalar dataSource "SELECT 1" ignore
+        ()
+    with ex ->
+        fail (
+            sprintf
+                "[KnowledgeStore] Cannot reach the configured PostgreSQL database: %s. Check the connection string, network reachability and credentials."
+                ex.Message
+        )
+
+    match o.SchemaMode with
+    | AutoMigrate ->
+        use! conn = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+        use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
+
+        let exec (sql: string) (bind: NpgsqlCommand -> unit) = async {
+            use cmd = new NpgsqlCommand(sql, conn, tx)
+            cmd.CommandTimeout <- 0
+            bind cmd
+            let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+            return ()
+        }
+
+        let statement sql = async {
+            try
+                do! exec sql ignore
+            with ex ->
+                fail (
+                    sprintf
+                        "[KnowledgeStore] Catalog schema migration failed on `%s`: %s. Grant this role DDL rights, or provision the schema out of band and compose with SchemaMode = VerifyOnly."
+                        ((sql.Split '\n').[0])
+                        ex.Message
+                )
+        }
+
+        do! exec Ddl.MigrationLock (param "lock_key" ("toolup-kb-catalog:" + o.DocumentTable))
+        do! statement (Ddl.documentTable o)
+
+        for index in Ddl.documentIndexes o do
+            do! statement index
+
+        do! statement (Ddl.versionTable o)
+
+        for index in Ddl.versionIndexes o do
+            do! statement index
+
+        do! tx.CommitAsync() |> Async.AwaitTask
+    | VerifyOnly ->
+        for table in [ o.DocumentTable; o.VersionTable ] do
+            let! present = scalar dataSource Probe.TablePresent (param "table" table)
+
+            if present <> Some(box true) then
+                fail (
+                    sprintf
+                        "[KnowledgeStore] Table '%s' does not exist and SchemaMode = VerifyOnly. Provision it with the DDL, or compose with SchemaMode = AutoMigrate."
+                        table
+                )
+}
+
+/// Reconcile the narratives table and its indexes with `o`.
+let reconcileNarratives (dataSource: NpgsqlDataSource) (o: PostgresNarrativeStoreOptions) : Async<unit> = async {
+    try
+        let! _ = scalar dataSource "SELECT 1" ignore
+        ()
+    with ex ->
+        fail (
+            sprintf
+                "[KnowledgeStore] Cannot reach the configured PostgreSQL database: %s. Check the connection string, network reachability and credentials."
+                ex.Message
+        )
+
+    match o.SchemaMode with
+    | AutoMigrate ->
+        use! conn = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+        use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
+
+        let exec (sql: string) (bind: NpgsqlCommand -> unit) = async {
+            use cmd = new NpgsqlCommand(sql, conn, tx)
+            cmd.CommandTimeout <- 0
+            bind cmd
+            let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+            return ()
+        }
+
+        let statement sql = async {
+            try
+                do! exec sql ignore
+            with ex ->
+                fail (
+                    sprintf
+                        "[KnowledgeStore] Narrative store schema migration failed on `%s`: %s. Grant this role DDL rights, or provision the schema out of band and compose with SchemaMode = VerifyOnly."
+                        ((sql.Split '\n').[0])
+                        ex.Message
+                )
+        }
+
+        do! exec Ddl.MigrationLock (param "lock_key" ("toolup-narratives:" + o.TableName))
+        do! statement (Ddl.narrativeTable o)
+
+        for index in Ddl.narrativeIndexes o do
+            do! statement index
+
+        do! tx.CommitAsync() |> Async.AwaitTask
+    | VerifyOnly ->
+        let! present = scalar dataSource Probe.TablePresent (param "table" o.TableName)
+
+        if present <> Some(box true) then
+            fail (
+                sprintf
+                    "[KnowledgeStore] Table '%s' does not exist and SchemaMode = VerifyOnly. Provision it with the DDL, or compose with SchemaMode = AutoMigrate."
+                    o.TableName
+            )
+}
+
+let internal reconcileCatalogSync (dataSource: NpgsqlDataSource) (o: PostgresKnowledgeCatalogOptions) : unit =
+    try
+        scalarSync dataSource "SELECT 1" ignore |> ignore
+    with ex ->
+        fail (
+            sprintf
+                "[KnowledgeStore] Cannot reach the configured PostgreSQL database: %s. Check the connection string, network reachability and credentials."
+                ex.Message
+        )
+
+    match o.SchemaMode with
+    | AutoMigrate ->
+        use conn = dataSource.OpenConnection()
+        use tx = conn.BeginTransaction()
+
+        let exec (sql: string) (bind: NpgsqlCommand -> unit) =
+            use cmd = new NpgsqlCommand(sql, conn, tx)
+            cmd.CommandTimeout <- 0
+            bind cmd
+            cmd.ExecuteNonQuery() |> ignore
+
+        let statement sql =
+            try
+                exec sql ignore
+            with ex ->
+                fail (
+                    sprintf
+                        "[KnowledgeStore] Catalog schema migration failed on `%s`: %s. Grant this role DDL rights, or provision the schema out of band and compose with SchemaMode = VerifyOnly."
+                        ((sql.Split '\n').[0])
+                        ex.Message
+                )
+
+        exec Ddl.MigrationLock (param "lock_key" ("toolup-kb-catalog:" + o.DocumentTable))
+        statement (Ddl.documentTable o)
+
+        for index in Ddl.documentIndexes o do
+            statement index
+
+        statement (Ddl.versionTable o)
+
+        for index in Ddl.versionIndexes o do
+            statement index
+
+        tx.Commit()
+    | VerifyOnly ->
+        for table in [ o.DocumentTable; o.VersionTable ] do
+            let present = scalarSync dataSource Probe.TablePresent (param "table" table)
+
+            if present <> Some(box true) then
+                fail (
+                    sprintf
+                        "[KnowledgeStore] Table '%s' does not exist and SchemaMode = VerifyOnly. Provision it with the DDL, or compose with SchemaMode = AutoMigrate."
+                        table
+                )
+
+let internal reconcileNarrativesSync (dataSource: NpgsqlDataSource) (o: PostgresNarrativeStoreOptions) : unit =
+    try
+        scalarSync dataSource "SELECT 1" ignore |> ignore
+    with ex ->
+        fail (
+            sprintf
+                "[KnowledgeStore] Cannot reach the configured PostgreSQL database: %s. Check the connection string, network reachability and credentials."
+                ex.Message
+        )
+
+    match o.SchemaMode with
+    | AutoMigrate ->
+        use conn = dataSource.OpenConnection()
+        use tx = conn.BeginTransaction()
+
+        let exec (sql: string) (bind: NpgsqlCommand -> unit) =
+            use cmd = new NpgsqlCommand(sql, conn, tx)
+            cmd.CommandTimeout <- 0
+            bind cmd
+            cmd.ExecuteNonQuery() |> ignore
+
+        let statement sql =
+            try
+                exec sql ignore
+            with ex ->
+                fail (
+                    sprintf
+                        "[KnowledgeStore] Narrative store schema migration failed on `%s`: %s. Grant this role DDL rights, or provision the schema out of band and compose with SchemaMode = VerifyOnly."
+                        ((sql.Split '\n').[0])
+                        ex.Message
+                )
+
+        exec Ddl.MigrationLock (param "lock_key" ("toolup-narratives:" + o.TableName))
+        statement (Ddl.narrativeTable o)
+
+        for index in Ddl.narrativeIndexes o do
+            statement index
+
+        tx.Commit()
+    | VerifyOnly ->
+        let present = scalarSync dataSource Probe.TablePresent (param "table" o.TableName)
+
+        if present <> Some(box true) then
+            fail (
+                sprintf
+                    "[KnowledgeStore] Table '%s' does not exist and SchemaMode = VerifyOnly. Provision it with the DDL, or compose with SchemaMode = AutoMigrate."
+                    o.TableName
+            )

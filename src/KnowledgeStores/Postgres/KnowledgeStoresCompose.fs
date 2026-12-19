@@ -8,14 +8,19 @@
 module ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose
 
 open System
+open Microsoft.Extensions.DependencyInjection
 open Npgsql
+open ToolUp.Platform.Compose
 open ToolUp.Platform.Infra.IVectorStore
 open ToolUp.Platform.Infra.ISparseIndex
 open ToolUp.Platform.Infra.IEmbeddingCache
 open ToolUp.RAG.IngestionTypes
 open ToolUp.RAG.RAGCompose
+open KnowledgeBase.ServerKnowledgeCatalogStore
 open ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema
 open ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore
+open ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore
+open ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore
 open ToolUp.KnowledgeStores.Postgres.PostgresIngestionQueueStore
 open ToolUp.KnowledgeStores.Postgres.PostgresEmbeddingCache
 
@@ -132,3 +137,30 @@ let withPostgresKnowledgeStores (stack: PostgresKnowledgeStack) (options: RagOpt
     |> RagOptions.withSparseIndex (stack.Chunks :> ISparseIndex)
     |> RagOptions.withDurableIngestionQueue (stack.Queue :> IIngestionQueueStore)
     |> RagOptions.withEmbeddingCache (stack.EmbeddingCache :> IEmbeddingCache)
+
+/// Register `catalogStore` as the deployment's `IKnowledgeCatalogStore`
+/// singleton on `app`.
+let withPostgresKnowledgeCatalog (catalogStore: PostgresKnowledgeCatalogStore) (app: ServerApp) : ServerApp =
+    app |> withKnowledgeCatalogStore (catalogStore :> IKnowledgeCatalogStore)
+
+/// Register `narrativeStore` as the deployment's `INarrativeStore` singleton on
+/// `app`, replacing the in-memory or blob-backed default.
+let withPostgresNarrativeStore (narrativeStore: PostgresNarrativeStore) (app: ServerApp) : ServerApp =
+    let register (services: IServiceCollection) =
+        services.AddSingleton<INarrativeStore>(narrativeStore :> INarrativeStore)
+
+    app |> ServerApp.addServiceConfig register
+
+/// Construct a `PostgresKnowledgeCatalogStore` sharing `stack.DataSource`.
+let createCatalogForStack
+    (stack: PostgresKnowledgeStack)
+    (options: PostgresKnowledgeCatalogOptions)
+    : PostgresKnowledgeCatalogStore =
+    PostgresKnowledgeCatalogStore.createWithDataSource stack.DataSource options
+
+/// Construct a `PostgresNarrativeStore` sharing `stack.DataSource`.
+let createNarrativeStoreForStack
+    (stack: PostgresKnowledgeStack)
+    (options: PostgresNarrativeStoreOptions)
+    : PostgresNarrativeStore =
+    PostgresNarrativeStore.createWithDataSource stack.DataSource options
