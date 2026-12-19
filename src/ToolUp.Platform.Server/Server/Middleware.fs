@@ -95,12 +95,9 @@ module SubjectRequestExtractor =
     }
 
 /// Derive the per-request `StorageScope` from the resolved
-/// `Subject` and the deployment's legacy `PlatformMode`. The
-/// `Mode`-based persistence policy is a transitional bridge —
-/// Phase 66 Stream A.2 replaces this with a `SurfaceProfile`-
-/// driven derivation when `ServerConfig` gains `Surfaces`.
+/// `Subject` and the deployment's declared `Surfaces`.
 ///
-/// Persistence mapping post Phase 66 Stream A.2 — derived from the
+/// Persistence mapping — derived from the
 /// matching `SurfaceProfile` in `config.Surfaces`:
 /// * `AnonymousSession`   → `AnonymousConfig.Persistence`. Defaults
 ///                          to `Ephemeral` (matches retiring

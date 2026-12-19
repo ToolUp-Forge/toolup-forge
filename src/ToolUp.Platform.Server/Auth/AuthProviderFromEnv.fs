@@ -213,7 +213,7 @@ let private buildAuthConfig (issuer: string) (audience: string option) : AuthCon
 ///
 ///   - unset (default) — `HeaderAuthProvider`. The dev-mode auth
 ///     provider that trusts `X-User-Id` at face value. Production
-///     deployments running in any authenticated `PlatformMode` MUST
+///     deployments whose surfaces require authentication MUST
 ///     pair this with `AcceptHeaderAuthWhenAuthRequired = true` AND
 ///     stand behind a mTLS proxy that strips/re-injects the header
 ///     (per Phase 6l.A `HeaderAuthProviderModeValidator`).

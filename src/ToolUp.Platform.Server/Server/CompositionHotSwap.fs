@@ -31,17 +31,11 @@ open System.Collections.Concurrent
 //     leaves the registry untouched (old stays live); a post-commit
 //     dispose failure rolls the registry back to the old implementation.
 //
-// **Opt-in, off by default (GP 11 / GP 13).** Gated by `HotSwapMode`
-// (default `NoHotSwap` → every swap is `SwapRejected`, nothing is composed);
+// **Opt-in, off by default (GP 11 / GP 13).** Gated by `ServerConfig.CompositionHotSwap`
+// (default `FeatureMode.Disabled` → every swap is `SwapRejected`, nothing is composed);
 // a deployment that never enables it pays nothing and is byte-for-byte
 // unchanged. Every attempt emits a `HotSwapEvent` keyed by `ComponentId`
 // for the audit / telemetry trail.
-
-/// Opt-in gate for live composition hot-swap. `NoHotSwap` (the default)
-/// refuses every swap — a deployment that does not enable it is unchanged.
-type HotSwapMode =
-    | NoHotSwap
-    | EnabledHotSwap
 
 /// The outcome of a hot-swap attempt, keyed by the target component.
 type HotSwapOutcome =
@@ -103,7 +97,7 @@ module CompositionHotSwap =
     /// a post-commit dispose failure rolls back to the old implementation.
     /// Every outcome is emitted as a `HotSwapEvent`.
     let swap
-        (mode: HotSwapMode)
+        (mode: FeatureMode)
         (emit: HotSwapEvent -> unit)
         (order: ComponentOrder)
         (registry: ComponentRegistry<'Impl>)
@@ -121,14 +115,14 @@ module CompositionHotSwap =
             outcome
 
         match mode with
-        | NoHotSwap ->
+        | FeatureMode.Disabled ->
             record (
                 SwapRejected(
                     target,
-                    "live composition hot-swap is disabled (HotSwapMode = NoHotSwap); opt in via ServerConfig"
+                    "live composition hot-swap is disabled (ServerConfig.CompositionHotSwap = FeatureMode.Disabled); set it to FeatureMode.Enabled to opt in"
                 )
             )
-        | EnabledHotSwap ->
+        | FeatureMode.Enabled ->
             // The lifecycle order must be satisfiable to dispose in a
             // deterministic Phase-291 reverse order.
             match ComponentLifecycle.disposeSequence order with
