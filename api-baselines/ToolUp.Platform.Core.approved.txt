@@ -4336,6 +4336,8 @@ ToolUp.Platform.CredentialStatus+Tags.Connected : System.Int32 (literal)
 ToolUp.Platform.CredentialStatus+Tags.NeedsAuthorization : System.Int32 (literal)
 ToolUp.Platform.CredentialStatus+Tags.NeedsReauthorization : System.Int32 (literal)
 ToolUp.Platform.CredentialStatus+Tags.NotConfigured : System.Int32 (literal)
+ToolUp.Platform.CsvCell (class)
+ToolUp.Platform.CsvCell.escape(System.String) : System.String
 ToolUp.Platform.DataAccessMode (class)
 ToolUp.Platform.DataAccessMode.IsPersistAccess : System.Boolean { get }
 ToolUp.Platform.DataAccessMode.IsReadAccess : System.Boolean { get }
