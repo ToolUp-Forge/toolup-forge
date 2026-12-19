@@ -107,7 +107,7 @@ let private resultTypeFor (key: AnalyserCacheKey) : string =
 /// `AnalyserOutput` shape is small (analyser-name + field-key +
 /// payload-string) and stable.
 module private CachePayload =
-    let private separator = "" // ASCII Unit Separator
+    let private separator = "\u001F" // ASCII Unit Separator
 
     let serialise (outputs: AnalyserOutput list) : byte[] =
         outputs

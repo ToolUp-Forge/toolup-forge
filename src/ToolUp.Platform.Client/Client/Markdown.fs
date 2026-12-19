@@ -197,7 +197,7 @@ let private orderedPrefix (line: string) : string option =
 // Split a `| a | b | c |` row into its trimmed cells. Returns None for
 // any line that doesn't begin with `|` after trimming — the strict GFM
 // form. The trailing `|` is optional. `\|` escapes a literal pipe.
-let private tableEscapePlaceholder = ""
+let private tableEscapePlaceholder = "\u0001"
 
 let private splitTableRow (line: string) : string list option =
     let trimmed = line.TrimStart()

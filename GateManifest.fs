@@ -47,6 +47,7 @@ type Bodies = {
     DocSnippets: unit -> Verdict
     SourceCitations: unit -> Verdict
     BlobResultsChecked: unit -> Verdict
+    RawControlBytes: unit -> Verdict
     Templates: unit -> Verdict
     PackagedModuleTemplate: unit -> Verdict
     DataPlatformTemplate: unit -> Verdict
@@ -78,6 +79,7 @@ let unbound: Bodies =
         DocSnippets = unboundBody
         SourceCitations = unboundBody
         BlobResultsChecked = unboundBody
+        RawControlBytes = unboundBody
         Templates = unboundBody
         PackagedModuleTemplate = unboundBody
         DataPlatformTemplate = unboundBody
@@ -551,6 +553,12 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
     |> preflight
     leg "BlobResultsChecked" b.BlobResultsChecked readingLanes [ Input.Tree ]
     |> seed (seconds 1.)
+    |> also (Site.Ci "source-citations")
+    |> preflight
+    // A raw control byte in a tracked `.fs` / `.fsx` / `.fsproj` / `.props` /
+    // `.md` / `.json` file: the escape in a literal compiles to the same string.
+    leg "RawControlBytes" b.RawControlBytes readingLanes [ Input.Tree ]
+    |> seed (seconds 2.)
     |> also (Site.Ci "source-citations")
     |> preflight
 
