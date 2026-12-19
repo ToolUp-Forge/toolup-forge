@@ -400,6 +400,18 @@ let private registeredTests =
         ToolAwareRagFramingTests.tests
         FactFirstRetrievalTests.tests
         AnswerVerifierTests.tests
+        IAnswerVerifierContract.tests "NumericFidelityVerifier" (fun () ->
+            ToolUp.AI.AnswerVerifier.NumericFidelityVerifier() :> ToolUp.AI.AnswerVerifier.IAnswerVerifier)
+        IAnswerVerifierContract.tests "StrictFactOnlyVerifier" (fun () ->
+            ToolUp.AI.AnswerVerifier.StrictFactOnlyVerifier() :> ToolUp.AI.AnswerVerifier.IAnswerVerifier)
+        IAnswerTurnVerifierContract.tests "NumericFidelityVerifier" (fun () ->
+            ToolUp.AI.AnswerVerifier.NumericFidelityVerifier() :> ToolUp.AI.AnswerVerifier.IAnswerTurnVerifier)
+        IAnswerTurnVerifierContract.tests "StrictFactOnlyVerifier" (fun () ->
+            ToolUp.AI.AnswerVerifier.StrictFactOnlyVerifier() :> ToolUp.AI.AnswerVerifier.IAnswerTurnVerifier)
+        IAnswerPassageVerifierContract.tests "NumericFidelityVerifier" (fun () ->
+            ToolUp.AI.AnswerVerifier.NumericFidelityVerifier() :> ToolUp.AI.AnswerVerifier.IAnswerPassageVerifier)
+        IAnswerPassageVerifierContract.tests "StrictFactOnlyVerifier" (fun () ->
+            ToolUp.AI.AnswerVerifier.StrictFactOnlyVerifier() :> ToolUp.AI.AnswerVerifier.IAnswerPassageVerifier)
         DisclosureEgressTests.tests
         DisclosureExportWebhookTests.tests
         DisclosureTaintTests.tests
@@ -702,6 +714,7 @@ let private registeredTests =
         ToolEffectEnvelopeTests.tests
         ToolGateProofOracleTests.tests
         TaintFlowProofOracleTests.tests
+        RetrievalAlgebraDifferentialTests.tests
         MetricsHistoryFlusherTests.tests
         ConversationRetentionTests.tests
         ReportingAIToolsTests.tests

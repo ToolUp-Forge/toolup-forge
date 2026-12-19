@@ -399,11 +399,30 @@ recorded on its verdict (`VerifiedNumber.AdmittedBy`):
 | `InstructionEcho` | `instruction-echo` | It is a whole number the user's message states, counting the same noun ("the top 3 categories" when asked for the top three categories). |
 | `ToolResultCount` | `tool-result-count` | It is a whole number a fact tool's result in the turn states, counting the same noun: "the chart shows 7 points" when the drawing tool's result says it read 7 point(s). |
 | `StructuralCount` | `structural-count` | It is a whole number equal to the distinct subjects of the Facts the answer's grounded values matched, the items of a list or the rows of a table in the answer, or the rows of a table in the turn's tool results. |
+| `DocumentCitation chunkId` | `document-attributed` | Outside `StrictFactOnly`, it is a canonical numeral literally present (exact decimal equality, matching `%` flag, no conflicting currency glyph, no rounding) in a gate-passed `Document` or `Note` chunk referenced by a canonical citation marker (`[¹]`–`[⁹]`, `[10]`–`[99]`, or ASCII `[1]`–`[9]`) in the same sentence. Never admitted for `Narrative`, `AIContext`, `Conversation`, `Other`, or unknown-origin chunks, and never added to `CitedFactIds` or `ProvenanceChainHead`. |
 
 A number no class admits is `NumberUnmatched` when Facts were in scope and `NoFactsInScope` when none were.
 **`Strict` withholds both.** A quantity claim with no Facts to check it against is not verified, so the strict gate does
 not pass it; `Annotate` leaves such an answer as it was. A currency amount or a percentage is always a figure: the user
 having typed it does not admit it.
+
+`NumberVerificationClass` (`FactVerified | CalculationVerified | DocumentAttributed of chunkId: string | Unverified`)
+separates grounded Facts and re-derived calculations from prose figures quoted out of uploaded document or note
+citations; `NumberVerificationClass.tryOfAdmission` and `NumberVerificationClass.tryOfVerifiedNumber` return `None` for
+non-quantity tokens and echo/structural counts (and legacy verified tokens without `AdmittedBy`). `AnswerVerification`
+exposes `documentAttributed`, `hasDocumentAttributed`, and `documentAttributedChunkIds`.
+
+For regulated quantitative deployments that forbid even validly cited `Document` or `Note` prose numerals unless backed
+by a `Fact`, compose `StrictFactOnlyVerifier`:
+
+```fsharp skip=signature
+app |> AICompose.withAnswerVerifier AnswerGateStrict (AnswerVerifier.StrictFactOnlyVerifier())
+```
+
+Under `StrictFactOnlyVerifier` (recorded as `Mode = "StrictFactOnly"`), `DocumentCitation` is disabled while all
+existing Fact, derived-total, comparison, reference, count, and non-quantity classes continue to apply. In
+`ToolUp.AI.Client`, `AnswerProvenanceBadge.tryOfVerification` derives the amber document-attributed badge model
+rendered in `AIAssistantUI` (*"From document citation — not a verified Fact"*).
 
 The class is recorded in three places: on the verdict the stored message carries (`VerifiedNumber.AdmittedBy`), on the
 `AnswerVerified` stream event, and on the audit row's token (`AnswerVerificationTokenAudit.AdmittedBy`, the label
@@ -411,21 +430,28 @@ above). The token row omits the field when no class admitted the number, so a ro
 
 The gate reads the whole turn through `IAnswerTurnVerifier`, which `NumericFidelityVerifier` implements: the Facts in
 scope, the subject each is about, the references that resolved, the user's message, the rows of each table in the
-turn's tool results and the counts its fact tools stated (`AnswerVerifier.AnswerTurn`). A verifier that implements only
+turn's tool results and the counts its fact tools stated (`AnswerVerifier.AnswerTurn`). A verifier implementing
+`IAnswerPassageVerifier` additionally receives the turn's `PassageVerdict`-admitted `ModelInput.Chunks` paired with
+their `RetrievedSource.Origin` (`AnswerVerifier.admittedChunks`) in prompt order. A verifier that implements only
 `IAnswerVerifier` is asked over the turn's Facts, as before. A Fact that reaches the turn by retrieval carries its
 metric (`RetrievedSource.FactMetric`), so two retrieved Facts compare as two a tool returned do.
 
 ```fsharp skip=signature
 module AnswerVerifier =
+    [<Literal>]
+    val StrictFactOnlyMode: string
+    val admittedChunks: Chunk list -> RetrievedSource list -> AdmittedChunk list
     val toolResultSubjects: string -> (string * string) list
     val toolResultReferences: string -> string list
     val toolResultCounts: string -> int list
     val toolResultStatedCounts: string -> GroundingGrammar.NumberMention list
     val resolveReferences: ICitableReferenceKind list -> string -> string -> string list -> Async<ScopedReference list>
     val runVerificationStageForTurn: AnswerGate option -> IMetricRegistry option -> AnswerTurn -> string -> … -> Async<string * AnswerVerification option>
+    val runVerificationStageForTurnWithPassages: AnswerGate option -> IMetricRegistry option -> AnswerTurn -> AdmittedChunk list -> string -> … -> Async<string * AnswerVerification option>
 
 module NumericFidelity =
     val verifyTurn: string -> AnswerTurn -> IMetricRegistry option -> string -> AnswerVerification
+    val verifyTurnWithPassages: string -> AnswerTurn -> AdmittedChunk list -> IMetricRegistry option -> string -> AnswerVerification
     val comparisonTolerance: int -> decimal
 ```
 
