@@ -15,8 +15,8 @@ open ToolUp.Platform.Compose
 //
 // Twilio SMS sink. Implements `INotificationSink` over the
 // Twilio Messages REST API (`POST /2010-04-01/Accounts/{Sid}/Messages.json`).
-// Activated via `TOOLUP_TRANSACTIONAL_SMS=twilio` in the reference app
-// composition root, or constructed directly via `TwilioNotificationSink.create`.
+// Composed with `ServerApp.withTransactionalSink` after construction via
+// `TwilioNotificationSink.create`.
 //
 // **Per-recipient send.** Twilio's API takes one recipient per
 // request — there's no native fan-out. The sink iterates the resolved
@@ -69,7 +69,7 @@ module TwilioSettings =
         let readRequired name =
             match read name with
             | Some v -> v
-            | None -> failwithf "Phase 6f Twilio: env var %s is required" name
+            | None -> failwithf "Twilio: env var %s is required" name
 
         {
             AccountSid = readRequired ConfigKeys.Names.twilioAccountSid
