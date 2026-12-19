@@ -546,6 +546,7 @@
         <Compile Include="InProcess\CrossRuntimeConformanceHarness.fs" />
         <Compile Include="InProcess\CrossRuntimeFederationConformanceTests.fs" />
         <Compile Include="Contracts\IUploadValidatorContract.fs" />
+        <Compile Include="Contracts\IKnowledgeCatalogStoreContract.fs" />
         <Compile Include="InProcess\SessionStoreResetTests.fs" />
         <Compile Include="InProcess\UploadValidationTests.fs" />
         <Compile Include="InProcess\IsolatedExecutionProfileTests.fs" />
