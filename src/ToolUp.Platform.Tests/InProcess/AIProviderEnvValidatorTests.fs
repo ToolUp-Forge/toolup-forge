@@ -239,6 +239,20 @@ let modelTests =
             | other -> failtestf "expected Warning, got %A" other
         }
 
+        test "An unlisted model (one released after the build) → Warning, never Error: boot continues with it" {
+            let v = AIModelEnvValidator.create (fakeFactory [ claude ] (Some claude))
+
+            let result =
+                withEnv "TOOLUP_AI_PROVIDER" None (fun () ->
+                    withEnv "TOOLUP_AI_MODEL" (Some "claude-opus-6") (fun () -> runValidate v))
+
+            match result with
+            | Warning msg ->
+                Expect.stringContains msg "claude-opus-6" "quotes the configured value"
+                Expect.stringContains msg "is used as configured" "says the value is kept, not refused"
+            | other -> failtestf "expected Warning, got %A" other
+        }
+
         test "Empty descriptor list → Warning explains nothing-to-validate-against state" {
             let v = AIModelEnvValidator.create (fakeFactory [] None)
 
