@@ -20,6 +20,7 @@
         <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\ISparseIndexLifecycleContract.fs" Link="Contracts\ISparseIndexLifecycleContract.fs" />
         <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IScoredRetrievalPipelineContract.fs" Link="Contracts\IScoredRetrievalPipelineContract.fs" />
         <Compile Include="PostgresKnowledgeChunkStoreTests.fs" />
+        <Compile Include="PostgresQueueAndEmbeddingCacheTests.fs" />
         <Compile Include="..\..\ToolUp.Platform.Tests\Support\TestRegistrationGuard.fs" Link="Support\TestRegistrationGuard.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
