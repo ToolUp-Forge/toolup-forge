@@ -1,6 +1,6 @@
 # Phase 1339 - hot swap and health-state tracking are feature modes (consumer migration)
 
-> **Valid as of the 0.54.0 draft.** Breaking for a consumer that names either type or field below; a
+> **Valid as of the 0.55.0 draft.** Breaking for a consumer that names either type or field below; a
 > deployment that sets neither is unchanged.
 
 **What changes.** Two on/off switches that sat outside the `FeatureMode` convention now use it.

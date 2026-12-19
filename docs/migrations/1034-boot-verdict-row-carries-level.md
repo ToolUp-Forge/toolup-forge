@@ -1,6 +1,6 @@
 # Migration — the boot verdict's audit row carries the verification level
 
-> **Valid as of the next release (0.54.0 draft).** This page records the release it shipped in; it is not rewritten as the API moves.
+> **Valid as of the next release (0.55.0 draft).** This page records the release it shipped in; it is not rewritten as the API moves.
 
 **Status:** breaking for code that builds `CompositionVerificationRecordedPayload` as a full record literal; additive on the wire. Rows already stored decode unchanged.
 
