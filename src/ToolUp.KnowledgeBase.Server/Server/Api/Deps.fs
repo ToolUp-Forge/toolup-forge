@@ -13,6 +13,7 @@ open ToolUp.Platform.Config.TeamManagement
 open ToolUp.RAG.IngestionTypes
 open SharedTypes
 open KnowledgeBase.ServerJsonHelpers
+open KnowledgeBase.ServerKnowledgeCatalogStore
 open KnowledgeBase.ServerIndexStorage
 open KnowledgeBase.ServerInventory
 open KnowledgeBase.ServerIngestionObserver
@@ -147,6 +148,33 @@ type KnowledgeApiDeps = {
 }
 
 module KnowledgeApiDeps =
+
+    let private catalogStoreBindings =
+        System.Runtime.CompilerServices.ConditionalWeakTable<KnowledgeApiDeps, IKnowledgeCatalogStore>()
+
+    /// Return the `IKnowledgeCatalogStore` bound to `deps` (resolved from DI
+    /// when composed, or attached via `withCatalogStore`), falling back to the
+    /// default JSON-blob `BlobKnowledgeCatalogStore` over `deps.Storage`.
+    let catalogStore (deps: KnowledgeApiDeps) : IKnowledgeCatalogStore =
+        match catalogStoreBindings.TryGetValue deps with
+        | true, store -> store
+        | false, _ -> BlobKnowledgeCatalogStore.forStorage deps.Storage
+
+    /// Return a copy of `deps` bound to `store` without changing the public
+    /// `KnowledgeApiDeps` record constructor.
+    let withCatalogStore (store: IKnowledgeCatalogStore) (deps: KnowledgeApiDeps) : KnowledgeApiDeps =
+        let copy = { deps with Storage = deps.Storage }
+        catalogStoreBindings.AddOrUpdate(copy, store)
+        copy
+
+    /// Copy any explicit `IKnowledgeCatalogStore` binding from `source` onto
+    /// `target` (used when cloning `KnowledgeApiDeps` with record-update syntax).
+    let inheritCatalogStore (source: KnowledgeApiDeps) (target: KnowledgeApiDeps) : KnowledgeApiDeps =
+        match catalogStoreBindings.TryGetValue source with
+        | true, store -> catalogStoreBindings.AddOrUpdate(target, store)
+        | false, _ -> ()
+
+        target
 
     /// Resolve all DI values + build the four local closures, given the
     /// service provider and the caller's already-extracted identity.
@@ -303,8 +331,14 @@ module KnowledgeApiDeps =
             ServiceComposition.tryService<AccessContext> services
             |> Option.defaultWith (fun () -> AccessContext.unresolved "Deps")
 
+        let resolvedCatalog = ServiceComposition.tryService<IKnowledgeCatalogStore> services
+
+        let effectiveCatalog =
+            resolvedCatalog
+            |> Option.defaultWith (fun () -> BlobKnowledgeCatalogStore.forStorage storage)
+
         let publishInventory () =
-            publishInventoryUpdate storage notifications logger userId scope.Container
+            publishInventoryUpdateWithCatalog effectiveCatalog storage notifications logger userId scope.Container
 
         let ensureContextWriteAllowed () : Async<Result<unit, string>> = async {
             match accessContext.Subject with
@@ -324,7 +358,7 @@ module KnowledgeApiDeps =
             | _ -> return Ok()
         }
 
-        {
+        let deps = {
             Storage = storage
             Queue = queue
             OcrProvider = ocrProvider
@@ -360,6 +394,12 @@ module KnowledgeApiDeps =
                 |> Option.map (fun gate -> gate, factScope)
             UrlFetcher = ServiceComposition.tryService<KnowledgeBase.ServerBulkImport.IUrlContentFetcher> services
         }
+
+        match resolvedCatalog with
+        | Some catalog -> catalogStoreBindings.AddOrUpdate(deps, catalog)
+        | None -> ()
+
+        deps
 
     /// Resolve all DI values + build the four local closures for the
     /// current request. Mirrors the original `knowledgeApi` prelude
@@ -412,10 +452,10 @@ module EnqueueRefused =
 /// document no chunk callback will settle.
 module KnowledgeIngest =
 
-    /// The attempt store over the request's storage, announcing through its
-    /// notification channel.
+    /// The attempt store over the request's storage and catalog, announcing
+    /// through its notification channel.
     let attempts (deps: KnowledgeApiDeps) : KnowledgeAttemptStore =
-        KnowledgeAttemptStore(deps.Storage, Some deps.Notifications, deps.Logger)
+        KnowledgeAttemptStore(deps.Storage, KnowledgeApiDeps.catalogStore deps, Some deps.Notifications, deps.Logger)
 
     /// Settle `docId` in the request's scope at `status` and announce it to
     /// the requesting user.

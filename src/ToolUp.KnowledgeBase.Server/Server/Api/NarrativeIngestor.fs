@@ -11,20 +11,20 @@ open SharedTypes
 open KnowledgeBase.ServerApiDeps
 open ToolUp.Platform.Infra
 
-// ─── The programmatic narrative-commit door (Phase 707) ──────────────
+// ─── The programmatic narrative-commit door ──────────────────────────
 //
 // `INarrativeIngestor` (declared in `ToolUp.Platform.Server`) implemented
 // over the ordinary ingestion path. This is deliberately the thinnest
 // possible adapter: it builds the same `KnowledgeApiDeps` the request
 // path builds — from the same DI container, with the scope and principal
 // handed in rather than read off an `HttpContext` — and calls the same
-// `ingestNarrative`.
+// `ingestNarrative` (which routes through the composed `IKnowledgeCatalogStore`).
 //
 // **Everything that makes the interactive commit safe therefore applies
-// here unchanged**, because it is the same function: the Phase 525.D
+// here unchanged**, because it is the same function: the
 // disclosure egress check refuses a document citing facts the acting
 // principal may not publish, the provenance dedup collapses repeated
-// commits onto one document, the Phase 521.D chunk metadata stamps the
+// commits onto one document, the chunk metadata stamps the
 // cited fact ids, and the overwrite path sheds the orphan chunk tail.
 // The temptation on a background path is to reach past the API for the
 // storage and the vector store directly, and that is exactly how two
@@ -96,7 +96,7 @@ type KnowledgeNarrativeIngestor(services: IServiceProvider) =
                                             existing.FileName
                                     )
                             // The one `IngestFailed` the path produces is
-                            // the Phase 525.D disclosure refusal, which
+                            // the disclosure refusal, which
                             // names the offending fact refs and their
                             // policies and never their values. It is an
                             // ordinary outcome, not a fault.

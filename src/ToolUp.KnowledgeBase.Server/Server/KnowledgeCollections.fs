@@ -336,14 +336,16 @@ module KnowledgeCollection =
     /// longer matches its declaration, or that the deployment's upload policy
     /// refuses, raises `KnowledgeCollectionRefusedException`.
     let ingest (deps: KnowledgeApiDeps) (files: VerifiedCollectionFile list) : Async<CollectionIngestOutcome list> = async {
-        let deps = {
-            deps with
-                Policies = {
-                    deps.Policies with
-                        Dedup = true
-                        Versioning = false
-                }
-        }
+        let deps =
+            {
+                deps with
+                    Policies = {
+                        deps.Policies with
+                            Dedup = true
+                            Versioning = false
+                    }
+            }
+            |> KnowledgeApiDeps.inheritCatalogStore deps
 
         let outcomes = ResizeArray()
 
@@ -367,7 +369,7 @@ module KnowledgeCollection =
 
             let hex = actual.Substring("sha256:".Length)
 
-            let! index = loadIndex deps.Storage deps.Scope.Container
+            let! index = (KnowledgeApiDeps.catalogStore deps).ListDocuments deps.Scope.Container
 
             let existing =
                 match index with
@@ -378,7 +380,7 @@ module KnowledgeCollection =
                             sprintf
                                 "knowledge collection '%s': the knowledge index could not be read: %s"
                                 verified.CollectionId
-                                (IndexReadError.describe error)
+                                (KnowledgeBase.ServerKnowledgeCatalogStore.CatalogReadError.describe error)
                         ]
                     )
 

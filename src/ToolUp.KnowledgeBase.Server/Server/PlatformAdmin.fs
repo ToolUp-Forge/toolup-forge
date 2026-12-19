@@ -68,12 +68,14 @@ let private platformScope: StorageScope = {
 /// rebuild rewires scope-dependent closures so reads / writes target
 /// `_platform` even though the request's resolved scope is the caller's
 /// team / user scope.
-let private platformDeps (baseDeps: KnowledgeApiDeps) : KnowledgeApiDeps = {
-    baseDeps with
-        Scope = platformScope
-        VectorScope = VectorScope.Platform
-        PublishInventory = fun () -> async { return () }
-}
+let private platformDeps (baseDeps: KnowledgeApiDeps) : KnowledgeApiDeps =
+    {
+        baseDeps with
+            Scope = platformScope
+            VectorScope = VectorScope.Platform
+            PublishInventory = fun () -> async { return () }
+    }
+    |> KnowledgeApiDeps.inheritCatalogStore baseDeps
 
 /// Resolve `IAuditLog` from DI for audit emission on Platform KB
 /// mutations. Returns `None` when the audit-log substrate isn't

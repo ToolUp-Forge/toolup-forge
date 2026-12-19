@@ -9,6 +9,7 @@ open KnowledgeBase.ServerKnowledgeAuditEvents
 open ToolUp.Platform.BlobStorage
 open ToolUp.Platform.VectorKnowledgeTypes
 open SharedTypes
+open KnowledgeBase.ServerKnowledgeCatalogStore
 open KnowledgeBase.ServerIndexStorage
 open KnowledgeBase.ServerIngestionObserver
 open ToolUp.Platform.Infra
@@ -135,13 +136,13 @@ let vectorScopeOf (container: string) : VectorScope =
 let private contentHashIndex (storage: IBlobStorage) (container: string) : SecondaryIndex.BlobIndex<string, string> =
     SecondaryIndex.BlobIndex.create storage container "_platform/kb-content-hash" id id Some
 
-/// Sweep one scope: purge every document past `policy.MaxAge` whose
-/// source kind is in scope, through the Phase 115 deletion fan-out, and
-/// emit one `KnowledgeDocumentsPurged` audit row when anything was
-/// removed. Idempotent — a second run finds nothing expired and is a
-/// no-op. `now` is a parameter rather than a `DateTimeOffset.UtcNow`
-/// read so the selection is testable without waiting.
-let sweepScope
+/// Sweep one scope using an explicit `IKnowledgeCatalogStore`: purge every
+/// document past `policy.MaxAge` whose source kind is in scope through the
+/// deletion fan-out, remove its raw binary original from `storage`, purge its
+/// catalog head and lineage records from `catalog`, and emit one
+/// `KnowledgeDocumentsPurged` audit row when anything was removed.
+let sweepScopeWithCatalog
+    (catalog: IKnowledgeCatalogStore)
     (storage: IBlobStorage)
     (lifecycle: IIndexLifecycle.IIndexLifecycle option)
     (auditLog: IAuditLog)
@@ -160,11 +161,11 @@ let sweepScope
         if KnowledgeRetentionPolicy.isInert policy then
             return RetentionSweepReport.noOp scopeId container 0
         else
-            match! loadIndex storage container with
+            match! catalog.ListDocuments container with
             | Error error ->
                 return {
                     RetentionSweepReport.noOp scopeId container 0 with
-                        Failures = [ IndexReadError.describe error ]
+                        Failures = [ CatalogReadError.describe error ]
                 }
             | Ok index ->
                 let expired = KnowledgeRetentionPolicy.selectExpired now policy index
@@ -281,12 +282,10 @@ let sweepScope
                     let purgedIds = purgedDocs |> List.map _.Id
 
                     if not purgedIds.IsEmpty then
-                        // The purged entries are removed from the index
-                        // as it stands at the write, through the guarded writer.
-                        // The snapshot read at the top of the sweep is stale by now:
-                        // writing it back dropped every document uploaded while the
-                        // fan-out ran.
-                        do! removeIndexEntries storage container purgedIds
+                        // The purged entries are removed from the catalog as it
+                        // stands at the write, so any document added while the
+                        // fan-out ran survives intact.
+                        let! _ = catalog.PurgeDocuments(container, purgedIds)
                         KnowledgeBase.ServerInventory.invalidateInventoryCache container
 
                     let reclaimed = purgedDocs |> List.sumBy _.SizeBytes
@@ -336,6 +335,27 @@ let sweepScope
                     }
     }
 
+/// Sweep one scope using the default blob-backed `IKnowledgeCatalogStore` over
+/// `storage`. Idempotent — a second run finds nothing expired and is a no-op.
+let sweepScope
+    (storage: IBlobStorage)
+    (lifecycle: IIndexLifecycle.IIndexLifecycle option)
+    (auditLog: IAuditLog)
+    (logger: ILogger)
+    (now: DateTimeOffset)
+    (policy: KnowledgeRetentionPolicy)
+    (scopeId: string)
+    : Async<RetentionSweepReport> =
+    sweepScopeWithCatalog
+        (BlobKnowledgeCatalogStore.forStorage storage)
+        storage
+        lifecycle
+        auditLog
+        logger
+        now
+        policy
+        scopeId
+
 /// Handler name the sweep job registers under. Namespaced against the
 /// companion so it cannot clash with a consumer module's own handlers.
 [<Literal>]
@@ -375,8 +395,21 @@ type RetentionSweepJobHandler(services: IServiceProvider, policy: KnowledgeReten
 
                 let auditLog = ToolUp.Platform.Config.Background.resolveAuditLog services
 
+                let catalog =
+                    ServiceComposition.tryService<IKnowledgeCatalogStore> services
+                    |> Option.defaultWith (fun () -> BlobKnowledgeCatalogStore.forStorage storage)
+
                 try
-                    let! report = sweepScope storage lifecycle auditLog logger DateTimeOffset.UtcNow policy ctx.ScopeId
+                    let! report =
+                        sweepScopeWithCatalog
+                            catalog
+                            storage
+                            lifecycle
+                            auditLog
+                            logger
+                            DateTimeOffset.UtcNow
+                            policy
+                            ctx.ScopeId
 
                     if RetentionSweepReport.isClean report then
                         return Success
