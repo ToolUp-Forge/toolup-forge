@@ -1341,6 +1341,115 @@
         "document": "proofs/README.md"
       },
       "reason": "What Phase 955 named as the trigger - a release in which every model's Custard project builds as generated - arrived with v2026.10.11, and with it the route Phase 955 stayed on was removed, so staying was not an option the pinned prover offered. What the move cost: every host bridge rewritten for Custard's spellings (one-constructor inductives as records, one-field records collapsed, unit thunks eta-expanded, module-qualified names kept by --custard_split), Prims.int as bigint on the Fable host, and one model respelling. What it bought: 759 lines of this repository's own layout parser and two hand-written Prims shims leave the trusted base; the support library the Fable host compiles against is derived from the generated one rather than written; and the eight models and the array ring are on one route, one extractor and one run. Phase 955's measurement and reasons are kept in proofs/README.md as the record of why the move waited one release."
+    },
+    {
+      "id": "retrieval-algebra-rrf-total-order-invariant",
+      "level": "proved",
+      "claim": "For any strict total ordinal string comparator, any positive RRF constant, and any permutation of rank-tagged candidate hits with distinct (leg_order, rank) positions, fuse_ranked_hits returns the exact same ordered list of (Scope, ChunkId, payload) with rationally-equal RRF scores matching the independent specifications sum_rrf_for_key and best_hit_for_key. In addition, sort_rrf over any permutation of distinct-key entries returns a structurally identical list.",
+      "evidence": {
+        "theorem": "rrf_total_order_invariant",
+        "model": "proofs/RetrievalAlgebra.fst",
+        "prover": "proofs/fstar-pin.json",
+        "supporting": [
+          "rrf_sort_permutation_invariant",
+          "sum_rrf_perm",
+          "best_hit_perm",
+          "sorted_unique"
+        ],
+        "headroom": "slowest query across RetrievalAlgebra.fst: min_max_in_unit_interval goal 7 used 1.992/60 rlimit (3.3%, 30.1x headroom, 0.73s); sum_rrf_perm goal 10 used 1.494/60 rlimit (2.5%, 40.2x headroom, 0.78s) under --quake 3",
+        "premise": "conditional on is_str_total_order cmp_str and distinct_hit_positions h1 (and no_dup_keys xs for rrf_sort_permutation_invariant); rank-tagged hits fix each leg's ranking before permutation"
+      }
+    },
+    {
+      "id": "retrieval-algebra-prefilter-pushdown",
+      "level": "proved",
+      "claim": "For any strict total ordinal string comparator, per-candidate admission predicate, corpus in retriever ranking order, and target k, doubling widening retrieval (widened_prefilter) returns only admitted candidates and equals filtering the unbounded corpus and taking top-k (==); filtering commutes with strict total score sorting (filter_commutes_with_sort); and prefilter_eligible_sound guarantees every returned candidate satisfies scope, required metadata, origin filter, derived-citation disclosure (fail-closed on missing or malformed citations), and audience admission. Post-top-k filtering is proved sound yet constructively incomplete via post_filter_incomplete_witness.",
+      "evidence": {
+        "theorem": "prefilter_pushdown_sound_and_complete",
+        "model": "proofs/RetrievalAlgebra.fst",
+        "prover": "proofs/fstar-pin.json",
+        "supporting": [
+          "widen_from_eq_prefilter",
+          "filter_commutes_with_sort",
+          "prefilter_eligible_sound",
+          "post_filter_sound",
+          "post_filter_incomplete_witness"
+        ],
+        "premise": "conditional on is_str_total_order cmp_str; runtime Int32.MaxValue/2 widening cap is outside the unbounded nat model"
+      }
+    },
+    {
+      "id": "retrieval-algebra-score-noninterference",
+      "level": "proved",
+      "claim": "When admission runs ahead of widening, RRF fusion, exact rational min-max normalisation, boost, MinScore, and TopK, two dense/sparse corpora with identical admitted subsequences produce the identical scored_pool (space, unit, IDs, order, normalised/boosted scores, and dense similarity). Inserting, deleting, or score-independently rescoring any inadmissible chunk leaves the admitted subsequence (and after sorting) identical. Post-normalisation admission is constructively refuted by post_normalise_interferes_witness, where adding one high-scoring inadmissible chunk depresses an admitted chunk from 1 to 0 and drops it below MinScore = 1/2.",
+      "evidence": {
+        "theorem": "score_normalisation_noninterference",
+        "model": "proofs/RetrievalAlgebra.fst",
+        "prover": "proofs/fstar-pin.json",
+        "supporting": [
+          "insert_inadmissible_invisible",
+          "delete_inadmissible_invisible",
+          "rescore_inadmissible_invisible",
+          "min_max_in_unit_interval",
+          "post_normalise_interferes_witness"
+        ],
+        "premise": "conditional on filter_list admit dense1 == filter_list admit dense2 and filter_list admit sparse1 == filter_list admit sparse2 (and score-independent inadmissibility for rescore_inadmissible_invisible)"
+      }
+    },
+    {
+      "id": "retrieval-algebra-agrees-with-shipped-code",
+      "level": "tested",
+      "claim": "The extracted RetrievalAlgebra Custard oracle and production RetrievalPipeline (plus its internal exact-rational RetrievalAlgebraKernel) agree over linked ToolUp.RAG.Evaluation fixtures (eval-filtered.json, platform-readme.json) and adversarial multi-scope pools spanning Platform, Deployment, Team, and User scopes: permuted RRF fusion and sort, slice and derived-citation disclosure eligibility, widening vs IFilteredRetrievalStore pushdown, min-max normalisation, boosts, adaptive-K, MinScore, merge strategies, and DenseSimilarity. A committed go-red mutant reusing RetrievalAdmission.admitting fails on both recall starvation and MinScore perturbation, and the differential catches a post-normalisation mutant oracle.",
+      "evidence": {
+        "family": "RetrievalAlgebra - the proved retrieval algebra as oracle",
+        "host": "src/ToolUp.Platform.Tests/InProcess/RetrievalAlgebraDifferentialTests.fs",
+        "cases": [
+          "rrf fusion and sort agree with the Custard oracle under permuted enumeration order",
+          "eval fixtures match the Custard pre-filter, normalisation, and merge oracle",
+          "derived-citation disclosure predicate matches the Custard oracle",
+          "pipeline pushdown, widening, boost, and noninterference match the Custard oracle",
+          "adaptive-K and MinScore gate match the Custard oracle",
+          "go-red mutant catches post-normalisation RetrievalAdmission on recall starvation and MinScore perturbation"
+        ],
+        "runner": "proofs/check.ps1 step 7, which reads this family's case names from this registry and fails by name on one that stops running"
+      }
+    },
+    {
+      "id": "retrieval-algebra-host-string-order-and-predicates",
+      "level": "assumed",
+      "claim": "Ordinal string comparison (String.CompareOrdinal) satisfies the strict total order laws is_str_total_order, and caller-supplied IRetrievalAdmission.Admit implementations are pure per-candidate predicates independent of which other matches share a batch.",
+      "evidence": {
+        "assumption": "String.CompareOrdinal is a strict total order and IRetrievalAdmission.Admit evaluates each candidate independently of its batch",
+        "source": "src/ToolUp.RAG.Server/Server/RetrievalAdmission.fs"
+      },
+      "mitigation": "the IRetrievalAdmission XML contract states per-match batch independence, and the differential pack exercises permuted batches and all four VectorScope constructors against String.CompareOrdinal"
+    },
+    {
+      "id": "retrieval-algebra-hnsw-not-covered",
+      "level": "policy",
+      "claim": "HNSW approximate nearest-neighbour graph traversal and its recall behaviour under selective WHERE filters are not covered by RetrievalAlgebra.fst.",
+      "evidence": {
+        "document": "proofs/README.md"
+      },
+      "reason": "not covered: RetrievalAlgebra.fst models exact candidate lists emitted by retrieval legs, widening, fusion, normalisation, and truncation; approximate HNSW graph traversal depends on mutable graph topology, ef_search, and iterative-scan heuristics outside the pure algebra"
+    },
+    {
+      "id": "retrieval-algebra-neural-reranker-not-covered",
+      "level": "policy",
+      "claim": "Neural cross-encoder reranker weights, calibration, and scoring functions (IReranker) are not covered by RetrievalAlgebra.fst.",
+      "evidence": {
+        "document": "proofs/README.md"
+      },
+      "reason": "not covered: IReranker promises an ordering on an uncalibrated scale rather than an algebraic formula; the proof covers pre-rerank admission, RRF fusion, fused-pool exact normalisation, boost unit computation, MinScore, and truncation, leaving reranker internals outside the model"
+    },
+    {
+      "id": "retrieval-algebra-runtime-float-and-widening-cap",
+      "level": "policy",
+      "claim": "The runtime Int32.MaxValue/2 widening cap and IEEE-754 float projection of final normalised/boosted scores are outside the exact unbounded rational F* model.",
+      "evidence": {
+        "document": "proofs/README.md"
+      },
+      "reason": "not covered: F* models unbounded nat widening and exact bigint rationals; RetrievalPipeline keeps exact rationals through fused-pool normalisation and projects to IEEE-754 float only when emitting VectorMatch.Score, and caps page doubling below Int32.MaxValue/2 to avoid signed integer overflow"
     }
   ]
 }
