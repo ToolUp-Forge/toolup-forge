@@ -3051,8 +3051,10 @@ ToolUp.Platform.CompositionInspectorMessages.Subjects : System.String { get }
 ToolUp.Platform.CompositionInspectorMessages.SurfacesTitle : System.String { get }
 ToolUp.Platform.CompositionInspectorMessages.Tools : System.String { get }
 ToolUp.Platform.CompositionVerificationRecordedPayload (class)
-ToolUp.Platform.CompositionVerificationRecordedPayload..ctor(System.String, System.String, System.String, System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String, System.DateTimeOffset)
+ToolUp.Platform.CompositionVerificationRecordedPayload..ctor(System.String, System.String, System.String, System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], System.DateTimeOffset)
 ToolUp.Platform.CompositionVerificationRecordedPayload.Findings : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Platform.CompositionVerificationRecordedPayload.Level : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Platform.CompositionVerificationRecordedPayload.LevelProvenance : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Platform.CompositionVerificationRecordedPayload.OccurredAt : System.DateTimeOffset { get }
 ToolUp.Platform.CompositionVerificationRecordedPayload.Policy : System.String { get }
 ToolUp.Platform.CompositionVerificationRecordedPayload.Profile : System.String { get }
