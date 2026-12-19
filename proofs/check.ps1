@@ -165,6 +165,12 @@ $modules = @(
         HostList     = "ToolUp.Platform.Tests.Phase 795 - the proved taint flow as oracle"
         HostSubject  = "the two-party fixtures and the generated pipelines"
     }
+    @{
+        Name         = "RetrievalAlgebra"
+        Source       = "RetrievalAlgebra.fst"
+        HostList     = "ToolUp.Platform.Tests.RetrievalAlgebra - the proved retrieval algebra as oracle"
+        HostSubject  = "evaluation fixtures and adversarial multi-collection pools"
+    }
 )
 
 # What one run of Custard writes besides the modules: the support

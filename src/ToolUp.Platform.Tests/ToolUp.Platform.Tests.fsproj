@@ -404,6 +404,7 @@
         <Compile Include="InProcess\ToolEffectEnvelopeTests.fs" />
         <Compile Include="InProcess\ToolGateProofOracleTests.fs" />
         <Compile Include="InProcess\TaintFlowProofOracleTests.fs" />
+        <Compile Include="InProcess\RetrievalAlgebraDifferentialTests.fs" />
         <Compile Include="InProcess\FactClauseFeederTests.fs" />
         <Compile Include="InProcess\RagFactTierTests.fs" />
         <Compile Include="InProcess\GroundedNarrativeTests.fs" />
@@ -737,6 +738,12 @@
     <ItemGroup>
         <None Include="..\ToolUp.RAG.Evaluation\fixtures\eval-mixed-dim.json"
               Link="fixtures\eval-mixed-dim.json"
+              CopyToOutputDirectory="PreserveNewest" />
+        <None Include="..\ToolUp.RAG.Evaluation\fixtures\eval-filtered.json"
+              Link="fixtures\eval-filtered.json"
+              CopyToOutputDirectory="PreserveNewest" />
+        <None Include="..\ToolUp.RAG.Evaluation\fixtures\platform-readme.json"
+              Link="fixtures\platform-readme.json"
               CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
     <!-- The published SPDX 2.3 / CycloneDX 1.6 JSON schemas,

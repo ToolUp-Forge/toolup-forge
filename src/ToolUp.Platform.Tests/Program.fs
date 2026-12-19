@@ -714,6 +714,7 @@ let private registeredTests =
         ToolEffectEnvelopeTests.tests
         ToolGateProofOracleTests.tests
         TaintFlowProofOracleTests.tests
+        RetrievalAlgebraDifferentialTests.tests
         MetricsHistoryFlusherTests.tests
         ConversationRetentionTests.tests
         ReportingAIToolsTests.tests
