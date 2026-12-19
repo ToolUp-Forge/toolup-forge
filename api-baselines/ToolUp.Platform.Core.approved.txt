@@ -3436,7 +3436,7 @@ ToolUp.Platform.ConfigKeys+Names.calDavUrl : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.calDavUsername : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.columnMapping : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.componentConfigPrefix : System.String (literal)
-ToolUp.Platform.ConfigKeys+Names.compositionHotSwap : System.String (literal)
+ToolUp.Platform.ConfigKeys+Names.compositionHotSwap : System.String { get }
 ToolUp.Platform.ConfigKeys+Names.computeBudget : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.configDriftDetection : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.configFile : System.String (literal)

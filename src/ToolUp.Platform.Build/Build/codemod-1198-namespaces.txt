@@ -194,7 +194,6 @@ case ToolUp.Platform EdgePurgeMetered ToolUp.Platform.Infra
 case ToolUp.Platform EdgePurgeUnmetered ToolUp.Platform.Infra
 case ToolUp.Platform EmptyBatch ToolUp.Platform.Infra
 case ToolUp.Platform EmptyLabel ToolUp.Platform.Infra
-case ToolUp.Platform EnabledHotSwap ToolUp.Platform.Compose
 case ToolUp.Platform Enforced ToolUp.Platform.Compose
 case ToolUp.Platform EnvelopeMalformed ToolUp.Platform.Audit
 case ToolUp.Platform EnvelopePayloadTypeMismatch ToolUp.Platform.Audit
@@ -365,7 +364,6 @@ case ToolUp.Platform NoComparableMetrics ToolUp.Platform.Infra
 case ToolUp.Platform NoCredential ToolUp.Platform.Infra
 case ToolUp.Platform NoCurrentArtifact ToolUp.Platform.Infra
 case ToolUp.Platform NoEvidenceChainWalker ToolUp.Platform.Audit
-case ToolUp.Platform NoHotSwap ToolUp.Platform.Compose
 case ToolUp.Platform NoOps ToolUp.Platform.Compose
 case ToolUp.Platform NoReaderComposed ToolUp.Platform.Infra
 case ToolUp.Platform NoRecordedSpec ToolUp.Platform.Jobs
@@ -1343,7 +1341,6 @@ type ToolUp.Platform HostingControlState ToolUp.Platform.Compose
 type ToolUp.Platform HostingObservation ToolUp.Platform.Compose
 type ToolUp.Platform HostingRow ToolUp.Platform.Compose
 type ToolUp.Platform HotSwapEvent ToolUp.Platform.Compose
-type ToolUp.Platform HotSwapMode ToolUp.Platform.Compose
 type ToolUp.Platform HotSwapOutcome ToolUp.Platform.Compose
 type ToolUp.Platform HttpBodyBinding ToolUp.Remoting.Server.Http
 type ToolUp.Platform IArtifactProvenanceSource ToolUp.Platform.Infra
