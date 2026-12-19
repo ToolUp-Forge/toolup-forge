@@ -320,8 +320,7 @@ let createWithDataSource
     : PostgresEmbeddingCache =
     validateOrFail options
 
-    let extVersion =
-        reconcileEmbeddingCache dataSource options |> Async.RunSynchronously
+    let extVersion = reconcileEmbeddingCacheSync dataSource options
 
     new PostgresEmbeddingCache(dataSource, options, extVersion, false)
 
@@ -341,8 +340,7 @@ let create (connectionString: string) (options: PostgresEmbeddingCacheOptions) :
             fail (sprintf "[KnowledgeStore] The connection string could not be parsed: %s" ex.Message)
 
     try
-        let extVersion =
-            reconcileEmbeddingCache dataSource options |> Async.RunSynchronously
+        let extVersion = reconcileEmbeddingCacheSync dataSource options
 
         new PostgresEmbeddingCache(dataSource, options, extVersion, true)
     with _ ->

@@ -522,6 +522,16 @@ let private scalar (dataSource: NpgsqlDataSource) (sql: string) (bind: NpgsqlCom
         | v -> Some v
 }
 
+let private scalarSync (dataSource: NpgsqlDataSource) (sql: string) (bind: NpgsqlCommand -> unit) =
+    use cmd = dataSource.CreateCommand sql
+    bind cmd
+    let value = cmd.ExecuteScalar()
+
+    match value with
+    | null -> None
+    | v when v = box DBNull.Value -> None
+    | v -> Some v
+
 let private param (name: string) (value: obj) (cmd: NpgsqlCommand) =
     cmd.Parameters.AddWithValue(name, value) |> ignore
 
@@ -841,3 +851,139 @@ let reconcileEmbeddingCache (dataSource: NpgsqlDataSource) (o: PostgresEmbedding
 
         return v
 }
+
+let internal reconcileQueueSync (dataSource: NpgsqlDataSource) (o: PostgresIngestionQueueOptions) : unit =
+    try
+        scalarSync dataSource "SELECT 1" ignore |> ignore
+    with ex ->
+        fail (
+            sprintf
+                "[KnowledgeStore] Cannot reach the configured PostgreSQL database: %s. Check the connection string, network reachability and credentials."
+                ex.Message
+        )
+
+    match o.SchemaMode with
+    | AutoMigrate ->
+        use conn = dataSource.OpenConnection()
+        use tx = conn.BeginTransaction()
+
+        let exec (sql: string) (bind: NpgsqlCommand -> unit) =
+            use cmd = new NpgsqlCommand(sql, conn, tx)
+            cmd.CommandTimeout <- 0
+            bind cmd
+            cmd.ExecuteNonQuery() |> ignore
+
+        let statement sql =
+            try
+                exec sql ignore
+            with ex ->
+                fail (
+                    sprintf
+                        "[KnowledgeStore] Queue schema migration failed on `%s`: %s. Grant this role DDL rights, or provision the schema out of band and compose with SchemaMode = VerifyOnly."
+                        ((sql.Split '\n').[0])
+                        ex.Message
+                )
+
+        exec Ddl.MigrationLock (param "lock_key" ("toolup-kb-queue:" + o.TableName))
+        statement (Ddl.ingestionQueueTable o)
+
+        for index in Ddl.ingestionQueueIndexes o do
+            statement index
+
+        tx.Commit()
+    | VerifyOnly ->
+        let present = scalarSync dataSource Probe.TablePresent (param "table" o.TableName)
+
+        if present <> Some(box true) then
+            fail (
+                sprintf
+                    "[KnowledgeStore] Table '%s' does not exist and SchemaMode = VerifyOnly. Provision it with the DDL, or compose with SchemaMode = AutoMigrate."
+                    o.TableName
+            )
+
+let internal reconcileEmbeddingCacheSync (dataSource: NpgsqlDataSource) (o: PostgresEmbeddingCacheOptions) : string =
+    try
+        scalarSync dataSource "SELECT 1" ignore |> ignore
+    with ex ->
+        fail (
+            sprintf
+                "[KnowledgeStore] Cannot reach the configured PostgreSQL database: %s. Check the connection string, network reachability and credentials."
+                ex.Message
+        )
+
+    match o.SchemaMode with
+    | AutoMigrate ->
+        use conn = dataSource.OpenConnection()
+        use tx = conn.BeginTransaction()
+
+        let exec (sql: string) (bind: NpgsqlCommand -> unit) =
+            use cmd = new NpgsqlCommand(sql, conn, tx)
+            cmd.CommandTimeout <- 0
+            bind cmd
+            cmd.ExecuteNonQuery() |> ignore
+
+        let statement sql =
+            try
+                exec sql ignore
+            with ex ->
+                fail (
+                    sprintf
+                        "[KnowledgeStore] Embedding cache schema migration failed on `%s`: %s. Grant this role DDL rights (and the right to create the vector extension), or provision the schema out of band and compose with SchemaMode = VerifyOnly."
+                        ((sql.Split '\n').[0])
+                        ex.Message
+                )
+
+        exec Ddl.MigrationLock (param "lock_key" ("toolup-embedding-cache:" + o.TableName))
+        statement Ddl.CreateExtension
+        statement (Ddl.embeddingCacheTable o)
+
+        for index in Ddl.embeddingCacheIndexes o do
+            statement index
+
+        tx.Commit()
+    | VerifyOnly ->
+        let present = scalarSync dataSource Probe.TablePresent (param "table" o.TableName)
+
+        if present <> Some(box true) then
+            fail (
+                sprintf
+                    "[KnowledgeStore] Table '%s' does not exist and SchemaMode = VerifyOnly. Provision it with the DDL, or compose with SchemaMode = AutoMigrate."
+                    o.TableName
+            )
+
+    let version =
+        scalarSync dataSource Probe.ExtensionVersion ignore |> Option.map string
+
+    match version with
+    | None ->
+        fail
+            "[KnowledgeStore] The pgvector extension is not installed in this database. Install it (CREATE EXTENSION vector) or compose with SchemaMode = AutoMigrate and a role that may create it."
+    | Some v when
+        o.Storage = EmbeddingStorage.Halfvec
+        && not (ExtensionVersion.atLeast ExtensionVersion.halfvecSince (Some v))
+        ->
+        fail (
+            sprintf
+                "[KnowledgeStore] pgvector %s has no halfvec type (it arrived in %O). Upgrade the extension, or compose with Storage = EmbeddingStorage.Vector."
+                v
+                ExtensionVersion.halfvecSince
+        )
+    | Some v ->
+        let columnType =
+            scalarSync dataSource Probe.ColumnType (fun cmd ->
+                param "table" o.TableName cmd
+                param "column" "embedding" cmd)
+
+        let expected = Ddl.embeddingCacheColumnType o.Storage
+        let actual = columnType |> Option.map string
+
+        if actual <> Some expected then
+            fail (
+                sprintf
+                    "[KnowledgeStore] Table '%s' stores its cached embedding as %s; the options ask for %s. Compose with options that match it, or name a new TableName."
+                    o.TableName
+                    (actual |> Option.defaultValue "no column")
+                    expected
+            )
+
+        v

@@ -382,7 +382,7 @@ let createWithDataSource
     (options: PostgresIngestionQueueOptions)
     : PostgresIngestionQueueStore =
     validateOrFail options
-    reconcileQueue dataSource options |> Async.RunSynchronously
+    reconcileQueueSync dataSource options
     new PostgresIngestionQueueStore(dataSource, options, false)
 
 /// Create a queue store over its own `NpgsqlDataSource`, disposed with the store.
@@ -400,7 +400,7 @@ let create (connectionString: string) (options: PostgresIngestionQueueOptions) :
             fail (sprintf "[KnowledgeStore] The connection string could not be parsed: %s" ex.Message)
 
     try
-        reconcileQueue dataSource options |> Async.RunSynchronously
+        reconcileQueueSync dataSource options
         new PostgresIngestionQueueStore(dataSource, options, true)
     with _ ->
         dataSource.Dispose()
