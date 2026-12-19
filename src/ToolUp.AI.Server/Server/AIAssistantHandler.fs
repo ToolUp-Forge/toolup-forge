@@ -1882,11 +1882,18 @@ let aiAssistantApi
             | Some gate when gate.Mode <> AnswerVerifier.AnswerGateOff -> answerTurn turn context messages
             | _ -> async { return AnswerVerifier.AnswerTurn.ofFacts [] }
 
+        let passages =
+            match services.AnswerGate with
+            | Some gate when gate.Mode <> AnswerVerifier.AnswerGateOff ->
+                AnswerVerifier.admittedChunks context.Input.Chunks turn.Contribution.RetrievedSources
+            | _ -> []
+
         return!
-            AnswerVerifier.runVerificationStageForTurn
+            AnswerVerifier.runVerificationStageForTurnWithPassages
                 services.AnswerGate
                 services.MetricRegistry
                 scoped
+                passages
                 content
                 services.MetricsSink
                 services.EventStore

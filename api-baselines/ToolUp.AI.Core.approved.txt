@@ -363,6 +363,7 @@ ToolUp.AI.AdmissionClass.InstructionEcho : ToolUp.AI.AdmissionClass { get }
 ToolUp.AI.AdmissionClass.IsCitableReference : System.Boolean { get }
 ToolUp.AI.AdmissionClass.IsDeclaredComparison : System.Boolean { get }
 ToolUp.AI.AdmissionClass.IsDerivedTotal : System.Boolean { get }
+ToolUp.AI.AdmissionClass.IsDocumentCitation : System.Boolean { get }
 ToolUp.AI.AdmissionClass.IsGroundedValue : System.Boolean { get }
 ToolUp.AI.AdmissionClass.IsInstructionEcho : System.Boolean { get }
 ToolUp.AI.AdmissionClass.IsNotAQuantity : System.Boolean { get }
@@ -375,12 +376,15 @@ ToolUp.AI.AdmissionClass+CitableReference (class)
 ToolUp.AI.AdmissionClass+CitableReference.reference : System.String { get }
 ToolUp.AI.AdmissionClass+DeclaredComparison (class)
 ToolUp.AI.AdmissionClass+DeclaredComparison.comparison : ToolUp.AI.ComparisonKind { get }
+ToolUp.AI.AdmissionClass+DocumentCitation (class)
+ToolUp.AI.AdmissionClass+DocumentCitation.chunkId : System.String { get }
 ToolUp.AI.AdmissionClass+NotAQuantity (class)
 ToolUp.AI.AdmissionClass+NotAQuantity.form : ToolUp.AI.NonQuantityForm { get }
 ToolUp.AI.AdmissionClass+Tags (class)
 ToolUp.AI.AdmissionClass+Tags.CitableReference : System.Int32 (literal)
 ToolUp.AI.AdmissionClass+Tags.DeclaredComparison : System.Int32 (literal)
 ToolUp.AI.AdmissionClass+Tags.DerivedTotal : System.Int32 (literal)
+ToolUp.AI.AdmissionClass+Tags.DocumentCitation : System.Int32 (literal)
 ToolUp.AI.AdmissionClass+Tags.GroundedValue : System.Int32 (literal)
 ToolUp.AI.AdmissionClass+Tags.InstructionEcho : System.Int32 (literal)
 ToolUp.AI.AdmissionClass+Tags.NotAQuantity : System.Int32 (literal)
@@ -417,6 +421,10 @@ ToolUp.AI.AnswerVerification.Numbers : Microsoft.FSharp.Collections.FSharpList`1
 ToolUp.AI.AnswerVerification.Unmatched : System.Int32 { get }
 ToolUp.AI.AnswerVerification.Unverifiable : System.Int32 { get }
 ToolUp.AI.AnswerVerification.Verified : System.Int32 { get }
+ToolUp.AI.AnswerVerificationModule (class)
+ToolUp.AI.AnswerVerificationModule.documentAttributed(ToolUp.AI.AnswerVerification) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.VerifiedNumber]
+ToolUp.AI.AnswerVerificationModule.documentAttributedChunkIds(ToolUp.AI.AnswerVerification) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.AI.AnswerVerificationModule.hasDocumentAttributed(ToolUp.AI.AnswerVerification) : System.Boolean
 ToolUp.AI.ApprovalPrompt (class)
 ToolUp.AI.ApprovalPrompt..ctor(System.String, System.String)
 ToolUp.AI.ApprovalPrompt.Detail : System.String { get }
@@ -809,6 +817,25 @@ ToolUp.AI.NonQuantityForm+Tags.PeriodLabel : System.Int32 (literal)
 ToolUp.AI.NonQuantityForm+Tags.SectionNumber : System.Int32 (literal)
 ToolUp.AI.NonQuantityForm+Tags.TimeOfDay : System.Int32 (literal)
 ToolUp.AI.NonQuantityForm+Tags.YearReference : System.Int32 (literal)
+ToolUp.AI.NumberVerificationClass (class)
+ToolUp.AI.NumberVerificationClass.CalculationVerified : ToolUp.AI.NumberVerificationClass { get }
+ToolUp.AI.NumberVerificationClass.FactVerified : ToolUp.AI.NumberVerificationClass { get }
+ToolUp.AI.NumberVerificationClass.IsCalculationVerified : System.Boolean { get }
+ToolUp.AI.NumberVerificationClass.IsDocumentAttributed : System.Boolean { get }
+ToolUp.AI.NumberVerificationClass.IsFactVerified : System.Boolean { get }
+ToolUp.AI.NumberVerificationClass.IsUnverified : System.Boolean { get }
+ToolUp.AI.NumberVerificationClass.Tag : System.Int32 { get }
+ToolUp.AI.NumberVerificationClass.Unverified : ToolUp.AI.NumberVerificationClass { get }
+ToolUp.AI.NumberVerificationClass+DocumentAttributed (class)
+ToolUp.AI.NumberVerificationClass+DocumentAttributed.chunkId : System.String { get }
+ToolUp.AI.NumberVerificationClass+Tags (class)
+ToolUp.AI.NumberVerificationClass+Tags.CalculationVerified : System.Int32 (literal)
+ToolUp.AI.NumberVerificationClass+Tags.DocumentAttributed : System.Int32 (literal)
+ToolUp.AI.NumberVerificationClass+Tags.FactVerified : System.Int32 (literal)
+ToolUp.AI.NumberVerificationClass+Tags.Unverified : System.Int32 (literal)
+ToolUp.AI.NumberVerificationClassModule (class)
+ToolUp.AI.NumberVerificationClassModule.tryOfAdmission(ToolUp.AI.AdmissionClass) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.NumberVerificationClass]
+ToolUp.AI.NumberVerificationClassModule.tryOfVerifiedNumber(ToolUp.AI.VerifiedNumber) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.NumberVerificationClass]
 ToolUp.AI.NumericVerdict (class)
 ToolUp.AI.NumericVerdict.IsNoFactsInScope : System.Boolean { get }
 ToolUp.AI.NumericVerdict.IsNumberUnmatched : System.Boolean { get }

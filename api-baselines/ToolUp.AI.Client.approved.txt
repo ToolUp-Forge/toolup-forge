@@ -17,6 +17,15 @@ ToolUp.AI.AISlotFillsModule (class)
 ToolUp.AI.AISlotFillsModule.configured(ToolUp.AI.AIAssistantClientBranding) : ToolUp.AI.AISlotFills
 ToolUp.AI.AISlotFillsModule.defaults : ToolUp.AI.AISlotFills { get }
 ToolUp.AI.AISlotFillsModule.empty : ToolUp.AI.AISlotFills { get }
+ToolUp.AI.AnswerProvenanceBadge (class)
+ToolUp.AI.AnswerProvenanceBadge..ctor(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], System.Int32, System.Int32)
+ToolUp.AI.AnswerProvenanceBadge.DocumentAttributedCount : System.Int32 { get }
+ToolUp.AI.AnswerProvenanceBadge.DocumentChunkIds : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.AI.AnswerProvenanceBadge.FactOrCalculationCount : System.Int32 { get }
+ToolUp.AI.AnswerProvenanceBadge.Label : System.String { get }
+ToolUp.AI.AnswerProvenanceBadge.Title : System.String { get }
+ToolUp.AI.AnswerProvenanceBadgeModule (class)
+ToolUp.AI.AnswerProvenanceBadgeModule.tryOfVerification(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.AnswerVerification]) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.AnswerProvenanceBadge]
 ToolUp.AI.Client.AIAssistantUI (class)
 ToolUp.AI.Client.AIAssistantUI.builtIn(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.AIAssistantClientBranding]) : ToolUp.Platform.BuiltIn`2[ToolUp.AI.Client.AIAssistantUI+Model, ToolUp.AI.Client.AIAssistantUI+Msg]
 ToolUp.AI.Client.AIAssistantUI.init() : System.Tuple`2[ToolUp.AI.Client.AIAssistantUI+Model, Microsoft.FSharp.Collections.FSharpList`1[Fuaran.MVU.Step`2[ToolUp.AI.Client.AIAssistantUI+Msg, ToolUp.Platform.RemoteEffect`1[ToolUp.AI.Client.AIAssistantUI+Msg]]]]
