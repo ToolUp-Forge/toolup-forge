@@ -604,8 +604,10 @@ let private loadTombstones (storage: IBlobStorage) (container: string) : Async<T
 
 let private saveTombstones (storage: IBlobStorage) (container: string) (entries: TombstoneEntry list) : Async<unit> = async {
     if entries.IsEmpty then
-        let! _ = storage.Delete(container, tombstonesBlobName)
-        return ()
+        match! storage.Delete(container, tombstonesBlobName) with
+        | Ok() -> return ()
+        | Error err ->
+            indexLogger.Warn(sprintf "[KnowledgeBase] could not clear empty tombstones in '%s': %s" container err)
     else
         let bytes = (toJson entries: string) |> Encoding.UTF8.GetBytes
 
@@ -626,9 +628,19 @@ let private clearTombstonesFor (storage: IBlobStorage) (container: string) (docI
 
 let private deleteSidecarsFor (storage: IBlobStorage) (container: string) (docIds: string list) : Async<unit> = async {
     for docId in docIds do
-        let! _ = storage.Delete(container, versionsBlobName docId)
-        let! _ = storage.Delete(container, chunkHashesBlobName docId)
-        ()
+        match! storage.Delete(container, versionsBlobName docId) with
+        | Ok() -> ()
+        | Error err ->
+            indexLogger.Warn(
+                sprintf "[KnowledgeBase] could not delete versions sidecar for %s in '%s': %s" docId container err
+            )
+
+        match! storage.Delete(container, chunkHashesBlobName docId) with
+        | Ok() -> ()
+        | Error err ->
+            indexLogger.Warn(
+                sprintf "[KnowledgeBase] could not delete chunk-hashes sidecar for %s in '%s': %s" docId container err
+            )
 }
 
 /// Default JSON-blob `IKnowledgeCatalogStore` over `IBlobStorage` (`knowledge/index.json`,
@@ -923,8 +935,19 @@ type BlobKnowledgeCatalogStore(storage: IBlobStorage) =
                     let! tombstones = loadTombstones storage scope
                     let tombIds = tombstones |> List.map _.DocId |> Set.ofList
 
-                    let! _ = storage.Delete(scope, indexBlobName)
-                    let! _ = storage.Delete(scope, tombstonesBlobName)
+                    match! storage.Delete(scope, indexBlobName) with
+                    | Ok() -> ()
+                    | Error err ->
+                        indexLogger.Warn(
+                            sprintf "[KnowledgeBase] EraseScope could not delete index in '%s': %s" scope err
+                        )
+
+                    match! storage.Delete(scope, tombstonesBlobName) with
+                    | Ok() -> ()
+                    | Error err ->
+                        indexLogger.Warn(
+                            sprintf "[KnowledgeBase] EraseScope could not delete tombstones in '%s': %s" scope err
+                        )
 
                     let! blobs = storage.List(scope, "knowledge/")
 
@@ -933,8 +956,16 @@ type BlobKnowledgeCatalogStore(storage: IBlobStorage) =
                             b.EndsWith("/versions.json", StringComparison.Ordinal)
                             || b.EndsWith("/chunk-hashes.json", StringComparison.Ordinal)
                         then
-                            let! _ = storage.Delete(scope, b)
-                            ()
+                            match! storage.Delete(scope, b) with
+                            | Ok() -> ()
+                            | Error err ->
+                                indexLogger.Warn(
+                                    sprintf
+                                        "[KnowledgeBase] EraseScope could not delete sidecar '%s' in '%s': %s"
+                                        b
+                                        scope
+                                        err
+                                )
 
                     return (Set.union liveIds tombIds).Count
                 })
