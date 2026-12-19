@@ -588,12 +588,28 @@ module private ParquetMapping =
             verifyPhysicalSchema declared reader.Schema.DataFields
             |> Result.map (fun () -> declared)
 
+    /// The bytes of a column chunk in the content: from its first page (the
+    /// dictionary page where there is one) for its compressed size.
+    let private chunkRange (chunk: Meta.ColumnChunk) =
+        let meta = chunk.MetaData
+
+        let start =
+            if meta.DictionaryPageOffset.HasValue && meta.DictionaryPageOffset.Value > 0L then
+                min meta.DictionaryPageOffset.Value meta.DataPageOffset
+            else
+                meta.DataPageOffset
+
+        start, int meta.TotalCompressedSize
+
     /// Decode the columns named `names`, in that order, over the rows
     /// `offset` to `offset + count` (clipped at the last row). Only the row
     /// groups the window overlaps are read, and in them only the named
-    /// columns' chunks, each straight into its column's typed array.
+    /// columns' chunks, each straight into its column's typed array. Each
+    /// chunk's bytes are handed to `prefetch` before the reader reads it,
+    /// because the reader parses a page header with synchronous reads.
     let decodeColumns
         (stream: Stream)
+        (prefetch: int64 -> int -> Threading.Tasks.Task<unit>)
         (names: string list)
         (offset: int64)
         (count: int)
@@ -643,7 +659,10 @@ module private ParquetMapping =
 
                             for (index, _), block in List.zip wanted blocks do
                                 if Option.isNone failure then
-                                    let! read = readColumn rowGroup reader.Schema.DataFields[index] block at groupRows
+                                    let field = reader.Schema.DataFields[index]
+                                    let start, length = chunkRange (rowGroup.GetMetadata field)
+                                    do! prefetch start length
+                                    let! read = readColumn rowGroup field block at groupRows
 
                                     match read with
                                     | Error reason -> failure <- Some reason
@@ -666,11 +685,13 @@ module private ParquetMapping =
 
 /// A read-only, seekable stream over bounded range reads of a content blob,
 /// so the Parquet reader fetches the footer and the column chunks it reads
-/// and nothing else. Reads are served from one small read-ahead block, which
-/// keeps the reader's small reads to a handful of range requests while a
-/// narrow column chunk does not drag its neighbours' bytes in with it. A
-/// failed range read raises `IOException`, which the codec returns as an
-/// `Error`.
+/// and nothing else. No thread waits on a fetch: an asynchronous read
+/// fetches a small read-ahead block on a miss, which keeps the reader's small
+/// footer reads to a handful of range requests, and a column chunk is
+/// fetched whole by `Prefetch` before the reader reads it, since the reader
+/// parses a page header with synchronous reads. A synchronous read is served
+/// only from the bytes already fetched; one outside them, or a failed range
+/// read, raises `IOException`, which the codec returns as an `Error`.
 type internal RangedReadStream(readRange: int64 -> int -> Async<Result<byte[], string>>, size: int64) =
     inherit Stream()
 
@@ -680,6 +701,32 @@ type internal RangedReadStream(readRange: int64 -> int -> Async<Result<byte[], s
     let mutable position = 0L
     let mutable blockStart = 0L
     let mutable block: byte[] = [||]
+
+    let holds () =
+        position >= blockStart && position < blockStart + int64 block.Length
+
+    let fetch (start: int64) (length: int) = async {
+        match! readRange start length with
+        | Ok bytes ->
+            blockStart <- start
+            block <- bytes
+        | Error reason -> raise (IOException reason)
+    }
+
+    /// Copy from the fetched bytes at the position into `buffer`; the count
+    /// copied, which is zero when the position is outside them.
+    let copy (buffer: Span<byte>) =
+        if holds () then
+            let from = int (position - blockStart)
+            let n = min buffer.Length (block.Length - from)
+            block.AsSpan(from, n).CopyTo buffer
+            position <- position + int64 n
+            n
+        else
+            0
+
+    /// Fetch the bytes `start` to `start + length` ahead of the reader.
+    member _.Prefetch(start: int64, length: int) = Async.StartAsTask(fetch start length)
 
     override _.CanRead = true
     override _.CanSeek = true
@@ -709,26 +756,39 @@ type internal RangedReadStream(readRange: int64 -> int -> Async<Result<byte[], s
 
     override _.Read(buffer: byte[], offset: int, count: int) =
         let mutable copied = 0
-        let mutable atEnd = false
+        let mutable more = true
 
-        while copied < count && not atEnd && position < size do
-            if position < blockStart || position >= blockStart + int64 block.Length then
-                match readRange position (max (count - copied) BlockSize) |> Async.RunSynchronously with
-                | Ok bytes ->
-                    blockStart <- position
-                    block <- bytes
-                | Error reason -> raise (IOException reason)
+        while more && copied < count && position < size do
+            let n = copy (buffer.AsSpan(offset + copied, count - copied))
 
-            if block.Length = 0 then
-                atEnd <- true
-            else
-                let from = int (position - blockStart)
-                let n = min (count - copied) (block.Length - from)
-                Array.blit block from buffer (offset + copied) n
-                copied <- copied + n
-                position <- position + int64 n
+            if n = 0 then
+                raise (IOException $"no bytes were fetched for a read at {position}")
+
+            copied <- copied + n
+            more <- holds ()
 
         copied
+
+    override _.ReadAsync(buffer: Memory<byte>, cancellationToken: Threading.CancellationToken) =
+        let read = async {
+            let copied = ref 0
+            let atEnd = ref false
+
+            while copied.Value < buffer.Length && not atEnd.Value && position < size do
+                if not (holds ()) then
+                    do! fetch position (max (buffer.Length - copied.Value) BlockSize)
+
+                let n = copy (buffer.Span.Slice copied.Value)
+                atEnd.Value <- (n = 0)
+                copied.Value <- copied.Value + n
+
+            return copied.Value
+        }
+
+        Threading.Tasks.ValueTask<int>(Async.StartAsTask(read, cancellationToken = cancellationToken))
+
+    override this.ReadAsync(buffer: byte[], offset: int, count: int, cancellationToken: Threading.CancellationToken) =
+        this.ReadAsync(Memory(buffer, offset, count), cancellationToken).AsTask()
 
 /// Parquet implementation of the `IDatasetCodec` seam
 /// (`Format = "parquet"`), and of `IColumnarDatasetCodec`: a column read
@@ -819,7 +879,15 @@ type ParquetDatasetCodec() =
         member _.DecodeColumns(readRange, size, columns, offset, count) = async {
             try
                 use stream = new RangedReadStream(readRange, size)
-                return! ParquetMapping.decodeColumns stream columns offset count |> Async.AwaitTask
+
+                return!
+                    ParquetMapping.decodeColumns
+                        stream
+                        (fun start length -> stream.Prefetch(start, length))
+                        columns
+                        offset
+                        count
+                    |> Async.AwaitTask
             with ex ->
                 return Error ex.Message
         }
