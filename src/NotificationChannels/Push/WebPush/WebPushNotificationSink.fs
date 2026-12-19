@@ -14,9 +14,9 @@ open ToolUp.Platform.Compose
 //
 // The Web Push sink. Implements `INotificationSink` over the
 // `WebPush` NuGet package (MIT-licensed; wraps RFC 8030 Web Push
-// protocol with VAPID auth). Activated via
-// `TOOLUP_TRANSACTIONAL_PUSH=webpush` in the reference app composition
-// root.
+// protocol with VAPID auth). Composed with
+// `ServerApp.withTransactionalSink` after construction via
+// `WebPushNotificationSink.create`.
 //
 // **VAPID identity.** Web Push requires a VAPID key pair (subject +
 // public + private key). Public key is shipped to the browser at
@@ -91,7 +91,7 @@ module WebPushSettings =
         let readRequired name =
             match read name with
             | Some v -> v
-            | None -> failwithf "Phase 6f WebPush: env var %s is required" name
+            | None -> failwithf "WebPush: env var %s is required" name
 
         {
             VapidPublicKey = readRequired "WEBPUSH_VAPID_PUBLIC"

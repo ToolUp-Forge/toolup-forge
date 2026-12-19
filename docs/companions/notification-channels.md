@@ -182,11 +182,11 @@ RFC 8030 + VAPID via the `WebPush` NuGet package. Browser-side Service Worker ha
 Setup:
 
 ```bash
-TOOLUP_VAPID_SUBJECT=mailto:admin@example.com
-TOOLUP_VAPID_PUBLIC_KEY=...   # generated once; safe to expose
+WEBPUSH_VAPID_SUBJECT=mailto:admin@example.com
+WEBPUSH_VAPID_PUBLIC=...       # generated once; safe to expose
 ```
 
-Private key in `ISecretStore`, key `VAPID_PRIVATE_KEY`.
+Private key in `ISecretStore`, key `WEBPUSH_VAPID_PRIVATE`.
 
 ```fsharp
 open ToolUp.Platform.NotificationChannels.Push.WebPush

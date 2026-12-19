@@ -7,8 +7,10 @@ Twilio NuGet SDK dependency.
 
 ## Activation
 
+`TwilioSettings.fromEnv ()` reads these; the composition root still
+chooses the sink with `ServerApp.withTransactionalSink`.
+
 ```bash
-TOOLUP_TRANSACTIONAL_SMS=twilio
 TOOLUP_TWILIO_ACCOUNT_SID=AC…
 TOOLUP_TWILIO_FROM=+15555550123  # E.164 or alphanumeric sender ID
 ```
