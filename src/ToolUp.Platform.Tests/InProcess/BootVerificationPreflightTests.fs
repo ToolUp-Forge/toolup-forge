@@ -1455,6 +1455,30 @@ let tests =
                     (Ok row)
                     "and the row decodes unchanged"
 
+                let withLevel = {
+                    sealless with
+                        Level = Some "attributed"
+                        LevelProvenance = Some "declared"
+                }
+
+                let leveled = CompositionVerificationRecorded withLevel
+
+                Expect.equal
+                    (AuditLog.tryDecodeAuditEvent
+                        "CompositionVerificationRecorded"
+                        (AuditLog.serialiseAuditEvent leveled))
+                    (Ok leveled)
+                    "a row with a level round-trips"
+
+                let archived =
+                    System.Text.Json.JsonSerializer.Serialize(leveled, AuditLog.AuditEventJson.options)
+
+                Expect.isFalse (archived.Contains "Level" |> not) "the archive form carries the level"
+
+                Expect.isFalse
+                    ((System.Text.Json.JsonSerializer.Serialize(row, AuditLog.AuditEventJson.options)).Contains "Level")
+                    "and omits it when there is none"
+
                 let atRest =
                     "{\"Verdict\":\"verified\",\"Profile\":\"standard\",\"Policy\":\"log-and-serve\",\"RefusedStart\":false,\"Findings\":[],\"Summary\":\"s\",\"OccurredAt\":\"1970-01-01T00:00:00+00:00\"}"
 

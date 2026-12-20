@@ -795,6 +795,13 @@ module AuditEventJson =
                 writer.WritePropertyName o.Kind
                 writer.WriteRawValue(o.Payload, skipInputValidation = false)
                 writer.WriteEndObject()
+            | CompositionVerificationRecorded p ->
+                // The row's own encoding, so a payload with no level is archived
+                // with the bytes it always had.
+                writer.WriteStartObject()
+                writer.WritePropertyName "CompositionVerificationRecorded"
+                writer.WriteRawValue(encodeCompositionVerification p, skipInputValidation = false)
+                writer.WriteEndObject()
             | platform -> JsonSerializer.Serialize(writer, platform, PlatformJson.options)
 
         override _.Read(reader: byref<Utf8JsonReader>, _typeToConvert: Type, _options: JsonSerializerOptions) =
