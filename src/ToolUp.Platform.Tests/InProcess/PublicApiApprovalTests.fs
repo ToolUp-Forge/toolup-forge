@@ -1290,6 +1290,53 @@ let private packageDependencyFixtures =
                 (packageDependencyPaths packages (Path.Combine(dir.Path, "bin", "NoDeps.dll")))
                 "an assembly without a deps file adds nothing"
         }
+
+        test
+            "resolverPool indexes only each project's own output assembly and ignores copied, resource, and native DLLs" {
+            use dir = TempDir.create "resolverpool"
+
+            let writeFile (rel: string) (content: string) =
+                let full = Path.Combine(dir.Path, rel.Replace('/', Path.DirectorySeparatorChar))
+                Directory.CreateDirectory(Path.GetDirectoryName full) |> ignore
+                File.WriteAllText(full, content)
+                Path.GetFullPath full
+
+            writeFile "src/Alpha/Alpha.fsproj" "<Project Sdk=\"Microsoft.NET.Sdk\" />"
+            |> ignore
+
+            let alphaPrimary =
+                writeFile "src/Alpha/bin/Debug/net10.0/Alpha.dll" "non-pe-placeholder"
+
+            writeFile "src/Alpha/bin/Debug/net10.0/CopiedVendor.dll" "non-pe-placeholder"
+            |> ignore
+
+            writeFile "src/Alpha/bin/Debug/net10.0/de/FSharp.Core.resources.dll" "non-pe-placeholder"
+            |> ignore
+
+            writeFile "src/Alpha/bin/Debug/net10.0/runtimes/win-x64/native/e_sqlite3.dll" "non-pe-placeholder"
+            |> ignore
+
+            writeFile
+                "src/Beta/Beta.fsproj"
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><AssemblyName>ToolUp.Beta</AssemblyName></PropertyGroup></Project>"
+            |> ignore
+
+            let betaPrimary =
+                writeFile "src/Beta/bin/Debug/net10.0/ToolUp.Beta.dll" "non-pe-placeholder"
+
+            writeFile "src/Beta/bin/Debug/net10.0/CopiedVendor.dll" "non-pe-placeholder"
+            |> ignore
+
+            writeFile "src/Unbuilt/Unbuilt.fsproj" "<Project Sdk=\"Microsoft.NET.Sdk\" />"
+            |> ignore
+
+            let pool = resolverPool dir.Path "Debug" |> List.map Path.GetFullPath
+
+            Expect.equal
+                pool
+                [ alphaPrimary; betaPrimary ]
+                "only each built project's own primary output DLL belongs in the pool, without opening PE headers or sweeping copied dependencies, satellite resources, or native runtimes"
+        }
     ]
 
 [<Tests>]
