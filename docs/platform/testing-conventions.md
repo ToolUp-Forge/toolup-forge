@@ -557,6 +557,26 @@ machine is contended. A case whose assembly is not built still announces itself 
 precondition. The gate's tally never reads these lines: it comes from the structured JUnit summary, so the lines
 cannot move a count.
 
+**Why `Platform.PublicApi` indexes primary project outputs rather than scanning every `bin/` copy.** After a full
+solution build, `Exe` and test projects leave more than six thousand copied `.dll` files (including satellite
+`*.resources.dll` folders and `runtimes/` native binaries) across `src/**/bin/<config>/net10.0/`. Opening those freshly
+written copies serially with `AssemblyName.GetAssemblyName` blocks the single test thread in real-time antivirus
+scanning on Windows (`165.8 s` cold versus `9.6 s` warm in `Platform.PublicApi`, and `255.8 s` cold versus `25.8 s` warm
+in `Platform` under `prose` via `BaselineMergeDriverTests`). `src/ToolUp.Platform.Tests/Contracts/PublicApiApproval.fs`
+therefore builds its shared resolver pool from each `src/` project's single primary output path
+(`<projDir>/bin/<config>/net10.0/<AssemblyName>.dll`, checked with `File.Exists` without reading PE headers) and resolves
+third-party NuGet assemblies per target from `<name>.deps.json` against the warm NuGet package cache, cutting cold
+post-rebuild runs to `6.6 s` for `Platform.PublicApi` (`4.7 s` warm) and `29.4 s` for `Platform` under `prose` (`23.3 s`
+warm).
+
+**What the residue pack's startup set costs.** Launching `src/ToolUp.Platform.Tests/` takes about `2.1 s` warm (`7.7 s`
+cold) to initialise its registered test tree before lane filtering, so pack startup itself is not a multi-minute cost.
+Its `test-coverage-map.json` startup set is still wide (`971` files, `392` of them non-test SDK sources) because an F#
+executable initialises top-level module bindings when `src/ToolUp.Platform.Tests/Program.fs` and the physical-identity
+registration guard evaluate every `[<Tests>]` list. Narrowing that startup set — to shrink `Select`'s derived blast
+radius rather than process startup time — requires lazy list thunks (`unit -> Test`), metadata-only registration
+checking, and moving module-level SDK fixtures inside test bodies across the residue pack's modules.
+
 `src/ToolUp.Platform.Tests.Support/` is the harness every member references (the lane filter, the registration guard,
 the corpus anchor, the shared entry point `PackEntry.run`). It holds no cases and is a named exclusion. The suite
 consuming `ToolUp.Platform.Testing` (Phase 1100) absorbs it.
