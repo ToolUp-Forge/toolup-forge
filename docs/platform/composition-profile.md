@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 8.23**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 8.24**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -491,6 +491,9 @@ address setting is a setting a composition names (§P9.5). What it does not prov
 weights, and an absent key secret fails each call and the readiness probe rather than the start. A composition that
 declares none keeps its bytes, its verdict, its demands and its meaning. The migration note is
 [`docs/migrations/1743-a-composition-declares-a-model-it-hosts-itself.md`](../migrations/1743-a-composition-declares-a-model-it-hosts-itself.md).
+
+8.24 lets a deployment turn on live composition hot-swap with `TOOLUP_COMPOSITION_HOT_SWAP`, off by default; no composition
+changes.
 
 ## How the check works
 

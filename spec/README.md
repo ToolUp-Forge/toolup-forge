@@ -1,6 +1,6 @@
 # forge composition profile
 
-This folder publishes **forge's composition profile**, `server-app-host` 8.23: the vocabulary a composition carries when
+This folder publishes **forge's composition profile**, `server-app-host` 8.24: the vocabulary a composition carries when
 forge is the evaluator it reduces to. It is a profile of the
 [App-composition wire specification](https://github.com/Fuaran-Build/fuaran-app-composition-specification), format
 version 1, which registers it in its §8.5 and names this folder as its home. forge is the evaluator Fuaran app
@@ -121,6 +121,9 @@ the server's address or the setting that carries it, the model's name, the SHA-2
 secret its key is held under, named and never valued. Such a composition demands no inference service, composes no
 other model provider and carries no funding; its host calls the declared address only and refuses an answer from
 another model. Every 8.22 composition is unchanged.
+
+8.24 lets a deployment turn on live composition hot-swap with `TOOLUP_COMPOSITION_HOT_SWAP`, off by default. No
+composition changes.
 
 ## Licence
 
