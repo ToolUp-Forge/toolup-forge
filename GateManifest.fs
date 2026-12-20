@@ -527,6 +527,10 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
     leg "DeprecatedNavGroupFallback" b.DeprecatedNavGroupFallback readingLanes [ Input.Tree ]
     |> seed (seconds 2.)
     |> preflight
+    // The floors beside the published Fuaran.UI, and every solution project's
+    // restore graph (its `obj/project.assets.json`, which the solution build
+    // that precedes `VerifyAll` in every lane writes): the same body as the
+    // `VerifyFuaranOneVersionPerFamily` target.
     leg "FuaranOneVersionPerFamily" b.FuaranOneVersionPerFamily readingLanes [ Input.Tree ]
     |> preflight
     |> prose
