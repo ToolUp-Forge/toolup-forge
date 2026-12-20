@@ -2438,7 +2438,8 @@ let main args =
     // The Fuaran co-resolution rule and the co-build probe.
     //
     // This repository's Fuaran substrate floors (`FuaranCoreVersion`,
-    // `FuaranComputeVersion`) against the newest PUBLISHED Fuaran.UI release's:
+    // `FuaranCoreComputeVersion`), one per producing repository, against the
+    // newest PUBLISHED Fuaran.UI release's:
     // a floor ahead of the UI tier's across a breaking boundary lifts every
     // consumer composing both onto a substrate its UI tier was not compiled for,
     // and nothing in this repository's own build can see it. The rule lives in
@@ -2513,10 +2514,11 @@ let main args =
                 1
 
     // The second rule: every restore graph of every solution project holds each
-    // substrate family at one version, read from the `obj/project.assets.json`
-    // the solution build's restore wrote (verify.ps1 builds before any leg). A
-    // project with no assets file is a refusal, never a skip: the rule cannot
-    // decide a graph it cannot read.
+    // substrate family (a producing repository) at one version, read from the
+    // `obj/project.assets.json` the solution build's restore wrote (verify.ps1
+    // builds before any leg). A project with no assets file, and a Fuaran package
+    // whose producing repository the rule does not record, is a refusal, never a
+    // skip: the rule cannot decide a graph it cannot read or place.
     let runVerifyOneSubstrateVersion (root: string) : int =
         let projects =
             Gate.solutionProjects (File.ReadAllText(Path.Combine(root, "ToolUp.Forge.sln")))
@@ -2543,6 +2545,9 @@ let main args =
 
                             for mixed in FuaranOneVersionPerFamily.mixedFamilies label graph do
                                 Ok mixed
+
+                            for line in FuaranOneVersionPerFamily.unplacedInGraph label graph do
+                                Error line
         ]
 
         match findings with
@@ -2994,7 +2999,7 @@ let main args =
             | Ok(folder, resolved) ->
                 let fuaran =
                     resolved
-                    |> List.filter (fun p -> (FuaranOneVersionPerFamily.familyOf p.Id).IsSome)
+                    |> List.filter (fun p -> FuaranOneVersionPerFamily.isFuaranId p.Id)
                     |> List.sortBy _.Id
 
                 let dir (p: FuaranRuntimeBinding.ResolvedPackage) = Path.Combine(folder, p.Path)

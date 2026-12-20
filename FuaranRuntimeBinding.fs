@@ -630,7 +630,7 @@ let scan (ix: Index) (isTarget: string -> bool) (subject: byte[]) : Report =
     }
 
 /// The assemblies a scan of this repository's graph judges references into.
-let isFuaranAssembly (name: string) = (familyOf name).IsSome
+let isFuaranAssembly (name: string) = isFuaranId name
 
 // ─── The packages: what to restore, and what the restore resolved ────────────
 
@@ -648,16 +648,14 @@ type ResolvedPackage = {
 /// version (every package of the family the first restore resolves, re-pinned there).
 type Request = { Packages: Pin list; Lifts: Pin list }
 
-/// `Id=Version` names a package; `Family.*=Version` lifts a family (`Fuaran.Core.*`).
+/// `Id=Version` names a package; `Prefix.*=Version` lifts every package whose id
+/// starts with the prefix (`Fuaran.Core.*`).
 let requestOf (args: string list) : Result<Request, string list> =
     let parsed =
         args
         |> List.map (fun (a: string) ->
             match a.Split('=', 2) with
-            | [| id; version |] when
-                (familyOf (id.TrimEnd('*').TrimEnd('.'))).IsSome
-                && (SemVer.tryParse version).IsSome
-                ->
+            | [| id; version |] when isFuaranId (id.TrimEnd('*').TrimEnd('.')) && (SemVer.tryParse version).IsSome ->
                 if id.EndsWith(".*", StringComparison.Ordinal) then
                     Ok(
                         Choice2Of2 {
@@ -702,7 +700,9 @@ let requestOf (args: string list) : Result<Request, string list> =
 let lifted (request: Request) (resolved: ResolvedPackage list) : Pin list =
     let liftOf (id: string) =
         request.Lifts
-        |> List.tryFind (fun l -> familyOf id = Some l.Id)
+        |> List.tryFind (fun l ->
+            String.Equals(id, l.Id, StringComparison.OrdinalIgnoreCase)
+            || id.StartsWith(l.Id + ".", StringComparison.OrdinalIgnoreCase))
         |> Option.map _.Version
 
     let raised = [
@@ -801,7 +801,7 @@ let isRefused (v: PackageVerdict) =
 let private familyFloors (v: PackageVerdict) : (string * string) list =
     v.BuiltOn
     |> Map.toList
-    |> List.choose (fun (id, floor) -> familyOf id |> Option.map (fun f -> f, floor))
+    |> List.map (fun (id, floor) -> (familyOf id |> Option.defaultValue id), floor)
     |> List.groupBy fst
     |> List.map (fun (family, floors) ->
         floors
