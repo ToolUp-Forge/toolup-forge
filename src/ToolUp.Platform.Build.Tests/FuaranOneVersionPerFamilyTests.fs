@@ -77,7 +77,8 @@ let private family (v: Verdict) =
     | Behind(f, _, _) -> Some f
     | LeadNotNeeded(l, _) -> Some l.Family
     | SnapshotBehindPin _
-    | Unreadable _ -> None
+    | Unreadable _
+    | Unplaced _ -> None
 
 let private verdictFor fam verdicts =
     verdicts
@@ -147,6 +148,7 @@ let private oneCore = [
     "Fuaran.Core.AiSurface", "0.46.0"
     "Fuaran.Core.Tree", "0.46.0"
     "Fuaran.Compute.DataFrame", "0.50.1"
+    "Fuaran.Compute.Distributions", "0.50.1"
     "Fuaran.Compute.Regression", "0.50.1"
     "Fuaran.DB", "0.7.0"
     "Fuaran.Facts", "0.4.1"
@@ -179,7 +181,7 @@ let tests =
                 (fun () ->
                     match mixedFamilies "ToolUp.Platform.Client" (graphOf (assetsJson [ "net10.0", plantedCore ])) with
                     | [ m ] ->
-                        Expect.equal (m.Family, m.Newest) ("Fuaran.Core", "0.46.0") "the family and its newest version"
+                        Expect.equal (m.Family, m.Newest) ("fuaran-core", "0.46.0") "the family and its newest version"
                         Expect.equal m.Older [ "Fuaran.Core.AiSurface", "0.44.1" ] "the older package and its version"
                         let line = describeMixed m
                         Expect.stringContains line "ToolUp.Platform.Client" "names the project"
@@ -191,11 +193,11 @@ let tests =
 
                         Expect.stringContains
                             line
-                            "Fuaran.Core 0.46.0"
+                            "fuaran-core 0.46.0"
                             "names the version the rest of Core resolves at"
                     | other -> failtestf "expected one mixed family, got %A" other)
 
-            testCase "Compute is held to one version too" (fun () ->
+            testCase "the compute mathematics is held to one version too" (fun () ->
                 let planted =
                     oneCore
                     |> List.map (fun (id, v) ->
@@ -206,7 +208,7 @@ let tests =
 
                 match mixedFamilies "p" planted with
                 | [ m ] ->
-                    Expect.equal m.Family "Fuaran.Compute" "the Compute family"
+                    Expect.equal m.Family "fuaran-compute-math" "the compute mathematics"
                     Expect.equal m.Older [ "Fuaran.Compute.Regression", "0.46.0" ] "the older package"
                 | other -> failtestf "expected one mixed family, got %A" other)
 
@@ -214,6 +216,76 @@ let tests =
                 match mixedFamilies "p" [ "Fuaran.Core.Column", "0.10.0"; "Fuaran.Core.Tree", "0.9.0" ] with
                 | [ m ] -> Expect.equal (m.Newest, m.Older) ("0.10.0", [ "Fuaran.Core.Tree", "0.9.0" ]) "0.10 is newer"
                 | other -> failtestf "expected one mixed family, got %A" other)
+
+            testCase "the compute core and the compute mathematics are two families, each at its own version" (fun () ->
+                let graph = [
+                    "Fuaran.Core.Column", "0.48.0"
+                    "Fuaran.Compute.DataFrame", "0.54.0"
+                    "Fuaran.Compute.ColumnOps", "0.54.0"
+                    "Fuaran.Compute.Conformance", "0.54.0"
+                    "Fuaran.Compute.PipelineQuery", "0.54.0"
+                    "Fuaran.Compute.Distributions", "0.55.0"
+                    "Fuaran.Compute.Elementary", "0.55.0"
+                    "Fuaran.Compute.LinearAlgebra", "0.55.0"
+                    "Fuaran.Compute.Regression", "0.55.0"
+                    "Fuaran.Compute.Solvers", "0.55.0"
+                    "Fuaran.Compute.GeometricAlgebra", "0.47.0"
+                ]
+
+                Expect.isEmpty (mixedFamilies "p" graph) "one version per producing repository"
+                Expect.isEmpty (unplacedInGraph "p" graph) "every package is placed")
+
+            testCase
+                "two versions inside the compute core are refused, the mathematics beside it notwithstanding"
+                (fun () ->
+                    let graph = [
+                        "Fuaran.Compute.DataFrame", "0.54.0"
+                        "Fuaran.Compute.ColumnOps", "0.54.0"
+                        "Fuaran.Compute.PipelineQuery", "0.53.0"
+                        "Fuaran.Compute.Distributions", "0.55.0"
+                        "Fuaran.Compute.Regression", "0.55.0"
+                    ]
+
+                    match mixedFamilies "ToolUp.Facts.Server" graph with
+                    | [ m ] ->
+                        Expect.equal (m.Family, m.Newest) ("fuaran-core-compute", "0.54.0") "the compute core"
+                        Expect.equal m.Older [ "Fuaran.Compute.PipelineQuery", "0.53.0" ] "the older package"
+
+                        Expect.equal
+                            m.AtNewest
+                            [ "Fuaran.Compute.ColumnOps"; "Fuaran.Compute.DataFrame" ]
+                            "only its own family"
+                    | other -> failtestf "expected one mixed family, got %A" other)
+
+            testCase "an id prefix is never read as a family" (fun () ->
+                Expect.equal
+                    (familyOf "Fuaran.Core.DataFrame")
+                    (Some "fuaran-core-compute")
+                    "a Core id the compute core ships"
+
+                Expect.equal (familyOf "Fuaran.Compute.Solvers") (Some "fuaran-compute-math") "the mathematics"
+                Expect.equal (familyOf "Fuaran.UI.Charts") (Some UiFamily) "a prefix recorded as one repository"
+                Expect.equal (familyOf "Fuaran.Compute.Imaginary") None "an id the data does not place"
+                Expect.equal (familyOf "FSharp.Core") None "not a Fuaran package"
+
+                for id, _ in Producers.byId do
+                    Expect.isNone
+                        (Producers.byPrefix
+                         |> List.tryFind (fun (prefix, _) -> id.StartsWith(prefix + ".")))
+                        (sprintf "%s is listed by id under a prefix recorded as one repository" id))
+
+            testCase "a Fuaran package a restore graph holds and the data does not place is refused by name" (fun () ->
+                let graph = [
+                    "Fuaran.Core.Column", "0.48.0"
+                    "Fuaran.Compute.Imaginary", "0.54.0"
+                    "Newtonsoft.Json", "13.0.3"
+                ]
+
+                match unplacedInGraph "ToolUp.Facts.Server" graph with
+                | [ line ] ->
+                    Expect.stringContains line "ToolUp.Facts.Server" "names the project"
+                    Expect.stringContains line "Fuaran.Compute.Imaginary 0.54.0" "names the package and its version"
+                | other -> failtestf "expected one refusal, got %A" other)
 
             testCase "a family outside the substrate is out of scope" (fun () ->
                 Expect.isEmpty
@@ -245,7 +317,7 @@ let tests =
             testCase "Core 0.40.2 against a published tier built on Core 0.38.1 is refused, naming both" (fun () ->
                 let verdicts = evaluate forge035 ui097 []
 
-                match verdictFor "Fuaran.Core" verdicts with
+                match verdictFor "fuaran-core" verdicts with
                 | AheadBreaking(_, forge, ui, release, ids) as v ->
                     Expect.equal (forge, ui, release) ("0.40.2", "0.38.1", "0.97.0") "both floors and the release"
                     Expect.contains ids "Fuaran.Core.Column" "the pinned id is named"
@@ -257,25 +329,25 @@ let tests =
                 | other -> failtestf "expected AheadBreaking, got %A" other)
 
             testCase "the DataFrame floor of that release is refused too" (fun () ->
-                match verdictFor "Fuaran.Compute" (evaluate forge035 ui097 []) with
+                match verdictFor "fuaran-core-compute" (evaluate forge035 ui097 []) with
                 | AheadBreaking(_, "0.42.0", "0.40.0", _, _) -> ()
                 | other -> failtestf "expected AheadBreaking 0.42.0 / 0.40.0, got %A" other)
 
             testCase "the same pins against Fuaran.UI 0.98.1 leave Core aligned" (fun () ->
-                match verdictFor "Fuaran.Core" (evaluate forge035 ui0981 []) with
+                match verdictFor "fuaran-core" (evaluate forge035 ui0981 []) with
                 | Aligned(_, "0.40.2", "0.40.2") -> ()
                 | other -> failtestf "expected Aligned, got %A" other)
 
             testCase "a lead declared for that floor lets the 0.35.0 pins pass, and prints its shapes" (fun () ->
                 let leads = [
-                    openLead "Fuaran.Core" "0.40.2" "0.97.0" "0.38.1"
-                    openLead "Fuaran.Compute" "0.42.0" "0.97.0" "0.40.0"
+                    openLead "fuaran-core" "0.40.2" "0.97.0" "0.38.1"
+                    openLead "fuaran-core-compute" "0.42.0" "0.97.0" "0.40.0"
                 ]
 
                 let verdicts = evaluate forge035 ui097 leads
                 Expect.isEmpty (refusals verdicts) "both families are declared"
 
-                match verdictFor "Fuaran.Core" verdicts with
+                match verdictFor "fuaran-core" verdicts with
                 | AheadDeclared(_, _, _, lead) as v ->
                     Expect.stringContains (describe v) lead.BrokenShapes "the shapes are printed"
                 | other -> failtestf "expected AheadDeclared, got %A" other)
@@ -284,44 +356,44 @@ let tests =
         testList "leads" [
             testCase "a closed lead excuses nothing" (fun () ->
                 let closed = {
-                    openLead "Fuaran.Core" "0.40.2" "0.97.0" "0.38.1" with
+                    openLead "fuaran-core" "0.40.2" "0.97.0" "0.38.1" with
                         ClosedBy = Some "0.98.1"
                 }
 
                 let refused =
-                    refusalsOf forge035 ui097 [ closed; openLead "Fuaran.Compute" "0.42.0" "0.97.0" "0.40.0" ]
+                    refusalsOf forge035 ui097 [ closed; openLead "fuaran-core-compute" "0.42.0" "0.97.0" "0.40.0" ]
 
                 Expect.exists
                     refused
                     (function
-                    | AheadBreaking("Fuaran.Core", _, _, _, _) -> true
+                    | AheadBreaking("fuaran-core", _, _, _, _) -> true
                     | _ -> false)
                     "Core is refused under a closed lead")
 
             testCase "an open lead the UI tier has caught up with is refused as not needed" (fun () ->
                 let refused =
                     refusalsOf forge035 ui0981 [
-                        openLead "Fuaran.Core" "0.40.2" "0.97.0" "0.38.1"
-                        openLead "Fuaran.Compute" "0.42.0" "0.98.1" "0.41.0"
+                        openLead "fuaran-core" "0.40.2" "0.97.0" "0.38.1"
+                        openLead "fuaran-core-compute" "0.42.0" "0.98.1" "0.41.0"
                     ]
 
                 match refused with
                 | [ LeadNotNeeded(lead, reason) ] ->
-                    Expect.equal lead.Family "Fuaran.Core" "the Core lead"
+                    Expect.equal lead.Family "fuaran-core" "the Core lead"
                     Expect.stringContains reason "0.98.1" "names the closing release"
                 | other -> failtestf "expected one LeadNotNeeded, got %A" other)
 
             testCase "a lead for another floor does not excuse a moved floor, and is itself stale" (fun () ->
                 let refused =
                     refusalsOf forge035 ui097 [
-                        openLead "Fuaran.Core" "0.40.1" "0.97.0" "0.38.1"
-                        openLead "Fuaran.Compute" "0.42.0" "0.97.0" "0.40.0"
+                        openLead "fuaran-core" "0.40.1" "0.97.0" "0.38.1"
+                        openLead "fuaran-core-compute" "0.42.0" "0.97.0" "0.40.0"
                     ]
 
                 Expect.exists
                     refused
                     (function
-                    | AheadBreaking("Fuaran.Core", "0.40.2", _, _, _) -> true
+                    | AheadBreaking("fuaran-core", "0.40.2", _, _, _) -> true
                     | _ -> false)
                     "the moved floor is refused"
 
@@ -342,8 +414,8 @@ let tests =
                     }
                 ]
 
-                let v = verdictFor "Fuaran.Core" (evaluate pins ui0981 [])
-                Expect.equal v (AheadCompatible("Fuaran.Core", "0.40.3", "0.40.2")) "patch ahead"
+                let v = verdictFor "fuaran-core" (evaluate pins ui0981 [])
+                Expect.equal v (AheadCompatible("fuaran-core", "0.40.3", "0.40.2")) "patch ahead"
                 Expect.equal (severity v) Warning "a warning")
 
             testCase "from 1.0 a minor ahead is compatible and a major ahead breaks" (fun () ->
@@ -357,12 +429,12 @@ let tests =
                 ]
 
                 Expect.equal
-                    (severity (verdictFor "Fuaran.Core" (evaluate (at "1.3.0") ui [])))
+                    (severity (verdictFor "fuaran-core" (evaluate (at "1.3.0") ui [])))
                     Warning
                     "minor ahead from 1.0"
 
                 Expect.equal
-                    (severity (verdictFor "Fuaran.Core" (evaluate (at "2.0.0") ui [])))
+                    (severity (verdictFor "fuaran-core" (evaluate (at "2.0.0") ui [])))
                     Refusal
                     "major ahead from 1.0")
 
@@ -375,9 +447,9 @@ let tests =
                 ]
 
                 let v =
-                    verdictFor "Fuaran.Core" (evaluate pins (uiRelease "1.0.0" "0.41.0" "0.42.0") [])
+                    verdictFor "fuaran-core" (evaluate pins (uiRelease "1.0.0" "0.41.0" "0.42.0") [])
 
-                Expect.equal v (Behind("Fuaran.Core", "0.40.2", "0.41.0")) "behind"
+                Expect.equal v (Behind("fuaran-core", "0.40.2", "0.41.0")) "behind"
                 Expect.equal (severity v) Warning "a warning")
 
             testCase "the UI floor is the LOWEST any tier package declares" (fun () ->
@@ -386,19 +458,40 @@ let tests =
                         Packages = ui0981.Packages |> Map.add "Fuaran.UI.Renderer" (floors "0.38.1" "0.41.0")
                 }
 
-                match verdictFor "Fuaran.Core" (evaluate forge035 mixed []) with
+                match verdictFor "fuaran-core" (evaluate forge035 mixed []) with
                 | AheadBreaking(_, "0.40.2", "0.38.1", _, _) -> ()
                 | other -> failtestf "expected the renderer's 0.38.1 to decide, got %A" other)
 
             testCase "a family the UI tier does not depend on is out of scope" (fun () ->
                 let pins = [
                     {
-                        Id = "Fuaran.Data.Frames"
+                        Id = "Fuaran.Facts"
                         Version = "9.0.0"
                     }
                 ]
 
                 Expect.isEmpty (evaluate pins ui0981 []) "no verdict")
+
+            testCase "a Fuaran pin or floor whose producing repository is not recorded is refused by name" (fun () ->
+                let pins = [
+                    {
+                        Id = "Fuaran.Compute.Imaginary"
+                        Version = "0.54.0"
+                    }
+                ]
+
+                let snapshot = {
+                    ui0981 with
+                        Packages =
+                            ui0981.Packages
+                            |> Map.add "Fuaran.UI.Charts" (Map [ "Fuaran.Core.Imaginary", "0.40.2" ])
+                }
+
+                match refusalsOf pins snapshot [] with
+                | [ Unplaced("Fuaran.Compute.Imaginary", _) as pin; Unplaced("Fuaran.Core.Imaginary", _) as floor ] ->
+                    Expect.stringContains (describe pin) "Fuaran.Compute.Imaginary" "the pin is named"
+                    Expect.stringContains (describe floor) "Fuaran.UI.Charts" "the declaring package is named"
+                | other -> failtestf "expected two Unplaced refusals, got %A" other)
 
             testCase "a pinned Fuaran.UI newer than the snapshot is refused; an older one is not" (fun () ->
                 let pin v = [ { Id = "Fuaran.UI"; Version = v } ]
@@ -526,7 +619,7 @@ let tests =
                     "the props resolve")
 
             testCase
-                "Directory.Packages.props pins one Fuaran.DB 0.10.0 and one Fuaran.Facts 0.5.0, and resolves cleanly"
+                "Directory.Packages.props pins one Fuaran.DB 0.10.1 and one Fuaran.Facts 0.5.0, and resolves cleanly"
                 (fun () ->
                     let pins =
                         match
@@ -541,8 +634,8 @@ let tests =
 
                     Expect.equal
                         (pinsOf "Fuaran.DB")
-                        [ { Id = "Fuaran.DB"; Version = "0.10.0" } ]
-                        "Fuaran.DB is pinned once at 0.10.0"
+                        [ { Id = "Fuaran.DB"; Version = "0.10.1" } ]
+                        "Fuaran.DB is pinned once at 0.10.1"
 
                     Expect.equal
                         (pinsOf "Fuaran.Facts")
