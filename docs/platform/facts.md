@@ -1048,9 +1048,11 @@ the whole view's read would pass `MaxViewInputCells`, would answer more cells th
 pipeline's result cap, or at a coarser grain would read a metric not declared additive, as
 long as the drawn column's own read does not; drawn as a column that reads such a metric, it
 is refused by name as before. A step that feeds only columns the series does not draw is not
-evaluated. A `view:` citation re-check, the `view_<id>` tools and `ViewRegistry.series` read
-the whole view: a re-check's verdict on a missing point reads the withheld facts of every
-metric the view reads, so a cut would change what it answers.
+evaluated. A `view:` citation re-check of a point at the table's own periods, the `view_<id>`
+tools and `ViewRegistry.series` read the whole view: a re-check's verdict on a missing point
+reads the withheld facts of every metric the view reads, so a cut would change what it answers.
+A re-check of a bucket's reference reads as the series it cites is read, cut to the drawn
+column, at the bucket's grain and at the table's own periods.
 
 **Stored pipeline blocks re-run under the profile.** A page request holding a pipeline
 re-runs through `PipelineAnsweringTool.rerunUnder` with the deployment's registered
