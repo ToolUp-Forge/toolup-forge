@@ -150,8 +150,11 @@ this substrate. Three mechanics keep it that way:
   package restores anonymously with its Fuaran dependencies. A version built on one machine
   is never pinned.
 - **One version property per producing repository** in `Directory.Packages.props`
-  (`FuaranCoreVersion`, `FuaranComputeVersion`), because the Core and Compute repositories
-  release independently. One property spanning both could never be right for long.
+  (`FuaranCoreVersion`, `FuaranCoreComputeVersion`), because the core and compute-core
+  repositories release independently. One property spanning both could never be right for
+  long. An id prefix is not a repository: `Fuaran.Compute.*` ships from three (the compute
+  core, the compute mathematics and the geometric algebra), each on its own version line,
+  and a pin is added only for a repository a project here references.
 - **Through the package graph, never by source.** No project here references Fuaran
   sources, so the published contract is the only thing consumed.
 
@@ -259,7 +262,7 @@ carries it restores anonymously.
 
 **The hazard.** A consumer composing the ToolUp packages with Fuaran-UI pages resolves ONE
 version of each Fuaran substrate package for its whole graph: the highest floor any package
-declares. When a floor here (`FuaranCoreVersion`, `FuaranComputeVersion`) is ahead of the floor
+declares. When a floor here (`FuaranCoreVersion`, `FuaranCoreComputeVersion`) is ahead of the floor
 the newest published Fuaran.UI release was built against, NuGet lifts every such consumer onto a
 substrate its UI tier was not compiled for. Below 1.0 a substrate minor may remove what the UI
 tier calls, and the consumer fails to build or run: FS0193 or a `TypeLoadException` on .NET, and
@@ -268,9 +271,15 @@ because it compiles its Fuaran consumption only against itself.
 
 **The rule** (`dotnet run --project Build.fsproj -- VerifyFuaranOneVersionPerFamily`, a `VerifyAll` leg
 in the fast and full lanes; `FuaranOneVersionPerFamily.fs`). Fuaran repositories release their packages
-in lockstep, so the rule compares per family (`Fuaran.Core`, `Fuaran.Compute`): the floor pinned
-here against the lowest floor any package of the snapshotted Fuaran.UI release declares in that
-family.
+in lockstep, so a family is a PRODUCING REPOSITORY (`fuaran-core`, `fuaran-core-compute`,
+`fuaran-compute-math`, …), never an id prefix: `Fuaran.Compute.DataFrame` and
+`Fuaran.Compute.Solvers` share a prefix and ship from two repositories on separate version lines.
+Each id's repository is explicit data in the rule (`Producers`), read from the package's nuspec
+repository url on nuget.org; a prefix stands for a repository only where every published id under
+it comes from that one repository, and the rule says which. A `Fuaran.*` id the data does not place
+is **refused** by name, as a pin, as a snapshot floor or in a restore graph: add it to `Producers`
+from its nuspec. The rule compares, per family, the floor pinned here against the lowest floor any
+package of the snapshotted Fuaran.UI release declares in that family.
 
 | Verdict | When | Effect |
 |---|---|---|
@@ -281,6 +290,7 @@ family.
 | behind | the UI tier ahead of this repository across a breaking boundary | warns; the co-build probe decides |
 | lead not needed | an open lead no comparison used (the UI tier caught up, or the floor moved) | **refused**: record it closed |
 | snapshot behind a pin | a `Fuaran.UI*` pin newer than the snapshotted release | **refused**: refresh the snapshot |
+| unplaced | a `Fuaran.*` pin or snapshot floor whose producing repository the rule does not record | **refused**, naming the id |
 
 A family the UI tier does not depend on is out of scope.
 
@@ -289,12 +299,17 @@ package id, never per family, so one graph can hold `Fuaran.Core.Column` 0.46.0 
 `Fuaran.Core.AiSurface` 0.44.1 when a dependency was built on an older Core: a combination
 neither release was tested as. The leg reads the `obj/project.assets.json` of every project in
 `ToolUp.Forge.sln` (the gate builds the solution first, so each is the graph that build restored)
-and refuses any graph, per target framework, holding a `Fuaran.Core` or `Fuaran.Compute` package
-at a second version, naming the project, the older package and its version, and the version the
-rest of the family resolves at. The remedy is a release of whatever depends on the older version
-built on the pinned substrate, never a direct pin that lifts the older package by hand and hides
-which dependency lags. Other Fuaran families are out of this rule's scope: it holds the substrate
-every Fuaran release is built on, which is where a dependency built on an older release lands.
+and refuses any graph, per target framework, holding a package of a substrate repository (the
+core, the compute core, the compute mathematics, the geometric algebra) at a second version,
+naming the project, the older package and its version, and the version the rest of the family
+resolves at. Two substrate repositories may stand at different versions in one graph (the compute
+core at 0.54.0 beside the mathematics at 0.55.0 is two families, each at one version). It also
+refuses any `Fuaran.*` package in a graph whose producing repository the rule does not record,
+naming the project and the id. The remedy for a second version is a release of whatever depends
+on the older version built on the pinned substrate, never a direct pin that lifts the older
+package by hand and hides which dependency lags. Other Fuaran families are out of the
+one-version scope: it holds the substrate every Fuaran release is built on, which is where a
+dependency built on an older release lands.
 
 **The snapshot.** `fuaran-ui-floors.json` at the repository root records the newest published
 Fuaran.UI release and every `Fuaran.*` floor its tier packages declare (`Fuaran.UI`,
@@ -321,7 +336,9 @@ Each row names the family, the floor declared ahead, the Fuaran.UI release it wa
 against and that release's floor, its status (`open`, or `closed by Fuaran.UI <version>`), and the
 consumer shapes that break until it closes. The rule reads this table: an open row excuses
 exactly its family at exactly its floor, a closed row excuses nothing, and an open row no
-comparison needs is refused until it is recorded closed. A new floor is a new row. An open lead
+comparison needs is refused until it is recorded closed. A new floor is a new row, and a new row
+names its family by producing repository (`fuaran-core-compute`); the closed rows below predate
+that and name the id prefix, which then coincided with one repository. An open lead
 reaches the release notes through the migration note of the release that declares it, which the
 CHANGELOG generator links (for the first row below,
 [1133-fuaran-co-resolution](../migrations/1133-fuaran-co-resolution.md)).

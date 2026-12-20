@@ -17,11 +17,19 @@
 /// resolved. This repository's own build can never see it, because it compiles its
 /// Fuaran consumption only against itself.
 ///
-/// **The rule.** Fuaran repositories release their packages in lockstep, so a floor
-/// moves per producing repository (a FAMILY: the first two dotted segments of the
-/// id, `Fuaran.Core.Column` -> `Fuaran.Core`). For each family this repository
-/// pins, its floor is compared with the LOWEST floor any package of the snapshotted
-/// UI release declares in that family (the one built against the oldest substrate):
+/// **The family is the producing repository.** Fuaran repositories release their
+/// packages in lockstep, so a floor moves per producing repository, and that
+/// repository is the FAMILY. It is read from explicit data (`Producers`), each entry
+/// taken from the package's nuspec repository url on nuget.org, never inferred from
+/// the id: one id prefix can span several repositories on separate version lines
+/// (`Fuaran.Compute.DataFrame` ships from the compute core, `Fuaran.Compute.Solvers`
+/// from the compute mathematics). A `Fuaran.*` id the data does not place is a
+/// refusal naming it, wherever the rule meets it: a pin, a snapshot floor, a
+/// restore graph.
+///
+/// **The rule.** For each family this repository pins, its floor is compared with
+/// the LOWEST floor any package of the snapshotted UI release declares in that
+/// family (the one built against the oldest substrate):
 ///
 /// - ahead across a breaking boundary (a minor below 1.0, a major from 1.0) is a
 ///   REFUSAL, unless an open lead is declared for exactly that family and floor;
@@ -40,7 +48,7 @@
 /// release. Every restore graph of every solution project (read from its
 /// `project.assets.json`) holds each substrate family (`substrateFamilies`) at ONE
 /// version; a second is a refusal naming the project, the package and both
-/// versions.
+/// versions. Two families of one id prefix may stand at different versions.
 ///
 /// Pure and BCL-only, compiled into the build driver and source-linked into
 /// `ToolUp.Platform.Build.Tests`, so the gate and its go-red proofs run one
@@ -120,22 +128,124 @@ module SemVer =
     let crossesBreakingBoundary (newer: SemVer) (older: SemVer) : bool =
         newer.Major <> older.Major || (newer.Major = 0 && newer.Minor <> older.Minor)
 
-/// The producing repository an id belongs to: its first two dotted segments, for
-/// a `Fuaran.` id only.
-let familyOf (id: string) : string option =
-    let parts = id.Split '.'
+/// Whether `id` names a Fuaran package: the scope of every check here.
+let isFuaranId (id: string) =
+    id.StartsWith("Fuaran.", StringComparison.OrdinalIgnoreCase)
 
-    if
-        parts.Length >= 2
-        && String.Equals(parts[0], "Fuaran", StringComparison.OrdinalIgnoreCase)
-    then
-        Some(parts[0] + "." + parts[1])
-    else
-        None
+/// The producing repository of each Fuaran package, as nuget.org records it (the
+/// nuspec's repository url). Data, never inference: a package this does not place
+/// is refused by name, so a new package, or a prefix that comes to span a second
+/// repository, is decided here once rather than guessed.
+module Producers =
+
+    /// Prefixes under which EVERY published id comes from one repository, checked
+    /// against the registry's ids when this was written. The prefix is exact only
+    /// for these; any other id is listed by itself in `byId`.
+    let byPrefix = [
+        "Fuaran.UI", "fuaran-dotnet"
+        "Fuaran.MVU", "fuaran-mvu"
+        "Fuaran.DB", "fuaran-db"
+        "Fuaran.Facts", "fuaran-facts"
+        "Fuaran.MethodCards", "fuaran-method-cards"
+    ]
+
+    /// Ids whose prefix spans more than one repository, each placed on its own.
+    /// `Fuaran.Core` holds four ids the compute core ships, and `Fuaran.Compute`
+    /// three repositories on separate version lines. `Fuaran.Program` is listed by
+    /// id because two of its published ids record no repository.
+    let byId = [
+        for id in
+            [
+                "AiSurface"
+                "Column"
+                "Conformance"
+                "ContentAddress"
+                "CSharp"
+                "Function"
+                "Idl"
+                "Idl.Cli"
+                "Idl.Codegen"
+                "Lease"
+                "Observer"
+                "OpStream"
+                "OpStream.Dag"
+                "Ops"
+                "Projection"
+                "Propagation"
+                "Query"
+                "Relation"
+                "Text"
+                "Tree"
+                "Unit"
+                "Validator"
+                "Wire"
+            ] do
+            "Fuaran.Core." + id, "fuaran-core"
+        for id in
+            [
+                "Core.Column.Ops"
+                "Core.DataFrame"
+                "Core.DataFrame.CSharp"
+                "Core.DataFrame.Conformance"
+            ] do
+            "Fuaran." + id, "fuaran-core-compute"
+        for id in
+            [
+                "ColumnOps"
+                "Conformance"
+                "DataFrame"
+                "DataFrame.Describe"
+                "PipelineQuery"
+                "PipelineTree"
+            ] do
+            "Fuaran.Compute." + id, "fuaran-core-compute"
+        for id in
+            [
+                "Describe"
+                "Distributions"
+                "Elementary"
+                "LinearAlgebra"
+                "Numbers"
+                "Probability"
+                "Queueing"
+                "Regression"
+                "Solvers"
+                "VectorAlgebra"
+            ] do
+            "Fuaran.Compute." + id, "fuaran-compute-math"
+        for id in [ "GeometricAlgebra"; "GeometricAlgebraOps" ] do
+            "Fuaran.Compute." + id, "fuaran-compute-geometric-algebra"
+        for id in [ ""; ".Bounded"; ".Runtime"; ".Server" ] do
+            "Fuaran.Program" + id, "fuaran-program-dotnet"
+    ]
+
+    let private ids =
+        byId |> List.map (fun (id, repo) -> id.ToLowerInvariant(), repo) |> Map.ofList
+
+    /// The repository `id` ships from, or None where the data does not place it.
+    let tryFind (id: string) : string option =
+        match ids.TryFind(id.ToLowerInvariant()) with
+        | Some repo -> Some repo
+        | None ->
+            byPrefix
+            |> List.tryPick (fun (prefix, repo) ->
+                if
+                    String.Equals(id, prefix, StringComparison.OrdinalIgnoreCase)
+                    || id.StartsWith(prefix + ".", StringComparison.OrdinalIgnoreCase)
+                then
+                    Some repo
+                else
+                    None)
+
+/// The family an id belongs to: the repository that produces it, for a Fuaran
+/// package the data places. None for any other id, and for a Fuaran package the
+/// data does not place, which every check refuses by name.
+let familyOf (id: string) : string option =
+    if isFuaranId id then Producers.tryFind id else None
 
 /// The family of the UI tier itself — compared as a release, never as a substrate.
 [<Literal>]
-let UiFamily = "Fuaran.UI"
+let UiFamily = "fuaran-dotnet"
 
 /// The Fuaran.UI tier packages the snapshot records: the node vocabulary, the chart
 /// lowering this repository draws with, and the two renderers a consumer's pages
@@ -190,6 +300,8 @@ type Verdict =
     | SnapshotBehindPin of id: string * pinned: string * release: string
     /// A version that does not parse.
     | Unreadable of what: string * value: string
+    /// A Fuaran package whose producing repository `Producers` does not record.
+    | Unplaced of id: string * where: string
 
 type Severity =
     | Pass
@@ -205,7 +317,14 @@ let severity (verdict: Verdict) : Severity =
     | AheadBreaking _
     | LeadNotNeeded _
     | SnapshotBehindPin _
-    | Unreadable _ -> Refusal
+    | Unreadable _
+    | Unplaced _ -> Refusal
+
+/// Why an unplaced id is refused, and the remedy, in one sentence.
+let private unplacedReason (id: string) =
+    sprintf
+        "%s is a Fuaran package whose producing repository this rule does not record. Read the repository from its nuspec on nuget.org and add the id to Producers in FuaranOneVersionPerFamily.fs; a family is never inferred from an id prefix."
+        id
 
 /// One line per verdict, naming every version it compared.
 let describe (verdict: Verdict) : string =
@@ -219,7 +338,7 @@ let describe (verdict: Verdict) : string =
             ui
     | AheadBreaking(f, forge, ui, release, ids) ->
         sprintf
-            "%s: floor %s is ahead of %s, the floor the newest published Fuaran.UI (%s) was built against, across a breaking boundary. NuGet lifts %s to %s for every consumer composing these packages beside Fuaran.UI %s, so a consumer that renders with Fuaran.UI.Renderer.Server (server) or Fuaran.UI.Renderer (Fable client) fails to build against a substrate its UI tier was not compiled for (the FS0193 class). Lower the floor, wait for a Fuaran.UI release built on %s, or declare the lead in docs/platform/open-core-boundary.md. Ids: %s."
+            "%s: floor %s is ahead of %s, the floor the newest published Fuaran.UI (%s) was built against, across a breaking boundary. NuGet lifts the %s packages to %s for every consumer composing these packages beside Fuaran.UI %s, so a consumer that renders with Fuaran.UI.Renderer.Server (server) or Fuaran.UI.Renderer (Fable client) fails to build against a substrate its UI tier was not compiled for (the FS0193 class). Lower the floor, wait for a Fuaran.UI release built on %s, or declare the lead in docs/platform/open-core-boundary.md. Ids: %s."
             f
             forge
             ui
@@ -258,6 +377,7 @@ let describe (verdict: Verdict) : string =
             pinned
             release
     | Unreadable(what, value) -> sprintf "%s: `%s` is not a version this rule can read." what value
+    | Unplaced(id, where) -> sprintf "%s: %s" where (unplacedReason id)
 
 /// The rule.
 let evaluate (pins: Pin list) (snapshot: UiSnapshot) (leads: Lead list) : Verdict list =
@@ -278,6 +398,16 @@ let evaluate (pins: Pin list) (snapshot: UiSnapshot) (leads: Lead list) : Verdic
 
     let forgePins =
         pins |> List.choose (fun p -> familyOf p.Id |> Option.map (fun f -> f, p))
+
+    let unplaced = [
+        for p in pins do
+            if isFuaranId p.Id && (familyOf p.Id).IsNone then
+                Unplaced(p.Id, "a Fuaran pin in Directory.Packages.props")
+        for KeyValue(pkg, deps) in snapshot.Packages do
+            for KeyValue(id, _) in deps do
+                if isFuaranId id && (familyOf id).IsNone then
+                    Unplaced(id, sprintf "a floor %s %s declares" pkg snapshot.Release)
+    ]
 
     let unreadable = ResizeArray<Verdict>()
 
@@ -388,7 +518,7 @@ let evaluate (pins: Pin list) (snapshot: UiSnapshot) (leads: Lead list) : Verdic
                     | Some _ -> ()
           ]
 
-    List.ofSeq unreadable @ snapshotChecks @ compared @ staleLeads
+    unplaced @ List.ofSeq unreadable @ snapshotChecks @ compared @ staleLeads
 
 /// The refusals among `verdicts`.
 let refusals (verdicts: Verdict list) : Verdict list =
@@ -418,7 +548,7 @@ let pinsOfPackagesProps (text: string) : Result<Pin list, string list> =
                 let id = e.Attribute(XName.Get "Include")
                 let version = e.Attribute(XName.Get "Version")
 
-                if not (isNull id) && not (isNull version) && (familyOf id.Value).IsSome then
+                if not (isNull id) && not (isNull version) && isFuaranId id.Value then
                     let raw = version.Value.Trim()
                     let m = reference.Match raw
 
@@ -456,7 +586,7 @@ let floorsOfNuspec (xml: string) : Map<string, string> =
         let id = e.Attribute(XName.Get "id")
         let version = e.Attribute(XName.Get "version")
 
-        if isNull id || isNull version || (familyOf id.Value).IsNone then
+        if isNull id || isNull version || not (isFuaranId id.Value) then
             None
         else
             // A nuspec range `[a, )` or `[a]` names its floor first.
@@ -654,8 +784,15 @@ let leadsOfMarkdown (text: string) : Result<Lead list, string> =
 /// holds at ONE version. NuGet resolves one version per package id, never per
 /// family, so a graph can hold `Fuaran.Core.Column` 0.46.0 beside
 /// `Fuaran.Core.AiSurface` 0.44.1: a package built on the older Core running
-/// over the newer one, a combination neither release was tested as.
-let substrateFamilies = [ "Fuaran.Core"; "Fuaran.Compute" ]
+/// over the newer one, a combination neither release was tested as. These are the
+/// repositories every Fuaran release is built on: the core, and the three compute
+/// repositories, each on its own version line.
+let substrateFamilies = [
+    "fuaran-core"
+    "fuaran-core-compute"
+    "fuaran-compute-math"
+    "fuaran-compute-geometric-algebra"
+]
 
 /// A substrate family one restore graph holds at more than one version.
 type MixedGraph = {
@@ -732,7 +869,7 @@ let describeMixed (m: MixedGraph) : string =
         | ids -> String.concat ", " ids
 
     sprintf
-        "%s: its restore graph holds %s at more than one version: %s beside %s %s (%s). Raise whatever depends on the older version to a release built on %s %s."
+        "%s: its restore graph holds the %s packages at more than one version: %s beside %s %s (%s). Raise whatever depends on the older version to a release built on %s %s."
         m.Project
         m.Family
         older
@@ -741,6 +878,16 @@ let describeMixed (m: MixedGraph) : string =
         atNewest
         m.Family
         m.Newest
+
+/// One refusal line per Fuaran package in `graph` whose producing repository
+/// `Producers` does not record: a graph the rule cannot place is a graph it
+/// cannot decide.
+let unplacedInGraph (project: string) (graph: (string * string) list) : string list =
+    graph
+    |> List.filter (fun (id, _) -> isFuaranId id && (familyOf id).IsNone)
+    |> List.sort
+    |> List.map (fun (id, version) ->
+        sprintf "%s: its restore graph holds %s %s. %s" project id version (unplacedReason id))
 
 // ─── The co-build probe's scaffold ───────────────────────────────────────
 
