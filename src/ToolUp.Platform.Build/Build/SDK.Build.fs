@@ -621,6 +621,8 @@ module Gate =
 
     let private subsetRegistry = ResizeArray<string * string list>()
 
+    let mutable internal requestedSubset: string option = None
+
     /// Register one named subset of `VerifyAll` rows. Refuses blank names,
     /// empty row lists, duplicate subset names and duplicate rows within one
     /// subset so a misconfigured partition fails at driver startup rather than
@@ -2438,11 +2440,10 @@ let registerTargets (config: BuildConfig) =
             allRows |> List.filter (fun r -> r.Selected && Set.contains Site.Local r.Where)
 
         let subsetName =
-            match System.Environment.GetEnvironmentVariable "TOOLUP_VERIFY_SUBSET" with
-            | null
-            | "" -> None
-            | v when String.IsNullOrWhiteSpace v -> None
-            | v -> Some(v.Trim())
+            match Gate.requestedSubset with
+            | None -> None
+            | Some v when String.IsNullOrWhiteSpace v -> None
+            | Some v -> Some(v.Trim())
 
         let toRun =
             match subsetName with
@@ -3226,18 +3227,19 @@ let execute (argv: string[]) =
     try
         let flags = Flags.lenient Flags.sdk argv
 
-        // `--module` and `--subset` are propagated as environment variables.
+        // `--module` is propagated as an environment variable for child processes;
+        // `--subset` is held in-process because `VerifyAll` runs in this same driver.
         match Flags.value "--module" flags with
         | Some m -> Environment.SetEnvironmentVariable("TOOLUP_MODULE", m)
         | None -> ()
 
-        match Flags.value "--subset" flags with
-        | Some s -> Environment.SetEnvironmentVariable("TOOLUP_VERIFY_SUBSET", s)
-        | None -> ()
+        Gate.requestedSubset <- Flags.value "--subset" flags
 
-        Target.runOrDefault flags.Target
-
-        0
+        try
+            Target.runOrDefault flags.Target
+            0
+        finally
+            Gate.requestedSubset <- None
     with e ->
         printfn "%A" e
         1
