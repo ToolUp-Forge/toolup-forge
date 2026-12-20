@@ -11,6 +11,7 @@ open ToolUp.RAG.IngestionTypes
 open SharedTypes
 open KnowledgeBase.ServerExtractors
 open KnowledgeBase.ServerExtractionErrors
+open KnowledgeBase.ServerKnowledgeCatalogStore
 open KnowledgeBase.ServerIndexStorage
 open KnowledgeBase.ServerIngestionObserver
 open KnowledgeBase.ServerJsonHelpers
@@ -45,37 +46,30 @@ let private contentHashOf (bytes: byte[]) : string =
 let private contentHashIndex (deps: KnowledgeApiDeps) : SecondaryIndex.BlobIndex<string, string> =
     SecondaryIndex.BlobIndex.create deps.Storage deps.Scope.Container "_platform/kb-content-hash" id id Some
 
-/// O(1) scope-local duplicate lookup: one `List` under the hash's
-/// index segment, then a canonical-index verification of the candidate
-/// ids. A `Failed` document never dedups — re-uploading the same bytes
-/// is the documented retry path for a failed ingestion. In-flight
-/// (`Queued` / `ExtractingText` / `Embedding`) and terminal
-/// (`Complete` / `UnsupportedFormat`) documents both dedup: a
-/// double-submit during ingestion is exactly the race this absorbs.
+let private listCatalogDocuments (deps: KnowledgeApiDeps) : Async<KnowledgeDocument list> = async {
+    match! (KnowledgeApiDeps.catalogStore deps).ListDocuments deps.Scope.Container with
+    | Ok documents -> return documents
+    | Error error ->
+        deps.Logger.Error(
+            sprintf
+                "[KnowledgeBase] %s; listing the scope '%s' as empty."
+                (CatalogReadError.describe error)
+                deps.Scope.Container,
+            None
+        )
+
+        return []
+}
+
+/// Scope-local duplicate lookup via the composed `IKnowledgeCatalogStore`
+/// (with content-hash secondary index maintained for default blob storage).
+/// A `Failed` document never dedups — re-uploading the same bytes is the
+/// documented retry path for a failed ingestion.
 let private findDuplicate
     (deps: KnowledgeApiDeps)
     (contentHash: string)
-    : Async<Result<KnowledgeDocument option, IndexReadError>> =
-    async {
-        let! refs = (contentHashIndex deps).Lookup contentHash
-
-        match refs with
-        | [] -> return Ok None
-        | refs ->
-            let candidateIds = refs |> List.map fst |> Set.ofList
-            let! index = loadIndex deps.Storage deps.Scope.Container
-
-            return
-                index
-                |> Result.map (
-                    List.tryFind (fun d ->
-                        candidateIds.Contains d.Id
-                        && d.ContentHash = Some contentHash
-                        && (match d.Status with
-                            | Failed _ -> false
-                            | _ -> true))
-                )
-    }
+    : Async<Result<KnowledgeDocument option, CatalogReadError>> =
+    (KnowledgeApiDeps.catalogStore deps).FindByContentHash(deps.Scope.Container, contentHash)
 
 // ─── Original retention ───────────────────────────────
 //
@@ -519,19 +513,24 @@ let private archiveSupersededVersion (deps: KnowledgeApiDeps) (prior: KnowledgeD
     | Error reason -> return Error reason
     | Ok() ->
         do!
-            appendVersion deps.Storage deps.Scope.Container {
-                DocumentId = prior.Id
-                Version = prior.Version
-                FileName = prior.FileName
-                FileType = prior.FileType
-                SizeBytes = prior.SizeBytes
-                ChunkCount = prior.ChunkCount
-                ContentHash = prior.ContentHash
-                UploadedAt = prior.UploadedAt
-                UploadedBy = prior.UploadedBy
-                OriginalBlobName = archivedBlobName
-                SupersededAt = Some DateTimeOffset.UtcNow
-            }
+            (KnowledgeApiDeps.catalogStore deps)
+                .AppendVersion(
+                    deps.Scope.Container,
+                    {
+                        DocumentId = prior.Id
+                        Version = prior.Version
+                        FileName = prior.FileName
+                        FileType = prior.FileType
+                        SizeBytes = prior.SizeBytes
+                        ChunkCount = prior.ChunkCount
+                        ContentHash = prior.ContentHash
+                        UploadedAt = prior.UploadedAt
+                        UploadedBy = prior.UploadedBy
+                        OriginalBlobName = archivedBlobName
+                        SupersededAt = Some DateTimeOffset.UtcNow
+                    },
+                    None
+                )
 
         return Ok()
 }
@@ -625,10 +624,8 @@ let private persistAndIngest
                     Status = UploadRejected(sprintf "The document could not be stored: %s" reason)
             }
         | Ok() ->
-            // Atomic index RMW so a concurrent upload to the same container
-            // can't clobber this entry (or vice versa). Released before the
-            // background extraction below, which takes the same lock.
-            do! upsertIndexEntry deps.Storage deps.Scope.Container doc
+            let catalog = KnowledgeApiDeps.catalogStore deps
+            do! catalog.UpsertDocument(deps.Scope.Container, doc)
 
             // A superseded version's hash ref no longer describes
             // anything live (the lineage now carries the NEW bytes' hash), so
@@ -692,7 +689,7 @@ let private persistAndIngest
 
                         let! previousHashes =
                             match predecessor with
-                            | Some prior -> loadChunkHashes deps.Storage deps.Scope.Container prior.Id
+                            | Some prior -> catalog.GetChunkHashes(deps.Scope.Container, prior.Id)
                             | None -> async.Return []
 
                         let changed = changedChunkIndices previousHashes newHashes
@@ -727,8 +724,8 @@ let private persistAndIngest
                         | Ok attempt ->
                             // Written after the tail delete + enqueue so the
                             // manifest never claims content the indexes do not
-                            // hold (see `saveChunkHashes`).
-                            do! saveChunkHashes deps.Storage deps.Scope.Container docId newHashes
+                            // hold.
+                            do! catalog.SaveChunkHashes(deps.Scope.Container, docId, newHashes)
 
                             if List.isEmpty chunkPairs then
                                 // An unchanged re-upload: nothing to enqueue, so
@@ -773,7 +770,7 @@ let private persistAndIngest
                             // chunks just deleted: a later version whose content
                             // matched them would diff as "unchanged" and skip
                             // re-embedding positions the indexes no longer hold.
-                            do! saveChunkHashes deps.Storage deps.Scope.Container docId []
+                            do! catalog.SaveChunkHashes(deps.Scope.Container, docId, [])
                         | None -> ()
 
                         // An upload that yields no chunk is a format no extractor
@@ -834,8 +831,8 @@ let private quotaRefusal (deps: KnowledgeApiDeps) (incomingBytes: int64) (addsDo
     if KnowledgeQuotaPolicy.isUnlimited deps.Policies.Quota then
         return None
     else
-        match! loadIndex deps.Storage deps.Scope.Container with
-        | Error error -> return Some(IndexReadError.describe error)
+        match! (KnowledgeApiDeps.catalogStore deps).ListDocuments deps.Scope.Container with
+        | Error error -> return Some(CatalogReadError.describe error)
         | Ok index ->
             let usage = KnowledgeScopeUsage.ofDocuments deps.Policies.Quota index
 
@@ -956,26 +953,11 @@ let internal uploadTaggedDocumentCore
         // Returns `None` unless the deployment composed
         // `withDocumentVersioning true`, and reads nothing at all in that
         // case (GP 13) — the pre-510 upload path takes no extra index read.
-        let findPredecessor () : Async<Result<KnowledgeDocument option, IndexReadError>> = async {
+        let findPredecessor () : Async<Result<KnowledgeDocument option, CatalogReadError>> = async {
             if not deps.Policies.Versioning then
                 return Ok None
             else
-                let! index = loadIndex deps.Storage deps.Scope.Container
-
-                return
-                    index
-                    |> Result.map (
-                        List.tryFind (fun d ->
-                            d.FileName = safeName
-                            && (match d.Source with
-                                | UploadedFile -> true
-                                | FromNarrative _
-                                | Note _ -> false)
-                            && (match d.Status with
-                                | Failed _
-                                | UploadRejected _ -> false
-                                | _ -> true))
-                    )
+                return! (KnowledgeApiDeps.catalogStore deps).FindByFileName(deps.Scope.Container, safeName)
         }
 
         // The corpus quota is checked immediately before a
@@ -989,7 +971,7 @@ let internal uploadTaggedDocumentCore
         // versioning slotted between quota and persist.
         let persistUnlessOverQuota (contentHash: string option) : Async<KnowledgeDocument> = async {
             match! findPredecessor () with
-            | Error error -> return refuse (IndexReadError.describe error)
+            | Error error -> return refuse (CatalogReadError.describe error)
             | Ok predecessor ->
                 match! quotaRefusal deps (int64 bytes.Length) (Option.isNone predecessor) with
                 | Some reason -> return refuse reason
@@ -1088,7 +1070,7 @@ let internal uploadTaggedDocumentCore
                 let contentHash = contentHashOf bytes
 
                 match! findDuplicate deps contentHash with
-                | Error error -> return refuse (IndexReadError.describe error)
+                | Error error -> return refuse (CatalogReadError.describe error)
                 | Ok None -> return! persistUnlessOverQuota (Some contentHash)
                 | Ok(Some existing) ->
                     deps.Logger.Info(
@@ -1431,24 +1413,23 @@ let importBatch (deps: KnowledgeApiDeps) (request: BulkImportRequest) : Async<Bu
     return report
 }
 
-let getDocuments (deps: KnowledgeApiDeps) : Async<KnowledgeDocument list> =
-    loadListing deps.Logger deps.Storage deps.Scope.Container
+let getDocuments (deps: KnowledgeApiDeps) : Async<KnowledgeDocument list> = listCatalogDocuments deps
 
 /// The caller's scope usage against the composed quota.
-/// Purely derived from the scope's own document index, so it cannot
+/// Purely derived from the scope's own document catalog, so it cannot
 /// drift from the corpus it describes and carries no cross-tenant
 /// signal (GP 4). An uncomposed deployment gets honest counts with
 /// `None` caps — which is how a UI distinguishes "unlimited" from
 /// "full".
 let getScopeUsage (deps: KnowledgeApiDeps) : Async<KnowledgeScopeUsage> = async {
-    let! docs = loadListing deps.Logger deps.Storage deps.Scope.Container
+    let! docs = listCatalogDocuments deps
     return KnowledgeScopeUsage.ofDocuments deps.Policies.Quota docs
 }
 
 /// The version history of one document lineage, newest
-/// first. The current version is SYNTHESISED from the live index entry
-/// rather than stored twice: the index is already authoritative for what
-/// is current, and a second copy of it in the sidecar could only ever
+/// first. The current version is SYNTHESISED from the live catalog entry
+/// rather than stored twice: the catalog head is already authoritative for what
+/// is current, and a second copy of it in the ledger could only ever
 /// drift from it.
 ///
 /// Scope isolation is structural (GP 4) — the container comes from the
@@ -1457,12 +1438,19 @@ let getScopeUsage (deps: KnowledgeApiDeps) : Async<KnowledgeScopeUsage> = async 
 /// (no existence oracle, same posture as `getOriginalDocument`'s
 /// `NotInScope`).
 let getDocumentVersions (deps: KnowledgeApiDeps) (docId: string) : Async<KnowledgeDocumentVersion list> = async {
-    let! index = loadListing deps.Logger deps.Storage deps.Scope.Container
+    let catalog = KnowledgeApiDeps.catalogStore deps
 
-    match index |> List.tryFind (fun d -> d.Id = docId) with
-    | None -> return []
-    | Some current ->
-        let! superseded = loadVersions deps.Storage deps.Scope.Container docId
+    match! catalog.TryGetDocument(deps.Scope.Container, docId) with
+    | Error error ->
+        deps.Logger.Error(
+            sprintf "[KnowledgeBase] %s; listing versions of '%s' as empty." (CatalogReadError.describe error) docId,
+            None
+        )
+
+        return []
+    | Ok None -> return []
+    | Ok(Some current) ->
+        let! superseded = catalog.ListVersions(deps.Scope.Container, docId)
 
         let currentRecord: KnowledgeDocumentVersion = {
             DocumentId = current.Id
@@ -1497,10 +1485,10 @@ let deleteDocument (deps: KnowledgeApiDeps) (docId: string) : Async<Result<unit,
         match! deps.EnsureContextWriteAllowed() with
         | Error msg -> return Error msg
         | Ok() ->
-            let! existing = loadIndex deps.Storage deps.Scope.Container
+            let catalog = KnowledgeApiDeps.catalogStore deps
 
-            match existing |> Result.map (List.tryFind (fun d -> d.Id = docId)) with
-            | Error error -> return Error(IndexReadError.describe error)
+            match! catalog.TryGetDocument(deps.Scope.Container, docId) with
+            | Error error -> return Error(CatalogReadError.describe error)
             | Ok(Some doc) ->
                 // Index deletion runs FIRST, through the unified
                 // lifecycle seam (vector store + sparse index fan-out), and the
@@ -1583,11 +1571,9 @@ let deleteDocument (deps: KnowledgeApiDeps) (docId: string) : Async<Result<unit,
                         // And the current ingestion attempt.
                         do! forgetIngestionAttempt deps.Storage deps.Scope.Container docId
 
-                        // Removed from the index as it stands NOW,
-                        // through the guarded writer: the `existing` snapshot
-                        // above is stale by the time the fan-out completes, and
-                        // writing it back would drop any document added since.
-                        do! removeIndexEntries deps.Storage deps.Scope.Container [ docId ]
+                        // Removed from the catalog as it stands now: any document
+                        // added while the deletion fan-out ran survives intact.
+                        let! _ = catalog.PurgeDocuments(deps.Scope.Container, [ docId ])
 
                         // Drop the content-hash dedup ref so a
                         // future upload of the same bytes re-ingests fresh
@@ -1709,10 +1695,10 @@ let setDocumentTags (deps: KnowledgeApiDeps) (req: SetDocumentTagsRequest) : Asy
         match! deps.EnsureContextWriteAllowed() with
         | Error msg -> return Error msg
         | Ok() ->
-            let! index = loadIndex deps.Storage deps.Scope.Container
+            let catalog = KnowledgeApiDeps.catalogStore deps
 
-            match index |> Result.map (List.tryFind (fun d -> d.Id = req.DocId)) with
-            | Error error -> return Error(IndexReadError.describe error)
+            match! catalog.TryGetDocument(deps.Scope.Container, req.DocId) with
+            | Error error -> return Error(CatalogReadError.describe error)
             | Ok None -> return Error "Document not found in this scope."
             | Ok(Some doc) ->
                 match doc.Source with
@@ -1746,15 +1732,12 @@ let setDocumentTags (deps: KnowledgeApiDeps) (req: SetDocumentTagsRequest) : Asy
                             // extraction still in flight writes the status and
                             // chunk count, and writing back the whole record
                             // read above would undo it.
-                            let! stored =
-                                updateIndexEntry deps.Storage deps.Scope.Container doc.Id (fun d -> {
-                                    d with
-                                        Tags = normalised
-                                })
+                            let! stored = catalog.UpdateTags(deps.Scope.Container, doc.Id, normalised, None)
 
                             match stored with
-                            | None -> return Error "Document not found in this scope."
-                            | Some stored ->
+                            | NotFound
+                            | Conflict _ -> return Error "Document not found in this scope."
+                            | Applied stored ->
                                 // The document's chunk count is the full
                                 // re-derived set, which the attempt seeds.
                                 let updated = {
@@ -1839,10 +1822,8 @@ let private getOriginalDocumentCore
                 ))
 
         try
-            let! index = loadIndex deps.Storage deps.Scope.Container
-
-            match index |> Result.map (List.tryFind (fun d -> d.Id = docId)) with
-            | Error error -> return Error(OriginalRetrievalFailed(IndexReadError.describe error))
+            match! (KnowledgeApiDeps.catalogStore deps).TryGetDocument(deps.Scope.Container, docId) with
+            | Error error -> return Error(OriginalRetrievalFailed(CatalogReadError.describe error))
             | Ok None ->
                 do! denied "NotInScope"
                 return Error NotInScope
@@ -1998,10 +1979,8 @@ let getOriginalDelivery
                     ))
 
             try
-                let! index = loadIndex deps.Storage deps.Scope.Container
-
-                match index |> Result.map (List.tryFind (fun d -> d.Id = docId)) with
-                | Error error -> return Error(OriginalRetrievalFailed(IndexReadError.describe error))
+                match! (KnowledgeApiDeps.catalogStore deps).TryGetDocument(deps.Scope.Container, docId) with
+                | Error error -> return Error(OriginalRetrievalFailed(CatalogReadError.describe error))
                 | Ok None ->
                     // Scope gate. Nothing below this line runs for a caller
                     // who does not own the document — including the mint.
@@ -2118,17 +2097,27 @@ let getOriginalDeliveryRedacted
     }
 
 /// A document's ingestion status: its attempt's while one is in flight,
-/// else the index entry's. Read from storage on every call, so every replica
+/// else the catalog entry's. Read from storage on every call, so every replica
 /// answers the same.
 let getStatus (deps: KnowledgeApiDeps) (docId: string) : Async<IngestionStatus> = async {
-    let! status = persistedStatus deps.Storage deps.Scope.Container docId
-    return status |> Option.defaultValue (Failed "Document not found")
+    let! record = (attemptRecords deps.Storage).Read(deps.Scope.Container, ingestionAttemptBlobName docId)
+
+    match record with
+    | Some record when
+        not (isNull (box record.Status))
+        && not (IngestionStatus.isTerminal record.Status)
+        ->
+        return record.Status
+    | _ ->
+        match! (KnowledgeApiDeps.catalogStore deps).TryGetDocument(deps.Scope.Container, docId) with
+        | Ok(Some doc) -> return doc.Status
+        | _ -> return Failed "Document not found"
 }
 
 let getSuggestedQuestions (deps: KnowledgeApiDeps) (activeModule: string option) : Async<string list> = async {
     // The inventory's heuristic over the scope's documents (`suggestedQuestions`).
     try
-        let! docs = loadListing deps.Logger deps.Storage deps.Scope.Container
+        let! docs = listCatalogDocuments deps
 
         // An empty scope returns nothing, so the client renders its own
         // empty-state hint instead of questions with no grounding.

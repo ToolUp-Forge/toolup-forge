@@ -9,14 +9,17 @@ KnowledgeBase.Server.kbInventoryBuilder : Microsoft.FSharp.Core.FSharpFunc`2[Too
 KnowledgeBase.Server.knowledgeApi(Microsoft.AspNetCore.Http.HttpContext) : SharedTypes+KnowledgeApi
 KnowledgeBase.Server.knowledgeBasePromptBuilders : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.BlobStorage+IBlobStorage, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ILogger], Microsoft.FSharp.Collections.FSharpList`1[Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.AI.SystemPromptBuilder+PromptContext, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]]]] { get }
 KnowledgeBase.Server.makeIngestionStatusObserver : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.BlobStorage+IBlobStorage, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.INotificationChannel], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.ILogger, ToolUp.RAG.IngestionTypes+IIngestionStatusObserver]]] { get }
+KnowledgeBase.Server.makeIngestionStatusObserverWithCatalog : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.BlobStorage+IBlobStorage, Microsoft.FSharp.Core.FSharpFunc`2[KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.INotificationChannel], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.ILogger, ToolUp.RAG.IngestionTypes+IIngestionStatusObserver]]]] { get }
 KnowledgeBase.Server.platformKnowledgeApi : Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, PlatformKnowledgeApi+IPlatformKnowledgeApi] { get }
 KnowledgeBase.Server.recoverStuckDocumentsAtStartup : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.BlobStorage+IBlobStorage, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.ILogger, Microsoft.FSharp.Control.FSharpAsync`1[System.Int32]]]] { get }
 KnowledgeBase.Server.standingContextBuilder : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.BlobStorage+IBlobStorage, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ILogger], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.AI.SystemPromptBuilder+PromptContext, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]]] { get }
 KnowledgeBase.Server.sweepExpiredDocuments : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.BlobStorage+IBlobStorage, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IIndexLifecycle+IIndexLifecycle], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.IAuditLog, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.ILogger, Microsoft.FSharp.Core.FSharpFunc`2[System.DateTimeOffset, Microsoft.FSharp.Core.FSharpFunc`2[SharedTypes+KnowledgeRetentionPolicy, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[KnowledgeBase.ServerRetentionSweep+RetentionSweepReport]]]]]]]] { get }
+KnowledgeBase.Server.sweepExpiredDocumentsWithCatalog : Microsoft.FSharp.Core.FSharpFunc`2[KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.BlobStorage+IBlobStorage, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IIndexLifecycle+IIndexLifecycle], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.IAuditLog, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.ILogger, Microsoft.FSharp.Core.FSharpFunc`2[System.DateTimeOffset, Microsoft.FSharp.Core.FSharpFunc`2[SharedTypes+KnowledgeRetentionPolicy, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[KnowledgeBase.ServerRetentionSweep+RetentionSweepReport]]]]]]]]] { get }
 KnowledgeBase.Server.withArchiveImportPolicy : Microsoft.FSharp.Core.FSharpFunc`2[SharedTypes+ArchiveImportPolicy, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.Compose.ServerApp, ToolUp.Platform.Compose.ServerApp]] { get }
 KnowledgeBase.Server.withDocumentDedup : Microsoft.FSharp.Core.FSharpFunc`2[System.Boolean, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.Compose.ServerApp, ToolUp.Platform.Compose.ServerApp]] { get }
 KnowledgeBase.Server.withDocumentVersioning : Microsoft.FSharp.Core.FSharpFunc`2[System.Boolean, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.Compose.ServerApp, ToolUp.Platform.Compose.ServerApp]] { get }
 KnowledgeBase.Server.withIngestionRecovery : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.Compose.ServerApp, ToolUp.Platform.Compose.ServerApp] { get }
+KnowledgeBase.Server.withKnowledgeCatalogStore : Microsoft.FSharp.Core.FSharpFunc`2[KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.Compose.ServerApp, ToolUp.Platform.Compose.ServerApp]] { get }
 KnowledgeBase.Server.withKnowledgeQuota : Microsoft.FSharp.Core.FSharpFunc`2[SharedTypes+KnowledgeQuotaPolicy, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.Compose.ServerApp, ToolUp.Platform.Compose.ServerApp]] { get }
 KnowledgeBase.Server.withKnowledgeQuotaAndUsageEndpoint : Microsoft.FSharp.Core.FSharpFunc`2[SharedTypes+KnowledgeQuotaPolicy, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.Compose.ServerApp, ToolUp.Platform.Compose.ServerApp]] { get }
 KnowledgeBase.Server.withKnowledgeRetention : Microsoft.FSharp.Core.FSharpFunc`2[SharedTypes+KnowledgeRetentionPolicy, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.Compose.ServerApp, ToolUp.Platform.Compose.ServerApp]]] { get }
@@ -73,9 +76,12 @@ KnowledgeBase.ServerApiDeps+KnowledgeApiDeps.UserId : ToolUp.Platform.UserId { g
 KnowledgeBase.ServerApiDeps+KnowledgeApiDeps.VectorScope : ToolUp.Platform.VectorKnowledgeTypes+VectorScope { get }
 KnowledgeBase.ServerApiDeps+KnowledgeApiDeps.VectorStore : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IVectorStore+IVectorStore] { get }
 KnowledgeBase.ServerApiDeps+KnowledgeApiDepsModule (class)
+KnowledgeBase.ServerApiDeps+KnowledgeApiDepsModule.catalogStore(KnowledgeBase.ServerApiDeps+KnowledgeApiDeps) : KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore
 KnowledgeBase.ServerApiDeps+KnowledgeApiDepsModule.guardResolvedScope(KnowledgeBase.ServerApiDeps+KnowledgeApiDeps) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]
+KnowledgeBase.ServerApiDeps+KnowledgeApiDepsModule.inheritCatalogStore(KnowledgeBase.ServerApiDeps+KnowledgeApiDeps, KnowledgeBase.ServerApiDeps+KnowledgeApiDeps) : KnowledgeBase.ServerApiDeps+KnowledgeApiDeps
 KnowledgeBase.ServerApiDeps+KnowledgeApiDepsModule.resolve(Microsoft.AspNetCore.Http.HttpContext) : KnowledgeBase.ServerApiDeps+KnowledgeApiDeps
 KnowledgeBase.ServerApiDeps+KnowledgeApiDepsModule.resolveFrom(System.IServiceProvider, ToolUp.Platform.ResolvedScope, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.StorageScope], System.String) : KnowledgeBase.ServerApiDeps+KnowledgeApiDeps
+KnowledgeBase.ServerApiDeps+KnowledgeApiDepsModule.withCatalogStore(KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore, KnowledgeBase.ServerApiDeps+KnowledgeApiDeps) : KnowledgeBase.ServerApiDeps+KnowledgeApiDeps
 KnowledgeBase.ServerApiDeps+KnowledgeIngest (class)
 KnowledgeBase.ServerApiDeps+KnowledgeIngest.attempts(KnowledgeBase.ServerApiDeps+KnowledgeApiDeps) : KnowledgeBase.ServerIngestionObserver+KnowledgeAttemptStore
 KnowledgeBase.ServerApiDeps+KnowledgeIngest.enqueue(KnowledgeBase.ServerApiDeps+KnowledgeApiDeps, SharedTypes+KnowledgeDocument, Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+TextChunk]]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.RAG.IngestionTypes+IngestionAttempt], KnowledgeBase.ServerApiDeps+EnqueueRefused]]
@@ -175,6 +181,10 @@ KnowledgeBase.ServerIndexStorage.updateIndexStatus(ToolUp.Platform.BlobStorage+I
 KnowledgeBase.ServerIndexStorage.upsertIndexEntry(ToolUp.Platform.BlobStorage+IBlobStorage, System.String, SharedTypes+KnowledgeDocument) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
 KnowledgeBase.ServerIndexStorage.versionedOriginalBlobName(System.String, System.Int32, System.String) : System.String
 KnowledgeBase.ServerIndexStorage.versionsBlobName(System.String) : System.String
+KnowledgeBase.ServerIndexStorage+BlobKnowledgeCatalogStore (class)
+KnowledgeBase.ServerIndexStorage+BlobKnowledgeCatalogStore..ctor(ToolUp.Platform.BlobStorage+IBlobStorage)
+KnowledgeBase.ServerIndexStorage+BlobKnowledgeCatalogStoreModule (class)
+KnowledgeBase.ServerIndexStorage+BlobKnowledgeCatalogStoreModule.forStorage(ToolUp.Platform.BlobStorage+IBlobStorage) : KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore
 KnowledgeBase.ServerIndexStorage+IndexReadError (class)
 KnowledgeBase.ServerIndexStorage+IndexReadError.IsCorrupt : System.Boolean { get }
 KnowledgeBase.ServerIndexStorage+IndexReadError.IsUnreadable : System.Boolean { get }
@@ -197,8 +207,10 @@ KnowledgeBase.ServerIndexStorage+KnowledgeIndexWriteFailed.message : System.Stri
 KnowledgeBase.ServerIngestionObserver (class)
 KnowledgeBase.ServerIngestionObserver.forgetIngestionAttempt(ToolUp.Platform.BlobStorage+IBlobStorage, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
 KnowledgeBase.ServerIngestionObserver.makeIngestionStatusObserver(ToolUp.Platform.BlobStorage+IBlobStorage, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.INotificationChannel], ToolUp.Platform.ILogger) : ToolUp.RAG.IngestionTypes+IIngestionStatusObserver
+KnowledgeBase.ServerIngestionObserver.makeIngestionStatusObserverWithCatalog(ToolUp.Platform.BlobStorage+IBlobStorage, KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.INotificationChannel], ToolUp.Platform.ILogger) : ToolUp.RAG.IngestionTypes+IIngestionStatusObserver
 KnowledgeBase.ServerIngestionObserver.terminalAnnouncement(System.String, System.String, System.String, SharedTypes+IngestionStatus) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.AttemptAnnouncement]
 KnowledgeBase.ServerIngestionObserver+KnowledgeAttemptStore (class)
+KnowledgeBase.ServerIngestionObserver+KnowledgeAttemptStore..ctor(ToolUp.Platform.BlobStorage+IBlobStorage, KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.INotificationChannel], ToolUp.Platform.ILogger)
 KnowledgeBase.ServerIngestionObserver+KnowledgeAttemptStore..ctor(ToolUp.Platform.BlobStorage+IBlobStorage, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.INotificationChannel], ToolUp.Platform.ILogger)
 KnowledgeBase.ServerIngestionObserver+KnowledgeAttemptStore.Begin(System.String, System.String, System.String, System.Int32, Microsoft.FSharp.Core.FSharpOption`1[System.Int32]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
 KnowledgeBase.ServerIngestionObserver+KnowledgeAttemptStore.Settle(System.String, System.String, System.String, SharedTypes+IngestionStatus) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
@@ -209,6 +221,7 @@ KnowledgeBase.ServerInventory.invalidateInventoryCache(System.String) : System.V
 KnowledgeBase.ServerInventory.kbInventoryBuilder(ToolUp.Platform.BlobStorage+IBlobStorage, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ILogger], ToolUp.AI.SystemPromptBuilder+PromptContext) : Microsoft.FSharp.Control.FSharpAsync`1[System.String]
 KnowledgeBase.ServerInventory.knowledgeBasePromptBuilders(ToolUp.Platform.BlobStorage+IBlobStorage, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ILogger]) : Microsoft.FSharp.Collections.FSharpList`1[Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.AI.SystemPromptBuilder+PromptContext, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]]
 KnowledgeBase.ServerInventory.publishInventoryUpdate(ToolUp.Platform.BlobStorage+IBlobStorage, ToolUp.Platform.INotificationChannel, ToolUp.Platform.ILogger, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
+KnowledgeBase.ServerInventory.publishInventoryUpdateWithCatalog(KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore, ToolUp.Platform.BlobStorage+IBlobStorage, ToolUp.Platform.INotificationChannel, ToolUp.Platform.ILogger, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
 KnowledgeBase.ServerKnowledgeAuditEvents (class)
 KnowledgeBase.ServerKnowledgeAuditEvents.|KnowledgeAudit|_|(ToolUp.Platform.AuditEvent) : Microsoft.FSharp.Core.FSharpOption`1[KnowledgeBase.ServerKnowledgeAuditEvents+KnowledgeAuditEvent]
 KnowledgeBase.ServerKnowledgeAuditEvents+ContentScannedPayload (class)
@@ -308,6 +321,71 @@ KnowledgeBase.ServerKnowledgeAuditEvents+PlatformDocumentUploadedPayload.Actor :
 KnowledgeBase.ServerKnowledgeAuditEvents+PlatformDocumentUploadedPayload.DocumentId : System.String { get }
 KnowledgeBase.ServerKnowledgeAuditEvents+PlatformDocumentUploadedPayload.FileName : System.String { get }
 KnowledgeBase.ServerKnowledgeAuditEvents+PlatformDocumentUploadedPayload.SizeBytes : System.Int64 { get }
+KnowledgeBase.ServerKnowledgeCatalogStore (class)
+KnowledgeBase.ServerKnowledgeCatalogStore.withKnowledgeCatalogStore(KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogConcurrencyOutcome (class)
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogConcurrencyOutcome.IsApplied : System.Boolean { get }
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogConcurrencyOutcome.IsConflict : System.Boolean { get }
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogConcurrencyOutcome.IsNotFound : System.Boolean { get }
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogConcurrencyOutcome.NotFound : KnowledgeBase.ServerKnowledgeCatalogStore+CatalogConcurrencyOutcome { get }
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogConcurrencyOutcome.Tag : System.Int32 { get }
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogConcurrencyOutcome+Applied (class)
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogConcurrencyOutcome+Applied.document : SharedTypes+KnowledgeDocument { get }
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogConcurrencyOutcome+Conflict (class)
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogConcurrencyOutcome+Conflict.reason : System.String { get }
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogConcurrencyOutcome+Tags (class)
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogConcurrencyOutcome+Tags.Applied : System.Int32 (literal)
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogConcurrencyOutcome+Tags.Conflict : System.Int32 (literal)
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogConcurrencyOutcome+Tags.NotFound : System.Int32 (literal)
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogReadError (class)
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogReadError.IsCorrupt : System.Boolean { get }
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogReadError.IsUnreadable : System.Boolean { get }
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogReadError.Tag : System.Int32 { get }
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogReadError+Corrupt (class)
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogReadError+Corrupt.reason : System.String { get }
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogReadError+Tags (class)
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogReadError+Tags.Corrupt : System.Int32 (literal)
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogReadError+Tags.Unreadable : System.Int32 (literal)
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogReadError+Unreadable (class)
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogReadError+Unreadable.reason : System.String { get }
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogReadErrorModule (class)
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogReadErrorModule.describe(KnowledgeBase.ServerKnowledgeCatalogStore+CatalogReadError) : System.String
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogTemporalWindow (class)
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogTemporalWindow..ctor(System.DateTimeOffset, Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset], Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset], Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset])
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogTemporalWindow.AsOf : System.DateTimeOffset { get }
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogTemporalWindow.SupersededAt : Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset] { get }
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogTemporalWindow.ValidFrom : Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset] { get }
+KnowledgeBase.ServerKnowledgeCatalogStore+CatalogTemporalWindow.ValidTo : Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset] { get }
+KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore (interface)
+KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore.AppendVersion(System.String, SharedTypes+KnowledgeDocumentVersion, Microsoft.FSharp.Core.FSharpOption`1[KnowledgeBase.ServerKnowledgeCatalogStore+CatalogTemporalWindow]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
+KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore.CompareAndSwapDocument(System.String, System.Int32, SharedTypes+KnowledgeDocument) : Microsoft.FSharp.Control.FSharpAsync`1[KnowledgeBase.ServerKnowledgeCatalogStore+CatalogConcurrencyOutcome]
+KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore.EraseScope(System.String) : Microsoft.FSharp.Control.FSharpAsync`1[System.Int32]
+KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore.FindByContentHash(System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.FSharpOption`1[SharedTypes+KnowledgeDocument], KnowledgeBase.ServerKnowledgeCatalogStore+CatalogReadError]]
+KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore.FindByFileName(System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.FSharpOption`1[SharedTypes+KnowledgeDocument], KnowledgeBase.ServerKnowledgeCatalogStore+CatalogReadError]]
+KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore.FindByProvenance(System.String, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.FSharpOption`1[SharedTypes+KnowledgeDocument], KnowledgeBase.ServerKnowledgeCatalogStore+CatalogReadError]]
+KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore.GetChunkHashes(System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]]
+KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore.ListDocuments(System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[SharedTypes+KnowledgeDocument], KnowledgeBase.ServerKnowledgeCatalogStore+CatalogReadError]]
+KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore.ListVersions(System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[SharedTypes+KnowledgeDocumentVersion]]
+KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore.PurgeDocuments(System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[System.Int32]
+KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore.PurgeSoftDeletedBefore(System.String, System.DateTimeOffset) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]]
+KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore.SaveChunkHashes(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
+KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore.SoftDeleteDocuments(System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], System.DateTimeOffset) : Microsoft.FSharp.Control.FSharpAsync`1[System.Int32]
+KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore.TransitionStatus(System.String, System.String, SharedTypes+IngestionStatus, Microsoft.FSharp.Core.FSharpOption`1[System.Int32], Microsoft.FSharp.Core.FSharpOption`1[System.Int32]) : Microsoft.FSharp.Control.FSharpAsync`1[KnowledgeBase.ServerKnowledgeCatalogStore+CatalogConcurrencyOutcome]
+KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore.TryGetDocument(System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.FSharpOption`1[SharedTypes+KnowledgeDocument], KnowledgeBase.ServerKnowledgeCatalogStore+CatalogReadError]]
+KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore.UpdateTags(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.Int32]) : Microsoft.FSharp.Control.FSharpAsync`1[KnowledgeBase.ServerKnowledgeCatalogStore+CatalogConcurrencyOutcome]
+KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore.UpsertByProvenance(System.String, System.String, System.String, SharedTypes+KnowledgeDocument, System.Boolean) : Microsoft.FSharp.Control.FSharpAsync`1[KnowledgeBase.ServerKnowledgeCatalogStore+ProvenanceUpsertOutcome]
+KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore.UpsertDocument(System.String, SharedTypes+KnowledgeDocument) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
+KnowledgeBase.ServerKnowledgeCatalogStore+ProvenanceUpsertOutcome (class)
+KnowledgeBase.ServerKnowledgeCatalogStore+ProvenanceUpsertOutcome.IsProvenanceConflict : System.Boolean { get }
+KnowledgeBase.ServerKnowledgeCatalogStore+ProvenanceUpsertOutcome.IsUpserted : System.Boolean { get }
+KnowledgeBase.ServerKnowledgeCatalogStore+ProvenanceUpsertOutcome.Tag : System.Int32 { get }
+KnowledgeBase.ServerKnowledgeCatalogStore+ProvenanceUpsertOutcome+ProvenanceConflict (class)
+KnowledgeBase.ServerKnowledgeCatalogStore+ProvenanceUpsertOutcome+ProvenanceConflict.existing : SharedTypes+KnowledgeDocument { get }
+KnowledgeBase.ServerKnowledgeCatalogStore+ProvenanceUpsertOutcome+Tags (class)
+KnowledgeBase.ServerKnowledgeCatalogStore+ProvenanceUpsertOutcome+Tags.ProvenanceConflict : System.Int32 (literal)
+KnowledgeBase.ServerKnowledgeCatalogStore+ProvenanceUpsertOutcome+Tags.Upserted : System.Int32 (literal)
+KnowledgeBase.ServerKnowledgeCatalogStore+ProvenanceUpsertOutcome+Upserted (class)
+KnowledgeBase.ServerKnowledgeCatalogStore+ProvenanceUpsertOutcome+Upserted.document : SharedTypes+KnowledgeDocument { get }
 KnowledgeBase.ServerNotes (class)
 KnowledgeBase.ServerNotes.buildNoteChunk(System.String, System.String, System.String, System.Int32, System.Int32, System.String) : System.Tuple`2[ToolUp.Platform.VectorKnowledgeTypes+TextChunk, SharedTypes+SourceReference]
 KnowledgeBase.ServerNotes.chunkNoteBody(System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
@@ -412,6 +490,7 @@ KnowledgeBase.ServerRetentionSweep (class)
 KnowledgeBase.ServerRetentionSweep.SweepHandlerName : System.String (literal)
 KnowledgeBase.ServerRetentionSweep.containerOf(System.String) : System.String
 KnowledgeBase.ServerRetentionSweep.sweepScope(ToolUp.Platform.BlobStorage+IBlobStorage, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IIndexLifecycle+IIndexLifecycle], ToolUp.Platform.IAuditLog, ToolUp.Platform.ILogger, System.DateTimeOffset, SharedTypes+KnowledgeRetentionPolicy, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[KnowledgeBase.ServerRetentionSweep+RetentionSweepReport]
+KnowledgeBase.ServerRetentionSweep.sweepScopeWithCatalog(KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore, ToolUp.Platform.BlobStorage+IBlobStorage, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IIndexLifecycle+IIndexLifecycle], ToolUp.Platform.IAuditLog, ToolUp.Platform.ILogger, System.DateTimeOffset, SharedTypes+KnowledgeRetentionPolicy, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[KnowledgeBase.ServerRetentionSweep+RetentionSweepReport]
 KnowledgeBase.ServerRetentionSweep.vectorScopeOf(System.String) : ToolUp.Platform.VectorKnowledgeTypes+VectorScope
 KnowledgeBase.ServerRetentionSweep+RetentionSweepJobHandler (class)
 KnowledgeBase.ServerRetentionSweep+RetentionSweepJobHandler..ctor(System.IServiceProvider, SharedTypes+KnowledgeRetentionPolicy)

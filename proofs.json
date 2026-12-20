@@ -214,7 +214,7 @@
   "kind": "proofs",
   "version": 1,
   "subject": "toolup-forge",
-  "$scope": "the proved models under proofs/: ToolUp.Remoting.Decode - the combinator algebra over the closed MessagePack value model (Phase 787); the disclosure algebra - DisclosureEgress.evaluate plus the population fold PopulationDisclosure.fold / valuesWithheld / disclosedStats (Phase 790); and the AI tool gate - ToolGate.decideDeclared, AIToolRegistry.ListAccessible and the dispatch-site re-check over the declared ToolEffect class (Phase 793); and the model-input value - the closed value every provider call is given, its smart constructor, the assembly a caller folds over it and the pure render (Phase 792); and the taint flow - the TaintLabel lattice, the labelled transform algebra fold and DisclosureTaint.analyze's conjunction (Phase 795); all five extracted to F# in one run of Custard's F# backend, split per module, the only extraction route the pinned release has (Phase 957)",
+  "$scope": "the proved models under proofs/: ToolUp.Remoting.Decode - the combinator algebra over the closed MessagePack value model (Phase 787); the disclosure algebra - DisclosureEgress.evaluate plus the population fold PopulationDisclosure.fold / valuesWithheld / disclosedStats (Phase 790); the AI tool gate - ToolGate.decideDeclared, AIToolRegistry.ListAccessible and the dispatch-site re-check over the declared ToolEffect class (Phase 793); the model-input value - the closed value every provider call is given, tryAddFact, PassageFraming / AdmittedPassage / PassageVerdict / disclosePassage / passageText / tryAddChunk, joint Fact+Chunk and fail-closed turn assembly, and the pure render (Phase 792); the taint flow - the TaintLabel lattice, the labelled transform algebra fold and DisclosureTaint.analyze's conjunction (Phase 795); and the retrieval algebra - exact rational pre-filter pushdown, RRF fusion and score-normalisation noninterference; all six extracted to F# in one run of Custard's F# backend, split per module, the only extraction route the pinned release has (Phase 957)",
   "$provers": {
     "fstar-pinned": {
       "tool": "fstar",
@@ -857,19 +857,43 @@
       }
     },
     {
-      "id": "model-input-chunk-gate-checked-not-enforced",
-      "level": "assumed",
-      "claim": "The retrieved-passage half of admissibility is CHECKED, not enforced. The shipped constructor accepts a passage whatever its content-gate result, so that clause is proved as a premise on the add and as a total decision procedure a caller may run - never as the unconditional invariant the fact clause is. A caller that never asks can hold a value carrying a failed passage, and nothing in the type stops it. `NotGated` is recorded honestly: it says the gate did not run, never that it passed.",
+      "id": "model-input-chunk-admissible-by-construction",
+      "level": "proved",
+      "claim": "Discharges the former Rung-3 passage-admissibility assumption onto Rung 1. For ANY candidate (fact_pool, chunk_pool) populations - whatever PassageRefused verdicts, empty chunk identities, or other principals' scopes they carry - every chunk held in an assembled model_input (build_joint, and any Admitted turn from try_assemble_turn modelling PromptGrounding.modelInput) carries GatePassed (strictly excluding both GateFailed and NotGated), a non-empty chunk_id, and framed text (UntrustedDocument with embedded marker brackets neutralised per neutralise_strips_markers, or PlatformAuthored) witnessed by an affirmative PassageAdmitted resolved for the input's scope, matching the independent specification expected_chunks scope chunk_pool (==).",
       "evidence": {
-        "assumption": "a caller adds a retrieved passage only after its content gate passed",
-        "prover": "fstar-pinned",
-        "module": "proofs/ModelInput.fst",
-        "lemmas": [
-          "add_chunk_preserves_admissible",
-          "has_failed_gates_decides"
-        ]
+        "theorem": "chunk_admissible_by_construction",
+        "model": "proofs/ModelInput.fst",
+        "prover": "proofs/fstar-pin.json",
+        "supporting": [
+          "turn_chunk_admissible_by_construction",
+          "try_add_chunk_characterised",
+          "try_add_chunk_preserves_strict_admissible",
+          "disclose_passage_characterised",
+          "neutralise_strips_markers",
+          "legacy_add_chunk_admits_not_gated_witness"
+        ],
+        "headroom": "slowest query across ModelInput.fst (1,257 goal checks under --quake 3, tightened to --fuel 1 --ifuel 1 and --fuel 0 --ifuel 0): neutralise_chars_strips_markers goal 5 used 0.100/60 rlimit (0.17%, 600x headroom, 0.06s); try_admit_chunks_turn_characterised goal 15 used 0.065/60 rlimit (0.11%, 923x headroom, 0.02s)"
       },
-      "mitigation": "the decision procedure is proved total and is compared against the shipped predicate on every differential case, so a caller that DOES ask gets an answer the theorem covers"
+      "residual": "live chat RAG turns are scan-pinned in ModelInputEntryTests.fs to PromptGrounding.modelInput -> ModelInput.tryAddChunk and ModelInput.disclosePassage (no shipped source outside ModelInput.fs constructs PassageAdmitted, and neither AIAssistantHandler nor PromptGrounding.modelInput calls ModelInput.addChunk or spells NotGated). The low-level ModelInput.addChunk helper remains on the public ModelInput module for API compatibility and stays conditionally characterised by add_chunk_preserves_admissible and has_failed_gates_decides."
+    },
+    {
+      "id": "model-input-joint-noninterference",
+      "level": "proved",
+      "claim": "Any two (fact_pool, chunk_pool) populations that agree on items admissible for the resolved scope (visible scope s1 == visible scope s2 /\\ visible_passages scope c1 == visible_passages scope c2) assemble via build_joint to the IDENTICAL model_input value, the IDENTICAL provider_messages (render), and the IDENTICAL rendered_text bytes - regardless of the count, text, framing, source, citations, scores, refusal reasons, or wrong-scope admissions of inadmissible facts and passages, universally quantified over every joint grounding renderer.",
+      "evidence": {
+        "theorem": "joint_input_noninterference",
+        "model": "proofs/ModelInput.fst",
+        "prover": "proofs/fstar-pin.json",
+        "supporting": [
+          "joint_attributed_pool_noninterference",
+          "admit_all_chunks_is_visible_only",
+          "visible_passages_skips_inadmissible",
+          "insert_inadmissible_fact_invisible",
+          "insert_inadmissible_passage_invisible",
+          "joint_leaked_items_faithful"
+        ],
+        "premise": "the joint assembly hands render_grounding only admitted facts and admitted framed chunks; upstream collection-audience admission, derived-citation disclosure, RRF fusion, and exact score-normalisation noninterference are proved in RetrievalAlgebra.fst"
+      }
     },
     {
       "id": "model-input-scope-resolution",
@@ -919,11 +943,11 @@
     {
       "id": "model-input-assembly-is-callers-code",
       "level": "assumed",
-      "claim": "The shipped module ships the constructors; the fold over a candidate set is what each caller writes around them. The model states the theorem over that fold, because a statement about one constructor call says nothing about a store - but a caller free to write a different fold is free to write one these lemmas do not describe. What a caller does NOT choose, since Phase 821, is the scope string each folded fact carries: the one shipped construction writes it from a ResolvedScope, scan-pinned, so the assumption is narrowed to the fold's shape.",
+      "claim": "The shipped module ships the constructors; the fold over a candidate set is what each caller writes around them. On live chat RAG turns PromptGrounding.modelInput is modelled 1-to-1 by try_assemble_turn and scan-pinned in ModelInputEntryTests.fs (alongside ModelInput.disclose and ModelInput.disclosePassage as the sole non-test witness constructors), so neither scope strings nor witness bypasses are left to chat-turn callers. Outside chat RAG turns, a caller writing a custom fold around addFact / tryAddChunk or calling low-level addChunk directly is assumed to follow the modelled assembly shape.",
       "evidence": {
-        "assumption": "a caller assembles model input with the fold the theorem is stated over, not a fold of its own"
+        "assumption": "a caller outside the scan-pinned PromptGrounding.modelInput path assembles model input with the fold the theorem is stated over rather than bypassing tryAddChunk"
       },
-      "mitigation": "the differential host runs PRODUCTION's constructors in the same sequence the model folds, so a divergence between the modelled assembly and the shipped constructors is caught; what it cannot catch is a caller elsewhere folding differently"
+      "mitigation": "ModelInputEntryTests.fs scan-pins AIAssistantHandler, SystemPromptBuilder (PromptGrounding.modelInput), and non-test constructions of PassageAdmitted; ModelInputProofOracleTests.fs runs production's constructors in the exact modelled fold sequences across both candidate-pool and fail-closed turn assemblies"
     },
     {
       "id": "model-input-containment-host-supplied",
@@ -946,43 +970,51 @@
     {
       "id": "model-input-model-agrees-with-shipped-code",
       "level": "tested",
-      "claim": "The extracted value, constructor, assembly and renderer agree with the shipped ones over a pinned corpus and 150 generated cases, on the assembled value, the constructor's refusal wording, the mirrored tool-result record, the rendering, every byte of the rendered text and the leak differential over it AT ONCE. The migration seam every provider entry lifts through is compared on its own first. A 250-subject population is offered as a store with three facts admissible and 247 denied three different ways, and exactly three enter the value, exactly three reach the rendering, and none of the other 247 appears in the bytes a provider would be handed. Noninterference is run as well as proved: every case with something withheld is replayed against a store that replaces the withheld facts wholesale, and nothing a provider boundary observes may move.",
+      "claim": "The extracted value, constructors (tryAddFact, disclosePassage, passageText, tryAddChunk), candidate-pool and fail-closed turn assemblies (build_joint, try_assemble_turn), and renderer agree with the shipped ones over the pinned corpus, 150 generated fact-store cases, a mixed 250-item (125 Fact + 125 Chunk) population, and 150 generated mixed (Fact + Chunk) cases - on assembled facts and framed chunks, refusal wording on both doors, marker neutralisation, mirrored tool results, ProviderMessages, every byte of renderedText, gate flags (hasFailedGates and zero NotGated chunks), and the joint leak differential AT ONCE. Both input_noninterference and joint_input_noninterference are run operationally by scrambling withheld facts and inadmissible passages wholesale and verifying zero provider-observable drift.",
       "evidence": {
         "family": "Phase 792 - the proved model input as oracle",
         "host": "src/ToolUp.Platform.Tests/InProcess/ModelInputProofOracleTests.fs",
         "cases": [
+          "the covered set is not vacuous",
           "the extracted lift agrees with production over the entry corpus",
           "the extracted constructor agrees with production on every verdict, refusal text included",
           "the extracted value and rendering agree with production over the pinned corpus",
           "the extracted value and rendering agree with production over the generated corpus",
           "the non-entry probe over both value and rendering - 250 seeded subjects, a leaky store",
           "two stores that differ only in what was withheld are indistinguishable - input_noninterference running",
-          "the model never throws, on any case, through any of its functions"
+          "the model never throws, on any case, through any of its functions",
+          "a passage the witness admits is the model's add_chunk of a passing chunk",
+          "disclosePassage, passageText, and tryAddChunk agree with the Custard oracle on every framing and refusal",
+          "PromptGrounding.modelInput fail-closed turn assembly agrees with the Custard oracle",
+          "mixed 250-item (Fact + Chunk) population agrees with the Custard oracle on value, refusals, framing, and rendering",
+          "mixed (Fact + Chunk) generated populations agree with the Custard oracle across 150 seeded cases",
+          "joint Fact + Chunk noninterference holds across mixed populations when inadmissible facts and passages move"
         ],
-        "companion-host": "src/ToolUp.Platform.Tests/InProcess/PopulationQueryToolTests.fs - the live agent-loop probe, which asserts the transcript half of the same claim and now the rendering half beside it",
-        "runner": "proofs/check.ps1 step 7, which asserts a CASE COUNT per module because a filter matching nothing reports success"
+        "companion-host": "src/ToolUp.Platform.Tests/InProcess/PopulationQueryToolTests.fs and src/ToolUp.Platform.Tests/InProcess/ModelInputEntryTests.fs",
+        "runner": "proofs/check.ps1 step 7, which asserts a CASE COUNT and exact case names from this registry"
       }
     },
     {
       "id": "model-input-committed-extraction-is-what-the-prover-produced",
       "level": "tested",
-      "claim": "The committed oracle is byte-identical to a fresh extraction from the checked module.",
+      "claim": "The committed Custard oracle is byte-identical to a fresh extraction from the checked module across three cold --quake 3 runs.",
       "evidence": {
         "family": "proofs/check.ps1",
-        "runner": "proofs/check.ps1 step 4",
-        "artifact": "proofs/oracle/ModelInput.fs"
+        "runner": "proofs/check.ps1 step 5",
+        "artifact": "proofs/oracle/custard/ModelInput.fs"
       }
     },
     {
       "id": "model-input-differential-is-known-to-fail",
       "level": "tested",
-      "claim": "A committed go-red oracle renders one fact the constructor refused - the mistake a plausible reimplementation reaches by rendering from the store rather than from what was admitted - and the comparison is asserted to catch it on EVERY case that has a withheld fact to leak, not merely on one. The mechanism is pinned separately on a three-fact case where the VALUE is identical under both oracles and only the rendering differs, which is exactly the failure a value-only comparison would have passed.",
+      "claim": "Two committed go-red mutants prove the differential fails on both fact leaks and passage witness bypasses: (1) an oracle that renders one withheld fact while keeping the value identical is caught on every case with a withheld fact; and (2) a pre-witness NotGated chunk pass-through mutant (appending candidate passages via ModelInput.addChunk with GateResult = NotGated instead of ModelInput.tryAddChunk) is caught immediately by the Custard oracle on 100% of chunk-bearing mixed cases and even on an admissible-only passage pool where weak hasFailedGates stays false.",
       "evidence": {
         "family": "Phase 792 - the proved model input as oracle",
         "host": "src/ToolUp.Platform.Tests/InProcess/ModelInputProofOracleTests.fs",
         "cases": [
           "the differential CATCHES an oracle that renders one withheld fact - the go-red case",
-          "and the rendered withheld fact is what it catches"
+          "and the rendered withheld fact is what it catches",
+          "go-red mutant catches NotGated chunk pass-through bypassing PassageVerdict"
         ]
       }
     },
@@ -1016,11 +1048,38 @@
     {
       "id": "model-input-inference-from-what-was-disclosed",
       "level": "policy",
-      "claim": "What a reader could deduce from the facts that WERE admitted, from their count, or from their absence is OUT.",
+      "claim": "What a reader could deduce from the facts and passages that WERE admitted, from their count, or from their absence is OUT.",
       "evidence": {
         "document": "proofs/README.md"
       },
       "reason": "the disclosure vocabulary is a declared classification enforced at the boundary, not an inference-control regime - the same honesty boundary the disclosure fold's ladder states in the same words"
+    },
+    {
+      "id": "model-input-store-sql-execution-not-covered",
+      "level": "policy",
+      "claim": "Store SQL execution behind fact, catalogue, and vector stores is not covered by ModelInput.fst.",
+      "evidence": {
+        "document": "proofs/README.md"
+      },
+      "reason": "not covered: ModelInput.fst models pure scope-bound DisclosedFact and PassageVerdict enforcement, framing, assembly, and rendering; relational SQL generation, WHERE execution, parameter binding, and transaction isolation sit upstream in the store adapters and are verified by store contract suites"
+    },
+    {
+      "id": "model-input-ann-search-geometry-not-covered",
+      "level": "policy",
+      "claim": "Approximate nearest-neighbour (ANN) vector search geometry and embedding calculation are not covered by ModelInput.fst.",
+      "evidence": {
+        "document": "proofs/README.md"
+      },
+      "reason": "not covered: embedding model inference, HNSW graph topology, ef_search, and floating-point cosine or inner-product geometry precede PassageVerdict minting and sit outside the pure ModelInput algebra"
+    },
+    {
+      "id": "model-input-post-disclosure-provider-handling-not-covered",
+      "level": "policy",
+      "claim": "Post-disclosure provider handling after ModelInput.render is not covered by ModelInput.fst.",
+      "evidence": {
+        "document": "proofs/README.md"
+      },
+      "reason": "not covered: HTTP wire transport to remote or self-hosted LLM endpoints, provider-side retention or logging, tokenisation, and post-disclosure model inference or completion generation are outside ModelInput.render"
     },
     {
       "id": "taint-lattice-laws",

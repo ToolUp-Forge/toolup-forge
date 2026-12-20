@@ -8,6 +8,7 @@ open ToolUp.Platform.VectorKnowledgeTypes
 open ToolUp.Platform.Infra.IVectorStore
 open ToolUp.RAG.IngestionTypes
 open SharedTypes
+open KnowledgeBase.ServerKnowledgeCatalogStore
 open KnowledgeBase.ServerIndexStorage
 open KnowledgeBase.ServerIngestionObserver
 open KnowledgeBase.ServerNotes
@@ -70,16 +71,15 @@ let addNote (deps: KnowledgeApiDeps) (req: AddNoteRequest) : Async<Result<Knowle
             }
 
             // Persist raw body so the note round-trips even if the
-            // vector store is rebuilt — same shape as narrative-commit. Phase
-            // 863 — a refused write fails the add before the index entry.
+            // vector store is rebuilt — same shape as narrative-commit.
+            // A refused write fails the add before the catalog entry.
             let rawBlobName = sprintf "knowledge/%s/note.md" docId
 
             match! deps.Storage.Upload(deps.Scope.Container, rawBlobName, Encoding.UTF8.GetBytes body) with
             | Error storageError -> return Error(sprintf "The note could not be saved: %s" storageError)
             | Ok _ ->
-                // Atomic index RMW (see `upsertIndexEntry`), released before
-                // the enqueue, which takes the same container lock.
-                do! upsertIndexEntry deps.Storage deps.Scope.Container doc
+                let catalog = KnowledgeApiDeps.catalogStore deps
+                do! catalog.UpsertDocument(deps.Scope.Container, doc)
 
                 let chunkPairs =
                     chunks
@@ -113,10 +113,10 @@ let updateNote (deps: KnowledgeApiDeps) (req: UpdateNoteRequest) : Async<Result<
         if List.isEmpty paragraphs then
             return Error "Note body is required."
         else
-            let! existing = loadIndex deps.Storage deps.Scope.Container
+            let catalog = KnowledgeApiDeps.catalogStore deps
 
-            match existing |> Result.map (List.tryFind (fun d -> d.Id = req.DocId)) with
-            | Error error -> return Error(IndexReadError.describe error)
+            match! catalog.TryGetDocument(deps.Scope.Container, req.DocId) with
+            | Error error -> return Error(CatalogReadError.describe error)
             | Ok None -> return Error "Note not found in this scope."
             | Ok(Some prior) ->
                 match prior.Source with
@@ -177,13 +177,7 @@ let updateNote (deps: KnowledgeApiDeps) (req: UpdateNoteRequest) : Async<Result<
                                 Source = Note updatedNote
                         }
 
-                        // Atomic index RMW (see `upsertIndexEntry`).
-                        // `updatedDoc.Id = req.DocId`, so the helper's
-                        // filter-by-id replaces the prior entry in place. The
-                        // existence check above still reads outside the lock —
-                        // that only governs last-writer-wins on *this* doc, not
-                        // the cross-document loss the lock prevents.
-                        do! upsertIndexEntry deps.Storage deps.Scope.Container updatedDoc
+                        do! catalog.UpsertDocument(deps.Scope.Container, updatedDoc)
 
                         let chunkPairs =
                             chunks

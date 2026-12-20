@@ -805,6 +805,15 @@ let private registeredTests =
         FactStorageJsonDecodeTests.tests
         FactStorageJsonDecodeTests.legacyTests
         WebhookDeliveryPinTests.tests
+        IKnowledgeCatalogStoreContract.tests "BlobKnowledgeCatalogStore" (fun () ->
+            let storage =
+                InMemoryBlobStorage.InMemoryBlobStorage() :> ToolUp.Platform.BlobStorage.IBlobStorage
+
+            {
+                Open = fun () -> KnowledgeBase.ServerIndexStorage.BlobKnowledgeCatalogStore(storage) :> _
+                Close = ignore
+                Dispose = ignore
+            })
     ]
 
 let private deliberatelyUnregistered: TestRegistrationGuard.Exemption list = []

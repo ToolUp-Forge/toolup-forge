@@ -174,6 +174,19 @@ type INarrativeStore =
     /// any other team's narratives).
     abstract member DeleteScope: scopeId: string -> Async<int>
 
+/// Optional indexed staleness-query capability implemented by stores backed by
+/// a relational index (such as `PostgresNarrativeStore`). When an
+/// `INarrativeStore` implements this interface,
+/// `NarrativeSupersession.findStaleNarratives` answers in a single indexed
+/// query without issuing per-entry full-document `Get` reads.
+type IIndexedNarrativeStaleQuery =
+    /// Return the narratives among the newest `limit` entries in `scopeId`
+    /// that cite at least one fact id in `supersededBy`, newest first, each
+    /// paired with its `StaleNarrativeFlag` list.
+    abstract member FindStaleNarratives:
+        scopeId: string * limit: int * supersededBy: Map<string, string option> ->
+            Async<(NarrativeEntryInfo * NarrativeFacts.StaleNarrativeFlag list) list>
+
 /// Outcome of a publish attempt — the payload-shaped facts a caller
 /// needs to react to the result without parsing strings.
 ///
@@ -195,10 +208,9 @@ type NarrativePublishOutcome =
 ///
 /// - `OverwriteExisting` — write regardless. Latest publish wins.
 ///   The previous version remains in `IDataObjectStore` history under
-///   the same `(entityType, entityId)` tuple (Phase 19 version chain),
+///   the same `(entityType, entityId)` tuple (immutable version chain),
 ///   so the revision is recoverable via `IEntityStore.ListVersions` /
-///   `GetVersion` even when the head pointer has moved on. Phase 80a
-///   default.
+///   `GetVersion` even when the head pointer has moved on. Default policy.
 /// - `RejectIfExists` — check first; return `PublishFailed` if any
 ///   page already lives at the slug. Use for editorial workflows that
 ///   want explicit consent before overwriting.
@@ -245,7 +257,7 @@ type INarrativePagePublisher =
     /// Publish the document at the given slug. `principal` is the caller
     /// publishing it — the `publish_narrative` AI tool passes the
     /// request's resolved user — and is what the lifecycle audit row for
-    /// the page entity records (Phase 814); an implementation never
+    /// the page entity records; an implementation never
     /// substitutes `EntityPrincipal.system` for it. `titleOverride` and
     /// `descriptionOverride` let the caller surface a page Title /
     /// Description distinct from the document's own (most relevant for
@@ -253,10 +265,10 @@ type INarrativePagePublisher =
     /// differs from the desired marketing title). `layoutHint` selects
     /// a registered layout name; `None` publishes a page naming no layout,
     /// which renders under the deployment's declared default, and an
-    /// unregistered name is refused (Phase 1039). `collisionPolicy`
+    /// unregistered name is refused. `collisionPolicy`
     /// controls behaviour when the slug already has a page — see
     /// `SlugCollisionPolicy` for the semantics; pass `OverwriteExisting`
-    /// to preserve the Phase 80a default.
+    /// to preserve the overwrite default.
     abstract member PublishAsync:
         principal: EntityPrincipal *
         slug: string *
@@ -340,7 +352,7 @@ module NarrativePublisher =
 
     /// Publish a tagged narrative for a CARRIED scope — a job, a reaction
     /// to data arrival, a scheduled report — where there is no request to
-    /// resolve the scope or the store from (Phase 985). The store is read
+    /// resolve the scope or the store from. The store is read
     /// from `services`; the scope is the one the caller carries. No-op
     /// (`None`) when no store is registered, exactly as `publishTagged`.
     let publishForScope

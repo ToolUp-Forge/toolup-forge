@@ -3560,6 +3560,8 @@ ToolUp.Platform.Compose.IHostedTreeUsageExport.Record(System.String, ToolUp.Plat
 ToolUp.Platform.Compose.IHostedTreeUsageExport.Snapshot(System.String) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.Compose.HostedTreeUsageSnapshot]
 ToolUp.Platform.Compose.IHostingBaselineEvidence (interface)
 ToolUp.Platform.Compose.IHostingBaselineEvidence.HostingBaseline : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Compose.HostingBaselineIntegrity] { get }
+ToolUp.Platform.Compose.IIndexedNarrativeStaleQuery (interface)
+ToolUp.Platform.Compose.IIndexedNarrativeStaleQuery.FindStaleNarratives(System.String, System.Int32, Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String]]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.Compose.NarrativeEntryInfo, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+StaleNarrativeFlag]]]]
 ToolUp.Platform.Compose.IIngestionRecoverySurface (interface)
 ToolUp.Platform.Compose.IIngestionRecoverySurface.ListInterrupted(System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]]
 ToolUp.Platform.Compose.IIngestionRecoverySurface.MarkInterrupted(System.String, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]

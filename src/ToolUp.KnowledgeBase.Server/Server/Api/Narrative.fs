@@ -10,6 +10,7 @@ open ToolUp.Platform.Narrative
 open ToolUp.RAG.IngestionTypes
 open SharedTypes
 open KnowledgeBase.ServerExtractors
+open KnowledgeBase.ServerKnowledgeCatalogStore
 open KnowledgeBase.ServerIndexStorage
 open KnowledgeBase.ServerIngestionObserver
 open KnowledgeBase.ServerApiDeps
@@ -78,17 +79,11 @@ let ingestNarrative
         | None, _ -> return Error MissingProvenance
         | _, Some diagnostic -> return Error(IngestFailed diagnostic)
         | Some prov, None ->
-            match! loadIndex deps.Storage deps.Scope.Container with
-            | Error error -> return Error(IngestFailed(IndexReadError.describe error))
-            | Ok existing ->
+            let catalog = KnowledgeApiDeps.catalogStore deps
 
-                let duplicate =
-                    existing
-                    |> List.tryFind (fun d ->
-                        match d.Source with
-                        | FromNarrative n -> n.ModuleId = prov.ModuleId && n.SettingsKey = prov.SettingsKey
-                        | UploadedFile
-                        | Note _ -> false)
+            match! catalog.FindByProvenance(deps.Scope.Container, prov.ModuleId, prov.SettingsKey) with
+            | Error error -> return Error(IngestFailed(CatalogReadError.describe error))
+            | Ok duplicate ->
 
                 match duplicate, request.Overwrite with
                 | Some existingDoc, false -> return Error(DuplicateExists existingDoc)
@@ -261,47 +256,53 @@ let ingestNarrative
                                 )
                         | _ -> ()
 
-                        // Atomic index RMW (see `upsertIndexEntry`), released
-                        // before the enqueue, which takes the same lock. The
-                        // provenance duplicate-check above still reads outside the
-                        // lock; concurrent same-provenance commits remain a
-                        // last-writer race (residual, addressed by the deferred
-                        // ETag CAS), but neither write is lost from the index.
-                        do! upsertIndexEntry deps.Storage deps.Scope.Container doc
-
-                        let chunkPairs =
-                            chunks
-                            |> List.mapi (fun i chunk -> ChunkId.render { DocumentId = docId; Ordinal = i }, chunk)
-
-                        let! enqueued = KnowledgeIngest.enqueue deps doc chunkPairs
-
-                        let returnedDoc =
-                            match enqueued with
-                            | Ok _ -> doc
-                            | Error refused -> {
-                                doc with
-                                    Status = IngestionStatus.Failed(EnqueueRefused.describe refused)
-                              }
-
-                        // Nothing to index, so no chunk callback will settle the
-                        // document: settle and announce it here.
-                        if chunks.IsEmpty then
-                            do! KnowledgeIngest.settle deps docId (Complete 0)
-
-                        // Nudge the KB client to reload its document list.
-                        // The notification scope is the user id (matches the
-                        // SSE subscription filter); the payload's `scopeId`
-                        // carries the storage scope for downstream consumers
-                        // that need it.
-                        do!
-                            deps.Notifications.Publish(
-                                deps.UserId.Value,
-                                DataRefreshed("KnowledgeBase", deps.Scope.ScopeId)
+                        // Atomic provenance-keyed catalog upsert; enforces uniqueness
+                        // under concurrent same-provenance writers too.
+                        let! upsertOutcome =
+                            catalog.UpsertByProvenance(
+                                deps.Scope.Container,
+                                prov.ModuleId,
+                                prov.SettingsKey,
+                                doc,
+                                request.Overwrite
                             )
 
-                        do! deps.PublishInventory()
+                        match upsertOutcome with
+                        | ProvenanceConflict existingDoc -> return Error(DuplicateExists existingDoc)
+                        | Upserted _ ->
+                            let chunkPairs =
+                                chunks
+                                |> List.mapi (fun i chunk -> ChunkId.render { DocumentId = docId; Ordinal = i }, chunk)
 
-                        return Ok returnedDoc
+                            let! enqueued = KnowledgeIngest.enqueue deps doc chunkPairs
+
+                            let returnedDoc =
+                                match enqueued with
+                                | Ok _ -> doc
+                                | Error refused -> {
+                                    doc with
+                                        Status = IngestionStatus.Failed(EnqueueRefused.describe refused)
+                                  }
+
+                            // Nothing to index, so no chunk callback will settle the
+                            // document: settle and announce it here.
+                            if chunks.IsEmpty then
+                                do! KnowledgeIngest.settle deps docId (Complete 0)
+
+                            // Nudge the KB client to reload its document list.
+                            // The notification scope is the user id (matches the
+                            // SSE subscription filter); the payload's `scopeId`
+                            // carries the storage scope for downstream consumers
+                            // that need it.
+                            do!
+                                deps.Notifications.Publish(
+                                    deps.UserId.Value,
+                                    DataRefreshed("KnowledgeBase", deps.Scope.ScopeId)
+                                )
+
+                            do! deps.PublishInventory()
+
+                            return Ok returnedDoc
     }
 
 /// Wipe body for `resetIndex`. Authorization (owner/admin in Team /
@@ -337,11 +338,12 @@ let private performReset (deps: KnowledgeApiDeps) : Async<Result<unit, string>> 
     do! lock.WaitAsync() |> Async.AwaitTask
 
     try
-        // A reset is how a scope recovers from an unreadable index, so it
+        // A reset is how a scope recovers from an unreadable catalog, so it
         // is not refused on one: the wipe proceeds, and the documents it
         // cannot list are named as unreachable rather than decided on as
         // absent.
-        let! priorRead = loadIndex deps.Storage deps.Scope.Container
+        let catalog = KnowledgeApiDeps.catalogStore deps
+        let! priorRead = catalog.ListDocuments deps.Scope.Container
 
         let priorDocs =
             match priorRead with
@@ -350,7 +352,7 @@ let private performReset (deps: KnowledgeApiDeps) : Async<Result<unit, string>> 
                 deps.Logger.Error(
                     sprintf
                         "[KnowledgeBase] ResetIndex: %s. The scope's blobs are wiped; chunks indexed under documents the index no longer lists stay retrievable until they are re-ingested or vacuumed."
-                        (IndexReadError.describe error),
+                        (CatalogReadError.describe error),
                     None
                 )
 
@@ -388,7 +390,12 @@ let private performReset (deps: KnowledgeApiDeps) : Async<Result<unit, string>> 
             let! refused = deleteCollecting (blobs |> List.filter (fun b -> b <> indexBlobName))
 
             if refused.IsEmpty then
-                let! indexRefused = deleteCollecting [ indexBlobName ]
+                let! indexRefused =
+                    if blobs |> List.contains indexBlobName then
+                        deleteCollecting [ indexBlobName ]
+                    else
+                        async.Return []
+
                 wipeRefusals <- indexRefused
             else
                 wipeRefusals <- refused
@@ -515,6 +522,14 @@ let private performReset (deps: KnowledgeApiDeps) : Async<Result<unit, string>> 
         | None -> ()
     finally
         lock.Release() |> ignore
+
+    // Erase the catalog outside the container lock (the blob adapter takes the
+    // container lock itself, and Postgres runs in its own transaction). Only
+    // executed when raw blob deletion left no survivors so a retried reset can
+    // still find remaining blobs.
+    if wipeRefusals.IsEmpty then
+        let! _ = (KnowledgeApiDeps.catalogStore deps).EraseScope deps.Scope.Container
+        ()
 
     KnowledgeBase.ServerInventory.invalidateInventoryCache deps.Scope.Container
 

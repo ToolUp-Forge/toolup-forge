@@ -11,6 +11,7 @@ let private registeredTests =
     testList "ToolUp.KnowledgeStores.Postgres.Tests" [
         PostgresKnowledgeChunkStoreTests.tests
         PostgresQueueAndEmbeddingCacheTests.tests
+        PostgresCatalogAndNarrativeStoreTests.tests
     ]
 
 /// The registered list plus the guard that makes an unregistered `[<Tests>]`
