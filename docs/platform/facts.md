@@ -1085,7 +1085,13 @@ it was read at (`FactSeries.Grain`).
 - **Only what adds up.** A metric is summed only when its registry declaration says it adds up
   (`RollUp = Some(Additive _)`, served as `FactSeries.RollUp = "additive"`). A non-additive metric,
   an undeclared one and an unregistered one are refused by name, for a table series and for every
-  view that reads it; nothing is averaged or taken as an extreme in their place.
+  view column that reads it; nothing is averaged or taken as an extreme in their place. A table
+  whose values the drawn column does not read (one a view joins only to decide its rows, or the
+  view's own table when the column reads only a joined one) is still read, because its rows decide
+  which rows the join keeps, but for its rows alone: no metric of it is refused for not adding up,
+  and its buckets of one that does not add up hold no number. So a view joining a table of
+  revenue to one of distinct shoppers is drawn weekly as its revenue, and refused drawn weekly as
+  its shoppers, in the words a table series is refused.
 - **Whole buckets.** A range off the bucket boundaries is refused naming the aligned range; a head
   straddling a boundary, and two overlapping heads of one bucket, are refused.
 - **Withheld, derived, uncited.** A bucket holding a withheld head is withheld whole under its

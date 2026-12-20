@@ -706,9 +706,9 @@ module ViewRegistry =
     /// it joins, given each table's declared metrics and subject levels
     /// (`shapes`, in that order): per table, the metric columns it names and
     /// the metrics it ranks, for evaluating `pipeline`, the view's own
-    /// (`view`, its arguments bound) or a cut of it. `Ok` when the read is
-    /// narrowed, `Error` carrying every metric when it is not. Pure; reads
-    /// nothing.
+    /// (`view`, its arguments bound) or a cut of it, and whether the table is
+    /// read for its rows only. `Ok` when the read is narrowed, `Error`
+    /// carrying every metric when it is not. Pure; reads nothing.
     ///
     /// - **The outputs that decide**: every output column of the view, or
     ///   only `outputs` (the columns a series draws) when it names them.
@@ -719,7 +719,9 @@ module ViewRegistry =
     ///   must then be present whether or not an output depends on it.
     /// - **A table none of whose metrics is read still reads its first**: a
     ///   slice's rows are its heads, and the table writer writes every column
-    ///   of every row, so one column carries the table's rows.
+    ///   of every row, so one column carries the table's rows. That read is
+    ///   for its rows only (`FactViewTableRead.RowsOnly`): no deciding output
+    ///   reads its value, so at a coarser grain it need not add up.
     /// - **A metric is ranked** only when a deciding output's lineage reads one
     ///   of its ranking columns: no other ranking position reaches an answer.
     /// - **The narrowing is kept only when it changes nothing the deciding
@@ -732,7 +734,7 @@ module ViewRegistry =
         (pipeline: Transform list)
         (outputs: Set<string> option)
         (shapes: (string * string list * string list) list)
-        : Result<(string list * string list) list, (string list * string list) list> =
+        : Result<(string list * string list * bool) list, (string list * string list * bool) list> =
         // A table's column as a lineage names it: the view's own unprefixed,
         // a joined table's under its id.
         let named (i: int) (table: string) (column: string) =
@@ -771,8 +773,11 @@ module ViewRegistry =
                     [ "rank_desc"; "rank_asc" ]
                     |> List.exists (fun part -> read.Contains(named i table (FactBrowseSlice.metricColumn m part)))))
 
+        let whole (ranked: string list list) =
+            List.map2 (fun metrics ranked -> metrics, ranked, false) every ranked
+
         match lineageOver view (fun i -> every[i]), PipelineTool.namesRead pipeline with
-        | None, _ -> Error(List.map (fun metrics -> metrics, []) every)
+        | None, _ -> Error(whole (List.map (fun _ -> []) every))
         | Some full, names ->
             let read = full |> Map.values |> Set.unionMany
             let ranked = rankedIn read
@@ -789,13 +794,13 @@ module ViewRegistry =
                         metrics
                         |> List.filter (fun m -> PipelineTool.readsMetric (named i table m) read || byName m)
                     with
-                    | [] -> List.truncate 1 metrics
-                    | read -> read)
+                    | [] -> List.truncate 1 metrics, true
+                    | read -> read, false)
 
-            if lineageOver pipeline (fun i -> chosen[i]) = Some full then
-                Ok(List.zip chosen ranked)
+            if lineageOver pipeline (fun i -> fst chosen[i]) = Some full then
+                Ok(List.map2 (fun (metrics, rowsOnly) ranked -> metrics, ranked, rowsOnly) chosen ranked)
             else
-                Error(List.zip every ranked)
+                Error(whole ranked)
 
     /// The view a view-sourced request names, over `views`: found by id, its
     /// arguments bound, its own table and every table it joins read through
@@ -896,16 +901,17 @@ module ViewRegistry =
 
                             let leading =
                                 match shapes, reads with
-                                | (_, _, levels) :: _, (metrics, _) :: _ ->
+                                | (_, _, levels) :: _, (metrics, _, _) :: _ ->
                                     Some(PipelineTool.leadingRollUp levels metrics grain pipeline)
                                 | _ -> None
 
                             pipeline,
                             List.map2
-                                (fun table (metrics, ranked) -> {
+                                (fun table (metrics, ranked, rowsOnly) -> {
                                     Slice = sliceOf table metrics
                                     Ranked = ranked
                                     Grain = grain
+                                    RowsOnly = rowsOnly
                                 })
                                 tables
                                 reads,
@@ -917,6 +923,7 @@ module ViewRegistry =
                                 Slice = sliceOf table []
                                 Ranked = []
                                 Grain = grain
+                                RowsOnly = false
                             }),
                             None
 
