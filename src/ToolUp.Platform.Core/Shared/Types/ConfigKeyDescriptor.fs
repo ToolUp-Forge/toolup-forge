@@ -1005,6 +1005,16 @@ module Names =
     [<Literal>]
     let factStoreSchema = "TOOLUP_FACT_STORE_SCHEMA"
 
+    /// How the PostgreSQL knowledge stores reconcile their schema as they start:
+    /// migrate it, or verify the tables a deployment provisioned.
+    [<Literal>]
+    let knowledgeStoreSchema = "TOOLUP_KNOWLEDGE_STORE_SCHEMA"
+
+    /// How ToolUp.KnowledgeStores.Postgres stores chunk and embedding-cache
+    /// vectors in pgvector: half-precision halfvec or full-precision vector.
+    [<Literal>]
+    let knowledgeStoreEmbeddingStorage = "TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE"
+
     [<Literal>]
     let gcpProjectId = "TOOLUP_GCP_PROJECT_ID"
 
@@ -3134,6 +3144,24 @@ let keys: ConfigKey list = [
         Seal = SealPosture.SealValue
     }
     {
+        EnvVar = Names.knowledgeStoreSchema
+        Description =
+            "How the PostgreSQL knowledge stores reconcile their schema as they start. 'auto-migrate' issues the idempotent migration (including the pgvector extension), which needs a role with DDL rights; 'verify-only' checks that the provisioned tables, pgvector extension, and column types are present and issues no statement that changes the schema, for a role that holds no schema rights. Unset, each store keeps the mode its options name, auto-migrate by default. Read by KnowledgeSchemaMode.fromSetting. An unrecognised value refuses startup."
+        Kind = ConfigKeyKind.EnumKey([ "auto-migrate"; "verify-only" ], Direction.Protective, Some "auto-migrate")
+        IsSecret = false
+        Category = "Storage & secrets"
+        Seal = SealPosture.SealValue
+    }
+    {
+        EnvVar = Names.knowledgeStoreEmbeddingStorage
+        Description =
+            "How ToolUp.KnowledgeStores.Postgres stores chunk and embedding-cache vectors in pgvector. 'halfvec' (the default, requires pgvector >= 0.7.0) stores 2-byte IEEE-754 half-precision vectors up to 4000 HNSW dimensions; 'vector' stores 4-byte single-precision vectors up to 2000 HNSW dimensions. Unset, each store keeps the storage its options name, halfvec by default. Read by KnowledgeStoreSettings.embeddingStorageFromSetting. An unrecognised value refuses startup."
+        Kind = ConfigKeyKind.EnumKey([ "halfvec"; "vector" ], Direction.Protective, Some "halfvec")
+        IsSecret = false
+        Category = "Storage & secrets"
+        Seal = SealPosture.SealValue
+    }
+    {
         EnvVar = Names.gcpProjectId
         Description = "GCP project id for the Secret Manager and Cloud Storage companions."
         Kind = ConfigKeyKind.StringKey None
@@ -3701,6 +3729,8 @@ let manifestBindable: Set<string> =
         Names.initialTeamId
         Names.initialTeamName
         Names.jobScheduler
+        Names.knowledgeStoreEmbeddingStorage
+        Names.knowledgeStoreSchema
         Names.lineage
         Names.lineageDurability
         Names.logFormat

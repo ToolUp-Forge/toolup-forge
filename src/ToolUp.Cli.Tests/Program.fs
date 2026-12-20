@@ -18,6 +18,7 @@ let private registeredTests =
         TenantUserVerbsTests.tests
         DescribeCommandTests.tests
         FactsMigrateTests.tests
+        KbMigrateTests.tests
     ]
 
 /// Phase 722 — the registered list plus the guard that makes an

@@ -23,6 +23,8 @@ module ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema
 
 open System
 open Npgsql
+open ToolUp.Platform
+open ToolUp.Platform.Config
 open ToolUp.Platform.Narrative
 open ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy
 
@@ -36,6 +38,87 @@ type KnowledgeSchemaMode =
     /// and text-search columns match the options; refuse to start otherwise.
     /// For a role with no DDL grant, whose schema a migration tool provisions.
     | VerifyOnly
+
+/// Reading `KnowledgeSchemaMode` from `TOOLUP_KNOWLEDGE_STORE_SCHEMA`.
+[<RequireQualifiedAccess>]
+module KnowledgeSchemaMode =
+
+    /// The setting name (`TOOLUP_KNOWLEDGE_STORE_SCHEMA`).
+    [<Literal>]
+    let Setting = ConfigKeys.Names.knowledgeStoreSchema
+
+    /// The token selecting `AutoMigrate`.
+    [<Literal>]
+    let AutoMigrateToken = "auto-migrate"
+
+    /// The token selecting `VerifyOnly`.
+    [<Literal>]
+    let VerifyOnlyToken = "verify-only"
+
+    /// The mode `value` selects for a store whose options name `composed`:
+    /// unset or blank keeps `composed`. A token is read in any letter case;
+    /// any other value is an `Error` naming the setting and its tokens.
+    let select (value: string option) (composed: KnowledgeSchemaMode) : Result<KnowledgeSchemaMode, string> =
+        match value |> Option.map _.Trim() |> Option.filter (fun v -> v <> "") with
+        | None -> Ok composed
+        | Some v when v.Equals(AutoMigrateToken, StringComparison.OrdinalIgnoreCase) -> Ok AutoMigrate
+        | Some v when v.Equals(VerifyOnlyToken, StringComparison.OrdinalIgnoreCase) -> Ok VerifyOnly
+        | Some v ->
+            Error(
+                sprintf
+                    "%s=%s is not a schema mode: expected %s or %s (case-insensitive)."
+                    Setting
+                    v
+                    AutoMigrateToken
+                    VerifyOnlyToken
+            )
+
+    /// The mode the deployment's `TOOLUP_KNOWLEDGE_STORE_SCHEMA` selects, read
+    /// through the configuration seam, for a store whose options name
+    /// `composed`.
+    let fromSetting (composed: KnowledgeSchemaMode) : Result<KnowledgeSchemaMode, string> =
+        select (ConfigResolution.tryValue ConfigKeys.Names.knowledgeStoreSchema) composed
+
+/// Reading `EmbeddingStorage` from `TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE`.
+[<RequireQualifiedAccess>]
+module KnowledgeStoreSettings =
+
+    /// The setting name (`TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE`).
+    [<Literal>]
+    let EmbeddingStorageSetting = ConfigKeys.Names.knowledgeStoreEmbeddingStorage
+
+    /// The token selecting `EmbeddingStorage.Halfvec`.
+    [<Literal>]
+    let HalfvecToken = "halfvec"
+
+    /// The token selecting `EmbeddingStorage.Vector`.
+    [<Literal>]
+    let VectorToken = "vector"
+
+    /// The embedding storage `value` selects for a store whose options name
+    /// `composed`: unset or blank keeps `composed`. A token is read in any
+    /// letter case; any other value is an `Error` naming the setting and its
+    /// tokens.
+    let selectEmbeddingStorage (value: string option) (composed: EmbeddingStorage) : Result<EmbeddingStorage, string> =
+        match value |> Option.map _.Trim() |> Option.filter (fun v -> v <> "") with
+        | None -> Ok composed
+        | Some v when v.Equals(HalfvecToken, StringComparison.OrdinalIgnoreCase) -> Ok EmbeddingStorage.Halfvec
+        | Some v when v.Equals(VectorToken, StringComparison.OrdinalIgnoreCase) -> Ok EmbeddingStorage.Vector
+        | Some v ->
+            Error(
+                sprintf
+                    "%s=%s is not an embedding storage mode: expected %s or %s (case-insensitive)."
+                    EmbeddingStorageSetting
+                    v
+                    HalfvecToken
+                    VectorToken
+            )
+
+    /// The embedding storage the deployment's
+    /// `TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE` selects, read through the
+    /// configuration seam, for a store whose options name `composed`.
+    let embeddingStorageFromSetting (composed: EmbeddingStorage) : Result<EmbeddingStorage, string> =
+        selectEmbeddingStorage (ConfigResolution.tryValue ConfigKeys.Names.knowledgeStoreEmbeddingStorage) composed
 
 /// Companion configuration. Start from `KnowledgeStoreOptions.forDimensions`.
 type KnowledgeStoreOptions = {
@@ -445,13 +528,22 @@ module Ddl =
     /// The HNSW index's name.
     let hnswIndex (o: KnowledgeStoreOptions) = o.ChunkTable + "_hnsw"
 
+    /// Create the partial HNSW cosine index over searchable rows (issued after
+    /// bulk `COPY` so graph construction runs once at full `maintenance_work_mem`).
+    let createHnswIndex (o: KnowledgeStoreOptions) : string =
+        $"CREATE INDEX IF NOT EXISTS {hnswIndex o} ON {o.ChunkTable} USING hnsw (embedding {EmbeddingStorage.cosineOps o.Storage}) WITH (m = {o.HnswM}, ef_construction = {o.HnswEfConstruction}) WHERE {SearchablePredicate}"
+
+    /// Drop the HNSW index before bulk `COPY` so rows load without incremental
+    /// graph maintenance.
+    let dropHnswIndex (o: KnowledgeStoreOptions) : string = $"DROP INDEX IF EXISTS {hnswIndex o}"
+
     /// The collection index's name.
     let collectionIndex (o: KnowledgeStoreOptions) = o.ChunkTable + "_collection_idx"
 
     /// The chunk table's indexes. Each searchable-row index is partial on
     /// `SearchablePredicate`; the tombstone index serves `Vacuum`.
     let chunkIndexes (o: KnowledgeStoreOptions) : string list = [
-        $"CREATE INDEX IF NOT EXISTS {hnswIndex o} ON {o.ChunkTable} USING hnsw (embedding {EmbeddingStorage.cosineOps o.Storage}) WITH (m = {o.HnswM}, ef_construction = {o.HnswEfConstruction}) WHERE {SearchablePredicate}"
+        createHnswIndex o
         $"CREATE INDEX IF NOT EXISTS {o.ChunkTable}_tsv_gin ON {o.ChunkTable} USING gin (tsv) WHERE {SearchablePredicate}"
         $"CREATE INDEX IF NOT EXISTS {collectionIndex o} ON {o.ChunkTable} (scope, collection_id) WHERE {SearchablePredicate}"
         $"CREATE INDEX IF NOT EXISTS {o.ChunkTable}_metadata_gin ON {o.ChunkTable} USING gin (metadata jsonb_path_ops) WHERE {SearchablePredicate}"

@@ -26,6 +26,7 @@ let main argv =
         Commands.Users.offboardCommand
         DescribeCommand.command
         FactsMigrateCommand.command
+        KbMigrateCommand.command
     ]
 
     Dispatch.run commands argv
