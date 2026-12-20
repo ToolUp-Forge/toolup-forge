@@ -450,6 +450,11 @@ module PeriodLabelForm =
 // it reads the view again for the narrative's reader at the narrative's
 // surface and compares the point. The facts behind the point are derived in
 // the same re-read, so the certificate traces the figure to published facts.
+// A bucket of a series read at a coarser period grain is cited by a
+// reference that also names the grain and the periods of the table's own
+// grain the bucket summed (`ViewRegistry.bucketCitation` mints it). The gate
+// reads those periods again and the bucket again, and refuses a reference
+// whose periods are not the bucket's, naming each period that differs.
 // The fact tier's view registry implements the kind
 // (`ViewRegistry.citations`); it rides the citable-reference seam, so the
 // gate needs no view type and finds it among the kinds it is given.
@@ -466,7 +471,8 @@ type ViewCitationRefusal =
     | ArgumentsNotTaken of view: string * reason: string
     /// The read the reference names was refused: a column the view does not
     /// answer, a view that cannot be drawn as a series, a slice or an
-    /// evaluation refused.
+    /// evaluation refused, or a bucket whose summed periods are not the ones
+    /// the reference names.
     | ReadRefused of view: string * reason: string
     /// The view's result has no point at the subject and period cited.
     | NoSuchPoint of view: string * subject: string * period: string
@@ -595,7 +601,7 @@ module ViewCitation =
         match refusal with
         | ViewCitationRefusal.MalformedReference reference ->
             sprintf
-                "reference '%s' is not a view reference (view:<view>@<version>/<column>/<read subject>/<read from>/<read to>/<subject>/<from>/<to>[/<name>=<value>]…)"
+                "reference '%s' is not a view reference (view:<view>@<version>/<column>/<read subject>/<read from>/<read to>/<subject>/<from>/<to>[/@<grain>/<from>..<to>,…][/<name>=<value>]…)"
                 reference
         | ViewCitationRefusal.UndeclaredView(view, declared) ->
             sprintf

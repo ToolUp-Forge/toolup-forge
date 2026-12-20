@@ -706,9 +706,9 @@ module ViewRegistry =
     /// it joins, given each table's declared metrics and subject levels
     /// (`shapes`, in that order): per table, the metric columns it names and
     /// the metrics it ranks, for evaluating `pipeline`, the view's own
-    /// (`view`, its arguments bound) or a cut of it. `Ok` when the read is
-    /// narrowed, `Error` carrying every metric when it is not. Pure; reads
-    /// nothing.
+    /// (`view`, its arguments bound) or a cut of it, and whether the table is
+    /// read for its rows only. `Ok` when the read is narrowed, `Error`
+    /// carrying every metric when it is not. Pure; reads nothing.
     ///
     /// - **The outputs that decide**: every output column of the view, or
     ///   only `outputs` (the columns a series draws) when it names them.
@@ -719,7 +719,9 @@ module ViewRegistry =
     ///   must then be present whether or not an output depends on it.
     /// - **A table none of whose metrics is read still reads its first**: a
     ///   slice's rows are its heads, and the table writer writes every column
-    ///   of every row, so one column carries the table's rows.
+    ///   of every row, so one column carries the table's rows. That read is
+    ///   for its rows only (`FactViewTableRead.RowsOnly`): no deciding output
+    ///   reads its value, so at a coarser grain it need not add up.
     /// - **A metric is ranked** only when a deciding output's lineage reads one
     ///   of its ranking columns: no other ranking position reaches an answer.
     /// - **The narrowing is kept only when it changes nothing the deciding
@@ -732,7 +734,7 @@ module ViewRegistry =
         (pipeline: Transform list)
         (outputs: Set<string> option)
         (shapes: (string * string list * string list) list)
-        : Result<(string list * string list) list, (string list * string list) list> =
+        : Result<(string list * string list * bool) list, (string list * string list * bool) list> =
         // A table's column as a lineage names it: the view's own unprefixed,
         // a joined table's under its id.
         let named (i: int) (table: string) (column: string) =
@@ -771,8 +773,11 @@ module ViewRegistry =
                     [ "rank_desc"; "rank_asc" ]
                     |> List.exists (fun part -> read.Contains(named i table (FactBrowseSlice.metricColumn m part)))))
 
+        let whole (ranked: string list list) =
+            List.map2 (fun metrics ranked -> metrics, ranked, false) every ranked
+
         match lineageOver view (fun i -> every[i]), PipelineTool.namesRead pipeline with
-        | None, _ -> Error(List.map (fun metrics -> metrics, []) every)
+        | None, _ -> Error(whole (List.map (fun _ -> []) every))
         | Some full, names ->
             let read = full |> Map.values |> Set.unionMany
             let ranked = rankedIn read
@@ -789,13 +794,13 @@ module ViewRegistry =
                         metrics
                         |> List.filter (fun m -> PipelineTool.readsMetric (named i table m) read || byName m)
                     with
-                    | [] -> List.truncate 1 metrics
-                    | read -> read)
+                    | [] -> List.truncate 1 metrics, true
+                    | read -> read, false)
 
-            if lineageOver pipeline (fun i -> chosen[i]) = Some full then
-                Ok(List.zip chosen ranked)
+            if lineageOver pipeline (fun i -> fst chosen[i]) = Some full then
+                Ok(List.map2 (fun (metrics, rowsOnly) ranked -> metrics, ranked, rowsOnly) chosen ranked)
             else
-                Error(List.zip every ranked)
+                Error(whole ranked)
 
     /// The view a view-sourced request names, over `views`: found by id, its
     /// arguments bound, its own table and every table it joins read through
@@ -896,16 +901,17 @@ module ViewRegistry =
 
                             let leading =
                                 match shapes, reads with
-                                | (_, _, levels) :: _, (metrics, _) :: _ ->
+                                | (_, _, levels) :: _, (metrics, _, _) :: _ ->
                                     Some(PipelineTool.leadingRollUp levels metrics grain pipeline)
                                 | _ -> None
 
                             pipeline,
                             List.map2
-                                (fun table (metrics, ranked) -> {
+                                (fun table (metrics, ranked, rowsOnly) -> {
                                     Slice = sliceOf table metrics
                                     Ranked = ranked
                                     Grain = grain
+                                    RowsOnly = rowsOnly
                                 })
                                 tables
                                 reads,
@@ -917,6 +923,7 @@ module ViewRegistry =
                                 Slice = sliceOf table []
                                 Ranked = []
                                 Grain = grain
+                                RowsOnly = false
                             }),
                             None
 
@@ -1161,6 +1168,13 @@ module ViewRegistry =
     let private pathOf (text: string) : string list =
         if text = "" then [] else text.Split '>' |> List.ofArray
 
+    /// The bucket a reference cites: its period grain, and the periods of
+    /// the table's own grain it summed, in order.
+    type private CitedBucket = {
+        Grain: string
+        Members: (DateTime * DateTime) list
+    }
+
     /// A cited view point, as its reference names it.
     type private CitedPoint = {
         View: string
@@ -1170,27 +1184,63 @@ module ViewRegistry =
         Subject: string list
         PeriodFrom: DateTime
         PeriodTo: DateTime
+        Bucket: CitedBucket option
     }
 
-    /// The reference id (the part after `view:`) naming `point` of `series`,
-    /// read through the view `source` names:
-    /// `<view>@<version>/<column>/<read subject>/<read from>/<read to>/<subject>/<from>/<to>[/<name>=<type>:<value>]…`,
-    /// each segment escaped, the arguments ordered by name.
+    /// One period as a reference writes it: `<from>..<to>`.
+    let private periodText (from: DateTime, until: DateTime) : string =
+        ViewCitation.instant from + ".." + ViewCitation.instant until
+
+    /// The periods a `periodText` list joined by `,` names, in order; `None`
+    /// when one is not a period or there is none.
+    let private periodsOf (text: string) : (DateTime * DateTime) list option =
+        let periods =
+            text.Split ','
+            |> List.ofArray
+            |> List.map (fun period ->
+                match period.Split([| ".." |], StringSplitOptions.None) with
+                | [| from; until |] ->
+                    match instantOf from, instantOf until with
+                    | Some from, Some until when from < until -> Some(from, until)
+                    | _ -> None
+                | _ -> None)
+
+        if List.forall Option.isSome periods then
+            Some(List.choose id periods)
+        else
+            None
+
+    /// The reference id (the part after `view:`) naming a point of the
+    /// `column` a page draws through the view `source` names, read under
+    /// `prefix` over [`readFrom`, `readTo`):
+    /// `<view>@<version>/<column>/<read subject>/<read from>/<read to>/<subject>/<from>/<to>[/@<grain>/<member>,…][/<name>=<type>:<value>]…`,
+    /// each segment escaped, the arguments ordered by name. A point at the
+    /// table's own periods names no grain; a bucket names its grain and the
+    /// periods of the table's own grain it summed, each `<from>..<to>`.
     let private referenceId
-        (series: FactSeries)
         (identity: FactSeriesViewIdentity)
         (source: FactSeriesViewSource)
-        (point: FactSeriesPoint)
+        (column: string)
+        (prefix: string list)
+        (readFrom: DateTime, readTo: DateTime)
+        (subject: string list)
+        (from: DateTime, until: DateTime)
+        (bucket: CitedBucket option)
         =
         [
             escape identity.ViewId + "@" + escape identity.Version
-            escape series.Metric
-            escape (pathText series.SubjectPrefix)
-            ViewCitation.instant series.PeriodFrom
-            ViewCitation.instant series.PeriodTo
-            escape (pathText point.SubjectPath)
-            ViewCitation.instant point.PeriodFrom
-            ViewCitation.instant point.PeriodTo
+            escape column
+            escape (pathText prefix)
+            ViewCitation.instant readFrom
+            ViewCitation.instant readTo
+            escape (pathText subject)
+            ViewCitation.instant from
+            ViewCitation.instant until
+            match bucket with
+            | Some b ->
+                "@" + escape b.Grain
+                b.Members |> List.map periodText |> String.concat ","
+            | None -> ()
             yield!
                 source.Arguments
                 |> Map.toList
@@ -1201,9 +1251,10 @@ module ViewRegistry =
     /// The `view:` reference a narrative cites `point` of `series` by: the
     /// series a page draws through the view `source` names (`QuerySeries`
     /// with `FactSeriesQuery.View`), and the point on it. A withheld point,
-    /// a point with no number, a bucket of a series read at a coarser period
-    /// grain and a series not drawn from a view are never citable, and are
-    /// refused by name.
+    /// a point with no number and a series not drawn from a view are never
+    /// citable, and are refused by name. A bucket of a series read at a
+    /// coarser period grain is refused, naming `bucketCitation`, which reads
+    /// the periods the bucket summed and names them.
     let citationOf
         (series: FactSeries)
         (source: FactSeriesViewSource)
@@ -1216,54 +1267,90 @@ module ViewRegistry =
         | Some _ when series.Grain <> FactPeriodGrain.Native ->
             Error(
                 sprintf
-                    "The series was read at the period grain '%s', and a bucket's figure is not citable: cite the series at its table's own periods."
+                    "The series was read at the period grain '%s': a bucket's figure is cited by the reference ViewRegistry.bucketCitation mints, which reads the periods the bucket summed."
                     series.Grain
             )
         | Some _ when point.Withheld ->
             Error(sprintf "The point for '%s' is withheld, and a withheld point is never citable." point.Subject)
         | Some _ when point.Value.IsNone -> Error(sprintf "The point for '%s' holds no number to cite." point.Subject)
-        | Some identity -> Ok(ViewCitation.ReferenceKind + ":" + referenceId series identity source point)
+        | Some identity ->
+            Ok(
+                ViewCitation.ReferenceKind
+                + ":"
+                + referenceId
+                    identity
+                    source
+                    series.Metric
+                    series.SubjectPrefix
+                    (series.PeriodFrom, series.PeriodTo)
+                    point.SubjectPath
+                    (point.PeriodFrom, point.PeriodTo)
+                    None
+            )
 
     let private parseReference (referenceId: string) : CitedPoint option =
-        let parts =
-            referenceId.Split '/' |> Array.map Uri.UnescapeDataString |> List.ofArray
+        let unescape (text: string) : string = Uri.UnescapeDataString text
 
-        // The view id and its version are escaped apart, so the `@` between
-        // them is the only one left in the segment.
-        let head = referenceId.Split('/')[0]
+        match referenceId.Split '/' |> List.ofArray with
+        | head :: column :: prefix :: readFrom :: readTo :: subject :: from :: until :: rest ->
+            // A bucket's grain is the one segment that opens with `@`: an
+            // escaped argument name never does.
+            let bucket, arguments =
+                match rest with
+                | grain :: members :: arguments when grain.StartsWith "@" ->
+                    Some(
+                        periodsOf (unescape members)
+                        |> Option.map (fun members -> {
+                            Grain = unescape (grain.Substring 1)
+                            Members = members
+                        })
+                    ),
+                    arguments
+                | arguments -> None, arguments
 
-        match head.Split '@', parts with
-        | [| view; version |], _ :: column :: prefix :: readFrom :: readTo :: subject :: from :: until :: arguments ->
-            let arguments = arguments |> List.map argumentOf
+            let arguments = arguments |> List.map (unescape >> argumentOf)
 
-            match instantOf readFrom, instantOf readTo, instantOf from, instantOf until with
-            | Some readFrom, Some readTo, Some from, Some until when arguments |> List.forall Option.isSome ->
-                let view = Uri.UnescapeDataString view
+            // The view id and its version are escaped apart, so the `@` between
+            // them is the only one left in the segment.
+            match head.Split '@', bucket with
+            | [| view; version |], (None | Some(Some _)) ->
+                match
+                    instantOf (unescape readFrom),
+                    instantOf (unescape readTo),
+                    instantOf (unescape from),
+                    instantOf (unescape until)
+                with
+                | Some readFrom, Some readTo, Some from, Some until when arguments |> List.forall Option.isSome ->
+                    let view = unescape view
 
-                let source = {
-                    ViewId = view
-                    Arguments = arguments |> List.choose id |> Map.ofList
-                }
-
-                Some {
-                    View = view
-                    Version = Uri.UnescapeDataString version
-                    Source = source
-                    Request = {
-                        TableId = ""
-                        Metric = column
-                        SubjectPrefix = pathOf prefix
-                        SubjectLevel = None
-                        PeriodFrom = readFrom
-                        PeriodTo = readTo
-                        MaxPoints = FactBrowseApi.MaxSeriesPoints
-                        View = Some source
-                        Grain = None
+                    let source = {
+                        ViewId = view
+                        Arguments = arguments |> List.choose id |> Map.ofList
                     }
-                    Subject = pathOf subject
-                    PeriodFrom = from
-                    PeriodTo = until
-                }
+
+                    let bucket = Option.flatten bucket
+
+                    Some {
+                        View = view
+                        Version = unescape version
+                        Source = source
+                        Request = {
+                            TableId = ""
+                            Metric = unescape column
+                            SubjectPrefix = pathOf (unescape prefix)
+                            SubjectLevel = None
+                            PeriodFrom = readFrom
+                            PeriodTo = readTo
+                            MaxPoints = FactBrowseApi.MaxSeriesPoints
+                            View = Some source
+                            Grain = bucket |> Option.map _.Grain
+                        }
+                        Subject = pathOf (unescape subject)
+                        PeriodFrom = from
+                        PeriodTo = until
+                        Bucket = bucket
+                    }
+                | _ -> None
             | _ -> None
         | _ -> None
 
@@ -1325,9 +1412,16 @@ module ViewRegistry =
         pipeline
         |> List.fold step (Some(identity |> List.map (fun c -> c, c) |> Map.ofList))
 
-    /// The slice table `read` evaluated, and the rows of it at `subject` over
-    /// [`from`, `until`).
-    let private sliceRowsAt (read: ViewRead) (subject: string list) (from: DateTime) (until: DateTime) =
+    /// The period bounds of every row of the slice table `source`.
+    let private periodCells (source: Table) =
+        let instants column =
+            PipelineTool.cellsOf column source |> List.map CellRead.instant |> Array.ofList
+
+        instants FactBrowseSlice.FromColumn, instants FactBrowseSlice.ToColumn
+
+    /// The slice table `read` evaluated, and the rows of it whose subject path
+    /// and period `keep` keeps.
+    let private sliceRowsWhere (read: ViewRead) (keep: string -> DateTime -> DateTime -> bool) =
         FactBrowseSlice.decode read.Slice
         |> Result.toOption
         |> Option.map (fun source ->
@@ -1336,19 +1430,35 @@ module ViewRegistry =
                 |> List.map (CellRead.text >> Option.defaultValue "")
                 |> Array.ofList
 
-            let froms =
-                PipelineTool.cellsOf FactBrowseSlice.FromColumn source
-                |> List.map CellRead.instant
-                |> Array.ofList
-
-            let tos =
-                PipelineTool.cellsOf FactBrowseSlice.ToColumn source
-                |> List.map CellRead.instant
-                |> Array.ofList
+            let froms, tos = periodCells source
 
             source,
             [ 0 .. paths.Length - 1 ]
-            |> List.filter (fun i -> paths[i] = pathText subject && froms[i] = from && tos[i] = until))
+            |> List.filter (fun i -> keep paths[i] froms[i] tos[i]))
+
+    /// The slice table `read` evaluated, and the rows of it at `subject` over
+    /// [`from`, `until`).
+    let private sliceRowsAt (read: ViewRead) (subject: string list) (from: DateTime) (until: DateTime) =
+        sliceRowsWhere read (fun path f t -> path = pathText subject && f = from && t = until)
+
+    /// Whether every step of `pipeline` keeps a result row the image of one
+    /// point's slice rows, copying the subject path and both period bounds.
+    let private keepsPoints (pipeline: Transform list) : bool =
+        match pointCopies pipeline with
+        | Some copies ->
+            copies.TryFind FactBrowseSlice.PathColumn = Some FactBrowseSlice.PathColumn
+            && copies.TryFind FactBrowseSlice.FromColumn = Some FactBrowseSlice.FromColumn
+            && copies.TryFind FactBrowseSlice.ToColumn = Some FactBrowseSlice.ToColumn
+        | None -> false
+
+    /// The rows of `read`'s own table inside [`from`, `until`) a point at
+    /// `subject` stands on: the rows at `subject` when the view keeps each
+    /// result row the image of one point's slice rows (`keepsPoints`), and
+    /// otherwise every row the read holds there.
+    let private rowsWithin (read: ViewRead) (subject: string list) (from: DateTime) (until: DateTime) =
+        let local = keepsPoints read.Pipeline
+
+        sliceRowsWhere read (fun path f t -> f >= from && t <= until && (not local || path = pathText subject))
 
     /// The cells of `metric`'s `field` in `source` at `rows`.
     let private cellsAt (source: Table) (metric: string) (field: string) (rows: int list) =
@@ -1370,31 +1480,27 @@ module ViewRegistry =
             read.Slice.Metrics
             |> List.tryPick (fun m -> cellsAt source m.Metric "withheld" rows |> List.tryPick CellRead.text))
 
-    /// The published facts behind the point at `subject` over
-    /// [`from`, `until`) of the drawn `column`, and whether they are the
-    /// point's own. When the view keeps each result row the image of one
-    /// point's slice rows, and the column reads no row position or ranking,
-    /// they are the admitted facts of the metrics the column's lineage reads
-    /// in exactly those rows: one fact for a point over a single fact.
-    /// Otherwise they are every fact the read's lineage read
-    /// (`PipelineToolResult.FactIds`), a superset and never a subset.
-    let private factsBehind
+    /// The published facts behind the drawn `column` at `rows` of `read`'s
+    /// own table, and whether they are the point's own. When the view keeps
+    /// each result row the image of one point's slice rows (`rows` is then
+    /// `Some`), and the column reads no row position or ranking, they are the
+    /// admitted facts of the metrics the column's lineage reads in exactly
+    /// those rows: one fact for a point over a single fact. Otherwise they
+    /// are every fact the read's lineage read (`PipelineToolResult.FactIds`),
+    /// a superset and never a subset. A bucket's head carries no fact id,
+    /// and its empty id is never counted as a fact.
+    let private factsBehindRows
         (read: ViewRead)
         (column: string)
-        (subject: string list)
-        (from: DateTime)
-        (until: DateTime)
+        (rows: (Table * int list) option)
         : string list * int * bool =
         let wholeRead () =
-            read.Result.Result.FactIds, read.Result.Result.FactIdCount, false
+            let ids = read.Result.Result.FactIds
+            let empty = ids |> List.filter String.IsNullOrEmpty |> List.length
+            ids |> List.filter (String.IsNullOrEmpty >> not), read.Result.Result.FactIdCount - empty, false
 
-        let identityCopied (copies: Map<string, string>) =
-            copies.TryFind FactBrowseSlice.PathColumn = Some FactBrowseSlice.PathColumn
-            && copies.TryFind FactBrowseSlice.FromColumn = Some FactBrowseSlice.FromColumn
-            && copies.TryFind FactBrowseSlice.ToColumn = Some FactBrowseSlice.ToColumn
-
-        match pointCopies read.Pipeline, sliceRowsAt read subject from until with
-        | Some copies, Some(source, rows) when identityCopied copies ->
+        match rows with
+        | Some(source, rows) ->
             match PipelineTool.lineageOf source.Schema read.Pipeline with
             | Error _ -> wholeRead ()
             | Ok lineage ->
@@ -1411,10 +1517,183 @@ module ViewRegistry =
                         |> List.collect (fun m ->
                             List.zip (cellsAt source m.Metric "fact_id" rows) (cellsAt source m.Metric "withheld" rows)
                             |> List.choose CellRead.textWhereNull)
+                        |> List.filter (String.IsNullOrEmpty >> not)
                         |> List.distinct
 
                     facts, List.length facts, true
-        | _ -> wholeRead ()
+        | None -> wholeRead ()
+
+    /// The published facts behind the point at `subject` over
+    /// [`from`, `until`) of the drawn `column`, and whether they are the
+    /// point's own (`factsBehindRows`).
+    let private factsBehind
+        (read: ViewRead)
+        (column: string)
+        (subject: string list)
+        (from: DateTime)
+        (until: DateTime)
+        : string list * int * bool =
+        factsBehindRows
+            read
+            column
+            (if keepsPoints read.Pipeline then
+                 sliceRowsAt read subject from until
+             else
+                 None)
+
+    /// Whether `read`'s column formats a fraction as a percentage.
+    let private percentAsFraction (read: ViewRead) : bool =
+        read.Format.StartsWith("P", StringComparison.OrdinalIgnoreCase)
+        || read.Format.Contains "%"
+
+    /// The point of `series`, which `read` drew through view `viewId`, at
+    /// `subject` over [`from`, `until`), with its number and its rendering;
+    /// or the check of a point that cannot be cited: withheld when the read
+    /// withheld a fact there, and otherwise refused by name.
+    let private pointAt
+        (viewId: string)
+        (read: ViewRead)
+        (series: FactSeries)
+        (subject: string list)
+        (from: DateTime)
+        (until: DateTime)
+        : Result<FactSeriesPoint * decimal * string, ViewCitationCheck> =
+        let period = periodText (from, until)
+
+        match
+            series.Points
+            |> List.tryFind (fun p -> p.SubjectPath = subject && p.PeriodFrom = from && p.PeriodTo = until)
+        with
+        | None ->
+            match withheldAt read subject from until with
+            | Some policyRef -> Error(ViewCitationWithheld policyRef)
+            | None -> Error(ViewCitationRefused(ViewCitationRefusal.NoSuchPoint(viewId, pathText subject, period)))
+        | Some point when point.Withheld ->
+            Error(
+                ViewCitationWithheld(
+                    series.Withheld
+                    |> List.tryHead
+                    |> Option.map _.PolicyRef
+                    |> Option.defaultValue "withheld"
+                )
+            )
+        | Some point ->
+            match point.Value, point.Rendering with
+            | Some value, Some rendering -> Ok(point, value, rendering)
+            | _ -> Error(ViewCitationRefused(ViewCitationRefusal.PointWithoutValue(viewId, pathText subject, period)))
+
+    /// A bucket read again for a reader: its point on the series read at its
+    /// grain, with its number and rendering, the read that drew it, the
+    /// periods of the table's own grain it summed, and the read of them.
+    type private BucketFigure = {
+        Point: FactSeriesPoint
+        Value: decimal
+        Rendering: string
+        Series: FactSeries
+        Read: ViewRead
+        Members: (DateTime * DateTime) list
+        Days: ViewRead
+    }
+
+    /// The bucket of `request`'s coarser grain starting `from`, at `subject`,
+    /// read twice as `readView` reads a series: at its grain over the request's
+    /// range, which sums each subject's heads into buckets (and refuses a
+    /// metric that does not add up), for its figure; and at the table's own
+    /// grain over the bucket alone, for the periods it summed. The periods are
+    /// those of the view's own table the bucket holds a row for (`rowsWithin`),
+    /// in order: a period with no row is not named. A cell withheld in any of
+    /// them withholds the bucket. Pure over `read`.
+    let private readBucket
+        (views: RegisteredView list)
+        (metric: string -> MetricDefinition option)
+        (shape: (string -> Result<FactSliceMetric list * string list, string>) option)
+        (read: FactViewTableRead -> Async<Result<FactSlice, string>>)
+        (readAt: DateTime)
+        (request: FactSeriesQuery)
+        (source: FactSeriesViewSource)
+        (subject: string list)
+        (from: DateTime)
+        : Async<Result<BucketFigure, ViewCitationCheck>> =
+        async {
+            let grain = FactPeriodGrain.ofRequest request.Grain
+
+            let refused reason =
+                Error(ViewCitationRefused(ViewCitationRefusal.ReadRefused(source.ViewId, reason)))
+
+            match FactPeriodGrain.bucketOf grain from with
+            | None ->
+                return
+                    refused (
+                        sprintf
+                            "the period grain '%s' sums no buckets; the coarser grains are %s"
+                            grain
+                            (FactPeriodGrain.all |> List.tail |> quoted)
+                    )
+            | Some(start, _) when start <> from ->
+                return
+                    refused (
+                        sprintf
+                            "%s does not start a bucket of the period grain '%s'; the bucket holding it starts %s"
+                            (ViewCitation.instant from)
+                            grain
+                            (ViewCitation.instant start)
+                    )
+            | Some(_, until) ->
+                match! readView true views metric shape read None readAt request source with
+                | Error refusal -> return Error(ViewCitationRefused refusal)
+                | Ok weeks ->
+                    match drawnSeries request weeks.Format weeks.Render weeks.Result with
+                    | Error reason -> return refused reason
+                    | Ok series ->
+                        match pointAt source.ViewId weeks series subject from until with
+                        | Error check -> return Error check
+                        | Ok(point, value, rendering) ->
+                            let native = {
+                                request with
+                                    PeriodFrom = from
+                                    PeriodTo = until
+                                    Grain = None
+                            }
+
+                            match! readView true views metric shape read None readAt native source with
+                            | Error refusal -> return Error(ViewCitationRefused refusal)
+                            | Ok days ->
+                                match rowsWithin days subject from until with
+                                | None ->
+                                    return refused "the bucket's periods could not be read at the table's own grain"
+                                | Some(table, rows) ->
+                                    let froms, tos = periodCells table
+
+                                    let withheld =
+                                        days.Slice.Metrics
+                                        |> List.tryPick (fun m ->
+                                            cellsAt table m.Metric "withheld" rows |> List.tryPick CellRead.text)
+
+                                    match
+                                        withheld,
+                                        rows |> List.map (fun i -> froms[i], tos[i]) |> List.distinct |> List.sort
+                                    with
+                                    | Some policyRef, _ -> return Error(ViewCitationWithheld policyRef)
+                                    | None, [] ->
+                                        return
+                                            refused (
+                                                sprintf
+                                                    "the bucket %s of '%s' holds no period at the table's own grain"
+                                                    (periodText (from, until))
+                                                    (pathText subject)
+                                            )
+                                    | None, members ->
+                                        return
+                                            Ok {
+                                                Point = point
+                                                Value = value
+                                                Rendering = rendering
+                                                Series = series
+                                                Read = weeks
+                                                Members = members
+                                                Days = days
+                                            }
+        }
 
     /// A `view:` reference id read again over `views`, every table read
     /// through `read` at `readAt` as `readView` reads it: the point it names
@@ -1442,6 +1721,94 @@ module ViewRegistry =
                         )
                 | Some view when view.Definition.Version <> cited.Version ->
                     return ViewCitationMoved view.Definition.Version
+                | Some view when cited.Bucket.IsSome ->
+                    let bucket = Option.get cited.Bucket
+                    let id = view.Definition.Id
+
+                    let request = {
+                        cited.Request with
+                            TableId = view.Definition.Table
+                    }
+
+                    match!
+                        readBucket views metric shape read readAt request cited.Source cited.Subject cited.PeriodFrom
+                    with
+                    | Error check -> return check
+                    | Ok figure when figure.Point.PeriodTo <> cited.PeriodTo ->
+                        return
+                            ViewCitationRefused(
+                                ViewCitationRefusal.ReadRefused(
+                                    id,
+                                    sprintf
+                                        "the bucket of the period grain '%s' starting %s ends %s, and the reference names %s"
+                                        bucket.Grain
+                                        (ViewCitation.instant cited.PeriodFrom)
+                                        (ViewCitation.instant figure.Point.PeriodTo)
+                                        (ViewCitation.instant cited.PeriodTo)
+                                )
+                            )
+                    | Ok figure when figure.Members <> bucket.Members ->
+                        let members = figure.Members
+
+                        let named (periods: (DateTime * DateTime) list) =
+                            periods |> List.map periodText |> String.concat ", "
+
+                        let unnamed = members |> List.filter (fun m -> not (List.contains m bucket.Members))
+
+                        let unsummed =
+                            bucket.Members |> List.filter (fun m -> not (List.contains m members))
+
+                        return
+                            ViewCitationRefused(
+                                ViewCitationRefusal.ReadRefused(
+                                    id,
+                                    sprintf
+                                        "the bucket %s of '%s' sums %s at the table's own grain, and the reference names %s%s%s"
+                                        (periodText (cited.PeriodFrom, cited.PeriodTo))
+                                        (pathText cited.Subject)
+                                        (named members)
+                                        (named bucket.Members)
+                                        (if unnamed.IsEmpty then
+                                             ""
+                                         else
+                                             sprintf ": it does not name %s" (named unnamed))
+                                        (if unsummed.IsEmpty then
+                                             ""
+                                         else
+                                             sprintf ": it names %s, which the bucket does not sum" (named unsummed))
+                                )
+                            )
+                    | Ok figure ->
+                        let days = figure.Days
+
+                        let inputs, count, local =
+                            factsBehindRows
+                                days
+                                request.Metric
+                                (if keepsPoints days.Pipeline then
+                                     rowsWithin days cited.Subject cited.PeriodFrom cited.PeriodTo
+                                 else
+                                     None)
+
+                        return
+                            ViewCitationHolds {
+                                Reference = reference
+                                View = Option.get figure.Series.View
+                                Column = request.Metric
+                                Arguments = cited.Source.Arguments |> Map.toList |> List.map argumentText
+                                ReadPrefix = request.SubjectPrefix
+                                ReadFrom = request.PeriodFrom
+                                ReadTo = request.PeriodTo
+                                Subject = cited.Subject
+                                PeriodFrom = cited.PeriodFrom
+                                PeriodTo = cited.PeriodTo
+                                Value = figure.Value
+                                Rendering = figure.Rendering
+                                PercentAsFraction = percentAsFraction figure.Read
+                                Inputs = inputs
+                                InputCount = count
+                                PointLocal = local
+                            }
                 | Some view ->
                     let request = {
                         cited.Request with
@@ -1451,73 +1818,37 @@ module ViewRegistry =
                     match! readView false views metric shape read None readAt request cited.Source with
                     | Error refusal -> return ViewCitationRefused refusal
                     | Ok read ->
-                        let period =
-                            sprintf
-                                "%s..%s"
-                                (ViewCitation.instant cited.PeriodFrom)
-                                (ViewCitation.instant cited.PeriodTo)
-
-                        let subject = pathText cited.Subject
-
                         match drawnSeries request read.Format read.Render read.Result with
                         | Error reason ->
                             return ViewCitationRefused(ViewCitationRefusal.ReadRefused(view.Definition.Id, reason))
                         | Ok series ->
                             match
-                                series.Points
-                                |> List.tryFind (fun p ->
-                                    p.SubjectPath = cited.Subject
-                                    && p.PeriodFrom = cited.PeriodFrom
-                                    && p.PeriodTo = cited.PeriodTo)
+                                pointAt view.Definition.Id read series cited.Subject cited.PeriodFrom cited.PeriodTo
                             with
-                            | None ->
-                                match withheldAt read cited.Subject cited.PeriodFrom cited.PeriodTo with
-                                | Some policyRef -> return ViewCitationWithheld policyRef
-                                | None ->
-                                    return
-                                        ViewCitationRefused(
-                                            ViewCitationRefusal.NoSuchPoint(view.Definition.Id, subject, period)
-                                        )
-                            | Some point when point.Withheld ->
-                                return
-                                    ViewCitationWithheld(
-                                        series.Withheld
-                                        |> List.tryHead
-                                        |> Option.map _.PolicyRef
-                                        |> Option.defaultValue "withheld"
-                                    )
-                            | Some point ->
-                                match point.Value, point.Rendering with
-                                | Some value, Some rendering ->
-                                    let inputs, count, local =
-                                        factsBehind read request.Metric cited.Subject cited.PeriodFrom cited.PeriodTo
+                            | Error check -> return check
+                            | Ok(_, value, rendering) ->
+                                let inputs, count, local =
+                                    factsBehind read request.Metric cited.Subject cited.PeriodFrom cited.PeriodTo
 
-                                    return
-                                        ViewCitationHolds {
-                                            Reference = reference
-                                            View = Option.get series.View
-                                            Column = request.Metric
-                                            Arguments = cited.Source.Arguments |> Map.toList |> List.map argumentText
-                                            ReadPrefix = request.SubjectPrefix
-                                            ReadFrom = request.PeriodFrom
-                                            ReadTo = request.PeriodTo
-                                            Subject = cited.Subject
-                                            PeriodFrom = cited.PeriodFrom
-                                            PeriodTo = cited.PeriodTo
-                                            Value = value
-                                            Rendering = rendering
-                                            PercentAsFraction =
-                                                read.Format.StartsWith("P", StringComparison.OrdinalIgnoreCase)
-                                                || read.Format.Contains "%"
-                                            Inputs = inputs
-                                            InputCount = count
-                                            PointLocal = local
-                                        }
-                                | _ ->
-                                    return
-                                        ViewCitationRefused(
-                                            ViewCitationRefusal.PointWithoutValue(view.Definition.Id, subject, period)
-                                        )
+                                return
+                                    ViewCitationHolds {
+                                        Reference = reference
+                                        View = Option.get series.View
+                                        Column = request.Metric
+                                        Arguments = cited.Source.Arguments |> Map.toList |> List.map argumentText
+                                        ReadPrefix = request.SubjectPrefix
+                                        ReadFrom = request.PeriodFrom
+                                        ReadTo = request.PeriodTo
+                                        Subject = cited.Subject
+                                        PeriodFrom = cited.PeriodFrom
+                                        PeriodTo = cited.PeriodTo
+                                        Value = value
+                                        Rendering = rendering
+                                        PercentAsFraction = percentAsFraction read
+                                        Inputs = inputs
+                                        InputCount = count
+                                        PointLocal = local
+                                    }
         }
 
     /// A `view:` reference id read again over `views`, every table read whole
@@ -1545,6 +1876,22 @@ module ViewRegistry =
         | ViewCitationMoved _ -> CitableReferenceSuperseded None
         | ViewCitationRefused _ -> CitableReferenceUnresolved
 
+    /// The fact browse's view-input read through `deps` for `principal` in
+    /// `scope`, with its disclosure gate asked at `surface`.
+    let private inputsAt
+        (deps: FactBrowseHandler.FactBrowseDeps)
+        (scope: ResolvedScope)
+        (principal: string)
+        (surface: VectorKnowledgeTypes.FactEgressSurface)
+        =
+        FactBrowseHandler.viewInputs
+            {
+                deps with
+                    Gate = FactBrowseHandler.atSurface surface deps.Gate
+            }
+            scope
+            principal
+
     /// The `view:` reference kind over `views`, reading through `deps` for the
     /// narrative's reader: every table read by the fact browse's view-input
     /// read (`FactBrowseHandler.viewInputs`), naming only what the view reads,
@@ -1555,12 +1902,7 @@ module ViewRegistry =
     /// at the surface it names.
     let citations (views: RegisteredView list) (deps: FactBrowseHandler.FactBrowseDeps) : IViewCitationKind =
         let recheckFor scope principal surface referenceId =
-            let gated = {
-                deps with
-                    Gate = FactBrowseHandler.atSurface surface deps.Gate
-            }
-
-            let inputs = FactBrowseHandler.viewInputs gated scope principal
+            let inputs = inputsAt deps scope principal surface
             recheckWith views inputs.Metric (Some inputs.Shape) inputs.Read (deps.Clock()) referenceId
 
         { new IViewCitationKind with
@@ -1575,6 +1917,85 @@ module ViewRegistry =
                   let! check = recheckFor scope principal surface referenceId
                   return resolution check
               }
+        }
+
+    /// The `view:` reference a narrative cites a bucket of a series read at a
+    /// coarser period grain by: the bucket of `request`'s grain starting
+    /// `bucket`, at `subject`, on the series `request` reads through the view
+    /// it names. It reads, through `deps` for `principal` in `scope` with the
+    /// disclosure gate asked at `surface`, the bucket at its grain and the
+    /// periods it summed at the table's own grain, and names the view and its
+    /// version, the column, the read, the subject, the grain, those periods
+    /// and the arguments. The grounding gate reads both again. A metric that
+    /// does not add up, a bucket holding a withheld period, a bucket with no
+    /// number and a point at the table's own periods (cited by `citationOf`)
+    /// are refused by name. A period the bucket holds no row for is not named.
+    let bucketCitation
+        (views: RegisteredView list)
+        (deps: FactBrowseHandler.FactBrowseDeps)
+        (scope: ResolvedScope)
+        (principal: string)
+        (surface: VectorKnowledgeTypes.FactEgressSurface)
+        (request: FactSeriesQuery)
+        (subject: string list)
+        (bucket: DateTime)
+        : Async<Result<string, string>> =
+        async {
+            let grain = FactPeriodGrain.ofRequest request.Grain
+
+            match request.View with
+            | None ->
+                return Error(sprintf "The series reads table '%s', not a view; cite its facts by id." request.TableId)
+            | Some _ when grain = FactPeriodGrain.Native ->
+                return
+                    Error(
+                        "The series is read at its table's own periods: cite its point by the reference ViewRegistry.citationOf mints."
+                    )
+            | Some source ->
+                let inputs = inputsAt deps scope principal surface
+
+                match!
+                    readBucket
+                        views
+                        inputs.Metric
+                        (Some inputs.Shape)
+                        inputs.Read
+                        (deps.Clock())
+                        request
+                        source
+                        subject
+                        bucket
+                with
+                | Error(ViewCitationRefused refusal) -> return Error(ViewCitation.describe refusal)
+                | Error(ViewCitationWithheld policyRef) ->
+                    return
+                        Error(
+                            sprintf
+                                "The bucket of '%s' starting %s holds a period withheld under '%s', and a withheld figure is never citable."
+                                (pathText subject)
+                                (ViewCitation.instant bucket)
+                                policyRef
+                        )
+                | Error(ViewCitationHolds _ | ViewCitationMoved _) ->
+                    return Error "The bucket could not be read again as it was cited."
+                | Ok figure ->
+                    return
+                        Ok(
+                            ViewCitation.ReferenceKind
+                            + ":"
+                            + referenceId
+                                (Option.get figure.Series.View)
+                                source
+                                request.Metric
+                                request.SubjectPrefix
+                                (request.PeriodFrom, request.PeriodTo)
+                                subject
+                                (figure.Point.PeriodFrom, figure.Point.PeriodTo)
+                                (Some {
+                                    Grain = grain
+                                    Members = figure.Members
+                                })
+                        )
         }
 
     /// `Some` service when the container held one.
