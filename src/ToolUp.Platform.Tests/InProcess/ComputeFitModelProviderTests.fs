@@ -235,7 +235,7 @@ let private evaluate (host: Host) (keyHash: string) (holdout: DatasetVersionRef)
     | Error e -> return failtestf "evaluation failed: %s" (EvaluationError.describe e)
 }
 
-/// The Compute pin this repository declares, read from the central package file.
+/// The compute-core pin this repository declares, read from the central package file.
 let private computePin () : string =
     let rec find (dir: DirectoryInfo) =
         match dir with
@@ -245,7 +245,7 @@ let private computePin () : string =
         | d -> find d.Parent
 
     let text = File.ReadAllText(find (DirectoryInfo AppContext.BaseDirectory))
-    Regex.Match(text, "<FuaranComputeVersion>([^<]+)</FuaranComputeVersion>").Groups[1].Value
+    Regex.Match(text, "<FuaranCoreComputeVersion>([^<]+)</FuaranCoreComputeVersion>").Groups[1].Value
 
 /// `outcome`'s artifact as the earlier provider stored it: the same tables in
 /// the earlier format, with no support, under the key the earlier provider
