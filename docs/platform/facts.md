@@ -1094,9 +1094,19 @@ it was read at (`FactSeries.Grain`).
   its shoppers, in the words a table series is refused.
 - **Whole buckets.** A range off the bucket boundaries is refused naming the aligned range; a head
   straddling a boundary, and two overlapping heads of one bucket, are refused.
-- **Withheld, derived, uncited.** A bucket holding a withheld head is withheld whole under its
-  policy. A bucket carries no fact id, its `AsOf` is its oldest head's, and a point of a bucketed
-  series is not citable (`ViewRegistry.citationOf` refuses it).
+- **Withheld, derived.** A bucket holding a withheld head is withheld whole under its policy. A
+  bucket carries no fact id, and its `AsOf` is its oldest head's.
+- **Cited by a reading mint.** A bucket point of a view-sourced series does not carry the periods
+  it summed, so `ViewRegistry.citationOf`, which is pure over the series, refuses it and names
+  `ViewRegistry.bucketCitation`. That mint takes the series request, the subject and the bucket's
+  start. Under the reader's gate it reads the bucket at its grain and the bucket's periods at the
+  table's own grain, and returns a `view:` reference naming the grain and those periods
+  (`/@isoWeek/2026-10-05..2026-10-06,…`). The periods are those the view's own table holds a row
+  for: a day with no row is left out, so a reader can see it is absent. A metric that does not add
+  up, a bucket holding a withheld day and a point at the table's own periods are refused by name.
+  The grounding gate reads both again and refuses a reference whose periods differ, naming each
+  one (see `grounded-narratives.md`). A table series' bucket stays uncited: cite its days by id. See
+  `docs/migrations/1768-bucket-citation.md`.
 - **Server only.** `FactBrowseSlice.coversSeries` is false and `FactBrowseSlice.series` refuses a
   coarser grain, as `ViewRegistry.series` does; what the server holds for one table's read is
   bounded by `FactBrowseHandler.MaxViewInputCells`: the heads it sums, or the buckets a store that

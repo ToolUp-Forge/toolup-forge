@@ -711,6 +711,37 @@ services.AddSingleton<ICitableReferenceKind>(calendar)
 The fact tier's gate picks up every registered kind. Give the model a tool to look the references
 up by adding it to the run's tools.
 
+### A week or month of a view series
+
+A figure a page draws through a registered view is cited by a `view:` reference
+(`ViewRegistry.withCitations` registers the kind). A point at the table's own periods is cited by
+the reference `ViewRegistry.citationOf` mints from the series. A bucket of a series read at a
+coarser grain (`FactSeriesQuery.Grain`, a week or a month) is a sum of the days it holds, and
+the series does not say which days those were, so the reference comes from a reading mint:
+
+```fsharp skip=fragment
+let! reference =
+    ViewRegistry.bucketCitation views deps scope "reporter" FactNarrativePublication
+        weeklyQuery [ "north"; "s1" ] monday
+// view:unit_value@1.0.0/revenue//2026-10-05/2026-10-19/north%3Es1/2026-10-05/2026-10-12
+//   /@isoWeek/2026-10-05..2026-10-06,2026-10-06..2026-10-07,…
+```
+
+The mint reads, under the reader's gate, the bucket at its grain and the bucket's periods at the
+table's own grain, and names the grain and those periods. A day the view's own table holds no row
+for is not named, so a reader can see the week is short. The gate reads both again for the
+narrative's reader and admits the figure only when:
+
+- the bucket's figure is the stated one, re-derived from the summed parts, so a ratio is the
+  quotient of its sums and never the mean of its days' ratios;
+- the periods the bucket sums are exactly the ones the reference names, and a refusal names each
+  period that differs;
+- no period it sums is withheld from the reader. A withheld day withholds the week.
+
+A metric whose registry declaration does not say it adds up is refused by the mint, in the words
+the coarser-grain read uses. A reference at the table's own periods is unchanged. See
+`docs/migrations/1768-bucket-citation.md`.
+
 ## Published model outputs
 
 A model's published output is a `ModelledFact` in `IModelledFactStore`
