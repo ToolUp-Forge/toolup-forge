@@ -750,7 +750,7 @@ let private liveTests (connStr: string) =
                 }
 
             try
-                let services = ServiceCollection()
+                let services = ServiceCollection() :> IServiceCollection
                 services.AddSingleton<IBlobStorage>(blob) |> ignore
                 services.AddSingleton<IEventStore>(events) |> ignore
                 services.AddSingleton<PostgresKnowledgeStack>(stack) |> ignore
@@ -761,9 +761,21 @@ let private liveTests (connStr: string) =
 
                 services.AddSingleton<PostgresNarrativeStore>(fixture.NarrativeStore) |> ignore
                 services.AddSingleton<KnowledgeStoreMigrationOptions>(fixture.Options) |> ignore
-                use provider = services.BuildServiceProvider()
 
-                let! text, code = KbMigrateTask.runComposed provider [ "--scope"; scope ]
+                let app = ServerApp.empty |> KnowledgeStoreMigrationCompose.withKbMigrateTask
+
+                let registered =
+                    match ServerApp.serviceConfig app with
+                    | Some register -> register services
+                    | None -> services
+
+                use provider = registered.BuildServiceProvider()
+
+                let task =
+                    provider.GetServices<StartupModes.OperatorTask>()
+                    |> Seq.find (fun t -> t.Name = KbMigrateTask.Name)
+
+                let! text, code = task.Run(provider, [ "--scope"; scope ])
                 Expect.equal code 0 text
                 Expect.stringContains text (scope + ": verified") "prints scope verified"
                 Expect.stringContains text "2 documents" "prints document count"

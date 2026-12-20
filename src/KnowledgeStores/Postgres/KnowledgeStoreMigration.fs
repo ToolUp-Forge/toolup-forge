@@ -2185,6 +2185,19 @@ type KbMigrateRequest = {
     Options: KnowledgeStoreMigrationOptions
 }
 
+/// Resolved dependencies handed to `KbMigrateTask.runWith` from the
+/// composition root's DI registration factory.
+type KbMigrateDependencies = {
+    BlobStorage: IBlobStorage option
+    EventStore: IEventStore option
+    Stack: PostgresKnowledgeStack option
+    Catalog: PostgresKnowledgeCatalogStore option
+    Narratives: PostgresNarrativeStore option
+    ScopeEnumerator: IScopeEnumerator option
+    TeamStore: TeamManagement.ITeamStore option
+    DefaultOptions: KnowledgeStoreMigrationOptions option
+}
+
 /// The `kb-migrate` operator task invoked by `toolup kb migrate`.
 module KbMigrateTask =
 
@@ -2302,15 +2315,10 @@ module KbMigrateTask =
 
         go [] false false false KnowledgeStoreMigrationOptions.defaults args
 
-    let private tryService<'T> (sp: IServiceProvider) : 'T option =
-        match sp.GetService(typeof<'T>) with
-        | :? 'T as s -> Some s
-        | _ -> None
-
-    /// Enumerate scopes from the composition (`IScopeEnumerator`, else
-    /// `ITeamStore`, else well-known platform/deployment containers).
-    let listScopes (sp: IServiceProvider) : Async<string list> =
-        match tryService<IScopeEnumerator> sp, tryService<TeamManagement.ITeamStore> sp with
+    /// Enumerate scopes from `deps` (`IScopeEnumerator`, else `ITeamStore`,
+    /// else well-known platform/deployment containers).
+    let listScopes (deps: KbMigrateDependencies) : Async<string list> =
+        match deps.ScopeEnumerator, deps.TeamStore with
         | Some enumerator, _ -> enumerator.ListScopes()
         | None, Some teams -> (ScopeEnumeration.fromTeamStore teams).ListScopes()
         | None, None -> async { return ScopeEnumeration.wellKnownContainers }
@@ -2324,19 +2332,15 @@ module KbMigrateTask =
 
         sprintf "kb-migrate: %s %d scope(s)\n" doing scopes.Length
 
-    /// Run `kb-migrate` against a composed `IServiceProvider`. Resolves
-    /// `IBlobStorage`, `IEventStore`, and the composed PostgreSQL knowledge
-    /// stores (`PostgresKnowledgeStack`, `PostgresKnowledgeCatalogStore`,
-    /// `PostgresNarrativeStore`) strictly from the composition — never from
+    /// Run `kb-migrate` with pre-resolved `deps`. Storage and PostgreSQL
+    /// credentials come strictly from the composed dependencies — never from
     /// CLI flags.
-    let runComposed (sp: IServiceProvider) (args: string list) : Async<string * int> = async {
+    let runWith (deps: KbMigrateDependencies) (args: string list) : Async<string * int> = async {
         match parse args with
         | Error problem -> return sprintf "kb-migrate: %s\n%s\n" problem usage, 2
         | Ok request ->
-            let composedOpts = tryService<KnowledgeStoreMigrationOptions> sp
-
             let effectiveOpts =
-                match composedOpts with
+                match deps.DefaultOptions with
                 | Some baseOpts -> {
                     baseOpts with
                         MaxScopeChunks =
@@ -2365,36 +2369,22 @@ module KbMigrateTask =
                   }
                 | None -> request.Options
 
-            let stack = tryService<PostgresKnowledgeStack> sp
-
-            let catalog =
-                tryService<PostgresKnowledgeCatalogStore> sp
-                |> Option.orElseWith (fun () ->
-                    match tryService<IKnowledgeCatalogStore> sp with
-                    | Some(:? PostgresKnowledgeCatalogStore as pg) -> Some pg
-                    | _ -> None)
-
-            let narratives =
-                tryService<PostgresNarrativeStore> sp
-                |> Option.orElseWith (fun () ->
-                    match tryService<INarrativeStore> sp with
-                    | Some(:? PostgresNarrativeStore as pg) -> Some pg
-                    | _ -> None)
-
-            match stack with
-            | None ->
+            match deps.Stack, deps.BlobStorage, deps.EventStore with
+            | None, _, _ ->
                 return
                     "kb-migrate: no PostgresKnowledgeStack is composed in this root. Compose KnowledgeStoresCompose.withPostgresKnowledgeStackServices (alongside withPostgresKnowledgeStores, withPostgresKnowledgeCatalog, withPostgresNarrativeStore, and KnowledgeStoreMigrationCompose.withKbMigrateTask) in your composition root, then run again.\n",
                     2
-            | Some pgStack ->
-                let blobStorage = sp.GetRequiredService<IBlobStorage>()
-                let events = sp.GetRequiredService<IEventStore>()
-                let target = KnowledgeStoreMigrationTarget.ofStack pgStack catalog narratives
+            | _, None, _ ->
+                return "kb-migrate: no IBlobStorage is composed in this root; cannot read source KB blobs.\n", 2
+            | _, _, None -> return "kb-migrate: no IEventStore is composed in this root; cannot emit audit record.\n", 2
+            | Some pgStack, Some blobStorage, Some events ->
+                let target =
+                    KnowledgeStoreMigrationTarget.ofStack pgStack deps.Catalog deps.Narratives
 
                 let! scopes =
                     match request.Scopes with
                     | KbMigrateScopes.Named named -> async { return named }
-                    | KbMigrateScopes.All -> listScopes sp
+                    | KbMigrateScopes.All -> listScopes deps
 
                 let head = header request scopes
 
@@ -2408,23 +2398,66 @@ module KbMigrateTask =
                 return head + KnowledgeStoreMigration.render report, KnowledgeStoreMigration.exitCode report
     }
 
-    /// The registered `StartupModes.OperatorTask`.
-    let task: StartupModes.OperatorTask =
-        StartupModes.OperatorTask(
-            Name,
-            "migrate blob KB catalog/narratives and split-Postgres RAG chunks into ToolUp.KnowledgeStores.Postgres",
-            runComposed
-        )
-
 /// Composition for the `kb-migrate` operator task.
 module KnowledgeStoreMigrationCompose =
 
     /// Contribute the `kb-migrate` operator task so `toolup kb migrate`
     /// (`--operator-task kb-migrate`) can run against this composition without
-    /// binding a listener.
+    /// binding a listener. Dependencies are resolved once inside the DI
+    /// singleton factory when the task is activated.
     let withKbMigrateTask (app: ServerApp) : ServerApp =
         let register (services: IServiceCollection) =
-            services.AddSingleton<StartupModes.OperatorTask>(KbMigrateTask.task)
+            services.AddSingleton<StartupModes.OperatorTask>(fun (sp: IServiceProvider) ->
+                let catalog =
+                    match sp.GetService(typeof<PostgresKnowledgeCatalogStore>) with
+                    | :? PostgresKnowledgeCatalogStore as pg -> Some pg
+                    | _ ->
+                        match sp.GetService(typeof<IKnowledgeCatalogStore>) with
+                        | :? PostgresKnowledgeCatalogStore as pg -> Some pg
+                        | _ -> None
+
+                let narratives =
+                    match sp.GetService(typeof<PostgresNarrativeStore>) with
+                    | :? PostgresNarrativeStore as pg -> Some pg
+                    | _ ->
+                        match sp.GetService(typeof<INarrativeStore>) with
+                        | :? PostgresNarrativeStore as pg -> Some pg
+                        | _ -> None
+
+                let deps: KbMigrateDependencies = {
+                    BlobStorage =
+                        match sp.GetService(typeof<IBlobStorage>) with
+                        | :? IBlobStorage as s -> Some s
+                        | _ -> None
+                    EventStore =
+                        match sp.GetService(typeof<IEventStore>) with
+                        | :? IEventStore as s -> Some s
+                        | _ -> None
+                    Stack =
+                        match sp.GetService(typeof<PostgresKnowledgeStack>) with
+                        | :? PostgresKnowledgeStack as s -> Some s
+                        | _ -> None
+                    Catalog = catalog
+                    Narratives = narratives
+                    ScopeEnumerator =
+                        match sp.GetService(typeof<IScopeEnumerator>) with
+                        | :? IScopeEnumerator as s -> Some s
+                        | _ -> None
+                    TeamStore =
+                        match sp.GetService(typeof<TeamManagement.ITeamStore>) with
+                        | :? TeamManagement.ITeamStore as s -> Some s
+                        | _ -> None
+                    DefaultOptions =
+                        match sp.GetService(typeof<KnowledgeStoreMigrationOptions>) with
+                        | :? KnowledgeStoreMigrationOptions as s -> Some s
+                        | _ -> None
+                }
+
+                StartupModes.OperatorTask(
+                    KbMigrateTask.Name,
+                    "migrate blob KB catalog/narratives and split-Postgres RAG chunks into ToolUp.KnowledgeStores.Postgres",
+                    fun _ args -> KbMigrateTask.runWith deps args
+                ))
 
         app
         |> ServerApp.addContribution (

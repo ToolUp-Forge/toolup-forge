@@ -49,6 +49,16 @@ ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy+EmbeddingStorageModule.columnT
 ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy+EmbeddingStorageModule.componentBytes(ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy+EmbeddingStorage) : System.Int32
 ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy+EmbeddingStorageModule.cosineOps(ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy+EmbeddingStorage) : System.String
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateDependencies (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateDependencies..ctor(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.BlobStorage+IBlobStorage], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.IEventStore], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose+PostgresKnowledgeStack], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+PostgresKnowledgeCatalogStore], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+PostgresNarrativeStore], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Compose.IScopeEnumerator], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Config.TeamManagement+ITeamStore], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationOptions])
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateDependencies.BlobStorage : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.BlobStorage+IBlobStorage] { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateDependencies.Catalog : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+PostgresKnowledgeCatalogStore] { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateDependencies.DefaultOptions : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationOptions] { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateDependencies.EventStore : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.IEventStore] { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateDependencies.Narratives : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+PostgresNarrativeStore] { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateDependencies.ScopeEnumerator : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Compose.IScopeEnumerator] { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateDependencies.Stack : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose+PostgresKnowledgeStack] { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateDependencies.TeamStore : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Config.TeamManagement+ITeamStore] { get }
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateMode (class)
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateMode.DryRun : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateMode { get }
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateMode.IsDryRun : System.Boolean { get }
@@ -78,10 +88,9 @@ ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateScopes+Tags.All
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateScopes+Tags.Named : System.Int32 (literal)
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateTask (class)
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateTask.Name : System.String (literal)
-ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateTask.listScopes(System.IServiceProvider) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]]
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateTask.listScopes(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateDependencies) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]]
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateTask.parse(Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateRequest, System.String]
-ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateTask.runComposed(System.IServiceProvider, Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[System.Tuple`2[System.String, System.Int32]]
-ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateTask.task : ToolUp.Platform.Compose.StartupModes+OperatorTask { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateTask.runWith(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateDependencies, Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[System.Tuple`2[System.String, System.Int32]]
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateTask.usage : System.String { get }
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference (class)
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference.IsChunkDiffers : System.Boolean { get }
