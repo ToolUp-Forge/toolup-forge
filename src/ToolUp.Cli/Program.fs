@@ -2,9 +2,8 @@
 // Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
 
 /// `dotnet toolup` host entry point. The registry is the one place
-/// commands are wired; later phases append their leaf (Phase 166
-/// `stamp`, Phase 168 `module add/remove`) here without touching the
-/// dispatcher or sibling commands.
+/// commands are wired; subcommands append their leaf here without
+/// touching the dispatcher or sibling commands.
 module internal ToolUp.Cli.Program
 
 open ToolUp.Cli
