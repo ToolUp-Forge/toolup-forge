@@ -170,6 +170,36 @@ the row's embedding while the text is unchanged and clears it otherwise. `ISpars
 of the scope whose text or metadata holds the subject, tombstones included; `IVectorStore.Erase` follows
 `eraseSubject`.
 
+## Configuration keys
+
+Two optional protective environment variables configure the unified stack via `PostgresKnowledgeStackOptions.fromEnv`:
+
+| Variable | Values | Default | Effect |
+|---|---|---|---|
+| `TOOLUP_KNOWLEDGE_STORE_SCHEMA` | `auto-migrate`, `verify-only` | `auto-migrate` | Controls schema reconciliation (`KnowledgeSchemaMode.fromSetting`). Under `verify-only`, tables and extensions are checked without issuing DDL. |
+| `TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE` | `halfvec`, `vector` | `halfvec` | Controls pgvector column precision (`KnowledgeStoreSettings.embeddingStorageFromSetting`). |
+
+Unrecognised values refuse startup by name. Connection strings and credentials are never read from CLI flags; supply them from `ISecretStore` or deployment configuration at compose time.
+
+## Migrating existing deployments (`toolup kb migrate`)
+
+`KnowledgeStoreMigration` migrates live Knowledge Base catalogs (`knowledge/index.json`, `versions.json`, `chunk-hashes.json`), blob narratives (`PersistentNarrativeStore`), and optional split-Postgres RAG tables (`toolup_rag_chunks`, `toolup_rag_fulltext`) into `ToolUp.KnowledgeStores.Postgres` with zero re-embedding API calls while leaving raw uploaded binary originals in `IBlobStorage`.
+
+1. Register `KnowledgeStoresCompose.withPostgresKnowledgeStackServices`, `withPostgresKnowledgeCatalog`, `withPostgresNarrativeStore`, and `KnowledgeStoreMigrationCompose.withKbMigrateTask` in your composition root.
+2. Run a read-only dry run to inspect per-scope counts and `maintenance_work_mem` sizing (`~3.8 KB` per `halfvec(1536)` row ahead of post-`COPY` HNSW creation):
+
+```bash
+toolup kb migrate --project ./src/MyApp.Server --all-scopes --dry-run
+```
+
+3. Stop ingestion writers and execute the resumable binary-`COPY` migration (passing `--maintenance-work-mem-mb <n>` if the dry run warns of disk spill):
+
+```bash
+toolup kb migrate --project ./src/MyApp.Server --all-scopes
+```
+
+Each scope checkpoints per-page progress in `toolup_kb_chunk_migration`, rebuilds the partial HNSW index after `COPY`, verifies document/version/narrative/chunk/citation parity (exiting non-zero naming every mismatched ID without deleting source data), and appends a `KnowledgeStoreMigrated` audit event to `IEventStore`.
+
 ## Dependencies
 
 `Npgsql` and the platform's server packages. No vendor SDK.

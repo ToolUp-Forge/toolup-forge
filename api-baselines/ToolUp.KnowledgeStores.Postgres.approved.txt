@@ -48,6 +48,288 @@ ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy+EmbeddingStorageModule (class)
 ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy+EmbeddingStorageModule.columnType(ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy+EmbeddingStorage, System.Int32) : System.String
 ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy+EmbeddingStorageModule.componentBytes(ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy+EmbeddingStorage) : System.Int32
 ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy+EmbeddingStorageModule.cosineOps(ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy+EmbeddingStorage) : System.String
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateMode (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateMode.DryRun : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateMode { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateMode.IsDryRun : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateMode.IsMigrate : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateMode.IsVerify : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateMode.Migrate : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateMode { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateMode.Tag : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateMode.Verify : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateMode { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateMode+Tags (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateMode+Tags.DryRun : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateMode+Tags.Migrate : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateMode+Tags.Verify : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateRequest (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateRequest..ctor(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateMode, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateScopes, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationOptions)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateRequest.Mode : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateMode { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateRequest.Options : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationOptions { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateRequest.Scopes : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateScopes { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateScopes (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateScopes.All : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateScopes { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateScopes.IsAll : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateScopes.IsNamed : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateScopes.Tag : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateScopes+Named (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateScopes+Named.Item : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateScopes+Tags (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateScopes+Tags.All : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateScopes+Tags.Named : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateTask (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateTask.Name : System.String (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateTask.listScopes(System.IServiceProvider) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]]
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateTask.parse(Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateRequest, System.String]
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateTask.runComposed(System.IServiceProvider, Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[System.Tuple`2[System.String, System.Int32]]
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateTask.task : ToolUp.Platform.Compose.StartupModes+OperatorTask { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KbMigrateTask.usage : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference.IsChunkDiffers : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference.IsDocumentDiffers : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference.IsExtraChunkOnTarget : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference.IsExtraCitationOnTarget : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference.IsExtraDocumentOnTarget : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference.IsExtraNarrativeOnTarget : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference.IsExtraVersionOnTarget : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference.IsInvalidSource : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference.IsMissingChunkOnTarget : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference.IsMissingCitationOnTarget : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference.IsMissingDocumentOnTarget : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference.IsMissingNarrativeOnTarget : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference.IsMissingVersionOnTarget : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference.IsNarrativeDiffers : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference.IsScopeExceedsBound : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference.IsUnreadableSource : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference.IsVersionDiffers : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference.Tag : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+ChunkDiffers (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+ChunkDiffers.chunkId : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+ChunkDiffers.field : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+ChunkDiffers.source : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+ChunkDiffers.target : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+DocumentDiffers (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+DocumentDiffers.docId : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+DocumentDiffers.field : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+DocumentDiffers.source : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+DocumentDiffers.target : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+ExtraChunkOnTarget (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+ExtraChunkOnTarget.chunkId : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+ExtraCitationOnTarget (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+ExtraCitationOnTarget.chunkId : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+ExtraCitationOnTarget.refId : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+ExtraCitationOnTarget.refKind : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+ExtraDocumentOnTarget (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+ExtraDocumentOnTarget.docId : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+ExtraNarrativeOnTarget (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+ExtraNarrativeOnTarget.narrativeId : System.Guid { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+ExtraVersionOnTarget (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+ExtraVersionOnTarget.docId : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+ExtraVersionOnTarget.version : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+InvalidSource (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+InvalidSource.id : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+InvalidSource.reason : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+MissingChunkOnTarget (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+MissingChunkOnTarget.chunkId : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+MissingCitationOnTarget (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+MissingCitationOnTarget.chunkId : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+MissingCitationOnTarget.refId : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+MissingCitationOnTarget.refKind : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+MissingDocumentOnTarget (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+MissingDocumentOnTarget.docId : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+MissingNarrativeOnTarget (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+MissingNarrativeOnTarget.narrativeId : System.Guid { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+MissingVersionOnTarget (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+MissingVersionOnTarget.docId : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+MissingVersionOnTarget.version : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+NarrativeDiffers (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+NarrativeDiffers.field : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+NarrativeDiffers.narrativeId : System.Guid { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+NarrativeDiffers.source : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+NarrativeDiffers.target : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+ScopeExceedsBound (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+ScopeExceedsBound.bound : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+ScopeExceedsBound.chunks : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+Tags (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+Tags.ChunkDiffers : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+Tags.DocumentDiffers : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+Tags.ExtraChunkOnTarget : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+Tags.ExtraCitationOnTarget : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+Tags.ExtraDocumentOnTarget : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+Tags.ExtraNarrativeOnTarget : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+Tags.ExtraVersionOnTarget : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+Tags.InvalidSource : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+Tags.MissingChunkOnTarget : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+Tags.MissingCitationOnTarget : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+Tags.MissingDocumentOnTarget : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+Tags.MissingNarrativeOnTarget : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+Tags.MissingVersionOnTarget : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+Tags.NarrativeDiffers : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+Tags.ScopeExceedsBound : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+Tags.UnreadableSource : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+Tags.VersionDiffers : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+UnreadableSource (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+UnreadableSource.location : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+UnreadableSource.reason : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+VersionDiffers (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+VersionDiffers.docId : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+VersionDiffers.field : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+VersionDiffers.source : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+VersionDiffers.target : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference+VersionDiffers.version : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifferenceModule (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifferenceModule.describe(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference) : System.String
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome.AlreadyVerified : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome.IsAlreadyVerified : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome.IsCopyFailed : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome.IsInterrupted : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome.IsSourceRefused : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome.IsVerificationFailed : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome.IsVerified : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome.IsWouldMigrate : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome.SourceRefused : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome.Tag : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome.VerificationFailed : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome.Verified : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome.WouldMigrate : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome+CopyFailed (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome+CopyFailed.error : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome+Interrupted (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome+Interrupted.copiedChunks : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome+Interrupted.totalChunks : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome+Tags (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome+Tags.AlreadyVerified : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome+Tags.CopyFailed : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome+Tags.Interrupted : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome+Tags.SourceRefused : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome+Tags.VerificationFailed : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome+Tags.Verified : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome+Tags.WouldMigrate : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigratedEvent (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigratedEvent..ctor(System.String, System.String, System.String, System.Int32, System.Int32, System.Int32, System.Int32, System.Int32, System.Int32, System.Int32, System.Int32, System.Int32, System.Int32, System.Int32, System.String, System.Int32, System.Boolean, System.Boolean, System.Int32, System.String)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigratedEvent.Detail : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigratedEvent.Differences : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigratedEvent.HnswIndexValid : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigratedEvent.InsertedChunks : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigratedEvent.InsertedCitations : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigratedEvent.InsertedDocuments : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigratedEvent.InsertedNarratives : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigratedEvent.InsertedVersions : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigratedEvent.MaintenanceWorkMemCurrent : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigratedEvent.MaintenanceWorkMemRecommendedMb : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigratedEvent.MaintenanceWorkMemWillSpill : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigratedEvent.ResumedFrom : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigratedEvent.Source : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigratedEvent.SourceChunks : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigratedEvent.SourceCitations : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigratedEvent.SourceDocuments : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigratedEvent.SourceNarratives : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigratedEvent.SourceVersions : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigratedEvent.Target : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigratedEvent.Verification : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigration (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigration.MigratedType : System.String (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigration.SourceModule : System.String (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigration.exitCode(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationReport) : System.Int32
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigration.migrate(ToolUp.Platform.BlobStorage+IBlobStorage, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationTarget, ToolUp.Platform.IEventStore, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationOptions, Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationReport]
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigration.preview(ToolUp.Platform.BlobStorage+IBlobStorage, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationTarget, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationOptions, Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationReport]
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigration.render(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationReport) : System.String
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigration.verify(ToolUp.Platform.BlobStorage+IBlobStorage, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationTarget, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationOptions, Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationReport]
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationCompose (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationCompose.withKbMigrateTask(ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationOptions (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationOptions..ctor(System.Int32, System.String, System.Int32, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[System.Int32], System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[System.Int32])
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationOptions.BuildHnswAfterCopy : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationOptions.IncludeNarratives : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationOptions.LegacyFullTextTable : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationOptions.LegacyVectorTable : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationOptions.MaxPagesPerRun : Microsoft.FSharp.Core.FSharpOption`1[System.Int32] { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationOptions.MaxScopeChunks : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationOptions.PageSize : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationOptions.SourceName : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationOptions.TargetMaintenanceWorkMemMb : Microsoft.FSharp.Core.FSharpOption`1[System.Int32] { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationOptionsModule (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationOptionsModule.defaults : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationOptions { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationOptionsModule.validate(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationOptions) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationReport (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationReport..ctor(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport])
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationReport.Passed : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationReport.Scopes : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport] { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationTarget (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationTarget..ctor(Npgsql.NpgsqlDataSource, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptions, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationTarget.CatalogOptions : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationTarget.ChunkOptions : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptions { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationTarget.DataSource : Npgsql.NpgsqlDataSource { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationTarget.NarrativeOptions : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationTargetModule (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationTargetModule.ofStack(ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose+PostgresKnowledgeStack, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+PostgresKnowledgeCatalogStore], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+PostgresNarrativeStore]) : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationTarget
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationTargetModule.ofStores(Npgsql.NpgsqlDataSource, ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore+PostgresKnowledgeChunkStore, ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+PostgresKnowledgeCatalogStore, ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+PostgresNarrativeStore) : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeStoreMigrationTarget
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MaintenanceWorkMemPosture (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MaintenanceWorkMemPosture..ctor(System.String, Microsoft.FSharp.Core.FSharpOption`1[System.Int32], System.Int32, System.Int32, System.Int32, ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy+EmbeddingStorage, System.Boolean, System.String)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MaintenanceWorkMemPosture.ChunkCount : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MaintenanceWorkMemPosture.CurrentMb : Microsoft.FSharp.Core.FSharpOption`1[System.Int32] { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MaintenanceWorkMemPosture.CurrentSetting : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MaintenanceWorkMemPosture.Dimensions : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MaintenanceWorkMemPosture.Guidance : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MaintenanceWorkMemPosture.RecommendedMb : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MaintenanceWorkMemPosture.Storage : ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy+EmbeddingStorage { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MaintenanceWorkMemPosture.WillSpill : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MaintenanceWorkMemSizing (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MaintenanceWorkMemSizing.BytesPerRowHalfvec1536 : System.Double (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MaintenanceWorkMemSizing.MinimumRecommendedMb : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MaintenanceWorkMemSizing.assess(System.String, ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy+EmbeddingStorage, System.Int32, System.Int32) : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MaintenanceWorkMemPosture
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MaintenanceWorkMemSizing.estimatedBytes(ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy+EmbeddingStorage, System.Int32, System.Int32) : System.Int64
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MaintenanceWorkMemSizing.parsePostgresMemoryMb(System.String) : Microsoft.FSharp.Core.FSharpOption`1[System.Int32]
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MaintenanceWorkMemSizing.recommendedMb(ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy+EmbeddingStorage, System.Int32, System.Int32) : System.Int32
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MigrationScopeMapping (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MigrationScopeMapping.vectorScope(System.String) : ToolUp.Platform.VectorKnowledgeTypes+VectorScope
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MigrationScopeMapping.vectorScopeKey(System.String) : System.String
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MigrationSql (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MigrationSql.CopyStage : System.String (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MigrationSql.StageTable : System.String (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MigrationSql.createStage(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MigrationSql.insertCitation(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MigrationSql.insertDocument(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MigrationSql.insertNarrative(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MigrationSql.insertStagedChunks(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MigrationSql.insertVersion(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MigrationSql.progressDdl(System.String) : System.String
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MigrationSql.progressTable(System.String) : System.String
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MigrationSql.readLegacyFullTextRows(System.String) : System.String
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MigrationSql.readLegacyVectorRows(System.String) : System.String
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MigrationSql.readProgress(System.String) : System.String
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MigrationSql.readTargetChunks(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MigrationSql.readTargetCitations(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MigrationSql.readTargetDocuments(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MigrationSql.readTargetNarratives(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MigrationSql.readTargetVersions(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MigrationSql.saveProgress(System.String) : System.String
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MigrationSql.scopeBoundStatements(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptions, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport..ctor(System.String, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome, System.Int32, System.Int32, System.Int32, System.Int32, System.Int32, System.Int32, System.Int32, System.Int32, System.Int32, System.Int32, System.Int32, System.Int32, System.Int32, System.Int32, System.Int32, System.Int32, System.Int32, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MaintenanceWorkMemPosture, System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference], Microsoft.FSharp.Core.FSharpOption`1[System.Guid])
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport.AuditId : Microsoft.FSharp.Core.FSharpOption`1[System.Guid] { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport.Differences : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeMigrationDifference] { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport.HnswIndexValid : System.Boolean { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport.InsertedChunks : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport.InsertedCitations : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport.InsertedDocuments : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport.InsertedNarratives : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport.InsertedVersions : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport.MaintenanceWorkMem : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+MaintenanceWorkMemPosture { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport.Outcome : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+KnowledgeScopeMigrationOutcome { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport.ResumedFrom : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport.Scope : System.String { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport.SkippedChunks : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport.SourceChunks : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport.SourceCitations : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport.SourceDocuments : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport.SourceNarratives : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport.SourceVersions : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport.TargetChunks : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport.TargetCitations : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport.TargetDocuments : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport.TargetNarratives : System.Int32 { get }
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreMigration+ScopeKnowledgeMigrationReport.TargetVersions : System.Int32 { get }
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema (class)
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema.SearchablePredicate : System.String (literal)
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema.reconcile(Npgsql.NpgsqlDataSource, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptions) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+SchemaState]
@@ -62,8 +344,10 @@ ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.chunkIndexes(ToolUp.Kno
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.chunkTable(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptions) : System.String
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.citationTable(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptions) : System.String
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.collectionIndex(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.createHnswIndex(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptions) : System.String
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.documentIndexes(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.documentTable(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.dropHnswIndex(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptions) : System.String
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.embeddingCacheColumnType(ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy+EmbeddingStorage) : System.String
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.embeddingCacheIndexes(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresEmbeddingCacheOptions) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+Ddl.embeddingCacheTable(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresEmbeddingCacheOptions) : System.String
@@ -90,6 +374,12 @@ ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeSchemaMode.VerifyO
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeSchemaMode+Tags (class)
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeSchemaMode+Tags.AutoMigrate : System.Int32 (literal)
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeSchemaMode+Tags.VerifyOnly : System.Int32 (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeSchemaModeModule (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeSchemaModeModule.AutoMigrateToken : System.String (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeSchemaModeModule.Setting : System.String (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeSchemaModeModule.VerifyOnlyToken : System.String (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeSchemaModeModule.fromSetting(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeSchemaMode) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeSchemaMode, System.String]
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeSchemaModeModule.select(Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeSchemaMode) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeSchemaMode, System.String]
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreException (class)
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreException..ctor()
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreException..ctor(System.String)
@@ -117,6 +407,12 @@ ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptionsModule
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptionsModule.forDimensions(System.Int32) : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptions
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptionsModule.isSafeIdentifier(System.String) : System.Boolean
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptionsModule.validate(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreOptions) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreSettings (class)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreSettings.EmbeddingStorageSetting : System.String (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreSettings.HalfvecToken : System.String (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreSettings.VectorToken : System.String (literal)
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreSettings.embeddingStorageFromSetting(ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy+EmbeddingStorage) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy+EmbeddingStorage, System.String]
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeStoreSettings.selectEmbeddingStorage(Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy+EmbeddingStorage) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy+EmbeddingStorage, System.String]
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresEmbeddingCacheOptions (class)
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresEmbeddingCacheOptions..ctor(System.String, ToolUp.KnowledgeStores.Postgres.HalfvecBinaryCopy+EmbeddingStorage, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+KnowledgeSchemaMode, System.Int32)
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresEmbeddingCacheOptions.CommandTimeoutSeconds : System.Int32 { get }
@@ -175,6 +471,7 @@ ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose.createCatalogForStack(Too
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose.createNarrativeStoreForStack(ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose+PostgresKnowledgeStack, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresNarrativeStoreOptions) : ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+PostgresNarrativeStore
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose.createWithDataSource(Npgsql.NpgsqlDataSource, ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose+PostgresKnowledgeStackOptions) : ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose+PostgresKnowledgeStack
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose.withPostgresKnowledgeCatalog(ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+PostgresKnowledgeCatalogStore, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose.withPostgresKnowledgeStackServices(ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose+PostgresKnowledgeStack, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose.withPostgresKnowledgeStores(ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose+PostgresKnowledgeStack, ToolUp.RAG.RAGCompose+RagOptions) : ToolUp.RAG.RAGCompose+RagOptions
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose.withPostgresNarrativeStore(ToolUp.KnowledgeStores.Postgres.PostgresNarrativeStore+PostgresNarrativeStore, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose+PostgresKnowledgeStack (class)
@@ -189,6 +486,7 @@ ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose+PostgresKnowledgeStackOpt
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose+PostgresKnowledgeStackOptions.Queue : ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresIngestionQueueOptions { get }
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose+PostgresKnowledgeStackOptionsModule (class)
 ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose+PostgresKnowledgeStackOptionsModule.forDimensions(System.Int32) : ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose+PostgresKnowledgeStackOptions
+ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose+PostgresKnowledgeStackOptionsModule.fromEnv(System.Int32) : ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose+PostgresKnowledgeStackOptions
 ToolUp.KnowledgeStores.Postgres.PostgresEmbeddingCache (class)
 ToolUp.KnowledgeStores.Postgres.PostgresEmbeddingCache.create(System.String, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresEmbeddingCacheOptions) : ToolUp.KnowledgeStores.Postgres.PostgresEmbeddingCache+PostgresEmbeddingCache
 ToolUp.KnowledgeStores.Postgres.PostgresEmbeddingCache.createWithDataSource(Npgsql.NpgsqlDataSource, ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresEmbeddingCacheOptions) : ToolUp.KnowledgeStores.Postgres.PostgresEmbeddingCache+PostgresEmbeddingCache

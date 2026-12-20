@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 8.23**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 8.24**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -491,6 +491,18 @@ address setting is a setting a composition names (§P9.5). What it does not prov
 weights, and an absent key secret fails each call and the readiness probe rather than the start. A composition that
 declares none keeps its bytes, its verdict, its demands and its meaning. The migration note is
 [`docs/migrations/1743-a-composition-declares-a-model-it-hosts-itself.md`](../migrations/1743-a-composition-declares-a-model-it-hosts-itself.md).
+
+8.24 registers `ToolUp.KnowledgeStores.Postgres` in the composition and environment profile (§P2.3, §P2.5, §P9.2, §P9.3):
+the `knowledgeStore` companion slot (bound to `IKnowledgeCatalogStore`), the `KnowledgeStoreBackend` knob (`Blob` default
+or `Postgres`, bound to `KnowledgeStoresCompose.withPostgresKnowledgeStores`), the protective settings
+`TOOLUP_KNOWLEDGE_STORE_SCHEMA` (`auto-migrate` or `verify-only`) and `TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE`
+(`halfvec` or `vector`), the PostgreSQL + `pgvector` `relationalStore` demand selected by
+`knob:KnowledgeStoreBackend=Postgres`, and the Redis-free multi-replica rule stating that composing
+`ToolUp.KnowledgeStores.Postgres` satisfies every `ReplicaCount > 1` RAG and knowledge-base startup validator on
+PostgreSQL + `pgvector` alone with zero Redis dependency. Existing blob and split-Postgres deployments migrate into the
+unified companion via `toolup kb migrate` (`--operator-task kb-migrate`). It is additive: a composition valid at 8.23
+keeps its bytes, its verdict, its demands, and its meaning. The migration note is
+[`docs/migrations/1632-toolup-kb-migrate-and-environment-profile.md`](../migrations/1632-toolup-kb-migrate-and-environment-profile.md).
 
 ## How the check works
 
