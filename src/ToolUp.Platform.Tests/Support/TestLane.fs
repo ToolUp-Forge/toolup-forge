@@ -386,6 +386,57 @@ module Selection =
     /// The Platform lists every selection keeps, by registered binding.
     let alwaysOnLists = [ "ToolUp.Platform.Tests.InProcess.PublicApiApprovalTests.tests" ]
 
+    /// The rendered gate-reads record that declares narrower lanes, their
+    /// covered path globs, and the units each lane runs.
+    [<Literal>]
+    let GateReadsFile = "gate-reads.json"
+
+    /// One narrower lane entry from the rendered `gate-reads.json` record.
+    type NarrowerLane = {
+        Lane: string
+        Covers: string list
+        Units: string list
+    }
+
+    let private specCovers (spec: string) (path: string) : bool =
+        let s = spec.Trim().Replace('\\', '/').Trim('/')
+        let p = path.Trim().Replace('\\', '/').TrimStart('/')
+
+        if s = "" || p = "" then
+            false
+        elif not (s.Contains "*") then
+            p = s || p.StartsWith(s + "/", StringComparison.Ordinal)
+        else
+            let pattern =
+                Regex.Escape(s).Replace(@"\*\*", "\u0001").Replace(@"\*", "[^/]*").Replace("\u0001", ".*")
+
+            Regex.IsMatch(p, "^" + pattern + "$")
+
+    /// Parse the `lanes` array of a rendered `gate-reads.json` record.
+    let narrowerLanesOfGateReads (text: string) : NarrowerLane list =
+        use doc = Text.Json.JsonDocument.Parse text
+
+        match doc.RootElement.TryGetProperty "lanes" with
+        | true, arr when arr.ValueKind = Text.Json.JsonValueKind.Array -> [
+            for item in arr.EnumerateArray() ->
+                let strings (propName: string) =
+                    match item.TryGetProperty propName with
+                    | true, a when a.ValueKind = Text.Json.JsonValueKind.Array -> [
+                        for x in a.EnumerateArray() -> x.GetString()
+                      ]
+                    | _ -> []
+
+                {
+                    Lane =
+                        match item.TryGetProperty "lane" with
+                        | true, v when v.ValueKind = Text.Json.JsonValueKind.String -> v.GetString()
+                        | _ -> ""
+                    Covers = strings "covers"
+                    Units = strings "units"
+                }
+          ]
+        | _ -> []
+
     /// Which source admitted a unit, in the selected-lane record's vocabulary.
     [<RequireQualifiedAccess>]
     type Source =
@@ -396,6 +447,8 @@ module Selection =
         | Always
         /// A whole pack whose project closure meets the diff.
         | Graph
+        /// A unit of a narrower lane whose declared covers match a changed path.
+        | Lane
 
     let sourceName (source: Source) =
         match source with
@@ -404,6 +457,7 @@ module Selection =
         | Source.Derived -> "derived"
         | Source.Always -> "always"
         | Source.Graph -> "graph"
+        | Source.Lane -> "lane"
 
     let private sourceOfName (raw: string) =
         match raw with
@@ -412,6 +466,7 @@ module Selection =
         | "derived" -> Some Source.Derived
         | "always" -> Some Source.Always
         | "graph" -> Some Source.Graph
+        | "lane" -> Some Source.Lane
         | _ -> None
 
     type SelectedUnit = { Unit: string; Source: Source }
@@ -1201,6 +1256,52 @@ module Selection =
                 | row, name when familyRows.Contains row -> Some(row, name)
                 | _ -> None)
 
+        // Narrower lanes declared in the rendered gate-reads record: when any
+        // changed path matches a lane's covers, every unit that lane runs is
+        // added under `Source.Lane`, read from that one rendered list.
+        let narrowerLanes =
+            match inputs.Read GateReadsFile with
+            | Some text -> narrowerLanesOfGateReads text
+            | None -> []
+
+        let triggeredLaneUnits =
+            [
+                for lane in narrowerLanes do
+                    if
+                        paths
+                        |> List.exists (fun p -> lane.Covers |> List.exists (fun c -> specCovers c p))
+                    then
+                        yield! lane.Units
+            ]
+            |> List.distinct
+
+        let laneFamilyLists, laneWholeFamilyPacks, laneUnits, lanePacks =
+            let familyLists = ResizeArray<string * string>()
+            let wholeFamilyPacks = ResizeArray<string>()
+            let units = ResizeArray<string>()
+            let namedPacks = ResizeArray<string>()
+
+            for u in triggeredLaneUnits do
+                match u.IndexOf '/' with
+                | i when i > 0 ->
+                    let row = u.Substring(0, i)
+                    let name = u.Substring(i + 1)
+                    units.Add(unitOf row name)
+                    namedPacks.Add row
+
+                    if familyRows.Contains row then
+                        familyLists.Add(row, name)
+                | _ when familyRows.Contains u ->
+                    units.Add(u + "/*")
+                    wholeFamilyPacks.Add u
+                    namedPacks.Add u
+                | _ when packs.Contains u ->
+                    units.Add(u + "/*")
+                    namedPacks.Add u
+                | _ -> units.Add("leg/" + u)
+
+            List.ofSeq familyLists, List.ofSeq wholeFamilyPacks, List.ofSeq units, List.ofSeq namedPacks
+
         // The always-on lists, each in the member that registers it.
         let alwaysOn =
             alwaysOnLists
@@ -1214,6 +1315,9 @@ module Selection =
                 yield! familyDeclared |> List.collect (fun (row, name) -> byBindingIn row name)
                 yield! diffed |> List.map fst
                 yield! alwaysOn |> List.collect (fun (row, b) -> byBindingIn row b)
+                yield! laneFamilyLists |> List.collect (fun (row, name) -> byBindingIn row name)
+                for row in laneWholeFamilyPacks do
+                    yield! regs |> List.filter (fst >> (=) row)
                 for row, name, resolved in derivedNamed do
                     if name = Lists.Everything then
                         yield! regs |> List.filter (fst >> (=) row)
@@ -1242,7 +1346,11 @@ module Selection =
                 let touched = owned |> List.collect (snd >> Set.toList) |> set
 
                 let named =
-                    set [ yield! declared |> List.map (split >> fst); yield! alwaysOn |> List.map fst ]
+                    set [
+                        yield! declared |> List.map (split >> fst)
+                        yield! alwaysOn |> List.map fst
+                        yield! lanePacks
+                    ]
 
                 let cases (pack: string) = g.Cases.TryFind pack
 
@@ -1292,6 +1400,8 @@ module Selection =
                             Source = Source.Graph
                         }
                 | None -> ()
+                for u in laneUnits do
+                    yield { Unit = u; Source = Source.Lane }
                 for row, b in alwaysOn do
                     yield {
                         Unit = unitOf row b
@@ -1381,6 +1491,8 @@ module Selection =
                        else
                            listOf row name))
                 @ graphLists
+                @ (laneFamilyLists |> List.map (fun (row, name) -> listOf row name))
+                @ (laneWholeFamilyPacks |> List.map (fun row -> row + "/" + Lists.Everything))
                 @ (alwaysOn |> List.map (fun (row, b) -> listOf row b))
                 |> List.distinct
             ListsFile = inputs.ListsFile
@@ -1732,13 +1844,22 @@ module Selection =
                 yield sprintf "  lane: affected — %d forcing rule(s) checked, none fired" m.Checked.Length
             yield
                 sprintf
-                    "  units: %d declared, %d diffed, %d derived, %d graph, %d always"
+                    "  units: %d declared, %d diffed, %d derived, %d graph, %d lane, %d always"
                     (bySource Source.Declared).Length
                     (bySource Source.Diffed).Length
                     (bySource Source.Derived).Length
                     (bySource Source.Graph).Length
+                    (bySource Source.Lane).Length
                     (bySource Source.Always).Length
-            for source in [ Source.Declared; Source.Diffed; Source.Derived; Source.Graph; Source.Always ] do
+            for source in
+                [
+                    Source.Declared
+                    Source.Diffed
+                    Source.Derived
+                    Source.Graph
+                    Source.Lane
+                    Source.Always
+                ] do
                 for u in bySource source do
                     yield sprintf "    %-8s %s" (sourceName source) u.Unit
             for d in m.UnresolvedDeclared do

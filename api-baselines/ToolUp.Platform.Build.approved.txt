@@ -45,12 +45,16 @@ ToolUp.Platform.Build+Gate.inputName(ToolUp.Platform.Input) : System.String
 ToolUp.Platform.Build+Gate.judge(System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Floor], Microsoft.FSharp.Core.FSharpFunc`2[System.String, System.Int32], ToolUp.Platform.Verdict) : ToolUp.Platform.Verdict
 ToolUp.Platform.Build+Gate.lastRun() : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`3[System.String, ToolUp.Platform.Verdict, System.TimeSpan]]
 ToolUp.Platform.Build+Gate.packs`1(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.GateLeg`1[Lane]]) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.TestPack]
+ToolUp.Platform.Build+Gate.partitionFindings(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]]]) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.Platform.Build+Gate.pureRows`1(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.GateLeg`1[Lane]]) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.GateLeg`1[Lane]]
 ToolUp.Platform.Build+Gate.reconcile(System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.TestPack], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Build+Gate+Exclusion]) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Collections.FSharpList`1[System.String]]
+ToolUp.Platform.Build+Gate.registerSubset(System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]) : System.Void
 ToolUp.Platform.Build+Gate.register`1(Lane, ToolUp.Platform.GateLeg`1[Lane]) : System.Void
 ToolUp.Platform.Build+Gate.registered() : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Build+Gate+Registered]
+ToolUp.Platform.Build+Gate.registeredSubsets() : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]]]
 ToolUp.Platform.Build+Gate.scannedDirs : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Platform.Build+Gate.scrubbedFor(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Build+Gate+Registered], ToolUp.Platform.Build+Gate+Registered) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.Platform.Build+Gate.selectSubset(Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]]], System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Build+Gate+Registered]) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Build+Gate+Registered], System.String]
 ToolUp.Platform.Build+Gate.siteName(ToolUp.Platform.Site) : System.String
 ToolUp.Platform.Build+Gate.solutionProjects(System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.Platform.Build+Gate.statusToken(ToolUp.Platform.Verdict) : System.String
