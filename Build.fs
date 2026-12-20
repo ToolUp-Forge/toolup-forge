@@ -1958,6 +1958,7 @@ let main args =
     //   dotnet run --project Build.fsproj -- VerifyDocSnippets [--update-baseline]
     //   dotnet run --project Build.fsproj -- VerifySourceCitations
     //   dotnet run --project Build.fsproj -- VerifyBlobResultsChecked [--root <dir>]
+    //   dotnet run --project Build.fsproj -- VerifyRawControlBytes [--root <dir>]
     let docGateSink: DocGates.Sink = {
         Trace = Trace.trace
         Error = Trace.traceError
@@ -1982,6 +1983,10 @@ let main args =
         DocGates.blobResultsChecked docGateSink __SOURCE_DIRECTORY__ flags
         |> docGateVerdict (fun _ -> None)
 
+    let runVerifyRawControlBytes () =
+        DocGates.rawControlBytes docGateSink __SOURCE_DIRECTORY__ flags
+        |> docGateVerdict (fun _ -> None)
+
     /// A documentation gate's standalone target: a refusal fails it with the
     /// gate's own verdict line.
     let refuseUnlessPass (verdict: Verdict) =
@@ -1993,6 +1998,7 @@ let main args =
     Target.create "VerifyDocSnippets" (fun _ -> refuseUnlessPass (runVerifyDocSnippets ()))
     Target.create "VerifySourceCitations" (fun _ -> refuseUnlessPass (runVerifySourceCitations ()))
     Target.create "VerifyBlobResultsChecked" (fun _ -> refuseUnlessPass (runVerifyBlobResultsChecked ()))
+    Target.create "VerifyRawControlBytes" (fun _ -> refuseUnlessPass (runVerifyRawControlBytes ()))
 
     // The registry of generated artefacts, `projections.json` (read by
     // `Projections` in Approval.fs, which ProjectionsTests holds to the tree),
@@ -5145,6 +5151,7 @@ let main args =
         DocSnippets = runVerifyDocSnippets
         SourceCitations = runVerifySourceCitations
         BlobResultsChecked = runVerifyBlobResultsChecked
+        RawControlBytes = runVerifyRawControlBytes
         Templates = fun () -> Gate.verdictOf runVerifyTemplates
         PackagedModuleTemplate =
             fun () -> Gate.verdictOf (fun () -> TemplateGate.run TemplateGatePackages.verifyPackagedModuleTemplate)

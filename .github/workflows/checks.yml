@@ -724,7 +724,7 @@ jobs:
           # in the full lane. `dotnet run -- Gate --check` refuses a drift
           # between this number and the manifest, and `Gate --render`
           # rewrites it; a new row moves it without a hand count.
-          EXPECTED_PACKS: 63
+          EXPECTED_PACKS: 64
           # Part of the memory-headroom block above. VerifyAll builds
           # ONCE and then launches each pack's built dll directly, so
           # the per-pack inner builds this originally guarded
@@ -1112,6 +1112,11 @@ jobs:
       # docs/platform/storage-write-results.md.
       - name: Refuse a discarded upload result (VerifyBlobResultsChecked)
         run: dotnet run --project Build.fsproj -- VerifyBlobResultsChecked
+
+      # No tracked `.fs` / `.fsx` / `.fsproj` / `.props` / `.md` / `.json` file
+      # holds a raw control byte; a literal spells it as an escape.
+      - name: Refuse a raw control byte in a tracked file (VerifyRawControlBytes)
+        run: dotnet run --project Build.fsproj -- VerifyRawControlBytes
 
   # ─── The template-content gate ─────────────────────────────────────
   #

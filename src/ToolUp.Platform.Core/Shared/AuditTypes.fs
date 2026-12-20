@@ -70,7 +70,7 @@ type AuditEvent =
     | NotificationDeliveryFailed of NotificationDeliveryFailedPayload
     /// Debounced probe state transition (3 consecutive
     /// observations of a new status). Emitted by `HealthStateTracker`
-    /// when `ServerConfig.Observability.HealthStateTracking = true`.
+    /// when `ServerConfig.Observability.HealthStateTracking = FeatureMode.Enabled`.
     | HealthStateChanged of HealthStateChangedPayload
     /// Encryption key auto-created on first resolution by
     /// an SDK-managed resolver (`SingleKeyResolver` /

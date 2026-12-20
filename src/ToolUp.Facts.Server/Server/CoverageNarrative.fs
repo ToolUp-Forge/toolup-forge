@@ -260,7 +260,7 @@ module CoverageNarrative =
 
     let private declarationFingerprint (d: MetricDefinition) : string =
         String.Join(
-            "",
+            "\u001F",
             [
                 d.Id
                 d.Name

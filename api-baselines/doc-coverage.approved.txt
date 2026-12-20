@@ -21,7 +21,7 @@ ToolUp.AI.UiAwareness.Server 6/9
 ToolUp.AI.Wire 241/397
 ToolUp.AICookbooks.AgChart 9/9
 ToolUp.AICookbooks.AgGridEnterprise 7/7
-ToolUp.AIProviders.Claude 24/29
+ToolUp.AIProviders.Claude 28/33
 ToolUp.AIProviders.Claude.Client 0/2
 ToolUp.AIProviders.Copilot 21/34
 ToolUp.AIProviders.Gemini 12/17
@@ -141,8 +141,8 @@ ToolUp.OpenXml.Spreadsheet 49/141
 ToolUp.OpenXml.SvgRasterizer.Skia 3/3
 ToolUp.Platform.Build 596/1076
 ToolUp.Platform.Client 2241/5593
-ToolUp.Platform.Core 8462/17491
-ToolUp.Platform.Server 3257/5786
+ToolUp.Platform.Core 8466/17497
+ToolUp.Platform.Server 3256/5777
 ToolUp.Platform.Server.Audit 403/727
 ToolUp.Platform.Server.Config 440/733
 ToolUp.Platform.Server.Infra 2446/4288

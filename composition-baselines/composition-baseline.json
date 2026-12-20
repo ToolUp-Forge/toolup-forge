@@ -322,6 +322,10 @@
       "Value": "(unset)"
     },
     {
+      "Name": "TOOLUP_COMPOSITION_HOT_SWAP",
+      "Value": "disabled"
+    },
+    {
       "Name": "TOOLUP_COMPUTE_BUDGET",
       "Value": "disabled"
     },

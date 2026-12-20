@@ -216,6 +216,68 @@ let tests =
             | Ok _ -> failtest "Expected malformed step to be rejected"
         }
 
+        test "parses ranges and stepped ranges" {
+            let expr = parsed "10-12,30 9-17 * * *"
+            Expect.equal expr.Minutes (Set.ofList [ 10; 11; 12; 30 ]) "range in a list"
+            Expect.equal expr.Hours (Set.ofList [ 9..17 ]) "range"
+            Expect.equal (parsed "0-30/10 * * * *").Minutes (Set.ofList [ 0; 10; 20; 30 ]) "stepped range"
+            Expect.equal (parsed "* * 5-5 * *").DaysOfMonth (Set.singleton 5) "one-value range"
+        }
+
+        test "parses month and weekday names, singly, in lists and in ranges" {
+            Expect.equal (parsed "0 0 1 jan *").Months (Set.singleton 1) "single name, any case"
+            Expect.equal (parsed "0 0 1 MAR,Oct *").Months (Set.ofList [ 3; 10 ]) "list"
+            Expect.equal (parsed "0 0 1 JAN-MAR *").Months (Set.ofList [ 1; 2; 3 ]) "range"
+            Expect.equal (parsed "0 0 * * MON-FRI").DaysOfWeek (Set.ofList [ 1..5 ]) "weekday range"
+            Expect.equal (parsed "0 0 * * SUN").DaysOfWeek (Set.singleton 0) "SUN is 0"
+            Expect.equal (parsed "0 0 * * FRI-SUN").DaysOfWeek (Set.ofList [ 5; 6; 0 ]) "SUN ends a range as 7"
+            Expect.equal (parsed "0 0 * * SUN-TUE").DaysOfWeek (Set.ofList [ 0; 1; 2 ]) "SUN starts a range as 0"
+            Expect.equal (parsed "0 0 1 JAN-DEC/6 *").Months (Set.ofList [ 1; 7 ]) "stepped named range"
+        }
+
+        test "range and name forms fire when expected" {
+            let expr = parsed "0 9 * * MON-FRI"
+            // 2026-04-25 is a Saturday: next 09:00 weekday is Monday the 27th.
+            Expect.equal
+                (CronExpression.nextRunAfter expr (DateTime(2026, 4, 25, 10, 0, 0)))
+                (Some(DateTime(2026, 4, 27, 9, 0, 0)))
+                "skips the weekend"
+        }
+
+        test "refuses bad ranges, naming the field" {
+            for expression, field in
+                [
+                    "* 17-9 * * *", "Hour"
+                    "* 9-24 * * *", "Hour"
+                    "70-80 * * * *", "Minute"
+                    "* * * 0-3 *", "Month"
+                    "* * * * 5-", "DayOfWeek"
+                    "* * * * 1-2-3", "DayOfWeek"
+                    "5/15 * * * *", "Minute"
+                    "1-5/0 * * * *", "Minute"
+                    "1-5/x * * * *", "Minute"
+                ] do
+                match CronExpression.tryParse expression with
+                | Error msg -> Expect.stringContains msg field $"'{expression}' names {field}"
+                | Ok _ -> failtestf "Expected '%s' to be refused" expression
+        }
+
+        test "refuses names outside Month and DayOfWeek, and unknown names" {
+            for expression, field in
+                [
+                    "MON * * * *", "Minute"
+                    "* JAN * * *", "Hour"
+                    "* * MON * *", "DayOfMonth"
+                    "* * * MON *", "Month"
+                    "* * * * JAN", "DayOfWeek"
+                    "* * * FOO-MAR *", "Month"
+                    "* * * * MON-FOO", "DayOfWeek"
+                ] do
+                match CronExpression.tryParse expression with
+                | Error msg -> Expect.stringContains msg field $"'{expression}' names {field}"
+                | Ok _ -> failtestf "Expected '%s' to be refused" expression
+        }
+
         test "isDue matches every-minute on any timestamp" {
             let expr =
                 CronExpression.tryParse "* * * * *"

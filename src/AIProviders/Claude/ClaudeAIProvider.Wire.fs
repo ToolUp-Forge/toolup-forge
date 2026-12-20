@@ -126,6 +126,29 @@ let parseResponse (json: string) : Result<AIProviderResponse, AIProviderError> =
             Usage = parseUsage root
         }
 
+/// Parse one page of the Models API (`GET /v1/models`): the model ids it
+/// lists, in its order, and the cursor of the next page (`last_id`) when
+/// `has_more` is set. A body that is not JSON, or carries no `data` array,
+/// is a `MalformedResponse`.
+let parseModelPage (json: string) : Result<string list * string option, AIProviderError> =
+    match JsonHost.parse json with
+    | None -> Error(MalformedResponse "Claude models response was not valid JSON")
+    | Some root ->
+        match root |> JsonValue.tryMember "data" |> Option.bind JsonValue.asArray with
+        | None -> Error(MalformedResponse "Claude models response carried no data array")
+        | Some entries ->
+            let ids =
+                entries
+                |> Array.choose (JsonValue.tryMember "id" >> Option.bind JsonValue.asString)
+                |> List.ofArray
+
+            let next =
+                match root |> JsonValue.tryMember "has_more" |> Option.bind JsonValue.asBool with
+                | Some true -> root |> JsonValue.tryMember "last_id" |> Option.bind JsonValue.asString
+                | _ -> None
+
+            Ok(ids, next)
+
 // ─── Request building ────────────────────────────────────────────
 
 /// Anthropic prompt-caching marker. Attached as `cache_control`

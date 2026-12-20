@@ -113,14 +113,25 @@ let private keyOf (period: TemporalExtent) =
 let private idOf (period: TemporalExtent) =
     Fact.compute uk (MetricRef "revenue") period rollup [ "v1" ]
 
-// The census: every `.ToUniversalTime()` in the fact tier's core and in the
-// fact stores is a clock read, the rule itself, or a named transaction-time
-// use — never a period's, which goes through `Instant.ofDateTime`.
+// The census: every `.ToUniversalTime()` in the fact tier's core, in the
+// fact stores and in the server files that read or render a period is a
+// clock read or a named transaction-time use — never a period's, which goes
+// through `Instant.ofDateTime`.
 let private censusRoots = [ "src/ToolUp.Facts.Core"; "src/FactStores" ]
+
+let private censusServerFiles =
+    set [
+        "CoverageNarrative.fs"
+        "IFactTableWriter.fs"
+        "FactQueryTool.fs"
+        "PopulationQueryTool.fs"
+        "AggregateMetricTool.fs"
+        "CoverageTool.fs"
+    ]
 
 let private censusServerFile (name: string) =
     name.EndsWith("FactStore.fs", StringComparison.Ordinal)
-    || name = "CoverageNarrative.fs"
+    || censusServerFiles.Contains name
 
 let private clockRead = Regex(@"[cC]lock\(\)\.ToUniversalTime\(\)")
 
@@ -129,10 +140,6 @@ let private censusAllowed = [
     "DelegateFactTypes.fs",
     "(asOf.ToUniversalTime().ToString \"o\")",
     "a query's transaction time, rendered into a refusal message"
-    "DelegatedFactStore.fs", "let t = asOf.ToUniversalTime()", "a query's transaction time, compared with commit times"
-    "DelegatedFactStore.fs",
-    "InputHashes = [ sprintf \"refused:%s\" (asOf.ToUniversalTime().ToString \"o\") ]",
-    "a query's transaction time, named as a refusal's input"
 ]
 
 /// The census over (file name, source text) pairs: each offending line.
@@ -200,10 +207,36 @@ let private identityTests =
             Expect.equal (Instant.ofDateTime localFrom) utc.From "the rule converts a Local value"
             Expect.equal (Instant.toDateTime utc.From).Kind DateTimeKind.Utc "the rule's value is UTC"
 
+        testCase "an Unspecified and a Utc period index to one range and one digest"
+        <| fun () ->
+            let periods (kind: DateTimeKind) = [
+                DateTime(2024, 9, 9, 0, 0, 0, kind), DateTime(2024, 9, 10, 0, 0, 0, kind), 3, "d1"
+                DateTime(2024, 9, 10, 0, 0, 0, kind), DateTime(2024, 9, 11, 0, 0, 0, kind), 2, "d2"
+            ]
+
+            let unspecified = periods DateTimeKind.Unspecified
+            let utc = periods DateTimeKind.Utc
+
+            Expect.equal
+                (FactTableSnapshot.ofPeriodDigests "t" unspecified)
+                (FactTableSnapshot.ofPeriodDigests "t" utc)
+                "the table digest reads each endpoint as one instant, whatever its kind"
+
+            let (from, _, _, _) = List.head unspecified
+            let (utcFrom, _, _, _) = List.head utc
+
+            Expect.equal
+                (FactTableSnapshot.periodRange from)
+                (FactTableSnapshot.periodRange utcFrom)
+                "the range holding a period's start is the same for both"
+
         testCase "the census finds a planted period conversion"
         <| fun () ->
             let planted = [ "BlobFactStore.fs", "        let t = p.From.ToUniversalTime().Ticks" ]
             Expect.hasLength (censusOffences planted) 1 "a period read through ToUniversalTime is an offence"
+
+            let writer = [ "IFactTableWriter.fs", "        from.ToUniversalTime().ToString(\"o\")" ]
+            Expect.hasLength (censusOffences writer) 1 "a period rendered in the table writer is an offence"
 
             let clock = [ "BlobFactStore.fs", "        let t = clock().ToUniversalTime()" ]
             Expect.isEmpty (censusOffences clock) "a clock read is exempt"
@@ -219,6 +252,9 @@ let private identityTests =
             Expect.isTrue
                 (files |> List.exists (fun (name, _) -> name = "PostgresFactStore.fs"))
                 "the census reads the Postgres store"
+
+            for name in censusServerFiles do
+                Expect.isTrue (files |> List.exists (fun (n, _) -> n = name)) (sprintf "the census reads %s" name)
 
             Expect.isEmpty (censusOffences files) "every instant of a period goes through Instant.ofDateTime"
     ]

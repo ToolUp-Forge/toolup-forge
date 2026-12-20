@@ -2,6 +2,7 @@ module ClaudeAIProvider
 
 open System
 open System.Net.Http
+open System.Threading
 open ToolUp.AI
 open ToolUp.AI.Wire
 open ToolUp.Platform
@@ -27,10 +28,10 @@ let DefaultModel = "claude-haiku-4-5-20251001"
 [<Literal>]
 let DefaultMaxTokens = 4096
 
-/// Known-good model identifiers surfaced by the settings UI: the current
-/// family first, then the earlier ids Anthropic still serves, so a
-/// deployment configured with one of them keeps validating. Users may enter
-/// custom strings for models released after the build. Anthropic ids are
+/// Known-good model identifiers: the current family first, then the earlier
+/// ids Anthropic still serves. The list served when the Models API cannot be
+/// read (`modelList`); a model released after the build is read from that
+/// API, and an unlisted id is never refused. Anthropic ids are
 /// date-suffix-free aliases except Haiku 4.5, whose canonical full id
 /// retains the date.
 let KnownModels = [
@@ -44,6 +45,10 @@ let KnownModels = [
     "claude-sonnet-4-6"
     "claude-haiku-4-5-20251001"
 ]
+
+/// The Messages and Models API version every request is sent with.
+[<Literal>]
+let private AnthropicVersion = "2023-06-01"
 
 /// Stable provider identifier. The factory and user-stored configs use this
 /// as the key.
@@ -169,7 +174,7 @@ let connector
             Connector.secretHeader
                 apiKey
                 "ANTHROPIC_API_KEY not configured. Set it as an environment variable or in your secret store."
-                (fun key -> [ "x-api-key", key; "anthropic-version", "2023-06-01" ])
+                (fun key -> [ "x-api-key", key; "anthropic-version", AnthropicVersion ])
         Endpoint = fun _ -> Endpoint.At "/v1/messages"
         Body =
             fun call ->
@@ -193,6 +198,98 @@ let connector
         RateLimitFloor = Some RateLimitFloor
         Pause = Connector.sleep
     }
+
+// ─── The models Anthropic serves ────────────────────────────────
+
+/// How long a model list read from Anthropic is served before the next read
+/// asks again.
+let ModelListTtl = TimeSpan.FromHours 1.0
+
+/// The longest one model-list read waits for Anthropic.
+let private ModelListTimeout = TimeSpan.FromSeconds 10.0
+
+/// The most pages one model-list read follows (1000 ids each).
+[<Literal>]
+let private MaxModelPages = 10
+
+/// Read every model id the Models API (`GET /v1/models`) lists for the key,
+/// page by page, through `client`. `Error` on a missing key, a non-success
+/// status, a malformed body, a transport failure or a read slower than ten
+/// seconds.
+let fetchModels (client: HttpClient) (apiKey: unit -> Async<string option>) : Async<Result<string list, string>> = async {
+    match! apiKey () with
+    | None -> return Error "ANTHROPIC_API_KEY not configured"
+    | Some key ->
+        let! cancellation = Async.CancellationToken
+        use timeout = CancellationTokenSource.CreateLinkedTokenSource cancellation
+        timeout.CancelAfter ModelListTimeout
+
+        let rec pages (after: string option) (read: string list) (page: int) = async {
+            let route =
+                match after with
+                | None -> "/v1/models?limit=1000"
+                | Some id -> $"/v1/models?limit=1000&after_id={Uri.EscapeDataString id}"
+
+            use request = new HttpRequestMessage(HttpMethod.Get, route)
+            request.Headers.Add("x-api-key", key)
+            request.Headers.Add("anthropic-version", AnthropicVersion)
+            use! response = client.SendAsync(request, timeout.Token) |> Async.AwaitTask
+            let! body = response.Content.ReadAsStringAsync(timeout.Token) |> Async.AwaitTask
+
+            if not response.IsSuccessStatusCode then
+                return Error $"the Models API answered HTTP {int response.StatusCode}"
+            else
+                match parseModelPage body with
+                | Error e -> return Error(AIProviderError.toMessage e)
+                | Ok(ids, Some next) when page < MaxModelPages -> return! pages (Some next) (read @ ids) (page + 1)
+                | Ok(ids, _) -> return Ok(read @ ids)
+        }
+
+        try
+            return! pages None [] 1
+        with ex ->
+            return Error ex.Message
+}
+
+/// A reader of the models Anthropic serves: read through `client` with
+/// `apiKey`, and held for `ttl` by the clock `now`. A read that fails, or
+/// lists nothing, serves `KnownModels` and is held for the same window, so an
+/// unreachable provider is asked once a window rather than on every read.
+let modelList
+    (client: HttpClient)
+    (apiKey: unit -> Async<string option>)
+    (ttl: TimeSpan)
+    (now: unit -> DateTimeOffset)
+    : unit -> Async<string list> =
+    let gate = new SemaphoreSlim(1, 1)
+    let held: (DateTimeOffset * string list) option ref = ref None
+
+    fun () -> async {
+        let! cancellation = Async.CancellationToken
+        do! gate.WaitAsync cancellation |> Async.AwaitTask
+
+        try
+            match held.Value with
+            | Some(readAt, models) when now () - readAt < ttl -> return models
+            | _ ->
+                let! fetched = fetchModels client apiKey
+
+                let models =
+                    match fetched with
+                    | Ok ids when not ids.IsEmpty -> ids
+                    | _ -> KnownModels
+
+                held.Value <- Some(now (), models)
+                return models
+        finally
+            gate.Release() |> ignore
+    }
+
+/// `modelList` on the shared client, with the key read through `apiKey`,
+/// held for `ModelListTtl`: the list a descriptor's `SupportedModels` can be
+/// read from, so a model Anthropic serves is listed without a new build.
+let servedModels (apiKey: unit -> Async<string option>) : unit -> Async<string list> =
+    modelList sharedClient.Value apiKey ModelListTtl (fun () -> DateTimeOffset.UtcNow)
 
 let private fromSecretStore (secretStore: ISecretStore) =
     fun () -> secretStore.GetSecret(ScopeKey.PlatformContainer, "ANTHROPIC_API_KEY")

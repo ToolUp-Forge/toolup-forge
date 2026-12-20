@@ -145,6 +145,9 @@
              lives in ToolUp.Platform.Server. Placed early —
              every later token/auth file references it. -->
         <Compile Include="Shared\Base64Url.fs" />
+        <!-- The one CSV cell escaper (formula neutralising + RFC 4180), shared by
+             the server exports and the client download. -->
+        <Compile Include="Shared\CsvCell.fs" />
         <!-- The one shared unwrap for a provider exception that
              crossed Async.AwaitTask (AggregateException) or reflection
              (TargetInvocationException). Server-only body behind a small
