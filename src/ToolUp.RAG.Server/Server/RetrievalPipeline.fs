@@ -1165,6 +1165,10 @@ type RetrievalPipeline
 
     let sparse = sparseIndex
     let opts = defaultArg options RetrievalPipelineOptions.defaults
+    let mutable expandParentSections = true
+
+    let fallbackParentContainers =
+        System.Collections.Concurrent.ConcurrentDictionary<VectorScope * string, TextChunk>()
 
     // The derived-corpus door: the citation gate composed, else the
     // disclosure gate judging Facts alone.
@@ -1587,7 +1591,11 @@ type RetrievalPipeline
                     |> List.filter (fun m -> not (eligible.ContainsKey(key m)))
                     |> List.distinctBy key
 
-                let inside, outside = fresh |> List.partition (RetrievalFilter.admits filter)
+                let inside, outside =
+                    fresh
+                    |> List.partition (fun m ->
+                        ToolUp.RAG.IngestionTypes.ChunkStructure.isSearchableMetadata m.Metadata
+                        && RetrievalFilter.admits filter m)
 
                 for m in outside do
                     eligible[key m] <- false
@@ -1998,6 +2006,223 @@ type RetrievalPipeline
     /// Before the vector scopes are read: who may read what, and the facts.
     let front = Stage.compose [ authorise; facts ]
 
+    let expandAndDeduplicateMatches (turn: Turn) (matches: VectorMatch list) : Async<VectorMatch list> = async {
+        if matches.IsEmpty then
+            return matches
+        elif not expandParentSections then
+            return
+                matches
+                |> List.map (fun m -> {
+                    m with
+                        Metadata =
+                            m.Metadata
+                            |> ToolUp.RAG.IngestionTypes.ChunkStructure.stripTransientJoinKeys
+                            |> Map.remove ToolUp.RAG.IngestionTypes.ChunkStructure.ParentChunkIdKey
+                })
+        else
+            let needsStoreLookup =
+                matches
+                |> List.choose (fun m ->
+                    if m.Metadata.ContainsKey ToolUp.RAG.IngestionTypes.ChunkStructure.JoinedParentContentKey then
+                        None
+                    else
+                        match
+                            ToolUp.RAG.IngestionTypes.ChunkStructure.tryParentOrdinal m.Metadata,
+                            ChunkId.tryParse m.ChunkId
+                        with
+                        | Some _, Some _ -> Some m.Scope
+                        | _ -> None)
+                |> List.distinct
+
+            let! scopeMaps =
+                needsStoreLookup
+                |> List.map (fun sc -> async {
+                    let! listed = store.ListChunks sc false
+                    return sc, Map.ofList listed
+                })
+                |> Async.Sequential
+
+            let storeLookup = Map.ofArray scopeMaps
+
+            let tryResolveParent (m: VectorMatch) : (string * string * string option * string list option) option =
+                match
+                    m.Metadata.TryFind ToolUp.RAG.IngestionTypes.ChunkStructure.ParentChunkIdKey,
+                    m.Metadata.TryFind ToolUp.RAG.IngestionTypes.ChunkStructure.JoinedParentContentKey
+                with
+                | Some pId, Some pContent ->
+                    let pRefs =
+                        m.Metadata.TryFind ToolUp.RAG.IngestionTypes.ChunkStructure.JoinedParentFactRefsKey
+
+                    let pHeadings = ToolUp.RAG.IngestionTypes.ChunkStructure.tryHeadingPath m.Metadata
+                    Some(pId, pContent, pRefs, pHeadings)
+                | _ ->
+                    match
+                        ToolUp.RAG.IngestionTypes.ChunkStructure.tryParentOrdinal m.Metadata, ChunkId.tryParse m.ChunkId
+                    with
+                    | Some pOrd, Some parsed ->
+                        let pId =
+                            ChunkId.render {
+                                DocumentId = parsed.DocumentId
+                                Ordinal = pOrd
+                            }
+
+                        let found =
+                            storeLookup.TryFind m.Scope
+                            |> Option.bind (Map.tryFind pId)
+                            |> Option.orElseWith (fun () ->
+                                match fallbackParentContainers.TryGetValue((m.Scope, pId)) with
+                                | true, c -> Some c
+                                | false, _ -> None)
+
+                        found
+                        |> Option.map (fun parentChunk ->
+                            pId,
+                            parentChunk.Content,
+                            parentChunk.Metadata.TryFind ChunkMetadata.FactRefsKey,
+                            ToolUp.RAG.IngestionTypes.ChunkStructure.tryHeadingPath parentChunk.Metadata)
+                    | _ -> None
+
+            let resolved = matches |> List.map (fun m -> m, tryResolveParent m)
+
+            let extraParentRefs =
+                resolved
+                |> List.choose (fun (m, pOpt) ->
+                    match pOpt with
+                    | Some(_, _, Some pRefs, _) when m.Metadata.TryFind ChunkMetadata.FactRefsKey <> Some pRefs ->
+                        Some pRefs
+                    | _ -> None)
+                |> List.collect (fun raw ->
+                    NarrativeFacts.CitationRef.decodeMetadata raw |> List.choose Result.toOption)
+                |> List.distinct
+
+            let! extraVerdicts =
+                match extraParentRefs, citationGate with
+                | [], _ -> async.Return Map.empty
+                | refs, None -> CitationDisclosure.judge None turn.Access.UserId FactRetrieval refs
+                | refs, Some gate -> async {
+                    let check =
+                        CitationDisclosure.judge
+                            (Some(gate, turn.Request.FactScope))
+                            turn.Access.UserId
+                            FactRetrieval
+                            refs
+
+                    let! res = Bounded.run factBudgetMs check
+
+                    return
+                        match res with
+                        | Ok v -> v
+                        | Error _ -> Map.empty
+                  }
+
+            let parentDisclosed (childMeta: Map<string, string>) (pRefsOpt: string option) : bool =
+                match pRefsOpt with
+                | None -> true
+                | Some pRefs when childMeta.TryFind ChunkMetadata.FactRefsKey = Some pRefs -> true
+                | Some pRefs ->
+                    let probe = {
+                        ChunkId = ""
+                        Content = ""
+                        Score = 0.0
+                        Scope = Deployment
+                        Metadata = Map.ofList [ ChunkMetadata.FactRefsKey, pRefs ]
+                    }
+
+                    derivedChunkDisclosed extraVerdicts probe
+
+            let grouped =
+                System.Collections.Generic.Dictionary<VectorScope * string, ResizeArray<VectorMatch>>()
+
+            let ordered =
+                ResizeArray<Choice<VectorMatch, VectorScope * string * string * string list option>>()
+
+            for (m, pOpt) in resolved do
+                let cleanedMeta =
+                    ToolUp.RAG.IngestionTypes.ChunkStructure.stripTransientJoinKeys m.Metadata
+
+                let cleaned = { m with Metadata = cleanedMeta }
+
+                match pOpt with
+                | Some(pId, pContent, pRefsOpt, pHeadings) when parentDisclosed cleanedMeta pRefsOpt ->
+                    let key = cleaned.Scope, pId
+
+                    match grouped.TryGetValue key with
+                    | true, list -> list.Add cleaned
+                    | false, _ ->
+                        let list = ResizeArray<VectorMatch>()
+                        list.Add cleaned
+                        grouped[key] <- list
+                        ordered.Add(Choice2Of2(cleaned.Scope, pId, pContent, pHeadings))
+                | _ ->
+                    ordered.Add(
+                        Choice1Of2 {
+                            cleaned with
+                                Metadata =
+                                    cleaned.Metadata
+                                    |> Map.remove ToolUp.RAG.IngestionTypes.ChunkStructure.ParentChunkIdKey
+                        }
+                    )
+
+            return [
+                for item in ordered do
+                    match item with
+                    | Choice1Of2 flat -> yield flat
+                    | Choice2Of2(sc, pId, pContent, pHeadings) ->
+                        let siblings = grouped[sc, pId] |> Seq.toList
+                        let primary = siblings.Head
+
+                        let allSpans =
+                            siblings
+                            |> List.collect (fun s -> ToolUp.RAG.IngestionTypes.ChunkStructure.childSpans s.Metadata)
+                            |> List.distinct
+
+                        let childIds = siblings |> List.map _.ChunkId
+
+                        let meta =
+                            primary.Metadata
+                            |> Map.add ToolUp.RAG.IngestionTypes.ChunkStructure.ParentChunkIdKey pId
+                            |> Map.add
+                                ToolUp.RAG.IngestionTypes.ChunkStructure.MatchedChildIdsKey
+                                (ToolUp.RAG.IngestionTypes.ChunkStructure.encodeStringList childIds)
+
+                        let meta =
+                            match pHeadings with
+                            | Some hp when
+                                not hp.IsEmpty
+                                && not (meta.ContainsKey ToolUp.RAG.IngestionTypes.ChunkStructure.HeadingPathKey)
+                                ->
+                                meta.Add(
+                                    ToolUp.RAG.IngestionTypes.ChunkStructure.HeadingPathKey,
+                                    ToolUp.RAG.IngestionTypes.ChunkStructure.encodeHeadingPath hp
+                                )
+                            | _ -> meta
+
+                        let meta =
+                            if allSpans.IsEmpty then
+                                meta
+                            else
+                                let withMulti =
+                                    meta.Add(
+                                        ToolUp.RAG.IngestionTypes.ChunkStructure.ChildSpansKey,
+                                        ToolUp.RAG.IngestionTypes.ChunkStructure.encodeChildSpans allSpans
+                                    )
+
+                                if withMulti.ContainsKey ChunkMetadata.SpanKey then
+                                    withMulti
+                                else
+                                    withMulti.Add(
+                                        ChunkMetadata.SpanKey,
+                                        ToolUp.RAG.IngestionTypes.ChunkStructure.encodeSpan allSpans.Head
+                                    )
+
+                        yield {
+                            primary with
+                                Content = pContent
+                                Metadata = meta
+                        }
+            ]
+    }
+
     /// `Retrieve` over the readable scopes: the stages composed once.
     let ranked =
         Stage.compose [ rewrite; candidates; normalise; rerank; boosts; mmr; truncate; merge ]
@@ -2051,7 +2276,7 @@ type RetrievalPipeline
             | Some t -> t.RecordRetrievalStages turn.Timings
             | None -> ()
 
-            let final = turn.Pool.Matches
+            let! final = expandAndDeduplicateMatches turn turn.Pool.Matches
             do! emitTrace turn final marks (opts.Reranker |> Option.map _.Name)
 
             // Resolved facts merge AHEAD of the similarity chunks: they are
@@ -2108,6 +2333,18 @@ type RetrievalPipeline
             ?citationDisclosure = citationDisclosure
         )
 
+    /// Controls whether matched child leaf chunks carrying `_parentOrdinal`
+    /// expand to their enclosing parent section context and deduplicate
+    /// sibling hits at retrieval (`true` by default).
+    member _.ExpandParentSections
+        with get () = expandParentSections
+        and set value = expandParentSections <- value
+
+    /// Fluent opt-in / opt-out toggle for Small-to-Big parent section expansion.
+    member this.WithParentSectionExpansion(enabled: bool) : RetrievalPipeline =
+        expandParentSections <- enabled
+        this
+
     interface IScoredRetrievalPipeline with
         member _.RetrieveScored request ctx = retrieveScored request ctx
 
@@ -2119,27 +2356,39 @@ type RetrievalPipeline
         }
 
         member _.Index chunkId chunk scope = async {
-            // The write side of the same geometry. A chunk
-            // must be embedded under the vocabulary the queries for its
-            // scope will be embedded under; indexing everything through
-            // one global embedder while retrieval queried per scope would
-            // put the two in different sparse spaces and break retrieval
-            // outright. `ScopedEmbedding.forScope` is the identity
-            // function on every stateless provider, so the byte-identical
-            // path is preserved here too (GP 11).
-            let scopeEmbedder = ScopedEmbedding.forScope embedder scope
-            let! vector = scopeEmbedder.GenerateEmbedding chunk.Content
+            if not (ToolUp.RAG.IngestionTypes.ChunkStructure.isSearchable chunk) then
+                fallbackParentContainers[(scope, chunkId)] <- chunk
 
-            let stamped = stampFor scopeEmbedder chunk
+                try
+                    do! store.Upsert scope chunkId [||] chunk
+                with :? System.ArgumentException ->
+                    ()
+            else
+                // The write side of the same geometry. A chunk
+                // must be embedded under the vocabulary the queries for its
+                // scope will be embedded under; indexing everything through
+                // one global embedder while retrieval queried per scope would
+                // put the two in different sparse spaces and break retrieval
+                // outright. `ScopedEmbedding.forScope` is the identity
+                // function on every stateless provider, so the byte-identical
+                // path is preserved here too (GP 11).
+                let scopeEmbedder = ScopedEmbedding.forScope embedder scope
+                let! vector = scopeEmbedder.GenerateEmbedding chunk.Content
 
-            do! store.Upsert scope chunkId vector stamped
+                let stamped = stampFor scopeEmbedder chunk
 
-            match sparse with
-            | Some idx -> do! idx.Upsert scope chunkId stamped
-            | None -> ()
+                do! store.Upsert scope chunkId vector stamped
+
+                match sparse with
+                | Some idx -> do! idx.Upsert scope chunkId stamped
+                | None -> ()
         }
 
         member _.DeleteByScope scope = async {
+            for key in fallbackParentContainers.Keys do
+                if fst key = scope then
+                    fallbackParentContainers.TryRemove key |> ignore
+
             do! store.DeleteByScope scope
 
             match sparse with
@@ -2162,27 +2411,56 @@ type RetrievalPipeline
             match chunks with
             | [] -> ()
             | _ ->
-                let scopeEmbedder = ScopedEmbedding.forScope embedder scope
-                let! vectors = scopeEmbedder.GenerateEmbeddings(chunks |> List.map (fun (_, c) -> c.Content))
-
-                if vectors.Length <> chunks.Length then
-                    failwithf
-                        "Embedding provider '%s/%s' returned %d embeddings for %d chunks; refusing the batched write."
-                        scopeEmbedder.ProviderId
-                        scopeEmbedder.ModelId
-                        vectors.Length
-                        chunks.Length
-
-                let stamped =
+                let searchable, parentContainers =
                     chunks
-                    |> List.mapi (fun i (chunkId, chunk) -> chunkId, vectors[i], stampFor scopeEmbedder chunk)
+                    |> List.partition (fun (_, c) -> ToolUp.RAG.IngestionTypes.ChunkStructure.isSearchable c)
 
-                do! upsertBatch store scope stamped
+                for (pId, pChunk) in parentContainers do
+                    fallbackParentContainers[(scope, pId)] <- pChunk
+
+                let stampedParents =
+                    parentContainers |> List.map (fun (chunkId, chunk) -> chunkId, [||], chunk)
+
+                let! stampedSearchable =
+                    if searchable.IsEmpty then
+                        async.Return []
+                    else
+                        async {
+                            let scopeEmbedder = ScopedEmbedding.forScope embedder scope
+
+                            let! vectors =
+                                scopeEmbedder.GenerateEmbeddings(searchable |> List.map (fun (_, c) -> c.Content))
+
+                            if vectors.Length <> searchable.Length then
+                                failwithf
+                                    "Embedding provider '%s/%s' returned %d embeddings for %d chunks; refusing the batched write."
+                                    scopeEmbedder.ProviderId
+                                    scopeEmbedder.ModelId
+                                    vectors.Length
+                                    searchable.Length
+
+                            return
+                                searchable
+                                |> List.mapi (fun i (chunkId, chunk) ->
+                                    chunkId, vectors[i], stampFor scopeEmbedder chunk)
+                        }
+
+                if not stampedParents.IsEmpty then
+                    try
+                        do! upsertBatch store scope (stampedParents @ stampedSearchable)
+                    with :? System.ArgumentException ->
+                        if not stampedSearchable.IsEmpty then
+                            do! upsertBatch store scope stampedSearchable
+                elif not stampedSearchable.IsEmpty then
+                    do! upsertBatch store scope stampedSearchable
 
                 match sparse with
-                | Some idx ->
-                    let sparseChunks = stamped |> List.map (fun (chunkId, _, chunk) -> chunkId, chunk)
+                | Some idx when not stampedSearchable.IsEmpty ->
+                    // Skip redundant second SQL write when dense and sparse are the same unified store instance.
+                    if not (System.Object.ReferenceEquals(box store, box idx)) then
+                        let sparseChunks =
+                            stampedSearchable |> List.map (fun (chunkId, _, chunk) -> chunkId, chunk)
 
-                    do! SparseIndexBatch.upsertBatch idx scope sparseChunks
-                | None -> ()
+                        do! SparseIndexBatch.upsertBatch idx scope sparseChunks
+                | _ -> ()
         }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
 
-/// KB default-path regression fixtures (Phase 124 / GP 11): the
+/// KB default-path regression fixtures: the
 /// DOCX ingestion default stays the flat extractor — its output is
 /// pinned here — and the structured mode is reachable only by the
 /// explicit compose-time opt-in. Drives the internal
@@ -11,6 +11,7 @@ module ToolUp.OpenXml.Tests.InProcess.KnowledgeBaseTests
 
 open Expecto
 open ToolUp.OpenXml.Tests
+open ToolUp.RAG.IngestionTypes
 open KnowledgeBase
 
 let private extract (mode: SharedTypes.DocxExtractionMode) (bytes: byte[]) =
@@ -44,7 +45,22 @@ let tests =
             let chunks =
                 extract SharedTypes.DocxExtractionMode.Structured (Fixtures.buildKnowledgeBaseDocx ())
 
-            let contents = chunks |> List.map (fun (chunk, _) -> chunk.Content)
+            let parents =
+                chunks
+                |> List.filter (fun (chunk, _) -> not (ChunkStructure.isSearchable chunk))
+
+            let children =
+                chunks |> List.filter (fun (chunk, _) -> ChunkStructure.isSearchable chunk)
+
+            Expect.equal parents.Length 2 "two non-searchable parent section containers emitted"
+
+            Expect.equal
+                (parents
+                 |> List.map (fun (chunk, _) -> ChunkStructure.tryHeadingPath chunk.Metadata |> Option.defaultValue []))
+                [ [ "Intro" ]; [ "Intro"; "Sub" ] ]
+                "parent container heading_path breadcrumbs"
+
+            let contents = children |> List.map (fun (chunk, _) -> chunk.Content)
 
             // Heading PATH keys the chunks (the flat path keys by
             // innermost heading only)...
@@ -55,12 +71,18 @@ let tests =
             // ...and the table — which the flat path never reaches
             // (it walks top-level paragraphs only) — becomes a
             // citable chunk.
-            Expect.equal chunks.Length 3 "table chunk emitted"
+            Expect.equal children.Length 3 "three searchable leaf chunks (including table) emitted"
             Expect.stringContains contents[2] "(table)" "table header"
             Expect.stringContains contents[2] "Col" "table column header in content"
 
             Expect.equal
-                (chunks |> List.map (fun (_, src) -> src.Location))
+                (children
+                 |> List.map (fun (chunk, _) -> ChunkStructure.tryParentOrdinal chunk.Metadata))
+                [ Some 0; Some 2; Some 2 ]
+                "child leaf parent ordinals point to their parent section containers"
+
+            Expect.equal
+                (children |> List.map (fun (_, src) -> src.Location))
                 [
                     SharedTypes.Section "Intro"
                     SharedTypes.Section "Intro › Sub"

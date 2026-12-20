@@ -95,7 +95,7 @@ ToolUp.ExternalCompute.Http 100/144
 ToolUp.FactStores.Postgres 185/287
 ToolUp.Facts.Client 53/123
 ToolUp.Facts.Core 713/1330
-ToolUp.Facts.Presentation 178/279
+ToolUp.Facts.Presentation 202/305
 ToolUp.Facts.Presentation.Server 207/372
 ToolUp.Facts.Server 2388/4116
 ToolUp.Facts.Shared 334/395
@@ -153,8 +153,8 @@ ToolUp.Platform.Testing 185/377
 ToolUp.Platform.Transport 48/96
 ToolUp.Platform.UI 158/328
 ToolUp.PublicRendering 705/1197
-ToolUp.RAG.Core 80/130
-ToolUp.RAG.Server 355/627
+ToolUp.RAG.Core 107/157
+ToolUp.RAG.Server 388/681
 ToolUp.RAG.StaticCorpus.Build 23/40
 ToolUp.RAG.StaticCorpus.Core 5/19
 ToolUp.RAG.StaticCorpus.Server 7/9

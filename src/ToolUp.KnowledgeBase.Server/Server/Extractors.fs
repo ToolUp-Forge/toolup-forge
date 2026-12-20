@@ -9,6 +9,7 @@ open ToolUp.Platform.Infra.IOcrProvider
 open ToolUp.Platform.Infra.ITableExtractor
 open ToolUp.Platform.VectorKnowledgeTypes
 open ToolUp.RAG.Chunking
+open ToolUp.RAG.IngestionTypes
 open SharedTypes
 open KnowledgeBase.ServerJsonHelpers
 open ToolUp.Platform.Infra
@@ -126,6 +127,12 @@ type Part =
     | Table of title: string * location: SourceLocation * data: SheetData
     /// A whole sheet: a schema-and-sample chunk, then row-group chunks.
     | Sheet of kind: SheetKind * data: SheetData
+    /// Hierarchical AST sections carrying parent containers, child leaf spans, and `heading_path` breadcrumbs.
+    | StructuredAst of
+        sourceText: string *
+        separator: string *
+        defaultUntitledSection: string option *
+        sections: AstSection list
     /// Content whose text only OCR could recover, and no OCR is composed.
     /// It yields no chunk; it is what the empty-extraction status reads.
     | Unread of Textless
@@ -234,6 +241,44 @@ let chunksOf (origin: ChunkOrigin) (source: PartSource) (parts: Part list) : (Te
                             parseRowRange group |> Option.defaultValue (2, data.Rows.Length + 1)
 
                         emit (sprintf "rows %d–%d" startRow endRow) group (RowGroup(startRow, endRow))
+            | StructuredAst(sourceText, separator, defaultUntitledSection, sections) ->
+                let pieces = chunkAstSections ChunkingConfig.defaults (Some sourceText) sections
+
+                for piece in pieces do
+                    let baseHeader, location =
+                        match piece.HeadingPath, defaultUntitledSection with
+                        | [], Some untitled -> sprintf "Section: \"%s\"" untitled, SharedTypes.Section untitled
+                        | [], None -> "text", SharedTypes.Section "text"
+                        | path, Some _ ->
+                            let joined = String.concat separator path
+                            sprintf "Section: \"%s\"" joined, SharedTypes.Section joined
+                        | path, None ->
+                            let joined = String.concat separator path
+                            sprintf "Section: \"%s\"" joined, SharedTypes.Section(List.last path)
+
+                    let header =
+                        match piece.Role, piece.BlockKind with
+                        | ChunkRole.ChildLeaf _, Some AstBlockKind.Table when defaultUntitledSection.IsSome ->
+                            baseHeader + " (table)"
+                        | _ -> baseHeader
+
+                    let src: SourceReference = {
+                        DocumentId = source.DocumentId
+                        DocumentName = source.FileName
+                        FileType = source.FileType
+                        Location = location
+                        IndexedAt = DateTimeOffset.UtcNow
+                    }
+
+                    let rawChunk = makeChunk origin source.FileName header piece.Text src
+
+                    let stamped =
+                        match piece.Role with
+                        | ChunkRole.ParentSection -> ChunkStructure.stampParentContainer piece.HeadingPath rawChunk
+                        | ChunkRole.ChildLeaf parentOrd ->
+                            ChunkStructure.stampChildLeaf parentOrd piece.HeadingPath piece.Span rawChunk
+
+                    stamped, src
             | Unread _
             | Refused _ -> ()
     ]
@@ -518,6 +563,179 @@ let private docxFlat: Extractor = {
 /// DOCX, structured: the `ToolUp.OpenXml` model, keyed by the full heading
 /// path (`Intro › Background`); list items keep their bullet, and tables
 /// are read as tables.
+type private RawOpenXmlBlock =
+    | RawOpenXmlProse of startOffset: int * endOffset: int * text: string
+    | RawOpenXmlTable of
+        startOffset: int *
+        endOffset: int *
+        text: string *
+        headerBlock: string *
+        rows: (string * (int * int)) list
+
+let internal buildDocxStructuredAst (bytes: byte[]) : string * AstSection list =
+    let imported = ToolUp.OpenXml.Import.fromBytes bytes
+    let sb = StringBuilder()
+    let rawSections = ResizeArray<string list * string list * RawOpenXmlBlock list>()
+    let headingPath = ResizeArray<int * string>()
+    let currentBlocks = ResizeArray<RawOpenXmlBlock>()
+    let pendingText = ResizeArray<string>()
+
+    let appendSeparator () =
+        if sb.Length > 0 then
+            sb.Append("\n\n") |> ignore
+
+    let currentHeadingLabel () =
+        if headingPath.Count = 0 then
+            "Document"
+        else
+            headingPath |> Seq.map snd |> String.concat " › "
+
+    let flushPendingProse () =
+        if pendingText.Count > 0 then
+            appendSeparator ()
+            let body = String.concat "\n" pendingText
+            let s = sb.Length
+            sb.Append(body) |> ignore
+            let e = sb.Length
+            currentBlocks.Add(RawOpenXmlProse(s, e, body))
+            pendingText.Clear()
+
+    let flushSection () =
+        flushPendingProse ()
+
+        if currentBlocks.Count > 0 then
+            let cleanPath = headingPath |> Seq.map snd |> Seq.toList
+
+            let rawPath =
+                headingPath
+                |> Seq.map (fun (lvl, t) -> String.replicate (max 1 (min 6 lvl)) "#" + " " + t)
+                |> Seq.toList
+
+            rawSections.Add(cleanPath, rawPath, List.ofSeq currentBlocks)
+            currentBlocks.Clear()
+
+    let cellText (cell: ToolUp.OpenXml.TableCell) =
+        cell.Blocks
+        |> List.map ToolUp.OpenXml.Block.text
+        |> String.concat " "
+        |> _.Trim()
+
+    let addTable (table: ToolUp.OpenXml.TableModel) =
+        match table.Rows with
+        | [] -> ()
+        | [ onlyRow ] -> pendingText.Add(onlyRow.Cells |> List.map cellText |> String.concat "\t")
+        | headerRow :: dataRows ->
+            flushPendingProse ()
+            appendSeparator ()
+            let heading = currentHeadingLabel ()
+            let headers = headerRow.Cells |> List.map cellText |> Array.ofList
+            let totalRows = dataRows.Length
+
+            let headerLine =
+                sprintf "Sheet \"%s\", rows 2\u2013%d of %d" heading (totalRows + 1) totalRows
+
+            let columnsLine = sprintf "Columns: %s" (String.concat ", " headers)
+            let headerBlock = headerLine + "\n" + columnsLine
+
+            let tableStart = sb.Length
+            sb.Append(headerBlock) |> ignore
+            let rowEntries = ResizeArray<string * (int * int)>()
+
+            for row in dataRows do
+                let values = row.Cells |> List.map cellText |> Array.ofList
+                let formatted = formatRow headers values
+                sb.Append('\n') |> ignore
+                let rs = sb.Length
+                sb.Append(formatted) |> ignore
+                let re = sb.Length
+                rowEntries.Add(formatted, (rs, re))
+
+            let tableEnd = sb.Length
+            let fullTableText = sb.ToString(tableStart, tableEnd - tableStart)
+            currentBlocks.Add(RawOpenXmlTable(tableStart, tableEnd, fullTableText, headerBlock, List.ofSeq rowEntries))
+
+    for section in imported.Model.Sections do
+        for block in section.Blocks do
+            match block with
+            | ToolUp.OpenXml.Block.Heading(level, paragraph) ->
+                let text = (ToolUp.OpenXml.ParagraphModel.text paragraph).Trim()
+
+                if text.Length > 0 then
+                    flushSection ()
+
+                    while headingPath.Count > 0 && fst headingPath[headingPath.Count - 1] >= level do
+                        headingPath.RemoveAt(headingPath.Count - 1)
+
+                    headingPath.Add(level, text)
+                    appendSeparator ()
+
+                    sb.Append(String.replicate (max 1 (min 6 level)) "#").Append(' ').Append(text)
+                    |> ignore
+            | ToolUp.OpenXml.Block.Paragraph paragraph ->
+                let text = (ToolUp.OpenXml.ParagraphModel.text paragraph).Trim()
+
+                if text.Length > 0 then
+                    pendingText.Add text
+            | ToolUp.OpenXml.Block.ListItem(_, paragraph) ->
+                let text = (ToolUp.OpenXml.ParagraphModel.text paragraph).Trim()
+
+                if text.Length > 0 then
+                    pendingText.Add("- " + text)
+            | ToolUp.OpenXml.Block.Table table -> addTable table
+            | ToolUp.OpenXml.Block.Figure figure ->
+                match figure.Description with
+                | Some description when description.Trim().Length > 0 -> pendingText.Add(description.Trim())
+                | Some _
+                | None -> ()
+            | ToolUp.OpenXml.Block.OpaqueBlock _ -> ()
+
+    flushSection ()
+    let sourceText = sb.ToString()
+
+    let sections =
+        rawSections
+        |> Seq.map (fun (cleanPath, rawPath, blocks) ->
+            let astBlocks =
+                blocks
+                |> List.map (function
+                    | RawOpenXmlProse(s, e, text) -> {
+                        Kind = AstBlockKind.Paragraph
+                        Text = text
+                        Span = SourceSpan.create sourceText s e
+                        TableRows = None
+                      }
+                    | RawOpenXmlTable(s, e, text, headerBlock, rows) -> {
+                        Kind = AstBlockKind.Table
+                        Text = text
+                        Span = SourceSpan.create sourceText s e
+                        TableRows =
+                            Some(
+                                headerBlock,
+                                rows
+                                |> List.map (fun (rText, (rs, re)) -> rText, SourceSpan.create sourceText rs re)
+                            )
+                      })
+
+            let sectionSpan =
+                let spans = astBlocks |> List.choose _.Span
+
+                match spans with
+                | [] -> None
+                | first :: _ ->
+                    let last = List.last spans
+                    SourceSpan.create sourceText first.StartOffset last.EndOffset
+
+            {
+                HeadingPath = cleanPath
+                RawHeadingPath = rawPath
+                SectionText = astBlocks |> List.map _.Text |> String.concat "\n\n"
+                SectionSpan = sectionSpan
+                Blocks = astBlocks
+            })
+        |> Seq.toList
+
+    sourceText, sections
+
 let private docxStructured: Extractor = {
     Formats = [ "docx" ]
     Parts =
@@ -527,97 +745,13 @@ let private docxStructured: Extractor = {
             match PackageBounds.scan PackageBounds.PackageLimits.defaults bounded with
             | Error violation -> return [ Refused violation ]
             | Ok() ->
-                let imported = ToolUp.OpenXml.Import.fromBytes input.Bytes
-                let parts = ResizeArray<Part>()
-                let headingPath = ResizeArray<int * string>()
-                let pendingText = ResizeArray<string>()
+                let sourceText, sections = buildDocxStructuredAst input.Bytes
 
-                let currentHeading () =
-                    if headingPath.Count = 0 then
-                        "Document"
+                return
+                    if sections.IsEmpty then
+                        []
                     else
-                        headingPath |> Seq.map snd |> String.concat " › "
-
-                let flushText () =
-                    if pendingText.Count > 0 then
-                        let heading = currentHeading ()
-
-                        parts.Add(
-                            Prose(
-                                ProseHeading.Titled(sectionTitle heading, SharedTypes.Section heading),
-                                String.concat "\n" pendingText
-                            )
-                        )
-
-                        pendingText.Clear()
-
-                let cellText (cell: ToolUp.OpenXml.TableCell) =
-                    cell.Blocks
-                    |> List.map ToolUp.OpenXml.Block.text
-                    |> String.concat " "
-                    |> _.Trim()
-
-                let addTable (table: ToolUp.OpenXml.TableModel) =
-                    match table.Rows with
-                    | [] -> ()
-                    // A single-row table has no data rows: its cells join the
-                    // running section text.
-                    | [ onlyRow ] -> pendingText.Add(onlyRow.Cells |> List.map cellText |> String.concat "\t")
-                    | headerRow :: dataRows ->
-                        let heading = currentHeading ()
-
-                        parts.Add(
-                            Table(
-                                sectionTitle heading,
-                                SharedTypes.Section heading,
-                                {
-                                    SheetName = heading
-                                    Headers = headerRow.Cells |> List.map cellText |> Array.ofList
-                                    // 1-based source rows as a spreadsheet shows them.
-                                    Rows =
-                                        dataRows
-                                        |> List.mapi (fun i row ->
-                                            (i + 2, row.Cells |> List.map cellText |> Array.ofList))
-                                }
-                            )
-                        )
-
-                for section in imported.Model.Sections do
-                    for block in section.Blocks do
-                        match block with
-                        | ToolUp.OpenXml.Block.Heading(level, paragraph) ->
-                            let text = (ToolUp.OpenXml.ParagraphModel.text paragraph).Trim()
-
-                            if text.Length > 0 then
-                                flushText ()
-
-                                while headingPath.Count > 0 && fst headingPath[headingPath.Count - 1] >= level do
-                                    headingPath.RemoveAt(headingPath.Count - 1)
-
-                                headingPath.Add(level, text)
-                        | ToolUp.OpenXml.Block.Paragraph paragraph ->
-                            let text = (ToolUp.OpenXml.ParagraphModel.text paragraph).Trim()
-
-                            if text.Length > 0 then
-                                pendingText.Add text
-                        | ToolUp.OpenXml.Block.ListItem(_, paragraph) ->
-                            let text = (ToolUp.OpenXml.ParagraphModel.text paragraph).Trim()
-
-                            if text.Length > 0 then
-                                pendingText.Add("- " + text)
-                        | ToolUp.OpenXml.Block.Table table ->
-                            flushText ()
-                            addTable table
-                        | ToolUp.OpenXml.Block.Figure figure ->
-                            // A figure's only text is its accessible description.
-                            match figure.Description with
-                            | Some description when description.Trim().Length > 0 -> pendingText.Add(description.Trim())
-                            | Some _
-                            | None -> ()
-                        | ToolUp.OpenXml.Block.OpaqueBlock _ -> ()
-
-                flushText ()
-                return List.ofSeq parts
+                        [ StructuredAst(sourceText, " › ", Some "Document", sections) ]
         }
 }
 
@@ -740,71 +874,21 @@ let private txt: Extractor = {
         }
 }
 
-/// One Markdown section: the heading path it sits under (outermost first,
-/// empty before the first heading) and its body lines.
-let private markdownSections (text: string) : (string list * string) list =
-    let heading =
-        Regex(@"^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$", RegexOptions.None)
-
-    let fence = Regex(@"^ {0,3}(```|~~~)", RegexOptions.None)
-
-    let sections = ResizeArray<string list * string>()
-    let body = ResizeArray<string>()
-    // The open headings, as (level, text), outermost first.
-    let mutable path: (int * string) list = []
-    let mutable inFence = false
-
-    let flush () =
-        let content = (String.concat "\n" body).Trim()
-
-        if content.Length > 0 then
-            sections.Add(path |> List.map snd, content)
-
-        body.Clear()
-
-    for line in text.Replace("\r\n", "\n").Split('\n') do
-        if fence.IsMatch line then
-            inFence <- not inFence
-            body.Add line
-        else
-            let m = if inFence then Match.Empty else heading.Match line
-
-            if m.Success && m.Groups[2].Value.Length > 0 then
-                flush ()
-                let level = m.Groups[1].Value.Length
-
-                path <-
-                    (path |> List.filter (fun (l, _) -> l < level))
-                    @ [ level, m.Groups[2].Value.Trim() ]
-            else
-                body.Add line
-
-    flush ()
-    List.ofSeq sections
-
-/// Markdown: one prose part per section, titled by its heading path
-/// (`Returns > Damaged items`) and located by the section's own heading,
-/// so a chunk cites the section it came from. Text before the first
-/// heading is running text.
+/// Markdown: hierarchical parent section containers and child leaf spans via
+/// `ToolUp.RAG.Chunking.parseMarkdownAst`, keeping tables and fenced code blocks
+/// intact up to `MaxTokens` with exact `SourceSpan`s and `heading_path` breadcrumbs.
 let private markdown: Extractor = {
     Formats = [ "md"; "markdown" ]
     Parts =
         fun _ input -> async {
             let text = (Encoding.UTF8.GetString input.Bytes).TrimStart('\uFEFF')
+            let sections = parseMarkdownAst 6 text
 
-            return [
-                for path, content in markdownSections text do
-                    match List.rev path with
-                    | [] -> Prose(ProseHeading.Running, content)
-                    | leaf :: _ ->
-                        Prose(
-                            ProseHeading.Titled(
-                                sprintf "Section: \"%s\"" (String.concat " > " path),
-                                SharedTypes.Section leaf
-                            ),
-                            content
-                        )
-            ]
+            return
+                if sections.IsEmpty then
+                    []
+                else
+                    [ StructuredAst(text, " > ", None, sections) ]
         }
 }
 

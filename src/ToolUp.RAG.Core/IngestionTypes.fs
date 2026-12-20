@@ -768,10 +768,10 @@ module IngestionEventTypes =
     [<Literal>]
     let IngestionDeadLettered = "KnowledgeIngestionDeadLettered"
 
-/// Serialisable payload for a scheduled ingestion-retry job (Phase
-/// 14t). Carries everything the `IngestionRetryJobHandler` needs to
-/// re-attempt `IRetrievalPipeline.Index` for one chunk on any node,
-/// with no in-memory state (portability rule 4). Persisted as the
+/// Serialisable payload for a scheduled ingestion-retry job. Carries
+/// everything the `IngestionRetryJobHandler` needs to re-attempt
+/// `IRetrievalPipeline.Index` for one chunk on any node, with no
+/// in-memory state (portability rule 4). Persisted as the
 /// `JobDefinition.Payload` JSON string, so its shape stays
 /// `FableConverters`-serialisable (DUs / records / `Map` / option).
 type IngestionRetryPayload = {
@@ -786,7 +786,222 @@ type IngestionRetryPayload = {
     ScopeId: string
     Container: string
     OriginatingUserId: UserId option
-    /// the attempt the retried chunk belongs to. Absent from a
-    /// payload persisted before 867, which reads back as `None`.
+    /// The attempt the retried chunk belongs to. Absent from a
+    /// payload persisted before attempts were recorded, which reads back as `None`.
     Attempt: IngestionAttempt option
 }
+
+// ─── Structural parent-child chunk metadata ───────────────────────
+
+/// Reserved metadata keys and codecs for structure-aware parent-child chunking,
+/// `heading_path` breadcrumbs, Small-to-Big highlight span preservation, and
+/// replayable `PresentationRequest` indexing.
+[<RequireQualifiedAccess>]
+module ChunkStructure =
+    open System.Text.Json
+
+    /// Metadata key storing the 0-based document ordinal of a child chunk's
+    /// enclosing parent section container. Absent on parent containers and flat chunks.
+    [<Literal>]
+    let ParentOrdinalKey = "_parentOrdinal"
+
+    /// Metadata key marking whether a stored chunk row participates in similarity
+    /// and lexical candidate search (`"true"` or absent) vs acting solely as a
+    /// non-searchable parent section context container (`"false"`).
+    [<Literal>]
+    let IsSearchableKey = "_isSearchable"
+
+    /// Metadata key storing the chunk's ancestor heading chain (`string list`)
+    /// encoded as a JSON string array, outermost heading first.
+    [<Literal>]
+    let HeadingPathKey = "_headingPath"
+
+    /// Metadata key storing all matched sibling child `SourceSpan`s (`SourceSpan list`
+    /// as JSON) when Small-to-Big expansion deduplicates one or more child hits
+    /// sharing a parent section container.
+    [<Literal>]
+    let ChildSpansKey = "_childSpans"
+
+    /// Metadata key recording the parent container `ChunkId` that an expanded
+    /// child match resolved its `Content` from during Small-to-Big retrieval.
+    [<Literal>]
+    let ParentChunkIdKey = "_parentChunkId"
+
+    /// Metadata key recording the JSON string array of matched child `ChunkId`s
+    /// merged into a single deduplicated parent section hit.
+    [<Literal>]
+    let MatchedChildIdsKey = "_matchedChildIds"
+
+    /// Metadata key carrying the canonical replayable `PresentationRequest` JSON
+    /// on an indexed visual `PresentationBlock` section.
+    [<Literal>]
+    let PresentationRequestKey = "_presentationRequest"
+
+    /// Metadata key carrying the `BlockProvenance.Kind` (`"trend"`, `"breakdown"`,
+    /// `"comparison"`, `"table"`, `"pipeline"`) of an indexed visual block.
+    [<Literal>]
+    let PresentationKindKey = "_presentationKind"
+
+    /// Internal transient metadata key used by `PostgresKnowledgeChunkStore`
+    /// to pass a SQL-joined parent section's content to `RetrievalPipeline`
+    /// without a second database round-trip; stripped before matches leave retrieval.
+    [<Literal>]
+    let JoinedParentContentKey = "_joinedParentContent"
+
+    /// Internal transient metadata key used by `PostgresKnowledgeChunkStore`
+    /// to pass a SQL-joined parent section's `_factRefs` to `RetrievalPipeline`
+    /// for derived-disclosure verification; stripped before matches leave retrieval.
+    [<Literal>]
+    let JoinedParentFactRefsKey = "_joinedParentFactRefs"
+
+    /// `true` unless `_isSearchable` is explicitly `"false"` (case-insensitive).
+    /// Flat chunks without `_isSearchable` remain searchable by default.
+    let isSearchableMetadata (metadata: Map<string, string>) : bool =
+        match metadata.TryFind IsSearchableKey with
+        | Some v when String.Equals(v.Trim(), "false", StringComparison.OrdinalIgnoreCase) -> false
+        | _ -> true
+
+    /// `true` when `chunk` participates in vector and lexical candidate search.
+    let isSearchable (chunk: TextChunk) : bool = isSearchableMetadata chunk.Metadata
+
+    /// Parse `_parentOrdinal` when present and non-negative.
+    let tryParentOrdinal (metadata: Map<string, string>) : int option =
+        match metadata.TryFind ParentOrdinalKey with
+        | None -> None
+        | Some raw ->
+            match Int32.TryParse(raw.Trim()) with
+            | true, n when n >= 0 -> Some n
+            | _ -> None
+
+    /// Encode a list of strings as a compact JSON string array.
+    let encodeStringList (items: string list) : string =
+        JsonSerializer.Serialize(List.toArray items)
+
+    /// Decode a JSON string array from `metadata[key]`; `None` when absent or malformed.
+    let tryStringList (key: string) (metadata: Map<string, string>) : string list option =
+        match metadata.TryFind key with
+        | None -> None
+        | Some json when String.IsNullOrWhiteSpace json -> None
+        | Some json ->
+            try
+                match JsonSerializer.Deserialize<string array>(json) with
+                | null -> None
+                | arr ->
+                    if arr |> Array.exists isNull then
+                        None
+                    else
+                        Some(Array.toList arr)
+            with _ ->
+                None
+
+    /// Encode an ancestor `heading_path` (`string list`) for `_headingPath` metadata.
+    let encodeHeadingPath (headingPath: string list) : string = encodeStringList headingPath
+
+    /// Decode `_headingPath` from chunk metadata when present and well-formed.
+    let tryHeadingPath (metadata: Map<string, string>) : string list option = tryStringList HeadingPathKey metadata
+
+    /// Format a `heading_path` as a human-readable `"A > B > C"` breadcrumb string.
+    let headingBreadcrumb (headingPath: string list) : string =
+        headingPath
+        |> List.filter (fun s -> not (String.IsNullOrWhiteSpace s))
+        |> String.concat " > "
+
+    /// Serialise a well-formed `SourceSpan` to JSON for `ChunkMetadata.SpanKey`.
+    let encodeSpan (span: SourceSpan) : string = JsonSerializer.Serialize(span)
+
+    /// Deserialise and sanitise a single `SourceSpan` JSON payload.
+    let tryDecodeSpan (json: string) : SourceSpan option =
+        if String.IsNullOrWhiteSpace json then
+            None
+        else
+            try
+                let parsed = JsonSerializer.Deserialize<SourceSpan>(json)
+
+                if isNull (box parsed) then
+                    None
+                else
+                    SourceSpan.sanitise (Some parsed)
+            with _ ->
+                None
+
+    /// Read and validate `ChunkMetadata.SpanKey` (`_span`) from chunk metadata.
+    let trySpan (metadata: Map<string, string>) : SourceSpan option =
+        metadata.TryFind ChunkMetadata.SpanKey |> Option.bind tryDecodeSpan
+
+    /// Serialise a list of matched child `SourceSpan`s for `_childSpans`.
+    let encodeChildSpans (spans: SourceSpan list) : string =
+        let valid = spans |> List.choose (Some >> SourceSpan.sanitise)
+        JsonSerializer.Serialize(List.toArray valid)
+
+    /// Read all matched child highlight `SourceSpan`s from `metadata`: returns
+    /// `_childSpans` when present and non-empty, otherwise falls back to `_span`.
+    let childSpans (metadata: Map<string, string>) : SourceSpan list =
+        let multi =
+            match metadata.TryFind ChildSpansKey with
+            | None -> []
+            | Some json when String.IsNullOrWhiteSpace json -> []
+            | Some json ->
+                try
+                    match JsonSerializer.Deserialize<SourceSpan array>(json) with
+                    | null -> []
+                    | arr ->
+                        arr
+                        |> Array.toList
+                        |> List.filter (fun s -> not (isNull (box s)))
+                        |> List.choose (Some >> SourceSpan.sanitise)
+                with _ -> []
+
+        if not multi.IsEmpty then
+            multi
+        else
+            trySpan metadata |> Option.toList
+
+    /// Strip transient SQL-join carrier keys before a `VectorMatch` leaves retrieval.
+    let stripTransientJoinKeys (metadata: Map<string, string>) : Map<string, string> =
+        metadata
+        |> Map.remove JoinedParentContentKey
+        |> Map.remove JoinedParentFactRefsKey
+
+    /// Stamp a `TextChunk` as a non-searchable parent section container.
+    let stampParentContainer (headingPath: string list) (chunk: TextChunk) : TextChunk =
+        let meta =
+            chunk.Metadata
+            |> Map.remove ParentOrdinalKey
+            |> Map.remove ChunkMetadata.SpanKey
+            |> Map.add IsSearchableKey "false"
+
+        let meta =
+            if headingPath.IsEmpty then
+                meta
+            else
+                meta |> Map.add HeadingPathKey (encodeHeadingPath headingPath)
+
+        { chunk with Metadata = meta }
+
+    /// Stamp a `TextChunk` as a searchable child leaf chunk with optional
+    /// `parentOrdinal`, `headingPath` breadcrumbs, and exact `SourceSpan`.
+    let stampChildLeaf
+        (parentOrdinal: int option)
+        (headingPath: string list)
+        (span: SourceSpan option)
+        (chunk: TextChunk)
+        : TextChunk =
+        let meta = chunk.Metadata |> Map.add IsSearchableKey "true"
+
+        let meta =
+            match parentOrdinal with
+            | Some p when p >= 0 -> meta |> Map.add ParentOrdinalKey (string p)
+            | _ -> meta |> Map.remove ParentOrdinalKey
+
+        let meta =
+            if headingPath.IsEmpty then
+                meta
+            else
+                meta |> Map.add HeadingPathKey (encodeHeadingPath headingPath)
+
+        let meta =
+            match SourceSpan.sanitise span with
+            | Some s -> meta |> Map.add ChunkMetadata.SpanKey (encodeSpan s)
+            | None -> meta
+
+        { chunk with Metadata = meta }

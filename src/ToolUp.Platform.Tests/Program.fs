@@ -805,6 +805,7 @@ let private registeredTests =
         FactStorageJsonDecodeTests.tests
         FactStorageJsonDecodeTests.legacyTests
         WebhookDeliveryPinTests.tests
+        StructureAwareChunkingAndPresentationTests.tests
         IKnowledgeCatalogStoreContract.tests "BlobKnowledgeCatalogStore" (fun () ->
             let storage =
                 InMemoryBlobStorage.InMemoryBlobStorage() :> ToolUp.Platform.BlobStorage.IBlobStorage

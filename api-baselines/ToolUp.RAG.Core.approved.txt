@@ -4,6 +4,33 @@
 # removal is breaking and must be reviewed; an addition is non-breaking but must
 # still be folded into this file in the same PR.
 ToolUp.RAG.IngestionTypes (class)
+ToolUp.RAG.IngestionTypes+ChunkStructure (class)
+ToolUp.RAG.IngestionTypes+ChunkStructure.ChildSpansKey : System.String (literal)
+ToolUp.RAG.IngestionTypes+ChunkStructure.HeadingPathKey : System.String (literal)
+ToolUp.RAG.IngestionTypes+ChunkStructure.IsSearchableKey : System.String (literal)
+ToolUp.RAG.IngestionTypes+ChunkStructure.JoinedParentContentKey : System.String (literal)
+ToolUp.RAG.IngestionTypes+ChunkStructure.JoinedParentFactRefsKey : System.String (literal)
+ToolUp.RAG.IngestionTypes+ChunkStructure.MatchedChildIdsKey : System.String (literal)
+ToolUp.RAG.IngestionTypes+ChunkStructure.ParentChunkIdKey : System.String (literal)
+ToolUp.RAG.IngestionTypes+ChunkStructure.ParentOrdinalKey : System.String (literal)
+ToolUp.RAG.IngestionTypes+ChunkStructure.PresentationKindKey : System.String (literal)
+ToolUp.RAG.IngestionTypes+ChunkStructure.PresentationRequestKey : System.String (literal)
+ToolUp.RAG.IngestionTypes+ChunkStructure.childSpans(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VectorKnowledgeTypes+SourceSpan]
+ToolUp.RAG.IngestionTypes+ChunkStructure.encodeChildSpans(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VectorKnowledgeTypes+SourceSpan]) : System.String
+ToolUp.RAG.IngestionTypes+ChunkStructure.encodeHeadingPath(Microsoft.FSharp.Collections.FSharpList`1[System.String]) : System.String
+ToolUp.RAG.IngestionTypes+ChunkStructure.encodeSpan(ToolUp.Platform.VectorKnowledgeTypes+SourceSpan) : System.String
+ToolUp.RAG.IngestionTypes+ChunkStructure.encodeStringList(Microsoft.FSharp.Collections.FSharpList`1[System.String]) : System.String
+ToolUp.RAG.IngestionTypes+ChunkStructure.headingBreadcrumb(Microsoft.FSharp.Collections.FSharpList`1[System.String]) : System.String
+ToolUp.RAG.IngestionTypes+ChunkStructure.isSearchable(ToolUp.Platform.VectorKnowledgeTypes+TextChunk) : System.Boolean
+ToolUp.RAG.IngestionTypes+ChunkStructure.isSearchableMetadata(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]) : System.Boolean
+ToolUp.RAG.IngestionTypes+ChunkStructure.stampChildLeaf(Microsoft.FSharp.Core.FSharpOption`1[System.Int32], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+SourceSpan], ToolUp.Platform.VectorKnowledgeTypes+TextChunk) : ToolUp.Platform.VectorKnowledgeTypes+TextChunk
+ToolUp.RAG.IngestionTypes+ChunkStructure.stampParentContainer(Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Platform.VectorKnowledgeTypes+TextChunk) : ToolUp.Platform.VectorKnowledgeTypes+TextChunk
+ToolUp.RAG.IngestionTypes+ChunkStructure.stripTransientJoinKeys(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]) : Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]
+ToolUp.RAG.IngestionTypes+ChunkStructure.tryDecodeSpan(System.String) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+SourceSpan]
+ToolUp.RAG.IngestionTypes+ChunkStructure.tryHeadingPath(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]) : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]]
+ToolUp.RAG.IngestionTypes+ChunkStructure.tryParentOrdinal(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]) : Microsoft.FSharp.Core.FSharpOption`1[System.Int32]
+ToolUp.RAG.IngestionTypes+ChunkStructure.trySpan(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+SourceSpan]
+ToolUp.RAG.IngestionTypes+ChunkStructure.tryStringList(System.String, Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]) : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]]
 ToolUp.RAG.IngestionTypes+DocumentIngestionJob (class)
 ToolUp.RAG.IngestionTypes+DocumentIngestionJob..ctor(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+TextChunk]], ToolUp.Platform.VectorKnowledgeTypes+VectorScope, System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.UserId], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.RAG.IngestionTypes+IngestionAttempt])
 ToolUp.RAG.IngestionTypes+DocumentIngestionJob.Attempt : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.RAG.IngestionTypes+IngestionAttempt] { get }
