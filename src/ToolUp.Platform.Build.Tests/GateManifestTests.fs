@@ -217,14 +217,114 @@ let tests =
                 | _ -> ()
         }
 
-        test "the verify-all floor is the count of rows VerifyAll runs in the full lane, and checks.yml declares it" {
-            let floor = Gate.ciFloor GateManifest.VerifyAllJob rows
-            Expect.equal floor (GateManifest.localRows rows).Length "every Local full-lane row is a `verify-all` row"
+        test "the parallel VerifyAll subsets partition the full lane, and checks.yml declares every floor" {
+            let localNames = GateManifest.localRows rows |> List.map _.Name
+            let subsets = GateManifest.verifyAllSubsets rows
+            let floors = GateManifest.verifyAllJobFloors rows
+            let checks = read ".github/workflows/checks.yml"
+
+            match Gate.partitionFindings localNames subsets with
+            | [] -> ()
+            | found -> failtestf "VerifyAll subset partition findings:\n  %s" (String.concat "\n  " found)
 
             Expect.equal
-                (GateManifest.readExpectedPacks (read ".github/workflows/checks.yml"))
-                (Some floor)
-                "EXPECTED_PACKS in checks.yml is the manifest's render — `dotnet run -- Gate --render` writes it"
+                (floors |> List.sumBy snd)
+                localNames.Length
+                "the parallel VerifyAll subset job floors sum to every Local full-lane row"
+
+            for job, floor in floors do
+                Expect.isGreaterThan floor 0 (sprintf "job `%s` runs at least one row" job)
+
+                Expect.equal
+                    (GateManifest.readJobExpectedPacks job checks)
+                    (Some floor)
+                    (sprintf
+                        "EXPECTED_PACKS in checks.yml job `%s` is the manifest's render — `dotnet run -- Gate --render` writes it"
+                        job)
+        }
+
+        test "VerifyAll subset selection and partition checks go red on missing, overlapping, unknown and empty subsets" {
+            let localNames = GateManifest.localRows rows |> List.map _.Name
+            let subsets = GateManifest.verifyAllSubsets rows
+
+            let registered: Gate.Registered list =
+                rows
+                |> List.map (fun r -> {
+                    Name = r.Name
+                    Kind = r.Kind
+                    Where = r.Where
+                    Reads = r.Reads
+                    Budget = r.Budget
+                    Floor = r.Floor
+                    Selected = true
+                })
+
+            match Gate.selectSubset subsets "samples" registered with
+            | Ok selected ->
+                Expect.equal (selected |> List.map _.Name) [ "Samples" ] "subset `samples` selects only Samples"
+            | Error why -> failtestf "expected Ok for `samples`, got Error: %s" why
+
+            match Gate.selectSubset subsets "no-such-subset" registered with
+            | Error why ->
+                Expect.stringContains why "no-such-subset" "unknown subset names what was requested"
+                Expect.stringContains why "platform" "unknown subset lists the registered subsets"
+            | Ok _ -> failtest "unknown subset must return Error"
+
+            // Missing row -> red
+            let dropped =
+                subsets
+                |> List.map (fun (s, rs) -> s, rs |> List.filter ((<>) "Samples"))
+                |> List.filter (fun (_, rs) -> not (List.isEmpty rs))
+
+            Expect.exists
+                (Gate.partitionFindings localNames dropped)
+                (fun f -> f.Contains "`Samples`" && f.Contains "not in any subset")
+                "a missing row is red"
+
+            // Overlapping row -> red naming both subsets
+            let overlapped =
+                subsets
+                |> List.map (fun (s, rs) -> if s = "platform" then s, rs @ [ "Samples" ] else s, rs)
+
+            Expect.exists
+                (Gate.partitionFindings localNames overlapped)
+                (fun f -> f.Contains "`Samples`" && f.Contains "platform" && f.Contains "samples")
+                "a row in two subsets is red naming both"
+
+            // Unknown row -> red
+            let withUnknown =
+                subsets
+                |> List.map (fun (s, rs) -> if s = "samples" then s, rs @ [ "GhostRow" ] else s, rs)
+
+            Expect.exists
+                (Gate.partitionFindings localNames withUnknown)
+                (fun f -> f.Contains "`GhostRow`" && f.Contains "not in the lane")
+                "a row outside the lane is red"
+
+            // Empty subset -> red
+            Expect.exists
+                (Gate.partitionFindings localNames (subsets @ [ "empty", [] ]))
+                (fun f -> f.Contains "`empty`" && f.Contains "empty")
+                "an empty subset is red"
+        }
+
+        test "checks.yml wires gate-check tree matching and aggregates every parallel VerifyAll job" {
+            let checks = read ".github/workflows/checks.yml"
+
+            match PublishedSmoke.jobBlock GateManifest.GateCheckJob checks with
+            | None -> failtest "checks.yml declares no gate-check job"
+            | Some block ->
+                let body = String.concat "\n" block
+                Expect.stringContains body "HEAD^{tree}" "gate-check matches on the git tree OID"
+                Expect.stringContains body "refs/heads/main" "tree skip is scoped to pushes on main"
+
+            match PublishedSmoke.jobBlock GateManifest.VerifyAllJob checks with
+            | None -> failtest "checks.yml declares no verify-all aggregator job"
+            | Some block ->
+                let body = String.concat "\n" block
+
+                for job, _ in GateManifest.verifyAllSubsetJobs do
+                    Expect.stringContains body job (sprintf "verify-all aggregates `%s`" job)
         }
 
         test "the CLAUDE.md CI table is the render of Where" {
@@ -294,11 +394,13 @@ let tests =
                 "a row whose job runs none of its tokens is red"
 
             Expect.isTrue (checks.Contains "EXPECTED_PACKS") "the floor is in the workflow"
-            let drifted = GateManifest.renderExpectedPacks 1 checks
+
+            let drifted =
+                GateManifest.renderJobExpectedPacks [ GateManifest.VerifyPacksJob, 1 ] checks
 
             Expect.notEqual
-                (GateManifest.readExpectedPacks drifted)
-                (Some(Gate.ciFloor GateManifest.VerifyAllJob rows))
+                (GateManifest.readJobExpectedPacks GateManifest.VerifyPacksJob drifted)
+                (Some(Gate.ciFloor GateManifest.VerifyPacksJob rows))
                 "a drifted floor reads back different from the manifest's, which is what `Gate --check` refuses"
         }
 
