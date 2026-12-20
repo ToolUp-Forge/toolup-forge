@@ -648,3 +648,253 @@ let tests =
             }
         ]
     ]
+
+[<Tests>]
+let proseSelectionTests =
+    let packProjects =
+        rows
+        |> List.choose (fun r ->
+            match r.Kind with
+            | LegKind.ExpectoPack project -> Some(r.Name, project)
+            | LegKind.Body _
+            | LegKind.Script _ -> None)
+
+    let packNames = packProjects |> List.map fst
+    let packSet = set packNames
+    let family = Selection.familyOf packProjects
+
+    let tryRead (relative: string) =
+        let full = Path.Combine(root, relative)
+
+        if File.Exists full then
+            Some(File.ReadAllText full)
+        else
+            None
+
+    let sampleCoveredPath (spec: string) =
+        if spec.EndsWith("/**", StringComparison.Ordinal) then
+            spec.Substring(0, spec.Length - 3) + "/probe.md"
+        else
+            spec
+
+    let expectedUnit (packs: Set<string>) (unitName: string) =
+        if unitName.Contains "/" then unitName
+        elif packs.Contains unitName then unitName + "/*"
+        else "leg/" + unitName
+
+    let expectedListEntry (unitName: string) =
+        let i = unitName.IndexOf '/'
+        let row = unitName.Substring(0, i)
+        let binding = unitName.Substring(i + 1)
+
+        if row = Selection.PlatformPack then binding else unitName
+
+    let expectedSkippedEntry (unitName: string) =
+        let i = unitName.IndexOf '/'
+        let row = unitName.Substring(0, i)
+        let binding = unitName.Substring(i + 1)
+
+        let shortName =
+            match binding.LastIndexOf '.' with
+            | dot when dot > 0 ->
+                match binding.LastIndexOf('.', dot - 1) with
+                | prev when prev >= 0 -> binding.Substring(prev + 1)
+                | _ -> binding
+            | _ -> binding
+
+        if row = Selection.PlatformPack then
+            shortName
+        else
+            row + "/" + shortName
+
+    let selectOver (reader: string -> string option) (packs: string list) (paths: string list) =
+        Selection.select {
+            Base = None
+            Head = None
+            Paths = paths
+            Declared = []
+            Packs = packs
+            Family = family
+            Graph = None
+            Map = None
+            Read = reader
+            ListsFile = "selection.lists"
+            Command = "Select --paths prose-test"
+        }
+
+    testList "prose selection from the rendered gate-reads manifest" [
+        test "a diff touching only a path proseCovers covers selects every unit of the prose lane" {
+            let proseUnits = GateManifest.proseUnits rows
+            let expectedUnits = proseUnits |> List.map (expectedUnit packSet)
+
+            for cover in GateManifest.proseCovers do
+                let path = sampleCoveredPath cover
+                let manifest = selectOver tryRead packNames [ path ]
+
+                let laneUnits =
+                    manifest.Units
+                    |> List.filter (fun u -> u.Source = Selection.Source.Lane)
+                    |> List.map _.Unit
+
+                Expect.isFalse manifest.Forced (sprintf "%s should not force the full lane" path)
+
+                for unitName in expectedUnits do
+                    Expect.contains
+                        laneUnits
+                        unitName
+                        (sprintf
+                            "diff touching %s (from cover %s) must select prose unit %s with source lane"
+                            path
+                            cover
+                            unitName)
+
+                for rawUnit in proseUnits do
+                    if rawUnit.Contains "/" then
+                        let listEntry = expectedListEntry rawUnit
+
+                        Expect.contains
+                            manifest.Lists
+                            listEntry
+                            (sprintf "diff touching %s must include %s in the lists file" path listEntry)
+
+                        let skippedEntry = expectedSkippedEntry rawUnit
+
+                        Expect.isFalse
+                            (List.contains skippedEntry manifest.Skipped)
+                            (sprintf
+                                "diff touching %s must not mark selected prose list %s as skipped"
+                                path
+                                skippedEntry)
+        }
+
+        test "drift: a list or row added to the prose lane is selected without editing the selector" {
+            let syntheticList =
+                "Platform/ToolUp.Platform.Tests.InProcess.SyntheticProseDriftTests.tests"
+
+            let addedPack: GateLeg<Lane> = {
+                Name = "SyntheticProsePack"
+                Kind = LegKind.ExpectoPack "src/SyntheticProse/ToolUp.SyntheticProse.Tests.fsproj"
+                Lanes = set [ Lane.Affected; Lane.Full; Lane.Prose ]
+                Where = set [ Site.Local ]
+                Reads = [ Input.Tree ]
+                Budget = None
+                Floor = None
+            }
+
+            let addedLeg: GateLeg<Lane> = {
+                Name = "SyntheticProseLeg"
+                Kind = LegKind.Body(fun () -> Verdict.Pass None)
+                Lanes = set [ Lane.Affected; Lane.Full; Lane.Prose ]
+                Where = set [ Site.Local ]
+                Reads = [ Input.Tree ]
+                Budget = None
+                Floor = None
+            }
+
+            let rendered = GateManifest.renderGateReadsOf (rows @ [ addedPack; addedLeg ])
+
+            let withAddedList =
+                rendered.Replace("\"Platform.Build\"", sprintf "\"%s\",\n        \"Platform.Build\"" syntheticList)
+
+            Expect.isTrue
+                (withAddedList.Contains syntheticList)
+                "fixture gate-reads record carries the added prose list"
+
+            let reader (relative: string) =
+                if relative = Selection.GateReadsFile then
+                    Some withAddedList
+                else
+                    tryRead relative
+
+            let extendedPacks = packNames @ [ addedPack.Name ]
+
+            for cover in GateManifest.proseCovers do
+                let path = sampleCoveredPath cover
+                let manifest = selectOver reader extendedPacks [ path ]
+
+                let laneUnits =
+                    manifest.Units
+                    |> List.filter (fun u -> u.Source = Selection.Source.Lane)
+                    |> List.map _.Unit
+
+                Expect.contains
+                    laneUnits
+                    syntheticList
+                    (sprintf "added prose list must be selected for %s without editing the selector" path)
+
+                Expect.contains
+                    manifest.Lists
+                    "ToolUp.Platform.Tests.InProcess.SyntheticProseDriftTests.tests"
+                    (sprintf "added prose list must be written to Lists for %s" path)
+
+                Expect.contains
+                    laneUnits
+                    (addedPack.Name + "/*")
+                    (sprintf "added prose pack row must be selected for %s without editing the selector" path)
+
+                Expect.contains
+                    laneUnits
+                    ("leg/" + addedLeg.Name)
+                    (sprintf "added prose leg row must be selected for %s without editing the selector" path)
+        }
+
+        test "a diff touching both a document and a source file keeps every source unit and adds the prose lane" {
+            let sourcePaths = [
+                "src/ToolUp.KnowledgeBase.Server/Server/IngestionStatusStream.fs"
+                "src/ToolUp.Platform.Tests/AI/IngestionStatusStreamTests.fs"
+            ]
+
+            let codeOnly = selectOver tryRead packNames sourcePaths
+
+            let mixed =
+                selectOver tryRead packNames (sourcePaths @ [ "docs/migrations/probe.md" ])
+
+            let mixedUnits = mixed.Units |> List.map _.Unit |> set
+
+            for u in codeOnly.Units do
+                Expect.isTrue (mixedUnits.Contains u.Unit) (sprintf "mixed diff lost code-only unit %s" u.Unit)
+
+            for listEntry in codeOnly.Lists do
+                Expect.contains mixed.Lists listEntry (sprintf "mixed diff lost code-only list %s" listEntry)
+
+            for rawUnit in GateManifest.proseUnits rows do
+                let unitName = expectedUnit packSet rawUnit
+
+                Expect.isTrue
+                    (mixedUnits.Contains unitName)
+                    (sprintf "mixed diff must also select prose unit %s" unitName)
+        }
+
+        test "a diff touching no document selects zero lane units and matches selection without gate-reads" {
+            let sourcePaths = [
+                "src/ToolUp.KnowledgeBase.Server/Server/IngestionStatusStream.fs"
+                "src/ToolUp.Platform.Tests/AI/IngestionStatusStreamTests.fs"
+            ]
+
+            let withoutGateReads (relative: string) =
+                if relative = Selection.GateReadsFile then
+                    None
+                else
+                    tryRead relative
+
+            let actual = selectOver tryRead packNames sourcePaths
+            let baseline = selectOver withoutGateReads packNames sourcePaths
+
+            Expect.isEmpty
+                (actual.Units |> List.filter (fun u -> u.Source = Selection.Source.Lane))
+                "non-document diff must not admit any lane-sourced unit"
+
+            Expect.equal actual.Units baseline.Units "non-document diff units must be unchanged"
+            Expect.equal actual.Lists baseline.Lists "non-document diff lists must be unchanged"
+            Expect.equal actual.Skipped baseline.Skipped "non-document diff skipped lists must be unchanged"
+        }
+
+        test "a manifest with lane-sourced units round-trips through JSON" {
+            let manifest =
+                selectOver tryRead packNames [ "docs/platform/testing-conventions.md" ]
+
+            let json = Selection.toJson manifest
+            Expect.stringContains json "\"source\": \"lane\"" "manifest JSON records the lane source"
+            Expect.equal (Selection.ofJson json) (Ok manifest) "manifest with lane units must round-trip"
+        }
+    ]

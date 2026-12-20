@@ -435,7 +435,9 @@ the build step rebuilds the solution in every lane. The full lane's median is 57
 
 **It is not citable as the gate yet.** It becomes the citable gate for a prose-only commit only when the landing
 tooling admits a selected lane under a declared policy. Until then a ship cites `full`. `gate-reads.json` already
-says what the lane covers and runs (`lanes`), in the field that policy will read. The measured cost, the table of
+says what the lane covers and runs (`lanes`), in the field that policy will read — and `tools/select-tests.ps1` reads
+that same rendered `lanes` entry so any selected-lane run over a change touching a covered document runs every unit of
+the `prose` lane (`source: "lane"`). The measured cost, the table of
 what opens each prose path and the move: [`docs/migrations/1395-prose-lane.md`](../migrations/1395-prose-lane.md).
 
 ## What the gate costs: `gate-timings.json`
@@ -1292,10 +1294,20 @@ The emitted manifest is UTF-8 without a BOM and contains no JSON `null` values:
 ```
 
 - `"base"` and `"head"` are always strings (`""` and `"paths"` in `--paths` mode).
-- `"units[].source"` uses `"declared"`, `"diffed"`, `"derived"`, or `"always"` under the default declared/map selection source.
+- `"units[].source"` uses `"declared"`, `"diffed"`, `"derived"`, `"lane"`, or `"always"` under the default declared/map selection source (`"lane"` marks units admitted because a changed path matched a narrower lane's `covers` in `gate-reads.json`).
 - `"forcingChecked"` lists the forcing rules evaluated for the selection.
 - `"forced"` (`{ "rule": "...", "path": "..." }`) is emitted only when a forcing rule fired and omitted otherwise.
 - `"map"` (`{ "digest": "...", "ageHours": <non-negative-int>, ... }`) is emitted only when `test-coverage-map.json` was consulted and omitted otherwise.
+
+### Documents changes in the selected lane
+
+When any changed path matches a narrower lane's `covers` in the rendered `gate-reads.json` record — for `prose`, `docs/**` and the root `CHANGELOG.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `DRAFT-NOTES.md`, `README.md`, and `SECURITY.md` — the selector adds every unit declared in that lane's `units` with `"source": "lane"`:
+
+- Qualified Platform-family lists (`<row>/<binding>`) are added to `units` and `lists` and removed from `skipped` (the seven document-reading lists across `Platform` and `Platform.Remoting`).
+- Pack rows are added as `<pack>/*` (`Platform.Build/*`), keeping them out of `graph.skipped` under `--source graph` as well as in the default source.
+- Leg rows are recorded as `leg/<row>` (`leg/FuaranOneVersionPerFamily`); `VerifySelected` ignores `leg/` prefixes when filtering Expecto packs and runs `FuaranOneVersionPerFamily` because `GateManifest.fs` includes it in `affected` (`readingLanes`).
+
+A diff that touches both a document and a source file keeps every unit the source diff selects and adds the narrower lane's units. A diff that touches no covered document admits zero `"lane"` units and selects identically to before. Because the selector reads `gate-reads.json` directly rather than keeping a second copy, adding a list or row to `prose` in `GateManifest.fs` and re-rendering `gate-reads.json` makes the selector select it with no edit to the selector.
 
 ### Executing the selected lane (`verify.ps1 -Lane selected`)
 
