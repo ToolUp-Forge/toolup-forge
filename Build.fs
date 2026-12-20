@@ -2444,7 +2444,7 @@ let main args =
     // consumer composing both onto a substrate its UI tier was not compiled for,
     // and nothing in this repository's own build can see it. The rule lives in
     // FuaranOneVersionPerFamily.fs (pure, proved offline in ToolUp.Platform.Build.Tests);
-    // its three inputs are committed files, so the gate never fetches:
+    // this half's three inputs are committed files, so the gate never fetches:
     //
     // - `Directory.Packages.props` — the pins;
     // - `fuaran-ui-floors.json` — the snapshot of the newest published Fuaran.UI
@@ -2454,8 +2454,7 @@ let main args =
     // Usage: `dotnet run --project Build.fsproj -- VerifyFuaranOneVersionPerFamily`
     //        `… [--props <file>] [--snapshot <file>] [--boundary <file>]` reads
     //        the named file instead (how the rule is shown red on a planted
-    //        drift without touching the tree). A leg of `VerifyAll` in the fast
-    //        and full lanes.
+    //        drift without touching the tree).
     let fuaranFloorsFile = Path.Combine(__SOURCE_DIRECTORY__, "fuaran-ui-floors.json")
 
     let readFuaranSnapshot (path: string) =
@@ -2463,7 +2462,7 @@ let main args =
         | Ok s -> s
         | Error e -> failwithf "%s: %s" path e
 
-    let runVerifyFuaranOneVersionPerFamily (propsPath: string) (snapshotPath: string) (boundaryPath: string) : int =
+    let runVerifyFuaranFloors (propsPath: string) (snapshotPath: string) (boundaryPath: string) : int =
         let inputs =
             match
                 FuaranOneVersionPerFamily.pinsOfPackagesProps (File.ReadAllText propsPath),
@@ -2570,21 +2569,32 @@ let main args =
 
             1
 
+    // The one body of the rule, which the `VerifyFuaranOneVersionPerFamily`
+    // target and the gate leg of the same name both run: the floors beside the
+    // published Fuaran.UI, then every restore graph, both halves always, so a
+    // red floor never hides a red graph.
+    let runVerifyFuaranOneVersionPerFamily (propsPath: string) (snapshotPath: string) (boundaryPath: string) : int =
+        let floors = runVerifyFuaranFloors propsPath snapshotPath boundaryPath
+        let graphs = runVerifyOneSubstrateVersion __SOURCE_DIRECTORY__
+        max floors graphs
+
+    let fuaranBoundaryFile =
+        Path.Combine(__SOURCE_DIRECTORY__, "docs", "platform", "open-core-boundary.md")
+
+    let fuaranPropsFile = Path.Combine(__SOURCE_DIRECTORY__, "Directory.Packages.props")
+
     Target.create "VerifyFuaranOneVersionPerFamily" (fun _ ->
         let file name fallback =
             Flags.value name flags
             |> Option.map Path.GetFullPath
             |> Option.defaultValue fallback
 
-        let floors =
+        match
             runVerifyFuaranOneVersionPerFamily
-                (file "--props" (Path.Combine(__SOURCE_DIRECTORY__, "Directory.Packages.props")))
+                (file "--props" fuaranPropsFile)
                 (file "--snapshot" fuaranFloorsFile)
-                (file "--boundary" (Path.Combine(__SOURCE_DIRECTORY__, "docs", "platform", "open-core-boundary.md")))
-
-        let graphs = runVerifyOneSubstrateVersion __SOURCE_DIRECTORY__
-
-        match max floors graphs with
+                (file "--boundary" fuaranBoundaryFile)
+        with
         | 0 -> ()
         | code -> failwithf "VerifyFuaranOneVersionPerFamily: exited %d; the verdicts are printed above." code)
 
@@ -5117,13 +5127,11 @@ let main args =
                 DeprecatedNavGroupFallback.leg (Trace.tracefn "%s") __SOURCE_DIRECTORY__
         FuaranOneVersionPerFamily =
             fun () ->
-                Trace.tracefn "▶ VerifyAll: FuaranOneVersionPerFamily (Fuaran floors beside the published Fuaran.UI)"
+                Trace.tracefn
+                    "▶ VerifyAll: FuaranOneVersionPerFamily (Fuaran floors beside the published Fuaran.UI, and one substrate version per restore graph, via VerifyFuaranOneVersionPerFamily)"
 
                 Gate.verdictOfExit (
-                    runVerifyFuaranOneVersionPerFamily
-                        (Path.Combine(__SOURCE_DIRECTORY__, "Directory.Packages.props"))
-                        fuaranFloorsFile
-                        (Path.Combine(__SOURCE_DIRECTORY__, "docs", "platform", "open-core-boundary.md"))
+                    runVerifyFuaranOneVersionPerFamily fuaranPropsFile fuaranFloorsFile fuaranBoundaryFile
                 )
         FuaranPublishedConsumerBuild =
             fun () ->
