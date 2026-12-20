@@ -194,13 +194,18 @@ The lanes, what each runs and what each costs: [`docs/platform/testing-conventio
 <!-- gate-manifest:ci-table:begin -->
 | Job | Rows of the gate manifest it runs | Reads | Gates? |
 |---|---|---|---|
+| `gate-check` | — (CI-only: skips re-running on push to main when a green branch run already covered the exact git tree; no driver target) | — | yes |
 | `spdx-headers` | — (CI-only: a shell lint over the Fable-packed sources' headers; no driver target) | — | yes |
 | `fantomas` | — (CI-only: the formatter's own `--check`, which `verify.ps1` also runs) | — | yes |
 | `dco` | — (CI-only: a commit-message lint; PR only, since direct-to-main is this repo's integration path) | — | PR only |
 | `fable-wire-smoke` | AI.Wire, AI.Wire.Fable | Tree, Node | yes |
 | `ai-wire-conformance` | AI.Wire.Conformance, AI.Wire.Conformance.Fable | Tree, Node | yes |
-| `verify-all` | 64 rows, every `Local` row of the full lane: Platform, Platform.Remoting, Platform.Infra, Platform.Config, Platform.Scope, Platform.Jobs, Platform.Audit, Platform.PublicApi, Forms, Scheduling, AIProviders, Stripe, Platform.Build, Remoting.Analyzers, Cli, Voice, AICookbooks, Algorithms, AlgorithmProviders, Cloud.Parity, ArtefactSigning, Reporting.Docx, Reporting.Xlsx, DataSources, OpenXml, OpenXml.Spreadsheet, AssetStore, OpenXml.SvgRasterizer.Skia, Reporting, Offline, Companions.Isolation, AI.Evaluation, TriageCalibration, Tabular, Platform.Classification, Platform.DataSubject, Reporting.HtmlPdf, Webhooks, JobSchedulers, NotificationChannels, AuditSinks, Storage, Secrets, EmbeddingProviders, EntityStores, TimeSeriesStores, FeatureFlagProviders, Media, KnowledgeStores.Postgres, Hosts, GateReconcile, ClientTier, Samples, Analyzers, ScopeLiterals, ServiceConfigFold, DeprecatedNavGroupFallback, FuaranOneVersionPerFamily, FuaranPublishedConsumerBuild, FuaranRuntimeBinding, MergeDrivers, SourceCitations, BlobResultsChecked, RawControlBytes | Tree, Git, Docker, Network, Browser, Node, 110 env var(s) | yes |
-| `coverage-map` | — (CI-only: commits the coverage map `verify-all` records on the weekly schedule; no driver target) | — | schedule only; never a check |
+| `verify-platform` | 1 row(s) (`VerifyAll --subset platform`): Platform | Tree, Git, Docker, 21 env var(s) | yes |
+| `verify-packs` | 60 row(s) (`VerifyAll --subset packs`): Platform.Remoting, Platform.Infra, Platform.Config, Platform.Scope, Platform.Jobs, Platform.Audit, Platform.PublicApi, Forms, Scheduling, AIProviders, Stripe, Platform.Build, Remoting.Analyzers, Cli, Voice, AICookbooks, Algorithms, AlgorithmProviders, Cloud.Parity, ArtefactSigning, Reporting.Docx, Reporting.Xlsx, DataSources, OpenXml, OpenXml.Spreadsheet, AssetStore, OpenXml.SvgRasterizer.Skia, Reporting, Offline, Companions.Isolation, AI.Evaluation, TriageCalibration, Tabular, Platform.Classification, Platform.DataSubject, Reporting.HtmlPdf, Webhooks, JobSchedulers, NotificationChannels, AuditSinks, Storage, Secrets, EmbeddingProviders, EntityStores, TimeSeriesStores, FeatureFlagProviders, Media, KnowledgeStores.Postgres, Hosts, GateReconcile, Analyzers, ScopeLiterals, ServiceConfigFold, DeprecatedNavGroupFallback, FuaranOneVersionPerFamily, FuaranRuntimeBinding, MergeDrivers, SourceCitations, BlobResultsChecked, RawControlBytes | Tree, Git, Docker, Network, Browser, 100 env var(s) | yes |
+| `verify-samples` | 1 row(s) (`VerifyAll --subset samples`): Samples | Tree, Node | yes |
+| `verify-cobuild` | 2 row(s) (`VerifyAll --subset cobuild`): ClientTier, FuaranPublishedConsumerBuild | Tree, Node, Network | yes |
+| `verify-all` | — (CI-only: aggregates the parallel verify-platform, verify-packs, verify-samples and verify-cobuild jobs under one required status check) | — | yes |
+| `coverage-map` | — (CI-only: commits the coverage map `verify-platform` records on the weekly schedule; no driver target) | — | schedule only; never a check |
 | `cloud-parity` | Cloud.Parity | Tree, Docker, 8 env var(s) | yes |
 | `fable-tier` | ClientTier | Tree, Node | yes |
 | `doc-snippets` | DocSnippets | Tree | yes |

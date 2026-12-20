@@ -292,12 +292,17 @@ the branch was merged into it, is not evidence about the tree being pushed. Two 
    gh run list --workflow checks.yml --branch <branch> --limit 1   # the run whose head is the branch's head
    ```
 
-   This is the first choice. `verify-all` runs every `Local` row of the full lane, and the jobs beside it run the
-   record's `ciOnly` legs, so a green run covers more than the local full lane does. It runs on
-   hosted runners, not on the machine that does the work, so it holds no local gate, and the workflow's concurrency
-   group keys on the ref, so two branches gated at once run side by side and never cancel each other. A newer run on
-   the SAME branch cancels the older one, and a cancelled run is red, never green. A run on `main` is never cancelled
-   by a later push: each runs to completion, so every landed commit has its own verdict. A dispatched run deploys and
+   This is the first choice. Four parallel jobs (`verify-platform`, `verify-packs`, `verify-samples`, and
+   `verify-cobuild`) run `VerifyAll --subset <name>` over a partition of every `Local` row of the full lane,
+   aggregated under the single required `verify-all` check, and the jobs beside them run the record's `ciOnly` legs,
+   so a green run covers more than the local full lane does. It runs on hosted runners, not on the machine that does
+   the work, so it holds no local gate, and the workflow's concurrency group keys on the ref, so two branches gated at
+   once run side by side and never cancel each other. A newer run on the SAME branch cancels the older one, and a
+   cancelled run is red, never green. A run on `main` is never cancelled by a later push: each runs to completion, so
+   every landed commit has its own verdict. When a landing pushes to `main` with the exact git tree (`HEAD^{tree}`)
+   already covered by a green branch run whose required gating jobs all executed and passed, `gate-check` skips the
+   duplicate jobs on the `push` run so a landing pays for the checks once; unmatched trees, `pull_request`,
+   `workflow_dispatch`, `schedule`, and API lookup errors fail closed and run every job. A dispatched run deploys and
    publishes nothing; the trigger's comment in `checks.yml` pins why.
 2. **The local full lane**, `pwsh ./verify.ps1` with `TOOLUP_TEST_LANE` unset. It is the fallback, for three cases:
    - **CI cannot be asked**: an Actions outage, a runner queue that does not move, or a branch the workflow cannot
@@ -312,14 +317,17 @@ A landing on the local full lane did not run the record's `ciOnly` legs, and say
 and the legs whose reads cover a path the change touches as not gated and touched. A dispatched `checks` run did run
 them. Neither selected lane (`fast`, `affected`, `preflight`, `prose`) is citable, whichever machine runs it.
 
-**What it costs.** `verify-all` is the long pole of a run. Measured over the 111 green `verify-all` jobs of every
-event from 2026-11-25 to 2026-12-06 (`gh run list --workflow checks.yml`, then each run's jobs): median 50 minutes,
-95th percentile 58, longest 59.8, in two bands by runner speed (about 37 to 50 and 55 to 60). Of that, the solution
-build is 8 to 14 minutes and the `Samples` row is the longest single row (median 12.8 minutes). The local full lane's
-figure is in `gate-timings.json`, and it holds the machine for all of it. The job's `timeout-minutes` is 90 outside
-the weekly schedule: at 60, three jobs in that window were killed with every pack green so far, and a run that reads
-red for no defect is what a citable gate must never do. The bound stays finite, so a hang still fails; the job's
-comment in `checks.yml` carries the measurement behind the figure.
+**What it costs.** Before the split, the monolithic `verify-all` job was the long pole of every run: measured over
+the 88 green non-schedule runs from 2026-12-12 to 2026-12-20 (`gh run list --workflow checks.yml`, then each run's
+jobs), its median was 54.0 minutes, 95th percentile 66.3, longest 67.0, and three more runs were killed even at the
+90-minute timeout (`Samples` ~15.6m, `Platform` ~14.5m, `FuaranPublishedConsumerBuild` ~7.3m, `ClientTier` ~5.0m, plus
+a 14.1m solution build on a slow runner). Splitting `VerifyAll` into four parallel subset jobs puts each job well
+inside a 30-minute median target: `verify-platform` (~23m expected median, 60m timeout), `verify-packs` (~18m expected
+median, 60m timeout), `verify-samples` (~13m expected median, 45m timeout, no solution build), and `verify-cobuild`
+(~10m expected median, 45m timeout, no solution build), with the remaining jobs all under 15 minutes at the median
+(`templates` 14.8m, `perf-budget` 10.3m, `postgres-live` 9.8m, `doc-snippets` 9.6m, `browser-smoke` 8.2m, `fable-tier`
+5.1m). The local full lane's figure is in `gate-timings.json`, and it holds the machine for all of it. Every job keeps
+a finite `timeout-minutes` bound so a hang still fails loudly.
 
 ### CI runs on Linux only: what the citable gate does not cover
 
@@ -452,6 +460,15 @@ Which figure to read:
 - **A lane without `body` has no run that recorded a wall clock**, and its `median` and `p90` are the body.
 - **A row's budget is always a body figure.** The stale-holder bound sums row medians and never a lane figure.
 
+- **CI median beside the local one.** `gate-timings.json` folds local machine runs only (on the primary recorded
+  machine `5f242ccc`, the full lane's median is 42.5 minutes wall / 37.4 minutes body; on `22eb0586`, 37.8 minutes
+  wall / 34.4 minutes body). Read CI job medians from `gh run list --workflow checks.yml` beside it: over the 88 green
+  non-schedule runs from 2026-12-12 to 2026-12-20, the pre-split monolithic `verify-all` job had a CI median of
+  54.0 minutes (p95 66.3 minutes) and the other long CI jobs had medians of 14.8m (`templates`), 10.3m (`perf-budget`),
+  9.8m (`postgres-live`), 9.6m (`doc-snippets`), 8.2m (`browser-smoke`), and 5.1m (`fable-tier`). With `VerifyAll`
+  split into four parallel subset jobs (`verify-platform`, `verify-packs`, `verify-samples`, `verify-cobuild`), the
+  critical-path CI median drops to ~23 minutes (`verify-platform`) while the local full lane runs all 64 rows
+  unchanged in one `VerifyAll` pass.
 - `dotnet run --project Build.fsproj -- GateTimings --record` writes it. The window is seven days (`--since <days>`
   widens it) ending at the newest recorded run, so the same journal folds to the same record whenever it is folded. A
   re-fold that would change nothing but `foldedAt` leaves the file alone, which makes a second `--record` over the same
