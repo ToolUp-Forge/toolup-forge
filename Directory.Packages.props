@@ -7,24 +7,32 @@
          PackageVersion entries beside FSharp.Core). Both are public:
          released versions on nuget.org, never a local-feed build. -->
     <FuaranRestorePath>public</FuaranRestorePath>
-    <!-- Core 0.48.0 and Compute 0.53.0 are the floors the Fuaran.DB release
-         pinned below declares; Core 0.48.0 adds a 64-bit integer column type,
-         cell and vector. Every other Fuaran package pinned here floors at or
-         below them, so a direct reference to a pin lifts the rest of its
-         repository's packages to one version. Fuaran.Program.Bounded
-         0.20.0, which Fuaran.UI still brings, floors Core at 0.46.0 and
-         Compute.DataFrame at 0.49.0, and each of those packages is lifted to
-         the pins here by a direct Fuaran.UI floor. -->
+    <!-- Core 0.48.0 and the compute core 0.54.0 are the floors the
+         Fuaran.UI release pinned below declares; Core 0.48.0 adds a 64-bit
+         integer column type, cell and vector. The compute core
+         (Fuaran.Compute.DataFrame, ColumnOps, PipelineQuery, Conformance)
+         ships from its own repository, and Fuaran.DB below is built on it; the compute mathematics
+         (Fuaran.Compute.Distributions, Elementary, LinearAlgebra, Regression,
+         Solvers) ships from another, on its own version line, and arrives
+         through Fuaran.UI and the compute core at 0.55.0. No project here
+         references a mathematics package, so it takes no pin. Every other
+         Fuaran package pinned here floors at or below these, so a direct
+         reference to a pin lifts the rest of its repository's packages to
+         one version. Fuaran.Program.Bounded 0.20.0, which Fuaran.UI still
+         brings, floors Core at 0.46.0 and Compute.DataFrame at 0.49.0, and
+         each of those packages is lifted to the pins here by a direct
+         Fuaran.UI floor. -->
     <FuaranCoreVersion>0.48.0</FuaranCoreVersion>
-    <FuaranComputeVersion>0.53.0</FuaranComputeVersion>
+    <FuaranCoreComputeVersion>0.54.0</FuaranCoreComputeVersion>
     <!-- The Fuaran-DB repository's pin, for Fuaran.DB (the dataset model and
-         its pipeline check; ToolUp.Facts.Server only). 0.10.0 is built on the
+         its pipeline check; ToolUp.Facts.Server only). 0.10.1 is built on the
          pins above: every Fuaran.Core package it depends on floors at 0.48.0,
          and Fuaran.Compute.DataFrame and Fuaran.Compute.PipelineQuery at
-         0.53.0, whose Agg record carries a Weight, so the graph holds one
-         version of each (the FuaranOneVersionPerFamily row refuses a second). The
-         core package only: no provider, session or dialect. -->
-    <FuaranDbVersion>0.10.0</FuaranDbVersion>
+         0.54.0, so the graph holds one compute-core version (the
+         FuaranOneVersionPerFamily row refuses a second; 0.10.0, on 0.53.0,
+         left PipelineQuery a release behind). The core package only: no
+         provider, session or dialect. -->
+    <FuaranDbVersion>0.10.1</FuaranDbVersion>
     <!-- The fuaran-facts repository's pin, for Fuaran.Facts: the Fact kernel,
          its identity rule, codec, laws, definitions and rendering standard,
          which ToolUp.Platform.Core and ToolUp.Facts.Core build on. Public: a
@@ -42,11 +50,12 @@
   <PropertyGroup>
     <!-- The Fuaran-UI repository's pin, for Fuaran.UI and Fuaran.UI.Charts
          (ToolUp.Facts.Presentation, and InterPlatform's fit-diagnostic
-         charts). 0.120.0 floors Core at 0.48.0 and Compute at 0.53.0, the
-         pins above, in every package of it that a pin here names. Its styling
-         vocabulary drops ButtonVariant, ButtonSpec.Variant, CalloutSpec.Tone
-         and BoxRole.Card (docs/migrations/1651-fuaran-core-0-47-1-line.md). -->
-    <FuaranUIVersion>0.120.0</FuaranUIVersion>
+         charts). 0.123.0 floors Core at 0.48.0 and the compute core at
+         0.54.0, the pins above, and the compute mathematics at 0.55.0, in
+         every package of it that a pin here names. Its ChartSpec carries
+         Orientation and FacetField, so forge's chart builders are compiled
+         against it (docs/migrations/1767-forge-raises-fuaran-ui-to-0-123-0.md). -->
+    <FuaranUIVersion>0.123.0</FuaranUIVersion>
     <!-- The pin for Fuaran.MVU and its React adapter, Fuaran.MVU.React, one
          repository's packages released together: the model-update-view
          runtime the client shell mounts on (ToolUp.Platform.Client). Public:
@@ -176,7 +185,7 @@
          (the `Transform` algebra and its reference evaluator). Both are
          FSharp.Core-only and Fable-clean, and restore from nuget.org.
          One version property per producing repository, because the Core
-         and Compute repositories are versioned independently;
+         and compute-core repositories are versioned independently;
          `Fuaran.Core.Unit` / `.Wire` arrive transitively at the Core pin.
          The Core pin is the Core floor of the DataFrame and Fuaran.UI
          releases pinned here, and deliberately an
@@ -189,7 +198,7 @@
          gate adds through RestoreAdditionalProjectSources. See
          docs/platform/open-core-boundary.md. -->
     <PackageVersion Include="Fuaran.Core.Column" Version="$(FuaranCoreVersion)" />
-    <PackageVersion Include="Fuaran.Compute.DataFrame" Version="$(FuaranComputeVersion)" />
+    <PackageVersion Include="Fuaran.Compute.DataFrame" Version="$(FuaranCoreComputeVersion)" />
     <!-- the published Apache-2.0 dataset model a module declares
          over its fact tables (ToolUp.Facts.Server only): `Fuaran.DB` (tables,
          relations, measures, the pipeline check, ModelProjection and the AI
