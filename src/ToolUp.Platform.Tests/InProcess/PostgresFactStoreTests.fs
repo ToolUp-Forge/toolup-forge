@@ -4759,6 +4759,7 @@ let private weeklyViewRead: FactViewTableRead = {
     }
     Ranked = []
     Grain = FactPeriodGrain.IsoWeek
+    RowsOnly = false
 }
 
 /// A store's row reads as the browse sees them, counting what they return:
@@ -5196,6 +5197,7 @@ let private corpusViewRead (grain: string) : FactViewTableRead =
         }
         Ranked = [ "units" ]
         Grain = grain
+        RowsOnly = false
     }
 
 /// What `read` answered and the audit rows the gate wrote while it ran.

@@ -186,10 +186,11 @@ module Flags =
 
     /// The options the SDK's own targets read: `AddHeaders` / `Codemod`
     /// take `--check`, `Codemod` takes `--phase <n>`, `FelizRatchet` takes
-    /// `--write`, `execute` takes `--module <name>`.
+    /// `--write`, `execute` takes `--module <name>` and `VerifyAll` takes
+    /// `--subset <name>`.
     let sdk: FlagSpec = {
         Switches = [ "--check"; "--write" ]
-        Valued = [ "--module"; "--phase" ]
+        Valued = [ "--module"; "--phase"; "--subset" ]
     }
 
     /// Two specs accepted together.
@@ -617,6 +618,128 @@ module Gate =
 
     /// Every registered row, in registration order.
     let registered () : Registered list = List.ofSeq registry
+
+    let private subsetRegistry = ResizeArray<string * string list>()
+
+    let mutable internal requestedSubset: string option = None
+
+    /// Register one named subset of `VerifyAll` rows. Refuses blank names,
+    /// empty row lists, duplicate subset names and duplicate rows within one
+    /// subset so a misconfigured partition fails at driver startup rather than
+    /// silently dropping or double-running rows.
+    let registerSubset (name: string) (rows: string list) : unit =
+        let trimmed = if isNull name then "" else name.Trim()
+
+        if String.IsNullOrWhiteSpace trimmed then
+            failwith "Gate.registerSubset: subset name cannot be empty."
+
+        if List.isEmpty rows then
+            failwithf "Gate.registerSubset: subset `%s` cannot be empty." trimmed
+
+        if subsetRegistry |> Seq.exists (fun (n, _) -> n = trimmed) then
+            failwithf "Gate.registerSubset: a subset named `%s` is already registered." trimmed
+
+        let dupes =
+            rows
+            |> List.groupBy id
+            |> List.choose (fun (r, xs) -> if xs.Length > 1 then Some r else None)
+
+        if not (List.isEmpty dupes) then
+            failwithf "Gate.registerSubset: subset `%s` lists duplicate row(s): %s." trimmed (String.concat ", " dupes)
+
+        subsetRegistry.Add(trimmed, rows)
+
+    /// Every registered named `VerifyAll` subset, in registration order.
+    let registeredSubsets () : (string * string list) list = List.ofSeq subsetRegistry
+
+    /// Filter `rows` to those belonging to the named subset, preserving row
+    /// registration order. Returns an error naming the registered subsets when
+    /// `subsetName` is unknown.
+    let selectSubset
+        (subsets: (string * string list) list)
+        (subsetName: string)
+        (rows: Registered list)
+        : Result<Registered list, string> =
+        match subsets |> List.tryFind (fun (n, _) -> n = subsetName) with
+        | None ->
+            let known =
+                match subsets with
+                | [] -> "none registered"
+                | xs -> xs |> List.map fst |> String.concat ", "
+
+            Error(sprintf "VerifyAll: unknown subset `%s`. Registered subsets: %s." subsetName known)
+        | Some(_, names) ->
+            let allowed = Set.ofList names
+            Ok(rows |> List.filter (fun r -> allowed.Contains r.Name))
+
+    /// Verify that `subsets` forms an exact partition of `laneRows`: every row
+    /// in `laneRows` belongs to exactly one subset, no subset is empty or
+    /// repeats a name or row, and no subset names a row outside `laneRows`.
+    let partitionFindings (laneRows: string list) (subsets: (string * string list) list) : string list =
+        let laneSet = Set.ofList laneRows
+
+        let dupSubsetNames =
+            subsets
+            |> List.groupBy fst
+            |> List.choose (fun (name, xs) ->
+                if xs.Length > 1 then
+                    Some(sprintf "subset `%s` is declared %d times" name xs.Length)
+                else
+                    None)
+
+        let emptySubsets =
+            subsets
+            |> List.choose (fun (name, rs) ->
+                if List.isEmpty rs then
+                    Some(sprintf "subset `%s` is empty" name)
+                else
+                    None)
+
+        let dupRowsInSubset = [
+            for name, rs in subsets do
+                for r, xs in rs |> List.groupBy id do
+                    if xs.Length > 1 then
+                        yield sprintf "subset `%s` lists row `%s` %d times" name r xs.Length
+        ]
+
+        let unknownRows = [
+            for name, rs in subsets do
+                for r in rs |> List.distinct do
+                    if not (laneSet.Contains r) then
+                        yield sprintf "subset `%s` names row `%s`, which is not in the lane" name r
+        ]
+
+        let claimsByRow =
+            [
+                for name, rs in subsets do
+                    for r in rs |> List.distinct do
+                        yield r, name
+            ]
+            |> List.groupBy fst
+            |> List.map (fun (r, xs) -> r, xs |> List.map snd)
+            |> Map.ofList
+
+        let overlapFindings = [
+            for r in laneRows do
+                match Map.tryFind r claimsByRow with
+                | Some owners when owners.Length > 1 ->
+                    yield sprintf "row `%s` appears in %d subsets (%s)" r owners.Length (String.concat ", " owners)
+                | _ -> ()
+        ]
+
+        let missingFindings = [
+            for r in laneRows do
+                match Map.tryFind r claimsByRow with
+                | None -> yield sprintf "row `%s` is not in any subset" r
+                | Some _ -> ()
+        ]
+
+        dupSubsetNames
+        @ emptySubsets
+        @ dupRowsInSubset
+        @ unknownRows
+        @ overlapFindings
+        @ missingFindings
 
     /// The `ExpectoPack` rows `VerifyAll` runs locally, as the `TestPack`
     /// view a consumer's `BuildConfig` carries.
@@ -2313,8 +2436,29 @@ let registerTargets (config: BuildConfig) =
 
         let allRows = unregisteredPacks @ rows
 
-        let toRun =
+        let selectedLocal =
             allRows |> List.filter (fun r -> r.Selected && Set.contains Site.Local r.Where)
+
+        let subsetName =
+            match Gate.requestedSubset with
+            | None -> None
+            | Some v when String.IsNullOrWhiteSpace v -> None
+            | Some v -> Some(v.Trim())
+
+        let toRun =
+            match subsetName with
+            | None -> selectedLocal
+            | Some name ->
+                match Gate.selectSubset (Gate.registeredSubsets ()) name selectedLocal with
+                | Ok filtered ->
+                    Trace.tracefn
+                        "▶ VerifyAll: subset '%s' (%d of %d local selected row(s))."
+                        name
+                        filtered.Length
+                        selectedLocal.Length
+
+                    filtered
+                | Error why -> failwith why
 
         let elsewhere =
             allRows |> List.filter (fun r -> not (Set.contains Site.Local r.Where))
@@ -2332,11 +2476,12 @@ let registerTargets (config: BuildConfig) =
 
         let clock = Diagnostics.Stopwatch.StartNew()
 
-        match toRun with
-        | [] ->
+        match toRun, subsetName with
+        | [], Some name -> Trace.tracefn "VerifyAll: subset '%s' matched 0 row(s) in this lane — nothing to run." name
+        | [], None ->
             Trace.tracefn
                 "VerifyAll: BuildConfig.TestPacks is empty — nothing to run. Populate `TestPacks` in your `BuildConfig` to opt in."
-        | _ ->
+        | _, _ ->
             // Outside the aggregate on purpose. The aggregate's whole
             // value is "every leg ran, here is what each did"; a failed
             // build means no leg CAN run, so folding it in as a leg would
@@ -3082,14 +3227,19 @@ let execute (argv: string[]) =
     try
         let flags = Flags.lenient Flags.sdk argv
 
-        // `--module` is propagated as an environment variable.
+        // `--module` is propagated as an environment variable for child processes;
+        // `--subset` is held in-process because `VerifyAll` runs in this same driver.
         match Flags.value "--module" flags with
         | Some m -> Environment.SetEnvironmentVariable("TOOLUP_MODULE", m)
         | None -> ()
 
-        Target.runOrDefault flags.Target
+        Gate.requestedSubset <- Flags.value "--subset" flags
 
-        0
+        try
+            Target.runOrDefault flags.Target
+            0
+        finally
+            Gate.requestedSubset <- None
     with e ->
         printfn "%A" e
         1

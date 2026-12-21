@@ -69,6 +69,18 @@ let private encodeSurfaceDenied (payload: SurfaceDeniedPayload) =
 
     node.ToJsonString auditJsonOptions
 
+// The boot verdict's two level fields are `None` when no sealed record
+// verified. They are omitted then, so a sealless row stays byte-identical
+// to its pre-level form; decoding a row without them yields `None`.
+let private encodeCompositionVerification (payload: CompositionVerificationRecordedPayload) =
+    let node = JsonSerializer.SerializeToNode(payload, auditJsonOptions).AsObject()
+
+    for field in [ "Level"; "LevelProvenance" ] do
+        if isNull node[field] then
+            node.Remove field |> ignore
+
+    node.ToJsonString auditJsonOptions
+
 // Phase 62 — `PremiumGranted` / `PremiumRevoked` are tuple-shaped DU
 // cases; the serialised form is an anonymous record on the write
 // path. This typed alias round-trips it back to a tuple.
@@ -381,7 +393,7 @@ let internal serialiseAuditEvent (audit: AuditEvent) : string =
     | SchemaChanged p -> toAuditJson p
     | ExternalCallbackResolved p -> toAuditJson p
     | ExternalCallbackRejected p -> toAuditJson p
-    | CompositionVerificationRecorded p -> toAuditJson p
+    | CompositionVerificationRecorded p -> encodeCompositionVerification p
     | CompositionCapabilityRefused p -> toAuditJson p
     | GroundingEnvelopeMutated p -> toAuditJson p
     | GroundingMutationRefused p -> toAuditJson p
@@ -782,6 +794,13 @@ module AuditEventJson =
                 writer.WriteStartObject()
                 writer.WritePropertyName o.Kind
                 writer.WriteRawValue(o.Payload, skipInputValidation = false)
+                writer.WriteEndObject()
+            | CompositionVerificationRecorded p ->
+                // The row's own encoding, so a payload with no level is archived
+                // with the bytes it always had.
+                writer.WriteStartObject()
+                writer.WritePropertyName "CompositionVerificationRecorded"
+                writer.WriteRawValue(encodeCompositionVerification p, skipInputValidation = false)
                 writer.WriteEndObject()
             | platform -> JsonSerializer.Serialize(writer, platform, PlatformJson.options)
 

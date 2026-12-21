@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.23.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.24.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P9 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.23 |
+| Profile version | 8.24 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -903,6 +903,13 @@ selector no longer selects an `aiProvider` selection that declares a self-hosted
 inference service; one setting a composition names is added to §P9.5 for the address. It is additive: a composition
 valid at 8.22 carries no `selfHostedModel`, since the kind was unregistered there, so it encodes byte for byte as before,
 selects the selectors it selected, and is valid at 8.23 with the same verdict, the same demands and the same meaning.
+
+**8.23 → 8.24 lets a deployment turn on live composition hot-swap, additively.** Until 8.24 a host refused every
+swap of a composed component at run time, with no setting to allow it. 8.24 adds one setting to the environment profile,
+`TOOLUP_COMPOSITION_HOT_SWAP` (§P9.2), whose rule admits `enabled`, `on`, `yes`, `disabled`, `no` and `off`; unset, it is
+disabled. No member, token, composition rule or refusal class is added, and forge's two switches `CompositionHotSwap` and
+`HealthStateTracking` join the settings the profile leaves unregistered. It is additive: a composition valid at 8.23 encodes
+byte for byte as before and is valid at 8.24 with the same verdict and the same meaning.
 
 ## §P2. Token vocabularies
 
@@ -4986,6 +4993,7 @@ and test tooling read, and a running host does not, are not settings of a host a
 | `TOOLUP_CALDAV_USERNAME` | none | none | Username the CalDAV bridge authenticates as. The matching password or app-password comes from ISecretStore, never from the environment. |
 | `TOOLUP_COLUMN_MAPPING` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the column-mapping subsystem for uploaded tabular data. |
 | `TOOLUP_COMPONENT__` | none | none | Prefix for per-component config overrides, spelled TOOLUP_COMPONENT__ComponentId__Key. Not read as a variable in its own right. |
+| `TOOLUP_COMPOSITION_HOT_SWAP` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Lets a running composition replace a declared component without a redeploy; disabled refuses every swap. |
 | `TOOLUP_COMPUTE_BUDGET` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables compute-budget accounting and enforcement for long-running work. |
 | `TOOLUP_CONFIG_DRIFT_DETECTION` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables startup detection of drift between persisted config and the composed defaults. |
 | `TOOLUP_CONFIG_FILE` | none | none | Path to the deployment configuration manifest (JSON, keys are these env-var names). Set: the named file must exist. Unset: ./toolup.config.json is probed and used when present, else no manifest is loaded. |

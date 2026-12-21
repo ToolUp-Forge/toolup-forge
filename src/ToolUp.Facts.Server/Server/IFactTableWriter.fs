@@ -734,7 +734,7 @@ module FactTableSnapshot =
     /// start before it.
     let internal periodRange (from: DateTime) : int64 =
         let span = int64 PeriodRangeDays * TimeSpan.TicksPerDay
-        let offset = from.ToUniversalTime().Ticks - rangeEpoch.Ticks
+        let offset = (Instant.toDateTime (Instant.ofDateTime from)).Ticks - rangeEpoch.Ticks
         let range = offset / span
         if offset % span < 0L then range - 1L else range
 
@@ -745,8 +745,8 @@ module FactTableSnapshot =
             "fact-table-period-range"
             string range
             for from, ``to``, rows, digest in periods |> List.sortBy (fun (from, ``to``, _, _) -> from, ``to``) do
-                from.ToUniversalTime().ToString("o")
-                ``to``.ToUniversalTime().ToString("o")
+                (Instant.toDateTime (Instant.ofDateTime from)).ToString("o")
+                (Instant.toDateTime (Instant.ofDateTime ``to``)).ToString("o")
                 string rows
                 digest
         ]

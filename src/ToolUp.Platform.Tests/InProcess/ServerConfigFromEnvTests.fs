@@ -64,7 +64,7 @@ let private positiveFlags: (string * (ServerConfig -> bool)) list = [
     "TOOLUP_MIGRATE_WEBHOOK_SECRETS", _.MigrateWebhookSecretsAtRest
     "TOOLUP_BACKFILL_MISSED_TICKS", _.BackfillMissedTicks
     "TOOLUP_EVENT_TRIGGER_CATCHUP", _.EventTriggerCatchUp
-    "TOOLUP_HEALTH_STATE_TRACKING", _.Observability.HealthStateTracking
+    "TOOLUP_HEALTH_STATE_TRACKING", (fun c -> FeatureMode.isEnabled c.Observability.HealthStateTracking)
     "TOOLUP_NOTIFY_INVITER_ON_INVITE_EXPIRY", _.NotifyInviterOnInviteExpiry
 ]
 
@@ -281,7 +281,10 @@ let tests =
                         let cfg = ServerConfig.fromEnv silentLogger ServerConfigOverrides.empty
                         Expect.isTrue cfg.BackfillMissedTicks "BackfillMissedTicks"
                         Expect.isTrue cfg.SkipPreflight "SkipPreflight"
-                        Expect.isTrue cfg.Observability.HealthStateTracking "HealthStateTracking")
+
+                        Expect.isTrue
+                            (FeatureMode.isEnabled cfg.Observability.HealthStateTracking)
+                            "HealthStateTracking")
             }
 
             test "Boolean bundle: unset stays at the false default (GP 11)" {
@@ -295,7 +298,10 @@ let tests =
                         let cfg = ServerConfig.fromEnv silentLogger ServerConfigOverrides.empty
                         Expect.isFalse cfg.BackfillMissedTicks "BackfillMissedTicks default"
                         Expect.isFalse cfg.SkipPreflight "SkipPreflight default"
-                        Expect.isFalse cfg.Observability.HealthStateTracking "HealthStateTracking default")
+
+                        Expect.isFalse
+                            (FeatureMode.isEnabled cfg.Observability.HealthStateTracking)
+                            "HealthStateTracking default")
             }
 
             test "EnableCitationDevEndpoint: optional bool — set → Some, unset → None" {

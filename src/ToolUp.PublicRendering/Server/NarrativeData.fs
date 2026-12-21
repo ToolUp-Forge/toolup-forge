@@ -65,17 +65,11 @@ module NarrativeData =
 
     // ─── CSV (RFC 4180) ──────────────────────────────────────────────
 
-    let private csvField (s: string) : string =
-        if s.Contains "," || s.Contains "\"" || s.Contains "\n" || s.Contains "\r" then
-            "\"" + s.Replace("\"", "\"\"") + "\""
-        else
-            s
-
     /// Serialise a table as RFC 4180 CSV: quote-on-demand (comma / quote /
     /// newline), doubled quotes, CRLF line endings, header row first.
     let toCsv (table: TabularData) : string =
         let line (cells: string list) =
-            cells |> List.map csvField |> String.concat ","
+            cells |> List.map ToolUp.Platform.CsvCell.escape |> String.concat ","
 
         table.Columns :: table.Rows |> List.map line |> String.concat "\r\n"
 

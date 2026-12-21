@@ -3271,3 +3271,111 @@ let blobResultsChecked (sink: Sink) (root: string) (flags: Flags) : Result<BlobR
         )
 
         census)
+// ---- VerifyRawControlBytes: no raw control byte in a tracked source file ----
+//
+// A control byte typed into a source file (an ASCII Unit Separator inside a
+// string literal, say) compiles, and then every tool that reads the file as
+// text treats it differently: a diff shows nothing, an editor drops or
+// renders it, and a line-ending normaliser can rewrite the file around it.
+// The escape (`"\u001F"`) compiles to the same string and says what it is.
+//
+// The check reads every tracked `.fs`, `.fsx`, `.fsproj`, `.props`, `.md` and
+// `.json` file and refuses any byte below 0x20 other than tab, line feed and
+// carriage return, naming the file, the offset and the line.
+//
+// Usage: `dotnet run --project Build.fsproj -- VerifyRawControlBytes`
+//        `… -- VerifyRawControlBytes --root <dir>` scans `<dir>` instead of
+//        this repository (how the check is shown red on a planted byte).
+
+/// The extensions the check reads.
+let private controlByteExtensions = [ ".fs"; ".fsx"; ".fsproj"; ".props"; ".md"; ".json" ]
+
+/// One raw control byte: where it is.
+type ControlByteSite = {
+    Rel: string
+    Offset: int
+    Line: int
+    Byte: byte
+}
+
+/// Every raw control byte in `files` (repository-relative name and bytes):
+/// anything below 0x20 other than tab, line feed and carriage return.
+let controlByteSites (files: (string * byte[]) list) : ControlByteSite list = [
+    for rel, bytes in files do
+        let mutable line = 1
+
+        for i in 0 .. bytes.Length - 1 do
+            let b = bytes[i]
+
+            if b = 10uy then
+                line <- line + 1
+            elif b < 0x20uy && b <> 9uy && b <> 13uy then
+                yield {
+                    Rel = rel
+                    Offset = i
+                    Line = line
+                    Byte = b
+                }
+]
+
+type RawControlBytesCensus = { Files: int; Sites: int }
+
+/// `VerifyRawControlBytes`, over the tracked files under `root`; `--root
+/// <dir>` scans `<dir>` instead.
+let rawControlBytes (sink: Sink) (root: string) (flags: Flags) : Result<RawControlBytesCensus, Refusal> =
+    settle (fun () ->
+        let root =
+            match flags.Values.TryFind "--root" with
+            | Some r -> Path.GetFullPath r
+            | None -> root
+
+        let tracked =
+            ToolUp.Platform.Build.Git.read root [
+                "-c"
+                "core.quotepath=off"
+                "ls-files"
+                "--"
+                yield! controlByteExtensions |> List.map (fun e -> "*" + e)
+            ]
+            |> ToolUp.Platform.Build.Lines.ofOutput
+            |> List.filter (fun rel -> File.Exists(Path.Combine(root, rel)))
+
+        if tracked.IsEmpty then
+            refuse
+                sink
+                []
+                (sprintf "VerifyRawControlBytes: no tracked source file under %s — nothing to scan is not a pass." root)
+
+        let sites =
+            tracked
+            |> List.map (fun rel -> rel, File.ReadAllBytes(Path.Combine(root, rel)))
+            |> controlByteSites
+
+        let census = {
+            Files = tracked.Length
+            Sites = sites.Length
+        }
+
+        sink.Trace ""
+        sink.Trace "VerifyRawControlBytes summary:"
+
+        sink.Trace(sprintf "  tracked files   : %d (%s)" census.Files (controlByteExtensions |> String.concat ", "))
+
+        sink.Trace(sprintf "  raw control bytes: %d" census.Sites)
+
+        if not sites.IsEmpty then
+            sink.Trace ""
+
+            refuse
+                sink
+                [
+                    for s in sites -> sprintf "    %s: offset %d (line %d): byte 0x%02X" s.Rel s.Offset s.Line s.Byte
+                ]
+                (sprintf
+                    "VerifyRawControlBytes: %d raw control byte(s) in tracked source files. Replace each with its escape in a string literal (\"\\u001F\", \"\\u0001\"): the compiled string is identical and the file stays readable by every tool. Only tab, line feed and carriage return are admitted below 0x20."
+                    sites.Length)
+
+        sink.Trace ""
+        sink.Trace "VerifyRawControlBytes: OK — no raw control byte in a tracked source file."
+
+        census)

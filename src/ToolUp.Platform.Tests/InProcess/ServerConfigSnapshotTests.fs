@@ -69,6 +69,7 @@ let private fixedEnvironment: (string * string) list = [
     "TOOLUP_AUTH_COOKIE_ISSUANCE", "on"
     "TOOLUP_BACKFILL_MISSED_TICKS", "true"
     "TOOLUP_COLUMN_MAPPING", "enabled"
+    "TOOLUP_COMPOSITION_HOT_SWAP", "enabled"
     "TOOLUP_COMPUTE_BUDGET", "enabled"
     "TOOLUP_CONFIG_DRIFT_DETECTION", "enabled"
     "TOOLUP_CONSENT_AUDIT", "enabled"
@@ -195,6 +196,7 @@ let private flatFields: (string * string option) list = [
     flat "FeatureFlags"
     flat "ModuleFilter"
     flat "ModuleBindingTrust"
+    flat "CompositionHotSwap"
     flat "RequireHttps"
     flat "TrustForwardedHeaders"
     flat "TrustedProxyCidrs"
@@ -453,7 +455,7 @@ let tests =
                     (List.sort declared)
                     "a field was added, dropped or re-homed without the flat projection (and the codemod's concern table) following it"
 
-                Expect.equal (List.length flatFields) 147 "the flat record had 147 fields"
+                Expect.equal (List.length flatFields) 148 "the flat projection lists 148 fields"
 
             testCase
                 "every retired mode the flat list names is in the codemod's mode table, and renders its legacy case names"

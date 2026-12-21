@@ -553,11 +553,11 @@ let registerOutboundRateLimiter
     rateLimiter
 
 /// Phase 9p — opt-in `HealthStateTracker` BackgroundService. When
-/// `HealthStateTracking = true`, polls every registered IHealthCheck
+/// `HealthStateTracking = FeatureMode.Enabled`, polls every registered IHealthCheck
 /// once per minute (wall-clock-aligned, mirroring JobScheduler) and
 /// emits a `HealthStateChanged` audit event when a probe's stable
 /// state changes (3 consecutive observations of a new status).
-/// Default `false` (GP 13) — deployments that don't enable it
+/// Default `FeatureMode.Disabled` (GP 13) — deployments that don't enable it
 /// register no service and pay no tick cost.
 ///
 /// Registered as a factory so the captured `IServiceProvider` can
@@ -577,7 +577,7 @@ let registerHealthStateTracker
     (auditLog: IAuditLog)
     (resolvedLogger: ILogger)
     : unit =
-    if config.Observability.HealthStateTracking then
+    if config.Observability.HealthStateTracking = FeatureMode.Enabled then
         Hosting.register
             services
             (BackgroundUnit.create "health-state-tracker" SharedWork (fun sp ->

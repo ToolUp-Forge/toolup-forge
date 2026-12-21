@@ -79,12 +79,6 @@ let private downloadCsv (filename: string) (csv: string) : unit =
     triggerDownload url filename
     revokeObjectUrl url
 
-let private csvEscape (s: string) : string =
-    if s.Contains(',') || s.Contains('"') || s.Contains('\n') then
-        "\"" + s.Replace("\"", "\"\"") + "\""
-    else
-        s
-
 // ─── Generic fetch helper ──────────────────────────────────────────
 // Returns `Loaded payload` on 2xx, `Loaded fallback` on documented
 // substrate-missing statuses (503), and `Failed` on anything else
@@ -161,7 +155,7 @@ let private rateLimitToCsvRow (event: RateLimitDecisionEvent) : string =
         string event.Threshold
         formatDecision event.Decision
     ]
-    |> List.map csvEscape
+    |> List.map ToolUp.Platform.CsvCell.escape
     |> String.concat ","
 
 let private rateLimitsToCsv (events: RateLimitDecisionEvent list) : string =

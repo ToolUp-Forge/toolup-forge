@@ -144,6 +144,11 @@ type internal FactViewTableRead = {
     /// The period grain the slice's rows sit at (`FactPeriodGrain`):
     /// `Native` reads the table's own periods.
     Grain: string
+    /// The read carries the table's rows and the view reads none of its
+    /// values: `Slice.Metrics` names one metric only so the slice has rows.
+    /// At a coarser grain that metric is not checked for adding up, and a
+    /// bucket of one that does not add up holds no number.
+    RowsOnly: bool
 }
 
 /// The reads a view's evaluation makes on the server, for one caller.
@@ -1382,6 +1387,11 @@ module FactBrowseHandler =
     /// The value of a bucket one of whose heads holds no number.
     let private noNumber = Absent "a period of the bucket holds no number"
 
+    /// The value of a bucket a read carries for its rows only, of a metric
+    /// that does not add up: never summed, so no number.
+    let private notSummed =
+        Absent "the metric does not add up, and the read carries the bucket for its rows only"
+
     /// `heads` grouped into the buckets of `grain` they fall in, ordered by
     /// subject path then bucket start, each summed; or the refusal naming the
     /// first head whose period straddles a bucket boundary, which no one bucket
@@ -2010,6 +2020,10 @@ module FactBrowseHandler =
     /// where the store's grouped result is taken at that depth, the slice
     /// holds one cell per metric and group, under the group's first subject,
     /// which the pipeline's roll-up combines into what it makes of the heads.
+    /// `rowsOnly` (`FactViewTableRead.RowsOnly`) reads the table for its rows
+    /// alone: at a coarser grain no metric is refused for not adding up, and
+    /// the buckets of one that does not are kept for their rows with no
+    /// number in them.
     let private readSlice
         (deps: FactBrowseDeps)
         (scope: ResolvedScope)
@@ -2018,6 +2032,7 @@ module FactBrowseHandler =
         (cap: int)
         (ranked: string -> bool)
         (grain: string)
+        (rowsOnly: bool)
         (leading: Result<int, string> option)
         (request: FactSliceQuery)
         : Async<Result<FactSlice, string>> =
@@ -2034,7 +2049,7 @@ module FactBrowseHandler =
                         tableMetrics |> List.filter (fun m -> List.contains m request.Metrics)
 
                 let unsummable =
-                    if grain = FactPeriodGrain.Native then
+                    if grain = FactPeriodGrain.Native || rowsOnly then
                         None
                     else
                         metrics
@@ -2093,6 +2108,18 @@ module FactBrowseHandler =
                     match judged with
                     | Error e -> return Error e
                     | Ok judged ->
+                        let judged =
+                            if rowsOnly && grain <> FactPeriodGrain.Native then
+                                judged
+                                |> List.map (fun (metric, heads) ->
+                                    match rollUpOf deps metric with
+                                    | FactRollUp.Additive -> metric, heads
+                                    | _ ->
+                                        metric,
+                                        heads |> List.map (fun (h, policy) -> { h with Value = notSummed }, policy))
+                            else
+                                judged
+
                         let now = deps.Clock().ToUniversalTime()
 
                         let cellsOf (metric: string, heads: (SeriesHead * string option) list) =
@@ -2227,6 +2254,7 @@ module FactBrowseHandler =
             FactBrowseApi.MaxSliceCells
             (fun _ -> true)
             FactPeriodGrain.Native
+            false
             None
             request
 
@@ -2274,6 +2302,7 @@ module FactBrowseHandler =
                         ceiling
                         (fun metric -> List.contains metric read.Ranked)
                         read.Grain
+                        read.RowsOnly
                         None
                         read.Slice
             ReadLeading =
@@ -2286,6 +2315,7 @@ module FactBrowseHandler =
                         ceiling
                         (fun metric -> List.contains metric read.Ranked)
                         read.Grain
+                        read.RowsOnly
                         (Some leading)
                         read.Slice
             Metric = fun metric -> deps.Registry |> Option.bind (fun r -> r.TryGetMetric metric)

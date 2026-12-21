@@ -71,7 +71,7 @@ type AuditFailurePolicy =
 /// `/api/notifications` SSE route. Default:
 /// `NotificationsAuto` — `compose` flips to `InMemoryNotifications`
 /// whenever a feature that publishes notifications is active
-/// (`JobScheduler <> NoJobScheduler`, `Mode = MultiTeam`, or a
+/// (`JobScheduler <> NoJobScheduler`, a multi-team switcher, or a
 /// companion like `composeWithAI` / `composeWithRAG` is wrapping),
 /// otherwise `NoNotifications`. Apps can override explicitly to pin
 /// behaviour or to swap in a distributed backend.
@@ -80,7 +80,7 @@ type NotificationMode =
     /// companion wrappings (`composeWithAI` / `composeWithRAG` add
     /// themselves to `extensions.NotificationConsumers`). Default —
     /// the lightweight shape gets `NoNotifications`; deployments
-    /// running jobs / MultiTeam / AI / RAG get `InMemoryNotifications`
+    /// running jobs / a team switcher / AI / RAG get `InMemoryNotifications`
     /// without any extra config.
     | NotificationsAuto
     /// No `INotificationChannel` is registered, no `/api/notifications`
