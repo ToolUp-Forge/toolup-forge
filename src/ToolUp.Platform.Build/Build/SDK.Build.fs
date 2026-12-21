@@ -2484,32 +2484,78 @@ module internal TestPackHost =
         =
         runResolved target extraArgs scrub None pack
 
+    let private packTempCount = ref 0
+
+    /// A new, empty temp root for one pack, directly under `shared`. Its
+    /// name is a base-36 count (`1`, `2`, … `z`, `10`, …), so it lengthens
+    /// every path the pack writes by three characters at most for a run of
+    /// up to 1295 packs: a pack whose fixtures already sit near the Windows
+    /// path limit under the shared root (a consumer build restoring
+    /// packages into a fixture directory does) must still fit under it. A
+    /// name already taken in `shared` is skipped.
+    let packTempRoot (shared: string) : string =
+        let rec next () =
+            let n = Threading.Interlocked.Increment(&packTempCount.contents)
+            let digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+
+            let rec base36 (k: int) =
+                if k < 36 then
+                    string (digits[k])
+                else
+                    base36 (k / 36) + string (digits[k % 36])
+
+            let path = IO.Path.Combine(shared, base36 n)
+
+            if IO.Directory.Exists path || IO.File.Exists path then
+                next ()
+            else
+                IO.Directory.CreateDirectory path |> ignore
+                path
+
+        next ()
+
     /// Move every entry of `temp` into `into` and remove `temp`; the
-    /// entries that could not be moved, each with the reason. A file still
-    /// held for a moment after its process exited gets three tries.
-    let private surface (temp: string) (into: string) : string list =
+    /// entries that could not be surfaced, each with the reason. A
+    /// directory whose name is already taken in `into` (NuGet's fixed
+    /// `NuGetScratch`, which every restoring pack leaves) is merged into
+    /// the one there, entry by entry; a file whose name is already taken is
+    /// dropped, the one there standing for it, since the census reads
+    /// directory names only. A file still held for a moment after its
+    /// process exited gets three tries, and so does a merge racing another
+    /// pack's.
+    let surface (temp: string) (into: string) : string list =
+        let rec place (entry: string) (target: string) (attempt: int) : string list =
+            try
+                if IO.Directory.Exists entry then
+                    if IO.Directory.Exists target then
+                        let inner = [
+                            for child in List.ofSeq (IO.Directory.EnumerateFileSystemEntries entry) do
+                                yield! place child (IO.Path.Combine(target, IO.Path.GetFileName child)) 1
+                        ]
+
+                        if List.isEmpty inner then
+                            IO.Directory.Delete(entry, false)
+
+                        inner
+                    else
+                        IO.Directory.Move(entry, target)
+                        []
+                elif IO.File.Exists target || IO.Directory.Exists target then
+                    IO.File.Delete entry
+                    []
+                else
+                    IO.File.Move(entry, target)
+                    []
+            with ex ->
+                if attempt < 3 then
+                    Threading.Thread.Sleep(200 * attempt)
+                    place entry target (attempt + 1)
+                else
+                    [ sprintf "%s could not be surfaced to %s: %s" entry target ex.Message ]
+
         let failures = [
             for entry in List.ofSeq (IO.Directory.EnumerateFileSystemEntries temp) do
-                let target = IO.Path.Combine(into, IO.Path.GetFileName entry)
-
-                let rec move attempt =
-                    try
-                        if IO.Directory.Exists entry then
-                            IO.Directory.Move(entry, target)
-                        else
-                            IO.File.Move(entry, target)
-
-                        None
-                    with ex ->
-                        if attempt < 3 then
-                            Threading.Thread.Sleep(200 * attempt)
-                            move (attempt + 1)
-                        else
-                            Some(sprintf "%s could not be moved to %s: %s" entry target ex.Message)
-
-                match move 1 with
-                | Some failure -> yield failure
-                | None -> ()
+                yield! place entry (IO.Path.Combine(into, IO.Path.GetFileName entry)) 1
         ]
 
         if List.isEmpty failures then
@@ -2521,11 +2567,13 @@ module internal TestPackHost =
         failures
 
     /// Run one pack beside others: its output goes to `emit` (the runner
-    /// prints it whole), and its process gets a temp root of its own, so two
-    /// packs never share one. Whatever it leaves there is moved up into the
-    /// run's temp root afterwards, where the run's temp census reads it
-    /// exactly as it would have read a pack run alone; an entry that cannot
-    /// be moved fails the pack, because the census would not see it.
+    /// prints it whole), and its process gets a temp root of its own
+    /// (`packTempRoot`), so two packs never share one. Whatever it leaves
+    /// there is surfaced into the run's temp root afterwards (`surface`),
+    /// where the run's temp census reads it as it would have read a pack run
+    /// alone. An entry that cannot be surfaced fails the pack, because the
+    /// census would not see it; a pack that failed on its own keeps its own
+    /// reason first.
     let runPackCaptured
         (target: Result<string, string>)
         (extraArgs: string list)
@@ -2534,12 +2582,7 @@ module internal TestPackHost =
         (pack: TestPack)
         : Verdict =
         let shared = IO.Path.GetTempPath()
-        let safeName = Text.RegularExpressions.Regex.Replace(pack.Name, "[^A-Za-z0-9]", "-")
-
-        let temp =
-            IO.Path.Combine(shared, sprintf "verifyall-%s-%s" safeName (Guid.NewGuid().ToString("N").Substring(0, 8)))
-
-        IO.Directory.CreateDirectory temp |> ignore
+        let temp = packTempRoot shared
 
         let verdict =
             runResolved target extraArgs scrub (Some { Emit = emit; Temp = temp }) pack
@@ -2550,7 +2593,13 @@ module internal TestPackHost =
             for failure in failures do
                 emit (sprintf "VerifyAll: %s — %s" pack.Name failure)
 
-            Verdict.Fail(sprintf "its temp root could not be surfaced for the temp census: %s" failures.Head)
+            let surfacing =
+                sprintf "its temp root could not be surfaced for the temp census: %s" failures.Head
+
+            match verdict with
+            | Verdict.Fail reason -> Verdict.Fail(reason + "; and " + surfacing)
+            | Verdict.Pass _
+            | Verdict.Pending _ -> Verdict.Fail surfacing
 
 // ─── Resilient package push (Phase 1016) ─────────────────────────────
 

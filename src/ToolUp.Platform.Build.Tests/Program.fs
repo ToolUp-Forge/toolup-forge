@@ -105,6 +105,10 @@ let private registeredTests =
         ServerPartsBaselineTests.tests
         SubsystemNamespacesTests.tests
         FelizRatchetTests.tests
+        // A pack run beside others: its own short temp root, and the
+        // surfacing of what it left there for the temp census. Real
+        // directories under a fixture root; no process.
+        PackTempRootTests.tests
     ]
 
 /// The registered list plus the guard that makes an
