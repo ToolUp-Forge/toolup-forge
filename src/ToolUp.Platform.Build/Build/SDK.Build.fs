@@ -266,6 +266,179 @@ module Scratch =
     let root (name: string) : string =
         IO.Path.Combine(IO.Path.GetTempPath(), name)
 
+/// Skipping a client harness's `npm ci` and its Fable `--noCache` when
+/// nothing they read has changed since the last run that did them.
+///
+/// Each skip is keyed on the bytes its step reads, recorded only after the
+/// step succeeded, and checked in full before it is taken; anything the key
+/// cannot account for (a missing stamp, a missing file, an edit) is a miss,
+/// and a miss runs the step exactly as before. `TOOLUP_GATE_CLEAN_CACHE`
+/// set to anything but `0` / `false` makes every check a miss.
+module internal ClientCache =
+
+    /// The variable that turns every skip off.
+    [<Literal>]
+    let CleanVariable = "TOOLUP_GATE_CLEAN_CACHE"
+
+    let private cleanRequested () =
+        match Environment.GetEnvironmentVariable CleanVariable with
+        | null
+        | ""
+        | "0" -> false
+        | value -> not (String.Equals(value, "false", StringComparison.OrdinalIgnoreCase))
+
+    let private hex (bytes: byte[]) =
+        Convert.ToHexString(bytes).ToLowerInvariant()
+
+    let private hashFile (path: string) =
+        use stream = IO.File.OpenRead path
+        hex (Security.Cryptography.SHA256.HashData stream)
+
+    let private hashText (text: string) =
+        hex (Security.Cryptography.SHA256.HashData(Text.Encoding.UTF8.GetBytes text))
+
+    /// `npm ci` in `dir`, unless its `node_modules` is the one the last
+    /// `npm ci` there installed from the same `package.json`,
+    /// `package-lock.json`, Node version and arguments, and npm's own
+    /// record of what it installed (`node_modules/.package-lock.json`) is
+    /// unchanged since. Raises when `npm ci` fails.
+    let npmCi (npm: string) (dir: string) (args: string list) : unit =
+        let lockfile = IO.Path.Combine(dir, "package-lock.json")
+        let manifest = IO.Path.Combine(dir, "package.json")
+        let installed = IO.Path.Combine(dir, "node_modules", ".package-lock.json")
+        let stamp = IO.Path.Combine(dir, "node_modules", ".toolup-npm-ci")
+
+        let key () =
+            let node =
+                (Proc.execWith
+                    {
+                        Proc.options with
+                            Redirect = true
+                            TraceCommand = false
+                    }
+                    "node"
+                    [ "--version" ]
+                    dir)
+                    .StdOut.Trim()
+
+            hashText (
+                String.concat "\n" [
+                    hashFile lockfile
+                    (if IO.File.Exists manifest then hashFile manifest else "-")
+                    node
+                    String.concat " " args
+                ]
+            )
+
+        let current () =
+            if IO.File.Exists lockfile && IO.File.Exists installed then
+                Some(key () + "\n" + hashFile installed)
+            else
+                None
+
+        let hit =
+            not (cleanRequested ())
+            && IO.File.Exists stamp
+            && current () = Some(IO.File.ReadAllText stamp)
+
+        if hit then
+            Trace.tracefn
+                "  npm ci skipped: %s is what package-lock.json installed last time."
+                (IO.Path.Combine(dir, "node_modules"))
+        else
+            Proc.exec npm ("ci" :: args) dir |> Proc.ensure |> ignore
+
+            match current () with
+            | Some recorded -> IO.File.WriteAllText(stamp, recorded)
+            | None -> ()
+
+    /// One hash over every file a Fable compile in `dir` can read, or `None`
+    /// when git cannot say (so the caller misses): each file under `roots`
+    /// git does not ignore, as git's index records it and, for a file whose
+    /// working copy differs from the index or that git does not track yet,
+    /// as its bytes are now; then the build files at `repoRoot` and `dir`'s
+    /// restore graph, whose package hashes cover the packages' contents.
+    /// Git's index answers for an unchanged file without reading it, which
+    /// is what keeps the key cheap over a few thousand sources.
+    let private fableInputs (repoRoot: string) (roots: string list) (dir: string) : string option =
+        let index = Git.run repoRoot ([ "ls-files"; "-s"; "--" ] @ roots)
+
+        let changed =
+            Git.run repoRoot ([ "ls-files"; "-z"; "-m"; "-o"; "--exclude-standard"; "--" ] @ roots)
+
+        if index.ExitCode <> 0 || changed.ExitCode <> 0 then
+            None
+        else
+            let fileState (path: string) =
+                if IO.File.Exists path then hashFile path else "absent"
+
+            let worktree =
+                changed.StdOut.Split('\000', StringSplitOptions.RemoveEmptyEntries)
+                |> Array.distinct
+                |> Array.sortWith (fun a b -> String.CompareOrdinal(a, b))
+                |> Array.map (fun rel -> rel + " " + fileState (IO.Path.Combine(repoRoot, rel)))
+
+            let buildFiles =
+                [
+                    "Directory.Build.props"
+                    "Directory.Build.targets"
+                    "Directory.Packages.props"
+                    "global.json"
+                    "nuget.config"
+                    "dotnet-tools.json"
+                    ".config/dotnet-tools.json"
+                ]
+                |> List.map (fun rel -> rel + " " + fileState (IO.Path.Combine(repoRoot, rel)))
+
+            let assets = fileState (IO.Path.Combine(dir, "obj", "project.assets.json"))
+
+            Some(
+                hashText (
+                    String.concat "\n" [
+                        yield index.StdOut
+                        yield! worktree
+                        yield! buildFiles
+                        yield "assets " + assets
+                    ]
+                )
+            )
+
+    /// `dotnet fable -o <outDir>` in `dir`, with `--noCache` unless the
+    /// inputs (`fableInputs`, `roots` relative to `repoRoot`) are those the
+    /// last successful compile there read, and `outDir` still holds that
+    /// compile's output. The stamp is written only after a compile that
+    /// succeeded, and only when the inputs did not move while it ran.
+    /// Returns the exit code.
+    let fable (repoRoot: string) (roots: string list) (dir: string) (outDir: string) : int =
+        let outFull = IO.Path.Combine(dir, outDir)
+        let stamp = IO.Path.Combine(outFull, ".toolup-fable-inputs")
+        let before = fableInputs repoRoot roots dir
+
+        let hit =
+            not (cleanRequested ())
+            && IO.File.Exists stamp
+            && before = Some(IO.File.ReadAllText stamp)
+
+        let args = [ "fable"; "-o"; outDir ] @ (if hit then [] else [ "--noCache" ])
+
+        if hit then
+            Trace.tracefn "  Fable inputs unchanged since the last compile into %s: --noCache dropped." outFull
+
+        let code = (Proc.exec "dotnet" args dir).ExitCode
+
+        match before with
+        | Some key when
+            code = 0
+            && IO.Directory.Exists outFull
+            && fableInputs repoRoot roots dir = before
+            ->
+            IO.File.WriteAllText(stamp, key)
+        | _ ->
+            if IO.File.Exists stamp then
+                IO.File.Delete stamp
+
+        code
+
 /// The publication-boundary matching rule: one denylist token per line,
 /// matched case-insensitively, word-bounded at an alphanumeric end, any run
 /// of whitespace in a multi-word token matching any run, `re:` for a raw
@@ -1192,8 +1365,110 @@ module internal Aggregate =
     /// A leg whose body answers with its verdict.
     let legOf name (run: unit -> Verdict) = { Name = name; Run = run }
 
-    /// Run every leg in order, summarise all of them, then raise if any
-    /// failed.
+    /// A leg that may run beside others. `Leg` is how it runs alone, on the
+    /// console; `Captured` runs it with every line of its output sent to
+    /// the function it is given, which the runner prints whole once the leg
+    /// has finished. `Holds` names what it must not share with a leg running
+    /// beside it.
+    type Concurrent = {
+        Leg: Leg
+        Holds: Set<string>
+        Captured: (string -> unit) -> Verdict
+    }
+
+    /// One step of an aggregate: a leg that runs alone, or one that may run
+    /// beside the `Beside` steps adjacent to it.
+    type Step =
+        | Alone of Leg
+        | Beside of Concurrent
+
+    /// Run a run of adjacent `Beside` steps, at most `degree` at once and
+    /// never two holding the same thing at once, starting each in order as
+    /// soon as it may start. Each leg's output is printed whole, in the
+    /// order the steps were given, as soon as it and every leg before it
+    /// have finished, so the log reads as a sequential run's would. Each leg
+    /// runs on a thread of its own and the runner waits on a queue of
+    /// finished legs, so no thread-pool thread is held.
+    let private runBeside (label: string) (degree: int) (items: Concurrent list) : (string * Verdict * TimeSpan) list =
+        let items = Array.ofList items
+
+        let outcomes: (Verdict * TimeSpan * string) option array =
+            Array.create items.Length None
+
+        let started = Array.create items.Length false
+        let running = Collections.Generic.Dictionary<int, Set<string>>()
+        use finished = new Collections.Concurrent.BlockingCollection<int>()
+
+        let start (index: int) =
+            let item = items[index]
+            started[index] <- true
+            running[index] <- item.Holds
+
+            let body () =
+                let log = Text.StringBuilder()
+
+                let emit (line: string) =
+                    lock log (fun () -> log.AppendLine line |> ignore)
+
+                let clock = Diagnostics.Stopwatch.StartNew()
+
+                let verdict =
+                    try
+                        item.Captured emit
+                    with ex ->
+                        emit (sprintf "%s: %s raised — %s" label item.Leg.Name ex.Message)
+                        Verdict.Fail("raised: " + ex.Message)
+
+                outcomes[index] <- Some(verdict, clock.Elapsed, lock log (fun () -> log.ToString()))
+                finished.Add index
+
+            Threading
+                .Thread(Threading.ThreadStart body, IsBackground = true, Name = label + ": " + item.Leg.Name)
+                .Start()
+
+        let fill () =
+            for index in 0 .. items.Length - 1 do
+                let free =
+                    running.Values
+                    |> Seq.forall (fun held -> Set.isEmpty (Set.intersect held items[index].Holds))
+
+                if not started[index] && running.Count < degree && free then
+                    start index
+
+        Trace.tracefn
+            "▶ %s: %d leg(s), up to %d at a time; each one's output is printed whole when it and those before it have finished."
+            label
+            items.Length
+            degree
+
+        fill ()
+        let mutable printed = 0
+        let mutable collected = 0
+
+        // One `Take` per leg, so every leg's `Add` has happened before the
+        // queue is disposed.
+        while collected < items.Length do
+            running.Remove(finished.Take()) |> ignore
+            collected <- collected + 1
+            fill ()
+
+            while printed < items.Length && outcomes[printed].IsSome do
+                let _, _, text = outcomes[printed].Value
+                Console.Out.Write text
+                Console.Out.Flush()
+                printed <- printed + 1
+
+        [
+            for index in 0 .. items.Length - 1 do
+                let verdict, elapsed, _ = outcomes[index].Value
+                items[index].Leg.Name, verdict, elapsed
+        ]
+
+    /// Run every step, the `Beside` ones up to `degree` at a time (one at a
+    /// time when `degree` is 1, exactly as `Alone`), summarise all of them in
+    /// the order given, then raise if any failed. An `Alone` step starts
+    /// only once every step before it has finished, so a leg that reads what
+    /// earlier legs left behind still finds it all.
     ///
     /// A leg body that THROWS is recorded as a failure rather than
     /// aborting the run. Without that, a caller that kept an
@@ -1209,21 +1484,48 @@ module internal Aggregate =
     /// header. Those tokens must stay unique to the per-leg lines, which
     /// is why the headline below says "failed" and not "FAILED" — and why
     /// a `Pending` leg prints `PENDING`, which matches neither.
-    let runAll (label: string) (noun: string) (legs: Leg list) : unit =
+    let runSteps (label: string) (noun: string) (degree: int) (steps: Step list) : unit =
         let results = ResizeArray<string * Verdict * TimeSpan>()
 
+        let runAlone (leg: Leg) =
+            let clock = Diagnostics.Stopwatch.StartNew()
+
+            let verdict =
+                try
+                    leg.Run()
+                with ex ->
+                    Trace.traceError (sprintf "%s: %s raised — %s" label leg.Name ex.Message)
+                    Verdict.Fail("raised: " + ex.Message)
+
+            results.Add(leg.Name, verdict, clock.Elapsed)
+
+        let rec go (steps: Step list) =
+            match steps with
+            | [] -> ()
+            | Alone leg :: rest ->
+                runAlone leg
+                go rest
+            | Beside item :: rest when degree <= 1 ->
+                runAlone item.Leg
+                go rest
+            | Beside _ :: _ ->
+                let isBeside =
+                    function
+                    | Beside _ -> true
+                    | Alone _ -> false
+
+                let segment =
+                    steps
+                    |> List.takeWhile isBeside
+                    |> List.choose (function
+                        | Beside item -> Some item
+                        | Alone _ -> None)
+
+                results.AddRange(runBeside label degree segment)
+                go (List.skipWhile isBeside steps)
+
         try
-            for leg in legs do
-                let clock = Diagnostics.Stopwatch.StartNew()
-
-                let verdict =
-                    try
-                        leg.Run()
-                    with ex ->
-                        Trace.traceError (sprintf "%s: %s raised — %s" label leg.Name ex.Message)
-                        Verdict.Fail("raised: " + ex.Message)
-
-                results.Add(leg.Name, verdict, clock.Elapsed)
+            go steps
         finally
             // `finally` so a genuinely fatal abort still reports what had
             // run by then; the catch above is what keeps the ordinary
@@ -1260,6 +1562,11 @@ module internal Aggregate =
             // inside FAKE's error block.
             Trace.tracefn "%s" headline
             failwith headline
+
+    /// Run every leg in order, one at a time; `runSteps` with every step
+    /// `Alone`.
+    let runAll (label: string) (noun: string) (legs: Leg list) : unit =
+        runSteps label noun 1 (legs |> List.map Alone)
 
 // ─── Template-gate package closure ───────────────────────────────────
 
@@ -1944,24 +2251,161 @@ module internal TestPackHost =
             else
                 Ok path
 
+    /// Every pack's built assembly from ONE MSBuild call, keyed by the
+    /// project as given. A throwaway project asks each pack for its
+    /// `GetTargetPath` target, whose answer is the `TargetPath` property
+    /// `resolveTargetPath` reads, and `-getItem` prints the answers. A
+    /// project the call does not answer for, an answer that names no file,
+    /// and a call that fails as a whole all fall back to `resolveTargetPath`
+    /// for that project, so the batch makes the answer cheaper, never
+    /// different.
+    let resolveTargetPaths (projects: string list) : Map<string, Result<string, string>> =
+        let key (project: string) =
+            IO.Path.GetFullPath(project).ToLowerInvariant()
+
+        let answered: Map<string, string> =
+            if List.length projects < 2 then
+                Map.empty
+            else
+                try
+                    let dir = Scratch.root "toolup-verifyall"
+                    IO.Directory.CreateDirectory dir |> ignore
+                    let query = IO.Path.Combine(dir, "target-paths.proj")
+
+                    let items =
+                        projects
+                        |> List.map (fun p ->
+                            sprintf
+                                "    <PackProject Include=\"%s\" />"
+                                (Security.SecurityElement.Escape(IO.Path.GetFullPath p)))
+                        |> String.concat "\n"
+
+                    IO.File.WriteAllText(
+                        query,
+                        "<Project>\n  <ItemGroup>\n"
+                        + items
+                        + "\n  </ItemGroup>\n  <Target Name=\"ResolvePackTargetPaths\">\n"
+                        + "    <MSBuild Projects=\"@(PackProject)\" Targets=\"GetTargetPath\">\n"
+                        + "      <Output TaskParameter=\"TargetOutputs\" ItemName=\"PackTargetPath\" />\n"
+                        + "    </MSBuild>\n  </Target>\n</Project>\n"
+                    )
+
+                    let result =
+                        Proc.redirected
+                            "dotnet"
+                            [
+                                "msbuild"
+                                query
+                                "-t:ResolvePackTargetPaths"
+                                "-getItem:PackTargetPath"
+                                "-nologo"
+                                "-nodeReuse:false"
+                            ]
+                            "."
+
+                    if result.ExitCode <> 0 then
+                        Trace.traceImportant (
+                            sprintf
+                                "VerifyAll: the batched TargetPath query exited %d; asking each pack in turn."
+                                result.ExitCode
+                        )
+
+                        Map.empty
+                    else
+                        use doc = Text.Json.JsonDocument.Parse result.StdOut
+
+                        doc.RootElement.GetProperty("Items").GetProperty("PackTargetPath").EnumerateArray()
+                        |> Seq.map (fun item ->
+                            key (item.GetProperty("MSBuildSourceProjectFile").GetString()),
+                            item.GetProperty("Identity").GetString())
+                        |> Map.ofSeq
+                with ex ->
+                    Trace.traceImportant (
+                        sprintf
+                            "VerifyAll: the batched TargetPath query failed (%s); asking each pack in turn."
+                            ex.Message
+                    )
+
+                    Map.empty
+
+        projects
+        |> List.map (fun project ->
+            project,
+            match Map.tryFind (key project) answered with
+            | Some path when not (String.IsNullOrWhiteSpace path) && IO.File.Exists path -> Ok path
+            | _ -> resolveTargetPath project)
+        |> Map.ofList
+
+    /// How many packs `VerifyAll` runs at once: half the logical
+    /// processors, at least one and at most four. `TOOLUP_GATE_JOBS`, a
+    /// positive whole number, overrides it; `1` is the sequential run with
+    /// each pack's output streamed live.
+    let packDegree () : int =
+        match Environment.GetEnvironmentVariable "TOOLUP_GATE_JOBS" with
+        | null
+        | "" -> min 4 (max 1 (Environment.ProcessorCount / 2))
+        | value ->
+            match Int32.TryParse value with
+            | true, n when n > 0 -> n
+            | _ -> failwithf "VerifyAll: TOOLUP_GATE_JOBS takes a positive whole number; got '%s'." value
+
+    /// What a pack must not share with a pack running beside it: a browser,
+    /// and each variable it declares that is SET in this environment (a
+    /// database, a cache, a cloud account, a switch such as an approval
+    /// mode). An unset variable connects two packs to nothing, so it holds
+    /// nothing. The rest hold nothing: a tree or git read only reads the
+    /// checkout, and a pack's fixtures write under its own temp directory;
+    /// a container is started per fixture under a generated name and port.
+    let holdsOf (reads: Input list) : Set<string> =
+        reads
+        |> List.choose (function
+            | Input.Browser -> Some "browser"
+            | Input.Env name when not (String.IsNullOrEmpty(Environment.GetEnvironmentVariable name)) ->
+                Some("env:" + name)
+            | Input.Env _
+            | Input.Docker
+            | Input.Git
+            | Input.Tree
+            | Input.Node
+            | Input.Network -> None)
+        |> Set.ofList
+
     /// Expecto's JUnit summary carries no `tests` attribute; the cases are
     /// its `<testcase` elements.
     let private junitCase = Text.RegularExpressions.Regex(@"<testcase\b")
 
-    /// Run one pack and return its verdict. Trace what is happening, never
-    /// throw for an ordinary failure, and hand back the verdict so the
-    /// summary can name it. The case count is read from the JUnit summary
+    /// Where a pack run beside others sends its output, and the temp root
+    /// its process gets in place of the shared one.
+    type private Capture = { Emit: string -> unit; Temp: string }
+
+    /// Run one pack's resolved dll and return its verdict. Never throws for
+    /// an ordinary failure. The case count is read from the JUnit summary
     /// Expecto writes (`--junit-summary`), a structured record, never from
     /// its coloured console line; a pack that wrote none passes with no
     /// count. `scrub` names the variables cleared from the child's
     /// environment (`Gate.scrubbedFor`), so the pack reads only the inputs
-    /// its row declares.
-    let runPack (extraArgs: string list) (scrub: string list) (pack: TestPack) : Verdict =
-        Trace.tracefn "▶ VerifyAll: %s (%s)" pack.Name pack.Project
+    /// its row declares. Without a capture the child inherits the console;
+    /// with one, every line it writes goes to `Emit`, in arrival order.
+    let private runResolved
+        (target: Result<string, string>)
+        (extraArgs: string list)
+        (scrub: string list)
+        (capture: Capture option)
+        (pack: TestPack)
+        : Verdict =
+        let say (line: string) =
+            match capture with
+            | Some c -> c.Emit line
+            | None -> Trace.tracefn "%s" line
 
-        match resolveTargetPath pack.Project with
+        say (sprintf "▶ VerifyAll: %s (%s)" pack.Name pack.Project)
+
+        match target with
         | Error message ->
-            Trace.traceError (sprintf "VerifyAll: %s — %s" pack.Name message)
+            match capture with
+            | Some c -> c.Emit(sprintf "VerifyAll: %s — %s" pack.Name message)
+            | None -> Trace.traceError (sprintf "VerifyAll: %s — %s" pack.Name message)
+
             Verdict.Fail message
         | Ok dll ->
             let summaryDir = Scratch.root "toolup-verifyall"
@@ -1969,20 +2413,62 @@ module internal TestPackHost =
             let summary = IO.Path.Combine(summaryDir, pack.Name + ".junit.xml")
             IO.File.Delete summary
 
+            let environment = [
+                yield! scrub |> List.map (fun name -> name, "")
+                match capture with
+                | Some c ->
+                    for name in [ "TEMP"; "TMP"; "TMPDIR" ] do
+                        yield name, c.Temp
+                    // The temp root is removed when the pack ends, so no
+                    // build the pack starts may leave a node or a server
+                    // behind holding it for a later build to inherit.
+                    yield "MSBUILDDISABLENODEREUSE", "1"
+                    yield "DOTNET_CLI_USE_MSBUILD_SERVER", "0"
+                | None -> ()
+            ]
+
             // The working directory is the caller's, which is what
             // `dotnet run --project` also handed the child (measured, not
             // assumed — `dotnet run` does NOT move the child into the
             // project directory). Any pack resolving a path relative to
             // cwd therefore sees exactly what it saw before.
-            let result =
-                Proc.execWith
-                    {
-                        Proc.options with
-                            Environment = scrub |> List.map (fun name -> name, "")
-                    }
-                    "dotnet"
-                    (dll :: extraArgs @ [ "--junit-summary"; summary ])
-                    "."
+            let argv = dll :: extraArgs @ [ "--junit-summary"; summary ]
+
+            let exitCode =
+                match capture with
+                | None ->
+                    (Proc.execWith
+                        {
+                            Proc.options with
+                                Environment = environment
+                        }
+                        "dotnet"
+                        argv
+                        ".")
+                        .ExitCode
+                | Some c ->
+                    let child =
+                        Proc.create
+                            {
+                                Proc.options with
+                                    Environment = environment
+                                    TraceCommand = false
+                            }
+                            "dotnet"
+                            argv
+                            "."
+
+                    c.Emit(sprintf "%s> %s" (IO.Path.GetFullPath ".") child.CommandLine)
+
+                    let line (text: string) =
+                        if not (isNull text) then
+                            c.Emit text
+
+                    (child
+                     |> CreateProcess.redirectOutputIfNotRedirected
+                     |> CreateProcess.withOutputEvents line line
+                     |> Fake.Core.Proc.run)
+                        .ExitCode
 
             let cases =
                 if IO.File.Exists summary then
@@ -1990,9 +2476,90 @@ module internal TestPackHost =
                 else
                     None
 
-            match Gate.verdictOfExit result.ExitCode with
+            match Gate.verdictOfExit exitCode with
             | Verdict.Pass _ -> Verdict.Pass cases
             | other -> other
+
+    /// Run one pack on the console, its dll asked of MSBuild first.
+    let runPack (extraArgs: string list) (scrub: string list) (pack: TestPack) : Verdict =
+        runResolved (resolveTargetPath pack.Project) extraArgs scrub None pack
+
+    /// Run one pack whose dll is already resolved, on the console.
+    let runResolvedPack
+        (target: Result<string, string>)
+        (extraArgs: string list)
+        (scrub: string list)
+        (pack: TestPack)
+        =
+        runResolved target extraArgs scrub None pack
+
+    /// Move every entry of `temp` into `into` and remove `temp`; the
+    /// entries that could not be moved, each with the reason. A file still
+    /// held for a moment after its process exited gets three tries.
+    let private surface (temp: string) (into: string) : string list =
+        let failures = [
+            for entry in List.ofSeq (IO.Directory.EnumerateFileSystemEntries temp) do
+                let target = IO.Path.Combine(into, IO.Path.GetFileName entry)
+
+                let rec move attempt =
+                    try
+                        if IO.Directory.Exists entry then
+                            IO.Directory.Move(entry, target)
+                        else
+                            IO.File.Move(entry, target)
+
+                        None
+                    with ex ->
+                        if attempt < 3 then
+                            Threading.Thread.Sleep(200 * attempt)
+                            move (attempt + 1)
+                        else
+                            Some(sprintf "%s could not be moved to %s: %s" entry target ex.Message)
+
+                match move 1 with
+                | Some failure -> yield failure
+                | None -> ()
+        ]
+
+        if List.isEmpty failures then
+            try
+                IO.Directory.Delete(temp, false)
+            with _ ->
+                ()
+
+        failures
+
+    /// Run one pack beside others: its output goes to `emit` (the runner
+    /// prints it whole), and its process gets a temp root of its own, so two
+    /// packs never share one. Whatever it leaves there is moved up into the
+    /// run's temp root afterwards, where the run's temp census reads it
+    /// exactly as it would have read a pack run alone; an entry that cannot
+    /// be moved fails the pack, because the census would not see it.
+    let runPackCaptured
+        (target: Result<string, string>)
+        (extraArgs: string list)
+        (scrub: string list)
+        (emit: string -> unit)
+        (pack: TestPack)
+        : Verdict =
+        let shared = IO.Path.GetTempPath()
+        let safeName = Text.RegularExpressions.Regex.Replace(pack.Name, "[^A-Za-z0-9]", "-")
+
+        let temp =
+            IO.Path.Combine(shared, sprintf "verifyall-%s-%s" safeName (Guid.NewGuid().ToString("N").Substring(0, 8)))
+
+        IO.Directory.CreateDirectory temp |> ignore
+
+        let verdict =
+            runResolved target extraArgs scrub (Some { Emit = emit; Temp = temp }) pack
+
+        match surface temp shared with
+        | [] -> verdict
+        | failures ->
+            for failure in failures do
+                emit (sprintf "VerifyAll: %s — %s" pack.Name failure)
+
+            Verdict.Fail(sprintf "its temp root could not be surfaced for the temp census: %s" failures.Head)
 
 // ─── Resilient package push (Phase 1016) ─────────────────────────────
 
@@ -2377,10 +2944,12 @@ let registerTargets (config: BuildConfig) =
         // starts, and a hang is far more expensive than a failure because
         // nothing about it says which it is).
         //
-        // Packs run sequentially so the per-pack output isn't
-        // interleaved (the parallel-pretty-printer is reserved for
-        // long-lived watch shapes). Each pack's stdout/stderr stream
-        // straight through; the cumulative summary lands at the end.
+        // Packs run beside one another, up to `TestPackHost.packDegree`
+        // at once and never two holding the same thing (`holdsOf`); each
+        // pack's output is collected and printed whole, in row order, so
+        // no two packs' lines interleave. With a degree of 1 each pack's
+        // stdout/stderr streams straight through. The cumulative summary
+        // lands at the end.
         //
         // Failure semantics: EVERY pack runs, whatever the ones before
         // it did, and the target fails at the end naming each that did
@@ -2492,25 +3061,48 @@ let registerTargets (config: BuildConfig) =
             if not (List.isEmpty packs) then
                 TestPackHost.buildOnce packs
 
-            let legs =
+            // Every pack's dll in one MSBuild call, after the build made them.
+            let targetPaths = TestPackHost.resolveTargetPaths (packs |> List.map _.Project)
+
+            // Adjacent pack rows run beside one another, each in a process of
+            // its own on the dlls just built; every other row runs alone, once
+            // every row before it has finished, as it always has.
+            let steps =
                 toRun
                 |> List.map (fun row ->
-                    Aggregate.legOf row.Name (fun () ->
-                        let verdict =
-                            match row.Kind with
-                            | LegKind.ExpectoPack project ->
-                                TestPackHost.runPack
-                                    extraTestArgs
-                                    (Gate.scrubbedFor allRows row)
-                                    (TestPack.create row.Name project)
-                            | LegKind.Body run -> run ()
-                            | LegKind.Script path ->
-                                Gate.verdictOfExit (Proc.exec "pwsh" [ "-NoProfile"; "-File"; path ] ".").ExitCode
+                    let judged verdict =
+                        Gate.judge row.Name row.Floor readHighWater verdict
 
-                        Gate.judge row.Name row.Floor readHighWater verdict))
+                    match row.Kind with
+                    | LegKind.ExpectoPack project ->
+                        let pack = TestPack.create row.Name project
+                        let scrub = Gate.scrubbedFor allRows row
+
+                        let target =
+                            match Map.tryFind project targetPaths with
+                            | Some target -> target
+                            | None -> TestPackHost.resolveTargetPath project
+
+                        Aggregate.Beside {
+                            Leg =
+                                Aggregate.legOf row.Name (fun () ->
+                                    judged (TestPackHost.runResolvedPack target extraTestArgs scrub pack))
+                            Holds = TestPackHost.holdsOf row.Reads
+                            Captured =
+                                fun emit -> judged (TestPackHost.runPackCaptured target extraTestArgs scrub emit pack)
+                        }
+                    | LegKind.Body run -> Aggregate.Alone(Aggregate.legOf row.Name (fun () -> judged (run ())))
+                    | LegKind.Script path ->
+                        Aggregate.Alone(
+                            Aggregate.legOf row.Name (fun () ->
+                                judged (
+                                    Gate.verdictOfExit
+                                        (Proc.exec "pwsh" [ "-NoProfile"; "-File"; path ] ".").ExitCode
+                                ))
+                        ))
 
             try
-                Aggregate.runAll "VerifyAll" "pack" legs
+                Aggregate.runSteps "VerifyAll" "pack" (TestPackHost.packDegree ()) steps
             finally
                 // The trailer: the rows this run did not run because they
                 // run elsewhere, each with the inputs that put it there —

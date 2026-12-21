@@ -1031,18 +1031,18 @@ let main args =
         Proc.exec "dotnet" [ "tool"; "restore" ] testDir |> Proc.ensure |> ignore
 
         // `ci`, not `install` — the lockfile is committed, so this is the
-        // reproducible form and it is the same one CI runs.
+        // reproducible form and it is the same one CI runs. Skipped when the
+        // installed tree is the one this lockfile installed last time.
         Trace.tracefn "▶ VerifyClientTier (2/4): npm ci"
+        ClientCache.npmCi npm testDir [ "--no-fund"; "--no-audit" ]
 
-        Proc.exec npm [ "ci"; "--no-fund"; "--no-audit" ] testDir
-        |> Proc.ensure
-        |> ignore
+        // `--noCache` unless nothing under src/ (nor the build files, nor the
+        // harness's restore graph) has changed since the last compile.
+        Trace.tracefn "▶ VerifyClientTier (3/4): dotnet fable -o output"
 
-        Trace.tracefn "▶ VerifyClientTier (3/4): dotnet fable -o output --noCache"
-
-        Proc.exec "dotnet" [ "fable"; "-o"; "output"; "--noCache" ] testDir
-        |> Proc.ensure
-        |> ignore
+        match ClientCache.fable (Path.getFullName ".") [ "src" ] testDir "output" with
+        | 0 -> ()
+        | code -> failwithf "VerifyClientTier: dotnet fable exited %d in %s." code testDir
 
         Trace.tracefn "▶ VerifyClientTier (4/4): node --test output/Program.js"
 
@@ -2807,6 +2807,33 @@ let main args =
                 Shell.deleteDir feedDir
                 Directory.ensure feedDir
 
+                // The closure is built ONCE, from its two roots, as `dotnet pack`
+                // would build it (Release, the throwaway version, the source
+                // revision a pack stamps); each pack then packages that build
+                // (`--no-build`) instead of re-walking the closure per project.
+                let version = sprintf "-p:Version=%s" publishedConsumerBuildVersion
+
+                for proj in publishedConsumerBuildRoots do
+                    Trace.tracefn
+                        "▶ VerifyFuaranPublishedConsumerBuild: building %s @ %s (Release)"
+                        proj
+                        publishedConsumerBuildVersion
+
+                    Proc.exec
+                        "dotnet"
+                        [
+                            "build"
+                            proj
+                            "-c"
+                            "Release"
+                            version
+                            "-p:StampSourceRevision=true"
+                            "--nologo"
+                        ]
+                        root
+                    |> Proc.ensure
+                    |> ignore
+
                 for proj in closure do
                     Trace.tracefn
                         "▶ VerifyFuaranPublishedConsumerBuild: packing %s @ %s"
@@ -2818,7 +2845,10 @@ let main args =
                         [
                             "pack"
                             proj
-                            sprintf "-p:Version=%s" publishedConsumerBuildVersion
+                            "-c"
+                            "Release"
+                            version
+                            "--no-build"
                             "-o"
                             feedDir
                             "--nologo"
