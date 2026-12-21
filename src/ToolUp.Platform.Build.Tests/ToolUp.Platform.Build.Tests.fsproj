@@ -23,12 +23,6 @@
         <!-- The template gate's stranger's-package guard,
              probed in both directions. -->
         <Compile Include="TemplateGateTests.fs" />
-        <!-- The samples gate's pure half (discovery, the Fable
-             classification, the count reconciliation), source-linked from
-             the repo root so the `VerifySamples` target and these go-red
-             proofs run one implementation. -->
-        <Compile Include="..\..\SampleGate.fs" Link="SampleGate.fs" />
-        <Compile Include="SampleGateTests.fs" />
         <!-- The ToolUp.Sdk meta-manifest drift guard. The
              reconciler is source-linked from the repo root rather than
              copied, so this test and the `GenerateSdkManifest` FAKE
@@ -66,6 +60,13 @@
              target and these go-red proofs run one implementation. Its tests
              compile after GateReadsCensusTests.fs, whose repoRoot they read. -->
         <Compile Include="..\..\GateExceptions.fs" Link="GateExceptions.fs" />
+        <!-- The samples gate's pure half (discovery, the Fable
+             classification, the count reconciliation), source-linked from
+             the repo root so the `VerifySamples` target and these go-red
+             proofs run one implementation. Compiled after GateExceptions.fs,
+             whose reader loads its exclusions record. -->
+        <Compile Include="..\..\SampleGate.fs" Link="SampleGate.fs" />
+        <Compile Include="SampleGateTests.fs" />
         <!-- The conformance-pack coverage gate. Pure file
              scanning over the checkout (api-baselines, the Contracts
              directory, the `.fs` tree), so it belongs beside the other

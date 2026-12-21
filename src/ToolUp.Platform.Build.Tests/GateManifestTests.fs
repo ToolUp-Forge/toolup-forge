@@ -647,6 +647,73 @@ let tests =
                     "the declaration outlived its leg"
             }
         ]
+
+        testList "the held-list records" [
+            test "both records stand, and the manifest's held lists are their sections" {
+                Expect.isEmpty GateManifest.recordFindings "the records stand"
+
+                match GateExceptions.load root with
+                | Ok record ->
+                    let pairs name =
+                        GateExceptions.section name record |> List.map (fun r -> r.Path, r.Reason)
+
+                    Expect.equal
+                        (GateManifest.exclusions |> List.map (fun e -> e.Project, e.Reason))
+                        (pairs GateExceptions.TestProjectsSection)
+                        "exclusions"
+
+                    Expect.equal GateManifest.notRead (pairs GateExceptions.NotReadSection) "notRead"
+
+                    Expect.equal
+                        (GateManifest.notBuilt |> List.map fst)
+                        (pairs GateExceptions.NotBuiltSection |> List.map fst)
+                        "notBuilt"
+
+                    Expect.all GateManifest.notBuilt (fun (_, why) -> why <> "") "every notBuilt row has its reason"
+                | Error e -> failtest e
+            }
+
+            test "each record names the legs that read it, and the rendered record says so" {
+                let legs = GateManifest.recordLegs () |> Map.ofList
+
+                Expect.equal
+                    legs.[GateExceptions.FileName]
+                    [ "GateReconcile"; "Platform.Build"; "ScopeLiterals" ]
+                    "gate-exceptions.json"
+
+                Expect.equal
+                    legs.[GateExceptions.SampleExclusionsFile]
+                    [ "Platform.Build"; "Samples" ]
+                    "sample-exclusions.json"
+
+                let record = GateManifest.renderGateReads ()
+
+                for path, names in GateManifest.recordLegs () do
+                    Expect.stringContains
+                        record
+                        (sprintf
+                            "{ \"path\": \"%s\", \"legs\": [ %s ] }"
+                            path
+                            (names |> List.map (sprintf "\"%s\"") |> String.concat ", "))
+                        path
+
+                    Expect.contains (GateManifest.gateReads ()) path (sprintf "%s is a gate read" path)
+            }
+
+            test "a record no row reads is a finding (go-red: the Samples leg stops declaring its record)" {
+                let rowReadsWithout =
+                    GateManifest.rowReads
+                    |> List.map (fun (row, reads) ->
+                        row, reads |> List.filter ((<>) GateExceptions.SampleExclusionsFile))
+
+                let orphaned =
+                    GateManifest.recordLegsOf rowReadsWithout
+                    |> List.filter (snd >> List.isEmpty)
+                    |> List.map fst
+
+                Expect.equal orphaned [ GateExceptions.SampleExclusionsFile ] "the record would name no leg"
+            }
+        ]
     ]
 
 [<Tests>]

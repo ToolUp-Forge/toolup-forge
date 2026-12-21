@@ -676,31 +676,27 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
     elsewhere "PublishedPackages" (LegKind.Body b.PublishedPackages) [ Site.Release ] [ Input.Network ]
 ]
 
+// ─── The held lists, read from the record ───────────────────────────
+
+/// `gate-exceptions.json` at the root of this repository: the lists below
+/// are its sections. An unreadable record leaves them empty and is reported
+/// by `recordFindings`, which the `GateReconcile` leg and `Gate --check` hold.
+let private held = GateExceptions.load __SOURCE_DIRECTORY__
+
+let private heldRows (name: string) =
+    match held with
+    | Ok record -> GateExceptions.section name record
+    | Error _ -> []
+
 /// The test projects `VerifyAll` deliberately does not run as
-/// packs, each with the runner that does run it or the input it needs. The
-/// `GateReconcile` leg is red for any test project (in the solution, or
-/// on disk under `src/`, `tests/`, `tools/`) that is neither a pack row of `rows` nor
-/// named here, and for an entry here that names nothing.
-let exclusions: Gate.Exclusion list = [
-    Gate.exclude
-        "src/ToolUp.AI.Client.Tests/ToolUp.AI.Client.Tests.fsproj"
-        "Fable-tier node:test harness, not an Expecto pack: run by the ClientTier leg of VerifyAll (VerifyClientTier) and the fable-tier CI job."
-    Gate.exclude
-        "src/ToolUp.AI.Wire.Fable.Tests/ToolUp.AI.Wire.Fable.Tests.fsproj"
-        "Fable-host twin of the wire pack, run under node:test after a Fable compile: the checks.yml fable-wire-smoke job runs it."
-    Gate.exclude
-        "src/ToolUp.AI.Wire.Tests/ToolUp.AI.Wire.Tests.fsproj"
-        "the .NET host half of the wire-layer smoke, run beside its Fable twin by the checks.yml fable-wire-smoke job."
-    Gate.exclude
-        "tests/BrowserSmoke/ToolUp.BrowserSmoke.Tests/ToolUp.BrowserSmoke.Tests.fsproj"
-        "launches real browsers (Phase 761): run by the opt-in VerifyBrowserSmoke target and its own CI job, outside the solution."
-    Gate.exclude
-        "tests/CompanionFuzz/ToolUp.Companions.Fuzz.Tests.fsproj"
-        "needs Verovio.NET's native libverovio off the local feed (not on nuget.org, so it cannot join the solution CI restores) and a host that enforces a per-child kernel memory cap; run by an operator per tests/CompanionFuzz/README.md."
-    Gate.exclude
-        "src/ToolUp.Platform.Tests.Support/ToolUp.Platform.Tests.Support.fsproj"
-        "a library, not a pack: the harness every pack of the Platform family references (the lane filter, the registration guard, the shared entry point). It holds no cases."
-]
+/// packs, each with the runner that does run it or the input it needs: the
+/// record's `GateReconcile` section. The `GateReconcile` leg is red for any
+/// test project (in the solution, or on disk under `src/`, `tests/`, `tools/`)
+/// that is neither a pack row of `rows` nor named there, and for an entry
+/// there that names nothing.
+let exclusions: Gate.Exclusion list =
+    heldRows GateExceptions.TestProjectsSection
+    |> List.map (fun r -> Gate.exclude r.Path r.Reason)
 
 /// The `checks.yml` jobs that are not rows, each with why: a lint or
 /// workflow coordination job with no driver target behind it.
@@ -1090,16 +1086,22 @@ let rowReads: (string * string list) list = [
         "perf-budgets.json"
         "proofs.json"
         "release-channel.json"
+        "sample-exclusions.json"
         "samples/PublicSite/cwv-budget.json"
         "templates/*/.config/dotnet-tools.json"
         "v1-readiness.json"
         "version-groups.json"
     ]
-    // The held counts its scan excuses: the record's `VerifyScopeLiterals` section.
+    // The test projects that are not packs, the census's settled files and
+    // unbuilt projects, and the temp-hygiene allowance: the record's
+    // `GateReconcile`, `notRead`, `notBuilt` and `TempHygiene` sections.
+    "GateReconcile", [ "gate-exceptions.json" ]
+    // The held counts its scan excuses and the blob-download callers: the
+    // record's `VerifyScopeLiterals` and `VerifyBlobDownloads` sections.
     "ScopeLiterals", [ "gate-exceptions.json" ]
     // The declared Fuaran leads it holds the floors against.
     "FuaranOneVersionPerFamily", [ "docs/platform/open-core-boundary.md" ]
-    "Samples", [ "samples/**" ]
+    "Samples", [ "sample-exclusions.json"; "samples/**" ]
     // The surface every citation resolves against.
     "SourceCitations", [ "api-baselines/**" ]
 ]
@@ -1223,43 +1225,11 @@ let ciOnly (rows: GateLeg<Lane> list) : (string * string * string list) list =
         r.Name, ciOnlyCommand r, reads |> List.distinct |> List.sortWith (fun a b -> String.CompareOrdinal(a, b)))
 
 /// Paths the census flags (a source names them) that the gate does not
-/// read, each with why. Read by the census only: a `notRead` entry never
-/// widens what the landing tooling treats as inert.
-let notRead: (string * string) list = [
-    "**/README.md",
-    "file-name literal: AffectedLaneTests, TemplateGateTests and the driver's template gates name README.md for fixtures; the READMEs the gate opens are in reads (the root README, docs/**, samples/**) or a default input (src/**)"
-    "THIRD_PARTY_NOTICES.md", "written, not read: the ThirdPartyNotices target emits it and no leg opens it"
-    "test-coverage-map.json",
-    "the coverage map: the Coverage target writes it and Select reads it to derive the affected lane's lists; no leg VerifyAll runs opens it, so a commit of the map alone is gate-inert"
-    "gate-timings.json",
-    "the gate's measured cost, written by GateTimings --record: GateReconcile reads it only to hold it against the manifest, and --record refuses to write a record that check fails, so committing a fold never flips a verdict; the stale-holder bound reads its budgets, which decide how long a run waits, never whether it passes"
-    "docs-snippets/corpus-floor.txt",
-    "read by the DocSnippets row, which the doc-snippets CI job runs and VerifyAll does not"
-    "docs-snippets/known-drift.txt",
-    "read by the DocSnippets row, which the doc-snippets CI job runs and VerifyAll does not"
-    "templates/*/global.json",
-    "named by the template gates (CI-only rows) and by AffectedLaneTests' fixture literals; no leg VerifyAll runs opens a template's own"
-    "templates/*/nuget.config",
-    "named by the template gates (CI-only rows) and by fixture literals in AffectedLaneTests and PublishedSmokeTests; no leg VerifyAll runs opens a template's own"
-    "templates/*/.gitattributes",
-    "file-name literal: dotnetDefault here names the root .gitattributes, a default input; a template's own pins its declared files' line endings in the scaffold, which no leg VerifyAll runs opens"
-    "templates/*/run.ps1",
-    "file-name literal: dotnetDefault here names the root run.ps1, a default input; a template's own is its scaffold's entry point, which no leg VerifyAll runs opens"
-    "templates/*/compose.yml", "named by tools/ToolUp.PortGuard, which is outside the solution and which no leg runs"
-    "templates/**/vite.config.mts",
-    "named by tools/ToolUp.PortGuard, which is outside the solution and which no leg runs"
-    "templates/**/launchSettings.json",
-    "named by tools/ToolUp.PortGuard, which is outside the solution and which no leg runs"
-    "templates/**/package.json",
-    "a template client's npm manifest, held to the SDK client contract and installed by the Templates row (VerifyTemplates), which the templates CI job runs and VerifyAll does not"
-    "templates/**/package-lock.json",
-    "a template client's lock file, installed by the Templates row (CI-only) when it bundles the client"
-    "templates/**/index.html", "a template client's page, held to the shell's mount id by the Templates row (CI-only)"
-    "client-styling/check-drift.ps1",
-    "run by the Templates row (VerifyTemplates), which the templates CI job runs and VerifyAll does not"
-    "client-styling/tailwind/**",
-    "the styling drift check's canonical sources, read by the Templates row (CI-only) through client-styling/check-drift.ps1"
-]
+/// read, each with why: the record's `notRead` section. Read by the census
+/// only: a `notRead` entry never widens what the landing tooling treats as
+/// inert.
+let notRead: (string * string) list =
+    heldRows GateExceptions.NotReadSection |> List.map (fun r -> r.Path, r.Reason)
 
 /// What the gate BUILDS, as the record's `builds`: the solution
 /// `verify.ps1` builds, the driver every row runs through, and each sample
@@ -1295,36 +1265,56 @@ let builds: string list = [
     "samples/ToyTreeBinding/ToyTreeBinding.fsproj"
 ]
 
-/// A test project `exclusions` names, with the reason it gives there: one
-/// statement of why the gate leaves it alone, not two.
-let private excludedPack (project: string) =
-    match exclusions |> List.tryFind (fun e -> e.Project = project) with
-    | Some e -> project, e.Reason
-    | None -> failwithf "notBuilt cites `%s`, which `exclusions` does not name" project
-
 /// The projects the gate deliberately does not build, each with why: a path
-/// or a glob in the record's grammar (`specCovers`). Read by the landing
-/// tooling's coverage check, which refuses a landing into this repository
-/// while a tracked project is neither built nor named here.
-let notBuilt: (string * string) list = [
-    "docs-snippets/ToolUp.DocSnippets.fsproj",
-    "built and run by the DocSnippets row, which the doc-snippets CI job runs and VerifyAll does not"
-    excludedPack "tests/BrowserSmoke/ToolUp.BrowserSmoke.Tests/ToolUp.BrowserSmoke.Tests.fsproj"
-    "tests/BrowserSmoke/fixture/BrowserSmokeFixture.fsproj",
-    "the browser-smoke fixture, transpiled with Fable and bundled by the BrowserSmoke row, which the browser-smoke CI job runs and VerifyAll does not"
-    excludedPack "tests/CompanionFuzz/ToolUp.Companions.Fuzz.Tests.fsproj"
-    "templates/**",
-    "the `dotnet new` scaffolds and the SAFER template pack: the Templates, PackagedModuleTemplate and DataPlatformTemplate rows build the scaffolds against gate-version packages in the templates CI job, which VerifyAll does not run, the standalone solutions among them build only once instantiated, and the content-only pack (templates/safer-pack) is packed by the PackTemplates target"
-    "tools/ToolUp.DeadCode/ToolUp.DeadCode.fsproj",
-    "the dead-code report, run on demand by the DeadCodeReport target; outside the solution, and no leg runs it"
-    "tools/ToolUp.PortGuard/ToolUp.PortGuard.fsproj",
-    "the port-clash check run before a template is instantiated; outside the solution, and no leg runs it"
-    "dev/remoting-harness/ToolUp.Remoting.Harness.fsproj",
-    "a private development harness with its own solution, run by hand; it is not packed and no leg builds it"
-    "probes/EntraDirectory.Probe/EntraDirectory.Probe.fsproj",
-    "a probe run by hand against a live directory service with the developer's own credential; no leg builds it"
-    "proofs/oracle/custard/Custard.fsproj",
-    "the project file the proof extraction writes beside the extracted modules, committed as written and held byte-for-byte by proofs/check.ps1; the gate compiles the same sources through proofs/oracle/ToolUp.Remoting.Proofs.Oracle.fsproj, which the solution's test packs reference"
+/// or a glob in the record's grammar (`specCovers`), from the record's
+/// `notBuilt` section. A row naming a test project `exclusions` names leaves
+/// its reason out and takes that one: one statement of why the gate leaves
+/// it alone, not two. Read by the landing tooling's coverage check, which
+/// refuses a landing into this repository while a tracked project is neither
+/// built nor named here.
+let notBuilt: (string * string) list =
+    heldRows GateExceptions.NotBuiltSection
+    |> List.map (fun r ->
+        match r.Reason, exclusions |> List.tryFind (fun e -> e.Project = r.Path) with
+        | "", Some e -> r.Path, e.Reason
+        | reason, _ -> r.Path, reason)
+
+/// The held-list records, each with the rows whose `rowReads` name it: the
+/// legs a landing that changes only that record owes, rendered as the
+/// record's `records`.
+let records = [ GateExceptions.FileName; GateExceptions.SampleExclusionsFile ]
+
+/// Each record of `records` with the keys of `reads` that name it, sorted.
+let recordLegsOf (reads: (string * string list) list) : (string * string list) list =
+    records
+    |> List.map (fun record ->
+        record,
+        reads
+        |> List.filter (fun (_, specs) -> specs |> List.exists (fun s -> specCovers s record))
+        |> List.map fst
+        |> List.sortWith (fun a b -> String.CompareOrdinal(a, b)))
+
+let recordLegs () = recordLegsOf rowReads
+
+/// Why the held-list records cannot stand: one that does not read (it is
+/// missing, is not JSON, or a section or row is malformed, each naming the
+/// file and the row), and a `notBuilt` row that leaves its reason out without
+/// naming a test project `exclusions` names. Empty when both stand.
+let recordFindings: string list = [
+    match held with
+    | Error e -> yield e
+    | Ok _ -> ()
+    match GateExceptions.loadSampleExclusions __SOURCE_DIRECTORY__ with
+    | Error e -> yield e
+    | Ok _ -> ()
+    for path, reason in notBuilt do
+        if reason = "" then
+            yield
+                sprintf
+                    "%s: notBuilt row `%s` has no `reason` and names no %s project to take one from"
+                    GateExceptions.FileName
+                    path
+                    GateExceptions.TestProjectsSection
 ]
 
 /// The record's `reads`: the union of the step and row declarations, each
@@ -1531,7 +1521,7 @@ let private jsonString (s: string) =
 
 /// Why the record exists, as its `_` member says it.
 let private gateReadsNote =
-    "GENERATED by `dotnet run --project Build.fsproj -- Gate --render` from GateManifest.fs (stepReads, rowReads, notRead, ciOnlyReads, proseCovers, the prose lane's rows and lists, builds, notBuilt); do not edit by hand. reads: the non-code files the gate verify.ps1 runs reads beyond the .NET default (sources, tests, proofs, build and project files, the formatter configuration, the gate script); a commit touching nothing in the union is gate-inert. Checked by GateReadsCensusTests. ciOnly: the checks only CI runs, which a landing on the local gate (verify.ps1) does not run: one leg per manifest row whose sites name a CI job and not the local gate (a release-only row and a row with no site are not legs, since no CI job runs them), each with the command that runs it locally and the files it reads beyond what every gate compiles (ciOnlyReads; a leg with no declaration reads **, so every landing names it until one is declared). A CI job that arms what the local gate leaves pending on a row the local gate runs (postgres-live, cloud-parity) is not a leg: its row is local. Each notRead entry whose reason says a CI job reads it is covered by some leg's reads. No row sweeps the whole tracked set: the publication-boundary sweep reads docs/**, samples/** and the root README, CONTRIBUTING and SECURITY, so it records those rather than **. builds: what the gate builds (the solution, the driver, and each sample the Samples leg builds); notBuilt: each tracked project it deliberately does not build, with why. Checked by GateReadsCensusTests against every tracked project. lanes: each lane narrower than the full one that can stand for a change, with the env that selects it, the reads entries it covers and the units it runs (<row>/<list> for a list of a Platform-family pack, a bare row name for a row run whole); a change is the lane's when no path is a .NET default input or under a reads entry the lane does not cover. Informational until the landing tooling admits a selected lane under a declared policy; the full lane is the gate. landingAnnouncements: false, because this repository's origin is public and takes no landing-announcement refs."
+    "GENERATED by `dotnet run --project Build.fsproj -- Gate --render` from GateManifest.fs (stepReads, rowReads, ciOnlyReads, proseCovers, the prose lane's rows and lists, builds) and from gate-exceptions.json (notRead, notBuilt); do not edit by hand. reads: the non-code files the gate verify.ps1 runs reads beyond the .NET default (sources, tests, proofs, build and project files, the formatter configuration, the gate script); a commit touching nothing in the union is gate-inert. Checked by GateReadsCensusTests. ciOnly: the checks only CI runs, which a landing on the local gate (verify.ps1) does not run: one leg per manifest row whose sites name a CI job and not the local gate (a release-only row and a row with no site are not legs, since no CI job runs them), each with the command that runs it locally and the files it reads beyond what every gate compiles (ciOnlyReads; a leg with no declaration reads **, so every landing names it until one is declared). A CI job that arms what the local gate leaves pending on a row the local gate runs (postgres-live, cloud-parity) is not a leg: its row is local. Each notRead entry whose reason says a CI job reads it is covered by some leg's reads. No row sweeps the whole tracked set: the publication-boundary sweep reads docs/**, samples/** and the root README, CONTRIBUTING and SECURITY, so it records those rather than **. builds: what the gate builds (the solution, the driver, and each sample the Samples leg builds); notBuilt: each tracked project it deliberately does not build, with why. Checked by GateReadsCensusTests against every tracked project. lanes: each lane narrower than the full one that can stand for a change, with the env that selects it, the reads entries it covers and the units it runs (<row>/<list> for a list of a Platform-family pack, a bare row name for a row run whole); a change is the lane's when no path is a .NET default input or under a reads entry the lane does not cover. Informational until the landing tooling admits a selected lane under a declared policy; the full lane is the gate. records: each hand-kept record of the gate's held lists, with the legs that read it (the rows whose declared reads name it): a change to the record alone is checked by those legs, and no other leg's verdict can move. landingAnnouncements: false, because this repository's origin is public and takes no landing-announcement refs."
 
 /// Does this repository take landing announcements? A landing tool that
 /// announces an in-flight landing does so by publishing a ref on the
@@ -1541,8 +1531,14 @@ let private gateReadsNote =
 let landingAnnouncements = false
 
 /// The record's text over `rows`, as `Gate --render` writes it for the
-/// manifest's own rows.
+/// manifest's own rows. Refused while a held-list record does not stand.
 let renderGateReadsOf (rows: GateLeg<Lane> list) : string =
+    if not recordFindings.IsEmpty then
+        failwithf
+            "%s is not rendered over a record that does not stand: %s"
+            GateReadsFile
+            (String.concat "; " recordFindings)
+
     let paths (ps: string list) =
         ps |> List.map (fun p -> "    " + jsonString p) |> String.concat ",\n"
 
@@ -1591,6 +1587,15 @@ let renderGateReadsOf (rows: GateLeg<Lane> list) : string =
         |> String.concat ",\n"
         "      ]"
         "    }"
+        "  ],"
+        "  \"records\": ["
+        recordLegs ()
+        |> List.map (fun (record, legs) ->
+            sprintf
+                "    { \"path\": %s, \"legs\": [ %s ] }"
+                (jsonString record)
+                (legs |> List.map jsonString |> String.concat ", "))
+        |> String.concat ",\n"
         "  ],"
         "  \"builds\": ["
         paths builds
@@ -1648,12 +1653,20 @@ let gateReadsFindings (rows: GateLeg<Lane> list) (recordText: string option) : s
 
     yield! proseFindings rows
 
+    for record, legs in recordLegs () do
+        if List.isEmpty legs then
+            sprintf "the record %s is read by no row's rowReads, so a change to it would name no leg" record
+
+    yield! recordFindings
+
     match recordText with
     | None -> sprintf "%s is absent; `Gate --render` writes it" GateReadsFile
+    | Some _ when not recordFindings.IsEmpty -> ()
     | Some text when text.Replace("\r\n", "\n") <> renderGateReads () ->
         sprintf
-            "%s is not the render of GateManifest.fs (stepReads, rowReads, notRead, ciOnlyReads, builds, notBuilt)"
+            "%s is not the render of GateManifest.fs (stepReads, rowReads, ciOnlyReads, builds) and %s (notRead, notBuilt)"
             GateReadsFile
+            GateExceptions.FileName
     | Some _ -> ()
 ]
 
