@@ -272,20 +272,12 @@ module Scratch =
 /// Each skip is keyed on the bytes its step reads, recorded only after the
 /// step succeeded, and checked in full before it is taken; anything the key
 /// cannot account for (a missing stamp, a missing file, an edit) is a miss,
-/// and a miss runs the step exactly as before. `TOOLUP_GATE_CLEAN_CACHE`
-/// set to anything but `0` / `false` makes every check a miss.
+/// and a miss runs the step exactly as before. Setting `cleanRequested`
+/// makes every check a miss.
 module internal ClientCache =
 
-    /// The variable that turns every skip off.
-    [<Literal>]
-    let CleanVariable = "TOOLUP_GATE_CLEAN_CACHE"
-
-    let private cleanRequested () =
-        match Environment.GetEnvironmentVariable CleanVariable with
-        | null
-        | ""
-        | "0" -> false
-        | value -> not (String.Equals(value, "false", StringComparison.OrdinalIgnoreCase))
+    /// Set by the build script when cache skips are disabled for this run.
+    let mutable cleanRequested = false
 
     let private hex (bytes: byte[]) =
         Convert.ToHexString(bytes).ToLowerInvariant()
@@ -337,7 +329,7 @@ module internal ClientCache =
                 None
 
         let hit =
-            not (cleanRequested ())
+            not cleanRequested
             && IO.File.Exists stamp
             && current () = Some(IO.File.ReadAllText stamp)
 
@@ -415,7 +407,7 @@ module internal ClientCache =
         let before = fableInputs repoRoot roots dir
 
         let hit =
-            not (cleanRequested ())
+            not cleanRequested
             && IO.File.Exists stamp
             && before = Some(IO.File.ReadAllText stamp)
 
@@ -2336,18 +2328,17 @@ module internal TestPackHost =
             | _ -> resolveTargetPath project)
         |> Map.ofList
 
+    /// Optional degree override set by the build script; `1` is the sequential
+    /// run with each pack's output streamed live.
+    let mutable configuredPackDegree: int option = None
+
     /// How many packs `VerifyAll` runs at once: half the logical
-    /// processors, at least one and at most four. `TOOLUP_GATE_JOBS`, a
-    /// positive whole number, overrides it; `1` is the sequential run with
-    /// each pack's output streamed live.
+    /// processors, at least one and at most four, unless `configuredPackDegree`
+    /// overrides it.
     let packDegree () : int =
-        match Environment.GetEnvironmentVariable "TOOLUP_GATE_JOBS" with
-        | null
-        | "" -> min 4 (max 1 (Environment.ProcessorCount / 2))
-        | value ->
-            match Int32.TryParse value with
-            | true, n when n > 0 -> n
-            | _ -> failwithf "VerifyAll: TOOLUP_GATE_JOBS takes a positive whole number; got '%s'." value
+        match configuredPackDegree with
+        | Some n when n > 0 -> n
+        | _ -> min 4 (max 1 (Environment.ProcessorCount / 2))
 
     /// What a pack must not share with a pack running beside it: a browser,
     /// and each variable it declares that is SET in this environment (a

@@ -5495,6 +5495,22 @@ let main args =
                                 (String.concat "; " errors))
 
 
+    ClientCache.cleanRequested <-
+        match System.Environment.GetEnvironmentVariable "TOOLUP_GATE_CLEAN_CACHE" with
+        | null
+        | ""
+        | "0" -> false
+        | value -> not (System.String.Equals(value, "false", System.StringComparison.OrdinalIgnoreCase))
+
+    TestPackHost.configuredPackDegree <-
+        match System.Environment.GetEnvironmentVariable "TOOLUP_GATE_JOBS" with
+        | null
+        | "" -> None
+        | value ->
+            match System.Int32.TryParse value with
+            | true, n when n > 0 -> Some n
+            | _ -> failwithf "VerifyAll: TOOLUP_GATE_JOBS takes a positive whole number; got '%s'." value
+
     // `VerifyAll` serialises itself machine-wide, per repository:
     // a named OS mutex keyed on `git rev-parse --git-common-dir`, so every
     // worktree of this clone contends for ONE gate and a second run waits
