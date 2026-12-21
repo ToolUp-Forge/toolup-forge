@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "8.24",
+  "profileVersion": "8.25",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -4105,7 +4105,7 @@
       "kind": "round-trip",
       "file": "profile-server-app-host/knowledge-store-postgres.json",
       "sha256": "131cb6e837e968011df98e3138d224024e9db0d98c2343edf9aea059dea612ee",
-      "description": "A composition selecting the unified PostgreSQL + pgvector knowledge store via slot:knowledgeStore and knob:KnowledgeStoreBackend=Postgres (8.24, sections P2.3, P2.5, P9.3): demands relationalStore (PostgreSQL + pgvector) carried by TOOLUP_KNOWLEDGE_STORE_SCHEMA and TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE, satisfying multi-replica RAG and knowledge-base startup validators with zero Redis dependency."
+      "description": "A composition selecting the unified PostgreSQL + pgvector knowledge store via slot:knowledgeStore and knob:KnowledgeStoreBackend=Postgres (8.25, sections P2.3, P2.5, P9.3): demands relationalStore (PostgreSQL + pgvector) carried by TOOLUP_KNOWLEDGE_STORE_SCHEMA and TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE, satisfying multi-replica RAG and knowledge-base startup validators with zero Redis dependency."
     }
   ]
 }

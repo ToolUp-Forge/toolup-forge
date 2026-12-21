@@ -47,6 +47,7 @@ type Bodies = {
     DocSnippets: unit -> Verdict
     SourceCitations: unit -> Verdict
     BlobResultsChecked: unit -> Verdict
+    RawControlBytes: unit -> Verdict
     Templates: unit -> Verdict
     PackagedModuleTemplate: unit -> Verdict
     DataPlatformTemplate: unit -> Verdict
@@ -78,6 +79,7 @@ let unbound: Bodies =
         DocSnippets = unboundBody
         SourceCitations = unboundBody
         BlobResultsChecked = unboundBody
+        RawControlBytes = unboundBody
         Templates = unboundBody
         PackagedModuleTemplate = unboundBody
         DataPlatformTemplate = unboundBody
@@ -87,10 +89,39 @@ let unbound: Bodies =
         PublishedPackages = unboundBody
     }
 
-/// The job `VerifyAll` runs under in `checks.yml`; `ciFloor` counts the
-/// rows it runs, which is CI's `EXPECTED_PACKS`.
+/// The required-check aggregator job in `checks.yml` that depends on every
+/// parallel `VerifyAll` subset job.
 [<Literal>]
 let VerifyAllJob = "verify-all"
+
+/// The fast pre-check job in `checks.yml` that skips re-running on `push` to
+/// `main` when a green branch run already covered the exact git tree.
+[<Literal>]
+let GateCheckJob = "gate-check"
+
+/// The four parallel `VerifyAll` subset jobs in `checks.yml`. Together their
+/// rows partition the `Local` full lane; each job's `EXPECTED_PACKS` floor is
+/// `Gate.ciFloor <job> manifest`.
+[<Literal>]
+let VerifyPlatformJob = "verify-platform"
+
+[<Literal>]
+let VerifyPacksJob = "verify-packs"
+
+[<Literal>]
+let VerifySamplesJob = "verify-samples"
+
+[<Literal>]
+let VerifyCobuildJob = "verify-cobuild"
+
+/// Each parallel `VerifyAll` CI job paired with the `--subset` name it passes
+/// to `VerifyAll`. Every `Local` full-lane row belongs to exactly one job.
+let verifyAllSubsetJobs: (string * string) list = [
+    VerifyPlatformJob, "platform"
+    VerifyPacksJob, "packs"
+    VerifySamplesJob, "samples"
+    VerifyCobuildJob, "cobuild"
+]
 
 /// The job that arms `TOOLUP_TEST_POSTGRES` against a PostgreSQL service and
 /// runs the Postgres lists of the packs that read it.
@@ -105,7 +136,7 @@ let private everyLane = set [ Lane.Pure; Lane.Fast; Lane.Affected; Lane.Full ]
 /// network is the opposite of that lane's claim.
 let private readingLanes = set [ Lane.Fast; Lane.Affected; Lane.Full ]
 
-let private local = set [ Site.Local; Site.Ci VerifyAllJob ]
+let private local = set [ Site.Local; Site.Ci VerifyPacksJob ]
 
 let private minutes (m: float) = Some(TimeSpan.FromMinutes m)
 let private seconds (s: float) = Some(TimeSpan.FromSeconds s)
@@ -173,6 +204,14 @@ let private prose (row: GateLeg<Lane>) = {
 let private also (site: Site) (row: GateLeg<Lane>) = {
     row with
         Where = Set.add site row.Where
+}
+
+/// Move a `Local` row from the default `verify-packs` CI subset job onto one
+/// of the other parallel `VerifyAll` subset jobs, keeping `Site.Local` and any
+/// additional CI sites intact.
+let private onVerifyJob (job: string) (row: GateLeg<Lane>) = {
+    row with
+        Where = row.Where |> Set.remove (Site.Ci VerifyPacksJob) |> Set.add (Site.Ci job)
 }
 
 let private env (names: string list) = names |> List.map Input.Env
@@ -304,6 +343,7 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
         ([ Input.Tree; Input.Git; Input.Docker ] @ platformEnv)
     |> seed (minutes 15.)
     |> prose
+    |> onVerifyJob VerifyPlatformJob
     // The `postgres-live` job runs its Postgres lists against a real database.
     |> also (Site.Ci PostgresLiveJob)
     // The Platform pack partitioned by server part: each part's pack holds the
@@ -509,11 +549,13 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
     leg "ClientTier" b.ClientTier readingLanes [ Input.Tree; Input.Node ]
     |> seed (minutes 1.5)
     |> floor' (Floor.AtLeast 100)
+    |> onVerifyJob VerifyCobuildJob
     |> also (Site.Ci "fable-tier")
     |> preflight
     // Every sample builds; the Fable ones transpile in the full lane only.
     leg "Samples" b.Samples readingLanes [ Input.Tree; Input.Node ]
     |> seed (minutes 10.)
+    |> onVerifyJob VerifySamplesJob
     leg "Analyzers" b.Analyzers readingLanes [ Input.Tree; Input.Git ]
     |> seed (seconds 6.)
     |> preflight
@@ -525,6 +567,10 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
     leg "DeprecatedNavGroupFallback" b.DeprecatedNavGroupFallback readingLanes [ Input.Tree ]
     |> seed (seconds 2.)
     |> preflight
+    // The floors beside the published Fuaran.UI, and every solution project's
+    // restore graph (its `obj/project.assets.json`, which the solution build
+    // that precedes `VerifyAll` in every lane writes): the same body as the
+    // `VerifyFuaranOneVersionPerFamily` target.
     leg "FuaranOneVersionPerFamily" b.FuaranOneVersionPerFamily readingLanes [ Input.Tree ]
     |> preflight
     |> prose
@@ -535,6 +581,7 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
         Input.Node
         Input.Network
     ]
+    |> onVerifyJob VerifyCobuildJob
     // Restores every Fuaran pin from nuget.org and binds each resolved Fuaran
     // package's type and member references against the resolved Fuaran
     // assemblies: a pin move is gated here, in the full lane.
@@ -551,6 +598,12 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
     |> preflight
     leg "BlobResultsChecked" b.BlobResultsChecked readingLanes [ Input.Tree ]
     |> seed (seconds 1.)
+    |> also (Site.Ci "source-citations")
+    |> preflight
+    // A raw control byte in a tracked `.fs` / `.fsx` / `.fsproj` / `.props` /
+    // `.md` / `.json` file: the escape in a literal compiles to the same string.
+    leg "RawControlBytes" b.RawControlBytes readingLanes [ Input.Tree ]
+    |> seed (seconds 2.)
     |> also (Site.Ci "source-citations")
     |> preflight
 
@@ -649,13 +702,17 @@ let exclusions: Gate.Exclusion list = [
         "a library, not a pack: the harness every pack of the Platform family references (the lane filter, the registration guard, the shared entry point). It holds no cases."
 ]
 
-/// The `checks.yml` jobs that are not rows, each with why: a lint with no
-/// driver target behind it.
+/// The `checks.yml` jobs that are not rows, each with why: a lint or
+/// workflow coordination job with no driver target behind it.
 let ciOnlyJobs: (string * string) list = [
+    GateCheckJob,
+    "skips re-running on push to main when a green branch run already covered the exact git tree; no driver target"
     "spdx-headers", "a shell lint over the Fable-packed sources' headers; no driver target"
     "fantomas", "the formatter's own `--check`, which `verify.ps1` also runs"
     "dco", "a commit-message lint; PR only, since direct-to-main is this repo's integration path"
-    "coverage-map", "commits the coverage map `verify-all` records on the weekly schedule; no driver target"
+    VerifyAllJob,
+    "aggregates the parallel verify-platform, verify-packs, verify-samples and verify-cobuild jobs under one required status check"
+    "coverage-map", "commits the coverage map `verify-platform` records on the weekly schedule; no driver target"
 ]
 
 /// What a job's "Gates?" column says when it is not simply `yes`.
@@ -704,12 +761,30 @@ let jobsOf (row: GateLeg<Lane>) =
         | Site.Local
         | Site.Release -> None)
 
-/// The text a workflow job that runs `row` must carry: `VerifyAll` for the
-/// rows `VerifyAll` runs, else the row's own target, `Gate --run <Name>`,
-/// the script path or the pack's project path.
+/// The named `VerifyAll` row subsets, derived from the manifest's CI sites:
+/// one subset per parallel `VerifyAll` job, holding the `Local` full-lane
+/// rows whose `Where` carries that job.
+let verifyAllSubsets (rows: GateLeg<Lane> list) : (string * string list) list =
+    verifyAllSubsetJobs
+    |> List.map (fun (job, subset) ->
+        let names =
+            localRows rows
+            |> List.filter (fun r -> Set.contains (Site.Ci job) r.Where)
+            |> List.map _.Name
+
+        subset, names)
+
+/// The manifest's `EXPECTED_PACKS` floor for each parallel `VerifyAll` job.
+let verifyAllJobFloors (rows: GateLeg<Lane> list) : (string * int) list =
+    verifyAllSubsetJobs |> List.map (fun (job, _) -> job, Gate.ciFloor job rows)
+
+/// The text a workflow job that runs `row` must carry: `VerifyAll --subset <name>`
+/// for the parallel `VerifyAll` subset jobs, else the row's own target,
+/// `Gate --run <Name>`, the script path or the pack's project path.
 let runTokens (job: string) (row: GateLeg<Lane>) : string list = [
-    if job = VerifyAllJob && Set.contains Site.Local row.Where then
-        "VerifyAll"
+    match verifyAllSubsetJobs |> List.tryFind (fst >> (=) job) with
+    | Some(_, subset) when Set.contains Site.Local row.Where -> sprintf "VerifyAll --subset %s" subset
+    | _ -> ()
 
     "Gate --run " + row.Name
 
@@ -733,14 +808,68 @@ let jobIds (workflowText: string) : string list =
 
 let private expectedPacks = Regex(@"EXPECTED_PACKS:\s*(\d+)")
 
-/// The `EXPECTED_PACKS` value a `checks.yml` text declares, if one.
-let readExpectedPacks (workflowText: string) : int option =
-    let m = expectedPacks.Match workflowText
-    if m.Success then Some(int m.Groups[1].Value) else None
+/// The `EXPECTED_PACKS` value declared inside one named job block of a
+/// `checks.yml` text, if present.
+let readJobExpectedPacks (job: string) (workflowText: string) : int option =
+    let lines = workflowText.Replace("\r\n", "\n").Split('\n') |> Array.toList
 
-/// The workflow text with `EXPECTED_PACKS` set to the manifest's floor.
-let renderExpectedPacks (floor: int) (workflowText: string) : string =
-    expectedPacks.Replace(workflowText, sprintf "EXPECTED_PACKS: %d" floor, 1)
+    let rec scan inJobs inTarget remaining =
+        match remaining with
+        | [] -> None
+        | (line: string) :: rest ->
+            if not inJobs then
+                scan (line.TrimEnd() = "jobs:") false rest
+            else
+                let m = jobLine.Match line
+
+                if m.Success then
+                    let id = m.Groups["id"].Value
+
+                    if id = job then scan true true rest
+                    elif inTarget then None
+                    else scan true false rest
+                elif inTarget then
+                    let em = expectedPacks.Match line
+
+                    if em.Success then
+                        Some(int em.Groups[1].Value)
+                    else
+                        scan true true rest
+                else
+                    scan true false rest
+
+    scan false false lines
+
+/// Rewrite the `EXPECTED_PACKS` line inside each named job block in
+/// `workflowText` to its manifest floor.
+let renderJobExpectedPacks (floors: (string * int) list) (workflowText: string) : string =
+    let floorMap = Map.ofList floors
+    let crlf = workflowText.Contains "\r\n"
+    let lines = workflowText.Replace("\r\n", "\n").Split('\n')
+    let mutable inJobs = false
+    let mutable currentJob: string option = None
+
+    let updated =
+        lines
+        |> Array.map (fun line ->
+            if not inJobs then
+                if line.TrimEnd() = "jobs:" then
+                    inJobs <- true
+
+                line
+            else
+                let m = jobLine.Match line
+
+                if m.Success then
+                    currentJob <- Some m.Groups["id"].Value
+                    line
+                else
+                    match currentJob |> Option.bind (fun j -> Map.tryFind j floorMap) with
+                    | Some floor when expectedPacks.IsMatch line ->
+                        expectedPacks.Replace(line, sprintf "EXPECTED_PACKS: %d" floor, 1)
+                    | _ -> line)
+
+    String.concat (if crlf then "\r\n" else "\n") updated
 
 // ─── The CI table in CLAUDE.md ───────────────────────────────────────
 
@@ -802,13 +931,14 @@ let ciTable (jobs: string list) (rows: GateLeg<Lane> list) : string list =
             | [], None -> sprintf "| `%s` | — (NOT IN THE MANIFEST) | — | %s |" job (note job)
             | mine, _ ->
                 let names =
-                    if job = VerifyAllJob then
+                    match verifyAllSubsetJobs |> List.tryFind (fst >> (=) job) with
+                    | Some(_, subset) ->
                         sprintf
-                            "%d rows, every `Local` row of the full lane: %s"
+                            "%d row(s) (`VerifyAll --subset %s`): %s"
                             mine.Length
+                            subset
                             (mine |> List.map _.Name |> String.concat ", ")
-                    else
-                        mine |> List.map _.Name |> String.concat ", "
+                    | None -> mine |> List.map _.Name |> String.concat ", "
 
                 let reads = mine |> List.collect _.Reads |> List.distinct
                 sprintf "| `%s` | %s | %s | %s |" job names (readsCell reads) (note job)

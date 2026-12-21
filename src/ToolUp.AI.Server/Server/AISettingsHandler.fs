@@ -569,9 +569,10 @@ let aiSettingsApi (factory: IAIProviderFactory) (providerProfile: IProviderProfi
                 // choice, not a team-configuration change. Only the model
                 // choice is user-editable.
                 withScope (fun scope -> async {
-                    // Validate the model against ANY wired
-                    // platform descriptor's models (not just the singular
-                    // one). The UI's provider+model picker pairs
+                    // A model no wired platform descriptor lists is
+                    // kept with a warning, never refused: providers serve
+                    // models released after the build. The UI's
+                    // provider+model picker pairs
                     // `SetPlatformProviderOverride` with this call when
                     // the user switches provider, so the model belongs
                     // to whichever provider the user just chose. `None`
@@ -581,14 +582,15 @@ let aiSettingsApi (factory: IAIProviderFactory) (providerProfile: IProviderProfi
                         | None, _ -> Ok()
                         | Some _, [] -> Error "This deployment has no platform-configured AI provider."
                         | Some m, descriptors ->
-                            let isKnown =
+                            let isListed =
                                 descriptors
                                 |> List.exists (fun d -> d.SupportedModels |> List.contains m || m = d.DefaultModel)
 
-                            if isKnown then
-                                Ok()
-                            else
-                                Error $"Model '{m}' is not supported by any configured platform provider."
+                            if not isListed then
+                                logger.Warn
+                                    $"AI settings: platform model override '{m}' is not listed by any configured platform provider; it is used as configured scope={scope.Container}"
+
+                            Ok()
 
                     match validates with
                     | Error e -> return Error e

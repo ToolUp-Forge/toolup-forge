@@ -545,7 +545,7 @@ type Observability = {
     /// kicks in.
     MetricsSink: MetricsSinkConfig
     /// Opt-in periodic probe-state tracker. Default
-    /// `false`. When `true`, `HealthStateTracker`
+    /// `FeatureMode.Disabled`. When `FeatureMode.Enabled`, `HealthStateTracker`
     /// `BackgroundService` polls every registered `IHealthCheck` once
     /// per minute (wall-clock-aligned, matching `JobScheduler`'s
     /// cadence) and emits a `HealthStateChanged` audit event when a
@@ -555,7 +555,7 @@ type Observability = {
     /// not noise. Disabled by default because the audit trail is
     /// optional infrastructure and the tick cost (one parallel probe
     /// fan-out per minute) is non-zero.
-    HealthStateTracking: bool
+    HealthStateTracking: FeatureMode
     /// Phase 178 — opt-in alert-rule / threshold engine. Default
     /// `AlertRule.none` (empty). Each rule watches a metric or health
     /// probe and delivers a notification when its `ThresholdCondition`
@@ -847,6 +847,12 @@ type ServerConfig = {
     /// verifier at compose time by `ToolUp.ArtefactSigning`'s resolver
     /// (symmetric key material via `ISecretStore`, never plaintext config).
     ModuleBindingTrust: ModuleBindingTrustConfig
+    /// Live composition hot-swap gate. `FeatureMode.Disabled` (default) makes
+    /// `CompositionHotSwap.swap` refuse every swap, so a deployment that does not
+    /// enable it is unchanged (GP 11 / GP 13). `FeatureMode.Enabled` lets a swap
+    /// replace a declared composed component at runtime. Env var
+    /// `TOOLUP_COMPOSITION_HOT_SWAP`.
+    CompositionHotSwap: FeatureMode
     /// Phase 877 — see `SecurityPosture`.
     SecurityPosture: SecurityPosture
     /// Phase 877 — see `RiskAcknowledgements`.

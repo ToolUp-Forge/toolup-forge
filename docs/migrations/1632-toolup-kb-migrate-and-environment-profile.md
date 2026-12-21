@@ -1,8 +1,8 @@
 # Migration — Phase 1632: `toolup kb migrate` CLI verb and `spec/` environment-profile registration for `ToolUp.KnowledgeStores.Postgres`
 
-> **Valid as of SDK 0.54.0 and `server-app-host` 8.24.** This page records the release it shipped in; it is not rewritten as the API moves.
+> **Valid as of SDK 0.54.0 and `server-app-host` 8.25.** This page records the release it shipped in; it is not rewritten as the API moves.
 
-**Status:** additive. Existing blob and split-Postgres deployments continue to run unchanged until they adopt `ToolUp.KnowledgeStores.Postgres` or run `toolup kb migrate`. The composition profile moves additively from `server-app-host` 8.23 to `8.24`.
+**Status:** additive. Existing blob and split-Postgres deployments continue to run unchanged until they adopt `ToolUp.KnowledgeStores.Postgres` or run `toolup kb migrate`. The composition profile moves additively from `server-app-host` 8.24 to `8.25`.
 
 **Affected:** deployments migrating live Knowledge Base catalogs (`knowledge/index.json`), version ledgers (`versions.json`), narratives (`PersistentNarrativeStore`), and optional split-Postgres RAG tables (`toolup_rag_chunks` + `toolup_rag_fulltext`) into `ToolUp.KnowledgeStores.Postgres`; declarative hosts reading `spec/environment-profile.json`, `spec/registry.json`, and `spec/surface-binding.json`.
 
@@ -19,7 +19,7 @@
   - `TOOLUP_KNOWLEDGE_STORE_SCHEMA` (`auto-migrate`, default, or `verify-only`; read by `KnowledgeSchemaMode.fromSetting`).
   - `TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE` (`halfvec`, default, or `vector`; read by `KnowledgeStoreSettings.embeddingStorageFromSetting`).
   - Unrecognised values refuse startup by name.
-- **Composition and environment profile (`server-app-host` 8.24, format `0.2`).**
+- **Composition and environment profile (`server-app-host` 8.25, format `0.2`).**
   - `spec/registry.json` and `spec/surface-binding.json` register `companionSelection.slot` token `knowledgeStore` (bound to `IKnowledgeCatalogStore`) and `configKnob.key` `KnowledgeStoreBackend` (`Blob`, default, or `Postgres`, bound to `KnowledgeStoresCompose.withPostgresKnowledgeStores`).
   - `spec/environment-profile.json` and `spec/composition-profile.md` register both config keys, declare the PostgreSQL + `pgvector` `relationalStore` demand selected by `knob:KnowledgeStoreBackend=Postgres` (carried by `TOOLUP_KNOWLEDGE_STORE_SCHEMA` and `TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE`), and record the Redis-free multi-replica rule (`ReplicaCount > 1` RAG and Knowledge Base startup validators are satisfied on PostgreSQL + `pgvector` alone with zero Redis dependency).
 

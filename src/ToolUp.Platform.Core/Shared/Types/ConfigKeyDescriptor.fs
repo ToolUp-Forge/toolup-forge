@@ -733,6 +733,8 @@ module Names =
     [<Literal>]
     let configDriftDetection = "TOOLUP_CONFIG_DRIFT_DETECTION"
 
+    let compositionHotSwap = "TOOLUP_COMPOSITION_HOT_SWAP"
+
     [<Literal>]
     let rateLimiter = "TOOLUP_RATE_LIMITER"
 
@@ -1941,6 +1943,15 @@ let keys: ConfigKey list = [
     {
         EnvVar = Names.configDriftDetection
         Description = "Enables startup detection of drift between persisted config and the composed defaults."
+        Kind = ConfigKeyKind.EnumKey(enabledDisabledChoices, Direction.Protective, Some "disabled")
+        IsSecret = false
+        Category = "Platform subsystems"
+        Seal = SealPosture.SealValue
+    }
+    {
+        EnvVar = Names.compositionHotSwap
+        Description =
+            "Lets a running composition replace a declared component without a redeploy; disabled refuses every swap."
         Kind = ConfigKeyKind.EnumKey(enabledDisabledChoices, Direction.Protective, Some "disabled")
         IsSecret = false
         Category = "Platform subsystems"
@@ -3698,6 +3709,7 @@ let manifestBindable: Set<string> =
         Names.blobStorage
         Names.columnMapping
         Names.computeBudget
+        Names.compositionHotSwap
         Names.configDriftDetection
         Names.configPlaceholderMarkers
         Names.consentAudit

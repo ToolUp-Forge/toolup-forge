@@ -723,6 +723,48 @@ let zonedTests =
         }
     ]
 
+// ─── Ranges and names: Quartz fires where forge's parser does ────────
+//
+// Over April 2026 (a month with a Sunday-ending week and every weekday), the
+// instants Quartz projects for a range or named form are the instants the
+// forge parser's own walk names.
+
+let private forgeRunsInApril (expression: string) : DateTime list =
+    let cron = CronExpression.tryParse expression |> Result.defaultWith failwith
+
+    let monthEnd = utcAt 2026 5 1 0 0
+
+    List.unfold
+        (fun after ->
+            CronExpression.nextRunAfter cron after
+            |> Option.filter (fun next -> next < monthEnd)
+            |> Option.map (fun next -> next, next))
+        (utcAt 2026 3 31 23 59)
+
+let rangeAndNameTests =
+    testList "QuartzJobScheduler — range and name cron forms" [
+        for expression in
+            [
+                "0 9-11 * * *"
+                "0-30/10 8 * * *"
+                "0 8 1,10-12 * *"
+                "0 8 * * MON-FRI"
+                "0 8 * * mon,wed"
+                "0 8 * * FRI-SUN"
+                "0 8 * APR-JUN *"
+                "0 8 * * 1-5"
+            ] do
+            test $"Quartz fires '{expression}' at forge's instants over April 2026" {
+                let forge = forgeRunsInApril expression
+                Expect.isNonEmpty forge "the form fires in the test month"
+
+                let quartz =
+                    quartzRuns (CronTrigger expression) (utcAt 2026 3 31 23 59) (List.length forge)
+
+                Expect.equal quartz forge "same fire times"
+            }
+    ]
+
 /// Fire a job whose handler fails transiently on its first attempt and
 /// succeeds on its second, and assert the fire was retried by the job's own
 /// retry policy: attempt 2 ran, after the backoff, and succeeded. A cron
@@ -1595,6 +1637,7 @@ let tests =
         schedulerRestartTests
         projectionTests
         zonedTests
+        rangeAndNameTests
         dispatchTests
         probeTests
         handOffTests

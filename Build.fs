@@ -1958,6 +1958,7 @@ let main args =
     //   dotnet run --project Build.fsproj -- VerifyDocSnippets [--update-baseline]
     //   dotnet run --project Build.fsproj -- VerifySourceCitations
     //   dotnet run --project Build.fsproj -- VerifyBlobResultsChecked [--root <dir>]
+    //   dotnet run --project Build.fsproj -- VerifyRawControlBytes [--root <dir>]
     let docGateSink: DocGates.Sink = {
         Trace = Trace.trace
         Error = Trace.traceError
@@ -1982,6 +1983,10 @@ let main args =
         DocGates.blobResultsChecked docGateSink __SOURCE_DIRECTORY__ flags
         |> docGateVerdict (fun _ -> None)
 
+    let runVerifyRawControlBytes () =
+        DocGates.rawControlBytes docGateSink __SOURCE_DIRECTORY__ flags
+        |> docGateVerdict (fun _ -> None)
+
     /// A documentation gate's standalone target: a refusal fails it with the
     /// gate's own verdict line.
     let refuseUnlessPass (verdict: Verdict) =
@@ -1993,6 +1998,7 @@ let main args =
     Target.create "VerifyDocSnippets" (fun _ -> refuseUnlessPass (runVerifyDocSnippets ()))
     Target.create "VerifySourceCitations" (fun _ -> refuseUnlessPass (runVerifySourceCitations ()))
     Target.create "VerifyBlobResultsChecked" (fun _ -> refuseUnlessPass (runVerifyBlobResultsChecked ()))
+    Target.create "VerifyRawControlBytes" (fun _ -> refuseUnlessPass (runVerifyRawControlBytes ()))
 
     // The registry of generated artefacts, `projections.json` (read by
     // `Projections` in Approval.fs, which ProjectionsTests holds to the tree),
@@ -2444,7 +2450,7 @@ let main args =
     // consumer composing both onto a substrate its UI tier was not compiled for,
     // and nothing in this repository's own build can see it. The rule lives in
     // FuaranOneVersionPerFamily.fs (pure, proved offline in ToolUp.Platform.Build.Tests);
-    // its three inputs are committed files, so the gate never fetches:
+    // this half's three inputs are committed files, so the gate never fetches:
     //
     // - `Directory.Packages.props` — the pins;
     // - `fuaran-ui-floors.json` — the snapshot of the newest published Fuaran.UI
@@ -2454,8 +2460,7 @@ let main args =
     // Usage: `dotnet run --project Build.fsproj -- VerifyFuaranOneVersionPerFamily`
     //        `… [--props <file>] [--snapshot <file>] [--boundary <file>]` reads
     //        the named file instead (how the rule is shown red on a planted
-    //        drift without touching the tree). A leg of `VerifyAll` in the fast
-    //        and full lanes.
+    //        drift without touching the tree).
     let fuaranFloorsFile = Path.Combine(__SOURCE_DIRECTORY__, "fuaran-ui-floors.json")
 
     let readFuaranSnapshot (path: string) =
@@ -2463,7 +2468,7 @@ let main args =
         | Ok s -> s
         | Error e -> failwithf "%s: %s" path e
 
-    let runVerifyFuaranOneVersionPerFamily (propsPath: string) (snapshotPath: string) (boundaryPath: string) : int =
+    let runVerifyFuaranFloors (propsPath: string) (snapshotPath: string) (boundaryPath: string) : int =
         let inputs =
             match
                 FuaranOneVersionPerFamily.pinsOfPackagesProps (File.ReadAllText propsPath),
@@ -2570,21 +2575,32 @@ let main args =
 
             1
 
+    // The one body of the rule, which the `VerifyFuaranOneVersionPerFamily`
+    // target and the gate leg of the same name both run: the floors beside the
+    // published Fuaran.UI, then every restore graph, both halves always, so a
+    // red floor never hides a red graph.
+    let runVerifyFuaranOneVersionPerFamily (propsPath: string) (snapshotPath: string) (boundaryPath: string) : int =
+        let floors = runVerifyFuaranFloors propsPath snapshotPath boundaryPath
+        let graphs = runVerifyOneSubstrateVersion __SOURCE_DIRECTORY__
+        max floors graphs
+
+    let fuaranBoundaryFile =
+        Path.Combine(__SOURCE_DIRECTORY__, "docs", "platform", "open-core-boundary.md")
+
+    let fuaranPropsFile = Path.Combine(__SOURCE_DIRECTORY__, "Directory.Packages.props")
+
     Target.create "VerifyFuaranOneVersionPerFamily" (fun _ ->
         let file name fallback =
             Flags.value name flags
             |> Option.map Path.GetFullPath
             |> Option.defaultValue fallback
 
-        let floors =
+        match
             runVerifyFuaranOneVersionPerFamily
-                (file "--props" (Path.Combine(__SOURCE_DIRECTORY__, "Directory.Packages.props")))
+                (file "--props" fuaranPropsFile)
                 (file "--snapshot" fuaranFloorsFile)
-                (file "--boundary" (Path.Combine(__SOURCE_DIRECTORY__, "docs", "platform", "open-core-boundary.md")))
-
-        let graphs = runVerifyOneSubstrateVersion __SOURCE_DIRECTORY__
-
-        match max floors graphs with
+                (file "--boundary" fuaranBoundaryFile)
+        with
         | 0 -> ()
         | code -> failwithf "VerifyFuaranOneVersionPerFamily: exited %d; the verdicts are printed above." code)
 
@@ -5117,13 +5133,11 @@ let main args =
                 DeprecatedNavGroupFallback.leg (Trace.tracefn "%s") __SOURCE_DIRECTORY__
         FuaranOneVersionPerFamily =
             fun () ->
-                Trace.tracefn "▶ VerifyAll: FuaranOneVersionPerFamily (Fuaran floors beside the published Fuaran.UI)"
+                Trace.tracefn
+                    "▶ VerifyAll: FuaranOneVersionPerFamily (Fuaran floors beside the published Fuaran.UI, and one substrate version per restore graph, via VerifyFuaranOneVersionPerFamily)"
 
                 Gate.verdictOfExit (
-                    runVerifyFuaranOneVersionPerFamily
-                        (Path.Combine(__SOURCE_DIRECTORY__, "Directory.Packages.props"))
-                        fuaranFloorsFile
-                        (Path.Combine(__SOURCE_DIRECTORY__, "docs", "platform", "open-core-boundary.md"))
+                    runVerifyFuaranOneVersionPerFamily fuaranPropsFile fuaranFloorsFile fuaranBoundaryFile
                 )
         FuaranPublishedConsumerBuild =
             fun () ->
@@ -5145,6 +5159,7 @@ let main args =
         DocSnippets = runVerifyDocSnippets
         SourceCitations = runVerifySourceCitations
         BlobResultsChecked = runVerifyBlobResultsChecked
+        RawControlBytes = runVerifyRawControlBytes
         Templates = fun () -> Gate.verdictOf runVerifyTemplates
         PackagedModuleTemplate =
             fun () -> Gate.verdictOf (fun () -> TemplateGate.run TemplateGatePackages.verifyPackagedModuleTemplate)
@@ -5191,6 +5206,9 @@ let main args =
                 row
 
         Gate.register verifyLane row
+
+    for subset, rowNames in GateManifest.verifyAllSubsets manifest do
+        Gate.registerSubset subset rowNames
 
     // The manifest's renders, checked or written, and one row run alone.
     //
@@ -5248,13 +5266,18 @@ let main args =
             Trace.tracefn "Gate --run %s: %s" row.Name (Gate.statusToken (judged row.Name verdict))
             ensure row.Name verdict
         | None ->
-            let floor = Gate.ciFloor GateManifest.VerifyAllJob manifest
+            let floors = GateManifest.verifyAllJobFloors manifest
+            let totalFloor = floors |> List.sumBy snd
+
+            let floorSummary =
+                floors |> List.map (fun (job, n) -> sprintf "%s=%d" job n) |> String.concat ", "
+
             let checksText = File.ReadAllText checksPath
             let claudeText = File.ReadAllText claudePath
             let table = GateManifest.ciTable (GateManifest.jobIds checksText) manifest
 
             if Flags.has "--render" flags then
-                File.WriteAllText(checksPath, GateManifest.renderExpectedPacks floor checksText)
+                File.WriteAllText(checksPath, GateManifest.renderJobExpectedPacks floors checksText)
 
                 match GateManifest.spliceRegion GateManifest.CiTableBegin GateManifest.CiTableEnd table claudeText with
                 | Some text -> File.WriteAllText(claudePath, text)
@@ -5264,21 +5287,30 @@ let main args =
                 File.WriteAllText(readsPath, GateManifest.renderGateReads ())
 
                 Trace.tracefn
-                    "▶ Gate --render: EXPECTED_PACKS: %d written to checks.yml; the CI table (%d job(s)) written to CLAUDE.md; %s written (%d read(s))."
-                    floor
+                    "▶ Gate --render: EXPECTED_PACKS (%s; total %d) written to checks.yml; the CI table (%d job(s)) written to CLAUDE.md; %s written (%d read(s))."
+                    floorSummary
+                    totalFloor
                     (table.Length - 2)
                     GateManifest.GateReadsFile
                     (GateManifest.gateReads ()).Length
             else
                 let findings = [
-                    match GateManifest.readExpectedPacks checksText with
-                    | Some n when n = floor -> ()
-                    | Some n ->
-                        sprintf
-                            "checks.yml declares EXPECTED_PACKS: %d; the manifest's `verify-all` rows count %d"
-                            n
-                            floor
-                    | None -> "checks.yml declares no EXPECTED_PACKS"
+                    yield!
+                        Gate.partitionFindings
+                            (GateManifest.localRows manifest |> List.map _.Name)
+                            (GateManifest.verifyAllSubsets manifest)
+
+                    for job, floor in floors do
+                        match GateManifest.readJobExpectedPacks job checksText with
+                        | Some n when n = floor -> ()
+                        | Some n ->
+                            sprintf
+                                "checks.yml job `%s` declares EXPECTED_PACKS: %d; the manifest's `%s` rows count %d"
+                                job
+                                n
+                                job
+                                floor
+                        | None -> sprintf "checks.yml job `%s` declares no EXPECTED_PACKS" job
 
                     match GateManifest.regionLines GateManifest.CiTableBegin GateManifest.CiTableEnd claudeText with
                     | Some lines when lines = table -> ()
@@ -5314,8 +5346,9 @@ let main args =
                 match findings with
                 | [] ->
                     Trace.tracefn
-                        "▶ Gate: OK — EXPECTED_PACKS: %d, the CI table and gate-reads.json are the manifest's renders, and gate-timings.json measures its rows (%d row(s))."
-                        floor
+                        "▶ Gate: OK — EXPECTED_PACKS (%s; total %d), the CI table and gate-reads.json are the manifest's renders, and gate-timings.json measures its rows (%d row(s))."
+                        floorSummary
+                        totalFloor
                         manifest.Length
                 | drifted ->
                     failwithf

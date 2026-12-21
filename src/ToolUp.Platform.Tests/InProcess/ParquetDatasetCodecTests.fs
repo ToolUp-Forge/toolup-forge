@@ -690,6 +690,35 @@ let private numericParquet (rows: int) : byte[] =
     write.GetAwaiter().GetResult()
     stream.ToArray()
 
+/// A synchronisation context with one thread: work posted to it runs in
+/// order on that thread, so a wait on that thread for posted work deadlocks.
+type private SingleThreadContext() =
+    inherit Threading.SynchronizationContext()
+
+    let queue =
+        new Collections.Concurrent.BlockingCollection<Threading.SendOrPostCallback * obj>()
+
+    /// Start the context's thread; work posted before it starts waits for it.
+    member this.Start() =
+        Threading
+            .Thread(
+                (fun () ->
+                    Threading.SynchronizationContext.SetSynchronizationContext this
+
+                    for callback, state in queue.GetConsumingEnumerable() do
+                        callback.Invoke state),
+                IsBackground = true
+            )
+            .Start()
+
+    override _.Post(callback, state) = queue.Add((callback, state))
+
+    override _.Send(_, _) =
+        raise (NotSupportedException "the test context takes posted work only")
+
+    interface IDisposable with
+        member _.Dispose() = queue.CompleteAdding()
+
 /// The bytes a column read allocates on every thread, and its wall time.
 let private measuredRead (bytes: byte[]) (name: string) = async {
     GC.Collect()
@@ -774,6 +803,69 @@ let private typedReadTests =
                     allocated
                     (int64 rows * 64L)
                     $"'{name}' allocates its typed arrays, not a value per row ({allocated} bytes)"
+        }
+
+        testCaseAsync "a column read blocks no thread on a range fetch, so a single-threaded context does not deadlock"
+        <| async {
+            let parquet =
+                (ParquetDatasetCodec() :> IDatasetCodec).Encode(typedSchema, typedRows)
+
+            let names = typedSchema.Columns |> List.map _.Name
+            use context = new SingleThreadContext()
+            context.Start()
+
+            // A fetch asked for from inside a synchronous `Stream.Read` is one
+            // a thread has to wait for.
+            let blockingFetches = ref 0
+
+            let fromSyncRead () =
+                Diagnostics.StackTrace().GetFrames()
+                |> Array.exists (fun frame ->
+                    let m = frame.GetMethod()
+
+                    not (isNull m)
+                    && m.Name = "Read"
+                    && not (isNull m.DeclaringType)
+                    && typeof<Stream>.IsAssignableFrom m.DeclaringType)
+
+            // Every fetch completes on the context's one thread, so a read
+            // that waited for a fetch on that thread would never see it finish.
+            let readRange (start: int64) (length: int) =
+                if fromSyncRead () then
+                    Threading.Interlocked.Increment blockingFetches |> ignore
+
+                Async.FromContinuations(fun (ok, _, _) ->
+                    let available = int (min (int64 length) (int64 parquet.Length - start))
+                    context.Post((fun _ -> ok (Ok(Array.sub parquet (int start) available))), null))
+
+            let decode =
+                (ParquetDatasetCodec() :> IColumnarDatasetCodec)
+                    .DecodeColumns(readRange, int64 parquet.Length, names, 0L, Int32.MaxValue)
+
+            let finished =
+                Threading.Tasks.TaskCompletionSource<Result<DatasetColumnData list, string>>()
+
+            context.Post(
+                (fun _ ->
+                    Async.StartWithContinuations(
+                        decode,
+                        finished.SetResult,
+                        (fun ex -> finished.SetException ex),
+                        (fun _ -> finished.SetCanceled())
+                    )),
+                null
+            )
+
+            let! completed =
+                Threading.Tasks.Task.WhenAny(finished.Task, Threading.Tasks.Task.Delay(TimeSpan.FromSeconds 60.0))
+                |> Async.AwaitTask
+
+            Expect.isTrue (obj.ReferenceEquals(completed, finished.Task)) "the read finished rather than deadlocking"
+            Expect.equal blockingFetches.Value 0 "no fetch is asked for from a synchronous read"
+
+            match finished.Task.Result with
+            | Ok columns -> Expect.equal columns.Length names.Length "every named column is read"
+            | Error e -> failtestf "the column read failed: %s" e
         }
     ]
 

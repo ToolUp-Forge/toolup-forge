@@ -416,6 +416,7 @@ records them.
 | `TOOLUP_AUTH_MODE` | protective — **stops startup** | oidc | — |
 | `TOOLUP_BLOB_STORAGE` | permissive — keeps the default | local, azure, s3, gcs | `local` |
 | `TOOLUP_COLUMN_MAPPING` | protective — **stops startup** | enabled, on, yes, disabled, no, off | `disabled` |
+| `TOOLUP_COMPOSITION_HOT_SWAP` | protective — **stops startup** | enabled, on, yes, disabled, no, off | `disabled` |
 | `TOOLUP_COMPUTE_BUDGET` | protective — **stops startup** | enabled, on, yes, disabled, no, off | `disabled` |
 | `TOOLUP_CONFIG_DRIFT_DETECTION` | protective — **stops startup** | enabled, on, yes, disabled, no, off | `disabled` |
 | `TOOLUP_CONSENT_AUDIT` | protective — **stops startup** | enabled, on, yes, disabled, no, off | `disabled` |
@@ -463,7 +464,7 @@ records them.
 
 ### Boot seal coverage
 
-198 keys are sealed by value. 8 secrets are sealed by presence only (set or unset), so the credential is never written into the seal: `TOOLUP_ADMIN_TOKEN`, `TOOLUP_AZURE_STORAGE_CONNECTION_STRING`, `TOOLUP_GCS_CREDENTIALS_JSON`, `TOOLUP_MODULE_BINDING_ANCHORS`, `TOOLUP_REDIS_CONNECTION`, `TOOLUP_SECRETS_MASTER_KEY`, `TOOLUP_SMOKE_TOKEN`, `TOOLUP_SMTP_PASSWORD`.
+199 keys are sealed by value. 8 secrets are sealed by presence only (set or unset), so the credential is never written into the seal: `TOOLUP_ADMIN_TOKEN`, `TOOLUP_AZURE_STORAGE_CONNECTION_STRING`, `TOOLUP_GCS_CREDENTIALS_JSON`, `TOOLUP_MODULE_BINDING_ANCHORS`, `TOOLUP_REDIS_CONNECTION`, `TOOLUP_SECRETS_MASTER_KEY`, `TOOLUP_SMOKE_TOKEN`, `TOOLUP_SMTP_PASSWORD`.
 
 The 24 keys in the reference's Build & tooling section are not sealed: they are read by build, test and analyzer tooling, never by a running server. Nor are these, so changing one is not drift:
 

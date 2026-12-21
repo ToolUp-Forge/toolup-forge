@@ -269,9 +269,12 @@ tier calls, and the consumer fails to build or run: FS0193 or a `TypeLoadExcepti
 the UI tier's own sources failing in its Fable client. This repository's own build cannot see it,
 because it compiles its Fuaran consumption only against itself.
 
-**The rule** (`dotnet run --project Build.fsproj -- VerifyFuaranOneVersionPerFamily`, a `VerifyAll` leg
-in the fast and full lanes; `FuaranOneVersionPerFamily.fs`). Fuaran repositories release their packages
-in lockstep, so a family is a PRODUCING REPOSITORY (`fuaran-core`, `fuaran-core-compute`,
+**The rule** (`FuaranOneVersionPerFamily.fs`) is run by one body from two entry points: the
+`FuaranOneVersionPerFamily` row of the gate, a `VerifyAll` leg in the fast, affected, full,
+preflight and prose lanes (`dotnet run --project Build.fsproj -- Gate --run FuaranOneVersionPerFamily`
+on its own), and the `dotnet run --project Build.fsproj -- VerifyFuaranOneVersionPerFamily` target.
+Both run the two halves below, the floors and every restore graph, and both refuse what either
+half refuses. Fuaran repositories release their packages in lockstep, so a family is a PRODUCING REPOSITORY (`fuaran-core`, `fuaran-core-compute`,
 `fuaran-compute-math`, …), never an id prefix: `Fuaran.Compute.DataFrame` and
 `Fuaran.Compute.Solvers` share a prefix and ship from two repositories on separate version lines.
 Each id's repository is explicit data in the rule (`Producers`), read from the package's nuspec
@@ -294,13 +297,14 @@ package of the snapshotted Fuaran.UI release declares in that family.
 
 A family the UI tier does not depend on is out of scope.
 
-**One substrate version per restore graph** (the same leg). NuGet resolves one version per
-package id, never per family, so one graph can hold `Fuaran.Core.Column` 0.46.0 beside
-`Fuaran.Core.AiSurface` 0.44.1 when a dependency was built on an older Core: a combination
+**One substrate version per restore graph** (the second half of the same body). NuGet resolves
+one version per package id, never per family, so one graph can hold `Fuaran.Core.Column` 0.46.0
+beside `Fuaran.Core.AiSurface` 0.44.1 when a dependency was built on an older Core: a combination
 neither release was tested as. The leg reads the `obj/project.assets.json` of every project in
-`ToolUp.Forge.sln` (the gate builds the solution first, so each is the graph that build restored)
-and refuses any graph, per target framework, holding a package of a substrate repository (the
-core, the compute core, the compute mathematics, the geometric algebra) at a second version,
+`ToolUp.Forge.sln` (every lane that runs the leg builds the solution first, so each is the graph
+that build restored; a project with no assets file is refused, never skipped) and refuses any
+graph, per target framework, holding a package of a substrate repository (the core, the compute
+core, the compute mathematics, the geometric algebra) at a second version,
 naming the project, the older package and its version, and the version the rest of the family
 resolves at. Two substrate repositories may stand at different versions in one graph (the compute
 core at 0.54.0 beside the mathematics at 0.55.0 is two families, each at one version). It also

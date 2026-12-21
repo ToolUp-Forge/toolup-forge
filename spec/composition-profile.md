@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.24.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.25.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P9 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.24 |
+| Profile version | 8.25 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -904,17 +904,24 @@ inference service; one setting a composition names is added to §P9.5 for the ad
 valid at 8.22 carries no `selfHostedModel`, since the kind was unregistered there, so it encodes byte for byte as before,
 selects the selectors it selected, and is valid at 8.23 with the same verdict, the same demands and the same meaning.
 
-**8.23 → 8.24 registers `ToolUp.KnowledgeStores.Postgres` in the composition and environment profile, additively.**
-Until 8.24 a composition adopting the unified PostgreSQL + `pgvector` knowledge store had no registered companion slot,
-backend knob, or environment-profile demand for it. 8.24 registers the `knowledgeStore` slot on `companionSelection.slot`
+**8.23 → 8.24 lets a deployment turn on live composition hot-swap, additively.** Until 8.24 a host refused every
+swap of a composed component at run time, with no setting to allow it. 8.24 adds one setting to the environment profile,
+`TOOLUP_COMPOSITION_HOT_SWAP` (§P9.2), whose rule admits `enabled`, `on`, `yes`, `disabled`, `no` and `off`; unset, it is
+disabled. No member, token, composition rule or refusal class is added, and forge's two switches `CompositionHotSwap` and
+`HealthStateTracking` join the settings the profile leaves unregistered. It is additive: a composition valid at 8.23 encodes
+byte for byte as before and is valid at 8.24 with the same verdict and the same meaning.
+
+**8.24 → 8.25 registers `ToolUp.KnowledgeStores.Postgres` in the composition and environment profile, additively.**
+Until 8.25 a composition adopting the unified PostgreSQL + `pgvector` knowledge store had no registered companion slot,
+backend knob, or environment-profile demand for it. 8.25 registers the `knowledgeStore` slot on `companionSelection.slot`
 (§P2.3, bound to `IKnowledgeCatalogStore`), the `KnowledgeStoreBackend` knob on `configKnob.key` (§P2.5, `Blob` default
 or `Postgres`), two protective settings in the environment profile — `TOOLUP_KNOWLEDGE_STORE_SCHEMA` (`auto-migrate` or
 `verify-only`) and `TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE` (`halfvec` or `vector`) (§P9.2) — and a `relationalStore`
 demand selected by `knob:KnowledgeStoreBackend=Postgres` carried by both settings (§P9.3), together with the Redis-free
 multi-replica rule: composing `ToolUp.KnowledgeStores.Postgres` satisfies every `ReplicaCount > 1` RAG and knowledge-base
 startup validator on PostgreSQL + `pgvector` alone, requiring no Redis cache or ingestion queue. No member, composition
-rule, or refusal class is added. It is additive: a composition valid at 8.23 encodes byte for byte as before and is valid
-at 8.24 with the same verdict and meaning.
+rule, or refusal class is added. It is additive: a composition valid at 8.24 encodes byte for byte as before and is valid
+at 8.25 with the same verdict and meaning.
 
 ## §P2. Token vocabularies
 
@@ -958,7 +965,7 @@ A token outside this set is `token-unregistered`.
 | `dataSource` | External data retrieval. |
 | `transactionalSink` | Out-of-band delivery of a message to a named recipient (email, SMS, push, a messaging app). Not `notificationChannel`, which is a publish-and-subscribe transport. |
 | `artefactSigner` | The host's detached signatures, by which its grounding certificates are signed (8.16). |
-| `knowledgeStore` | Unified knowledge-base catalog, narrative, chunk, queue, and embedding-cache store (8.24). |
+| `knowledgeStore` | Unified knowledge-base catalog, narrative, chunk, queue, and embedding-cache store (8.25). |
 
 A token outside this set is `token-unregistered`. `companionSelection.impl` is opaque and this
 profile registers nothing for it (core §2.3).
@@ -5010,6 +5017,7 @@ and test tooling read, and a running host does not, are not settings of a host a
 | `TOOLUP_CALDAV_USERNAME` | none | none | Username the CalDAV bridge authenticates as. The matching password or app-password comes from ISecretStore, never from the environment. |
 | `TOOLUP_COLUMN_MAPPING` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the column-mapping subsystem for uploaded tabular data. |
 | `TOOLUP_COMPONENT__` | none | none | Prefix for per-component config overrides, spelled TOOLUP_COMPONENT__ComponentId__Key. Not read as a variable in its own right. |
+| `TOOLUP_COMPOSITION_HOT_SWAP` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Lets a running composition replace a declared component without a redeploy; disabled refuses every swap. |
 | `TOOLUP_COMPUTE_BUDGET` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables compute-budget accounting and enforcement for long-running work. |
 | `TOOLUP_CONFIG_DRIFT_DETECTION` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables startup detection of drift between persisted config and the composed defaults. |
 | `TOOLUP_CONFIG_FILE` | none | none | Path to the deployment configuration manifest (JSON, keys are these env-var names). Set: the named file must exist. Unset: ./toolup.config.json is probed and used when present, else no manifest is loaded. |
@@ -5218,7 +5226,7 @@ renews it.
 Whether the host may change the store's schema is a setting too, `TOOLUP_FACT_STORE_SCHEMA` (§P9.2), so it is the
 demand's `carriedBy` beside the sign-in (8.22): under `verify-only` the store's tables are the deployment's to provision.
 
-A `Postgres` `KnowledgeStoreBackend` (`knob:KnowledgeStoreBackend=Postgres`, 8.24) demands a PostgreSQL `relationalStore`
+A `Postgres` `KnowledgeStoreBackend` (`knob:KnowledgeStoreBackend=Postgres`, 8.25) demands a PostgreSQL `relationalStore`
 with the `pgvector` extension (`>= 0.7.0` for the default `halfvec` storage, `>= 0.8.0` for HNSW iterative scan). Its
 connection string comes from the composition root or secret store (and may share the same `NpgsqlDataSource` as
 `ToolUp.FactStores.Postgres`), never from a CLI flag or plain setting. `TOOLUP_KNOWLEDGE_STORE_SCHEMA` and

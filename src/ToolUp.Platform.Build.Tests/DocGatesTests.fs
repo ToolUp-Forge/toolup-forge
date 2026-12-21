@@ -600,6 +600,31 @@ let private uploadTests =
         }
     ]
 
+let private controlByteTests =
+    let sitesIn (text: string) =
+        controlByteSites [ "src/S.fs", Text.Encoding.UTF8.GetBytes text ]
+
+    testList "VerifyRawControlBytes" [
+        test "tab, line feed and carriage return are admitted" {
+            Expect.isEmpty (sitesIn "let a =\t1\r\nlet b = 2\n") "whitespace controls pass"
+        }
+
+        test "a raw control byte is a site naming its offset and line" {
+            let sites = sitesIn ("let a = 1\nlet s = \"" + string (char 0x1F) + "\"\n")
+
+            Expect.equal (sites |> List.map (fun s -> s.Offset, s.Line, s.Byte)) [ 19, 2, 0x1Fuy ] "offset, line, byte"
+        }
+
+        test "each byte below 0x20 other than the three is a site" {
+            for b in [ 0x00; 0x01; 0x07; 0x08; 0x0B; 0x0C; 0x0E; 0x1B; 0x1F ] do
+                Expect.equal (sitesIn ("x" + string (char b))).Length 1 (sprintf "0x%02X" b)
+        }
+
+        test "the escape that replaces a raw byte is not one" {
+            Expect.isEmpty (sitesIn "let separator = \"\\u001F\"") "the escape is printable text"
+        }
+    ]
+
 let tests =
     testList "DocGates" [
         parseTests
@@ -610,4 +635,5 @@ let tests =
         fragmentTests
         citationTests
         uploadTests
+        controlByteTests
     ]

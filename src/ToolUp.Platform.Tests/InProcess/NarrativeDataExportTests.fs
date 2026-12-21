@@ -82,4 +82,20 @@ let tests =
 
             Expect.isEmpty extracted "no tables → empty list (handler emits an empty export)"
         }
+
+        test "toCsv neutralises a formula cell and the shared escaper quotes after prefixing" {
+            let t: TabularData = {
+                Columns = [ "Name"; "Note" ]
+                Rows = [ [ "=SUM(A1)"; "+1" ]; [ "-2"; "@x" ]; [ "\tt"; "ok" ]; [ "=a,b"; "plain" ] ]
+            }
+
+            let csv = NarrativeData.toCsv t
+            Expect.stringContains csv "'=SUM(A1),'+1" "= and + are prefixed with a single quote"
+            Expect.stringContains csv "'-2,'@x" "- and @ are prefixed"
+            Expect.stringContains csv "'\tt,ok" "a tab is prefixed"
+            Expect.stringContains csv "\"'=a,b\",plain" "prefix first, then RFC 4180 quoting"
+            Expect.equal (ToolUp.Platform.CsvCell.escape "\r1") "\"'\r1\"" "a carriage return is prefixed and quoted"
+            Expect.equal (ToolUp.Platform.CsvCell.escape "") "" "empty stays empty"
+            Expect.equal (ToolUp.Platform.CsvCell.escape "a=b") "a=b" "only the leading character counts"
+        }
     ]

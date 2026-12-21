@@ -217,14 +217,114 @@ let tests =
                 | _ -> ()
         }
 
-        test "the verify-all floor is the count of rows VerifyAll runs in the full lane, and checks.yml declares it" {
-            let floor = Gate.ciFloor GateManifest.VerifyAllJob rows
-            Expect.equal floor (GateManifest.localRows rows).Length "every Local full-lane row is a `verify-all` row"
+        test "the parallel VerifyAll subsets partition the full lane, and checks.yml declares every floor" {
+            let localNames = GateManifest.localRows rows |> List.map _.Name
+            let subsets = GateManifest.verifyAllSubsets rows
+            let floors = GateManifest.verifyAllJobFloors rows
+            let checks = read ".github/workflows/checks.yml"
+
+            match Gate.partitionFindings localNames subsets with
+            | [] -> ()
+            | found -> failtestf "VerifyAll subset partition findings:\n  %s" (String.concat "\n  " found)
 
             Expect.equal
-                (GateManifest.readExpectedPacks (read ".github/workflows/checks.yml"))
-                (Some floor)
-                "EXPECTED_PACKS in checks.yml is the manifest's render — `dotnet run -- Gate --render` writes it"
+                (floors |> List.sumBy snd)
+                localNames.Length
+                "the parallel VerifyAll subset job floors sum to every Local full-lane row"
+
+            for job, floor in floors do
+                Expect.isGreaterThan floor 0 (sprintf "job `%s` runs at least one row" job)
+
+                Expect.equal
+                    (GateManifest.readJobExpectedPacks job checks)
+                    (Some floor)
+                    (sprintf
+                        "EXPECTED_PACKS in checks.yml job `%s` is the manifest's render — `dotnet run -- Gate --render` writes it"
+                        job)
+        }
+
+        test "VerifyAll subset selection and partition checks go red on missing, overlapping, unknown and empty subsets" {
+            let localNames = GateManifest.localRows rows |> List.map _.Name
+            let subsets = GateManifest.verifyAllSubsets rows
+
+            let registered: Gate.Registered list =
+                rows
+                |> List.map (fun r -> {
+                    Name = r.Name
+                    Kind = r.Kind
+                    Where = r.Where
+                    Reads = r.Reads
+                    Budget = r.Budget
+                    Floor = r.Floor
+                    Selected = true
+                })
+
+            match Gate.selectSubset subsets "samples" registered with
+            | Ok selected ->
+                Expect.equal (selected |> List.map _.Name) [ "Samples" ] "subset `samples` selects only Samples"
+            | Error why -> failtestf "expected Ok for `samples`, got Error: %s" why
+
+            match Gate.selectSubset subsets "no-such-subset" registered with
+            | Error why ->
+                Expect.stringContains why "no-such-subset" "unknown subset names what was requested"
+                Expect.stringContains why "platform" "unknown subset lists the registered subsets"
+            | Ok _ -> failtest "unknown subset must return Error"
+
+            // Missing row -> red
+            let dropped =
+                subsets
+                |> List.map (fun (s, rs) -> s, rs |> List.filter ((<>) "Samples"))
+                |> List.filter (fun (_, rs) -> not (List.isEmpty rs))
+
+            Expect.exists
+                (Gate.partitionFindings localNames dropped)
+                (fun f -> f.Contains "`Samples`" && f.Contains "not in any subset")
+                "a missing row is red"
+
+            // Overlapping row -> red naming both subsets
+            let overlapped =
+                subsets
+                |> List.map (fun (s, rs) -> if s = "platform" then s, rs @ [ "Samples" ] else s, rs)
+
+            Expect.exists
+                (Gate.partitionFindings localNames overlapped)
+                (fun f -> f.Contains "`Samples`" && f.Contains "platform" && f.Contains "samples")
+                "a row in two subsets is red naming both"
+
+            // Unknown row -> red
+            let withUnknown =
+                subsets
+                |> List.map (fun (s, rs) -> if s = "samples" then s, rs @ [ "GhostRow" ] else s, rs)
+
+            Expect.exists
+                (Gate.partitionFindings localNames withUnknown)
+                (fun f -> f.Contains "`GhostRow`" && f.Contains "not in the lane")
+                "a row outside the lane is red"
+
+            // Empty subset -> red
+            Expect.exists
+                (Gate.partitionFindings localNames (subsets @ [ "empty", [] ]))
+                (fun f -> f.Contains "`empty`" && f.Contains "empty")
+                "an empty subset is red"
+        }
+
+        test "checks.yml wires gate-check tree matching and aggregates every parallel VerifyAll job" {
+            let checks = read ".github/workflows/checks.yml"
+
+            match PublishedSmoke.jobBlock GateManifest.GateCheckJob checks with
+            | None -> failtest "checks.yml declares no gate-check job"
+            | Some block ->
+                let body = String.concat "\n" block
+                Expect.stringContains body "HEAD^{tree}" "gate-check matches on the git tree OID"
+                Expect.stringContains body "refs/heads/main" "tree skip is scoped to pushes on main"
+
+            match PublishedSmoke.jobBlock GateManifest.VerifyAllJob checks with
+            | None -> failtest "checks.yml declares no verify-all aggregator job"
+            | Some block ->
+                let body = String.concat "\n" block
+
+                for job, _ in GateManifest.verifyAllSubsetJobs do
+                    Expect.stringContains body job (sprintf "verify-all aggregates `%s`" job)
         }
 
         test "the CLAUDE.md CI table is the render of Where" {
@@ -294,11 +394,13 @@ let tests =
                 "a row whose job runs none of its tokens is red"
 
             Expect.isTrue (checks.Contains "EXPECTED_PACKS") "the floor is in the workflow"
-            let drifted = GateManifest.renderExpectedPacks 1 checks
+
+            let drifted =
+                GateManifest.renderJobExpectedPacks [ GateManifest.VerifyPacksJob, 1 ] checks
 
             Expect.notEqual
-                (GateManifest.readExpectedPacks drifted)
-                (Some(Gate.ciFloor GateManifest.VerifyAllJob rows))
+                (GateManifest.readJobExpectedPacks GateManifest.VerifyPacksJob drifted)
+                (Some(Gate.ciFloor GateManifest.VerifyPacksJob rows))
                 "a drifted floor reads back different from the manifest's, which is what `Gate --check` refuses"
         }
 
@@ -545,4 +647,254 @@ let tests =
                     "the declaration outlived its leg"
             }
         ]
+    ]
+
+[<Tests>]
+let proseSelectionTests =
+    let packProjects =
+        rows
+        |> List.choose (fun r ->
+            match r.Kind with
+            | LegKind.ExpectoPack project -> Some(r.Name, project)
+            | LegKind.Body _
+            | LegKind.Script _ -> None)
+
+    let packNames = packProjects |> List.map fst
+    let packSet = set packNames
+    let family = Selection.familyOf packProjects
+
+    let tryRead (relative: string) =
+        let full = Path.Combine(root, relative)
+
+        if File.Exists full then
+            Some(File.ReadAllText full)
+        else
+            None
+
+    let sampleCoveredPath (spec: string) =
+        if spec.EndsWith("/**", StringComparison.Ordinal) then
+            spec.Substring(0, spec.Length - 3) + "/probe.md"
+        else
+            spec
+
+    let expectedUnit (packs: Set<string>) (unitName: string) =
+        if unitName.Contains "/" then unitName
+        elif packs.Contains unitName then unitName + "/*"
+        else "leg/" + unitName
+
+    let expectedListEntry (unitName: string) =
+        let i = unitName.IndexOf '/'
+        let row = unitName.Substring(0, i)
+        let binding = unitName.Substring(i + 1)
+
+        if row = Selection.PlatformPack then binding else unitName
+
+    let expectedSkippedEntry (unitName: string) =
+        let i = unitName.IndexOf '/'
+        let row = unitName.Substring(0, i)
+        let binding = unitName.Substring(i + 1)
+
+        let shortName =
+            match binding.LastIndexOf '.' with
+            | dot when dot > 0 ->
+                match binding.LastIndexOf('.', dot - 1) with
+                | prev when prev >= 0 -> binding.Substring(prev + 1)
+                | _ -> binding
+            | _ -> binding
+
+        if row = Selection.PlatformPack then
+            shortName
+        else
+            row + "/" + shortName
+
+    let selectOver (reader: string -> string option) (packs: string list) (paths: string list) =
+        Selection.select {
+            Base = None
+            Head = None
+            Paths = paths
+            Declared = []
+            Packs = packs
+            Family = family
+            Graph = None
+            Map = None
+            Read = reader
+            ListsFile = "selection.lists"
+            Command = "Select --paths prose-test"
+        }
+
+    testList "prose selection from the rendered gate-reads manifest" [
+        test "a diff touching only a path proseCovers covers selects every unit of the prose lane" {
+            let proseUnits = GateManifest.proseUnits rows
+            let expectedUnits = proseUnits |> List.map (expectedUnit packSet)
+
+            for cover in GateManifest.proseCovers do
+                let path = sampleCoveredPath cover
+                let manifest = selectOver tryRead packNames [ path ]
+
+                let laneUnits =
+                    manifest.Units
+                    |> List.filter (fun u -> u.Source = Selection.Source.Lane)
+                    |> List.map _.Unit
+
+                Expect.isFalse manifest.Forced (sprintf "%s should not force the full lane" path)
+
+                for unitName in expectedUnits do
+                    Expect.contains
+                        laneUnits
+                        unitName
+                        (sprintf
+                            "diff touching %s (from cover %s) must select prose unit %s with source lane"
+                            path
+                            cover
+                            unitName)
+
+                for rawUnit in proseUnits do
+                    if rawUnit.Contains "/" then
+                        let listEntry = expectedListEntry rawUnit
+
+                        Expect.contains
+                            manifest.Lists
+                            listEntry
+                            (sprintf "diff touching %s must include %s in the lists file" path listEntry)
+
+                        let skippedEntry = expectedSkippedEntry rawUnit
+
+                        Expect.isFalse
+                            (List.contains skippedEntry manifest.Skipped)
+                            (sprintf
+                                "diff touching %s must not mark selected prose list %s as skipped"
+                                path
+                                skippedEntry)
+        }
+
+        test "drift: a list or row added to the prose lane is selected without editing the selector" {
+            let syntheticList =
+                "Platform/ToolUp.Platform.Tests.InProcess.SyntheticProseDriftTests.tests"
+
+            let addedPack: GateLeg<Lane> = {
+                Name = "SyntheticProsePack"
+                Kind = LegKind.ExpectoPack "src/SyntheticProse/ToolUp.SyntheticProse.Tests.fsproj"
+                Lanes = set [ Lane.Affected; Lane.Full; Lane.Prose ]
+                Where = set [ Site.Local ]
+                Reads = [ Input.Tree ]
+                Budget = None
+                Floor = None
+            }
+
+            let addedLeg: GateLeg<Lane> = {
+                Name = "SyntheticProseLeg"
+                Kind = LegKind.Body(fun () -> Verdict.Pass None)
+                Lanes = set [ Lane.Affected; Lane.Full; Lane.Prose ]
+                Where = set [ Site.Local ]
+                Reads = [ Input.Tree ]
+                Budget = None
+                Floor = None
+            }
+
+            let rendered = GateManifest.renderGateReadsOf (rows @ [ addedPack; addedLeg ])
+
+            let withAddedList =
+                rendered.Replace("\"Platform.Build\"", sprintf "\"%s\",\n        \"Platform.Build\"" syntheticList)
+
+            Expect.isTrue
+                (withAddedList.Contains syntheticList)
+                "fixture gate-reads record carries the added prose list"
+
+            let reader (relative: string) =
+                if relative = Selection.GateReadsFile then
+                    Some withAddedList
+                else
+                    tryRead relative
+
+            let extendedPacks = packNames @ [ addedPack.Name ]
+
+            for cover in GateManifest.proseCovers do
+                let path = sampleCoveredPath cover
+                let manifest = selectOver reader extendedPacks [ path ]
+
+                let laneUnits =
+                    manifest.Units
+                    |> List.filter (fun u -> u.Source = Selection.Source.Lane)
+                    |> List.map _.Unit
+
+                Expect.contains
+                    laneUnits
+                    syntheticList
+                    (sprintf "added prose list must be selected for %s without editing the selector" path)
+
+                Expect.contains
+                    manifest.Lists
+                    "ToolUp.Platform.Tests.InProcess.SyntheticProseDriftTests.tests"
+                    (sprintf "added prose list must be written to Lists for %s" path)
+
+                Expect.contains
+                    laneUnits
+                    (addedPack.Name + "/*")
+                    (sprintf "added prose pack row must be selected for %s without editing the selector" path)
+
+                Expect.contains
+                    laneUnits
+                    ("leg/" + addedLeg.Name)
+                    (sprintf "added prose leg row must be selected for %s without editing the selector" path)
+        }
+
+        test "a diff touching both a document and a source file keeps every source unit and adds the prose lane" {
+            let sourcePaths = [
+                "src/ToolUp.KnowledgeBase.Server/Server/IngestionStatusStream.fs"
+                "src/ToolUp.Platform.Tests/AI/IngestionStatusStreamTests.fs"
+            ]
+
+            let codeOnly = selectOver tryRead packNames sourcePaths
+
+            let mixed =
+                selectOver tryRead packNames (sourcePaths @ [ "docs/migrations/probe.md" ])
+
+            let mixedUnits = mixed.Units |> List.map _.Unit |> set
+
+            for u in codeOnly.Units do
+                Expect.isTrue (mixedUnits.Contains u.Unit) (sprintf "mixed diff lost code-only unit %s" u.Unit)
+
+            for listEntry in codeOnly.Lists do
+                Expect.contains mixed.Lists listEntry (sprintf "mixed diff lost code-only list %s" listEntry)
+
+            for rawUnit in GateManifest.proseUnits rows do
+                let unitName = expectedUnit packSet rawUnit
+
+                Expect.isTrue
+                    (mixedUnits.Contains unitName)
+                    (sprintf "mixed diff must also select prose unit %s" unitName)
+        }
+
+        test "a diff touching no document selects zero lane units and matches selection without gate-reads" {
+            let sourcePaths = [
+                "src/ToolUp.KnowledgeBase.Server/Server/IngestionStatusStream.fs"
+                "src/ToolUp.Platform.Tests/AI/IngestionStatusStreamTests.fs"
+            ]
+
+            let withoutGateReads (relative: string) =
+                if relative = Selection.GateReadsFile then
+                    None
+                else
+                    tryRead relative
+
+            let actual = selectOver tryRead packNames sourcePaths
+            let baseline = selectOver withoutGateReads packNames sourcePaths
+
+            Expect.isEmpty
+                (actual.Units |> List.filter (fun u -> u.Source = Selection.Source.Lane))
+                "non-document diff must not admit any lane-sourced unit"
+
+            Expect.equal actual.Units baseline.Units "non-document diff units must be unchanged"
+            Expect.equal actual.Lists baseline.Lists "non-document diff lists must be unchanged"
+            Expect.equal actual.Skipped baseline.Skipped "non-document diff skipped lists must be unchanged"
+        }
+
+        test "a manifest with lane-sourced units round-trips through JSON" {
+            let manifest =
+                selectOver tryRead packNames [ "docs/platform/testing-conventions.md" ]
+
+            let json = Selection.toJson manifest
+            Expect.stringContains json "\"source\": \"lane\"" "manifest JSON records the lane source"
+            Expect.equal (Selection.ofJson json) (Ok manifest) "manifest with lane units must round-trip"
+        }
     ]

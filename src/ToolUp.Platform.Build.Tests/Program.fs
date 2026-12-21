@@ -91,6 +91,7 @@ let private registeredTests =
         FuaranOneVersionPerFamilyTests.tests
         FuaranRuntimeBindingTests.tests
         GateManifestTests.tests
+        GateManifestTests.proseSelectionTests
         // Every test project in the solution or on disk is a
         // VerifyAll pack or a named exclusion (the GateReconcile leg's go-red proof).
         GateReconcileTests.tests

@@ -218,6 +218,17 @@ type CompositionVerificationRecordedPayload = {
     Findings: string list
     /// One-line human-readable account of the verdict.
     Summary: string
+    /// The verification level this boot was credited with, as the stable
+    /// `VerificationLevel.label` (`"attributed"`, `"isolated-signer"`,
+    /// `"runtime-quoted"`). `None` when no sealed record verified, so no
+    /// level was read; omitted from the row then, so a sealless row is
+    /// byte-identical to its pre-1034 form. On a below-floor refusal it is
+    /// the level actually observed (the floor is named in `Findings`).
+    Level: string option
+    /// Where `Level` came from: `"declared"` by the sealed record,
+    /// `"inferred"` from a schema that carried no level, or `"observed"`
+    /// by a runtime attestor. `None` exactly when `Level` is.
+    LevelProvenance: string option
     OccurredAt: DateTimeOffset
 }
 

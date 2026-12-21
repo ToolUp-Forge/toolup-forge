@@ -766,8 +766,12 @@ module PopulationQueryTool =
                             factCount = stats.FactCount
                             comparableCount = stats.ComparableCount
                             nonComparableCount = stats.NonComparableCount
-                            periodFrom = stats.PeriodFrom |> Option.map (fun t -> t.ToUniversalTime().ToString "o")
-                            periodTo = stats.PeriodTo |> Option.map (fun t -> t.ToUniversalTime().ToString "o")
+                            periodFrom =
+                                stats.PeriodFrom
+                                |> Option.map (fun t -> (Instant.toDateTime (Instant.ofDateTime t)).ToString "o")
+                            periodTo =
+                                stats.PeriodTo
+                                |> Option.map (fun t -> (Instant.toDateTime (Instant.ofDateTime t)).ToString "o")
                             freshCount = stats.Freshness.FreshCount
                             staleCount = stats.Freshness.StaleCount
                             // How the population was

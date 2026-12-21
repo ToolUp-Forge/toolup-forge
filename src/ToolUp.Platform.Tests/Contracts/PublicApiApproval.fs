@@ -263,9 +263,7 @@ let packScopeDirsIn (sourceText: string) : string list =
 let private excludedDirSegmentsUnder (root: string) =
     packScopeDirsIn (File.ReadAllText(Path.Combine(root, packScopeSource)))
 
-let private isPackableProject (excludedDirSegments: string list) (fsprojPath: string) =
-    let text = File.ReadAllText fsprojPath
-
+let private isPackableProjectText (excludedDirSegments: string list) (fsprojPath: string) (text: string) =
     let notMarkedUnpackable =
         not (text.Replace(" ", "").Contains "<IsPackable>false</IsPackable>")
 
@@ -287,8 +285,7 @@ let private isPackableProject (excludedDirSegments: string list) (fsprojPath: st
 /// `<AssemblyName>` override, else the project filename (== the on-disk
 /// DLL stem — several companions override it, e.g. AzureBlobStorage.fsproj
 /// → ToolUp.Storage.AzureBlob.dll).
-let private assemblyNameOf (fsprojPath: string) =
-    let text = File.ReadAllText fsprojPath
+let private assemblyNameFromText (fsprojPath: string) (text: string) =
     let openTag = "<AssemblyName>"
     let closeTag = "</AssemblyName>"
 
@@ -322,12 +319,17 @@ let discoverPackable (root: string) : PackableAssembly list =
     let excluded = excludedDirSegmentsUnder root
 
     Directory.EnumerateFiles(srcDir, "*.fsproj", SearchOption.AllDirectories)
-    |> Seq.filter (isPackableProject excluded)
-    |> Seq.map (fun fsproj -> {
-        Name = assemblyNameOf fsproj
-        ProjectPath = fsproj
-        ProjectDir = Path.GetDirectoryName fsproj
-    })
+    |> Seq.choose (fun fsproj ->
+        let text = File.ReadAllText fsproj
+
+        if isPackableProjectText excluded fsproj text then
+            Some {
+                Name = assemblyNameFromText fsproj text
+                ProjectPath = fsproj
+                ProjectDir = Path.GetDirectoryName fsproj
+            }
+        else
+            None)
     // Two fsprojs can share an <AssemblyName> only by mistake; dedup by
     // name so the baseline set is a clean 1:1 with assemblies.
     |> Seq.distinctBy _.Name
@@ -378,42 +380,35 @@ let describeUnbuilt (config: string) (total: int) (missing: PackableAssembly lis
                 elided
         )
 
-// ─── Resolver pool (transitive deps for MetadataLoadContext) ─────────
+// ─── Resolver pool (in-repo project outputs for MetadataLoadContext) ─
 
-/// Every `*.dll` under `src/**/bin/<config>/net10.0/` — the union of all
-/// packable assemblies + their copied NuGet deps — gives MLC enough to
-/// resolve base types / interfaces during surface enumeration.
+/// Each built `src/` project's own primary output DLL
+/// (`<projDir>/bin/<config>/net10.0/<AssemblyName>.dll`), sorted by simple
+/// name, without opening PE headers or walking copied dependencies.
 ///
-/// One file per simple name: the HIGHEST assembly version among the copies.
-/// Projects in this tree can resolve different versions of one package (a
-/// project that reaches a package only transitively takes the floor its
-/// dependency declares, not the central pin), and the resolver keeps one
-/// file per name. Taking whichever copy enumerates first could bind an
-/// assembly built against the pin to an older copy, so its types fail to
-/// load and its surface reads as removed. The highest version is also what
-/// a consumer composing the whole graph resolves.
+/// NuGet package dependencies are resolved per target assembly from its own
+/// `<name>.deps.json` against the package cache (`packageDependencyPaths`),
+/// so each rendered assembly binds to the exact package versions it compiled
+/// against, and freshly copied `bin/` dependencies, satellite `*.resources.dll`
+/// directories, and native `runtimes/` binaries are never opened serially
+/// after a rebuild.
 let resolverPool (root: string) (config: string) : string list =
     let srcDir = Path.Combine(root, "src")
-    let needle = sprintf "/bin/%s/net10.0/" config
 
-    let versionOf (path: string) =
-        try
-            AssemblyName.GetAssemblyName(path).Version
-            |> Option.ofObj
-            |> Option.defaultValue (Version())
-        with _ ->
-            Version()
+    if not (Directory.Exists srcDir) then
+        []
+    else
+        Directory.EnumerateFiles(srcDir, "*.fsproj", SearchOption.AllDirectories)
+        |> Seq.choose (fun fsproj ->
+            let asmName = assemblyNameFromText fsproj (File.ReadAllText fsproj)
 
-    Directory.EnumerateFiles(srcDir, "*.dll", SearchOption.AllDirectories)
-    |> Seq.filter (fun p ->
-        let n = p.Replace('\\', '/')
-        n.Contains needle && not (n.Contains "/obj/") && not (n.Contains "/ref/"))
-    |> Seq.groupBy (fun p -> Path.GetFileName(p).ToLowerInvariant())
-    |> Seq.map (fun (_, copies) ->
-        match List.ofSeq copies with
-        | [ only ] -> only
-        | many -> many |> List.maxBy versionOf)
-    |> List.ofSeq
+            let candidate =
+                Path.Combine(Path.GetDirectoryName fsproj, "bin", config, "net10.0", asmName + ".dll")
+
+            if File.Exists candidate then Some candidate else None)
+        |> Seq.distinctBy (fun p -> Path.GetFileName(p).ToLowerInvariant())
+        |> Seq.sortBy (fun p -> Path.GetFileName(p).ToLowerInvariant())
+        |> List.ofSeq
 
 /// The folder a restore extracts packages into: `NUGET_PACKAGES` when set,
 /// otherwise the per-user default `~/.nuget/packages` on every OS.
@@ -1065,26 +1060,35 @@ type SurfaceRender = {
     LoadFailures: string list
 }
 
+let private trustedPlatformAssemblies =
+    lazy
+        ((AppContext.GetData "TRUSTED_PLATFORM_ASSEMBLIES" :?> string).Split(Path.PathSeparator)
+         |> Array.filter (fun p -> not (String.IsNullOrWhiteSpace p) && File.Exists p))
+
 /// Render the deterministic public-surface text for one packable DLL,
 /// together with its `[<Obsolete>]` markings. `resolverPaths` is the shared
 /// MLC dependency pool; the DLL's own package dependencies
 /// (`packageDependencyPaths`) fill in what the pool lacks. Sorted by type
 /// (ordinal), then by member within each type — re-runs are byte-stable.
 let renderSurfaceDetail (dllPath: string) (resolverPaths: string seq) : SurfaceRender =
-    let tpa =
-        (AppContext.GetData "TRUSTED_PLATFORM_ASSEMBLIES" :?> string).Split(Path.PathSeparator)
-        |> Array.filter (String.IsNullOrWhiteSpace >> not)
+    let siblingDlls =
+        match Path.GetDirectoryName dllPath with
+        | null
+        | "" -> Seq.empty
+        | dir when Directory.Exists dir -> Directory.EnumerateFiles(dir, "*.dll", SearchOption.TopDirectoryOnly)
+        | _ -> Seq.empty
 
     let allPaths =
         Seq.concat [
-            tpa :> string seq
-            resolverPaths
-            packageDependencyPaths (nugetPackageRoot ()) dllPath
+            trustedPlatformAssemblies.Value :> string seq
+            resolverPaths |> Seq.filter File.Exists
+            packageDependencyPaths (nugetPackageRoot ()) dllPath :> string seq
+            siblingDlls
         ]
-        |> Seq.filter File.Exists
         // PathAssemblyResolver rejects two files with the same simple
-        // name — dedup, first wins: the runtime (TPA), then the built bin
-        // pool, then the package cache for names neither carries.
+        // name — dedup, first wins: the runtime (TPA), then the in-repo
+        // project outputs, then the assembly's own deps.json package cache,
+        // then top-directory siblings beside the target DLL as a fallback.
         |> Seq.distinctBy (fun p -> Path.GetFileName(p).ToLowerInvariant())
         |> Seq.toArray
 

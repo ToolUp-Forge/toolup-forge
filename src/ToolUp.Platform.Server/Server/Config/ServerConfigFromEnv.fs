@@ -693,7 +693,11 @@ module ServerConfig =
                             |> Option.defaultValue defaults.Observability.SlowRequestThresholdOverrides
                         LogLevel = logLevel
                         TraceCategories = traceCategories
-                        HealthStateTracking = flag Names.healthStateTracking
+                        HealthStateTracking =
+                            if flag Names.healthStateTracking then
+                                FeatureMode.Enabled
+                            else
+                                FeatureMode.Disabled
                         MetricsEndpoint =
                             enabledDisabled logger Names.metricsEndpoint FeatureMode.Disabled FeatureMode.Enabled None
                         SlowRequestThreshold = milliseconds logger Names.slowRequestMs
@@ -854,6 +858,8 @@ module ServerConfig =
                     enabledDisabled logger Names.platformKnowledgeBase FeatureMode.Disabled FeatureMode.Enabled None
                 ConfigDriftDetection =
                     enabledDisabled logger Names.configDriftDetection FeatureMode.Disabled FeatureMode.Enabled None
+                CompositionHotSwap =
+                    enabledDisabled logger Names.compositionHotSwap FeatureMode.Disabled FeatureMode.Enabled None
                 RateLimiter = enabledDisabled logger Names.rateLimiter FeatureMode.Disabled FeatureMode.Enabled None
                 SmokeTest = enabledDisabled logger Names.smokeTest FeatureMode.Disabled FeatureMode.Enabled None
                 DeploymentReadiness =

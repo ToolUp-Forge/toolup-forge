@@ -890,7 +890,7 @@ type internal DelegateTableStore(storage: IBlobStorage) =
         (scopeId: string, tableId: string, asOf: DateTime)
         : Async<Result<DelegateTableState option, string>> =
         async {
-            let t = asOf.ToUniversalTime()
+            let t = Instant.toDateTime (Instant.ofDateTime asOf)
 
             let before () = async {
                 match! this.Head(scopeId, tableId) with
@@ -2726,7 +2726,9 @@ type DelegatedFactStore
                 Method = d.Method
                 Evidence = {
                     ResultRef = None
-                    InputHashes = [ sprintf "refused:%s" (asOf.ToUniversalTime().ToString "o") ]
+                    InputHashes = [
+                        sprintf "refused:%s" ((Instant.toDateTime (Instant.ofDateTime asOf)).ToString "o")
+                    ]
                     TriggerRef = None
                 }
                 Confidence = None

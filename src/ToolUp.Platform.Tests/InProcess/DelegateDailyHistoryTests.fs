@@ -3225,6 +3225,7 @@ let private weeklyMeasured (conn: string option) (shops: int) =
                 }
                 Ranked = []
                 Grain = FactPeriodGrain.IsoWeek
+                RowsOnly = false
             }
 
             // The head query the browse asks the store, as rows and as buckets.
