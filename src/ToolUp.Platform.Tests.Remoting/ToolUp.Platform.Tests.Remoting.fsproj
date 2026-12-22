@@ -63,7 +63,6 @@
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\ColumnMatcherTests.fs" Link="InProcess\ColumnMatcherTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\ColumnMappingTests.fs" Link="InProcess\ColumnMappingTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\DerivedColumnEvalTests.fs" Link="InProcess\DerivedColumnEvalTests.fs" />
-        <Compile Include="..\ToolUp.Platform.Tests\InProcess\WorkflowEngineTests.fs" Link="InProcess\WorkflowEngineTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\MarkdownRendererTests.fs" Link="InProcess\MarkdownRendererTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\HtmlRendererTests.fs" Link="InProcess\HtmlRendererTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\NarrativeElementTests.fs" Link="InProcess\NarrativeElementTests.fs" />
@@ -179,8 +178,6 @@
         <ProjectReference Include="..\ToolUp.Remoting.Generator\ToolUp.Remoting.Generator.fsproj" />
         <ProjectReference Include="..\..\proofs\oracle\ToolUp.Remoting.Proofs.Oracle.fsproj" />
         <ProjectReference Include="..\ToolUp.Reporting.Core\ToolUp.Reporting.Core.fsproj" />
-        <ProjectReference Include="..\ToolUp.Workflow.Core\ToolUp.Workflow.Core.fsproj" />
-        <ProjectReference Include="..\ToolUp.Workflow.Server\ToolUp.Workflow.Server.fsproj" />
         <ProjectReference Include="..\..\samples\ToyTreeBinding\ToyTreeBinding.fsproj" />
     </ItemGroup>
     <ItemGroup>

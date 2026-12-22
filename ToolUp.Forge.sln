@@ -709,6 +709,8 @@ Project("{F2A71F9B-5D33-465A-A702-920D77279786}") = "ToolUp.ContainerSchedulers.
 EndProject
 Project("{F2A71F9B-5D33-465A-A702-920D77279786}") = "ToolUp.Experiments.Tests", "src\ToolUp.Experiments.Tests\ToolUp.Experiments.Tests.fsproj", "{7DE7EDAA-E1D7-4A73-9FD4-29CC4F802A71}"
 EndProject
+Project("{F2A71F9B-5D33-465A-A702-920D77279786}") = "ToolUp.Workflow.Tests", "src\ToolUp.Workflow.Tests\ToolUp.Workflow.Tests.fsproj", "{FE566212-CE02-47EE-BB8F-378EFEC015F1}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -3863,6 +3865,18 @@ Global
 		{7DE7EDAA-E1D7-4A73-9FD4-29CC4F802A71}.Release|x64.Build.0 = Release|Any CPU
 		{7DE7EDAA-E1D7-4A73-9FD4-29CC4F802A71}.Release|x86.ActiveCfg = Release|Any CPU
 		{7DE7EDAA-E1D7-4A73-9FD4-29CC4F802A71}.Release|x86.Build.0 = Release|Any CPU
+		{FE566212-CE02-47EE-BB8F-378EFEC015F1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{FE566212-CE02-47EE-BB8F-378EFEC015F1}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{FE566212-CE02-47EE-BB8F-378EFEC015F1}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{FE566212-CE02-47EE-BB8F-378EFEC015F1}.Debug|x64.Build.0 = Debug|Any CPU
+		{FE566212-CE02-47EE-BB8F-378EFEC015F1}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{FE566212-CE02-47EE-BB8F-378EFEC015F1}.Debug|x86.Build.0 = Debug|Any CPU
+		{FE566212-CE02-47EE-BB8F-378EFEC015F1}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{FE566212-CE02-47EE-BB8F-378EFEC015F1}.Release|Any CPU.Build.0 = Release|Any CPU
+		{FE566212-CE02-47EE-BB8F-378EFEC015F1}.Release|x64.ActiveCfg = Release|Any CPU
+		{FE566212-CE02-47EE-BB8F-378EFEC015F1}.Release|x64.Build.0 = Release|Any CPU
+		{FE566212-CE02-47EE-BB8F-378EFEC015F1}.Release|x86.ActiveCfg = Release|Any CPU
+		{FE566212-CE02-47EE-BB8F-378EFEC015F1}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
