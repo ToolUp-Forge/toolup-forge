@@ -90,6 +90,9 @@ let characterisedPureBlock = [
     "  PASS — AssetStore"
     "  PASS — Reporting"
     "  PASS — Webhooks"
+    "  PASS — Experiments"
+    "  PASS — Workflow"
+    "  PASS — Metrics"
     "  PASS — GateReconcile"
 ]
 
