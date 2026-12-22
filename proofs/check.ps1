@@ -565,8 +565,14 @@ else {
             if ($LASTEXITCODE -ne 0) { Fail "$($Project.BaseName) did not build (exit $LASTEXITCODE)." }
             $dll = Join-Path $Project.DirectoryName "bin/Debug/net10.0/$($Project.BaseName).dll"
             if (-not (Test-Path $dll)) { Fail "no test assembly at $dll." }
-            $names = (& dotnet $dll --list-tests 2>&1 | ForEach-Object { [regex]::Replace("$_", "\x1b\[[0-9;]*[A-Za-z]", "") }) |
-                Where-Object { $_ -match '^N ' } | ForEach-Object { $_.Substring(2) }
+            # Expecto marks each name (`N ` runs, `P ` is pending) only when
+            # the pack holds a pending or focused test. A pack with neither
+            # prints bare names, which all begin with the family's root.
+            $lines = @(& dotnet $dll --list-tests 2>&1 | ForEach-Object { [regex]::Replace("$_", "\x1b\[[0-9;]*[A-Za-z]", "") })
+            $names = $lines | Where-Object { $_ -cmatch '^N ' } | ForEach-Object { $_.Substring(2) }
+            if (-not $names -and -not ($lines | Where-Object { $_ -cmatch '^[PF] ' })) {
+                $names = $lines | Where-Object { $_.StartsWith("ToolUp.Platform.Tests.") }
+            }
             if (-not $names) { Fail "could not list $($Project.BaseName)'s tests; the registry floor has nothing to check against." }
             $listings[$Project.FullName] = @{ Dll = $dll; Names = @($names) }
         }
