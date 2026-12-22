@@ -620,6 +620,156 @@ let private signInTests =
             Expect.equal (int good.StatusCode) 302 "the genuine callback signs in"
             Expect.equal (string good.Headers.Location) "/" "to `/`, not to the foreign return URL"
         }
+
+        testCaseAsync "a reader refused under one account reaches the page under another, clearing nothing"
+        <| async {
+            // Its own issuer: what the last `/authorize` carried is the issuer's state.
+            use s = MockOidcServer.start MockOidcServer.MockOidcConfig.defaults
+
+            let signInConfig =
+                ToolUp.AuthProviders.OidcSsrSignIn.defaults
+                    $"{s.IssuerUrl}/authorize"
+                    $"{s.IssuerUrl}/token"
+                    "gated-ssr-client"
+                    "http://localhost/auth/callback"
+
+            let page =
+                ToolUp.AuthProviders.OidcSsrSignIn.SignInPage.defaults
+                |> ToolUp.AuthProviders.OidcSsrSignIn.SignInPage.withAccountChoice "Use a different account" [
+                    "prompt", "select_account"
+                ]
+
+            // Pages that name their reader, kept by a render cache.
+            let api =
+                { new IPublicContentApi with
+                    member _.GetPage slug = async { return Map.tryFind slug pipelinePages }
+                    member _.ListPages _ = async { return pipelinePages |> Map.toList |> List.map snd }
+
+                    member this.ListPagesPublic(now, prefix) =
+                        PublicContentApi.defaultListPagesPublic this now prefix
+
+                    member _.GetCollection _ = async { return [] }
+
+                    member _.GetPageInContext(slug, ctx) = async {
+                        return
+                            Map.tryFind slug pipelinePages
+                            |> Option.map (fun p -> {
+                                p with
+                                    Title = $"{p.Title} for {ctx.UserId}"
+                            })
+                    }
+                }
+
+            let register (services: IServiceCollection) =
+                ToolUp.AuthProviders.OidcSsrSignIn.registerWithPage page services signInConfig
+                |> ignore
+
+                services.AddSingleton<IRenderCache>(InMemoryRenderCache.create ()) |> ignore
+
+                services.AddSingleton<RenderCacheSettings>(
+                    {
+                        DefaultPolicy = CachePolicy.Cache(600, false)
+                    }
+                )
+                |> ignore
+
+            let provider =
+                ToolUp.AuthProviders.OidcAuthProvider.fromConfigWith (new HttpClient()) None {
+                    Issuer = Some s.IssuerUrl
+                    Audience = None
+                    KeySource = JwksDiscovery s.IssuerUrl
+                    TokenLocation = BearerOrCookie AuthSession.CookieName
+                    ClockSkewSeconds = None
+                    AcceptedAlgorithms = None
+                    PreferOidWhenPresent = None
+                    ClaimMapping = Some directoryMapping
+                }
+
+            use! host =
+                startHostWithApi api authenticatedSurface provider register [
+                    ToolUp.AuthProviders.OidcSsrSignIn.routesWithPage page (new HttpClient()) signInConfig
+                ]
+
+            use client = host.GetTestClient()
+            use idp = new HttpClient(new HttpClientHandler(AllowAutoRedirect = false))
+
+            /// The browser's cookies: what a response sets, the next request carries.
+            let jar = Collections.Generic.Dictionary<string, string>()
+
+            let browse (path: string) = async {
+                use request = new HttpRequestMessage(HttpMethod.Get, path)
+                request.Headers.Add("Accept", "text/html")
+
+                if jar.Count > 0 then
+                    request.Headers.Add("Cookie", jar |> Seq.map (fun c -> $"{c.Key}={c.Value}") |> String.concat "; ")
+
+                use! response = client.SendAsync request |> Async.AwaitTask
+                let! body = response.Content.ReadAsStringAsync() |> Async.AwaitTask
+
+                match response.Headers.TryGetValues "Set-Cookie" with
+                | true, set ->
+                    for header in set do
+                        jar[header.Substring(0, header.IndexOf '=')] <- cookieValue header
+                | _ -> ()
+
+                return int response.StatusCode, body, string response.Headers.Location
+            }
+
+            /// The address behind the link whose text is `label`.
+            let link (label: string) (body: string) =
+                let found =
+                    Text.RegularExpressions.Regex.Match(body, $"href=\"([^\"]*)\">{label}</a>")
+
+                Expect.isTrue found.Success $"the page offers '{label}'"
+                Net.WebUtility.HtmlDecode found.Groups[1].Value
+
+            /// Take `choice` as the directory's `subject`, back to the page asked for.
+            let signInAs (subject: string) (role: string) (choice: string) = async {
+                s.SetSignInIdentity(subject, [ "roles", box [| role |] ])
+                let! started, _, authorize = browse choice
+                Expect.equal started 302 "the choice goes to the identity provider"
+                use! back = idp.GetAsync authorize |> Async.AwaitTask
+                let! landed, _, target = browse (Uri(string back.Headers.Location).PathAndQuery)
+                Expect.equal landed 302 "signed in"
+                return authorize, target
+            }
+
+            // Cold: the page, then the choice, then the first account.
+            let! cold, _, toSignIn = browse "/editors"
+            Expect.equal cold 302 "sent to sign in"
+            let! shown, choices, _ = browse toSignIn
+            Expect.equal shown 200 "asked which account"
+            Expect.isEmpty jar "with nothing sealed yet"
+            let! firstAuthorize, firstTarget = signInAs "yuri" "viewer" (link "Sign in" choices)
+            Expect.isFalse (firstAuthorize.Contains "prompt=") "the first choice adds nothing"
+            Expect.equal firstTarget "/editors" "returned to the page"
+            let firstSession = jar[AuthSession.CookieName]
+
+            // The first account reads its own copy of a members' page, and is refused the other.
+            let! _, firstMembers, _ = browse "/members"
+            let! _, firstMembersAgain, _ = browse "/members"
+            Expect.stringContains firstMembers "Title-members for yuri" "the first reader's page"
+            Expect.equal firstMembersAgain firstMembers "from the cache"
+            let! refused, refusal, location = browse "/editors"
+            Expect.equal (refused, location) (403, "") "refused, not redirected"
+
+            // The way out: the choice page again, and the other account.
+            let! offered, again, _ = browse (link "Use a different account" refusal)
+            Expect.equal offered 200 "the choice page, not a silent sign-in"
+            let! secondAuthorize, secondTarget = signInAs "zoe" "editor" (link "Use a different account" again)
+            Expect.stringEnds secondAuthorize "&prompt=select_account" "the second choice asks for an account"
+            Expect.equal secondTarget "/editors" "returned to the page that refused"
+            Expect.notEqual jar[AuthSession.CookieName] firstSession "the session is replaced"
+
+            let! reached, editors, _ = browse "/editors"
+            let! _, secondMembers, _ = browse "/members"
+            do! host.StopAsync() |> Async.AwaitTask
+
+            Expect.equal reached 200 "the second account reads the page"
+            Expect.stringContains editors "Title-editors for zoe" "as itself"
+            Expect.stringContains secondMembers "Title-members for zoe" "and none of the first reader's answers"
+            Expect.isFalse (secondMembers.Contains "yuri") "kept by the cache"
+        }
     ]
 
 // ─── 7. A publication audience ───────────────────────────────────────

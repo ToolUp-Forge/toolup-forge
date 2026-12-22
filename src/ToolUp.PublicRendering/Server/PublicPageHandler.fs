@@ -419,6 +419,10 @@ module PublicPageHandler =
     /// round the sign-in again. For the same reason a navigation that is
     /// `401` only because a signed-in principal fell back to anonymous is
     /// answered `403`, never redirected.
+    ///
+    /// A navigation refused `403` in either of those ways is answered with the
+    /// deployment's `InteractiveSignInRefusal` page when one is registered, so
+    /// the reader can choose another account. The status stays `403`.
     let private writeDenied
         (ctx: HttpContext)
         (code: int)
@@ -427,18 +431,21 @@ module PublicPageHandler =
         ctx.Response.Headers["X-Robots-Tag"] <- StringValues "noindex"
         markPrincipalResponse ctx
 
-        let signIn =
+        let signIn, refusal =
             match ctx.RequestServices with
-            | null -> None
+            | null -> None, None
             | services ->
                 // A refused credential is recorded with its class, whether the 401 is
                 // answered as a sign-in redirect or as a bare 401.
                 if code = 401 then
                     ToolUp.Platform.Scope.SurfaceEnforcement.recordRefusedCredential ctx
 
-                match services.GetService(typeof<InteractiveSignIn>) with
-                | :? InteractiveSignIn as s -> Some s
-                | _ -> None
+                (match services.GetService(typeof<InteractiveSignIn>) with
+                 | :? InteractiveSignIn as s -> Some s
+                 | _ -> None),
+                (match services.GetService(typeof<InteractiveSignInRefusal>) with
+                 | :? InteractiveSignInRefusal as r -> Some r
+                 | _ -> None)
 
         let isNavigation =
             (HttpMethods.IsGet ctx.Request.Method || HttpMethods.IsHead ctx.Request.Method)
@@ -453,16 +460,20 @@ module PublicPageHandler =
             | Some user -> not (ToolUp.Platform.Auth.AuthenticatedUser.isAnonymous user)
             | _ -> false
 
-        match signIn with
-        | Some _ when code = 401 && isNavigation && signedIn ->
+        let returnUrl =
+            string ctx.Request.PathBase
+            + string ctx.Request.Path
+            + string ctx.Request.QueryString
+
+        match signIn, refusal with
+        | _, Some page when isNavigation && (code = 403 || signedIn) ->
+            ctx.Response.StatusCode <- 403
+            ctx.Response.ContentType <- "text/html; charset=utf-8"
+            ctx.WriteStringAsync(InteractiveSignInRefusal.render page returnUrl)
+        | Some _, _ when code = 401 && isNavigation && signedIn ->
             ctx.Response.StatusCode <- 403
             ctx.WriteStringAsync "This account is signed in but has no access to this page."
-        | Some s when code = 401 && isNavigation ->
-            let returnUrl =
-                string ctx.Request.PathBase
-                + string ctx.Request.Path
-                + string ctx.Request.QueryString
-
+        | Some s, _ when code = 401 && isNavigation ->
             ctx.Response.StatusCode <- 302
             ctx.Response.Headers["Location"] <- StringValues(InteractiveSignIn.redirectFor s returnUrl)
             System.Threading.Tasks.Task.FromResult(Some ctx)
