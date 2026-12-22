@@ -17,6 +17,8 @@
         <Compile Include="Program.fs" />
     </ItemGroup>
     <ItemGroup>
+        <ProjectReference Include="..\ToolUp.RAG.Core\ToolUp.RAG.Core.fsproj" />
+        <ProjectReference Include="..\ToolUp.RAG.Server\ToolUp.RAG.Server.fsproj" />
         <ProjectReference Include="..\ToolUp.RAG.StaticCorpus.Core\ToolUp.RAG.StaticCorpus.Core.fsproj" />
         <!-- Server carries the shared offline HashingEmbeddingProvider (used
              by both this packer and a runtime deployment, so pack-time and

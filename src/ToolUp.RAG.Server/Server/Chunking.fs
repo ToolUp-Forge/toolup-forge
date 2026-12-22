@@ -143,8 +143,8 @@ module ChunkingConfig =
 //     so it is not necessarily byte-identical to the source region it came
 //     from. The span's `Text` is always the true source slice — that is
 //     what a highlight has to line up with.
-//   * **A span is optional, and its absence is the pre-505 behaviour
-//     exactly (GP 11).** A producer that does not know its offsets emits
+//   * **A span is optional, and its absence preserves chunk-granular
+//     citations exactly (GP 11).** A producer that does not know its offsets emits
 //     `Span = None`, the metadata key is never stamped, and the citation
 //     stays chunk-granular. Nothing is guessed to fill the gap (GP 9).
 //
@@ -161,7 +161,7 @@ type ChunkPiece = {
 }
 
 module ChunkPiece =
-    /// Project back to the text-only shape the pre-505 chunkers returned.
+    /// Project back to the text-only chunk shape.
     let text (piece: ChunkPiece) : string = piece.Text
 
 /// Tighten a `[s, e)` slice of `text` past leading / trailing whitespace,
@@ -293,7 +293,7 @@ let splitByTokensWithSpans (config: ChunkingConfig) (text: string) : ChunkPiece 
             // input with no punctuation.
             let units =
                 if sentences.IsEmpty then
-                    wordsWithOffsets [| ' '; '\t'; '\n' |] text 0 text.Length
+                    wordsWithOffsets [| ' '; '\t'; '\r'; '\n' |] text 0 text.Length
                 else
                     sentences
 
@@ -302,8 +302,8 @@ let splitByTokensWithSpans (config: ChunkingConfig) (text: string) : ChunkPiece 
             let mutable currentTokens = 0
 
             // Build one chunk out of a run of offset-carrying units: the
-            // text is the units re-joined with single spaces (unchanged
-            // from the pre-505 behaviour), the span is the source range
+            // text is the units re-joined with single spaces, and
+            // the span is the source range from the first unit's start to the last unit's end.
             // from the first unit's start to the last unit's end.
             let pieceOf (units: (string * int * int) seq) : ChunkPiece =
                 let arr = Array.ofSeq units
@@ -350,7 +350,7 @@ let splitByTokensWithSpans (config: ChunkingConfig) (text: string) : ChunkPiece 
                     // what we have, then split the unit at whitespace.
                     flush ()
 
-                    let words = wordsWithOffsets [| ' '; '\t' |] text unitStart unitEnd
+                    let words = wordsWithOffsets [| ' '; '\t'; '\r'; '\n' |] text unitStart unitEnd
 
                     let inner = ResizeArray<string * int * int>()
                     let mutable innerTokens = 0
@@ -386,7 +386,7 @@ let splitByTokensWithSpans (config: ChunkingConfig) (text: string) : ChunkPiece 
             |> Seq.filter (fun c -> counter.CountTokens c.Text >= config.MinTokens || chunks.Count = 1)
             |> Seq.toList
 
-/// Text-only projection of `splitByTokensWithSpans` — the pre-505 shape,
+/// Text-only projection of `splitByTokensWithSpans`,
 /// preserved verbatim for every existing caller.
 let splitByTokens (config: ChunkingConfig) (text: string) : string list =
     splitByTokensWithSpans config text |> List.map ChunkPiece.text
@@ -430,7 +430,7 @@ let formatRow (headers: string array) (values: string array) =
 /// So this is a capability the producer either has or does not, and the
 /// answer is honest either way: supply a context and the row-group chunks
 /// carry real spans into the real source; supply `None` and they carry no
-/// span, which is the pre-505 chunk-granular citation exactly (GP 11). No
+/// span, preserving chunk-granular citations exactly (GP 11). No
 /// third option where the chunker invents offsets into its own rendering.
 type SpanContext = {
     /// The raw source text the offsets index into.
@@ -545,7 +545,618 @@ let chunkSpreadsheetWithSpans (config: ChunkingConfig) (ctx: SpanContext option)
 
         chunks |> Seq.toList
 
-/// Text-only projection of `chunkSpreadsheetWithSpans` — the pre-505 shape,
+/// Text-only projection of `chunkSpreadsheetWithSpans`,
 /// preserved verbatim for every existing caller.
 let chunkSpreadsheet (config: ChunkingConfig) (data: SheetData) : string list =
     chunkSpreadsheetWithSpans config None data |> List.map ChunkPiece.text
+
+// ─── Structure-aware AST parent-child chunking ────────────────────
+
+/// Structural kind of an AST leaf block inside a document section.
+[<RequireQualifiedAccess>]
+type AstBlockKind =
+    /// Prose paragraph, list item block, blockquote, or callout.
+    | Paragraph
+    /// Structured table kept intact up to `MaxTokens` before row-boundary splitting.
+    | Table
+    /// Fenced code block kept intact up to `MaxTokens` before line-boundary splitting.
+    | CodeBlock
+    /// Subheading nested inside an enclosing section.
+    | Subheading of level: int
+
+/// One structural block inside a section, optionally anchored to exact
+/// `[StartOffset, EndOffset)` UTF-16 character offsets in the source text.
+type AstBlock = {
+    /// Structural category governing how oversized blocks split.
+    Kind: AstBlockKind
+    /// Block text content.
+    Text: string
+    /// Exact slice in the source document when backed by a character stream.
+    Span: SourceSpan option
+    /// Optional `(headerText, (rowText * rowSpan) list)` enabling row-boundary
+    /// splitting with repeated column headers when a table exceeds `MaxTokens`.
+    TableRows: (string * (string * SourceSpan option) list) option
+}
+
+/// One hierarchical section parsed from Markdown, `OpenXml`, or `NarrativeDocument`.
+type AstSection = {
+    /// Clean ancestor heading chain, outermost first (e.g. `["Manual"; "Targets"]`).
+    HeadingPath: string list
+    /// Raw source heading lines, outermost first (e.g. `["# Manual"; "## Targets"]`).
+    RawHeadingPath: string list
+    /// Full enclosing section text used for parent context expansion.
+    SectionText: string
+    /// Exact span of the section body in the source document when available.
+    SectionSpan: SourceSpan option
+    /// Ordered structural blocks contained in this section.
+    Blocks: AstBlock list
+}
+
+/// Role of an emitted chunk in a parent-child hierarchical document sequence.
+[<RequireQualifiedAccess>]
+type ChunkRole =
+    /// Non-searchable parent section container (`parent_ordinal = None`, `is_searchable = false`).
+    | ParentSection
+    /// Searchable child leaf chunk (`parent_ordinal = Some p`, `is_searchable = true`).
+    | ChildLeaf of parentOrdinal: int option
+
+/// One hierarchical piece emitted by the structure-aware AST chunker.
+type StructuredChunkPiece = {
+    /// Zero-based document ordinal across interleaved parent containers and child leaves.
+    Ordinal: int
+    /// Whether this piece is a non-searchable parent container or a searchable child leaf.
+    Role: ChunkRole
+    /// Structural block category of a child leaf (`None` on parent section containers).
+    BlockKind: AstBlockKind option
+    /// Ancestor heading breadcrumb chain, outermost first.
+    HeadingPath: string list
+    /// Piece text content.
+    Text: string
+    /// Exact character-offset span in the source text (`None` for parent containers or spanless inputs).
+    Span: SourceSpan option
+}
+
+let private atxHeadingPattern =
+    Regex(@"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$", RegexOptions.Compiled)
+
+let private codeFenceOpenPattern =
+    Regex(@"^ {0,3}(`{3,}|~{3,})(.*)$", RegexOptions.Compiled)
+
+let private pipeTableDelimiterPattern =
+    Regex(
+        @"^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*\|)+[ \t]*:?-+:?[ \t]*\|?[ \t]*$|^[ \t]*\|[ \t]*:?-+:?[ \t]*\|[ \t]*$",
+        RegexOptions.Compiled
+    )
+
+/// Scan `text` into `(lineStart, contentEnd, nextLineStart)` UTF-16 offset triples
+/// without rewriting `\r\n`, so every offset indexes the original string directly.
+let private scanLinesWithOffsets (text: string) : (int * int * int) array =
+    if String.IsNullOrEmpty text then
+        [||]
+    else
+        let lines = ResizeArray<int * int * int>()
+        let len = text.Length
+        let mutable i = 0
+
+        while i < len do
+            let lineStart = i
+
+            while i < len && text[i] <> '\n' && text[i] <> '\r' do
+                i <- i + 1
+
+            let contentEnd = i
+
+            if i < len && text[i] = '\r' then
+                if i + 1 < len && text[i + 1] = '\n' then
+                    i <- i + 2
+                else
+                    i <- i + 1
+            elif i < len && text[i] = '\n' then
+                i <- i + 1
+
+            lines.Add(lineStart, contentEnd, i)
+
+        lines.ToArray()
+
+/// Split `sourceText[startOffset .. endOffset)` into token-bounded `(text, span)` pairs
+/// whose spans are translated into absolute offsets in `sourceText`. Short slices below
+/// `config.MinTokens` are kept as a single piece rather than dropped so structural
+/// blocks inside a section never vanish.
+let splitSliceWithExactSpans
+    (config: ChunkingConfig)
+    (sourceText: string)
+    (startOffset: int)
+    (endOffset: int)
+    : (string * SourceSpan option) list =
+    if
+        isNull sourceText
+        || startOffset < 0
+        || endOffset <= startOffset
+        || endOffset > sourceText.Length
+    then
+        []
+    else
+        match tightenBounds sourceText startOffset endOffset with
+        | None -> []
+        | Some(s, e) ->
+            let slice = sourceText.Substring(s, e - s)
+            let floorless = { config with MinTokens = 1 }
+            let pieces = splitByTokensWithSpans floorless slice
+
+            if pieces.IsEmpty then
+                [ slice, SourceSpan.create sourceText s e ]
+            else
+                pieces
+                |> List.map (fun p ->
+                    let translated =
+                        p.Span
+                        |> Option.bind (fun rel ->
+                            SourceSpan.create sourceText (s + rel.StartOffset) (s + rel.EndOffset))
+
+                    p.Text, translated)
+
+/// Parse a Markdown document into hierarchical `AstSection`s, breaking sections on
+/// ATX headings of `level <= maxHeadingLevel` while keeping fenced code blocks and
+/// pipe tables as typed structural blocks with exact UTF-16 `SourceSpan`s in `markdown`.
+let parseMarkdownAst (maxHeadingLevel: int) (markdown: string) : AstSection list =
+    if String.IsNullOrWhiteSpace markdown then
+        []
+    else
+        let lines = scanLinesWithOffsets markdown
+        let n = lines.Length
+        let sections = ResizeArray<AstSection>()
+        let currentBlocks = ResizeArray<AstBlock>()
+        let mutable headingStack: (int * string * string) list = []
+
+        let lineSlice (idx: int) =
+            let s, e, _ = lines[idx]
+            markdown.Substring(s, e - s)
+
+        let isBlank (s: string) = String.IsNullOrWhiteSpace s
+
+        let isFenceOpen (s: string) : (char * int) option =
+            let m = codeFenceOpenPattern.Match s
+
+            if m.Success then
+                let marker = m.Groups[1].Value
+                let info = m.Groups[2].Value
+                // CommonMark rule: backtick fence info strings cannot contain backticks.
+                if marker[0] = '`' && info.Contains("`") then
+                    None
+                else
+                    Some(marker[0], marker.Length)
+            else
+                None
+
+        let isFenceClose (fenceChar: char) (fenceLen: int) (s: string) : bool =
+            let trimmedLeft = s.TrimStart(' ')
+            let leadingSpaces = s.Length - trimmedLeft.Length
+
+            if leadingSpaces > 3 || trimmedLeft.Length < fenceLen then
+                false
+            else
+                let mutable k = 0
+
+                while k < trimmedLeft.Length && trimmedLeft[k] = fenceChar do
+                    k <- k + 1
+
+                k >= fenceLen && String.IsNullOrWhiteSpace(trimmedLeft.Substring k)
+
+        let tryHeading (s: string) : (int * string * string) option =
+            let m = atxHeadingPattern.Match s
+
+            if m.Success then
+                let level = m.Groups[1].Value.Length
+                let clean = m.Groups[2].Value.Trim()
+
+                if clean.Length > 0 then
+                    Some(level, clean, s.TrimEnd())
+                else
+                    None
+            else
+                None
+
+        let isTableStart (idx: int) : bool =
+            if idx + 1 >= n then
+                false
+            else
+                let headerLine = lineSlice idx
+                let delimLine = lineSlice (idx + 1)
+
+                not (isBlank headerLine)
+                && headerLine.Contains("|")
+                && (isFenceOpen headerLine).IsNone
+                && (tryHeading headerLine).IsNone
+                && pipeTableDelimiterPattern.IsMatch delimLine
+
+        let flushSection () =
+            if currentBlocks.Count > 0 then
+                let blocks = List.ofSeq currentBlocks
+
+                let sectionSpan =
+                    let spans = blocks |> List.choose _.Span
+
+                    match spans with
+                    | [] -> None
+                    | first :: _ ->
+                        let last = List.last spans
+                        SourceSpan.create markdown first.StartOffset last.EndOffset
+
+                sections.Add {
+                    HeadingPath = headingStack |> List.map (fun (_, clean, _) -> clean)
+                    RawHeadingPath = headingStack |> List.map (fun (_, _, raw) -> raw)
+                    SectionText = blocks |> List.map _.Text |> String.concat "\n\n"
+                    SectionSpan = sectionSpan
+                    Blocks = blocks
+                }
+
+                currentBlocks.Clear()
+
+        let mutable idx = 0
+
+        while idx < n do
+            let rawLine = lineSlice idx
+
+            if isBlank rawLine then
+                idx <- idx + 1
+            else
+                match isFenceOpen rawLine with
+                | Some(fenceChar, fenceLen) ->
+                    let startIdx = idx
+                    idx <- idx + 1
+
+                    while idx < n && not (isFenceClose fenceChar fenceLen (lineSlice idx)) do
+                        idx <- idx + 1
+
+                    let endIdx =
+                        if idx < n then
+                            let closed = idx
+                            idx <- idx + 1
+                            closed
+                        else
+                            n - 1
+
+                    let s, _, _ = lines[startIdx]
+                    let _, e, _ = lines[endIdx]
+
+                    match tightenBounds markdown s e with
+                    | Some(ts, te) ->
+                        currentBlocks.Add {
+                            Kind = AstBlockKind.CodeBlock
+                            Text = markdown.Substring(ts, te - ts)
+                            Span = SourceSpan.create markdown ts te
+                            TableRows = None
+                        }
+                    | None -> ()
+                | None ->
+                    match tryHeading rawLine with
+                    | Some(level, clean, rawHeading) ->
+                        if level <= maxHeadingLevel then
+                            flushSection ()
+
+                            headingStack <-
+                                (headingStack |> List.filter (fun (l, _, _) -> l < level))
+                                @ [ level, clean, rawHeading ]
+                        else
+                            let s, e, _ = lines[idx]
+
+                            match tightenBounds markdown s e with
+                            | Some(ts, te) ->
+                                currentBlocks.Add {
+                                    Kind = AstBlockKind.Subheading level
+                                    Text = markdown.Substring(ts, te - ts)
+                                    Span = SourceSpan.create markdown ts te
+                                    TableRows = None
+                                }
+                            | None -> ()
+
+                        idx <- idx + 1
+                    | None when isTableStart idx ->
+                        let headerIdx = idx
+                        let delimIdx = idx + 1
+                        let hs, _, _ = lines[headerIdx]
+                        let _, de, _ = lines[delimIdx]
+                        let headerText = markdown.Substring(hs, de - hs).TrimEnd()
+                        idx <- idx + 2
+                        let dataRows = ResizeArray<string * SourceSpan option>()
+                        let mutable lastTableIdx = delimIdx
+
+                        let isTableRowIdx i =
+                            if i >= n then
+                                false
+                            else
+                                let l = lineSlice i
+
+                                not (isBlank l)
+                                && l.Contains("|")
+                                && (isFenceOpen l).IsNone
+                                && (tryHeading l).IsNone
+
+                        while isTableRowIdx idx do
+                            let rs, re, _ = lines[idx]
+
+                            match tightenBounds markdown rs re with
+                            | Some(trs, tre) ->
+                                dataRows.Add(markdown.Substring(trs, tre - trs), SourceSpan.create markdown trs tre)
+                            | None -> ()
+
+                            lastTableIdx <- idx
+                            idx <- idx + 1
+
+                        let _, tableEnd, _ = lines[lastTableIdx]
+
+                        match tightenBounds markdown hs tableEnd with
+                        | Some(ts, te) ->
+                            currentBlocks.Add {
+                                Kind = AstBlockKind.Table
+                                Text = markdown.Substring(ts, te - ts)
+                                Span = SourceSpan.create markdown ts te
+                                TableRows = Some(headerText, List.ofSeq dataRows)
+                            }
+                        | None -> ()
+                    | None ->
+                        let paraStartIdx = idx
+                        let mutable paraEndIdx = idx
+                        idx <- idx + 1
+
+                        let isParagraphContIdx i =
+                            if i >= n then
+                                false
+                            else
+                                let l = lineSlice i
+
+                                not (isBlank l)
+                                && (isFenceOpen l).IsNone
+                                && (tryHeading l).IsNone
+                                && not (isTableStart i)
+
+                        while isParagraphContIdx idx do
+                            paraEndIdx <- idx
+                            idx <- idx + 1
+
+                        let ps, _, _ = lines[paraStartIdx]
+                        let _, pe, _ = lines[paraEndIdx]
+
+                        match tightenBounds markdown ps pe with
+                        | Some(ts, te) ->
+                            currentBlocks.Add {
+                                Kind = AstBlockKind.Paragraph
+                                Text = markdown.Substring(ts, te - ts)
+                                Span = SourceSpan.create markdown ts te
+                                TableRows = None
+                            }
+                        | None -> ()
+
+        flushSection ()
+        List.ofSeq sections
+
+/// Split an `AstBlock` into one or more `(text, span)` child pieces each within
+/// `config.MaxTokens`. Tables and code blocks stay intact up to `MaxTokens`;
+/// oversized tables split strictly on row boundaries repeating their header block,
+/// and oversized code blocks split on line boundaries.
+let splitAstBlock
+    (config: ChunkingConfig)
+    (sourceText: string option)
+    (block: AstBlock)
+    : (string * SourceSpan option) list =
+    if String.IsNullOrWhiteSpace block.Text then
+        []
+    else
+        let counter = config.Counter
+        let totalTokens = counter.CountTokens block.Text
+
+        if totalTokens <= config.MaxTokens then
+            [ block.Text, block.Span ]
+        else
+            match block.Kind, block.TableRows with
+            | AstBlockKind.Table, Some(headerBlock, rows) when not rows.IsEmpty ->
+                let headerTokens = counter.CountTokens headerBlock + 1
+                let rowBudget = max 1 (config.MaxTokens - headerTokens)
+                let results = ResizeArray<string * SourceSpan option>()
+                let buffer = ResizeArray<string * SourceSpan option>()
+                let mutable bufferTokens = 0
+
+                let flushRows () =
+                    if buffer.Count > 0 then
+                        let joinedRows = buffer |> Seq.map fst |> String.concat "\n"
+                        let body = headerBlock + "\n" + joinedRows
+
+                        let rowSpan =
+                            let spans = buffer |> Seq.choose snd |> Seq.toArray
+
+                            if spans.Length = 0 then
+                                None
+                            else
+                                let s = spans |> Array.map _.StartOffset |> Array.min
+                                let e = spans |> Array.map _.EndOffset |> Array.max
+
+                                match sourceText with
+                                | Some src -> SourceSpan.create src s e
+                                | None -> None
+
+                        results.Add(body, rowSpan)
+                        buffer.Clear()
+                        bufferTokens <- 0
+
+                for (rowText, rowSpan) in rows do
+                    let rt = counter.CountTokens rowText + 1
+
+                    if bufferTokens + rt > rowBudget && buffer.Count > 0 then
+                        flushRows ()
+
+                    buffer.Add(rowText, rowSpan)
+                    bufferTokens <- bufferTokens + rt
+
+                flushRows ()
+                List.ofSeq results
+            | AstBlockKind.CodeBlock, _ ->
+                match sourceText, block.Span with
+                | Some src, Some span ->
+                    let lines = scanLinesWithOffsets block.Text
+                    let baseOffset = span.StartOffset
+
+                    if lines.Length <= 2 then
+                        splitSliceWithExactSpans config src span.StartOffset span.EndOffset
+                    else
+                        let results = ResizeArray<string * SourceSpan option>()
+                        let buffer = ResizeArray<int * int>()
+                        let mutable bufferTokens = 0
+
+                        let flushLines () =
+                            if buffer.Count > 0 then
+                                let firstS = fst buffer[0]
+                                let lastE = snd buffer[buffer.Count - 1]
+
+                                match tightenBounds src firstS lastE with
+                                | Some(ts, te) -> results.Add(src.Substring(ts, te - ts), SourceSpan.create src ts te)
+                                | None -> ()
+
+                                buffer.Clear()
+                                bufferTokens <- 0
+
+                        for (ls, le, _) in lines do
+                            let absS = baseOffset + ls
+                            let absE = baseOffset + le
+                            let lineText = src.Substring(absS, absE - absS)
+                            let lt = counter.CountTokens lineText + 1
+
+                            if bufferTokens + lt > config.MaxTokens && buffer.Count > 0 then
+                                flushLines ()
+
+                            buffer.Add(absS, absE)
+                            bufferTokens <- bufferTokens + lt
+
+                        flushLines ()
+                        List.ofSeq results
+                | _ ->
+                    splitByTokens { config with MinTokens = 1 } block.Text
+                    |> List.map (fun t -> t, None)
+            | _ ->
+                match sourceText, block.Span with
+                | Some src, Some span -> splitSliceWithExactSpans config src span.StartOffset span.EndOffset
+                | _ ->
+                    let floorless = { config with MinTokens = 1 }
+
+                    match splitByTokens floorless block.Text with
+                    | [] -> [ block.Text.Trim(), None ]
+                    | pieces -> pieces |> List.map (fun t -> t, None)
+
+/// Coalesce standalone `Subheading` blocks onto their immediately following block
+/// so subheadings stay paired with the content they introduce while preserving exact spans.
+let private coalesceSubheadings (sourceText: string option) (blocks: AstBlock list) : AstBlock list =
+    let out = ResizeArray<AstBlock>()
+    let mutable pendingHeading: AstBlock option = None
+
+    let mergeSpan (a: SourceSpan option) (b: SourceSpan option) =
+        match sourceText, a, b with
+        | Some src, Some sa, Some sb ->
+            SourceSpan.create src (min sa.StartOffset sb.StartOffset) (max sa.EndOffset sb.EndOffset)
+        | _, Some sa, None -> Some sa
+        | _, None, Some sb -> Some sb
+        | _ -> None
+
+    for b in blocks do
+        match b.Kind with
+        | AstBlockKind.Subheading _ ->
+            match pendingHeading with
+            | None -> pendingHeading <- Some b
+            | Some prev ->
+                pendingHeading <-
+                    Some {
+                        Kind = prev.Kind
+                        Text = prev.Text + "\n\n" + b.Text
+                        Span = mergeSpan prev.Span b.Span
+                        TableRows = None
+                    }
+        | _ ->
+            match pendingHeading with
+            | None -> out.Add b
+            | Some h ->
+                pendingHeading <- None
+
+                match b.Kind with
+                | AstBlockKind.Table
+                | AstBlockKind.CodeBlock ->
+                    // Keep tables and code blocks pure so row/line splitters operate cleanly.
+                    out.Add { h with Kind = AstBlockKind.Paragraph }
+                    out.Add b
+                | _ ->
+                    let mergedSpan = mergeSpan h.Span b.Span
+
+                    let mergedText =
+                        match mergedSpan with
+                        | Some s -> s.Text
+                        | None -> h.Text + "\n\n" + b.Text
+
+                    out.Add {
+                        Kind = AstBlockKind.Paragraph
+                        Text = mergedText
+                        Span = mergedSpan
+                        TableRows = None
+                    }
+
+    match pendingHeading with
+    | Some h -> out.Add { h with Kind = AstBlockKind.Paragraph }
+    | None -> ()
+
+    List.ofSeq out
+
+/// Emit hierarchical parent section containers (`ParentSection`) and fine-grained
+/// searchable child leaf pieces (`ChildLeaf (Some parentOrd)`) across `sections`.
+let chunkAstSections
+    (config: ChunkingConfig)
+    (sourceText: string option)
+    (sections: AstSection list)
+    : StructuredChunkPiece list =
+    let results = ResizeArray<StructuredChunkPiece>()
+    let mutable nextOrdinal = 0
+
+    for section in sections do
+        let blocks = coalesceSubheadings sourceText section.Blocks
+
+        let childLeaves =
+            blocks
+            |> List.collect (fun b -> splitAstBlock config sourceText b |> List.map (fun (txt, sp) -> b.Kind, txt, sp))
+
+        if not childLeaves.IsEmpty then
+            let parentOrd = nextOrdinal
+            nextOrdinal <- nextOrdinal + 1
+
+            let parentText =
+                if String.IsNullOrWhiteSpace section.SectionText then
+                    childLeaves |> List.map (fun (_, t, _) -> t) |> String.concat "\n\n"
+                else
+                    section.SectionText
+
+            results.Add {
+                Ordinal = parentOrd
+                Role = ChunkRole.ParentSection
+                BlockKind = None
+                HeadingPath = section.HeadingPath
+                Text = parentText
+                Span = section.SectionSpan
+            }
+
+            for (kind, childText, childSpan) in childLeaves do
+                let childOrd = nextOrdinal
+                nextOrdinal <- nextOrdinal + 1
+
+                results.Add {
+                    Ordinal = childOrd
+                    Role = ChunkRole.ChildLeaf(Some parentOrd)
+                    BlockKind = Some kind
+                    HeadingPath = section.HeadingPath
+                    Text = childText
+                    Span = childSpan
+                }
+
+    List.ofSeq results
+
+/// Parse and chunk a Markdown document into hierarchical parent section containers
+/// and searchable child leaf pieces with `heading_path` breadcrumbs and exact `SourceSpan`s.
+let chunkMarkdownAst (config: ChunkingConfig) (markdown: string) : StructuredChunkPiece list =
+    if String.IsNullOrWhiteSpace markdown then
+        []
+    else
+        let sections = parseMarkdownAst 6 markdown
+        chunkAstSections config (Some markdown) sections

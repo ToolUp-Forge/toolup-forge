@@ -195,6 +195,32 @@ ToolUp.Facts.Presentation.PresentationKind+Tags.Breakdown : System.Int32 (litera
 ToolUp.Facts.Presentation.PresentationKind+Tags.Comparison : System.Int32 (literal)
 ToolUp.Facts.Presentation.PresentationKind+Tags.Table : System.Int32 (literal)
 ToolUp.Facts.Presentation.PresentationKind+Tags.Trend : System.Int32 (literal)
+ToolUp.Facts.Presentation.PresentationKnowledge (class)
+ToolUp.Facts.Presentation.PresentationKnowledge.ComponentKindProp : System.String (literal)
+ToolUp.Facts.Presentation.PresentationKnowledge.ComponentRequestProp : System.String (literal)
+ToolUp.Facts.Presentation.PresentationKnowledge.HeadingPathKey : System.String (literal)
+ToolUp.Facts.Presentation.PresentationKnowledge.NarrativeComponentName : System.String (literal)
+ToolUp.Facts.Presentation.PresentationKnowledge.PresentationKindKey : System.String (literal)
+ToolUp.Facts.Presentation.PresentationKnowledge.PresentationRequestKey : System.String (literal)
+ToolUp.Facts.Presentation.PresentationKnowledge.ofPageBlocks`1(System.String, Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Facts.Presentation.PresentationBlock`1[Msg]]]) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.Presentation.PresentationKnowledgeSection]
+ToolUp.Facts.Presentation.PresentationKnowledge.ofProvenance(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef], Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Platform.AI.BlockProvenance) : ToolUp.Facts.Presentation.PresentationKnowledgeSection
+ToolUp.Facts.Presentation.PresentationKnowledge.toKnowledgeSectionWith`1(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef], ToolUp.Facts.Presentation.PresentationBlock`1[Msg]) : ToolUp.Facts.Presentation.PresentationKnowledgeSection
+ToolUp.Facts.Presentation.PresentationKnowledge.toKnowledgeSection`1(ToolUp.Facts.Presentation.PresentationBlock`1[Msg]) : ToolUp.Facts.Presentation.PresentationKnowledgeSection
+ToolUp.Facts.Presentation.PresentationKnowledge.toNarrativeDocument(System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Narrative.NarrativeProvenance], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.Presentation.PresentationKnowledgeSection]) : ToolUp.Platform.Narrative.NarrativeDocument
+ToolUp.Facts.Presentation.PresentationKnowledge.tryReplayRequest(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]) : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.Presentation.PresentationRequest, ToolUp.Facts.Presentation.PresentationRequestError]]
+ToolUp.Facts.Presentation.PresentationKnowledgeExtensions (class)
+ToolUp.Facts.Presentation.PresentationKnowledgeExtensions.PresentationBlock`1.ToKnowledgeSection`1(ToolUp.Facts.Presentation.PresentationBlock`1[Msg], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef]]) : ToolUp.Facts.Presentation.PresentationKnowledgeSection
+ToolUp.Facts.Presentation.PresentationKnowledgeSection (class)
+ToolUp.Facts.Presentation.PresentationKnowledgeSection..ctor(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Platform.Narrative.NarrativeSection, ToolUp.Platform.VectorKnowledgeTypes+TextChunk, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef], System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.Presentation.PresentationRequest], Microsoft.FSharp.Collections.FSharpList`1[System.String])
+ToolUp.Facts.Presentation.PresentationKnowledgeSection.Chunk : ToolUp.Platform.VectorKnowledgeTypes+TextChunk { get }
+ToolUp.Facts.Presentation.PresentationKnowledgeSection.Citations : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef] { get }
+ToolUp.Facts.Presentation.PresentationKnowledgeSection.Heading : System.String { get }
+ToolUp.Facts.Presentation.PresentationKnowledgeSection.HeadingPath : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Facts.Presentation.PresentationKnowledgeSection.Notes : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Facts.Presentation.PresentationKnowledgeSection.Request : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.Presentation.PresentationRequest] { get }
+ToolUp.Facts.Presentation.PresentationKnowledgeSection.RequestJson : System.String { get }
+ToolUp.Facts.Presentation.PresentationKnowledgeSection.Section : ToolUp.Platform.Narrative.NarrativeSection { get }
+ToolUp.Facts.Presentation.PresentationKnowledgeSection.SectionId : System.String { get }
 ToolUp.Facts.Presentation.PresentationNarrative (class)
 ToolUp.Facts.Presentation.PresentationNarrative.draw(ToolUp.Facts.Presentation.PresentationRequest, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSeries]) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeElement], System.String]
 ToolUp.Facts.Presentation.PresentationNarrative.drawCiting(Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSeries, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSeriesViewSource, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSeriesPoint, Microsoft.FSharp.Core.FSharpResult`2[System.String, System.String]]]], ToolUp.Facts.Presentation.PresentationRequest, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSeries]) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeElement], System.String]

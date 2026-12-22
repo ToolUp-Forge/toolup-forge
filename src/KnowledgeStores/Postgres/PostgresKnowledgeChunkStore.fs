@@ -222,6 +222,9 @@ type internal ChunkRow = {
     ChunkId: string
     DocId: string option
     Ordinal: int option
+    ParentOrdinal: int option
+    HeadingPath: string array option
+    IsSearchable: bool
     Collection: string option
     Origin: string option
     Content: string
@@ -270,18 +273,30 @@ module internal ChunkRow =
         (embedding: float32 array option)
         (chunk: TextChunk)
         : ChunkRow =
-        let metadata = chunk.Metadata |> Map.remove ChunkMetadata.DeletedAtKey
+        let metadata =
+            chunk.Metadata
+            |> Map.remove ChunkMetadata.DeletedAtKey
+            |> ToolUp.RAG.IngestionTypes.ChunkStructure.stripTransientJoinKeys
+
         let parsed = ChunkId.tryParse chunkId
+
+        let searchable =
+            ToolUp.RAG.IngestionTypes.ChunkStructure.isSearchableMetadata metadata
 
         {
             ChunkId = chunkId
             DocId = parsed |> Option.map _.DocumentId
             Ordinal = parsed |> Option.map _.Ordinal
+            ParentOrdinal = ToolUp.RAG.IngestionTypes.ChunkStructure.tryParentOrdinal metadata
+            HeadingPath =
+                ToolUp.RAG.IngestionTypes.ChunkStructure.tryHeadingPath metadata
+                |> Option.map List.toArray
+            IsSearchable = searchable
             Collection = options.CollectionKey |> Option.bind metadata.TryFind
             Origin = metadata.TryFind ChunkMetadata.OriginKey
             Content = chunk.Content
             MetadataJson = Metadata.toJson metadata
-            Embedding = embedding
+            Embedding = if searchable then embedding else None
             Citations = CitationEdge.ofMetadata metadata |> List.map CitationEdge.ofReference
         }
 
@@ -425,15 +440,21 @@ sparse_top AS (
     SELECT scope, chunk_id, score FROM sparse_all UNION ALL SELECT scope, chunk_id, score FROM sparse_any
 )"""
 
+    let private parentJoinClause (o: KnowledgeStoreOptions) =
+        $"LEFT JOIN {o.ChunkTable} parent ON c.doc_id IS NOT NULL AND c.parent_ordinal IS NOT NULL AND parent.scope = c.scope AND parent.chunk_id = (c.doc_id || ':chunk:' || c.parent_ordinal::text) AND parent.deleted_at IS NULL"
+
     /// One dense page: the candidates, the page cut on narrow columns, then
-    /// the text and metadata of the page's rows alone.
+    /// the text, metadata, and optional parent section container of the page's rows alone.
     let internal densePage (o: KnowledgeStoreOptions) (slice: Slice) (exact: bool) =
         $"""WITH {denseTop o slice exact},
 page AS (
     SELECT scope, chunk_id, distance FROM dense_top ORDER BY distance, {tieOrder ""} LIMIT @top_k
 )
-SELECT p.scope, p.chunk_id, c.content, c.metadata::text, (1 - p.distance)::float8 AS score
-FROM page p JOIN {o.ChunkTable} c ON c.scope = p.scope AND c.chunk_id = p.chunk_id
+SELECT p.scope, p.chunk_id, c.content, c.metadata::text, (1 - p.distance)::float8 AS score,
+       parent.chunk_id, parent.content, parent.metadata::text, coalesce(c.heading_path, parent.heading_path)
+FROM page p
+JOIN {o.ChunkTable} c ON c.scope = p.scope AND c.chunk_id = p.chunk_id
+{parentJoinClause o}
 ORDER BY p.distance, {tieOrder "p."}"""
 
     /// One keyword page, read the same way.
@@ -442,12 +463,16 @@ ORDER BY p.distance, {tieOrder "p."}"""
 page AS (
     SELECT scope, chunk_id, score FROM sparse_top ORDER BY score DESC, {tieOrder ""} LIMIT @top_k
 )
-SELECT p.scope, p.chunk_id, c.content, c.metadata::text, p.score
-FROM page p JOIN {o.ChunkTable} c ON c.scope = p.scope AND c.chunk_id = p.chunk_id
+SELECT p.scope, p.chunk_id, c.content, c.metadata::text, p.score,
+       parent.chunk_id, parent.content, parent.metadata::text, coalesce(c.heading_path, parent.heading_path)
+FROM page p
+JOIN {o.ChunkTable} c ON c.scope = p.scope AND c.chunk_id = p.chunk_id
+{parentJoinClause o}
 ORDER BY p.score DESC, {tieOrder "p."}"""
 
     /// The hybrid statement: both legs, their fusion, the page, the page's
-    /// citation edges joined to the fact table, and the page's text. Every
+    /// citation edges joined to the fact table, and the page's text plus
+    /// optional parent section container joined post-LIMIT. Every
     /// candidate CTE and the edge read carry the scope predicate; the fact
     /// read carries the fact scope.
     let internal hybrid (o: KnowledgeStoreOptions) (slice: Slice) (exact: bool) (factsJoined: bool) =
@@ -492,28 +517,33 @@ cited AS (
 )
 SELECT p.scope, p.chunk_id, c.content, c.metadata::text, p.score::float8, p.dense_rank::int, p.sparse_rank::int,
        (SELECT count(*) FROM dense_top)::int AS dense_count,
-       x.*
+       x.*,
+       parent.chunk_id, parent.content, coalesce(c.heading_path, parent.heading_path)
 FROM page p
 JOIN {o.ChunkTable} c ON c.scope = p.scope AND c.chunk_id = p.chunk_id
+{parentJoinClause o}
 LEFT JOIN LATERAL (SELECT * FROM cited WHERE cited.scope = p.scope AND cited.chunk_id = p.chunk_id) x ON true
 ORDER BY p.score DESC, {tieOrder "p."}"""
 
     /// The columns every write sets from a chunk.
     let private writeColumns =
-        "scope, chunk_id, doc_id, ordinal, collection_id, origin, content, metadata, embedding, deleted_at"
+        "scope, chunk_id, doc_id, ordinal, parent_ordinal, heading_path, is_searchable, collection_id, origin, content, metadata, embedding, deleted_at"
 
     /// What a conflicting write replaces. A keyword write carries no
     /// embedding: it keeps the row's embedding while the text is unchanged
     /// and clears it otherwise, so an embedding never describes other text.
+    /// Non-searchable parent containers always store `embedding = NULL`.
     let private onConflict (o: KnowledgeStoreOptions) (withEmbedding: bool) =
         let embedding =
             if withEmbedding then
-                "EXCLUDED.embedding"
+                "CASE WHEN EXCLUDED.is_searchable THEN EXCLUDED.embedding ELSE NULL END"
             else
-                $"CASE WHEN {o.ChunkTable}.content = EXCLUDED.content THEN {o.ChunkTable}.embedding END"
+                $"CASE WHEN NOT EXCLUDED.is_searchable THEN NULL WHEN {o.ChunkTable}.content = EXCLUDED.content THEN {o.ChunkTable}.embedding END"
 
         $"""ON CONFLICT (scope, chunk_id) DO UPDATE
-SET doc_id = EXCLUDED.doc_id, ordinal = EXCLUDED.ordinal, collection_id = EXCLUDED.collection_id,
+SET doc_id = EXCLUDED.doc_id, ordinal = EXCLUDED.ordinal,
+    parent_ordinal = EXCLUDED.parent_ordinal, heading_path = EXCLUDED.heading_path,
+    is_searchable = EXCLUDED.is_searchable, collection_id = EXCLUDED.collection_id,
     origin = EXCLUDED.origin, content = EXCLUDED.content, metadata = EXCLUDED.metadata,
     embedding = {embedding}, deleted_at = NULL"""
 
@@ -527,7 +557,7 @@ SET doc_id = EXCLUDED.doc_id, ordinal = EXCLUDED.ordinal, collection_id = EXCLUD
                 "NULL"
 
         $"""INSERT INTO {o.ChunkTable} ({writeColumns})
-VALUES (@scope, @chunk_id, @doc_id, @ordinal, @collection, @origin, @content, @metadata::jsonb, {embedding}, NULL)
+VALUES (@scope, @chunk_id, @doc_id, @ordinal, @parent_ordinal, @heading_path, @is_searchable, @collection, @origin, @content, @metadata::jsonb, {embedding}, NULL)
 {onConflict o withEmbedding}"""
 
     /// The batch staging table, dropped at commit.
@@ -535,18 +565,21 @@ VALUES (@scope, @chunk_id, @doc_id, @ordinal, @collection, @origin, @content, @m
     let StageTable = "toolup_kb_stage"
 
     let createStage (o: KnowledgeStoreOptions) =
-        $"CREATE TEMP TABLE {StageTable} (pos integer, chunk_id text, doc_id text, ordinal integer, collection_id text, origin text, content text, metadata jsonb, embedding {EmbeddingStorage.columnType o.Storage o.Dimensions}) ON COMMIT DROP"
+        $"CREATE TEMP TABLE {StageTable} (pos integer, chunk_id text, doc_id text, ordinal integer, parent_ordinal integer, heading_path_json jsonb, is_searchable integer, collection_id text, origin text, content text, metadata jsonb, embedding {EmbeddingStorage.columnType o.Storage o.Dimensions}) ON COMMIT DROP"
 
     /// The binary `COPY` into the staging table; its field order is
     /// `stageRow`'s.
     [<Literal>]
     let CopyStage =
-        "COPY toolup_kb_stage (pos, chunk_id, doc_id, ordinal, collection_id, origin, content, metadata, embedding) FROM STDIN (FORMAT BINARY)"
+        "COPY toolup_kb_stage (pos, chunk_id, doc_id, ordinal, parent_ordinal, heading_path_json, is_searchable, collection_id, origin, content, metadata, embedding) FROM STDIN (FORMAT BINARY)"
 
     /// Every staged row into the table, in one statement.
     let upsertStaged (o: KnowledgeStoreOptions) (withEmbedding: bool) =
         $"""INSERT INTO {o.ChunkTable} ({writeColumns})
-SELECT @scope, chunk_id, doc_id, ordinal, collection_id, origin, content, metadata, embedding, NULL
+SELECT @scope, chunk_id, doc_id, ordinal, parent_ordinal,
+       CASE WHEN heading_path_json IS NULL THEN NULL ELSE ARRAY(SELECT jsonb_array_elements_text(heading_path_json)) END,
+       (is_searchable <> 0), collection_id, origin, content, metadata,
+       CASE WHEN is_searchable <> 0 THEN embedding ELSE NULL END, NULL
 FROM {StageTable} ORDER BY pos
 {onConflict o withEmbedding}"""
 
@@ -643,13 +676,20 @@ let internal stageRow (storage: EmbeddingStorage) (pos: int) (row: ChunkRow) : C
         (match row.Ordinal with
          | Some n -> CopyField.Int32 n
          | None -> CopyField.Null)
+        (match row.ParentOrdinal with
+         | Some n -> CopyField.Int32 n
+         | None -> CopyField.Null)
+        (match row.HeadingPath with
+         | Some arr -> CopyField.Jsonb(JsonSerializer.Serialize arr)
+         | None -> CopyField.Null)
+        CopyField.Int32(if row.IsSearchable then 1 else 0)
         text row.Collection
         text row.Origin
         CopyField.Text row.Content
         CopyField.Jsonb row.MetadataJson
         (match row.Embedding with
-         | Some v -> CopyField.Embedding(storage, v)
-         | None -> CopyField.Null)
+         | Some v when row.IsSearchable -> CopyField.Embedding(storage, v)
+         | _ -> CopyField.Null)
     ]
 
 // ─── The store ───────────────────────────────────────────────────────
@@ -743,13 +783,58 @@ type PostgresKnowledgeChunkStore
         |> Option.defaultWith (fun () ->
             raise (KnowledgeStoreException(sprintf "[KnowledgeStore] Row scope '%s' is not a scope key." key)))
 
-    let readMatch (reader: Data.Common.DbDataReader) : VectorMatch = {
-        Scope = scopeOf (reader.GetString 0)
-        ChunkId = reader.GetString 1
-        Content = reader.GetString 2
-        Metadata = Metadata.fromJson (reader.GetString 3)
-        Score = reader.GetDouble 4
-    }
+    let readMatch (reader: Data.Common.DbDataReader) : VectorMatch =
+        let baseMeta = Metadata.fromJson (reader.GetString 3)
+
+        let metaWithParent =
+            if reader.FieldCount >= 9 then
+                let m =
+                    if
+                        not (reader.IsDBNull 8)
+                        && not (baseMeta.ContainsKey ToolUp.RAG.IngestionTypes.ChunkStructure.HeadingPathKey)
+                    then
+                        let hp = reader.GetFieldValue<string array>(8) |> Array.toList
+
+                        if hp.IsEmpty then
+                            baseMeta
+                        else
+                            baseMeta.Add(
+                                ToolUp.RAG.IngestionTypes.ChunkStructure.HeadingPathKey,
+                                ToolUp.RAG.IngestionTypes.ChunkStructure.encodeHeadingPath hp
+                            )
+                    else
+                        baseMeta
+
+                if not (reader.IsDBNull 5) && not (reader.IsDBNull 6) then
+                    let parentId = reader.GetString 5
+                    let parentContent = reader.GetString 6
+
+                    let m =
+                        m
+                        |> Map.add ToolUp.RAG.IngestionTypes.ChunkStructure.ParentChunkIdKey parentId
+                        |> Map.add ToolUp.RAG.IngestionTypes.ChunkStructure.JoinedParentContentKey parentContent
+
+                    if not (reader.IsDBNull 7) then
+                        let parentMeta = Metadata.fromJson (reader.GetString 7)
+
+                        match parentMeta.TryFind ChunkMetadata.FactRefsKey with
+                        | Some refs when not (String.IsNullOrWhiteSpace refs) ->
+                            m.Add(ToolUp.RAG.IngestionTypes.ChunkStructure.JoinedParentFactRefsKey, refs)
+                        | _ -> m
+                    else
+                        m
+                else
+                    m
+            else
+                baseMeta
+
+        {
+            Scope = scopeOf (reader.GetString 0)
+            ChunkId = reader.GetString 1
+            Content = reader.GetString 2
+            Metadata = metaWithParent
+            Score = reader.GetDouble 4
+        }
 
     let poolFor (topK: int) = max topK options.CandidatePool
 
@@ -819,17 +904,21 @@ type PostgresKnowledgeChunkStore
 
                 match rows with
                 | [ row ] ->
-                    use cmd = command conn tx (Sql.upsert options withEmbedding)
+                    let rowWithEmbedding = withEmbedding && row.IsSearchable && row.Embedding.IsSome
+                    use cmd = command conn tx (Sql.upsert options rowWithEmbedding)
                     add cmd "scope" scopeKey
                     add cmd "chunk_id" row.ChunkId
                     add cmd "doc_id" (optional row.DocId)
                     add cmd "ordinal" (optional row.Ordinal)
+                    add cmd "parent_ordinal" (optional row.ParentOrdinal)
+                    add cmd "heading_path" (optional row.HeadingPath)
+                    add cmd "is_searchable" row.IsSearchable
                     add cmd "collection" (optional row.Collection)
                     add cmd "origin" (optional row.Origin)
                     add cmd "content" row.Content
                     add cmd "metadata" row.MetadataJson
 
-                    if withEmbedding then
+                    if rowWithEmbedding then
                         add cmd "embedding" (Option.get row.Embedding)
 
                     let! _ = exec cmd
@@ -1017,6 +1106,98 @@ type PostgresKnowledgeChunkStore
                         }
             ]
 
+    let expandAndDeduplicateHybridHits
+        (rows: (HybridHit * (string * string) option * string list option) list)
+        : HybridHit list =
+        let grouped =
+            System.Collections.Generic.Dictionary<VectorScope * string, ResizeArray<HybridHit>>()
+
+        let orderedEntries = ResizeArray<Choice<HybridHit, VectorScope * string * string>>()
+
+        for (hit, parentInfo, headingPathOpt) in rows do
+            let enrichedMeta =
+                let cleaned =
+                    ToolUp.RAG.IngestionTypes.ChunkStructure.stripTransientJoinKeys hit.Match.Metadata
+
+                match headingPathOpt with
+                | Some hp when
+                    not hp.IsEmpty
+                    && not (cleaned.ContainsKey ToolUp.RAG.IngestionTypes.ChunkStructure.HeadingPathKey)
+                    ->
+                    cleaned.Add(
+                        ToolUp.RAG.IngestionTypes.ChunkStructure.HeadingPathKey,
+                        ToolUp.RAG.IngestionTypes.ChunkStructure.encodeHeadingPath hp
+                    )
+                | _ -> cleaned
+
+            let hit = {
+                hit with
+                    Match = {
+                        hit.Match with
+                            Metadata = enrichedMeta
+                    }
+            }
+
+            match parentInfo with
+            | None -> orderedEntries.Add(Choice1Of2 hit)
+            | Some(parentChunkId, parentContent) ->
+                let key = hit.Match.Scope, parentChunkId
+
+                match grouped.TryGetValue key with
+                | true, list -> list.Add hit
+                | false, _ ->
+                    let list = ResizeArray<HybridHit>()
+                    list.Add hit
+                    grouped[key] <- list
+                    orderedEntries.Add(Choice2Of2(hit.Match.Scope, parentChunkId, parentContent))
+
+        [
+            for entry in orderedEntries do
+                match entry with
+                | Choice1Of2 flatHit -> yield flatHit
+                | Choice2Of2(scope, parentChunkId, parentContent) ->
+                    let siblings = grouped[scope, parentChunkId] |> Seq.toList
+                    let primary = siblings.Head
+
+                    let allSpans =
+                        siblings
+                        |> List.collect (fun h -> ToolUp.RAG.IngestionTypes.ChunkStructure.childSpans h.Match.Metadata)
+                        |> List.distinct
+
+                    let childIds = siblings |> List.map _.Match.ChunkId
+
+                    let meta =
+                        primary.Match.Metadata
+                        |> Map.add ToolUp.RAG.IngestionTypes.ChunkStructure.ParentChunkIdKey parentChunkId
+                        |> Map.add
+                            ToolUp.RAG.IngestionTypes.ChunkStructure.MatchedChildIdsKey
+                            (ToolUp.RAG.IngestionTypes.ChunkStructure.encodeStringList childIds)
+
+                    let meta =
+                        if allSpans.IsEmpty then
+                            meta
+                        else
+                            meta
+                            |> Map.add
+                                ToolUp.RAG.IngestionTypes.ChunkStructure.ChildSpansKey
+                                (ToolUp.RAG.IngestionTypes.ChunkStructure.encodeChildSpans allSpans)
+
+                    let mergedCitations =
+                        siblings
+                        |> List.collect _.Citations
+                        |> List.distinctBy (fun c -> c.Reference, c.Watermark)
+
+                    yield {
+                        primary with
+                            Match = {
+                                primary.Match with
+                                    Content = parentContent
+                                    Metadata = meta
+                            }
+                            Citations = mergedCitations
+                    }
+        ]
+
     let hybridOnce (query: HybridQuery) (slice: Slice) (exact: bool) =
         let factsRead = schema.FactsJoined && query.FactScope.IsSome
 
@@ -1038,14 +1219,42 @@ type PostgresKnowledgeChunkStore
                     let rank i =
                         if reader.IsDBNull i then None else Some(reader.GetInt32 i)
 
+                    let baseMatch = {
+                        Scope = scopeOf (reader.GetString 0)
+                        ChunkId = reader.GetString 1
+                        Content = reader.GetString 2
+                        Metadata = Metadata.fromJson (reader.GetString 3)
+                        Score = reader.GetDouble 4
+                    }
+
                     let hit = {
-                        Match = readMatch reader
+                        Match = baseMatch
                         DenseRank = rank 5
                         SparseRank = rank 6
                         Citations = readCitations reader
                     }
 
-                    hit, reader.GetInt32 7)
+                    let parentCol = reader.FieldCount - 3
+
+                    let parentInfo =
+                        if
+                            parentCol >= 8
+                            && not (reader.IsDBNull parentCol)
+                            && not (reader.IsDBNull(parentCol + 1))
+                        then
+                            Some(reader.GetString parentCol, reader.GetString(parentCol + 1))
+                        else
+                            None
+
+                    let headingPathOpt =
+                        let hpCol = reader.FieldCount - 1
+
+                        if hpCol >= 8 && not (reader.IsDBNull hpCol) then
+                            Some(reader.GetFieldValue<string array>(hpCol) |> Array.toList)
+                        else
+                            None
+
+                    (hit, parentInfo, headingPathOpt), reader.GetInt32 7)
         })
 
     /// The options this store was built with.
@@ -1085,7 +1294,7 @@ type PostgresKnowledgeChunkStore
                 else
                     async.Return page
 
-            return page |> List.map fst
+            return page |> List.map fst |> expandAndDeduplicateHybridHits
     }
 
     /// Replace the citation edges of chunk `chunkId` in `scope`, watermarks
@@ -1105,8 +1314,9 @@ type PostgresKnowledgeChunkStore
             chunks: (string * float32 array * TextChunk) list
         ) : Async<unit> =
         async {
-            for _, vector, _ in chunks do
-                checkWidth vector
+            for _, vector, chunk in chunks do
+                if ToolUp.RAG.IngestionTypes.ChunkStructure.isSearchable chunk then
+                    checkWidth vector
 
             let rows =
                 chunks |> List.map (fun (id, v, c) -> ChunkRow.ofChunk options id (Some v) c)
@@ -1147,8 +1357,14 @@ type PostgresKnowledgeChunkStore
 
     interface IVectorStore with
         member _.Upsert scope chunkId vector chunk = async {
-            checkWidth vector
-            do! write scope true [ ChunkRow.ofChunk options chunkId (Some vector) chunk ]
+            let emb =
+                if ToolUp.RAG.IngestionTypes.ChunkStructure.isSearchable chunk then
+                    checkWidth vector
+                    Some vector
+                else
+                    None
+
+            do! write scope true [ ChunkRow.ofChunk options chunkId emb chunk ]
         }
 
         member _.Search scopes query topK = async {
@@ -1202,15 +1418,23 @@ type PostgresKnowledgeChunkStore
 
     interface IVectorStoreBatch with
         member _.UpsertBatch scope chunks = async {
-            for _, vector, _ in chunks do
-                checkWidth vector
+            for _, vector, chunk in chunks do
+                if ToolUp.RAG.IngestionTypes.ChunkStructure.isSearchable chunk then
+                    checkWidth vector
 
             do!
                 write
                     scope
                     true
                     (chunks
-                     |> List.map (fun (chunkId, vector, chunk) -> ChunkRow.ofChunk options chunkId (Some vector) chunk))
+                     |> List.map (fun (chunkId, vector, chunk) ->
+                         let emb =
+                             if ToolUp.RAG.IngestionTypes.ChunkStructure.isSearchable chunk then
+                                 Some vector
+                             else
+                                 None
+
+                         ChunkRow.ofChunk options chunkId emb chunk))
         }
 
     interface ISparseIndex with

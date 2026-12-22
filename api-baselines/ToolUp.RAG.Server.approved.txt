@@ -13,20 +13,64 @@ ToolUp.RAG.CachingEmbeddingProvider+IEmbeddingCacheBatch.TryGetBatch(ToolUp.Plat
 ToolUp.RAG.CachingEmbeddingProvider+ScopedCachingEmbeddingProvider (class)
 ToolUp.RAG.CachingEmbeddingProvider+ScopedCachingEmbeddingProvider..ctor(ToolUp.Platform.Infra.IEmbeddingProvider+IEmbeddingProvider, ToolUp.Platform.Infra.IEmbeddingCache+IEmbeddingCache)
 ToolUp.RAG.Chunking (class)
+ToolUp.RAG.Chunking.chunkAstSections(ToolUp.RAG.Chunking+ChunkingConfig, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.RAG.Chunking+AstSection]) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.RAG.Chunking+StructuredChunkPiece]
+ToolUp.RAG.Chunking.chunkMarkdownAst(ToolUp.RAG.Chunking+ChunkingConfig, System.String) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.RAG.Chunking+StructuredChunkPiece]
 ToolUp.RAG.Chunking.chunkSpreadsheet(ToolUp.RAG.Chunking+ChunkingConfig, ToolUp.RAG.Chunking+SheetData) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.RAG.Chunking.chunkSpreadsheetWithSpans(ToolUp.RAG.Chunking+ChunkingConfig, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.RAG.Chunking+SpanContext], ToolUp.RAG.Chunking+SheetData) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.RAG.Chunking+ChunkPiece]
 ToolUp.RAG.Chunking.defaultTokenCounter : ToolUp.RAG.Chunking+ITokenCounter { get }
 ToolUp.RAG.Chunking.formatRow(System.String[], System.String[]) : System.String
+ToolUp.RAG.Chunking.parseMarkdownAst(System.Int32, System.String) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.RAG.Chunking+AstSection]
+ToolUp.RAG.Chunking.splitAstBlock(ToolUp.RAG.Chunking+ChunkingConfig, Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.RAG.Chunking+AstBlock) : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+SourceSpan]]]
 ToolUp.RAG.Chunking.splitBySentence(System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.RAG.Chunking.splitBySentenceWithOffsets(System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`3[System.String, System.Int32, System.Int32]]
 ToolUp.RAG.Chunking.splitByTokens(ToolUp.RAG.Chunking+ChunkingConfig, System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.RAG.Chunking.splitByTokensWithSpans(ToolUp.RAG.Chunking+ChunkingConfig, System.String) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.RAG.Chunking+ChunkPiece]
+ToolUp.RAG.Chunking.splitSliceWithExactSpans(ToolUp.RAG.Chunking+ChunkingConfig, System.String, System.Int32, System.Int32) : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+SourceSpan]]]
+ToolUp.RAG.Chunking+AstBlock (class)
+ToolUp.RAG.Chunking+AstBlock..ctor(ToolUp.RAG.Chunking+AstBlockKind, System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+SourceSpan], Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+SourceSpan]]]]])
+ToolUp.RAG.Chunking+AstBlock.Kind : ToolUp.RAG.Chunking+AstBlockKind { get }
+ToolUp.RAG.Chunking+AstBlock.Span : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+SourceSpan] { get }
+ToolUp.RAG.Chunking+AstBlock.TableRows : Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+SourceSpan]]]]] { get }
+ToolUp.RAG.Chunking+AstBlock.Text : System.String { get }
+ToolUp.RAG.Chunking+AstBlockKind (class)
+ToolUp.RAG.Chunking+AstBlockKind.CodeBlock : ToolUp.RAG.Chunking+AstBlockKind { get }
+ToolUp.RAG.Chunking+AstBlockKind.IsCodeBlock : System.Boolean { get }
+ToolUp.RAG.Chunking+AstBlockKind.IsParagraph : System.Boolean { get }
+ToolUp.RAG.Chunking+AstBlockKind.IsSubheading : System.Boolean { get }
+ToolUp.RAG.Chunking+AstBlockKind.IsTable : System.Boolean { get }
+ToolUp.RAG.Chunking+AstBlockKind.Paragraph : ToolUp.RAG.Chunking+AstBlockKind { get }
+ToolUp.RAG.Chunking+AstBlockKind.Table : ToolUp.RAG.Chunking+AstBlockKind { get }
+ToolUp.RAG.Chunking+AstBlockKind.Tag : System.Int32 { get }
+ToolUp.RAG.Chunking+AstBlockKind+Subheading (class)
+ToolUp.RAG.Chunking+AstBlockKind+Subheading.level : System.Int32 { get }
+ToolUp.RAG.Chunking+AstBlockKind+Tags (class)
+ToolUp.RAG.Chunking+AstBlockKind+Tags.CodeBlock : System.Int32 (literal)
+ToolUp.RAG.Chunking+AstBlockKind+Tags.Paragraph : System.Int32 (literal)
+ToolUp.RAG.Chunking+AstBlockKind+Tags.Subheading : System.Int32 (literal)
+ToolUp.RAG.Chunking+AstBlockKind+Tags.Table : System.Int32 (literal)
+ToolUp.RAG.Chunking+AstSection (class)
+ToolUp.RAG.Chunking+AstSection..ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+SourceSpan], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.RAG.Chunking+AstBlock])
+ToolUp.RAG.Chunking+AstSection.Blocks : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.RAG.Chunking+AstBlock] { get }
+ToolUp.RAG.Chunking+AstSection.HeadingPath : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.RAG.Chunking+AstSection.RawHeadingPath : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.RAG.Chunking+AstSection.SectionSpan : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+SourceSpan] { get }
+ToolUp.RAG.Chunking+AstSection.SectionText : System.String { get }
 ToolUp.RAG.Chunking+ChunkPiece (class)
 ToolUp.RAG.Chunking+ChunkPiece..ctor(System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+SourceSpan])
 ToolUp.RAG.Chunking+ChunkPiece.Span : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+SourceSpan] { get }
 ToolUp.RAG.Chunking+ChunkPiece.Text : System.String { get }
 ToolUp.RAG.Chunking+ChunkPieceModule (class)
 ToolUp.RAG.Chunking+ChunkPieceModule.text(ToolUp.RAG.Chunking+ChunkPiece) : System.String
+ToolUp.RAG.Chunking+ChunkRole (class)
+ToolUp.RAG.Chunking+ChunkRole.IsChildLeaf : System.Boolean { get }
+ToolUp.RAG.Chunking+ChunkRole.IsParentSection : System.Boolean { get }
+ToolUp.RAG.Chunking+ChunkRole.ParentSection : ToolUp.RAG.Chunking+ChunkRole { get }
+ToolUp.RAG.Chunking+ChunkRole.Tag : System.Int32 { get }
+ToolUp.RAG.Chunking+ChunkRole+ChildLeaf (class)
+ToolUp.RAG.Chunking+ChunkRole+ChildLeaf.parentOrdinal : Microsoft.FSharp.Core.FSharpOption`1[System.Int32] { get }
+ToolUp.RAG.Chunking+ChunkRole+Tags (class)
+ToolUp.RAG.Chunking+ChunkRole+Tags.ChildLeaf : System.Int32 (literal)
+ToolUp.RAG.Chunking+ChunkRole+Tags.ParentSection : System.Int32 (literal)
 ToolUp.RAG.Chunking+ChunkingConfig (class)
 ToolUp.RAG.Chunking+ChunkingConfig..ctor(System.Int32, System.Int32, System.Int32, ToolUp.RAG.Chunking+ITokenCounter)
 ToolUp.RAG.Chunking+ChunkingConfig.Counter : ToolUp.RAG.Chunking+ITokenCounter { get }
@@ -50,6 +94,14 @@ ToolUp.RAG.Chunking+SpanContext (class)
 ToolUp.RAG.Chunking+SpanContext..ctor(System.String, Microsoft.FSharp.Collections.FSharpMap`2[System.Int32, System.Tuple`2[System.Int32, System.Int32]])
 ToolUp.RAG.Chunking+SpanContext.RowOffsets : Microsoft.FSharp.Collections.FSharpMap`2[System.Int32, System.Tuple`2[System.Int32, System.Int32]] { get }
 ToolUp.RAG.Chunking+SpanContext.SourceText : System.String { get }
+ToolUp.RAG.Chunking+StructuredChunkPiece (class)
+ToolUp.RAG.Chunking+StructuredChunkPiece..ctor(System.Int32, ToolUp.RAG.Chunking+ChunkRole, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.RAG.Chunking+AstBlockKind], Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+SourceSpan])
+ToolUp.RAG.Chunking+StructuredChunkPiece.BlockKind : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.RAG.Chunking+AstBlockKind] { get }
+ToolUp.RAG.Chunking+StructuredChunkPiece.HeadingPath : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.RAG.Chunking+StructuredChunkPiece.Ordinal : System.Int32 { get }
+ToolUp.RAG.Chunking+StructuredChunkPiece.Role : ToolUp.RAG.Chunking+ChunkRole { get }
+ToolUp.RAG.Chunking+StructuredChunkPiece.Span : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+SourceSpan] { get }
+ToolUp.RAG.Chunking+StructuredChunkPiece.Text : System.String { get }
 ToolUp.RAG.CitationNormaliser (class)
 ToolUp.RAG.CitationNormaliser.UnverifiedTag : System.String (literal)
 ToolUp.RAG.CitationNormaliser.canonicalMarker(System.Int32) : System.String
@@ -479,6 +531,8 @@ ToolUp.RAG.RetrievalPipeline+RetrievalBudgetsModule.defaults : ToolUp.RAG.Retrie
 ToolUp.RAG.RetrievalPipeline+RetrievalPipeline (class)
 ToolUp.RAG.RetrievalPipeline+RetrievalPipeline..ctor(ToolUp.Platform.Infra.IVectorStore+IVectorStore, ToolUp.Platform.Infra.IEmbeddingProvider+IEmbeddingProvider, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.ISparseIndex+ISparseIndex], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.RAG.RetrievalPipeline+RetrievalPipelineOptions], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IRetrievalTracer+IRetrievalTracer], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.FeatureMode], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, ToolUp.Platform.FeatureMode]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IRagTelemetry+IRagTelemetry], Microsoft.FSharp.Core.FSharpOption`1[System.Int32], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.IEventStore], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+IFactResolver], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IQueryRewriter+IQueryRewriter], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.RAG.RetrievalPipeline+RetrievalBudgets], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Compose.ICitationDisclosureGate])
 ToolUp.RAG.RetrievalPipeline+RetrievalPipeline..ctor(ToolUp.Platform.Infra.IVectorStore+IVectorStore, ToolUp.Platform.Infra.IEmbeddingProvider+IEmbeddingProvider, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.RAG.RetrievalAdmission+IRetrievalAdmission], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.ISparseIndex+ISparseIndex], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.RAG.RetrievalPipeline+RetrievalPipelineOptions], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IRetrievalTracer+IRetrievalTracer], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.FeatureMode], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, ToolUp.Platform.FeatureMode]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IRagTelemetry+IRagTelemetry], Microsoft.FSharp.Core.FSharpOption`1[System.Int32], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.IEventStore], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+IFactResolver], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IQueryRewriter+IQueryRewriter], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.RAG.RetrievalPipeline+RetrievalBudgets], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Compose.ICitationDisclosureGate])
+ToolUp.RAG.RetrievalPipeline+RetrievalPipeline.ExpandParentSections : System.Boolean { get; set }
+ToolUp.RAG.RetrievalPipeline+RetrievalPipeline.WithParentSectionExpansion(System.Boolean) : ToolUp.RAG.RetrievalPipeline+RetrievalPipeline
 ToolUp.RAG.RetrievalPipeline+RetrievalPipelineOptions (class)
 ToolUp.RAG.RetrievalPipeline+RetrievalPipelineOptions..ctor(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IReranker+IReranker], System.Boolean, System.Double, System.Double, System.Double, System.Double, System.Int32)
 ToolUp.RAG.RetrievalPipeline+RetrievalPipelineOptions.ActiveModuleBoost : System.Double { get }

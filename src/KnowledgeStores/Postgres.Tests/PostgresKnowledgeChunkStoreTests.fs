@@ -459,6 +459,30 @@ let private admissionTests =
             Expect.equal admitted [ "clean"; "cited" ] "one withheld citation withholds its hit"
     ]
 
+let private parentChildStatementTests =
+    let options = KnowledgeStoreOptions.forDimensions 8
+    let slice = Slice.ofFilter options (RetrievalFilter.ofScopes [ Team "t1" ])
+
+    testList "parent-child SQL projection & columns" [
+        testCase "upsert and staged COPY write parent_ordinal, heading_path, and is_searchable"
+        <| fun _ ->
+            for sql in [ Sql.upsert options true; Sql.upsertStaged options true ] do
+                Expect.stringContains sql "parent_ordinal" "writes parent_ordinal column"
+                Expect.stringContains sql "heading_path" "writes heading_path column"
+                Expect.stringContains sql "is_searchable" "writes is_searchable column"
+
+        testCase "post-LIMIT TopK projections join parent section by primary key"
+        <| fun _ ->
+            for sql in
+                [
+                    Sql.densePage options slice false
+                    Sql.sparsePage options slice
+                    Sql.hybrid options slice false true
+                ] do
+                Expect.stringContains sql "LEFT JOIN" "joins parent container row post-LIMIT"
+                Expect.stringContains sql "parent_ordinal" "joins via child parent_ordinal"
+    ]
+
 let private structuralTests =
     testList "structural" [
         codecTests
@@ -467,6 +491,7 @@ let private structuralTests =
         edgeTests
         statementTests
         admissionTests
+        parentChildStatementTests
     ]
 
 // ─── Live ────────────────────────────────────────────────────────────
@@ -1162,6 +1187,147 @@ let private planTests (live: Lazy<Live>) =
             Expect.stringContains plan "Index Scan using kbt_plan_chunk_hnsw" plan
     ]
 
+let private parentChildLiveTests (live: Lazy<Live>) =
+    testList "parent-child storage & small-to-big expansion" [
+        testCaseAsync
+            "persists parent_ordinal, heading_path, and is_searchable=false (null embedding) and deduplicates sibling hits in HybridSearch and RetrievalPipeline"
+        <| async {
+            let holder = live.Force()
+            let store = holder.H64
+            let scope = freshTeam "parent-child"
+            let scopeKey = VectorScope.key scope
+
+            let docSource =
+                "# Service Runbook\n\n## Failover Steps\n\nAlpha drains active ingress traffic cleanly.\n\nOmega promotes replica and verifies routing."
+
+            let alphaStart = docSource.IndexOf("Alpha drains", StringComparison.Ordinal)
+            let alphaText = "Alpha drains active ingress traffic cleanly."
+            let omegaStart = docSource.IndexOf("Omega promotes", StringComparison.Ordinal)
+            let omegaText = "Omega promotes replica and verifies routing."
+
+            let alphaSpan =
+                (SourceSpan.create docSource alphaStart (alphaStart + alphaText.Length)).Value
+
+            let omegaSpan =
+                (SourceSpan.create docSource omegaStart (omegaStart + omegaText.Length)).Value
+
+            let headings = [ "Service Runbook"; "Failover Steps" ]
+
+            let parentChunk =
+                chunk docSource []
+                |> ToolUp.RAG.IngestionTypes.ChunkStructure.stampParentContainer headings
+
+            let childAlpha =
+                chunk alphaText []
+                |> ToolUp.RAG.IngestionTypes.ChunkStructure.stampChildLeaf (Some 0) headings (Some alphaSpan)
+
+            let childOmega =
+                chunk omegaText []
+                |> ToolUp.RAG.IngestionTypes.ChunkStructure.stampChildLeaf (Some 0) headings (Some omegaSpan)
+
+            let pipeline =
+                new ToolUp.RAG.RetrievalPipeline.RetrievalPipeline(
+                    store,
+                    lexicalEmbedder,
+                    None,
+                    sparseIndex = store,
+                    options = noBoosts
+                )
+
+            do!
+                (pipeline :> ToolUp.RAG.RetrievalPipeline.IBatchIndexer).IndexBatch
+                    [
+                        "runbook:chunk:0", parentChunk
+                        "runbook:chunk:1", childAlpha
+                        "runbook:chunk:2", childOmega
+                    ]
+                    scope
+
+            // Verify underlying PostgreSQL column values directly on toolup_kb_chunk
+            use checkCmd =
+                holder.DataSource.CreateCommand(
+                    $"SELECT ordinal, parent_ordinal, heading_path, is_searchable, embedding IS NULL FROM {h64Options.ChunkTable} WHERE scope = @scope AND doc_id = 'runbook' ORDER BY ordinal"
+                )
+
+            checkCmd.Parameters.AddWithValue("scope", scopeKey) |> ignore
+            use! reader = checkCmd.ExecuteReaderAsync() |> Async.AwaitTask
+
+            let rows = ResizeArray<int * int option * string list * bool * bool>()
+
+            while reader.Read() do
+                let ord = reader.GetInt32 0
+                let pOrd = if reader.IsDBNull 1 then None else Some(reader.GetInt32 1)
+
+                let hPath =
+                    if reader.IsDBNull 2 then
+                        []
+                    else
+                        reader.GetFieldValue<string array>(2) |> Array.toList
+
+                let searchable = reader.GetBoolean 3
+                let embNull = reader.GetBoolean 4
+                rows.Add(ord, pOrd, hPath, searchable, embNull)
+
+            reader.Close()
+
+            Expect.equal
+                (rows |> Seq.toList)
+                [
+                    0, None, headings, false, true
+                    1, Some 0, headings, true, false
+                    2, Some 0, headings, true, false
+                ]
+                "toolup_kb_chunk stores parent container (is_searchable=false, embedding IS NULL) and linked child leaves"
+
+            // Verify HybridSearch post-LIMIT TopK parent expansion & sibling deduplication
+            let! qVec = lexicalEmbedder.GenerateEmbedding "Alpha drains ingress Omega promotes replica routing"
+
+            let! hybridHits =
+                store.HybridSearch {
+                    Filter = RetrievalFilter.ofScopes [ scope ]
+                    Vector = qVec
+                    Text = "ingress replica routing"
+                    TopK = 5
+                    FactScope = None
+                }
+
+            Expect.hasLength hybridHits 1 "HybridSearch deduplicates sibling hits sharing parent_ordinal=0"
+
+            Expect.equal
+                hybridHits[0].Match.Content
+                docSource
+                "HybridSearch expands matched child to parent section content"
+
+            let hybridSpans =
+                ToolUp.RAG.IngestionTypes.ChunkStructure.childSpans hybridHits[0].Match.Metadata
+
+            Expect.hasLength hybridSpans 2 "HybridSearch preserves both matched sibling SourceSpans"
+
+            // Verify RetrievalPipeline end-to-end over PostgresKnowledgeChunkStore
+            let req =
+                RetrievalRequest.create "Alpha drains ingress Omega promotes replica routing" [ scope ] 5 Interleaved
+
+            let ctx = AccessContexts.forSubject (TeamMember("reader-1", scopeKey.Substring 5))
+            let! retrieved = (pipeline :> IRetrievalPipeline).Retrieve req ctx
+
+            Expect.hasLength retrieved 1 "RetrievalPipeline deduplicates sibling hits over PostgresKnowledgeChunkStore"
+            Expect.equal retrieved[0].Content docSource "RetrievalPipeline returns expanded parent section context"
+
+            Expect.equal
+                (ToolUp.RAG.IngestionTypes.ChunkStructure.tryHeadingPath retrieved[0].Metadata)
+                (Some headings)
+                "heading_path breadcrumbs preserved"
+
+            let pipelineSpans =
+                ToolUp.RAG.IngestionTypes.ChunkStructure.childSpans retrieved[0].Metadata
+
+            Expect.hasLength
+                pipelineSpans
+                2
+                "both matched child highlight SourceSpans preserved through RetrievalPipeline"
+        }
+    ]
+
 let private liveTests (connectionString: string) =
     let live = lazy (startLive connectionString)
 
@@ -1191,6 +1357,7 @@ let private liveTests (connectionString: string) =
         pushdownTests live
         storageTests live
         hybridTests live
+        parentChildLiveTests live
         planTests live
     ]
 

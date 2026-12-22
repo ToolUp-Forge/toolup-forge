@@ -215,7 +215,10 @@ type InMemoryVectorStore
                             scope,
                             fun live -> [
                                 for KeyValue(chunkId, (vector, chunk)) in live do
-                                    if not (isTombstoned chunk) then
+                                    if
+                                        not (isTombstoned chunk)
+                                        && ToolUp.RAG.IngestionTypes.ChunkStructure.isSearchable chunk
+                                    then
                                         yield scope, chunkId, float (dotProduct queryUnit vector), chunk
                             ]
                         )

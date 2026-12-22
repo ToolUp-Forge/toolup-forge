@@ -40,5 +40,6 @@
         <Compile Include="Shared\Builders.fs" />
         <Compile Include="Shared\PipelineBlock.fs" />
         <Compile Include="Shared\PageRequests.fs" />
+        <Compile Include="Shared\PresentationKnowledge.fs" />
     </ItemGroup>
 </Project>

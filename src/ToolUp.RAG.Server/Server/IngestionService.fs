@@ -22,7 +22,7 @@ open ToolUp.Platform.Config
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 
-// ─── Retry / dead-letter substrate (Phase 14t) ────────────────────
+// ─── Retry / dead-letter substrate ────────────────────
 
 /// Logical handler name the scheduled per-chunk retry job registers
 /// under. Referenced by the composition wiring + the background
@@ -39,14 +39,14 @@ let private DeadLetterRateWindow = TimeSpan.FromMinutes 5.0
 [<Literal>]
 let private DeadLetterRateThreshold = 10
 
-/// Phase 509 — how often a durable queue is swept for leases stranded by
+/// How often a durable queue is swept for leases stranded by
 /// a dead drainer. A crashed replica's documents are therefore picked up
 /// within roughly this window plus the lease's own expiry. Cheap enough
 /// to run unconditionally on a durable queue (one list read), and never
 /// runs at all on the in-memory default.
 let LeaseReclaimInterval = TimeSpan.FromSeconds 30.0
 
-/// Phase 964 — the drain loop's backoff after an exception from the
+/// The drain loop's backoff after an exception from the
 /// queue itself (`WaitForWork` / `TryDequeue`). A durable store that
 /// fails on every call used to be called again at once, spinning a core
 /// and writing one error per call. The wait doubles from
@@ -55,12 +55,12 @@ let LeaseReclaimInterval = TimeSpan.FromSeconds 30.0
 /// stopping token.
 let private DrainBackoffInitial = TimeSpan.FromMilliseconds 100.0
 
-/// The ceiling `DrainBackoffInitial` doubles towards (Phase 964).
+/// The ceiling `DrainBackoffInitial` doubles towards.
 let private DrainBackoffCap = TimeSpan.FromSeconds 10.0
 
 /// The wait after the `failures`-th consecutive drain-loop failure
 /// (1-based): `DrainBackoffInitial` doubled per earlier failure, capped
-/// at `DrainBackoffCap` (Phase 964).
+/// at `DrainBackoffCap`.
 let private drainBackoffAfter (failures: int) : TimeSpan =
     let doublings = min (max (failures - 1) 0) 30
     let ms = DrainBackoffInitial.TotalMilliseconds * Math.Pow(2.0, float doublings)
@@ -90,15 +90,13 @@ let rec private causeChain (ex: exn) : exn seq = seq {
 /// Classify a per-chunk index failure so the caller can decide between
 /// immediate dead-letter (permanent) and backed-off retry (transient).
 ///
-/// **The typed provider signal comes first (Phase 867).** An API-backed
-/// provider following the Phase 14u contract does not surface a 401 / 403
+/// **The typed provider signal comes first.** An API-backed
+/// provider following the provider availability contract does not surface a 401 / 403
 /// as an HTTP exception: it raises `EmbeddingProviderUnavailableException`
 /// (a revoked or wrong key — the same request fails identically). It is
 /// looked for anywhere in the cause chain, before any generic arm, and is
-/// `Permanent` whatever else sits beside it. Before Phase 867 it fell
-/// through to `Transient`, so a revoked key was retried for half an hour,
-/// dead-lettered as transient, and never raised the "provider rejected
-/// credentials" alert from ingestion.
+/// `Permanent` whatever else sits beside it, so a revoked key raises the
+/// credential rejection alert immediately rather than retrying as transient.
 ///
 /// Otherwise the outermost exception (or the first inner of an
 /// `AggregateException`) is classified by shape. A provider that reports
@@ -106,13 +104,12 @@ let rec private causeChain (ex: exn) : exn seq = seq {
 /// populates `StatusCode` on .NET 5+ — 401/403 (bad credentials) and other
 /// 4xx (malformed request) are permanent; 429 (rate limit) and 5xx are
 /// transient. Timeouts / cancellations / network faults are transient.
-/// Anything unrecognised defaults to `Transient` — the whole point of
-/// Phase 14t is to stop silently DROPPING chunks, so the safe default is
+/// Anything unrecognised defaults to `Transient` — to avoid silently
+/// dropping chunks, the safe default is
 /// "retry, then dead-letter loudly" rather than "drop".
 let classifyIndexFailure (ex: exn) : EmbedFailureClass =
     let classifyByShape (ex: exn) =
-        // Phase 972: the shared unwrap (flattened, so a nested aggregate is
-        // seen through too).
+        // Shared unwrap (flattened, so a nested aggregate is seen through too).
         let inner = unwrap ex
 
         match inner with
@@ -397,20 +394,18 @@ module Outcome =
             do! deadLetterChunk deps job chunkIndex reason attemptCount
         }
 
-/// Phase 894 — one worker slot, held by exactly one document at a time.
+/// One worker slot, held by exactly one document at a time.
 ///
-/// The drain loop acquires a slot only once the queue has work (Phase 945:
-/// it waits through `IIngestionQueue.WaitForWork` holding nothing) and
+/// The drain loop acquires a slot only once the queue has work
+/// (it waits through `IIngestionQueue.WaitForWork` holding nothing) and
 /// hands it to the document it dequeued; the document releases it when it
 /// is done. An in-process retry releases its slot for the backoff sleep and
 /// waits for one again before the next attempt, so a sleeping retry does
 /// not hold the pool. `Release` is idempotent, so a document's final
 /// release never returns a permit a cancelled sleep already gave back.
 ///
-/// Phase 945 removed the idle-permit steal Phase 894 needed: the drain loop
-/// no longer holds a permit while it waits for the next document, so a
-/// waking retry waits on the semaphore like any other claimant instead of
-/// polling for the loop's idle permit.
+/// The drain loop holds no permit while waiting for the next document, so a
+/// waking retry waits on the semaphore like any other claimant.
 type internal WorkerSlot(sem: SemaphoreSlim) =
     let mutable held = 1
 
@@ -421,7 +416,7 @@ type internal WorkerSlot(sem: SemaphoreSlim) =
 
     /// Take a permit again, waiting for one to come free. Cancelled with
     /// the job (the drain loop starts it on the service's drain set, which
-    /// `StopAsync` cancels when the shutdown window closes — Phase 869).
+    /// `StopAsync` cancels when the shutdown window closes).
     member _.Reacquire() = async {
         let! ct = Async.CancellationToken
         do! sem.WaitAsync(ct) |> Async.AwaitTask
@@ -450,7 +445,7 @@ type internal WorkerSlot(sem: SemaphoreSlim) =
 /// Concurrency is capped at `MaxConcurrency` parallel documents so the
 /// embedding provider is not flooded. The default rose from 4 (per-chunk
 /// world) to 8 (per-document world) because each "slot" now amortises
-/// itself across a whole document. When Phase 9b (`IJobScheduler`) lands,
+/// itself across a whole document. When an `IJobScheduler` is composed,
 /// this service can be replaced at the composition root — the interface
 /// contract and event emission are unchanged.
 type IngestionBackgroundService
@@ -465,7 +460,7 @@ type IngestionBackgroundService
         telemetry: IRagTelemetry,
         usageLog: IUsageLog,
         quota: ITeamQuotaPolicy,
-        // Phase 14t — transient-embedder retry + dead-letter.
+        // Transient-embedder retry + dead-letter policy.
         retryPolicy: IngestionRetryPolicy,
         // Owner/Admin alerting for permanent failures + high dead-letter
         // rate. `None` ⇒ no channel composed; the audit events still fire.
@@ -545,7 +540,7 @@ type IngestionBackgroundService
         Attempt = doc.Attempt
     }
 
-    // ─── Phase 14t — per-chunk retry / dead-letter ───────────────
+    // ─── Per-chunk retry / dead-letter ───────────────
 
     /// Resolve the durable scheduler (if configured) and register the
     /// retry job handler exactly once. Returns `None` when no scheduler
@@ -684,7 +679,7 @@ type IngestionBackgroundService
                     + IngestionRetryPolicy.jitterComponentFor retryPolicy attempt (Random.Shared.NextDouble())
 
                 if delay > TimeSpan.Zero then
-                    // Phase 894 — a backoff sleep holds no worker slot: the
+                    // A backoff sleep holds no worker slot: the
                     // pool serves other documents meanwhile, and this one
                     // queues for a slot again before its next attempt.
                     slot.Release()
@@ -735,15 +730,29 @@ type IngestionBackgroundService
         }
 
     let processJobCore (slot: WorkerSlot) (doc: DocumentIngestionJob) = async {
-        let chunkTexts = doc.Chunks |> List.map (fun (_, c) -> c.Content) |> List.toArray
+        // Non-searchable parent section containers (`_isSearchable = "false"`)
+        // hold enclosing section context for Small-to-Big retrieval expansion
+        // without participating in embedding similarity search, so they neither
+        // consume embedding token quota nor call the embedding provider.
+        let chunkTexts =
+            doc.Chunks
+            |> List.choose (fun (_, c) ->
+                if ChunkStructure.isSearchable c then
+                    Some c.Content
+                else
+                    None)
+            |> List.toArray
 
-        // Phase 9 compute-quota: embedding API calls are billable
-        // and were previously unattributed AND ungated. Pre-flight
+        // Compute-quota: embedding API calls are billable. Pre-flight
         // the per-scope budget BEFORE the call. On breach, mark every
         // chunk `Failed` (observable — consistent with the ingestion
         // back-pressure contract; NEVER a silent drop) and skip the
         // document; no embedding spend is incurred.
-        let! quotaGate = quota.CheckTokenBudget(doc.ScopeId, ResourceKinds.apiRequests, decimal chunkTexts.Length)
+        let! quotaGate =
+            if chunkTexts.Length = 0 then
+                async.Return(Ok())
+            else
+                quota.CheckTokenBudget(doc.ScopeId, ResourceKinds.apiRequests, decimal chunkTexts.Length)
 
         match quotaGate with
         | Error qb ->
@@ -764,70 +773,52 @@ type IngestionBackgroundService
                 do! emitFailed job msg
                 do! notifyObservers "OnChunkFailed" job (_.OnChunkFailed(job, msg))
         | Ok() ->
-            // Pre-warm the embedding cache with one batched call. Failures
-            // here propagate to per-chunk failure events because the
-            // subsequent `pipeline.Index` calls will rerun the same
-            // embedding step and surface the same error per chunk —
-            // observers see the failure on the unit they care about.
-            // Phase 14z — pre-warm through the DOCUMENT'S SCOPE's embedder.
-            // The warm-up only pays off if it populates the same cache
-            // entries `pipeline.Index` will probe, and under a scope-keyed
-            // provider those are keyed by the scope's own `ModelId`.
-            // Warming the unscoped entries instead would leave every
-            // per-chunk embed a cache miss — the batched round-trip
-            // amortisation this step exists for, silently lost. Identity
-            // on every stateless provider (GP 11).
+            // Pre-warm the embedding cache with one batched call through the
+            // document's scope's embedder so scope-keyed providers populate
+            // the exact cache entries `pipeline.Index` probes.
             let scopeEmbedder = ScopedEmbedding.forScope embedder doc.Scope
 
-            try
-                let sw = System.Diagnostics.Stopwatch.StartNew()
-                let! _ = scopeEmbedder.GenerateEmbeddings chunkTexts
-                sw.Stop()
-                telemetry.RecordEmbedding(chunkTexts.Length, sw.ElapsedMilliseconds)
-
-                // Best-effort per-scope usage attribution (billing
-                // visibility). A `Record` failure must NEVER fail
-                // ingestion (mirrors the AI `MeteringProvider`).
+            if chunkTexts.Length > 0 then
                 try
-                    do!
-                        usageLog.Record {
-                            RecordId = Guid.NewGuid()
-                            ScopeId = doc.ScopeId
-                            ResourceKind = ResourceKinds.apiRequests
-                            Quantity = decimal chunkTexts.Length
-                            Unit = "embeddings"
-                            Origin = None
-                            Metadata =
-                                Map.ofList [
-                                    "provider", scopeEmbedder.ProviderId
-                                    "model", scopeEmbedder.ModelId
-                                    "documentId", doc.DocumentId
-                                ]
-                            Timestamp = DateTime.UtcNow
-                        }
-                with _ ->
-                    ()
-            with ex ->
-                // NOT a graceful fallback — `pipeline.Index` below calls
-                // the SAME embedder per chunk, so a down / misconfigured
-                // provider means every chunk of this document is about to
-                // fail identically (N KnowledgeChunkFailed events). Say
-                // that plainly instead of the old misleading "falling
-                // back to per-chunk embed" text, which sent operators
-                // chasing a per-chunk bug during a provider outage.
-                logger.Error(
-                    $"[IngestionBackgroundService] event=batched_embedding_failed doc={doc.DocumentId} docName={doc.DocumentName} chunks={doc.Chunks.Length} provider={scopeEmbedder.ProviderId}/{scopeEmbedder.ModelId}: the batched embedding call failed; the per-chunk Index path uses the same provider, so every chunk of this document will now fail the same way. This is almost always a provider-level problem (missing/invalid API key, rate limit, or network), not a per-chunk data issue — fix the embedding provider and re-ingest the document.",
-                    Some ex
-                )
+                    let sw = System.Diagnostics.Stopwatch.StartNew()
+                    let! _ = scopeEmbedder.GenerateEmbeddings chunkTexts
+                    sw.Stop()
+                    telemetry.RecordEmbedding(chunkTexts.Length, sw.ElapsedMilliseconds)
 
-            // Phase 894 (carrying 892.t6) — when the pipeline can write a
-            // whole document in one batched round-trip (its store implements
-            // `IVectorStoreBatch`), do so, then report every chunk indexed.
-            // Any failure falls through to the per-chunk path below, which
-            // classifies, retries and dead-letters per chunk exactly as
-            // before; per-chunk upserts are idempotent over what the batch
-            // wrote. A pipeline that cannot batch never takes this branch
-            // (GP 11).
+                    // Best-effort per-scope usage attribution (billing
+                    // visibility). A `Record` failure must NEVER fail
+                    // ingestion (mirrors the AI `MeteringProvider`).
+                    try
+                        do!
+                            usageLog.Record {
+                                RecordId = Guid.NewGuid()
+                                ScopeId = doc.ScopeId
+                                ResourceKind = ResourceKinds.apiRequests
+                                Quantity = decimal chunkTexts.Length
+                                Unit = "embeddings"
+                                Origin = None
+                                Metadata =
+                                    Map.ofList [
+                                        "provider", scopeEmbedder.ProviderId
+                                        "model", scopeEmbedder.ModelId
+                                        "documentId", doc.DocumentId
+                                    ]
+                                Timestamp = DateTime.UtcNow
+                            }
+                    with _ ->
+                        ()
+                with ex ->
+                    logger.Error(
+                        $"[IngestionBackgroundService] event=batched_embedding_failed doc={doc.DocumentId} docName={doc.DocumentName} chunks={chunkTexts.Length} provider={scopeEmbedder.ProviderId}/{scopeEmbedder.ModelId}: the batched embedding call failed; the per-chunk Index path uses the same provider, so every chunk of this document will now fail the same way. This is almost always a provider-level problem (missing/invalid API key, rate limit, or network), not a per-chunk data issue — fix the embedding provider and re-ingest the document.",
+                        Some ex
+                    )
+
+            // When the pipeline can write a whole document in one batched
+            // round-trip (its store implements `IVectorStoreBatch`), do so,
+            // then report every chunk indexed. Any failure falls through to
+            // the per-chunk path below, which classifies, retries and
+            // dead-letters per chunk; per-chunk upserts are idempotent over
+            // what the batch wrote (GP 11).
             let! batched =
                 match pipeline with
                 | :? ToolUp.RAG.RetrievalPipeline.IBatchIndexer as batch when batch.SupportsBatch -> async {
@@ -857,13 +848,11 @@ type IngestionBackgroundService
                         do! emitIndexed job
                         do! notifyObservers "OnChunkIndexed" job (fun o -> o.OnChunkIndexed job)
                     with ex ->
-                        // Phase 14t — classify + retry (transient) / dead-letter
-                        // (permanent) instead of the former silent single
-                        // `KnowledgeChunkFailed` that dropped the chunk for good.
+                        // Classify + retry (transient) / dead-letter (permanent).
                         do! handleChunkFailure slot doc chunkIndex chunkId chunk job ex
     }
 
-    /// Phase 509 — process one leased document, then settle the lease.
+    /// Process one leased document, then settle the lease.
     ///
     /// **`Ack` is what makes a durable queue durable.** The lease is
     /// released only after the document's chunks have each been reported
@@ -874,7 +863,7 @@ type IngestionBackgroundService
     /// to redeliver from, which is exactly the gap the durable arm
     /// closes.
     ///
-    /// Phase 894 — the worker slot arrives HELD: the drain loop acquired it
+    /// The worker slot arrives HELD: the drain loop acquired it
     /// before dequeuing this lease. This releases it when done.
     let processJob (slot: WorkerSlot) (lease: IngestionLease) = async {
         let doc = lease.Job
@@ -925,7 +914,7 @@ type IngestionBackgroundService
             slot.Release()
     }
 
-    // ─── Phase 869 — the drain set ───────────────────────────────────
+    // ─── The drain set ───────────────────────────────────
     //
     // Every document the drain loop starts runs through `Background.start`
     // under `jobs`, and its lease sits in `unsettled` until `processJob` has
@@ -979,7 +968,7 @@ type IngestionBackgroundService
         // scheduler is composed.
         resolveScheduler () |> ignore
 
-        // Phase 509 — restart recovery. On a durable queue, a replica that
+        // Restart recovery. On a durable queue, a replica that
         // died mid-document left its lease to expire; reclaiming those
         // leases is what turns "a restart loses every in-flight document"
         // into "a restart costs a redelivery". Runs once at startup (this
@@ -1015,7 +1004,7 @@ type IngestionBackgroundService
 
         let mutable queueClosed = false
 
-        // Phase 964 — consecutive queue failures, and the wait the next
+        // Consecutive queue failures, and the wait the next
         // pass takes before it calls the queue again. Logged once per
         // change of state (entering backoff, reaching the cap, recovering),
         // never once per failure.
@@ -1031,10 +1020,7 @@ type IngestionBackgroundService
 
             if not stoppingToken.IsCancellationRequested then
                 try
-                    // Phase 894 — a document leaves the queue only when a worker
-                    // is free to take it, so the queue's depth is exactly what is
-                    // waiting and its capacity bounds what is held in memory.
-                    // Phase 945 — wait for work FIRST, holding no permit, then take
+                    // Wait for work FIRST, holding no permit, then take
                     // a permit, then take the job. An idle loop holds nothing, so a
                     // waking retry never starves behind it. A wake whose job another
                     // drainer took first finds `None` and gives the permit back.
@@ -1045,10 +1031,10 @@ type IngestionBackgroundService
                         let mutable handedOff = false
 
                         try
-                            // Phase 869 — NOT under the stopping token. The claim
+                            // Not under the stopping token: the claim
                             // is one store call that never waits; cancelled at the
-                            // bind after it, a lease it had already taken was
-                            // dropped and sat out its expiry. A claim that returns
+                            // bind after it, a lease it had already taken would sit
+                            // out its expiry. A claim that returns
                             // is started, and the stop waits for it like any other.
                             let! lease = Async.StartAsTask(queue.TryDequeue())
 
@@ -1107,7 +1093,7 @@ type IngestionBackgroundService
 
     member private _.StopBase(cancellationToken: CancellationToken) = base.StopAsync cancellationToken
 
-    /// Phase 869 — stop taking documents, let the ones in flight finish
+    /// Stop taking documents, let the ones in flight finish
     /// within the host's shutdown window, and hand the rest back. The base
     /// stop cancels the drain loop (nothing new is dequeued); the documents
     /// already started are NOT cancelled by it — they run on `jobs`, not on
@@ -1134,7 +1120,7 @@ type IngestionBackgroundService
         :> Task
 
     interface IDisposable with
-        // Phase 869 — a document still running releases its worker slot as it
+        // A document still running releases its worker slot as it
         // ends, so the semaphore is disposed only once every started document
         // has ended.
         member _.Dispose() =
