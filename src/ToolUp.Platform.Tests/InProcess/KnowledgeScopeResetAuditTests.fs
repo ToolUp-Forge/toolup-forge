@@ -7,6 +7,7 @@ open KnowledgeBase.ServerKnowledgeAuditEvents
 open ToolUp.Platform.BlobStorage
 open ToolUp.Platform.Config.TeamManagement
 open ToolUp.Platform.VectorKnowledgeTypes
+open ToolUp.Platform.Tests.Support.FakeEmbedders
 open ToolUp.Platform.Infra.IEmbeddingProvider
 open ToolUp.Platform.Infra.IVectorStore
 open ToolUp.Platform.Infra.ISparseIndex
@@ -200,13 +201,13 @@ let tests =
         testCaseAsync "resetIndex drops the scope's embedder state when the provider is scope-keyed"
         <| async {
             let storage = InMemoryBlobStorage() :> IBlobStorage
-            let family = LocalEmbeddingProvider.createScoped ()
+            let family = ScopedVocabularyEmbedders()
 
             // Two scopes with live state — the sibling is the control.
             let! _ = (family.For(Team "team-a")).GenerateEmbedding "quarterly revenue northern division"
             let! _ = (family.For(Team "team-b")).GenerateEmbedding "greenhouse irrigation tomato beds"
 
-            Expect.equal (family.KnownScopes()) [ "team-team-a"; "team-team-b" ] "both scopes start with live state"
+            Expect.equal family.KnownScopes (set [ Team "team-a"; Team "team-b" ]) "both scopes start with live state"
 
             do! saveIndex storage "team-a" [ mkDoc "doc-1" ]
 
@@ -220,8 +221,8 @@ let tests =
             Expect.isOk result "reset must succeed"
 
             Expect.equal
-                (family.KnownScopes())
-                [ "team-team-b" ]
+                family.KnownScopes
+                (set [ Team "team-b" ])
                 "the reset scope's vocabulary is gone and the sibling's survives"
         }
 
@@ -232,7 +233,7 @@ let tests =
             // reached it would degrade every other tenant's retrieval —
             // a cross-tenant side effect, the opposite of the intent.
             let storage = InMemoryBlobStorage() :> IBlobStorage
-            let shared = LocalEmbeddingProvider.create ()
+            let shared = VocabularyEmbedder "fake-vocabulary" :> IEmbeddingProvider
             let! _ = shared.GenerateEmbedding "quarterly revenue northern division"
             let! before = shared.GenerateEmbedding "northern division revenue"
 

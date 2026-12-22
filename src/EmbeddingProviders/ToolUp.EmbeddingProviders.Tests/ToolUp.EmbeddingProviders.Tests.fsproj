@@ -23,6 +23,11 @@
         <Compile Include="EmbeddingProviderKeyRotationTests.fs" />
         <Compile Include="LocalEmbeddingHashingTests.fs" />
         <Compile Include="Phase971EmbeddingTests.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\TestSupport\AccessContexts.fs" Link="TestSupport\AccessContexts.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Support\ProviderFaults.fs" Link="Support\ProviderFaults.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IEmbeddingProviderCallOverrideContract.fs" Link="Contracts\IEmbeddingProviderCallOverrideContract.fs" />
+        <Compile Include="LocalEmbeddingScopeTests.fs" />
+        <Compile Include="OpenAIEmbeddingFaultTests.fs" />
         <Compile Include="..\..\ToolUp.Platform.Tests\Support\TestRegistrationGuard.fs" Link="Support\TestRegistrationGuard.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
@@ -31,6 +36,7 @@
         <ProjectReference Include="..\..\ToolUp.Platform.Server\ToolUp.Platform.Server.fsproj" />
         <ProjectReference Include="..\Local\LocalEmbeddingProvider.fsproj" />
         <ProjectReference Include="..\OpenAI\OpenAIEmbeddingProvider.fsproj" />
+        <ProjectReference Include="..\..\ToolUp.RAG.Server\ToolUp.RAG.Server.fsproj" />
     </ItemGroup>
     <ItemGroup>
         <PackageReference Include="FSharp.Core" />

@@ -288,6 +288,7 @@ let private dataSourcesEnv =
             "SAMPLE_SQL"
             "TABLE"
         ]
+        @ backend "GA4" [ "CLIENT_ID"; "CLIENT_SECRET"; "PROPERTY_ID"; "REFRESH_TOKEN" ]
         @ backend "REDSHIFT" [
             "CLUSTER_IDENTIFIER"
             "CREDENTIAL_JSON"
