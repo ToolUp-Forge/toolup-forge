@@ -1,0 +1,7 @@
+{
+  "kind": "sampleExclusions",
+  "_": "Hand-kept: the samples under samples/ the gate deliberately does not build, each { path, reason }, the path repo-relative to the project file. Empty while every sample builds. A record of its own because the Samples leg alone reads it and is the gate's costliest local leg: a change here costs the legs gate-reads.json's records names for this file. Read by SampleGate.fs through GateExceptions.fs and held by SampleGateTests.",
+  "gates": {
+    "VerifySamples": []
+  }
+}

@@ -29,9 +29,8 @@ open System
 open System.IO
 
 /// A sample project that is on disk but deliberately NOT built by the
-/// gate, with the reason. Empty today: every sample builds. An entry here
-/// is a decision recorded where a reader of a green run will look, not a
-/// silent omission.
+/// gate, with the reason: a decision recorded where a reader of a green run
+/// will look, not a silent omission.
 type Exclusion = {
     /// Path of the project, relative to the repository root, forward slashes.
     Project: string
@@ -39,8 +38,16 @@ type Exclusion = {
     Reason: string
 }
 
-/// The deliberate exclusions. See `Exclusion`.
-let excluded: Exclusion list = []
+/// The deliberate exclusions: the rows of `sample-exclusions.json` at the
+/// repository root, so adding one changes no gate source. An unreadable
+/// record leaves this empty, which builds every sample, and is reported by
+/// `GateManifest.recordFindings`, which the `GateReconcile` leg holds.
+let excluded: Exclusion list =
+    match GateExceptions.loadSampleExclusions __SOURCE_DIRECTORY__ with
+    | Ok record ->
+        GateExceptions.section GateExceptions.SamplesSection record
+        |> List.map (fun r -> { Project = r.Path; Reason = r.Reason })
+    | Error _ -> []
 
 /// Directory names never descended into when enumerating the samples: build
 /// output and package folders a previous build left behind, which can hold
@@ -110,10 +117,13 @@ let reconcile (onDisk: string list) (exclusions: Exclusion list) (built: string 
     let p = plan onDisk exclusions
 
     for stale in p.StaleExclusions do
-        yield sprintf "exclusion `%s` names a project that is not on disk — remove it from `SampleGate.excluded`." stale
+        yield
+            sprintf
+                "exclusion `%s` names a project that is not on disk — remove its row from `sample-exclusions.json`."
+                stale
 
     for missing in p.ToBuild |> List.filter (fun x -> not (List.contains x built)) do
-        yield sprintf "sample `%s` is on disk but was not built and is not in `SampleGate.excluded`." missing
+        yield sprintf "sample `%s` is on disk but was not built and is not a row of `sample-exclusions.json`." missing
 
     for phantom in built |> List.filter (fun x -> not (List.contains x onDisk)) do
         yield sprintf "the gate built `%s`, which the directory enumeration does not list." phantom
