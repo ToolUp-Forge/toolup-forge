@@ -1939,8 +1939,8 @@ jobs:
   # lists run against a real database only when `TOOLUP_TEST_POSTGRES` holds
   # a connection string, and report one Pending case otherwise; `verify-all`
   # has no database, so this job is the only place they run. A throwaway
-  # `postgres:16` service; each pack runs its Postgres lists alone, by
-  # `--filter-test-list`.
+  # PostgreSQL 17 service (`pgvector/pgvector:pg17`); each pack runs its
+  # Postgres lists alone, by `--filter-test-list`.
   #
   # Expecto reports success when a filter matches nothing and when an arm
   # falls back to Pending, so the gate is the COUNT: each pack must pass at

@@ -948,10 +948,13 @@ GROUP BY {grouping}"""
             $"GROUPING SETS (({bucketGroup}), (g.metric, g.disclosure))"
 
     /// Every fact written by `@t` that passes `filter` — the full-history
-    /// listing (`IncludeSuperseded`).
+    /// listing (`IncludeSuperseded`). It binds the scope once (`scopeOnce`),
+    /// as the heads of `visibleAt` do and for the same reason: bound as
+    /// `@scope`, the history of one subject in a scope written since the last
+    /// `ANALYZE` was read by walking the scope (20,000 rows, for one answer).
     let internal historyAt (table: string) (filter: RowFilter) : string =
         let clauses = filterClauses table "f" filter
-        $"SELECT f.payload, f.fact_id FROM {table} f WHERE f.scope = @scope AND f.as_of_ticks <= @t{clauses}"
+        $"SELECT f.payload, f.fact_id FROM {table} f WHERE f.scope = {scopeOnce} AND f.as_of_ticks <= @t{clauses}"
 
     /// One fact by content address, from the primary key whatever the
     /// table's statistics say (`scopeOnce`).
