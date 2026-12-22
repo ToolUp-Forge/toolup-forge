@@ -81,7 +81,7 @@ The health probe reports `Degraded`, never `Unhealthy` — every replica looks a
 
 ## Tests
 
-`src/ToolUp.Platform.Tests/InProcess/DurableIngestionQueueTests.fs` runs two arms:
+The store contract is `src/ToolUp.Platform.Tests/Contracts/IIngestionQueueStoreContract.fs`, and it runs over two implementations:
 
-- **Structural** (always): the store contract — atomic claim, restart recovery, two concurrent drainers over one queue with no double-processing, attempt-capped redelivery — pinned against `InMemoryIngestionQueueStore`, the reference implementation of the same contract.
-- **Live** (env-gated on `TOOLUP_TEST_REDIS`): the same contract against a real Redis. Reports `Pending`, not `Failed`, when the variable is unset, so a fresh checkout is green without a broker. No Docker requirement.
+- **Structural** (always): the store contract — atomic claim, restart recovery, two concurrent drainers over one queue with no double-processing, attempt-capped redelivery — pinned against `InMemoryIngestionQueueStore`, the reference implementation of the same contract, in `src/ToolUp.Platform.Tests/InProcess/DurableIngestionQueueTests.fs`.
+- **Live** (env-gated on `TOOLUP_REDIS_CONNECTION`): the same contract against a real Redis, in `src/IngestionQueues/ToolUp.IngestionQueues.Tests/`. Reports `Pending`, not `Failed`, when the variable is unset, so a fresh checkout is green without a broker. No Docker requirement.

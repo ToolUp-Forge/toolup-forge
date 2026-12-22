@@ -204,8 +204,8 @@ Its declared home is the `pgvector` service in `compose.parity.yml` (pinned to t
 ```powershell
 docker compose -f compose.parity.yml up -d --wait pgvector
 $env:TOOLUP_PGVECTOR_CONNECTION_STRING = "Host=localhost;Port=5433;Username=postgres;Database=postgres"
-dotnet build src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj
-dotnet src/ToolUp.Platform.Tests/bin/Debug/net10.0/ToolUp.Platform.Tests.dll --filter-test-list "PgvectorVectorStore"
+dotnet build src/VectorStores/ToolUp.VectorStores.Tests/ToolUp.VectorStores.Tests.fsproj
+dotnet src/VectorStores/ToolUp.VectorStores.Tests/bin/Debug/net10.0/ToolUp.VectorStores.Tests.dll --filter-test-list "PgvectorVectorStore"
 ```
 
 Any other PostgreSQL with pgvector 0.8.0 or later works the same way.

@@ -499,7 +499,7 @@ carelessly.
 > SPA replaces it server-side rather than being shadowed by it, Phase 1047) ·
 > `src/ToolUp.Platform.Client/Client/UserSession.fs` (`authCookieCarries`: a
 > script write an `HttpOnly` cookie shadows is re-sent through the server) ·
-> `src/ToolUp.Platform.Tests/InProcess/StreamAuthBothSignInsTests.fs` ·
+> `src/AuthProviders/ToolUp.AuthProviders.Tests/StreamAuthBothSignInsTests.fs` ·
 > `docs/migrations/1047-stream-auth-both-sign-ins.md` (Phase 1047)
 
 > **AN-6 — State-changing API requests from session-bearing subjects carry a
@@ -675,7 +675,7 @@ carelessly.
 > `src/AuthProviders/Passkey/PasskeyCeremony.fs` (`userVerificationOf`) ·
 > `src/ToolUp.Platform.Server/Server/Teams/TeamInvitationHandler.fs`
 > (`validateInviteToken`, `redeemInviteForNewPrincipal`) ·
-> `src/ToolUp.Platform.Tests/InProcess/PasskeyRegistrationGateTests.fs` ·
+> `src/AuthProviders/ToolUp.AuthProviders.Tests/PasskeyRegistrationGateTests.fs` ·
 > `docs/migrations/1285-passkey-registration-proves-who-is-enrolling.md`
 > (Phase 1285)
 
@@ -1674,7 +1674,7 @@ section eliminates structurally.
 > `src/ToolUp.PublicRendering/Server/PublicPageHandler.fs` (the page `401`) ·
 > `src/ToolUp.Platform.Server/Server/AuthAuditHook.fs` (the flood guard) ·
 > `src/ToolUp.Platform.Tests/InProcess/GatedSsrTests.fs` ·
-> `src/ToolUp.Platform.Tests/InProcess/GitHubAuthProviderTests.fs`,
+> `src/AuthProviders/ToolUp.AuthProviders.Tests/GitHubAuthProviderTests.fs`,
 > `LdapAuthProviderTests.fs` and `AuthProviderTests.fs` (`RefusalAudit`, a
 > row per class per provider)
 > (Phase 1263, Phase 1465)
