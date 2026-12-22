@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
 
-module ToolUp.Platform.Tests.InProcess.ParquetDatasetCodecTests
+module ToolUp.DataSources.Tests.Tests.ParquetDatasetCodecTests
 
 open System
 open System.IO

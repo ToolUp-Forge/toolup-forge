@@ -1,4 +1,4 @@
-module ToolUp.Platform.Tests.Contracts.IExternalApiConnectorContract
+module ToolUp.DataSources.Tests.Contracts.IExternalApiConnectorContract
 
 open System
 open System.Collections.Generic
@@ -34,7 +34,7 @@ open ToolUp.Platform.Testing
 //
 // `tests` is the parametrised pack an `IExternalApiConnector`
 // implementation binds to, given a transport serving a known resource
-// (bindings: `InProcess/ExternalApiConnectorBindingTests.fs`). `kitTests`
+// (bindings: `Tests/ExternalApiConnectorBindingTests.fs`). `kitTests`
 // holds the kit-level cases over the mock connector.
 
 // ── the mock provider ────────────────────────────────────────────

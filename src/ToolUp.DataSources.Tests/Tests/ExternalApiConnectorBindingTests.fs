@@ -1,12 +1,12 @@
-module ToolUp.Platform.Tests.InProcess.ExternalApiConnectorBindingTests
+module ToolUp.DataSources.Tests.Tests.ExternalApiConnectorBindingTests
 
 open System
 open System.Text.Json
 open ToolUp.Platform
 open ToolUp.Platform.Metrics
 open ToolUp.Platform.Transport
-open ToolUp.Platform.Tests.Contracts
-open ToolUp.Platform.Tests.Contracts.IExternalApiConnectorContract
+open ToolUp.DataSources.Tests.Contracts
+open ToolUp.DataSources.Tests.Contracts.IExternalApiConnectorContract
 open ToolUp.DataSources.Common
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Infra.Metrics

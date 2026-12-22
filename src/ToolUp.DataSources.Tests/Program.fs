@@ -31,6 +31,16 @@ let private registeredTests =
         FileSourceScopeTests.tests
         ResultCapTests.tests
         AmbientCredentialTests.tests
+        // the connector kit, over the seams the Platform packs define
+        ExternalApiConnectorBindingTests.tests
+        ToolUp.DataSources.Tests.Contracts.IExternalApiConnectorContract.kitTests
+        OutboundRateBudgetTransportTests.tests
+        GitHubAppFlowTests.tests
+        GoogleAnalyticsConnectorTests.tests
+        ParquetDatasetCodecTests.contractTests
+        ParquetDatasetCodecTests.codecTests
+        DeclaredDeliveryJobTests.tests
+        ProviderFaultTests.tests
     ]
 
 /// The registered list plus the guard that makes an
