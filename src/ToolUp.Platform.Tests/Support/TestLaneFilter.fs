@@ -286,6 +286,13 @@ let rec caseCount (tree: Test) : int =
     | TestLabel(_, inner, _) -> caseCount inner
     | Test.Sequenced(_, inner) -> caseCount inner
 
+/// `tree` without the nodes in `drop`; `tree` itself, PHYSICALLY UNCHANGED,
+/// when there is nothing to drop.
+let without (drop: Test list) (tree: Test) : Test =
+    match drop with
+    | [] -> tree
+    | _ -> prune (identitySet drop) tree |> Option.defaultValue tree
+
 /// Apply `lane` to `guardedTree` — the pack's registered root with its
 /// registration guard already attached. `full` returns the tree
 /// PHYSICALLY UNCHANGED, so the default lane cannot differ from the
@@ -297,9 +304,72 @@ let forLaneIn
     (registeredRoot: Test)
     (guardedTree: Test)
     : Test =
-    match droppedIn lane declaration keep registeredRoot with
-    | [] -> guardedTree
-    | drop ->
-        match prune (identitySet drop) guardedTree with
-        | Some filtered -> filtered
-        | None -> guardedTree
+    without (droppedIn lane declaration keep registeredRoot) guardedTree
+
+/// One shard's share of a pack.
+type Share = {
+    /// Every list the pack registers, by its key (`TestLane.Shards.keys`).
+    Registered: string list
+    /// The keys of the lists this shard holds.
+    Held: string list
+    /// The registered lists the other shards hold.
+    Others: Test list
+    /// The recorded lists the pack no longer registers.
+    Stale: string list
+}
+
+/// Divide the registered children of `registeredRoot` between the shards of
+/// `shard`'s run and answer `shard`'s share. `dropped` is what the lane
+/// leaves out: a list it leaves out costs nothing, so the shards balance over
+/// what runs, and it still belongs to exactly one of them. `Error` for a root
+/// this cannot select from, and for a division that does not hold every
+/// registered list exactly once.
+let shareOf
+    (recorded: TestLane.Shards.Recorded)
+    (shard: TestLane.Shards.Shard)
+    (dropped: Test list)
+    (registeredRoot: Test)
+    : Result<Share, string> =
+    match registeredChildren registeredRoot with
+    | None ->
+        Error
+            "the pack's registered root is not the `testList \"<pack>\" [ … ]` shape, so it cannot be divided into shards"
+    | Some children ->
+        let keys =
+            children
+            |> List.map (labelOf >> Option.defaultValue "<unlabelled list>")
+            |> TestLane.Shards.keys
+
+        let left = identitySet dropped
+
+        let free =
+            List.zip keys children |> List.filter (snd >> left.Contains) |> List.map fst
+
+        let division =
+            TestLane.Shards.assign
+                {
+                    recorded with
+                        Seconds = recorded.Seconds @ (free |> List.map (fun k -> k, 0.))
+                }
+                shard.Count
+                keys
+
+        match TestLane.Shards.coverage keys division with
+        | [] ->
+            let held = division[shard.Index - 1]
+            let mine = set held
+
+            Ok {
+                Registered = keys
+                Held = held
+                Others =
+                    List.zip keys children
+                    |> List.filter (fst >> mine.Contains >> not)
+                    |> List.map snd
+                Stale =
+                    recorded.Seconds
+                    |> List.map fst
+                    |> List.filter (fun k -> not (List.contains k keys))
+            }
+        | findings ->
+            Error(sprintf "the shards do not hold every registered list once:\n  %s" (String.Join("\n  ", findings)))
