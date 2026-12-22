@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
 
-module ToolUp.Platform.Tests.Contracts.IModelScorerContract
+module ToolUp.ModelProviders.Tests.Contracts.IModelScorerContract
 
 open System
 open Expecto

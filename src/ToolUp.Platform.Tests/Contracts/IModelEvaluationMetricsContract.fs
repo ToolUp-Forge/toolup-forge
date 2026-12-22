@@ -6,7 +6,6 @@ module ToolUp.Platform.Tests.Contracts.IModelEvaluationMetricsContract
 open Expecto
 open ToolUp.Platform
 open ToolUp.Platform.Infra
-open ToolUp.ModelProviders.Reference
 
 // ─── IModelEvaluationMetrics contract pack ──────────────────────────────
 //
@@ -25,50 +24,6 @@ type Subject = {
     Predictions: DatasetRow list
     ActualsSchema: DatasetSchema
     Actuals: DatasetRow list
-}
-
-let private column name dtype role : DatasetColumn = {
-    Name = name
-    DType = dtype
-    Nullable = false
-    Role = role
-}
-
-/// The reference provider's subject: a scored frame with a float target.
-let referenceSubject () : Async<Subject> = async {
-    let metrics =
-        match (ReferenceModelFitProvider.create ()).Capabilities.Metrics with
-        | Some m -> m
-        | None -> failtest "the reference provider declares its metrics"
-
-    let predictionsSchema = {
-        Columns = [
-            column "region" DatasetDType.Categorical DatasetColumnRole.PanelUnit
-            column ReferenceModelScoreProvider.PredictionColumn DatasetDType.Float DatasetColumnRole.Target
-        ]
-    }
-
-    let actualsSchema = {
-        Columns = [
-            column "region" DatasetDType.Categorical DatasetColumnRole.PanelUnit
-            column "sales" DatasetDType.Float DatasetColumnRole.Target
-        ]
-    }
-
-    let rows values =
-        values
-        |> List.map (fun (v: float) -> {
-            Cells = [ DatasetValue.Categorical "north"; DatasetValue.Float v ]
-        })
-
-    return {
-        Metrics = metrics
-        DeclaredMetrics = ReferenceModelFitProvider.DeclaredMetrics
-        PredictionsSchema = predictionsSchema
-        Predictions = rows [ 0.25; 0.5; 0.75 ]
-        ActualsSchema = actualsSchema
-        Actuals = rows [ 1.0; 2.0; 3.0 ]
-    }
 }
 
 let private evaluate (s: Subject) =

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net10.0</TargetFramework>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+    <!-- The model provider companions (Reference). Hosts the fit, scoring and
+         evaluation contracts over the reference provider, and the evaluation, batch and
+         execution-API cases whose numbers come from a real fit. The two contracts the
+         Platform pack also binds are source-linked from ToolUp.Platform.Tests. -->
+    <ItemGroup>
+        <Compile Include="..\..\ToolUp.Platform.Testing\Testing\Recording.fs" Link="Testing\Recording.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Testing\Testing\TempDir.fs" Link="Testing\TempDir.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Testing\Testing\Loggers.fs" Link="Testing\Loggers.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\TestSupport\AccessContexts.fs" Link="TestSupport\AccessContexts.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IModelRegistryContract.fs" Link="Contracts\IModelRegistryContract.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IModelScoreProviderContract.fs" Link="Contracts\IModelScoreProviderContract.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IModelEvaluationMetricsContract.fs" Link="Contracts\IModelEvaluationMetricsContract.fs" />
+        <Compile Include="Contracts\IModelFitProviderContract.fs" />
+        <Compile Include="Contracts\IModelEvaluationPlanMetricsContract.fs" />
+        <Compile Include="Contracts\IModelScorerContract.fs" />
+        <Compile Include="ReferenceProviderContractTests.fs" />
+        <Compile Include="ModelEvaluationTests.fs" />
+        <Compile Include="ModelExecutionApiTests.fs" />
+        <Compile Include="ModelFitBatchTests.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Support\TestRegistrationGuard.fs" Link="Support\TestRegistrationGuard.fs" />
+        <Compile Include="Program.fs" />
+    </ItemGroup>
+    <ItemGroup>
+        <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    </ItemGroup>
+    <ItemGroup>
+        <ProjectReference Include="..\..\ToolUp.Platform.Core\ToolUp.Platform.Core.fsproj" />
+        <ProjectReference Include="..\..\ToolUp.Platform.Server\ToolUp.Platform.Server.fsproj" />
+        <ProjectReference Include="..\Reference\ToolUp.ModelProviders.Reference.fsproj" />
+    </ItemGroup>
+    <ItemGroup>
+        <PackageReference Include="FSharp.Core" />
+        <PackageReference Include="Expecto" />
+    </ItemGroup>
+</Project>

@@ -309,7 +309,7 @@ let private fitRequest (scope: string) : FitRequest = {
         Version = 3
     }
     SpecRef = ModelSpecRef.ofPayload """{"opaque":"provider-spec"}"""
-    ProviderKind = ToolUp.ModelProviders.Reference.ReferenceModelFitProvider.Kind
+    ProviderKind = ToolUp.Platform.Tests.Support.FakeFitProvider.Kind
     Seed = 7L
     Gates = []
     SubmitterClass = SubmitterClass.Human

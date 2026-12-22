@@ -590,6 +590,10 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
         "src/EmbeddingCaches/ToolUp.EmbeddingCaches.Tests/ToolUp.EmbeddingCaches.Tests.fsproj"
         ([ Input.Network ] @ env [ "TOOLUP_REDIS_CONNECTION" ])
     |> seed (seconds 5.)
+    pack "ModelProviders" "src/ModelProviders/ToolUp.ModelProviders.Tests/ToolUp.ModelProviders.Tests.fsproj" [
+        Input.Tree
+    ]
+    |> seed (seconds 20.)
 
     // ── The legs `VerifyAll` runs after the packs ──────────────────────
     // Every `*.Tests.fsproj` is a pack row or a named exclusion. Pure file
