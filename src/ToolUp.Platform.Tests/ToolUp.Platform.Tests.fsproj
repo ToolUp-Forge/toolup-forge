@@ -158,7 +158,6 @@
         <ProjectReference Include="..\IngestionQueues\Redis\ToolUp.IngestionQueues.Redis.fsproj" />
         <ProjectReference Include="..\SparseIndices\Snowball\ToolUp.SparseIndices.Snowball.fsproj" />
         <ProjectReference Include="..\SparseIndices\Cjk\ToolUp.SparseIndices.Cjk.fsproj" />
-        <ProjectReference Include="..\ContentScanners\ClamAv\ToolUp.ContentScanners.ClamAv.fsproj" />
         <ProjectReference Include="..\AI.Samples\ToolUp.AI.SampleClientTool.Core\ToolUp.AI.SampleClientTool.Core.fsproj" />
         <ProjectReference Include="..\AI.Samples\ToolUp.AI.SampleClientTool.Server\ToolUp.AI.SampleClientTool.Server.fsproj" />
         <ProjectReference Include="..\AIExtensions\UiAwareness\ToolUp.AI.UiAwareness.Core\ToolUp.AI.UiAwareness.Core.fsproj" />

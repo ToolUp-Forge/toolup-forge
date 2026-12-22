@@ -570,6 +570,11 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
         ([ Input.Network ]
          @ env [ "TOOLUP_AZURE_STORAGE_CONNECTION_STRING"; "TOOLUP_REDIS_CONNECTION" ])
     |> seed (seconds 10.)
+    pack
+        "ContentScanners"
+        "src/ContentScanners/ToolUp.ContentScanners.Tests/ToolUp.ContentScanners.Tests.fsproj"
+        ([ Input.Network ] @ env [ "TOOLUP_CLAMAV_HOST"; "TOOLUP_CLAMAV_PORT" ])
+    |> seed (seconds 5.)
 
     // ── The legs `VerifyAll` runs after the packs ──────────────────────
     // Every `*.Tests.fsproj` is a pack row or a named exclusion. Pure file
