@@ -5268,11 +5268,14 @@ let main args =
     for subset, rowNames in GateManifest.verifyAllSubsets manifest do
         Gate.registerSubset subset rowNames
 
+    for declared in GateManifest.shardedRows do
+        Gate.registerShards declared.Row (GateManifest.shardingIn verifyLane declared)
+
     // The manifest's renders, checked or written, and one row run alone.
     //
     //   dotnet run -- Gate                refuse a render that drifted
-    //   dotnet run -- Gate --render       write EXPECTED_PACKS into checks.yml,
-    //                                     the CI table into CLAUDE.md and the
+    //   dotnet run -- Gate --render       write EXPECTED_PACKS and the shard
+    //                                     matrices into checks.yml, the CI table into CLAUDE.md and the
     //                                     record of what the gate reads into
     //                                     gate-reads.json
     //   dotnet run -- Gate --run <row>    run one row (build what it names,
@@ -5335,7 +5338,12 @@ let main args =
             let table = GateManifest.ciTable (GateManifest.jobIds checksText) manifest
 
             if Flags.has "--render" flags then
-                File.WriteAllText(checksPath, GateManifest.renderJobExpectedPacks floors checksText)
+                File.WriteAllText(
+                    checksPath,
+                    checksText
+                    |> GateManifest.renderJobExpectedPacks floors
+                    |> GateManifest.renderJobShards (GateManifest.shardedJobs manifest)
+                )
 
                 match GateManifest.spliceRegion GateManifest.CiTableBegin GateManifest.CiTableEnd table claudeText with
                 | Some text -> File.WriteAllText(claudePath, text)
@@ -5369,6 +5377,8 @@ let main args =
                                 job
                                 floor
                         | None -> sprintf "checks.yml job `%s` declares no EXPECTED_PACKS" job
+
+                    yield! GateManifest.shardJobFindings (GateManifest.shardedJobs manifest) checksText
 
                     match GateManifest.regionLines GateManifest.CiTableBegin GateManifest.CiTableEnd claudeText with
                     | Some lines when lines = table -> ()

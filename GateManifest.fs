@@ -325,6 +325,62 @@ let private dataSourcesEnv =
         ]
     )
 
+/// How a pack row is run as several processes side by side: its name, how many,
+/// and the declared variables its shards may hold at once.
+type ShardedRow = {
+    Row: string
+    Count: int
+    Shared: string list
+}
+
+/// The pack rows `VerifyAll` runs as shards in the lanes `shardedLanes` names.
+/// A row belongs here when it alone decides how long the packs take: every
+/// shard starts the pack over again, so sharding a short pack costs time. Its
+/// pack divides its own lists (`PackEntry.runSharded`), and `checks.yml` runs
+/// one shard per matrix leg of the row's job.
+let shardedRows: ShardedRow list = [
+    {
+        Row = "Platform"
+        Count = 3
+        // The neutrality guard's switch and token list, set by every local
+        // run and only read. Every other variable the row declares keeps its
+        // shards apart while it is set: it names a store, or a file to write.
+        Shared = [ "TOOLUP_NEUTRALITY_REQUIRED"; "TOOLUP_NEUTRALITY_TOKENS" ]
+    }
+]
+
+/// The lanes that run a sharded row's lists in full, or near it. A lane that
+/// selects a few lists by name runs them in one process.
+let shardedLanes = set [ Lane.Full; Lane.Fast ]
+
+/// How `VerifyAll` runs `declared` in `lane`: the pack's own division
+/// (`TestLane.Shards`) behind the driver's seam.
+let internal shardingIn (lane: Lane) (declared: ShardedRow) : Gate.Sharding = {
+    Count = if Set.contains lane shardedLanes then declared.Count else 1
+    Environment =
+        fun index account -> [
+            Shards.VariableName,
+            Shards.render {
+                Index = index
+                Count = declared.Count
+            }
+            Shards.AccountVariableName, account
+        ]
+    Reconcile =
+        fun texts ->
+            let accounts = texts |> List.map Shards.parseAccount
+
+            match
+                accounts
+                |> List.choose (function
+                    | Error why -> Some why
+                    | Ok _ -> None)
+            with
+            | [] -> accounts |> List.choose Result.toOption |> Shards.accountFindings declared.Count
+            | unread -> unread
+    Shared = declared.Shared |> List.map (fun name -> "env:" + name) |> Set.ofList
+}
+
 /// The rows. Order is the order `VerifyAll` runs them: the packs, then the
 /// legs, then the rows that run elsewhere. A row's `Budget` here is its
 /// SEED (`seed`): the figure it keeps when the committed timings record
@@ -873,68 +929,111 @@ let jobIds (workflowText: string) : string list =
 
 let private expectedPacks = Regex(@"EXPECTED_PACKS:\s*(\d+)")
 
+/// The lines of `workflowText`, each with the job block it lies in.
+let private linesByJob (workflowText: string) : (string option * string) list =
+    let lines = workflowText.Replace("\r\n", "\n").Split('\n') |> List.ofArray
+
+    let step (inJobs, job) (line: string) =
+        if not inJobs then
+            (None, line), (line.TrimEnd() = "jobs:", None)
+        else
+            let m = jobLine.Match line
+            let job = if m.Success then Some m.Groups["id"].Value else job
+            (job, line), (true, job)
+
+    lines |> List.mapFold step (false, None) |> fst
+
+/// The first match of `pattern` inside the block of `job`.
+let private matchInJob (pattern: Regex) (job: string) (workflowText: string) : Match option =
+    linesByJob workflowText
+    |> List.tryPick (fun (at, line) ->
+        let m = pattern.Match line
+        if at = Some job && m.Success then Some m else None)
+
+/// `workflowText` with every line `pattern` matches inside a job of
+/// `rendered` rewritten to that job's text.
+let private renderInJobs (pattern: Regex) (rendered: Map<string, string>) (workflowText: string) : string =
+    linesByJob workflowText
+    |> List.map (fun (at, line) ->
+        match at |> Option.bind (fun job -> Map.tryFind job rendered) with
+        | Some text when pattern.IsMatch line -> pattern.Replace(line, text, 1)
+        | _ -> line)
+    |> String.concat (if workflowText.Contains "\r\n" then "\r\n" else "\n")
+
 /// The `EXPECTED_PACKS` value declared inside one named job block of a
 /// `checks.yml` text, if present.
 let readJobExpectedPacks (job: string) (workflowText: string) : int option =
-    let lines = workflowText.Replace("\r\n", "\n").Split('\n') |> Array.toList
-
-    let rec scan inJobs inTarget remaining =
-        match remaining with
-        | [] -> None
-        | (line: string) :: rest ->
-            if not inJobs then
-                scan (line.TrimEnd() = "jobs:") false rest
-            else
-                let m = jobLine.Match line
-
-                if m.Success then
-                    let id = m.Groups["id"].Value
-
-                    if id = job then scan true true rest
-                    elif inTarget then None
-                    else scan true false rest
-                elif inTarget then
-                    let em = expectedPacks.Match line
-
-                    if em.Success then
-                        Some(int em.Groups[1].Value)
-                    else
-                        scan true true rest
-                else
-                    scan true false rest
-
-    scan false false lines
+    matchInJob expectedPacks job workflowText
+    |> Option.map (fun m -> int m.Groups[1].Value)
 
 /// Rewrite the `EXPECTED_PACKS` line inside each named job block in
 /// `workflowText` to its manifest floor.
 let renderJobExpectedPacks (floors: (string * int) list) (workflowText: string) : string =
-    let floorMap = Map.ofList floors
-    let crlf = workflowText.Contains "\r\n"
-    let lines = workflowText.Replace("\r\n", "\n").Split('\n')
-    let mutable inJobs = false
-    let mutable currentJob: string option = None
+    let rendered =
+        floors
+        |> List.map (fun (job, floor) -> job, sprintf "EXPECTED_PACKS: %d" floor)
+        |> Map.ofList
 
-    let updated =
-        lines
-        |> Array.map (fun line ->
-            if not inJobs then
-                if line.TrimEnd() = "jobs:" then
-                    inJobs <- true
+    renderInJobs expectedPacks rendered workflowText
 
-                line
-            else
-                let m = jobLine.Match line
+/// Each `VerifyAll` job that runs a sharded row, with its shard count: the
+/// job is a matrix with one leg per shard.
+let shardedJobs (rows: GateLeg<Lane> list) : (string * int) list = [
+    for job, _ in verifyAllSubsetJobs do
+        for declared in shardedRows do
+            if
+                rows
+                |> List.exists (fun r -> r.Name = declared.Row && Set.contains (Site.Ci job) r.Where)
+            then
+                job, declared.Count
+]
 
-                if m.Success then
-                    currentJob <- Some m.Groups["id"].Value
-                    line
-                else
-                    match currentJob |> Option.bind (fun j -> Map.tryFind j floorMap) with
-                    | Some floor when expectedPacks.IsMatch line ->
-                        expectedPacks.Replace(line, sprintf "EXPECTED_PACKS: %d" floor, 1)
-                    | _ -> line)
+/// The matrix line of a sharded job.
+let private shardMatrix = Regex(@"^(\s*)shard: \[[^\]]*\]")
 
-    String.concat (if crlf then "\r\n" else "\n") updated
+let private shardMatrixOf (count: int) =
+    sprintf "shard: [%s]" ([ 1..count ] |> List.map string |> String.concat ", ")
+
+/// Rewrite each sharded job's matrix in `workflowText` to one leg per shard.
+let renderJobShards (jobs: (string * int) list) (workflowText: string) : string =
+    let rendered =
+        jobs
+        |> List.map (fun (job, count) -> job, "$1" + shardMatrixOf count)
+        |> Map.ofList
+
+    renderInJobs shardMatrix rendered workflowText
+
+let private requiredJobs = Regex(@"required_jobs='(\[[^']*\])'")
+
+/// What is wrong with `checks.yml` as the runner of `jobs`' shards: a matrix
+/// that is not one leg per shard, and a leg missing from the jobs `gate-check`
+/// requires of a run before it lets a landing skip its own. A matrix leg
+/// reports as `<job> (<shard>)`, never as the bare job name.
+let shardJobFindings (jobs: (string * int) list) (workflowText: string) : string list = [
+    let required =
+        match matchInJob requiredJobs GateCheckJob workflowText with
+        | None -> []
+        | Some m -> Text.Json.JsonSerializer.Deserialize<string[]> m.Groups[1].Value |> List.ofArray
+
+    for job, count in jobs do
+        match matchInJob shardMatrix job workflowText with
+        | Some m when m.Value.Trim() = shardMatrixOf count -> ()
+        | Some m ->
+            sprintf "checks.yml job `%s` declares `%s`; its row runs as `%s`" job (m.Value.Trim()) (shardMatrixOf count)
+        | None -> sprintf "checks.yml job `%s` declares no shard matrix; its row runs as `%s`" job (shardMatrixOf count)
+
+        for shard in 1..count do
+            let leg = sprintf "%s (%d)" job shard
+
+            if not (List.contains leg required) then
+                sprintf "gate-check's required_jobs does not name `%s`, so a run without it would excuse a landing" leg
+
+        if List.contains job required then
+            sprintf
+                "gate-check's required_jobs names `%s`, which no job reports as: its legs are `%s (<shard>)`"
+                job
+                job
+]
 
 // ─── The CI table in CLAUDE.md ───────────────────────────────────────
 
@@ -998,10 +1097,17 @@ let ciTable (jobs: string list) (rows: GateLeg<Lane> list) : string list =
                 let names =
                     match verifyAllSubsetJobs |> List.tryFind (fst >> (=) job) with
                     | Some(_, subset) ->
+                        let legs =
+                            shardedJobs rows
+                            |> List.tryFind (fst >> (=) job)
+                            |> Option.map (snd >> sprintf ", one matrix leg per shard of %d")
+                            |> Option.defaultValue ""
+
                         sprintf
-                            "%d row(s) (`VerifyAll --subset %s`): %s"
+                            "%d row(s) (`VerifyAll --subset %s`%s): %s"
                             mine.Length
                             subset
+                            legs
                             (mine |> List.map _.Name |> String.concat ", ")
                     | None -> mine |> List.map _.Name |> String.concat ", "
 

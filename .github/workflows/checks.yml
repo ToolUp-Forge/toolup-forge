@@ -213,7 +213,9 @@ jobs:
             | [.id, .head_sha, .head_branch, .html_url] | @tsv
           ')
 
-          required_jobs='["spdx-headers","fantomas","fable-wire-smoke","ai-wire-conformance","verify-platform","verify-packs","verify-samples","verify-cobuild","verify-all","cloud-parity","fable-tier","doc-snippets","source-citations","templates","browser-smoke"]'
+          # A matrix job reports one name per leg. `Gate --check` holds the
+          # `verify-platform` legs here to the shards the gate manifest declares.
+          required_jobs='["spdx-headers","fantomas","fable-wire-smoke","ai-wire-conformance","verify-platform (1)","verify-platform (2)","verify-platform (3)","verify-packs","verify-samples","verify-cobuild","verify-all","cloud-parity","fable-tier","doc-snippets","source-citations","templates","browser-smoke"]'
 
           matched_id=""
           matched_url=""
@@ -533,7 +535,8 @@ jobs:
   #
   # `VerifyAll --subset <name>` partitions the `Local` full-lane rows across
   # four parallel jobs derived from `GateManifest.verifyAllSubsetJobs`:
-  #   - `verify-platform` (`platform`): `Platform` pack (+ weekly coverage map)
+  #   - `verify-platform` (`platform`): `Platform` pack, one matrix leg per shard
+  #                                 (+ weekly coverage map)
   #   - `verify-packs`    (`packs`):    the remaining 49 packs and 11 fast legs
   #   - `verify-samples`  (`samples`):  `Samples` (no solution build needed)
   #   - `verify-cobuild`  (`cobuild`):  `ClientTier` and `FuaranPublishedConsumerBuild`
@@ -597,7 +600,17 @@ jobs:
     needs: gate-check
     if: needs.gate-check.outputs.skip != 'true'
     runs-on: ubuntu-latest
-    # The scheduled run records the coverage map before the Platform pack.
+    # One leg per shard of the Platform pack, RENDERED from the gate manifest
+    # (`GateManifest.shardedRows`) by `Gate --render`; `Gate --check` refuses a
+    # drift. Every process of a run divides the pack's lists the same way and
+    # refuses a division that leaves a list out or holds one twice, and
+    # `VerifyAll` refuses a leg that is not a shard of the manifest's count. A
+    # red leg does not cancel the others: each reports its own lists.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    # The scheduled run's first leg records the coverage map before the suite.
     timeout-minutes: ${{ github.event_name == 'schedule' && 180 || 60 }}
     steps:
       - uses: actions/checkout@v6
@@ -856,15 +869,16 @@ jobs:
       # record the sources it executed (docs/platform/testing-conventions.md,
       # "The coverage map"). Before the suite, because the target refuses a
       # tree with tracked changes and the map names the commit it recorded.
+      # One leg records it: the map covers every list, whichever shard runs it.
       - name: Record the coverage map (schedule only)
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' && matrix.shard == 1
         env:
           MSBUILDDISABLENODEREUSE: "1"
           TOOLUP_MODEL_EXECUTION_CORPUS: ${{ github.workspace }}/.model-execution-corpus/wire-fixtures
         run: dotnet run --project Build.fsproj -- Coverage --jobs 2
 
       - name: Upload the coverage map (schedule only)
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' && matrix.shard == 1
         uses: actions/upload-artifact@v4
         with:
           name: test-coverage-map
@@ -879,7 +893,7 @@ jobs:
       # lost its pack list, which is indistinguishable from a real pass
       # unless the summary block is read. So: the summary must exist, it
       # must list at least every pack we expect, and none may be FAIL.
-      - name: Run the Platform pack (VerifyAll --subset platform)
+      - name: Run one shard of the Platform pack (VerifyAll --subset platform)
         env:
           # RENDERED from the gate manifest (`GateManifest.rows` in
           # GateManifest.fs): the count of rows whose `Where` carries
@@ -894,7 +908,7 @@ jobs:
           TOOLUP_MODEL_EXECUTION_CORPUS: ${{ github.workspace }}/.model-execution-corpus/wire-fixtures
         run: |
           set -euo pipefail
-          dotnet run --project Build.fsproj -- VerifyAll --subset platform 2>&1 | tee verifyall.log
+          dotnet run --project Build.fsproj -- VerifyAll --subset platform --shard ${{ matrix.shard }}/${{ strategy.job-total }} 2>&1 | tee verifyall.log
 
           summary=$(awk '/VerifyAll summary:/{seen=1} seen' verifyall.log)
           if [ -z "${summary}" ]; then
@@ -904,7 +918,7 @@ jobs:
 
           passed=$(printf '%s\n' "${summary}" | grep -c 'PASS' || true)
           failed=$(printf '%s\n' "${summary}" | grep -c 'FAIL' || true)
-          echo "VerifyAll (platform) summary: ${passed} pack(s) PASS, ${failed} pack(s) FAIL."
+          echo "VerifyAll (platform, shard ${{ matrix.shard }}) summary: ${passed} pack(s) PASS, ${failed} pack(s) FAIL."
 
           if [ "${failed}" -ne 0 ]; then
             echo "::error::${failed} Expecto pack(s) failed."
