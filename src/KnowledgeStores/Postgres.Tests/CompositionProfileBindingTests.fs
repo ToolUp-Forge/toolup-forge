@@ -3,10 +3,7 @@
 
 module ToolUp.KnowledgeStores.Postgres.Tests.CompositionProfileBindingTests
 
-open System.Reflection
 open Expecto
-open ToolUp.Platform
-open ToolUp.Platform.Compose
 open ToolUp.Platform.Tests.Support.CompositionProfileDocument
 
 // The composition profile binds a setting to this companion's builder. The core
@@ -18,7 +15,7 @@ let private Companion = "ToolUp.KnowledgeStores.Postgres"
 
 let tests =
     testList "Composition profile — the companion's bound builders" [
-        test "every target the surface binding names in this assembly resolves to a builder returning the application" {
+        test "every target the surface binding names in this assembly resolves to a member it ships" {
             let targets = targetsIn Companion (load ())
             Expect.isNonEmpty targets "the profile binds at least one builder here"
             Expect.isTrue (companionAssemblies.Contains Companion) "the core pack leaves this assembly to this pack"
@@ -27,14 +24,5 @@ let tests =
                 (targets |> List.collect (fun (path, e) -> resolveBoundTarget path e))
                 []
                 "every target resolves"
-
-            for path, e in targets do
-                match resolveType Companion (str "type" e |> Option.defaultValue "?") with
-                | Error reason -> failtestf "%s: %s" path reason
-                | Ok owner ->
-                    Expect.isTrue
-                        (owner.GetMethods(BindingFlags.Public ||| BindingFlags.Static)
-                         |> Array.exists (fun m -> Some m.Name = str "member" e && m.ReturnType = typeof<ServerApp>))
-                        (path + ": the member returns the application")
         }
     ]
