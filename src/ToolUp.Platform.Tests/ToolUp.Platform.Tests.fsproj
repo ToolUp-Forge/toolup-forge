@@ -194,7 +194,6 @@
         <ProjectReference Include="..\..\samples\ToyTreeBinding\ToyTreeBinding.fsproj" />
         <ProjectReference Include="..\..\samples\HelloWorld\HelloWorld.Module\HelloWorld.Module.fsproj" />
         <ProjectReference Include="..\ToolUp.Platform.Build\ToolUp.Platform.Build.fsproj" />
-        <ProjectReference Include="..\ShareTokenStoreDecorators\RevokeOnIssuerRemoved\ToolUp.ShareTokenStoreDecorators.RevokeOnIssuerRemoved.fsproj" />
         <ProjectReference Include="..\InterPlatform\InterPlatform.fsproj" />
         <ProjectReference Include="..\ExternalCompute\ToolUp.ExternalCompute.Http\ToolUp.ExternalCompute.Http.fsproj" />
     <ProjectReference Include="..\RateLimit\AzureTableStorage\ToolUp.RateLimit.AzureTableStorage.fsproj" />

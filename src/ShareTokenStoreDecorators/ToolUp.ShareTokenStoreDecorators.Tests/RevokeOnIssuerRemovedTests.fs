@@ -1,5 +1,6 @@
-module ToolUp.Platform.Tests.InProcess.RevokeOnIssuerRemovedTests
+module ToolUp.ShareTokenStoreDecorators.Tests.RevokeOnIssuerRemovedTests
 
+open ToolUp.Platform.Tests.InProcess
 open System
 open System.Diagnostics
 open Expecto
