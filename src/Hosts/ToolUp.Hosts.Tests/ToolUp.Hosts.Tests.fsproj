@@ -14,6 +14,13 @@
     <ItemGroup>
         <Compile Include="ServerlessRequestScopeTests.fs" />
         <Compile Include="ServerlessHostHeadersTests.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Testing\Testing\Recording.fs" Link="Testing\Recording.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Testing\Testing\CoreFakes.fs" Link="Testing\CoreFakes.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Testing\Testing\Fakes.fs" Link="Testing\Fakes.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\TestSupport\AccessContexts.fs" Link="TestSupport\AccessContexts.fs" />
+        <Compile Include="DeliveredEgressTests.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IEdgeCacheContract.fs" Link="Contracts\IEdgeCacheContract.fs" />
+        <Compile Include="EdgeCacheAdapterTests.fs" />
         <Compile Include="..\..\ToolUp.Platform.Tests\Support\TestRegistrationGuard.fs" Link="Support\TestRegistrationGuard.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
@@ -22,6 +29,10 @@
         <ProjectReference Include="..\AwsLambda\ToolUp.Hosts.AwsLambda.fsproj" />
         <ProjectReference Include="..\AzureFunctions\ToolUp.Hosts.AzureFunctions.fsproj" />
         <ProjectReference Include="..\GoogleCloudFunctions\ToolUp.Hosts.GoogleCloudFunctions.fsproj" />
+        <ProjectReference Include="..\..\ToolUp.Platform.Core\ToolUp.Platform.Core.fsproj" />
+        <ProjectReference Include="..\..\Media\MediaLibrary\ToolUp.MediaLibrary.fsproj" />
+        <ProjectReference Include="..\EdgeCache\ToolUp.Hosts.EdgeCache.fsproj" />
+        <ProjectReference Include="..\DeliveredEgress\ToolUp.Hosts.DeliveredEgress.fsproj" />
     </ItemGroup>
     <ItemGroup>
         <PackageReference Include="FSharp.Core" />
