@@ -31,6 +31,16 @@ let private registeredTests =
         AISettingsRevertTests.tests
         // a model the deployment hosts itself, against local servers.
         SelfHostedProviderTests.tests
+        // readiness probes and the vendors' OAuth flows, each over the SDK's contract
+        AIProviderHealthTests.claudeTests
+        AIProviderHealthTests.openAiTests
+        ProviderOAuthFlowTests.claudeOAuthContractTests
+        ProviderOAuthFlowTests.openAiOAuthContractTests
+        ProviderOAuthFlowTests.claudeProviderFlowContractTests
+        ProviderOAuthFlowTests.openAiProviderFlowContractTests
+        ProviderOAuthFlowTests.tests
+        // the composition profile's self-hosted model kind, held to its provider
+        SelfHostedProfileTests.tests
     ]
 
 /// the registered list plus the guard that makes an

@@ -38,6 +38,13 @@
         <Compile Include="Tests\SelfHostedProviderTests.fs" />
         <!-- the unregistered-[<Tests>]-list guard, source-linked from
              ToolUp.Platform.Tests so there is one implementation. -->
+        <Compile Include="..\ToolUp.Platform.Tests\Contracts\IOAuthCredentialFlowContract.fs" Link="Contracts\IOAuthCredentialFlowContract.fs" />
+        <Compile Include="..\ToolUp.Platform.Tests\Contracts\IProviderOAuthFlowContract.fs" Link="Contracts\IProviderOAuthFlowContract.fs" />
+        <Compile Include="..\ToolUp.Platform.Tests\Contracts\IHealthCheckContract.fs" Link="Contracts\IHealthCheckContract.fs" />
+        <Compile Include="..\ToolUp.Platform.Tests\Support\CompositionProfileDocument.fs" Link="Support\CompositionProfileDocument.fs" />
+        <Compile Include="Tests\AIProviderHealthTests.fs" />
+        <Compile Include="Tests\ProviderOAuthFlowTests.fs" />
+        <Compile Include="Tests\SelfHostedProfileTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Support\TestRegistrationGuard.fs" Link="Support\TestRegistrationGuard.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>

@@ -332,7 +332,7 @@ let private oauth: Site = {
                 fun _ _ -> async { return Ok """{"access_token":"at-1","refresh_token":"rt-1","expires_in":3600}""" }
 
             let secrets = memorySecrets ()
-            let flow = ClaudeOAuth.createWith post secrets ClaudeOAuth.defaults
+            let flow = ProviderOAuthFlow.create post secrets ProviderOAuthTestSupport.vendor
             let profiles = ProviderOAuthTestSupport.memoryProviderProfile ()
 
             let scope: StorageScope = {

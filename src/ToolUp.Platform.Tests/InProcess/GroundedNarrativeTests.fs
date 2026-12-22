@@ -2214,25 +2214,6 @@ let budgetTests =
 
             Expect.isNonEmpty model.MaxTokens "the calls carried per-call options"
             Expect.allEqual model.MaxTokens (Some 16_384) "every call carried the run's 16,384-token reply budget"
-
-            Expect.equal
-                (ClaudeAIProvider.resolveCallMaxTokens
-                    ClaudeAIProvider.DefaultMaxTokens
-                    (AIProviderCallOptions.withMaxTokens 16_384 AIProviderCallOptions.none))
-                16_384
-                "and the Anthropic connector sends that budget as the call's reply cap"
-
-            Expect.equal
-                (ClaudeAIProvider.resolveCallMaxTokens ClaudeAIProvider.DefaultMaxTokens AIProviderCallOptions.none)
-                ClaudeAIProvider.DefaultMaxTokens
-                "a call naming no budget keeps the connector's own cap"
-
-            Expect.equal
-                (ClaudeAIProvider.resolveCallMaxTokens
-                    ClaudeAIProvider.DefaultMaxTokens
-                    (AIProviderCallOptions.withMaxTokens 0 AIProviderCallOptions.none))
-                ClaudeAIProvider.DefaultMaxTokens
-                "and a budget below 1 is ignored"
         }
 
         test "the interactive loop still stops a call at 50 s, with the provider's own error" {
