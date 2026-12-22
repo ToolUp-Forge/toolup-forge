@@ -15,13 +15,12 @@ open Microsoft.Extensions.DependencyInjection
 open ToolUp.Platform
 open ToolUp.Platform.Consent
 open ToolUp.Platform.Tests.Contracts
-open ToolUp.TelemetrySinks.Ga4
 open ToolUp.Platform.Infra
 
 // ─── Phase 163 — ITelemetrySink conformance + behaviour ─────────────────
 //
 // Binds the contract pack to the no-op default + an in-test recording sink
-// (always-on) and the GA4 companion (env-gated). Plus the behavioural
+// (always-on); the GA4 companion binds it in its own family's pack. Plus the behavioural
 // acceptance assertions: the no-op default is a true no-op, a composed sink
 // receives `Track` calls tagged with the per-tenant scope, the server
 // fan-out endpoint reaches the composed sink, `FeatureMode.Disabled` mounts no
@@ -299,18 +298,4 @@ let tests =
             Expect.isFalse (Telemetry.isPermitted Denied) "denied suppresses"
             Expect.isFalse (Telemetry.isPermitted NotYetDecided) "not-yet-decided is not consent"
         }
-
-        // GA4 companion — env-gated live arm (mirrors the storage / AI-provider
-        // companions; skipped without GA4 stream credentials).
-        match
-            Environment.GetEnvironmentVariable "TOOLUP_GA4_MEASUREMENT_ID",
-            Environment.GetEnvironmentVariable "TOOLUP_GA4_API_SECRET"
-        with
-        | (null | ""), _
-        | _, (null | "") ->
-            ptestCase "Ga4TelemetrySink — skipped (TOOLUP_GA4_MEASUREMENT_ID / _API_SECRET not set)"
-            <| fun _ -> ()
-        | mid, secret ->
-            ITelemetrySinkContract.tests "Ga4TelemetrySink" (fun () ->
-                Ga4TelemetrySink.create (new HttpClient()) mid secret)
     ]
