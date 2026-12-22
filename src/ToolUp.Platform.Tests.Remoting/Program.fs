@@ -56,7 +56,6 @@ let private registeredTests =
         Neo4jConformanceTests.liveTests
         AgeConformanceTests.pureTests
         AgeConformanceTests.liveTests
-        DatadogReadbackClientTests.tests
         RateLimitConfigHelpersTests.tests
         I18nCoverageTests.tests
         MultimodalAIProviderTests.tests

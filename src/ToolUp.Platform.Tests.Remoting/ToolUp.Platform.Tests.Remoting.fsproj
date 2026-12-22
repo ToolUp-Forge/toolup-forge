@@ -81,7 +81,6 @@
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\OidcPresetsTests.fs" Link="InProcess\OidcPresetsTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\OidcCoherenceValidatorTests.fs" Link="InProcess\OidcCoherenceValidatorTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\OidcSecondaryFlowTests.fs" Link="InProcess\OidcSecondaryFlowTests.fs" />
-        <Compile Include="..\ToolUp.Platform.Tests\InProcess\DatadogReadbackClientTests.fs" Link="InProcess\DatadogReadbackClientTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\RateLimitConfigHelpersTests.fs" Link="InProcess\RateLimitConfigHelpersTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\I18nCoverageTests.fs" Link="InProcess\I18nCoverageTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\MultimodalAIProviderTests.fs" Link="InProcess\MultimodalAIProviderTests.fs" />
@@ -169,7 +168,6 @@
         <ProjectReference Include="..\ToolUp.Graph.Core\ToolUp.Graph.Core.fsproj" />
         <ProjectReference Include="..\ToolUp.Graph.InMemory\ToolUp.Graph.InMemory.fsproj" />
         <ProjectReference Include="..\ToolUp.Graph.Neo4j\ToolUp.Graph.Neo4j.fsproj" />
-        <ProjectReference Include="..\Observability\Datadog\ToolUp.Observability.Datadog.fsproj" />
         <ProjectReference Include="..\ToolUp.Platform.Build\ToolUp.Platform.Build.fsproj" />
         <ProjectReference Include="..\ToolUp.Platform.Client\ToolUp.Platform.Client.fsproj" />
         <ProjectReference Include="..\ToolUp.Platform.Core\ToolUp.Platform.Core.fsproj" />
