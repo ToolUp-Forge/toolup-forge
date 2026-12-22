@@ -663,7 +663,7 @@
          shipped package references it: the CLI writes YAML through the
          embedded-template seam and reads none. MIT, which leaves this
          Apache-2.0 repo's licence set unchanged. -->
-    <PackageVersion Include="YamlDotNet" Version="16.3.0" />
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
     <!-- Quartz.NET, the second IJobScheduler / IJobStore
          backend (src/JobSchedulers/Quartz). Apache-2.0 with no commercial
          tier, so it carries no GP 2 exposure; the 4.x line is the current
