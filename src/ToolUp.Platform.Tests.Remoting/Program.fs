@@ -43,14 +43,6 @@ let private registeredTests =
         WarningConfigValidatorTests.tests
         ErrorConfigValidatorTests.tests
         EffectJoinTests.tests
-        OidcClassifyTokenTests.tests
-        OidcRefreshPlanTests.tests
-        OidcDiagnoseTests.tests
-        OidcTracerTests.tests
-        OidcStateMachineTests.tests
-        OidcPresetsTests.tests
-        OidcCoherenceValidatorTests.tests
-        OidcSecondaryFlowTests.tests
         InMemoryGraphStoreTests.tests
         Neo4jConformanceTests.pureTests
         Neo4jConformanceTests.liveTests
@@ -75,8 +67,6 @@ let private registeredTests =
         BrandKitTests.tests
         HostThemeTokensTests.tests
         BrandKitLayoutTests.tests
-        GoogleDirectoryTests.tests
-        EntraDirectoryAudienceTests.tests
         WithRequestHeadersPassthroughTests.tests
         ConsentProviderTests.tests
         ConsentGatedScriptTests.tests

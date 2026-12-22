@@ -129,8 +129,6 @@ let private registeredTests =
                 AIProviderEnvValidatorTests.providerTests
                 AIProviderEnvValidatorTests.modelTests
                 AIProviderProbeValidatorTests.tests
-                OidcAuthValidatorTimeoutTests.tests
-                GitHubAuthProviderTests.envTests
             ])
         IAnswerVerifierContract.tests "NumericFidelityVerifier" (fun () ->
             ToolUp.AI.AnswerVerifier.NumericFidelityVerifier() :> ToolUp.AI.AnswerVerifier.IAnswerVerifier)
@@ -206,9 +204,8 @@ let private laneDeclaration: TestLaneFilter.LaneDeclaration = {
         ConfigValidatorAggregatorTests.tests
         // 10.0 s / 9 cases — a 10 s cancel-law defect probe.
         IExternalComputeDispatcherContract.selfTests
-        // 20.7 s / 11 cases — four cases outlive a 4 s server-token lifetime
-        // (measured 2026-10-21); slowest case 4.9 s.
-        StreamAuthBothSignInsTests.tests
+    // 20.7 s / 11 cases — four cases outlive a 4 s server-token lifetime
+    // (measured 2026-10-21); slowest case 4.9 s.
     ]
     // Deliberately EMPTY, and that is a declaration rather than an
     // omission. `pure` means "touches no filesystem, process, socket or

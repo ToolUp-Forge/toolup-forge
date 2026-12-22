@@ -536,6 +536,7 @@
     <!-- The test packs reach this tier's internal members, on .NET and
          under Fable. Test-only visibility; no shipped public surface. -->
     <InternalsVisibleTo Include="ToolUp.Platform.Tests" />
+    <InternalsVisibleTo Include="ToolUp.AuthProviders.Tests" />
     <InternalsVisibleTo Include="ToolUp.Platform.Tests.Scope" />
     <InternalsVisibleTo Include="ToolUp.Platform.Tests.Infra" />
     <InternalsVisibleTo Include="ToolUp.Platform.Tests.Remoting" />

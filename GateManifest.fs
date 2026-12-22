@@ -236,7 +236,6 @@ let private platformEnv =
         "TOOLUP_EMIT_WIRE_FIXTURES"
         "TOOLUP_NEUTRALITY_REQUIRED"
         "TOOLUP_NEUTRALITY_TOKENS"
-        "TOOLUP_REDIS_CONNECTION"
         "TOOLUP_REGEN_AUDIT_EVENT_REFERENCE"
         "TOOLUP_REGEN_CONFIG_REFERENCE"
         "TOOLUP_REPLICA_COUNT"
@@ -607,6 +606,8 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
         ([ Input.Tree ] @ env [ "TOOLUP_TEST_POSTGRES" ])
     |> seed (seconds 20.)
     |> also (Site.Ci PostgresLiveJob)
+    pack "AuthProviders" "src/AuthProviders/ToolUp.AuthProviders.Tests/ToolUp.AuthProviders.Tests.fsproj" [ Input.Tree ]
+    |> seed (seconds 60.)
 
     // ── The legs `VerifyAll` runs after the packs ──────────────────────
     // Every `*.Tests.fsproj` is a pack row or a named exclusion. Pure file
