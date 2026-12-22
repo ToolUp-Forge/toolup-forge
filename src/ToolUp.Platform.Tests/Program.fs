@@ -190,14 +190,12 @@ let private deliberatelyUnregistered: TestRegistrationGuard.Exemption list = []
 /// then group `//testcase/@time` by the second `;`-separated segment of
 /// `@name`. Measured 2026-09-12 on the campaign machine (Debug,
 /// sequenced): 10,325 cases, 716.3 s of case time inside an 884.8 s pack
-/// wall-clock, of which these six lists are 144 cases and 616.0 s — 86 %
-/// of the case time in 1.4 % of the cases. `HnswFidelity` alone is
-/// 560.6 s, and ONE case inside it (`latency smoke`) is 539.3 s: 56 % of
-/// the entire 967 s `VerifyAll`.
+/// wall-clock, of which the six lists then declared were 144 cases and
+/// 616.0 s — 86 % of the case time in 1.4 % of the cases. The longest of
+/// them, the HNSW store's fidelity list, has since moved with its store to
+/// the vector-store pack.
 let private laneDeclaration: TestLaneFilter.LaneDeclaration = {
     Slow = [
-        // 560.6 s / 5 cases — a brute-force-scan latency benchmark.
-        HnswFidelityTests.tests
         // 12.8 s / 32 cases — slowest case 6.2 s.
         OcrProviderTests.tests
         // 12.3 s / 66 cases — slowest case 4.0 s.

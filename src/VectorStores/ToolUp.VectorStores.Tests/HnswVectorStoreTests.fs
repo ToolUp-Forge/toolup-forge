@@ -1,5 +1,6 @@
-module ToolUp.Platform.Tests.InProcess.HnswVectorStoreTests
+module ToolUp.VectorStores.Tests.HnswVectorStoreTests
 
+open ToolUp.Platform.Tests.Contracts
 open System
 open Expecto
 open ToolUp.Platform

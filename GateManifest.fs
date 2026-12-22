@@ -234,10 +234,8 @@ let private platformEnv =
         "TOOLUP_AUTH_MODE"
         "TOOLUP_BUNDLE_FIXTURE_DIR"
         "TOOLUP_EMIT_WIRE_FIXTURES"
-        "TOOLUP_HNSW_SCALE_CORPUS"
         "TOOLUP_NEUTRALITY_REQUIRED"
         "TOOLUP_NEUTRALITY_TOKENS"
-        "TOOLUP_PGVECTOR_CONNECTION_STRING"
         "TOOLUP_PG_FULLTEXT_CONNECTION_STRING"
         "TOOLUP_REDIS_CONNECTION"
         "TOOLUP_REGEN_AUDIT_EVENT_REFERENCE"
@@ -594,6 +592,13 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
         Input.Tree
     ]
     |> seed (seconds 20.)
+    pack
+        "VectorStores"
+        "src/VectorStores/ToolUp.VectorStores.Tests/ToolUp.VectorStores.Tests.fsproj"
+        ([ Input.Tree ]
+         @ env [ "TOOLUP_HNSW_SCALE_CORPUS"; "TOOLUP_PGVECTOR_CONNECTION_STRING" ])
+    |> seed (minutes 1.)
+    |> also (Site.Ci PostgresLiveJob)
 
     // ── The legs `VerifyAll` runs after the packs ──────────────────────
     // Every `*.Tests.fsproj` is a pack row or a named exclusion. Pure file

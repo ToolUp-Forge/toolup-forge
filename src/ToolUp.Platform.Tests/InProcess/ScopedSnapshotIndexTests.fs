@@ -4,7 +4,7 @@
 /// `ScopedSnapshotIndex` — the one hydration, flush and corruption law under
 /// the three in-process retrieval stores. The first half pins every member of
 /// the base over a fake `IBlobStorage`; the second pins what the base means
-/// for each store: a corrupt snapshot under `CorruptPolicy.Refuse` refuses
+/// for each store, through `ScopedSnapshotStoreContract`: a corrupt snapshot under `CorruptPolicy.Refuse` refuses
 /// with the one exception and reports to the same observers in all three
 /// (before the base, the BM25 and HNSW stores only logged), and no store
 /// constructor touches its storage.
@@ -19,111 +19,11 @@ open ToolUp.Platform.BlobStorage
 open ToolUp.Platform.VectorKnowledgeTypes
 open ToolUp.Platform.Infra.IVectorStore
 open ToolUp.Platform.Infra.ISparseIndex
+open ToolUp.Platform.Tests.Contracts
 open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
+open ToolUp.Platform.Tests.Contracts.ScopedSnapshotStoreContract
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Testing
-
-// ─── Fakes ────────────────────────────────────────────────────────────
-
-/// An `IBlobStorage` over an in-memory one that counts every operation and
-/// can make a blob unreadable: while a name is poisoned, `Download` fails
-/// while `Exists` still reports the blob.
-type private ProbeStorage() =
-    let inner = InMemoryBlobStorage() :> IBlobStorage
-    let calls = ConcurrentQueue<string * string>()
-    let poisoned = ConcurrentDictionary<string, byte>()
-
-    member _.Calls = List.ofSeq calls
-
-    member _.CallsOf(op: string) =
-        calls |> Seq.filter (fun (o, _) -> o = op) |> Seq.length
-
-    member _.Poison(blobName: string) = poisoned[blobName] <- 0uy
-    member _.Heal(blobName: string) = poisoned.TryRemove blobName |> ignore
-
-    member _.Put(blobName: string, bytes: byte[]) =
-        inner.Upload("_rag", blobName, bytes) |> Async.RunSynchronously |> ignore
-
-    member _.Get(blobName: string) =
-        match inner.Download("_rag", blobName) |> Async.RunSynchronously with
-        | Ok bytes -> Some(Text.Encoding.UTF8.GetString bytes)
-        | Error _ -> None
-
-    interface IBlobStorage with
-        member _.CanComposeFrom = false
-        member _.ComposeFrom(c, t, s) = inner.ComposeFrom(c, t, s)
-
-        member _.Upload(container, blobName, content) =
-            calls.Enqueue("Upload", blobName)
-            inner.Upload(container, blobName, content)
-
-        member _.Download(container, blobName) =
-            calls.Enqueue("Download", blobName)
-
-            if poisoned.ContainsKey blobName then
-                async { return Error "simulated read fault" }
-            else
-                inner.Download(container, blobName)
-
-        member _.Delete(container, blobName) =
-            calls.Enqueue("Delete", blobName)
-            inner.Delete(container, blobName)
-
-        member _.List(container, prefix) =
-            calls.Enqueue("List", prefix)
-            inner.List(container, prefix)
-
-        member _.Exists(container, blobName) =
-            calls.Enqueue("Exists", blobName)
-            inner.Exists(container, blobName)
-
-        member _.GetMetadata(container, blobName) = inner.GetMetadata(container, blobName)
-
-        member _.DownloadRange(container, blobName, offset, length) =
-            inner.DownloadRange(container, blobName, offset, length)
-
-        member _.Erase(container, prefix, policy, dryRun) =
-            inner.Erase(container, prefix, policy, dryRun)
-
-type private RecordingChannel() =
-    let published = ConcurrentQueue<string * Notification>()
-    member _.Published = List.ofSeq published
-
-    interface INotificationChannel with
-        member _.Publish(scopeId, notification) = async { published.Enqueue(scopeId, notification) }
-        member _.Subscribe(_, _) = async { return Guid.NewGuid() }
-        member _.Unsubscribe(_) = async { return () }
-
-/// The observers a corrupt load reports to, and what each saw.
-type private Observers() =
-    member val Telemetry = ToolUp.RAG.RagTelemetry.RollingRagTelemetry()
-    member val Audit = TestAuditLog()
-    member val Channel = RecordingChannel()
-
-    member this.Handling(policy: CorruptPolicy) : CorruptionHandling = {
-        Policy = policy
-        Telemetry = Some(this.Telemetry :> ToolUp.Platform.Infra.IRagTelemetry.IRagTelemetry)
-        AuditLog = this.Audit :> IAuditLog
-        Notifications = Some(this.Channel :> INotificationChannel)
-    }
-
-    member this.LoadErrors =
-        let telemetry = this.Telemetry :> ToolUp.Platform.Infra.IRagTelemetry.IRagTelemetry
-        (telemetry.Snapshot() |> Async.RunSynchronously).IndexLoadErrors
-
-    member this.LoadFailedRows =
-        this.Audit.Events
-        |> List.choose (fun audit ->
-            match audit with
-            | KnowledgeIndexLoadFailed payload -> Some payload
-            | _ -> None)
-
-    member this.SystemErrors =
-        this.Channel.Published
-        |> List.filter (fun (_, n) ->
-            match n with
-            | Notification.SystemMessage(SystemMessageLevel.Error, _) -> true
-            | _ -> false)
 
 // ─── A small index over the base ──────────────────────────────────────
 
@@ -175,19 +75,10 @@ let private plainIndex (storage: IBlobStorage) =
         plainMaterialise
         plainSnapshot
 
-let private freshTeam () = Team(Guid.NewGuid().ToString "N")
-
 let private blobOf (scope: VectorScope) = SnapshotLayout.blobName layout scope
 
 let private put (storage: ProbeStorage) (scope: VectorScope) (rows: (string * string) list) =
     storage.Put(blobOf scope, codec.Encode rows)
-
-let private garbage = Text.Encoding.UTF8.GetBytes "{ this is not a snapshot"
-
-let private refusal (outcome: Choice<'a, exn>) =
-    match outcome with
-    | Choice2Of2(:? RagScopeSnapshotUnreadableException as ex) -> Some ex
-    | _ -> None
 
 let private add (key: string) (value: string) (live: Live) =
     live[key] <- value
@@ -562,21 +453,6 @@ let private baseTests =
 
 // ─── The three stores over it ─────────────────────────────────────────
 
-type private StoreUnderTest = {
-    Name: string
-    FileName: string
-    Build: IBlobStorage -> CorruptionHandling -> IDisposable
-    Mutate: IDisposable -> VectorScope -> Async<unit>
-    Search: IDisposable -> VectorScope -> Async<int>
-}
-
-let private vector: float32 array = [| 1.0f; 0.0f; 0.0f |]
-
-let private chunk: TextChunk = {
-    Content = "hello corrupt world"
-    Metadata = Map.empty
-}
-
 let private stores: StoreUnderTest list = [
     {
         Name = "InMemoryVectorStore"
@@ -620,96 +496,13 @@ let private stores: StoreUnderTest list = [
                 return hits.Length
             }
     }
-    {
-        Name = "HnswVectorStore"
-        FileName = "hnsw-index.json"
-        Build =
-            fun storage handling ->
-                new ToolUp.RAG.VectorStores.Hnsw.HnswVectorStore.HnswVectorStore(
-                    storage,
-                    Logger.silent,
-                    telemetry = handling.Telemetry.Value,
-                    auditLog = handling.AuditLog,
-                    notifications = handling.Notifications.Value,
-                    corruptPolicy = handling.Policy
-                )
-                :> IDisposable
-        Mutate = fun store scope -> (store :?> IVectorStore).Upsert scope "c1" vector chunk
-        Search =
-            fun store scope -> async {
-                let! hits = (store :?> IVectorStore).Search [ scope ] vector 10
-                return hits.Length
-            }
-    }
 ]
 
 let private storeTests =
     testSequenced
     <| testList "the three stores" [
         for store in stores do
-            testCase $"{store.Name}: the constructor does no I/O" (fun () ->
-                let storage = ProbeStorage()
-                let observers = Observers()
-                use _ = store.Build storage (observers.Handling CorruptPolicy.StartEmpty)
-                Expect.isEmpty storage.Calls "constructing the store must not touch its storage")
-
-            testAsync $"{store.Name}: a corrupt snapshot under Refuse refuses with the one exception and reports" {
-                let storage = ProbeStorage()
-                let scope = freshTeam ()
-                storage.Put($"_rag/{VectorScope.key scope}/{store.FileName}", garbage)
-                let observers = Observers()
-                use built = store.Build storage (observers.Handling CorruptPolicy.Refuse)
-
-                let! mutated = store.Mutate built scope |> Async.Catch
-
-                match refusal mutated with
-                | Some ex ->
-                    Expect.equal ex.Fault SnapshotFault.Corrupt "the refusal is the corrupt fault"
-                    Expect.equal ex.ScopeKey (VectorScope.key scope) "it names the scope"
-                | None -> failtestf "a corrupt snapshot under Refuse must refuse a mutation, not %A" mutated
-
-                let! searched = store.Search built scope |> Async.Catch
-                Expect.isSome (refusal searched) "and a search"
-
-                Expect.equal observers.LoadErrors 1 "the telemetry counter moved once"
-
-                match observers.LoadFailedRows with
-                | [ row ] ->
-                    Expect.equal row.ScopeKey (VectorScope.key scope) "the audit row names the scope"
-                    Expect.equal row.BlobLocation $"_rag/{VectorScope.key scope}/{store.FileName}" "and the blob"
-                    Expect.equal row.Bytes garbage.Length "and its size"
-                | rows -> failtestf "expected one KnowledgeIndexLoadFailed row, got %A" rows
-
-                Expect.equal observers.SystemErrors.Length 1 "one Error system message"
-                let canonical = $"_rag/{VectorScope.key scope}/{store.FileName}"
-
-                let uploads =
-                    storage.Calls |> List.filter (fun (op, _) -> op = "Upload") |> List.map snd
-
-                Expect.isFalse (List.contains canonical uploads) "nothing was written over the corrupt blob"
-
-                Expect.isTrue
-                    (uploads |> List.exists (fun name -> name.StartsWith(canonical + ".corrupt-")))
-                    "the document store copied the corrupt bytes aside"
-
-                Expect.equal
-                    (storage.Get canonical)
-                    (Some(Text.Encoding.UTF8.GetString garbage))
-                    "the canonical blob still holds the corrupt bytes for an operator to repair"
-            }
-
-            testAsync $"{store.Name}: a corrupt snapshot under StartEmpty starts empty and records that it did" {
-                let storage = ProbeStorage()
-                let scope = freshTeam ()
-                storage.Put($"_rag/{VectorScope.key scope}/{store.FileName}", garbage)
-                let observers = Observers()
-                use built = store.Build storage (observers.Handling CorruptPolicy.StartEmpty)
-                let! hits = store.Search built scope
-                Expect.equal hits 0 "the scope starts empty"
-                Expect.equal observers.LoadErrors 1 "the telemetry counter moved"
-                Expect.equal observers.LoadFailedRows.Length 1 "the audit row was written"
-                Expect.equal observers.SystemErrors.Length 1 "the system message was published"
-            }
+            yield! ScopedSnapshotStoreContract.cases store
     ]
 
 /// Snapshots in the shape the stores wrote before they moved onto the
@@ -724,20 +517,6 @@ let private legacySnapshotTests =
                 (fun (storage: IBlobStorage) (scope: VectorScope) -> async {
                     use store =
                         new ToolUp.RAG.InMemoryVectorStore.InMemoryVectorStore(
-                            storage,
-                            Logger.silent,
-                            corruptPolicy = CorruptPolicy.Refuse
-                        )
-
-                    let! hits = (store :> IVectorStore).Search [ scope ] [| 1.0f; 0.0f |] 10
-                    return hits |> List.map _.ChunkId
-                })
-                "HnswVectorStore",
-                "hnsw-index.json",
-                """[{"ChunkId":"c1","Vector":[1.0,0.0],"Content":"legacy chunk","Metadata":{}}]""",
-                (fun storage scope -> async {
-                    use store =
-                        new ToolUp.RAG.VectorStores.Hnsw.HnswVectorStore.HnswVectorStore(
                             storage,
                             Logger.silent,
                             corruptPolicy = CorruptPolicy.Refuse
@@ -761,17 +540,7 @@ let private legacySnapshotTests =
                     return hits |> List.map _.ChunkId
                 })
             ] do
-            testAsync $"{name} loads its pre-move snapshot" {
-                let storage = InMemoryBlobStorage() :> IBlobStorage
-                let scope = freshTeam ()
-
-                let bytes =
-                    Text.Encoding.UTF8.GetBytes(json.Replace("{scope}", VectorScope.key scope))
-
-                let! _ = storage.Upload("_rag", $"_rag/{VectorScope.key scope}/{fileName}", bytes)
-                let! ids = search storage scope
-                Expect.equal ids [ "c1" ] "the persisted chunk is found"
-            }
+            ScopedSnapshotStoreContract.loadsLegacySnapshot name fileName json search
     ]
 
 let private searchTests =

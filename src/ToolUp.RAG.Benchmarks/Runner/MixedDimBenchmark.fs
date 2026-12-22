@@ -18,7 +18,7 @@ open ToolUp.Platform.Compose
 // ─── Phase 14k WS5 Item 3 — mixed-dim fixture latency benchmark ────
 //
 // Mirrors the loader at
-// `src/ToolUp.Platform.Tests/Support/MixedDimFixture.fs` byte-for-byte so
+// `src/VectorStores/ToolUp.VectorStores.Tests/MixedDimFixture.fs` byte-for-byte so
 // the test side and the benchmark side see identical corpora. Bypasses
 // `IRetrievalPipeline` (which expects text content + an embedder) and
 // drives `HnswVectorStore` directly with the pre-computed mixed-dim

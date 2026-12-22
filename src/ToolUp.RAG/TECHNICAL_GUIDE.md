@@ -334,7 +334,7 @@ default), naming the dataset, the embedder, every parameter and the
 machine. The SciFact table above is that report's `Runs`, rounded.
 
 **Fidelity audit** lives in
-`src/ToolUp.Platform.Tests/InProcess/HnswFidelityTests.fs`:
+`src/VectorStores/ToolUp.VectorStores.Tests/HnswFidelityTests.fs`:
 self-retrieval correctness + overlap-vs-exact-cosine floor + a loose
 latency ceiling + the **mixed-dimension defence test** (a 96-dim
 intruder in a 48-dim corpus must never surface in 48-dim query

@@ -15,7 +15,7 @@
     <!-- Phase 1007: the test pack reads the graph's internal state
          (`HnswVectorStore.GraphStats`) to pin incremental writes and the
          rebuild threshold. -->
-    <InternalsVisibleTo Include="ToolUp.Platform.Tests" />
+    <InternalsVisibleTo Include="ToolUp.VectorStores.Tests" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\ToolUp.Platform.Core\ToolUp.Platform.Core.fsproj" />

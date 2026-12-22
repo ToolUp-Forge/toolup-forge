@@ -68,6 +68,7 @@
         <Compile Include="Contracts\SurfaceDiff.fs" />
         <Compile Include="Contracts\PublicApiApproval.fs" />
         <Compile Include="Support\TestSubstrate.fs" />
+        <Compile Include="Contracts\IVectorStoreErasureContract.fs" />
         <Compile Include="TestSupport\*.fs;Support\*.fs;Contracts\*.fs" Exclude="@(Compile)">
             <InPartPack>$(PartPacks.Contains('../ToolUp.Platform.Tests/$([System.String]::Copy('%(Identity)').Replace('\', '/'))&quot;'))</InPartPack>
         </Compile>
@@ -83,7 +84,6 @@
         <Compile Include="InProcess\CertificateIssuanceHarness.fs" />
         <Compile Include="InProcess\PostgresFactStoreTests.fs" />
         <Compile Include="InProcess\TransactionalDispatcherTests.fs" />
-        <Compile Include="InProcess\HnswVectorStoreTests.fs" />
         <Compile Include="InProcess\HostedServiceGateTests.fs" />
         <Compile Include="InProcess\ShareTokenStoreTests.fs" />
         <Compile Include="..\ToolUp.AI.Wire.Conformance\Shared\BlockPartFixtures.fs" Link="AI\BlockPartFixtures.fs" />
@@ -118,7 +118,6 @@
         <Compile Include="Program.fs" />
     </ItemGroup>
     <ItemGroup>
-        <ProjectReference Include="..\EmbeddingProviders\Local\LocalEmbeddingProvider.fsproj" />
         <ProjectReference Include="..\ToolUp.Platform.Tests.Support\ToolUp.Platform.Tests.Support.fsproj" />
         <ProjectReference Include="..\..\proofs\oracle\ToolUp.Remoting.Proofs.Oracle.fsproj" />
         <ProjectReference Include="..\ToolUp.Platform.Core\ToolUp.Platform.Core.fsproj" />
@@ -146,7 +145,6 @@
         <ProjectReference Include="..\AuthProviders\Scim\Scim.fsproj" />
         <ProjectReference Include="..\ToolUp.Reporting.Core\ToolUp.Reporting.Core.fsproj" />
         <ProjectReference Include="..\ToolUp.Reporting.Server\ToolUp.Reporting.Server.fsproj" />
-        <ProjectReference Include="..\VectorStores\Hnsw\HnswVectorStore.fsproj" />
         <ProjectReference Include="..\VectorStores\Pgvector\PgvectorVectorStore.fsproj" />
         <ProjectReference Include="..\SparseIndices\Postgres\PostgresFullTextIndex.fsproj" />
         <ProjectReference Include="..\SparseIndices\Snowball\ToolUp.SparseIndices.Snowball.fsproj" />
@@ -176,13 +174,9 @@
     <ItemGroup>
         <PackageReference Include="OpenFeature" />
     </ItemGroup>
-    <!-- The mixed-dimension fixture JSON, co-located with the
-         existing eval-baseline.json in the RAG.Evaluation project. Linked
-         into Tests' output so the loader finds it at runtime. -->
+    <!-- Retrieval fixtures kept in the RAG.Evaluation project, copied to
+         the output so their loaders find them at run time. -->
     <ItemGroup>
-        <None Include="..\ToolUp.RAG.Evaluation\fixtures\eval-mixed-dim.json"
-              Link="fixtures\eval-mixed-dim.json"
-              CopyToOutputDirectory="PreserveNewest" />
         <None Include="..\ToolUp.RAG.Evaluation\fixtures\eval-filtered.json"
               Link="fixtures\eval-filtered.json"
               CopyToOutputDirectory="PreserveNewest" />

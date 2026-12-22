@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
 
-module ToolUp.Platform.Tests.Support.MixedDimFixture
+module ToolUp.VectorStores.Tests.MixedDimFixture
 
 open System
 open System.IO
@@ -162,9 +162,9 @@ let defaultPath () : string =
     if File.Exists runner then
         runner
     else
-        // src/ToolUp.Platform.Tests/bin/Debug/net10.0  →  src/
+        // src/VectorStores/ToolUp.VectorStores.Tests/bin/Debug/net10.0  →  src/
         let srcRoot =
-            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."))
+            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."))
 
         Path.Combine(srcRoot, "ToolUp.RAG.Evaluation", "fixtures", "eval-mixed-dim.json")
 

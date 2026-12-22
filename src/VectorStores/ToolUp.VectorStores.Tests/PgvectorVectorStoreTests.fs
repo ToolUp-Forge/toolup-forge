@@ -1,4 +1,4 @@
-module ToolUp.Platform.Tests.InProcess.PgvectorVectorStoreTests
+module ToolUp.VectorStores.Tests.PgvectorVectorStoreTests
 
 open System
 open Expecto
