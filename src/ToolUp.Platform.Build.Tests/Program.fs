@@ -110,6 +110,7 @@ let private registeredTests =
         // directories under a fixture root; no process.
         PackTempRootTests.tests
         PackShardTests.tests
+        FableDateFormatTests.tests
     ]
 
 /// The registered list plus the guard that makes an
