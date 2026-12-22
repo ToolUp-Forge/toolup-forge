@@ -9,8 +9,7 @@ open Expecto
 open ToolUp.Platform
 open ToolUp.Platform.Secrets
 open ToolUp.Platform.BlobStorage
-open ToolUp.Platform.AuditSinks
-open ToolUp.Platform.AuditSinks.ChainedLedger
+open ToolUp.Platform.Tests.Support.FakeAuditLedger
 open ToolUp.ArtefactSigning
 open Fuaran.Facts
 open ToolUp.Facts
@@ -39,7 +38,9 @@ open ToolUp.Platform.Testing
 // three artefact kinds, that a rotation leaves every one of them
 // verifiable, and that a signature cannot be carried from one to another.
 // Those are properties of the composition, so they are asserted over a real
-// fact store, a real chained ledger, and one `IApplicationSigner`.
+// fact store, a ledger that signs its head through the shared seam, and one
+// `IApplicationSigner`. The shipped ledger is held to the same story in the
+// audit sinks' own pack.
 
 let private scope = "team-convergence"
 
@@ -94,14 +95,6 @@ let private seed (store: IFactStore) metric inputHash value = async {
     | Error e -> return failtestf "seeding the fact store failed: %s" (FactStoreError.describe e)
 }
 
-let private ledgerSettings: ChainedLedgerSettings = {
-    Container = "audit-ledger"
-    PathPrefix = Some "convergence"
-}
-
-let private newLedgerStorage (dir: TempDir) =
-    LocalFileStorage.LocalFileStorage(dir.Path) :> IBlobStorage
-
 let private auditEvent (offset: float) : AuditEnvelope =
     AuditEnvelope.create
         AuditSubject.unattributed
@@ -115,11 +108,9 @@ let private auditEvent (offset: float) : AuditEnvelope =
 /// The ledger-head seam, filled from an application signer.
 let private headSigner (signer: IApplicationSigner) =
     ApplicationKeyedSigning.signer "audit.ledger.head" signer
-    |> LedgerHeadSigning.ofKeyedSigner
 
 let private headVerifier (signer: IApplicationSigner) =
     ApplicationKeyedSigning.verifier "audit.ledger.head" signer
-    |> LedgerHeadSigning.verifierOfKeyed
 
 let tests =
     testList "Phase 682 — grounding-tier signing convergence" [
@@ -173,16 +164,17 @@ let tests =
                 | verdict -> failtestf "certificate verification: %s" (AttestedCertificateVerdict.describe verdict)
 
             // (3) A ledger head.
-            use dir = TempDir.create "signing-convergence"
-            let storage = newLedgerStorage dir
-            let sink = createSigned "convergence" ledgerSettings storage (headSigner signer)
+            let auditLedger = FakeAuditLedger()
 
-            match! sink.Deliver [ auditEvent 0.0; auditEvent 1.0 ] with
+            match! auditLedger.Append(Some(headSigner signer), [ auditEvent 0.0; auditEvent 1.0 ]) with
             | Error e -> failtestf "ledger delivery must succeed: %s" e
             | Ok() ->
-                match! verify ledgerSettings storage (Some(headVerifier signer)) with
-                | Ok(LedgerVerified(count, _, HeadSignatureValid(keyId, algorithm))) ->
-                    Expect.equal count 2L "both records are in the chain"
+                match! auditLedger.Verify(Some(headVerifier signer)) with
+                | Ok {
+                         Records = count
+                         Signature = Some(keyId, algorithm)
+                     } ->
+                    Expect.equal count 2 "both records are in the chain"
                     Expect.equal keyId "deployment-key-v1" "the head names the same deployment key"
 
                     Expect.equal
@@ -295,13 +287,9 @@ let tests =
                 | Ok c -> c
                 | Error e -> failtestf "issue must succeed: %s" (CertificateError.describe e)
 
-            use dir = TempDir.create "signing-convergence"
-            let storage = newLedgerStorage dir
+            let auditLedger = FakeAuditLedger()
 
-            let oldSink =
-                createSigned "convergence" ledgerSettings storage (headSigner oldSigner)
-
-            match! oldSink.Deliver [ auditEvent 0.0 ] with
+            match! auditLedger.Append(Some(headSigner oldSigner), [ auditEvent 0.0 ]) with
             | Error e -> failtestf "ledger delivery must succeed: %s" e
             | Ok() -> ()
 
@@ -329,23 +317,23 @@ let tests =
                     (AttestedCertificateVerdict.describe verdict)
 
             // Same for the stored ledger head.
-            match! verify ledgerSettings storage (Some(headVerifier newSigner)) with
-            | Ok(LedgerVerified(_, _, HeadSignatureValid(keyId, _))) ->
+            match! auditLedger.Verify(Some(headVerifier newSigner)) with
+            | Ok { Signature = Some(keyId, _) } ->
                 Expect.equal keyId "deployment-key-v1" "the stored head still names the key that signed it"
             | Ok other -> failtestf "a head signed under a retired key must still verify; got %A" other
             | Error e -> failtestf "ledger verification failed: %s" e
 
             // And an append after the rotation signs under the new key,
             // while the chain it extends is the one the old key headed.
-            let newSink =
-                createSigned "convergence" ledgerSettings storage (headSigner newSigner)
-
-            match! newSink.Deliver [ auditEvent 1.0 ] with
+            match! auditLedger.Append(Some(headSigner newSigner), [ auditEvent 1.0 ]) with
             | Error e -> failtestf "post-rotation delivery must succeed: %s" e
             | Ok() ->
-                match! verify ledgerSettings storage (Some(headVerifier newSigner)) with
-                | Ok(LedgerVerified(count, _, HeadSignatureValid(keyId, _))) ->
-                    Expect.equal count 2L "the chain continued across the rotation"
+                match! auditLedger.Verify(Some(headVerifier newSigner)) with
+                | Ok {
+                         Records = count
+                         Signature = Some(keyId, _)
+                     } ->
+                    Expect.equal count 2 "the chain continued across the rotation"
                     Expect.equal keyId "deployment-key-v2" "and its head is now signed under the new key"
                 | Ok other -> failtestf "the post-rotation head must verify; got %A" other
                 | Error e -> failtestf "ledger verification failed: %s" e
@@ -461,16 +449,14 @@ let tests =
 
         testCaseAsync "an unsigned ledger still reports an unsigned head"
         <| async {
-            use dir = TempDir.create "signing-convergence"
-            let storage = newLedgerStorage dir
-            let sink = create "convergence" ledgerSettings storage
+            let auditLedger = FakeAuditLedger()
 
-            match! sink.Deliver [ auditEvent 0.0 ] with
+            match! auditLedger.Append(None, [ auditEvent 0.0 ]) with
             | Error e -> failtestf "delivery must succeed: %s" e
             | Ok() ->
-                match! verify ledgerSettings storage None with
-                | Ok(LedgerVerified(1L, _, HeadUnsigned)) -> ()
-                | Ok other -> failtestf "an unsigned ledger must report HeadUnsigned; got %A" other
+                match! auditLedger.Verify None with
+                | Ok { Records = 1; Signature = None } -> ()
+                | Ok other -> failtestf "an unsigned ledger must report no signature; got %A" other
                 | Error e -> failtestf "ledger verification failed: %s" e
         }
 
