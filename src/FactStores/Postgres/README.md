@@ -676,6 +676,6 @@ scale-guard and composition tests run regardless. Read the passed count, not
 the exit code: an unarmed arm and a filter that matches nothing both exit 0.
 
 CI runs the same two lists on every push, in the `postgres-live` job of
-`.github/workflows/checks.yml`, against a `postgres:16` service; the job
+`.github/workflows/checks.yml`, against a PostgreSQL 17 service (`pgvector/pgvector:pg17`); the job
 fails when a pack passes fewer cases than its floor, or fails or errors any.
 It is not yet a required check.
