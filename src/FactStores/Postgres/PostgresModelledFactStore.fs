@@ -159,9 +159,28 @@ module ModelledFactSql =
     ]
 
     /// The read `query` executes: the scope, then every pushed-down clause.
+    ///
+    /// A query by model, whose every clause is a column of the model index,
+    /// binds the scope once (`Sql.scopeOnce`): bound as `@scope`, a scope
+    /// written since the last `ANALYZE` is costed at a row or so, and one
+    /// model was read by walking the scope through the subject index. With
+    /// any other clause, or none, the average share `scopeOnce` stands for
+    /// can pick an index where a sequential scan is cheaper, so those bind
+    /// `@scope`.
     let select (table: string) (query: ModelledFactQuery) =
+        let byModelOnly =
+            query.ModelId.IsSome
+            && {
+                   query with
+                       ModelId = None
+                       ModelVersion = None
+                       Metric = None
+               } = ModelledFactQuery.all
+
+        let scope = if byModelOnly then Sql.scopeOnce else "@scope"
+
         $"SELECT payload, modelled_fact_id FROM {table} WHERE "
-        + String.concat " AND " ("scope = @scope" :: clauses query)
+        + String.concat " AND " ($"scope = {scope}" :: clauses query)
 
     /// Every statement that touches rows, with every clause a read can carry,
     /// for the check that each binds the scope (GP 4) and names this table only.
@@ -169,6 +188,7 @@ module ModelledFactSql =
         getByIds table
         insert table
         select table ModelledFactQuery.all
+        select table (ModelledFactQuery.forVintage "m" "v")
         select table {
             ModelledFactQuery.all with
                 Subject = Some { Hierarchy = "h"; Path = [ "p" ] }

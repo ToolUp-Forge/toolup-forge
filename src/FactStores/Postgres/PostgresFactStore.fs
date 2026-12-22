@@ -526,6 +526,13 @@ module Sql =
     /// reckons a row or so where it holds thousands. A probe by key binds the
     /// scope this way, so the index on (scope, key) answers it at one row and
     /// an index that leads with the scope alone costs it the scope's share.
+    ///
+    /// The average is wrong the other way for a scope that holds most of the
+    /// table, or for a small one in a table of few: a read of many rows bound
+    /// this way walks an index where a sequential scan is cheaper, or the
+    /// reverse. So only a probe that is bounded by its key or by a `LIMIT`
+    /// binds it (`probeEach`, `rowsOf`, `laterVersions`); a read whose length
+    /// is not bounded binds `@scope`.
     let internal scopeOnce = "(SELECT @scope)"
 
     /// The name of the index the period bound reads.
@@ -722,6 +729,101 @@ module Sql =
 
         sb.ToString()
 
+    /// The most rows of a named subject that `rowsOf` answers from its
+    /// bounded probe. A subject that holds this many or more is read by the
+    /// plain statement.
+    [<Literal>]
+    let internal SubjectCap = 1000
+
+    /// The most successors written after `@t` that `laterVersions` answers
+    /// from its bounded probe. A replay with this many or more reads them by
+    /// the plain statement.
+    [<Literal>]
+    let internal LaterCap = 100
+
+    /// The rows of the scope, aliased `f`, that meet `condition` and pass
+    /// `filter`, projected to `columns`. The one place that decides how such
+    /// a read binds the scope.
+    ///
+    /// A filter that names no subject binds `@scope`: its answer is a share
+    /// of the scope, and the planner needs the statistics' own figure for
+    /// that scope to choose between an index and a sequential scan.
+    ///
+    /// A filter that names a subject is answered from the subject index,
+    /// whatever the statistics say of the scope, up to `SubjectCap` rows.
+    /// Bound as `@scope` alone, a scope written since the last `ANALYZE` is
+    /// costed at a row or so, so any index that leads with the scope looks as
+    /// good as any other and one subject is read by walking the scope. Bound
+    /// once (`scopeOnce`) alone, a subject that holds most of a large scope is
+    /// read through the index row by row. So `held` counts the subject's rows,
+    /// up to the cap, by index; fewer than the cap are the whole subject, and
+    /// the first arm reads them the same way. Otherwise the second arm reads
+    /// the subject with `@scope`. Exactly one arm runs: the other's condition
+    /// on `held` is false before it reads a row.
+    ///
+    /// The probe tests nothing but leading columns of the subject index: the
+    /// subject, the metric where the filter names one, and then the range of
+    /// period starts where it names a period as well. Those are one run of
+    /// that index's entries, so the `LIMIT` bounds the rows read; every other
+    /// clause is outside it. A period with no single metric is not one run,
+    /// so it stays outside. The `ORDER BY` is that index's own order and is
+    /// required: without it the planner may choose a sequential scan for the
+    /// `LIMIT`, and a subject the scope does not hold is then looked for in
+    /// the whole table.
+    ///
+    /// A window of one metric is read once and kept, so the read examines its
+    /// window and no more. Elsewhere the count reads the index alone, which
+    /// costs a subject over the cap less than keeping `SubjectCap` whole rows
+    /// it then discards.
+    let private rowsOf (table: string) (columns: string) (condition: string) (filter: RowFilter) : string =
+        let clauses = filterClauses table "f" filter
+
+        let plain (gate: string) =
+            $"SELECT {columns} FROM {table} f WHERE {gate}f.scope = @scope AND {condition}{clauses}"
+
+        match filter.Hierarchy, filter.Path with
+        | Some _, Some _ ->
+            let metric =
+                match filter.Metric with
+                | Some _ -> " AND r.metric = @metric"
+                | None -> ""
+
+            let probe (selected: string) (window: string) =
+                $"SELECT {selected} FROM {table} r WHERE r.scope = {scopeOnce} AND r.hierarchy = @hierarchy AND r.path = @path{metric}{window} ORDER BY r.metric, r.period_from_ticks LIMIT {SubjectCap}"
+
+            let held, source =
+                match filter.Metric, filter.Period with
+                | Some _, Some _ ->
+                    let starts =
+                        if filter.SpanBounded then
+                            $" AND r.period_from_ticks < @period_to AND r.period_from_ticks > @period_from - {longestPeriod table}"
+                        else
+                            " AND r.period_from_ticks < @period_to"
+
+                    $"""subject AS MATERIALIZED ({probe "*" starts}), held AS MATERIALIZED (SELECT count(*) AS n FROM subject)""",
+                    "subject"
+                | _ ->
+                    $"""held AS MATERIALIZED (SELECT count(*) AS n FROM ({probe "1" ""}) k)""", $"""({probe "*" ""})"""
+
+            let whole = plain $"(SELECT n FROM held) >= {SubjectCap} AND "
+
+            $"""(WITH {held}
+SELECT {columns} FROM {source} f WHERE (SELECT n FROM held) < {SubjectCap} AND {condition}{clauses}
+UNION ALL
+{whole})"""
+        | _ -> plain ""
+
+    /// The ids the scope's facts written after `@t` supersede, as an array
+    /// expression. The transaction-time index answers it up to `LaterCap`
+    /// rows whatever the statistics say, as `rowsOf` answers a subject, and
+    /// the `ORDER BY` is required for the same reason; a longer range is read
+    /// with `@scope`, and only then. The planner runs only the array the
+    /// `CASE` selects.
+    let private laterVersions (table: string) : string =
+        $"""(WITH later AS MATERIALIZED (SELECT l.supersedes FROM {table} l WHERE l.scope = {scopeOnce} AND l.as_of_ticks > @t ORDER BY l.as_of_ticks LIMIT {LaterCap})
+SELECT CASE WHEN (SELECT count(*) FROM later) < {LaterCap} THEN ARRAY(SELECT DISTINCT later.supersedes FROM later)
+  ELSE ARRAY(SELECT DISTINCT s.supersedes FROM {table} s WHERE s.scope = @scope AND s.as_of_ticks > @t) END)"""
+
     /// The facts visible at `@t` (law L4) that pass `filter`, projected to
     /// `columns`. Branch one is the current heads written by `@t`; branch
     /// two is the predecessors of successors written after `@t`, driven
@@ -743,22 +845,19 @@ module Sql =
     /// nested loop re-scanning every successor per superseded row (91 ms of
     /// a 94 ms summary at 12,000 facts; a 3.4 s population read at four
     /// callers), a walk of every successor, and a walk of every superseded
-    /// row of the metric. A fresh `ANALYZE` hid all three. Every part binds
-    /// the scope once (`scopeOnce`): bound as `@scope`, a scope written
-    /// since the last `ANALYZE` was costed at a row or so, so any index that
-    /// leads with the scope looked as good as any other. The check for a
-    /// successor by `@t` then compared every superseded row with every row of
-    /// the scope (200M comparisons, 4.7 s, at 10,000 supersessions in a scope
-    /// of 30,000 rows), and the heads and the successors after `@t` each
-    /// walked the scope to answer a read of one subject at a recent `@t`
-    /// (20,000 rows each, for one answer and no successor).
+    /// row of the metric. A fresh `ANALYZE` hid all three. The heads are read
+    /// by `rowsOf` and the successors after `@t` by `laterVersions`, which say
+    /// how each binds the scope. The fetch by id and the check for a successor
+    /// by `@t` are probes by key and bind it once (`scopeOnce`): bound as
+    /// `@scope`, that check compared every superseded row with every row of a
+    /// scope written since the last `ANALYZE` (200M comparisons, 4.7 s, at
+    /// 10,000 supersessions in a scope of 30,000 rows).
     let internal visibleAt (table: string) (columns: string) (filter: RowFilter) : string =
         let clauses = filterClauses table "f" filter
 
-        $"""SELECT {columns} FROM {table} f
-WHERE f.scope = {scopeOnce} AND f.is_head AND f.as_of_ticks <= @t{clauses}
+        $"""{rowsOf table columns "f.is_head AND f.as_of_ticks <= @t" filter}
 UNION ALL
-SELECT {columns} FROM unnest(array_remove(ARRAY(SELECT DISTINCT s.supersedes FROM {table} s WHERE s.scope = {scopeOnce} AND s.as_of_ticks > @t), NULL)) AS p(id)
+SELECT {columns} FROM unnest(array_remove({laterVersions table}, NULL)) AS p(id)
 CROSS JOIN LATERAL (SELECT * FROM {table} x WHERE x.scope = {scopeOnce} AND x.fact_id = p.id OFFSET 0) f
 WHERE NOT f.is_head AND f.as_of_ticks <= @t{clauses}
   AND NOT EXISTS (SELECT 1 FROM {table} s2 WHERE s2.scope = {scopeOnce} AND s2.supersedes = f.fact_id AND s2.as_of_ticks <= @t)"""
@@ -948,13 +1047,9 @@ GROUP BY {grouping}"""
             $"GROUPING SETS (({bucketGroup}), (g.metric, g.disclosure))"
 
     /// Every fact written by `@t` that passes `filter` — the full-history
-    /// listing (`IncludeSuperseded`). It binds the scope once (`scopeOnce`),
-    /// as the heads of `visibleAt` do and for the same reason: bound as
-    /// `@scope`, the history of one subject in a scope written since the last
-    /// `ANALYZE` was read by walking the scope (20,000 rows, for one answer).
+    /// listing (`IncludeSuperseded`). `rowsOf` says how it binds the scope.
     let internal historyAt (table: string) (filter: RowFilter) : string =
-        let clauses = filterClauses table "f" filter
-        $"SELECT f.payload, f.fact_id FROM {table} f WHERE f.scope = {scopeOnce} AND f.as_of_ticks <= @t{clauses}"
+        rowsOf table "f.payload, f.fact_id" "f.as_of_ticks <= @t" filter
 
     /// One fact by content address, from the primary key whatever the
     /// table's statistics say (`scopeOnce`).
@@ -1059,8 +1154,29 @@ GROUP BY {grouping}"""
     /// binding check: each one names `@scope` (the COPY, and the taint-node
     /// insert, carry the scope in every row they write instead).
     let scopeBoundStatements (table: string) : string list = [
+        let subject = {
+            RowFilter.none with
+                Hierarchy = Some "h"
+                Path = Some [ "p" ]
+        }
+
+        let window = {
+            subject with
+                Metric = Some "m"
+                SpanBounded = true
+                Period =
+                    Some {
+                        From = Instant.ofTicks 0L
+                        To = Instant.ofTicks 1L
+                        Label = None
+                    }
+        }
+
         visibleAt table (memberColumns "f") RowFilter.none
+        visibleAt table (memberColumns "f") subject
         historyAt table RowFilter.none
+        historyAt table subject
+        historyAt table window
         getById table
         getByIds table
         existing table
