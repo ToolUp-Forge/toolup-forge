@@ -60,7 +60,7 @@ ToolUp.BrandKit 66/211
 ToolUp.Calendar.CalDAV 22/25
 ToolUp.Calendar.Google 88/102
 ToolUp.Calendar.Microsoft 71/76
-ToolUp.Cli 168/332
+ToolUp.Cli 180/345
 ToolUp.Client.ModelViewer 32/65
 ToolUp.Cloud.Aws 0/0
 ToolUp.Cloud.Azure 0/0
@@ -118,7 +118,7 @@ ToolUp.JobSchedulers.Quartz 34/43
 ToolUp.KnowledgeBase.Client 63/404
 ToolUp.KnowledgeBase.Core 216/497
 ToolUp.KnowledgeBase.Server 387/664
-ToolUp.KnowledgeStores.Postgres 311/386
+ToolUp.KnowledgeStores.Postgres 400/693
 ToolUp.Media.CloudTranscode 2/3
 ToolUp.Media.FFmpeg 13/33
 ToolUp.MediaLibrary 279/658
@@ -141,7 +141,7 @@ ToolUp.OpenXml.Spreadsheet 49/141
 ToolUp.OpenXml.SvgRasterizer.Skia 3/3
 ToolUp.Platform.Build 600/1080
 ToolUp.Platform.Client 2241/5593
-ToolUp.Platform.Core 8466/17497
+ToolUp.Platform.Core 8468/17499
 ToolUp.Platform.Server 3256/5777
 ToolUp.Platform.Server.Audit 403/727
 ToolUp.Platform.Server.Config 440/733

@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.24.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.25.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P9 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.24 |
+| Profile version | 8.25 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -911,6 +911,18 @@ disabled. No member, token, composition rule or refusal class is added, and forg
 `HealthStateTracking` join the settings the profile leaves unregistered. It is additive: a composition valid at 8.23 encodes
 byte for byte as before and is valid at 8.24 with the same verdict and the same meaning.
 
+**8.24 → 8.25 registers `ToolUp.KnowledgeStores.Postgres` in the composition and environment profile, additively.**
+Until 8.25 a composition adopting the unified PostgreSQL + `pgvector` knowledge store had no registered companion slot,
+backend knob, or environment-profile demand for it. 8.25 registers the `knowledgeStore` slot on `companionSelection.slot`
+(§P2.3, bound to `IKnowledgeCatalogStore`), the `KnowledgeStoreBackend` knob on `configKnob.key` (§P2.5, `Blob` default
+or `Postgres`), two protective settings in the environment profile — `TOOLUP_KNOWLEDGE_STORE_SCHEMA` (`auto-migrate` or
+`verify-only`) and `TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE` (`halfvec` or `vector`) (§P9.2) — and a `relationalStore`
+demand selected by `knob:KnowledgeStoreBackend=Postgres` carried by both settings (§P9.3), together with the Redis-free
+multi-replica rule: composing `ToolUp.KnowledgeStores.Postgres` satisfies every `ReplicaCount > 1` RAG and knowledge-base
+startup validator on PostgreSQL + `pgvector` alone, requiring no Redis cache or ingestion queue. No member, composition
+rule, or refusal class is added. It is additive: a composition valid at 8.24 encodes byte for byte as before and is valid
+at 8.25 with the same verdict and meaning.
+
 ## §P2. Token vocabularies
 
 ### §P2.1 `appRoot.base` — **closed**
@@ -953,6 +965,7 @@ A token outside this set is `token-unregistered`.
 | `dataSource` | External data retrieval. |
 | `transactionalSink` | Out-of-band delivery of a message to a named recipient (email, SMS, push, a messaging app). Not `notificationChannel`, which is a publish-and-subscribe transport. |
 | `artefactSigner` | The host's detached signatures, by which its grounding certificates are signed (8.16). |
+| `knowledgeStore` | Unified knowledge-base catalog, narrative, chunk, queue, and embedding-cache store (8.25). |
 
 A token outside this set is `token-unregistered`. `companionSelection.impl` is opaque and this
 profile registers nothing for it (core §2.3).
@@ -993,6 +1006,16 @@ substitution of its own: its check refuses a start, and the composition root dec
 deployment hosts itself (`selfHostedModel`, 8.23, §P3.29), in which case it composes forge's self-hosted provider for the
 declared server and no other. The declaration decides which, not `impl`.
 
+**`knowledgeStore`** selects the deployment's knowledge-base store (`IKnowledgeCatalogStore`). Its `impl` stays opaque,
+as every slot's does. forge ships the blob default (`BlobKnowledgeCatalogStore` + `PersistentNarrativeStore` + in-process
+RAG indexes) and the unified PostgreSQL + `pgvector` companion `ToolUp.KnowledgeStores.Postgres`
+(`KnowledgeStoresCompose.withPostgresKnowledgeStores`, `withPostgresKnowledgeCatalog`, `withPostgresNarrativeStore`,
+and `KnowledgeStoreMigrationCompose.withKbMigrateTask`), which replaces per-process vector/BM25 indexes, the in-process
+ingestion queue, the in-process embedding cache, and blob catalog/narrative stores with one shared `NpgsqlDataSource` —
+lifting every `ReplicaCount > 1` RAG and knowledge-base startup validator with zero Redis dependency. Existing blob and
+split-Postgres deployments migrate into `ToolUp.KnowledgeStores.Postgres` via `toolup kb migrate` (`--operator-task
+kb-migrate`), leaving raw uploaded binary originals in `IBlobStorage`.
+
 ### §P2.4 `moduleRef.view` — **closed**
 
 | Token | Citation-bearing | Meaning |
@@ -1029,6 +1052,7 @@ value has exactly one spelling.
 | `PeerSubstrate` | `enum` | `NoPeerSubstrate`, `EnabledPeerSubstrate` |
 | `FactStore` | `enum` | `NoFactStore`, `EnabledFactStore` |
 | `FactStoreBackend` | `enum` | `Blob`, `Postgres` |
+| `KnowledgeStoreBackend` | `enum` | `Blob`, `Postgres` |
 | `AuditLog` | `enum` | `NoAuditLog`, `EnabledAuditLog` |
 | `ShareTokenStore` | `enum` | `NoShareTokenStore`, `EnabledShareTokenStore` |
 | `TeamCreationPolicy` | `enum` | `PlatformAdminOnly`, `AnyAuthenticatedUser` |
@@ -5042,6 +5066,8 @@ and test tooling read, and a running host does not, are not settings of a host a
 | `TOOLUP_INITIAL_TEAM_ID` | none | none | Stable id of the bootstrap team created on first boot. |
 | `TOOLUP_INITIAL_TEAM_NAME` | none | none | Display name of the bootstrap team created on first boot. |
 | `TOOLUP_JOB_SCHEDULER` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Selects the in-process IJobScheduler. Dev-shaped: a multi-instance deployment needs a distributed scheduler companion. |
+| `TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE` | none | `halfvec`, `vector` | How ToolUp.KnowledgeStores.Postgres stores chunk and embedding-cache vectors in pgvector. 'halfvec' (the default, requires pgvector >= 0.7.0) stores 2-byte IEEE-754 half-precision vectors up to 4000 HNSW dimensions; 'vector' stores 4-byte single-precision vectors up to 2000 HNSW dimensions. Unset, each store keeps the storage its options name, halfvec by default. Read by KnowledgeStoreSettings.embeddingStorageFromSetting. An unrecognised value refuses startup. |
+| `TOOLUP_KNOWLEDGE_STORE_SCHEMA` | none | `auto-migrate`, `verify-only` | How the PostgreSQL knowledge stores reconcile their schema as they start. 'auto-migrate' issues the idempotent migration (including the pgvector extension), which needs a role with DDL rights; 'verify-only' checks that the provisioned tables, pgvector extension, and column types are present and issues no statement that changes the schema, for a role that holds no schema rights. Unset, each store keeps the mode its options name, auto-migrate by default. Read by KnowledgeSchemaMode.fromSetting. An unrecognised value refuses startup. |
 | `TOOLUP_LDAP_ALLOW_PLAINTEXT` | none | none | Allows an unencrypted LDAP connection, which sends bind credentials in the clear. |
 | `TOOLUP_LDAP_ALLOW_UNTRUSTED_CERT` | none | none | Skips LDAP server certificate validation. |
 | `TOOLUP_LDAP_AUTH` | none | none | Enables the LDAP / Active Directory auth provider. |
@@ -5167,6 +5193,7 @@ every companion does, and a demand reached that way alone has no `carriedBy`.
 | `slot:notificationChannel` | always | `messageQueue` |
 | `slot:dataSource` | always | `externalSource` |
 | `knob:FactStoreBackend=Postgres` | always | `relationalStore` |
+| `knob:KnowledgeStoreBackend=Postgres` | always | `relationalStore` |
 | `slot:aiProvider` | always | `inferenceService` |
 | `slot:transactionalSink` | always | `sink` |
 | every composition | `TOOLUP_DISTRIBUTED_LOCK` is `redis`, in any letter case | `cache` |
@@ -5177,9 +5204,9 @@ demands a dependency only when every implementation the host ships for it reache
 party runs, and each sink hands a message to a delivery service. A deployment that sets none of an email sink's settings reaches no such service and its host still starts,
 refusing each email (§P9.2): the demand states the service a deployment that sends mail reaches. The other slots
 demand nothing. `jobScheduler` runs in the process. `embeddingProvider`, `vectorStore`,
-`auditSink`, `metricsSink` and `artefactSigner` each have an implementation that runs in the process (the local
+`auditSink`, `metricsSink`, `artefactSigner` and `knowledgeStore` each have an implementation that runs in the process (the local
 embedder, the in-memory and graph vector stores, the audit sinks that write to the host's own stores, the in-process
-meters, the in-process signer) beside ones that reach a service, and a slot selector cannot tell them apart. `authProvider` reaches an identity provider when the composition
+meters, the in-process signer, the blob knowledge catalog store) beside ones that reach a service, and a slot selector cannot tell them apart. `authProvider` reaches an identity provider when the composition
 signs users in through one, and no dependency kind of format 0.2 names an identity provider.
 
 The shared cache is chosen by a setting's value, not by a selection: a deployment that sets `TOOLUP_DISTRIBUTED_LOCK` to
@@ -5198,6 +5225,17 @@ credential a `renewed-credential` sign-in uses is no setting either: the composi
 renews it.
 Whether the host may change the store's schema is a setting too, `TOOLUP_FACT_STORE_SCHEMA` (§P9.2), so it is the
 demand's `carriedBy` beside the sign-in (8.22): under `verify-only` the store's tables are the deployment's to provision.
+
+A `Postgres` `KnowledgeStoreBackend` (`knob:KnowledgeStoreBackend=Postgres`, 8.25) demands a PostgreSQL `relationalStore`
+with the `pgvector` extension (`>= 0.7.0` for the default `halfvec` storage, `>= 0.8.0` for HNSW iterative scan). Its
+connection string comes from the composition root or secret store (and may share the same `NpgsqlDataSource` as
+`ToolUp.FactStores.Postgres`), never from a CLI flag or plain setting. `TOOLUP_KNOWLEDGE_STORE_SCHEMA` and
+`TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE` (§P9.2) are the demand's `carriedBy`. **Redis-free multi-replica rule:** when
+`KnowledgeStoreBackend=Postgres` is composed via `KnowledgeStoresCompose.withPostgresKnowledgeStores` (together with
+`withPostgresKnowledgeCatalog` and `withPostgresNarrativeStore`), every multi-replica (`ReplicaCount > 1`) RAG and
+knowledge-base startup validator — shared vector store, shared sparse index, durable `FOR UPDATE SKIP LOCKED` ingestion
+queue, and cross-replica `halfvec` embedding cache — is satisfied on PostgreSQL + `pgvector` alone, demanding no `cache`
+(Redis) service for RAG or the knowledge base.
 
 A composition whose model provider declares a self-hosted model (§P3.29) demands no inference service (8.23, §P9.1).
 The server it calls is the deployment's own, and format 0.2 cannot say so: `inferenceService` names a service that runs

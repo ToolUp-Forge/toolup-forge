@@ -4949,13 +4949,16 @@ let private resolveTarget (what: string) (e: JsonElement) = [
 /// The companion interfaces a slot binds that forge declares outside the server tier, each admitted by the assembly
 /// that declares it and its own name, never by its assembly: the signer is a service the fact tier resolves, not a
 /// field of `ServerApp`, and no other interface of its assembly is a slot.
-let private admittedCompanionInterfaces = [ "ToolUp.ArtefactSigning", "IArtefactSigner" ]
+let private admittedCompanionInterfaces = [
+    "ToolUp.ArtefactSigning", "IArtefactSigner"
+    "ToolUp.KnowledgeBase.Server", "IKnowledgeCatalogStore"
+]
 
 /// Whether `assembly` declares a public interface named `name`.
 let private declaresInterface (assembly: string, name: string) : bool =
     try
         Assembly.Load(AssemblyName assembly).GetTypes()
-        |> Array.exists (fun t -> t.IsInterface && t.IsPublic && t.Name = name)
+        |> Array.exists (fun t -> t.IsInterface && (t.IsPublic || t.IsNestedPublic) && t.Name = name)
     with _ ->
         false
 
@@ -7184,7 +7187,12 @@ let private readCombinationValidators () =
 /// The settings a companion reads and the server configuration does not, which the host refuses through the start's
 /// rule admission alone.
 let private admittedOnly =
-    set [ ConfigKeys.Names.factStoreSignIn; ConfigKeys.Names.factStoreSchema ]
+    set [
+        ConfigKeys.Names.factStoreSignIn
+        ConfigKeys.Names.factStoreSchema
+        ConfigKeys.Names.knowledgeStoreSchema
+        ConfigKeys.Names.knowledgeStoreEmbeddingStorage
+    ]
 
 /// Whether the host refuses to start with `name` set to `value`. Three readers resolve the host's settings at start: the
 /// server configuration, read with every other variable as the process holds it; the auth provider, read in an
@@ -10555,7 +10563,43 @@ let tests =
                         Path.Combine(p.Dir, "fixtures", "profile-server-app-host", "environment-every-demand.json")
                     )
                 ))
-                "67bfedb332fda4d09bee0631f5ef71681dba7b6a338ed76a9c59a34d27e25134"
+                "971e5b810442f5f49f147bc8f780251aa79514d83e8d62d079600824eea24902"
                 "the every-demand vector, the self-hosted vector's vendor twin, holds the digest it was recorded with"
+        }
+
+        test
+            "ToolUp.KnowledgeStores.Postgres registration: slot, backend knob, pgvector relationalStore demand, and zero Redis demand" {
+            let p = load ()
+            let data = environmentData p
+            let kbVector = readVector p "profile-server-app-host/knowledge-store-postgres.json"
+
+            Expect.isTrue
+                (selects kbVector "knob:KnowledgeStoreBackend=Postgres")
+                "selects KnowledgeStoreBackend=Postgres"
+
+            let demands =
+                entries "demands" data
+                |> List.filter (fun d -> strings (prop "when" d) |> List.contains "knob:KnowledgeStoreBackend=Postgres")
+
+            Expect.equal demands.Length 1 "one relationalStore demand for KnowledgeStoreBackend=Postgres"
+            let d = demands.Head
+            Expect.equal (str "kind" d) (Some "relationalStore") "demand kind is relationalStore"
+            let purpose = str "purpose" d |> Option.defaultValue ""
+            Expect.stringContains purpose "pgvector" "purpose declares pgvector requirement"
+            Expect.stringContains purpose "zero Redis" "purpose states Redis-free multi-replica rule"
+
+            let carriedBy = strings (prop "carriedBy" d) |> Set.ofList
+
+            Expect.equal
+                carriedBy
+                (set [
+                    ConfigKeys.Names.knowledgeStoreSchema
+                    ConfigKeys.Names.knowledgeStoreEmbeddingStorage
+                ])
+                "carriedBy names both knowledge-store config keys"
+
+            let selectedKinds = selectedDemands data kbVector
+            Expect.isTrue (List.contains "relationalStore" selectedKinds) "demands relationalStore"
+            Expect.isFalse (List.contains "cache" selectedKinds) "does not demand Redis cache"
         }
     ]

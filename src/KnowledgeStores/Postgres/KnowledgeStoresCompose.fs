@@ -45,6 +45,40 @@ module PostgresKnowledgeStackOptions =
         EmbeddingCache = PostgresEmbeddingCacheOptions.defaults
     }
 
+    /// Unified stack options for `dimensions`-wide embeddings with
+    /// `TOOLUP_KNOWLEDGE_STORE_SCHEMA` and
+    /// `TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE` applied when set. Raises
+    /// `KnowledgeStoreException` on an unrecognised setting value.
+    let fromEnv (dimensions: int) : PostgresKnowledgeStackOptions =
+        let baseOpts = forDimensions dimensions
+
+        let schemaMode =
+            match KnowledgeSchemaMode.fromSetting baseOpts.Chunks.SchemaMode with
+            | Ok mode -> mode
+            | Error problem -> fail ("[KnowledgeStore] " + problem)
+
+        let storage =
+            match KnowledgeStoreSettings.embeddingStorageFromSetting baseOpts.Chunks.Storage with
+            | Ok s -> s
+            | Error problem -> fail ("[KnowledgeStore] " + problem)
+
+        {
+            Chunks = {
+                baseOpts.Chunks with
+                    SchemaMode = schemaMode
+                    Storage = storage
+            }
+            Queue = {
+                baseOpts.Queue with
+                    SchemaMode = schemaMode
+            }
+            EmbeddingCache = {
+                baseOpts.EmbeddingCache with
+                    SchemaMode = schemaMode
+                    Storage = storage
+            }
+        }
+
 /// All three PostgreSQL knowledge-plane stores sharing one `NpgsqlDataSource`.
 type PostgresKnowledgeStack
     internal
@@ -139,15 +173,33 @@ let withPostgresKnowledgeStores (stack: PostgresKnowledgeStack) (options: RagOpt
     |> RagOptions.withEmbeddingCache (stack.EmbeddingCache :> IEmbeddingCache)
 
 /// Register `catalogStore` as the deployment's `IKnowledgeCatalogStore`
-/// singleton on `app`.
+/// singleton on `app` (also recording the concrete `PostgresKnowledgeCatalogStore`
+/// for operator tasks such as `kb-migrate`).
 let withPostgresKnowledgeCatalog (catalogStore: PostgresKnowledgeCatalogStore) (app: ServerApp) : ServerApp =
-    app |> withKnowledgeCatalogStore (catalogStore :> IKnowledgeCatalogStore)
+    let registerConcrete (services: IServiceCollection) =
+        services.AddSingleton<PostgresKnowledgeCatalogStore>(catalogStore)
+
+    app
+    |> withKnowledgeCatalogStore (catalogStore :> IKnowledgeCatalogStore)
+    |> ServerApp.addServiceConfig registerConcrete
 
 /// Register `narrativeStore` as the deployment's `INarrativeStore` singleton on
-/// `app`, replacing the in-memory or blob-backed default.
+/// `app`, replacing the in-memory or blob-backed default (also recording the
+/// concrete `PostgresNarrativeStore` for operator tasks such as `kb-migrate`).
 let withPostgresNarrativeStore (narrativeStore: PostgresNarrativeStore) (app: ServerApp) : ServerApp =
     let register (services: IServiceCollection) =
+        services.AddSingleton<PostgresNarrativeStore>(narrativeStore) |> ignore
         services.AddSingleton<INarrativeStore>(narrativeStore :> INarrativeStore)
+
+    app |> ServerApp.addServiceConfig register
+
+/// Record `stack` on `app` so operator tasks such as `kb-migrate` can resolve
+/// the deployment's composed `PostgresKnowledgeChunkStore` and shared
+/// `NpgsqlDataSource` even when `IVectorStore` / `ISparseIndex` are wrapped.
+let withPostgresKnowledgeStackServices (stack: PostgresKnowledgeStack) (app: ServerApp) : ServerApp =
+    let register (services: IServiceCollection) =
+        services.AddSingleton<PostgresKnowledgeStack>(stack) |> ignore
+        services.AddSingleton<PostgresKnowledgeChunkStore>(stack.Chunks)
 
     app |> ServerApp.addServiceConfig register
 

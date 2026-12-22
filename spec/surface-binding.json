@@ -1,6 +1,6 @@
 {
   "profile": "server-app-host",
-  "profileVersion": "8.24",
+  "profileVersion": "8.25",
   "note": "forge's binding of the profile's registered tokens to its own composable surface. Not part of the wire format and not normative for any other evaluator: a token is a wire spelling, and this file says which forge type, field or builder each one reduces to. It also names the parts of forge's reflected surface the profile deliberately does not register, each with its reason, so a forge release that grows its surface fails the surface check until the profile either registers the addition or says here why it does not.",
   "bases": {
     "serverApp": { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.ServerApp" },
@@ -28,7 +28,8 @@
     "jobScheduler": "IJobScheduler",
     "dataSource": "IDataSource",
     "transactionalSink": "INotificationSink",
-    "artefactSigner": "IArtefactSigner"
+    "artefactSigner": "IArtefactSigner",
+    "knowledgeStore": "IKnowledgeCatalogStore"
   },
   "unregisteredSlots": {
     "IActivitySink": "Tracing span emission: an observability hook with no composition consequence a reader of the composition could act on.",
@@ -74,6 +75,13 @@
       "type": "ToolUp.FactStores.Postgres.PostgresFactStoreCompose",
       "member": "withPostgresFactStoreSignIn",
       "reason": "No ServerConfig field: Blob is the fact tier's default store, and Postgres is selected by composing the Postgres fact-store companion, given the connection string the composition root supplies and the sign-in PostgresSignIn.fromSetting reads from TOOLUP_FACT_STORE_SIGN_IN: the connection string as given, or a credential the composition root obtains and the store renews. The builder reads the schema mode TOOLUP_FACT_STORE_SCHEMA selects through PostgresFactSchemaMode.fromSetting as the store is built: auto-migrate, or verify-only, which changes no schema."
+    },
+    "KnowledgeStoreBackend": {
+      "kind": "builder",
+      "assembly": "ToolUp.KnowledgeStores.Postgres",
+      "type": "ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose",
+      "member": "withPostgresKnowledgeStores",
+      "reason": "No ServerConfig field: Blob is the knowledge base's default store (BlobKnowledgeCatalogStore, PersistentNarrativeStore, and in-process RAG indexes), and Postgres is selected by composing ToolUp.KnowledgeStores.Postgres (KnowledgeStoresCompose.withPostgresKnowledgeStores, withPostgresKnowledgeCatalog, withPostgresNarrativeStore, and KnowledgeStoreMigrationCompose.withKbMigrateTask) over a PostgreSQL + pgvector database, satisfying multi-replica (ReplicaCount > 1) RAG and knowledge-base startup validators with zero Redis dependency. Schema reconciliation and embedding storage are read from TOOLUP_KNOWLEDGE_STORE_SCHEMA and TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE."
     },
     "AuditLog": { "kind": "cases", "field": "AuditLog" },
     "ShareTokenStore": { "kind": "cases", "field": "ShareTokenStore" },

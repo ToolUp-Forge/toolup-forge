@@ -657,6 +657,7 @@
         <ProjectReference Include="..\Metrics\OpenTelemetry\ToolUp.Metrics.OpenTelemetry.fsproj" />
         <ProjectReference Include="..\EntityStores\Postgres\PostgresEntityStore.fsproj" />
         <ProjectReference Include="..\FactStores\Postgres\PostgresFactStore.fsproj" />
+        <ProjectReference Include="..\KnowledgeStores\Postgres\ToolUp.KnowledgeStores.Postgres.fsproj" />
         <ProjectReference Include="..\ModelProviders\Reference\ToolUp.ModelProviders.Reference.fsproj" />
         <ProjectReference Include="..\TelemetrySinks\Ga4\Ga4TelemetrySink.fsproj" />
         <ProjectReference Include="..\AuthProviders\Oidc\OidcAuthProvider.fsproj" />

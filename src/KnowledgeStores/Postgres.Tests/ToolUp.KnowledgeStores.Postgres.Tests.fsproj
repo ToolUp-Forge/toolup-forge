@@ -23,6 +23,7 @@
         <Compile Include="PostgresKnowledgeChunkStoreTests.fs" />
         <Compile Include="PostgresQueueAndEmbeddingCacheTests.fs" />
         <Compile Include="PostgresCatalogAndNarrativeStoreTests.fs" />
+        <Compile Include="KnowledgeStoreMigrationTests.fs" />
         <Compile Include="..\..\ToolUp.Platform.Tests\Support\TestRegistrationGuard.fs" Link="Support\TestRegistrationGuard.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>

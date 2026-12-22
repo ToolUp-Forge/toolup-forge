@@ -21,6 +21,7 @@
     <Compile Include="PostgresIngestionQueueStore.fs" />
     <Compile Include="PostgresEmbeddingCache.fs" />
     <Compile Include="KnowledgeStoresCompose.fs" />
+    <Compile Include="KnowledgeStoreMigration.fs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\ToolUp.Platform.Core\ToolUp.Platform.Core.fsproj" />

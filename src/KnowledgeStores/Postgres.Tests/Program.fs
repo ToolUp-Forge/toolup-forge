@@ -12,6 +12,7 @@ let private registeredTests =
         PostgresKnowledgeChunkStoreTests.tests
         PostgresQueueAndEmbeddingCacheTests.tests
         PostgresCatalogAndNarrativeStoreTests.tests
+        KnowledgeStoreMigrationTests.tests
     ]
 
 /// The registered list plus the guard that makes an unregistered `[<Tests>]`

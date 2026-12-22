@@ -514,6 +514,14 @@
       "Value": "disabled"
     },
     {
+      "Name": "TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE",
+      "Value": "halfvec"
+    },
+    {
+      "Name": "TOOLUP_KNOWLEDGE_STORE_SCHEMA",
+      "Value": "auto-migrate"
+    },
+    {
       "Name": "TOOLUP_LDAP_ALLOW_PLAINTEXT",
       "Value": "false"
     },

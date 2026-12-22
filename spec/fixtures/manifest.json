@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "8.24",
+  "profileVersion": "8.25",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -3647,8 +3647,8 @@
       "home": "server-app-host",
       "kind": "round-trip",
       "file": "profile-server-app-host/environment-every-demand.json",
-      "sha256": "67bfedb332fda4d09bee0631f5ef71681dba7b6a338ed76a9c59a34d27e25134",
-      "description": "A composition that selects every selector the environment profile's demands name (section P9.1): a blob storage, a notification channel, a secret store, a data source, an AI provider and a transactional sink companion, and the fact tier on its relational backend. A contract resolved for it from environment-profile.json carries the seven demands a selector decides, and the cache demand whose condition is a setting's value."
+      "sha256": "971e5b810442f5f49f147bc8f780251aa79514d83e8d62d079600824eea24902",
+      "description": "A composition that selects every selector the environment profile's demands name (section P9.1): a blob storage, a notification channel, a secret store, a data source, an AI provider and a transactional sink companion, the fact tier on its relational backend, and the knowledge store on its relational pgvector backend. A contract resolved for it from environment-profile.json carries the eight demands a selector decides, and the cache demand whose condition is a setting's value."
     },
     {
       "id": "profile-server-app-host/environment-no-demand",
@@ -3970,7 +3970,7 @@
       "home": "server-app-host",
       "kind": "round-trip",
       "file": "profile-server-app-host/environment-self-hosted-model.json",
-      "sha256": "b96d9b3614a033bd2f8df4332752d419a9fb80ae8da0fd339ccecebb58cbff25",
+      "sha256": "1335e2e9a129f783949ebe7b6a4d0f8343854aa332b5e30d07b0587f1c7e77a0",
       "environment": {
         "MODEL_SERVER_ADDRESS": "https://models.internal.example.test"
       },
@@ -4096,6 +4096,16 @@
       "detect": "runtime",
       "environment": {},
       "description": "A self-hosted model whose address setting the environment does not supply (section P4.137): the host refuses to start, naming the class and the setting. The composition alone is valid, so the start is what refuses it, at the runtime layer."
+    },
+    {
+      "id": "profile-server-app-host/knowledge-store-postgres",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/knowledge-store-postgres.json",
+      "sha256": "131cb6e837e968011df98e3138d224024e9db0d98c2343edf9aea059dea612ee",
+      "description": "A composition selecting the unified PostgreSQL + pgvector knowledge store via slot:knowledgeStore and knob:KnowledgeStoreBackend=Postgres (8.25, sections P2.3, P2.5, P9.3): demands relationalStore (PostgreSQL + pgvector) carried by TOOLUP_KNOWLEDGE_STORE_SCHEMA and TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE, satisfying multi-replica RAG and knowledge-base startup validators with zero Redis dependency."
     }
   ]
 }
