@@ -1,4 +1,4 @@
-module ToolUp.Platform.Tests.InProcess.AIProviderHealthTests
+module ToolUp.AIProviders.Tests.Tests.AIProviderHealthTests
 
 open System
 open ToolUp.Platform.HealthChecks

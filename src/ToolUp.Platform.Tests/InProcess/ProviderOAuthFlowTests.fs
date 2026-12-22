@@ -5,7 +5,6 @@ open System.Collections.Concurrent
 open Expecto
 open ToolUp.Platform
 open ToolUp.Platform.Secrets
-open ToolUp.Platform.Tests.Contracts
 open ToolUp.Platform.Tests.Support
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Config
@@ -13,19 +12,17 @@ open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Testing
 
-// ─── Phase 43.B — the Claude + OpenAI reference provider flows ─────
+// ─── The provider connect and refresh, over a fake vendor ──────────
 //
-// Binds both shipped `IProviderOAuthFlow`s to BOTH conformance packs:
-// `IOAuthCredentialFlowContract` (the OAuth half, inherited) and
-// `IProviderOAuthFlowContract` (the provider-profile half). Plus the
-// two refresh outcomes the generic pack cannot reach without steering
-// the upstream — a successful renewal and a revoked grant.
+// What the substrate does with a provider's OAuth grant: the exchange it
+// refuses, the refresh it records, and the outcomes a revoked grant, a
+// network failure and a refused secret write each end in. The flow is the
+// SDK's own builder over a made-up vendor (`ProviderOAuthTestSupport.vendor`);
+// the shipped vendors' flows bind the two contract packs in their own
+// family's pack.
 //
-// **The token endpoint is a function, not a socket.** Both flows are
-// built through their `createWith` constructor, which takes the
-// `OAuthTokenPost` seam. That is why this whole file runs on a fresh
-// checkout with no Anthropic or OpenAI account — the phase's design
-// guardrail made executable.
+// **The token endpoint is a function, not a socket.** The builder takes the
+// `OAuthTokenPost` seam, so the whole file runs with no vendor account.
 
 /// In-memory `ISecretStore` seeded with the deployment's OAuth client
 /// credentials at whichever scope a pack drives.
@@ -77,25 +74,11 @@ let private grantingPost: ProviderOAuthFlow.OAuthTokenPost =
 let private rejectingPost: ProviderOAuthFlow.OAuthTokenPost =
     fun _url _fields -> async { return Ok """{"error":"invalid_grant","error_description":"refresh token revoked"}""" }
 
-let private claudeFlow (post: ProviderOAuthFlow.OAuthTokenPost) =
-    ClaudeOAuth.createWith post (SeededSecrets [ ClaudeOAuth.FlowName ] :> ISecretStore) ClaudeOAuth.defaults
+let private vendorFlow (post: ProviderOAuthFlow.OAuthTokenPost) =
+    let secrets =
+        SeededSecrets [ ProviderOAuthTestSupport.vendor.FlowName ] :> ISecretStore
 
-let private openAiFlow (post: ProviderOAuthFlow.OAuthTokenPost) =
-    OpenAIOAuth.createWith post (SeededSecrets [ OpenAIOAuth.FlowName ] :> ISecretStore) OpenAIOAuth.defaults
-
-// ─── Contract-pack bindings ────────────────────────────────────────
-
-let claudeOAuthContractTests =
-    IOAuthCredentialFlowContract.tests "ClaudeOAuth" (fun () -> claudeFlow grantingPost :> IOAuthCredentialFlow)
-
-let openAiOAuthContractTests =
-    IOAuthCredentialFlowContract.tests "OpenAIOAuth" (fun () -> openAiFlow grantingPost :> IOAuthCredentialFlow)
-
-let claudeProviderFlowContractTests =
-    IProviderOAuthFlowContract.tests "ClaudeOAuth" (fun () -> claudeFlow grantingPost)
-
-let openAiProviderFlowContractTests =
-    IProviderOAuthFlowContract.tests "OpenAIOAuth" (fun () -> openAiFlow grantingPost)
+    ProviderOAuthFlow.create post secrets ProviderOAuthTestSupport.vendor
 
 // ─── Flow specifics + the two steered refresh outcomes ─────────────
 
@@ -108,20 +91,6 @@ let tests =
 
     testList "Phase 43.B — provider OAuth reference flows" [
 
-        test "the reference flows name the AI provider descriptors a pasted-key entry would name" {
-            Expect.equal
-                (claudeFlow grantingPost).ProviderId
-                ClaudeAIProvider.ProviderId
-                "an OAuth-connected Claude entry and a pasted-key Claude entry must resolve through the same catalogue id"
-
-            Expect.equal (openAiFlow grantingPost).ProviderId OpenAIProvider.ProviderId "same for OpenAI"
-        }
-
-        test "both reference flows declare PKCE" {
-            Expect.isTrue (claudeFlow grantingPost).SupportsPkce "Claude accepts PKCE"
-            Expect.isTrue (openAiFlow grantingPost).SupportsPkce "OpenAI accepts PKCE"
-        }
-
         testCaseAsync "an exchange that returns no refresh_token is refused rather than bound"
         <| async {
             // A connection with no refresh token stops working within
@@ -130,7 +99,7 @@ let tests =
             let post: ProviderOAuthFlow.OAuthTokenPost =
                 fun _ _ -> async { return Ok """{"access_token":"at-1","expires_in":3600}""" }
 
-            let flow = claudeFlow post
+            let flow = vendorFlow post
 
             let ctx =
                 OAuthFlowContext.forCorrelation "team-scope-1" (OAuthCorrelationKey.providerEntry "anthropic")
@@ -146,8 +115,11 @@ let tests =
 
         testCaseAsync "a successful scheduled refresh renews the cached token and marks the entry Healthy"
         <| async {
-            let flow = claudeFlow grantingPost
-            let secrets = SeededSecrets [ ClaudeOAuth.FlowName ] :> ISecretStore
+            let flow = vendorFlow grantingPost
+
+            let secrets =
+                SeededSecrets [ ProviderOAuthTestSupport.vendor.FlowName ] :> ISecretStore
+
             let profiles = ProviderOAuthTestSupport.memoryProviderProfile ()
             let correlation = OAuthCorrelationKey.providerEntry "anthropic"
 
@@ -209,8 +181,11 @@ let tests =
             // surfaces NeedsReauthorization in ProviderHealth". The
             // audit half rides the same call — `refreshEntry` emits
             // `OAuthRefreshFailed` when an `IAuditLog` is supplied.
-            let flow = claudeFlow rejectingPost
-            let secrets = SeededSecrets [ ClaudeOAuth.FlowName ] :> ISecretStore
+            let flow = vendorFlow rejectingPost
+
+            let secrets =
+                SeededSecrets [ ProviderOAuthTestSupport.vendor.FlowName ] :> ISecretStore
+
             let profiles = ProviderOAuthTestSupport.memoryProviderProfile ()
             let audit = TestAuditLog()
             let correlation = OAuthCorrelationKey.providerEntry "anthropic"
@@ -278,8 +253,11 @@ let tests =
             let post: ProviderOAuthFlow.OAuthTokenPost =
                 fun _ _ -> async { return Error(NetworkError "connection reset") }
 
-            let flow = claudeFlow post
-            let secrets = SeededSecrets [ ClaudeOAuth.FlowName ] :> ISecretStore
+            let flow = vendorFlow post
+
+            let secrets =
+                SeededSecrets [ ProviderOAuthTestSupport.vendor.FlowName ] :> ISecretStore
+
             let profiles = ProviderOAuthTestSupport.memoryProviderProfile ()
             let correlation = OAuthCorrelationKey.providerEntry "anthropic"
 
@@ -335,8 +313,11 @@ let tests =
         // `NotDue` while every call failed).
         testCaseAsync "a refused access-token cache write is transient, and the expiry is not advanced"
         <| async {
-            let flow = claudeFlow grantingPost
-            let inner = SeededSecrets [ ClaudeOAuth.FlowName ] :> ISecretStore
+            let flow = vendorFlow grantingPost
+
+            let inner =
+                SeededSecrets [ ProviderOAuthTestSupport.vendor.FlowName ] :> ISecretStore
+
             let refuseAccess = ref false
 
             let secrets =
@@ -411,8 +392,10 @@ let tests =
 
         testCaseAsync "a refused access-token seed on connect still connects, and leaves the refresh window open"
         <| async {
-            let flow = claudeFlow grantingPost
-            let inner = SeededSecrets [ ClaudeOAuth.FlowName ] :> ISecretStore
+            let flow = vendorFlow grantingPost
+
+            let inner =
+                SeededSecrets [ ProviderOAuthTestSupport.vendor.FlowName ] :> ISecretStore
 
             let secrets =
                 { new ISecretStore with
