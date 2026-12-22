@@ -983,7 +983,7 @@ jobs:
           # RENDERED from the gate manifest (`GateManifest.rows` in
           # GateManifest.fs): the count of rows whose `Where` carries
           # `Ci "verify-packs"`. `dotnet run -- Gate --check` refuses drift.
-          EXPECTED_PACKS: 69
+          EXPECTED_PACKS: 70
           MSBUILDDISABLENODEREUSE: "1"
           TOOLUP_MODEL_EXECUTION_CORPUS: ${{ github.workspace }}/.model-execution-corpus/wire-fixtures
         run: |
