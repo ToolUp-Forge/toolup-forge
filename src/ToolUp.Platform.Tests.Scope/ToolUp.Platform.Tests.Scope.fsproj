@@ -36,7 +36,6 @@
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\PermissionStoreTests.fs" Link="InProcess\PermissionStoreTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\AdminMutationApprovalTests.fs" Link="InProcess\AdminMutationApprovalTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\GrantConsentTests.fs" Link="InProcess\GrantConsentTests.fs" />
-        <Compile Include="..\ToolUp.Platform.Tests\InProcess\GoogleIdentityCompanionTests.fs" Link="InProcess\GoogleIdentityCompanionTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\ShareTokenStoreTests.fs" Link="InProcess\ShareTokenStoreTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\ServiceAccountStoreTests.fs" Link="InProcess\ServiceAccountStoreTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\ShareTokenAuthMiddlewareTests.fs" Link="InProcess\ShareTokenAuthMiddlewareTests.fs" />
@@ -76,8 +75,6 @@
     </ItemGroup>
     <ItemGroup>
         <ProjectReference Include="..\ToolUp.Platform.Tests.Support\ToolUp.Platform.Tests.Support.fsproj" />
-        <ProjectReference Include="..\AuthProviders\GoogleIdentityClient\GoogleIdentityClient.fsproj" />
-        <ProjectReference Include="..\AuthProviders\OidcClient\OidcClient.fsproj" />
         <ProjectReference Include="..\ToolUp.Platform.Client\ToolUp.Platform.Client.fsproj" />
         <ProjectReference Include="..\ToolUp.Platform.Core\ToolUp.Platform.Core.fsproj" />
         <ProjectReference Include="..\ToolUp.Platform.Server.Config\ToolUp.Platform.Server.Config.fsproj" />

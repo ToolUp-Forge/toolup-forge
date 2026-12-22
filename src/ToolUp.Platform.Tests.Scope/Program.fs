@@ -21,7 +21,6 @@ let private registeredTests =
         PermissionStoreTests.tests
         PermissionStoreTests.documentTests
         AuthorizationTests.tests
-        GoogleIdentityCompanionTests.tests
         ShareTokenStoreTests.tests
         ShareTokenStoreTests.readPathTests
         ShareTokenAuthMiddlewareTests.tests

@@ -18,22 +18,8 @@ open ToolUp.Platform.Scope
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Testing
-
-// ─── Test-fixture wiring ────────────────────────────────────────────
-//
-// The canonical fixture lives as real `.md` files on disk under a
-// temp directory. Each test that needs a clean fixture calls
-// `mkFixture ()` to construct the temp tree + loader + API. The
-// fixture is independent per call so contract tests can run in
-// parallel without interfering.
-
-let private writeFile (path: string) (contents: string) =
-    let dir = Path.GetDirectoryName path
-
-    if not (Directory.Exists dir) then
-        Directory.CreateDirectory dir |> ignore
-
-    File.WriteAllText(path, contents)
+open ToolUp.Platform.Tests.Support
+open ToolUp.Platform.Tests.InProcess.PublicRenderingHarness
 
 /// A fixture root for a value that outlives this call (an API handed to a
 /// contract pack, a content root handed to a composition), so its directory
@@ -1884,269 +1870,9 @@ let private hreflang154Tests =
             Expect.stringContains html "&amp;" "ampersand in href escaped"
     ]
 
-// ─── Phase 988 — a RAG team app and gated SSR pages on one pipeline ──
-//
-// `RAGCompose.withRAG` and `PublicRenderingCompose.withPublicRendering`
-// are both `ServerApp -> ServerApp` (Phase 80c), so one deployment can
-// carry the AI team app and audience-gated SSR pages. These cases host
-// that composition through the SDK's own terminal, `ServerApp.run`, on a
-// loopback port, so the request pipeline under test is the real one —
-// static files, the SPA shell fallback, scope resolution, surface
-// enforcement and the router, in the order `compose` mounts them. A
-// hand-assembled host would test a copy of that order, not the order.
-//
-// The deployment ships a client bundle (`PublicPath/index.html`), as
-// every SPA deployment does in production. Before Phase 988 the SPA
-// fallback ran ahead of the router and answered every extensionless GET
-// with the shell, so no SSR slug — and none of the sign-in routes — was
-// reachable once a bundle was present.
-
-let private shellMarker = "SPA-SHELL-988"
-
-/// Captures the host's lifetime once it has started, so the test can
-/// stop the host `ServerApp.run` blocks on.
-type private LifetimeCapture
-    (
-        lifetime: Microsoft.Extensions.Hosting.IHostApplicationLifetime,
-        sink: Threading.Tasks.TaskCompletionSource<Microsoft.Extensions.Hosting.IHostApplicationLifetime>
-    ) =
-    interface Microsoft.Extensions.Hosting.IHostedService with
-        member _.StartAsync _ =
-            lifetime.ApplicationStarted.Register(fun () -> sink.TrySetResult lifetime |> ignore)
-            |> ignore
-
-            Threading.Tasks.Task.CompletedTask
-
-        member _.StopAsync _ = Threading.Tasks.Task.CompletedTask
-
-let private freePort () =
-    let listener = new Net.Sockets.TcpListener(Net.IPAddress.Loopback, 0)
-    listener.Start()
-    let port = (listener.LocalEndpoint :?> Net.IPEndPoint).Port
-    listener.Stop()
-    port
-
-let private ragStubFactory =
-    { new ToolUp.AI.IAIProviderFactory with
-        member _.Available = []
-        member _.PlatformDescriptors = []
-        member _.PlatformDescriptor = None
-        member _.Resolve _ = async { return Error ToolUp.AI.NoProviderConfigured }
-        member _.TryResolveByLabel(_, _) = async { return Error ToolUp.AI.NoProviderConfigured }
-        member _.BuildPlatform(_, _, _) = None
-    }
-
-let private ragStubProfile =
-    { new ToolUp.Platform.Providers.IProviderProfile with
-        member _.Get _ = async { return None }
-        member _.Set(_, _) = async { return Ok() }
-        member _.Clear _ = async { return () }
-        member _.ResolveEntry(_, _, _) = async { return None }
-        member _.SetEntryHealth(_, _, _) = async { return Ok() }
-    }
-
-let private ragStubEmbedder =
-    { new ToolUp.Platform.Infra.IEmbeddingProvider.IEmbeddingProvider with
-        member _.GenerateEmbedding _ = async { return Array.zeroCreate 8 }
-
-        member _.GenerateEmbeddings texts = async {
-            return texts |> Seq.map (fun _ -> Array.zeroCreate<float32> 8) |> Seq.toArray
-        }
-
-        member _.ProviderId = "stub"
-        member _.ModelId = "stub-model"
-        member _.Dimensions = 8
-    }
-
-let private coHostIssuer =
-    lazy (MockOidcServer.start MockOidcServer.MockOidcConfig.defaults)
-
-let private coHostLayout (p: PublicPage) : XmlNode =
-    html [] [ body [] [ str ("Title-" + p.Title) ] ]
-
-/// The content tree: one page per audience the team app's readers meet.
-let private seedCoHostContent (root: string) =
-    writeFile (Path.Combine(root, "pages/about.md")) "---\ntitle: about\nlayout: page\n---\n\nPublic."
-
-    writeFile
-        (Path.Combine(root, "pages/members.md"))
-        "---\ntitle: members\nlayout: page\naudience: authenticated\n---\n\nMembers."
-
-    writeFile
-        (Path.Combine(root, "pages/editors.md"))
-        "---\ntitle: editors\nlayout: page\naudience: scope:editor\n---\n\nEditors."
-
-/// The client bundle a production SPA deployment ships.
-let private seedBundle (publicDir: string) =
-    writeFile (Path.Combine(publicDir, "index.html")) ("<!doctype html><html><body>" + shellMarker + "</body></html>")
-    writeFile (Path.Combine(publicDir, "main.js")) "console.log('bundle-988')"
-
-/// The composition under test, before it is hosted: the team app's base
-/// configuration and identity provider on the outer pipeline, RAG, the
-/// interactive SSR sign-in, then PublicRendering — the documented order.
-let private coHostApp (port: int) (contentRoot: string) (publicDir: string) (extensions: ComposeExtensions) =
-    let s = coHostIssuer.Force()
-
-    let config = {
-        ServerConfig.defaults with
-            Port = port
-            PublicPath = publicDir
-            Surfaces = [ SurfaceProfile.individual; SurfaceProfile.team ]
-            PublicRendering = EnabledPublicRendering(ContentRoot contentRoot)
-            SecurityPosture = {
-                ServerConfig.defaults.SecurityPosture with
-                    // The team-mode boot preflight, answered the way a test
-                    // deployment honestly can: no proxy in front, secrets in
-                    // in-memory storage, SSE on the cookie, SameSite-only CSRF
-                    // (the cases send no browser cookie), open team creation.
-                    TrustForwardedHeaders = false
-                    SseAuthMode = CookieRequired
-            }
-            RiskAcknowledgements = {
-                ServerConfig.defaults.RiskAcknowledgements with
-                    AcceptPlaintextSecretsWhenAuthRequired = true
-                    AcceptSameSiteOnlyCsrfWhenAuthRequired = true
-            }
-            TeamCreationPolicy = AnyAuthenticatedUser
-    }
-
-    let auth =
-        ToolUp.AuthProviders.OidcAuthProvider.fromConfigWith (new Net.Http.HttpClient()) None {
-            Issuer = Some s.IssuerUrl
-            Audience = None
-            KeySource = JwksDiscovery s.IssuerUrl
-            TokenLocation = BearerOrCookie AuthSession.CookieName
-            ClockSkewSeconds = None
-            AcceptedAlgorithms = None
-            PreferOidWhenPresent = None
-            ClaimMapping = Some ClaimMapping.directoryRoles
-        }
-
-    let signIn =
-        ToolUp.AuthProviders.OidcSsrSignIn.defaults
-            $"{s.IssuerUrl}/authorize"
-            $"{s.IssuerUrl}/token"
-            "co-host-client"
-            $"http://127.0.0.1:{port}/auth/callback"
-
-    ServerApp.empty
-    |> ServerApp.withConfig config
-    |> ServerApp.withExtensions extensions
-    |> ServerApp.withStorage (ToolUp.Platform.Testing.Fakes.standardBlobStorage ())
-    |> ServerApp.withLogger Logger.silent
-    |> ServerApp.withAuth auth
-    |> ToolUp.RAG.RAGCompose.withRAG (
-        ToolUp.RAG.RAGCompose.RagOptions.create ragStubFactory ragStubProfile ragStubEmbedder
-    )
-    |> ToolUp.AuthProviders.OidcSsrSignIn.withInteractiveSignIn (new Net.Http.HttpClient()) signIn
-    |> PublicRenderingCompose.withPublicRendering (
-        PublicRenderingOptions.create ()
-        |> PublicRenderingOptions.withLayout (LayoutName "page") coHostLayout
-    )
-
-/// Host the composition through `ServerApp.run` and hand `body` a client
-/// on its port; the host is stopped, and the process-wide culture
-/// `compose` sets is restored, whatever `body` does.
-let private withCoHost (body: Net.Http.HttpClient -> Async<unit>) = async {
-    use contentFixture = TempDir.create "publicrendering-tests"
-    let contentRoot = contentFixture.Path
-    use publicFixture = TempDir.create "publicrendering-tests"
-    let publicDir = publicFixture.Path
-    seedCoHostContent contentRoot
-    seedBundle publicDir
-    let port = freePort ()
-
-    let started =
-        Threading.Tasks.TaskCompletionSource<Microsoft.Extensions.Hosting.IHostApplicationLifetime>(
-            Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously
-        )
-
-    let capture: ComposeExtensions = {
-        ComposeExtensions.empty with
-            ServiceConfig =
-                Some(fun services ->
-                    services.AddSingleton<Microsoft.Extensions.Hosting.IHostedService>(fun sp ->
-                        LifetimeCapture(
-                            sp.GetRequiredService<Microsoft.Extensions.Hosting.IHostApplicationLifetime>(),
-                            started
-                        )
-                        :> Microsoft.Extensions.Hosting.IHostedService)
-                    |> ignore
-
-                    services)
-    }
-
-    let app = coHostApp port contentRoot publicDir capture
-    let culture = Globalization.CultureInfo.DefaultThreadCurrentCulture
-    let uiCulture = Globalization.CultureInfo.DefaultThreadCurrentUICulture
-
-    let running =
-        Threading.Tasks.Task.Factory.StartNew(
-            (fun () -> ServerApp.run app),
-            Threading.Tasks.TaskCreationOptions.LongRunning
-        )
-
-    try
-        let! first =
-            Threading.Tasks.Task.WhenAny(
-                started.Task :> Threading.Tasks.Task,
-                running :> Threading.Tasks.Task,
-                Threading.Tasks.Task.Delay(TimeSpan.FromSeconds 60.0)
-            )
-            |> Async.AwaitTask
-
-        if not (obj.ReferenceEquals(first, started.Task)) then
-            if running.IsFaulted then
-                raise running.Exception.InnerException
-
-            failtest "the composed host did not start"
-
-        use handler =
-            new Net.Http.HttpClientHandler(AllowAutoRedirect = false, UseCookies = false)
-
-        use client =
-            new Net.Http.HttpClient(handler, BaseAddress = Uri $"http://127.0.0.1:{port}")
-
-        do! body client
-    finally
-        if started.Task.IsCompletedSuccessfully then
-            started.Task.Result.StopApplication()
-            running.Wait(TimeSpan.FromSeconds 30.0) |> ignore
-
-        Globalization.CultureInfo.DefaultThreadCurrentCulture <- culture
-        Globalization.CultureInfo.DefaultThreadCurrentUICulture <- uiCulture
-}
-
-/// One request: optional bearer token, optional browser navigation.
-let private coHostSend
-    (client: Net.Http.HttpClient)
-    (verb: Net.Http.HttpMethod)
-    (path: string)
-    (token: string option)
-    (navigation: bool)
-    =
-    async {
-        use request = new Net.Http.HttpRequestMessage(verb, path)
-
-        token
-        |> Option.iter (fun t -> request.Headers.Add("Authorization", "Bearer " + t))
-
-        if navigation then
-            request.Headers.Add("Accept", "text/html")
-
-        if verb = Net.Http.HttpMethod.Post then
-            request.Content <- new Net.Http.StringContent("[]", Text.Encoding.UTF8, "application/json")
-
-        use! response = client.SendAsync request |> Async.AwaitTask
-        let! text = response.Content.ReadAsStringAsync() |> Async.AwaitTask
-
-        let location =
-            match response.Headers.Location with
-            | null -> None
-            | l -> Some(string l)
-
-        return int response.StatusCode, text, location
-    }
+/// The same application over a provider that knows one member.
+let private anySignInCoHost: int -> string -> string -> ComposeExtensions -> ServerApp =
+    coHostApp (FakeSignIn.provider [ FakeSignIn.person "carol" ]) id
 
 let private ragCoHostTests =
     testList "Phase 988 — a RAG app and gated SSR pages on one pipeline" [
@@ -2159,7 +1885,7 @@ let private ragCoHostTests =
             use publicFixture = TempDir.create "publicrendering-tests"
 
             let composed =
-                coHostApp 5000 contentRoot publicFixture.Path ComposeExtensions.empty
+                anySignInCoHost 5000 contentRoot publicFixture.Path ComposeExtensions.empty
                 |> ServerApp.resolve
 
             Expect.isTrue
@@ -2187,7 +1913,7 @@ let private ragCoHostTests =
                 "withRAG after withPublicRendering keeps the marker"
 
         testCaseAsync "every route resolves to its own handler on the shared pipeline, with a client bundle shipped"
-        <| withCoHost (fun client -> async {
+        <| withCoHost anySignInCoHost (fun client -> async {
             let get path =
                 coHostSend client Net.Http.HttpMethod.Get path None true
 
@@ -2197,7 +1923,7 @@ let private ragCoHostTests =
             let! sitemap, sitemapBody, _ = coHostSend client Net.Http.HttpMethod.Get "/sitemap.xml" None false
 
             // The team app's own calls carry the signed-in member's token.
-            let memberToken = Some(coHostIssuer.Force().MintTokenFor("carol", []))
+            let memberToken = Some(FakeSignIn.tokenFor "carol")
 
             let! platformInfo, platformInfoBody, _ =
                 coHostSend client Net.Http.HttpMethod.Post "/api/PlatformInfoApi/GetPlatformInfo" memberToken false
@@ -2234,60 +1960,6 @@ let private ragCoHostTests =
             Expect.stringStarts aiSettingsBody "[" "and answers with its JSON"
             Expect.equal unknownApi 404 "an unknown /api route is a 404"
             Expect.isFalse (unknownApiBody.Contains shellMarker) "never the shell"
-        })
-
-        testCaseAsync "gated pages under the RAG root take the team app's auth context, with sign-in and token roles"
-        <| withCoHost (fun client -> async {
-            let s = coHostIssuer.Force()
-            let token sub (claims: (string * obj) list) = Some(s.MintTokenFor(sub, claims))
-            let editor = token "zoe" [ "roles", box [| "editor" |] ]
-            let viewer = token "yuri" [ "roles", box [| "viewer" |] ]
-
-            let! navMembers, navMembersBody, navMembersLocation =
-                coHostSend client Net.Http.HttpMethod.Get "/members" None true
-
-            let! navEditors, _, navEditorsLocation = coHostSend client Net.Http.HttpMethod.Get "/editors" None true
-            let! fetchEditors, fetchBody, _ = coHostSend client Net.Http.HttpMethod.Get "/editors" None false
-            let! memberOk, memberBody, _ = coHostSend client Net.Http.HttpMethod.Get "/members" viewer true
-            let! editorOk, editorBody, _ = coHostSend client Net.Http.HttpMethod.Get "/editors" editor true
-
-            let! viewerRefused, viewerBody, viewerLocation =
-                coHostSend client Net.Http.HttpMethod.Get "/editors" viewer true
-
-            let! signIn, _, signInLocation =
-                coHostSend client Net.Http.HttpMethod.Get "/auth/sign-in?returnUrl=%2Feditors" None true
-
-            // A cold browser is sent to sign in, never handed the shell.
-            Expect.equal navMembers 302 "a credential-less navigation to an Authenticated page is redirected"
-            Expect.isFalse (navMembersBody.Contains shellMarker) "not answered with the shell"
-
-            Expect.equal
-                navMembersLocation
-                (Some "/auth/sign-in?returnUrl=%2Fmembers")
-                "to the SSR sign-in, carrying the page"
-
-            Expect.equal navEditors 302 "and so is one to a ScopeGated page"
-            Expect.equal navEditorsLocation (Some "/auth/sign-in?returnUrl=%2Feditors") "carrying that page"
-            Expect.equal fetchEditors 401 "a non-navigation request keeps the bare 401"
-            Expect.isFalse (fetchBody.Contains "Title-editors") "with no page content"
-
-            // The sign-in route itself is reachable past the SPA fallback.
-            Expect.equal signIn 302 "the sign-in route answers"
-
-            Expect.isTrue
-                (signInLocation
-                 |> Option.exists (fun l -> l.StartsWith(s.IssuerUrl + "/authorize?")))
-                "and sends the browser to the identity provider"
-
-            // Token roles decide ScopeGated; any signed-in reader passes Authenticated.
-            Expect.equal memberOk 200 "a signed-in reader reads the Authenticated page"
-            Expect.stringContains memberBody "Title-members" "its content"
-            Expect.equal editorOk 200 "a reader holding the directory role reads the ScopeGated page"
-            Expect.stringContains editorBody "Title-editors" "its content"
-            Expect.equal viewerRefused 403 "a reader without the role is refused"
-            Expect.isNone viewerLocation "with no redirect back into sign-in"
-            Expect.isFalse (viewerBody.Contains "Title-editors") "and no page content"
-            Expect.isFalse (viewerBody.Contains shellMarker) "and not the shell"
         })
     ]
 
@@ -2413,7 +2085,9 @@ let private seedLayoutCases (dir: string) =
     writeFile
         (Path.Combine(dir, "pages/plain.md"))
         "---
+
 title: Plain
+
 ---
 
 Body."
@@ -2421,8 +2095,11 @@ Body."
     writeFile
         (Path.Combine(dir, "pages/named.md"))
         "---
+
 title: Named
+
 layout: zeta
+
 ---
 
 Body."
@@ -2430,8 +2107,11 @@ Body."
     writeFile
         (Path.Combine(dir, "pages/ghosted.md"))
         "---
+
 title: Ghosted
+
 layout: ghost
+
 ---
 
 Body."

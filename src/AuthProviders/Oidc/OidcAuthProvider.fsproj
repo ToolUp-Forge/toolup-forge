@@ -27,7 +27,7 @@
          (the module constants make it otherwise reachable only after a
          10-minute TTL / 1-minute cooldown). Test-only visibility; no
          shipped public surface. -->
-    <InternalsVisibleTo Include="ToolUp.Platform.Tests" />
+    <InternalsVisibleTo Include="ToolUp.AuthProviders.Tests" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\ToolUp.Platform.Core\ToolUp.Platform.Core.fsproj" />

@@ -22,12 +22,13 @@ open ToolUp.Platform.Tests.Support.ProviderFaults
 //
 // `Async.AwaitTask` raises a faulted task's `AggregateException`, so a
 // `with` branch that type-tests the provider's exception never fires on that
-// path. Each pin below drives a REAL code path — a companion's own
-// `HttpClient` call over a handler whose task faults with the provider's
-// exception, or a real SDK client over a local HTTP endpoint — and asserts
-// the outcome the code was written to produce. Before Phase 972 every pin
-// here was red: the failure either fell to a generic branch (the wrong
-// outcome) or escaped the function as an `AggregateException`.
+// path. Each pin drives a REAL code path, an `HttpClient` call over a handler
+// whose task faults with the provider's exception, and asserts the outcome
+// the code was written to produce. Before Phase 972 every pin was red: the
+// failure either fell to a generic branch (the wrong outcome) or escaped the
+// function as an `AggregateException`. The shared unwrap and the platform's
+// own token endpoint are held here; each companion's paths are held in its
+// family's pack, over the same faults (`Support/ProviderFaults.fs`).
 
 // ─── The shared pattern ────────────────────────────────────────────────
 
@@ -96,81 +97,6 @@ let private patternTests =
         }
     ]
 
-// ─── Red pins: transport failures that ESCAPED instead of classifying ───
-
-let private githubTests =
-    testList "GitHub (auth + data source)" [
-
-        testCaseAsync "GitHubApi.getUser: a refused connection is NetworkError"
-        <| async {
-            use client = clientOver (new FaultingHandler(refused))
-
-            match!
-                orEscaped (ToolUp.AuthProviders.GitHubApi.getUser client "ua" "https://api.github.invalid" "tok")
-            with
-            | Ok(Error(ToolUp.AuthProviders.GitHubApi.NetworkError _)) -> ()
-            | Ok other -> failtestf "expected NetworkError, got %A" other
-            | Error escaped -> failtest escaped
-        }
-
-        testCaseAsync "GitHubApi.getPrimaryEmail: a refused connection is NetworkError"
-        <| async {
-            use client = clientOver (new FaultingHandler(refused))
-
-            match!
-                orEscaped (
-                    ToolUp.AuthProviders.GitHubApi.getPrimaryEmail client "ua" "https://api.github.invalid" "tok"
-                )
-            with
-            | Ok(Error(ToolUp.AuthProviders.GitHubApi.NetworkError _)) -> ()
-            | Ok other -> failtestf "expected NetworkError, got %A" other
-            | Error escaped -> failtest escaped
-        }
-
-        testCaseAsync "GitHubApi.checkOrgMembership: a refused connection is NetworkError"
-        <| async {
-            use client = clientOver (new FaultingHandler(refused))
-
-            match!
-                orEscaped (
-                    ToolUp.AuthProviders.GitHubApi.checkOrgMembership
-                        client
-                        "ua"
-                        "https://api.github.invalid"
-                        "tok"
-                        "acme"
-                )
-            with
-            | Ok(Error(ToolUp.AuthProviders.GitHubApi.NetworkError _)) -> ()
-            | Ok other -> failtestf "expected NetworkError, got %A" other
-            | Error escaped -> failtest escaped
-        }
-
-        testCaseAsync "GitHubOAuth.exchangeCode: a refused connection is the 'could not reach' error"
-        <| async {
-            use client = clientOver (new FaultingHandler(refused))
-
-            let config =
-                ToolUp.AuthProviders.GitHubOAuth.GitHubOAuthAppConfig.create "client-id" [ "read:user" ]
-
-            match!
-                orEscaped (
-                    ToolUp.AuthProviders.GitHubOAuth.exchangeCode
-                        client
-                        (AnySecretStore())
-                        config
-                        "code"
-                        "https://app/cb"
-                )
-            with
-            | Ok(Error message) ->
-                Expect.stringContains message "could not reach the GitHub token endpoint" "the transport branch"
-                Expect.stringContains message "connection refused" "the provider's own message, not the wrapper's"
-            | Ok(Ok _) -> failtest "a refused connection reported success"
-            | Error escaped -> failtest escaped
-        }
-    ]
-
 let private oauthTests =
     testList "OAuth token endpoints" [
 
@@ -192,4 +118,4 @@ let private oauthTests =
 
 [<Tests>]
 let tests =
-    testList "Phase 972 — provider exceptions seen through Async.AwaitTask" [ patternTests; githubTests; oauthTests ]
+    testList "Phase 972 — provider exceptions seen through Async.AwaitTask" [ patternTests; oauthTests ]
