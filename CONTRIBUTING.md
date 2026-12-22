@@ -31,8 +31,7 @@ maintenance commitment, and how to sign your work.
    [`checks.yml`](.github/workflows/checks.yml) CI workflow, which scans every PR
    commit for a `Signed-off-by:` trailer matching the commit author.
 5. **Run `dotnet run --project Build.fsproj -- Setup` once per clone.** It registers the
-   three-way merge drivers for the generated `api-baselines/` projections and the append-only
-   draft notes in `DRAFT-NOTES.md` — see
+   three-way merge drivers for the generated `api-baselines/` projections — see
    [Generated baselines and their merge driver](#generated-baselines-and-their-merge-driver).
 6. **Run the gates** locally — the same commands CI runs, so a green run here
    predicts a green run there:
@@ -347,10 +346,9 @@ $env:TOOLUP_APPROVE_API = $null
 dotnet run --project Build.fsproj -- Setup
 ```
 
-This registers a three-way **merge driver** for those two paths, and for the
-draft notes in `DRAFT-NOTES.md` (below), in your clone's `.git/config`. It
-is a one-time, per-clone step, and it is not optional if you work on more than
-one branch at a time.
+This registers a three-way **merge driver** for those two paths in your clone's
+`.git/config`. It is a one-time, per-clone step, and it is not optional if you
+work on more than one branch at a time.
 
 Why it cannot be automatic: `.gitattributes` (which this repo does commit) can
 name a driver per path, but git reads the driver's **command** from
@@ -405,22 +403,18 @@ It refuses, leaving ordinary conflict markers and a reason on stderr, when:
 - both sides rewrote the generated header differently;
 - a line in either file cannot be parsed at all.
 
-### The draft note is append-only, and the CHANGELOG is not yours to regenerate
+### The release note is a file of its own, and the CHANGELOG is not yours to regenerate
 
 A change that moves a public surface records it in two places, and neither is
 `CHANGELOG.md`:
 
 - its regenerated baselines, above;
-- **one line** appended at the end of
-  [`DRAFT-NOTES.md`](DRAFT-NOTES.md), below its marker line, in the form
+- **one new file**, `release-notes/<phase>.md`, holding one line in the form
   `- <phase> (<version>): <class> — <one sentence>`, where `<version>` is the
-  `<Version>` in `Directory.Build.props` the change rides. Never insert a
-  paragraph, and never edit or reorder a line already there. Two branches that
-  each append a line still collide under git's line merge (both insert at one
-  point), so `Setup` registers a third mode of the same driver for that file. It
-  runs an ordinary three-way merge and resolves only a conflict that is a pure
-  insertion on both sides inside the list, ours first; anything else in the
-  file is left with its markers.
+  `<Version>` in `Directory.Build.props` the change rides, or `next release`.
+  [`release-notes/README.md`](release-notes/README.md) states the format. Two
+  branches that each add a note add different files, so there is nothing to
+  merge. The older notes, in `DRAFT-NOTES.md`, are a closed list.
 
 Not in `Directory.Build.props`: every project imports it, so any edit to it runs
 the full test lane, and a note there sent almost every versioned change to it.

@@ -60,6 +60,7 @@ let private release (entries: PackageEntry list) (docs: string list) : Release =
     Since = Some "v0.1.0"
     Surface = Baselines entries
     MigrationDocs = docs
+    Notes = []
     Groups = []
 }
 
@@ -481,6 +482,112 @@ let tests =
 
                 let b = docsForRelease "0.2.0" released tree [ "docs/migrations/257-scorecard.md" ]
                 Expect.equal a b "same"
+        ]
+
+        testList "release notes" [
+            let note path line =
+                match parseReleaseNote path line with
+                | Ok n -> n
+                | Error e -> failtestf "expected a note: %s" e
+
+            let alpha =
+                note "release-notes/900.md" "- 900 (next release): additive — alpha arrives.\n"
+
+            let beta =
+                note "release-notes/1200.md" "- 1200 (0.2.0): breaking (rides the draft) — beta goes.\n"
+
+            let named =
+                note "release-notes/a-slug.md" "- a-slug (next release): none — nothing moves.\n"
+
+            testCase "a section lists its notes word for word, before the surface"
+            <| fun () ->
+                let ls =
+                    linesOf (
+                        renderOne {
+                            release [ entryOf mixed ] [] with
+                                Notes = [ alpha; beta ]
+                        }
+                    )
+
+                let at line = List.findIndex ((=) line) ls
+                Expect.isLessThan (at "Release notes:") (at alpha.Line) "under their own line"
+                Expect.equal (at beta.Line) (at alpha.Line + 1) "in the order given"
+                Expect.isLessThan (at beta.Line) (at "### Added") "ahead of the member lists"
+
+            testCase "a release with no notes renders with no trace of them"
+            <| fun () ->
+                Expect.isFalse
+                    ((renderOne (release [ entryOf mixed ] [])).Contains "Release notes")
+                    "a section from before the folder is unchanged"
+
+            testCase "the order is the file name's number, then its name, whatever order they arrive in"
+            <| fun () ->
+                let second =
+                    note "release-notes/900-more.md" "- 900 (next release): none — a second note.\n"
+
+                for arrived in [ [ named; beta; second; alpha ]; [ alpha; second; named; beta ] ] do
+                    Expect.equal
+                        (orderReleaseNotes arrived |> List.map _.Path)
+                        [
+                            "release-notes/900-more.md"
+                            "release-notes/900.md"
+                            "release-notes/1200.md"
+                            "release-notes/a-slug.md"
+                        ]
+                        "900 sorts before 1200, and a name with no number is last"
+
+            testCase "an interval adds what the release before it did not carry, a reused name included"
+            <| fun () ->
+                let rewritten =
+                    note alpha.Path "- 900 (next release): none — another change, after the release.\n"
+
+                Expect.equal (releaseNotesAdded [ alpha; beta ] [ alpha; beta; named ]) [ named ] "only the new one"
+                Expect.equal (releaseNotesAdded [ alpha ] [ rewritten ]) [ rewritten ] "same file, other words"
+
+            testCase "a file that is not one line of the form is refused by name"
+            <| fun () ->
+                for path, text in
+                    [
+                        "release-notes/1.md", ""
+                        "release-notes/1.md", "- 1 (next release): additive — a.\n- 2 (next release): none — b.\n"
+                        "release-notes/1.md", "- 1 (next release): minor — an unknown class.\n"
+                        "release-notes/1.md", "- 1 (next release): additive - a hyphen, not a dash.\n"
+                        "release-notes/1.md", "1 (next release): additive — no bullet.\n"
+                        "release-notes/1.txt", "- 1 (next release): additive — not markdown.\n"
+                    ] do
+                    match parseReleaseNote path text with
+                    | Ok n -> failtestf "accepted %A" n
+                    | Error e -> Expect.stringContains e path "names the file"
+
+            testCase "the committed notes are all notes, and the README is not read as one"
+            <| fun () ->
+                let folder = Path.Combine(repoRoot (), ReleaseNotesFolder)
+                Expect.isTrue (File.Exists(Path.Combine(folder, "README.md"))) "the folder states its format"
+
+                let refusals =
+                    Directory.GetFiles(folder, "*", SearchOption.AllDirectories)
+                    |> Array.map (fun p -> Path.GetRelativePath(repoRoot (), p).Replace('\\', '/'))
+                    |> Array.filter ((<>) (ReleaseNotesFolder + "/README.md"))
+                    |> Array.choose (fun p ->
+                        if not (isReleaseNote p) then
+                            Some(sprintf "%s is below a sub-folder; notes sit directly in the folder" p)
+                        else
+                            match parseReleaseNote p (File.ReadAllText(Path.Combine(repoRoot (), p))) with
+                            | Ok _ -> None
+                            | Error e -> Some e)
+
+                Expect.isEmpty refusals "every file is a note"
+
+            testCase "DRAFT-NOTES.md is closed: a note added there is moved to a file of its own"
+            <| fun () ->
+                let notes =
+                    linesOf (File.ReadAllText(Path.Combine(repoRoot (), "DRAFT-NOTES.md")))
+                    |> List.filter _.StartsWith("- ")
+
+                Expect.equal
+                    notes.Length
+                    426
+                    "the list holds the notes released up to 0.54.0 and takes no more; write `release-notes/<phase>.md` (release-notes/README.md)"
         ]
 
         testList "the committed CHANGELOG.md" [

@@ -34,6 +34,7 @@ let private forcingTable = [
         "docs/props.md"
         "src/ToolUp.Platform.Server/Server/Props.fs"
         "DRAFT-NOTES.md"
+        "release-notes/1234.md"
     ]
     "solution", [ "ToolUp.Forge.sln"; "tools/x.slnx" ], [ "docs/solution.md" ]
     "build-script",
@@ -138,6 +139,7 @@ let private selectOver (paths: string list) (declared: string list) =
         Graph = None
         Map = None
         Read = fun p -> Map.tryFind p files
+        Files = fun _ -> []
         ListsFile = "out/selection.lists"
         Command = "dotnet run --project Build.fsproj -- Select --base base0 --head head0 --out out/selection.json"
     }
@@ -228,6 +230,7 @@ let private mapOver (map: CoverageMap.Map) (age: float option) (paths: string li
                 FamilyProjects = [ residueProject ]
             }
         Read = fun p -> Map.tryFind p mapFiles
+        Files = fun _ -> []
         ListsFile = "out/selection.lists"
         Command = "Select --base base0 --head head0"
     }
@@ -316,6 +319,7 @@ let private graphOver (paths: string list) =
             }
         Map = None
         Read = fun p -> Map.tryFind p graphFiles
+        Files = fun _ -> []
         ListsFile = "out/selection.lists"
         Command = "Select --source graph"
     }
@@ -491,7 +495,7 @@ let tests =
                 let regs =
                     family
                     |> List.collect (fun (row, program) ->
-                        registrations (File.ReadAllText(Path.Combine(GateReconcileTests.repoRoot, program)))
+                        packRegistrations realRead (filesUnder GateReconcileTests.repoRoot) program
                         |> List.map (fun r -> row, r))
 
                 Expect.isGreaterThan regs.Length 900 "the registration parser read almost nothing"
@@ -504,6 +508,128 @@ let tests =
                     "the always-on list is registered once, in the approval pack"
 
                 Expect.exists regs (fun (_, r) -> r.Applied) "no applied (contract) entry was recognised"
+
+            testCase "a binding is a list by annotation, attribute, expression or name; a part of another is not"
+            <| fun () ->
+                Expect.equal
+                    (testBindings
+                        "module A.B\n\nlet helper = 1\nlet private hiddenTests = testList \"h\" []\nlet partTests =\n    testList \"p\" []\nlet tests =\n    testList \"all partTests2\" [ partTests ]\nlet cases x = testList x []\n[<Tests>]\nlet marked = build ()\nlet typed: Test = build ()\nlet sequenced =\n    // why\n    testSequenced (testList \"s\" [])\nlet lawTests =\n    let x = 1\n    testList \"l\" []\nlet count: int = 3\n")
+                    [ "tests"; "marked"; "typed"; "sequenced"; "lawTests" ]
+                    "the bindings were misread"
+
+            testCase
+                "a pack that discovers runs what its globs reach, less what Program.fs names or leaves to another pack"
+            <| fun () ->
+                let files =
+                    Map.ofList [
+                        "src/P.Tests/P.Tests.fsproj",
+                        "<Project>\n<PropertyGroup><Parts>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\\P.Tests.Part\\P.Tests.Part.fsproj'))</Parts></PropertyGroup>\n<ItemGroup>\n<Compile Include=\"Sub\\First.fs\" />\n<Compile Include=\"..\\Shared\\Linked.fs\" />\n<Compile Include=\"**\\*.fs\" Exclude=\"@(Compile);Program.fs;obj\\**\" />\n<Compile Remove=\"Sub\\Left.fs\" />\n</ItemGroup>\n</Project>\n"
+                        "src/P.Tests.Part/P.Tests.Part.fsproj",
+                        "<Project><ItemGroup><Compile Include=\"..\\P.Tests\\Sub\\Parts.fs\" /></ItemGroup></Project>"
+                        "src/P.Tests/Program.fs",
+                        "module P.Program\n\nlet private elsewhere = [ { Module = \"P.Borrowed\"; Pack = \"P.Part\" } ]\n\nlet private registeredTests =\n    testList \"P\" [\n        Contract.tests \"x\" create\n        Grouped.tests\n    ]\n    |> PackEntry.withDiscovered asm elsewhere\n"
+                        "src/P.Tests/Sub/First.fs", "module P.First\nlet tests = testList \"f\" []\n"
+                        "src/Shared/Linked.fs", "module P.Linked\nlet tests = testList \"k\" []\n"
+                        "src/P.Tests/Root.fs", "module P.Root\nlet tests = testList \"r\" []\n"
+                        "src/P.Tests/Sub/Grouped.fs", "module P.Grouped\nlet tests = testList \"g\" []\n"
+                        "src/P.Tests/Sub/Left.fs", "module P.Left\nlet tests = testList \"l\" []\n"
+                        "src/P.Tests/Sub/Parts.fs", "module P.Parts\nlet tests = testList \"p\" []\n"
+                        "src/P.Tests/Borrowed.fs", "module P.Borrowed\nlet tests = testList \"b\" []\n"
+                        "src/P.Tests/obj/Gen.fs", "module P.Gen\nlet tests = testList \"n\" []\n"
+                    ]
+
+                let read (p: string) = Map.tryFind p files
+
+                let under (dir: string) =
+                    files |> Map.toList |> List.map fst |> List.filter _.StartsWith(dir)
+
+                Expect.equal
+                    (packRegistrations read under "src/P.Tests/Program.fs"
+                     |> List.map (fun r -> r.ModuleRef + "." + r.Binding, r.Applied))
+                    [
+                        "Contract.tests", true
+                        "Grouped.tests", false
+                        "P.First.tests", false
+                        "P.Linked.tests", false
+                        "P.Root.tests", false
+                    ]
+                    "the lists were misread"
+
+                let graph =
+                    projectGraph read [ "src/P.Tests/P.Tests.fsproj"; "src/P.Tests.Part/P.Tests.Part.fsproj" ]
+
+                Expect.equal
+                    (ownersOf graph "src/P.Tests/Brand/New.fs")
+                    (set [ "src/P.Tests/P.Tests.fsproj" ])
+                    "a new file is the globbing project's"
+
+                Expect.equal
+                    (ownersOf graph "src/P.Tests/Sub/Parts.fs")
+                    (set [ "src/P.Tests.Part/P.Tests.Part.fsproj" ])
+                    "a file a part pack names is that pack's alone"
+
+            testCase "a module the Platform pack leaves to another pack has every list registered there"
+            <| fun () ->
+                let read = realRead
+                let files = filesUnder GateReconcileTests.repoRoot
+                let programs = realFamily () |> Map.ofList
+                let elsewhere = listsRunElsewhere ((read PlatformProgram).Value)
+                Expect.isNonEmpty elsewhere "the declaration was not read"
+
+                let sources =
+                    files PlatformTestRoot
+                    |> List.filter (fun f -> f.EndsWith ".fs")
+                    |> List.map (fun f -> (read f).Value)
+
+                let missing = [
+                    for m, pack in elsewhere do
+                        let registered =
+                            packRegistrations read files programs[pack] |> List.map _.Text |> set
+
+                        for text in sources do
+                            if modulesDefinedIn text |> List.tryHead = Some m then
+                                for b in testBindings text do
+                                    let entry = m.Substring(m.LastIndexOf '.' + 1) + "." + b
+
+                                    if not (registered.Contains entry) then
+                                        yield sprintf "%s is not registered in %s" entry pack
+                ]
+
+                Expect.isEmpty missing "a list neither pack runs"
+
+            testCase "no source is both globbed by the Platform pack and named by a part pack"
+            <| fun () ->
+                let read = realRead
+                let residue = PlatformTestRoot + "ToolUp.Platform.Tests.fsproj"
+                let platform = (projectFile read residue).Value
+
+                let partPacks =
+                    Directory.GetFiles(
+                        Path.Combine(GateReconcileTests.repoRoot, "src"),
+                        "ToolUp.Platform.Tests.*.fsproj",
+                        SearchOption.AllDirectories
+                    )
+                    |> Array.map (fun f -> Path.GetRelativePath(GateReconcileTests.repoRoot, f) |> normalise)
+                    |> Array.filter ((<>) residue)
+                    |> Array.toList
+
+                Expect.isGreaterThanOrEqual partPacks.Length 8 "the part packs and the support library were not found"
+                let graph = projectGraph read (residue :: partPacks)
+
+                let twice = [
+                    for p in partPacks do
+                        for f in graph[p].Items do
+                            if
+                                f.StartsWith PlatformTestRoot
+                                && not (platform.Items.Contains f)
+                                && (ownersOf graph f).Contains residue
+                            then
+                                yield sprintf "%s (%s)" f p
+                ]
+
+                Expect.isEmpty
+                    twice
+                    "ToolUp.Platform.Tests.fsproj does not read this part pack's project file, so its lists run twice"
 
             testCase "a test file only a part pack compiles selects that pack's list, on the real tree"
             <| fun () ->
@@ -524,6 +650,7 @@ let tests =
                         Graph = None
                         Map = None
                         Read = realRead
+                        Files = filesUnder GateReconcileTests.repoRoot
                         ListsFile = "out/selection.lists"
                         Command = "Select"
                     }
@@ -684,6 +811,7 @@ let tests =
                         Graph = None
                         Map = None
                         Read = read
+                        Files = filesUnder GateReconcileTests.repoRoot
                         ListsFile = "selection.lists"
                         Command = "Select --paths p"
                     }
@@ -809,18 +937,18 @@ let tests =
 
                 Expect.isFalse root.Forced "the composition root forced a graph selection"
 
-            testCase "a draft note is not an import: appending one forces nothing and the graph selects"
+            testCase "a release note is not an import: adding one forces nothing and the graph selects"
             <| fun () ->
                 let code = graphOver [ "src/Umbrella/Server/B1.fs" ]
-                let noted = graphOver [ "src/Umbrella/Server/B1.fs"; "DRAFT-NOTES.md" ]
-                Expect.isFalse noted.Forced (sprintf "a draft note forced the full lane: %A" noted.Fired)
-                Expect.isEmpty noted.Fired "a forcing rule fired on the draft note"
+                let noted = graphOver [ "src/Umbrella/Server/B1.fs"; "release-notes/1234.md" ]
+                Expect.isFalse noted.Forced (sprintf "a release note forced the full lane: %A" noted.Fired)
+                Expect.isEmpty noted.Fired "a forcing rule fired on the release note"
                 Expect.equal (selectedPacks noted) (selectedPacks code) "the note changed what the graph selects"
                 Expect.equal (skippedPacks noted) (skippedPacks code) "the note changed what the graph skips"
 
                 Expect.equal
                     (noted.Graph |> Option.map _.Unowned)
-                    (Some [ "DRAFT-NOTES.md" ])
+                    (Some [ "release-notes/1234.md" ])
                     "the note is an unowned path, which selects nothing"
 
                 Expect.isTrue
@@ -876,6 +1004,7 @@ let tests =
                             }
                         Map = None
                         Read = realRead
+                        Files = filesUnder GateReconcileTests.repoRoot
                         ListsFile = "selection.lists"
                         Command = "Select --source graph"
                     }
@@ -1077,6 +1206,7 @@ let tests =
                                 FamilyProjects = [ residueProject ]
                             }
                         Read = fun p -> Map.tryFind p mapFiles
+                        Files = fun _ -> []
                         ListsFile = "l"
                         Command = "c"
                     }
@@ -1274,6 +1404,7 @@ let tests =
                                 FamilyProjects = []
                             }
                         Read = fun p -> Map.tryFind p mapFiles
+                        Files = fun _ -> []
                         ListsFile = "selection.lists"
                         Command = "Select --base a --head b --out m.json"
                     }
@@ -1326,6 +1457,7 @@ let tests =
                                 FamilyProjects = []
                             }
                         Read = fun p -> Map.tryFind p mapFiles
+                        Files = fun _ -> []
                         ListsFile = "selection.lists"
                         Command = "Select --paths p.txt --out m.json"
                     }

@@ -521,6 +521,7 @@ let tests =
                         "README.md"
                         "CLAUDE.md"
                         "DRAFT-NOTES.md"
+                        "release-notes/1234.md"
                         "LICENSE"
                     ])
                     "documents and an inert file"
@@ -613,6 +614,7 @@ let tests =
                         Graph = None
                         Map = None
                         Read = fun p -> tryRead p
+                        Files = TestLane.Selection.filesUnder repoRoot
                         ListsFile = ""
                         Command = "census"
                     }

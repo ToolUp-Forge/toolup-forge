@@ -766,6 +766,7 @@ let main args =
                             Some(File.ReadAllText full)
                         else
                             None
+                Files = TestLane.Selection.filesUnder root
                 ListsFile = listsFile
                 Command =
                     "dotnet run --project Build.fsproj -- "
@@ -3929,7 +3930,6 @@ let main args =
     let mergeDrivers = [
         "toolup-members", "members", "ToolUp members-baseline three-way merge"
         "toolup-coverage", "coverage", "ToolUp coverage-baseline three-way merge"
-        "toolup-draftnote", "draftnote", "ToolUp append-only draft-note merge"
     ]
 
     /// The two absolute paths a registered command names: the quoted shell
@@ -4052,7 +4052,7 @@ let main args =
                 Trace.tracefn "  merge.%s.driver = %s" name command
 
             Trace.tracefn
-                "▶ Setup: the merge drivers are registered in this clone, to the primary checkout's script. Two branches that each ADD disjoint public members, or each append a draft-note line, now merge without a hand resolution; a disagreement no three-way rule can decide is still left as a conflict for a human.")
+                "▶ Setup: the merge drivers are registered in this clone, to the primary checkout's script. Two branches that each ADD disjoint public members now merge without a hand resolution; a disagreement no three-way rule can decide is still left as a conflict for a human.")
 
     // Warn-only: an unregistered driver is a clone's choice (git falls back
     // to its text merge), but one registered to a missing path turns every
@@ -4439,6 +4439,13 @@ let main args =
     // scorecard's stability row and the bump check read. It is for
     // reading ahead of a release; nothing commits it.
     //
+    // Each change writes its release note as a file of its own under
+    // `release-notes/`. A section lists the notes its interval added, read at
+    // the tag, so the render does not depend on the files still being in the
+    // working tree. The default therefore also removes the notes the newest
+    // tag carried, now folded into its section, and `--check` is red while
+    // one of them is still there; `--draft` lists the rest.
+    //
     // The diff per interval is the one VerifySemVerBump takes at a
     // release, read the same way: `git diff --name-only` between the two
     // tags names the baselines that MOVED, and only those are read on
@@ -4491,6 +4498,38 @@ let main args =
             |> Lines.ofOutput
             |> List.filter (fun p -> p.EndsWith ".md")
             |> Set.ofList
+
+        // The release notes among `paths`, each read by `readNote`. A file that
+        // is not a note stops the target: a section must not lose one silently.
+        let notesAmong (paths: string list) (readNote: string -> string) =
+            let notes =
+                paths
+                |> List.filter Changelog.isReleaseNote
+                |> List.map (fun p -> Changelog.parseReleaseNote p (readNote p))
+
+            match
+                notes
+                |> List.choose (function
+                    | Error e -> Some e
+                    | Ok _ -> None)
+            with
+            | [] -> notes |> List.choose Result.toOption
+            | malformed -> failwithf "Changelog: %s" (String.concat "; " malformed)
+
+        let notesAt (rev: string) =
+            notesAmong
+                (Git.read root [ "ls-tree"; "-r"; "--name-only"; rev; "--"; Changelog.ReleaseNotesFolder ]
+                 |> Lines.ofOutput)
+                (fun p -> Git.read root [ "show"; sprintf "%s:%s" rev p ])
+
+        let workingNotes () =
+            let folder = Path.Combine(root, Changelog.ReleaseNotesFolder)
+
+            notesAmong
+                (Directory.GetFiles folder
+                 |> Array.map (fun p -> Changelog.ReleaseNotesFolder + "/" + Path.GetFileName p)
+                 |> List.ofArray)
+                (fun p -> File.ReadAllText(Path.Combine(root, p)))
 
         // The migration docs a section may LINK are the ones in the
         // working tree — a doc a tag carried and a later commit deleted
@@ -4585,13 +4624,17 @@ let main args =
                     Changelog.Since = since
                     Changelog.Surface = surface
                     Changelog.MigrationDocs = docs
+                    Changelog.Notes =
+                        Changelog.releaseNotesAdded
+                            (since |> Option.map notesAt |> Option.defaultValue [])
+                            (notesAt tag)
                     Changelog.Groups = groupLinesAt tag
                 })
 
         // ── the draft: the declared version since the newest tag ──
         //
-        // `None` when there is no tag yet, or nothing moved since the
-        // newest one. Read only by `--draft`: the tracked file never
+        // `None` when there is no tag yet, or nothing moved and no note was
+        // written since the newest one. Read only by `--draft`: the tracked file never
         // carries it.
         let draft () =
             match List.tryLast tags with
@@ -4618,7 +4661,9 @@ let main args =
                         workingDocs
                         docsIntroduced
 
-                if List.isEmpty changed && Set.isEmpty docsIntroduced then
+                let notes = Changelog.releaseNotesAdded (notesAt newest) (workingNotes ())
+
+                if List.isEmpty changed && Set.isEmpty docsIntroduced && List.isEmpty notes then
                     None
                 else
                     let surface =
@@ -4642,6 +4687,7 @@ let main args =
                         Changelog.Since = Some newest
                         Changelog.Surface = surface
                         Changelog.MigrationDocs = docs
+                        Changelog.Notes = notes
                         Changelog.Groups =
                             match SdkManifest.loadVersionGroups root with
                             | Ok groups ->
@@ -4677,7 +4723,21 @@ let main args =
             let render =
                 "it is rendered on the release tag (the publish run's `changelog` artefact), or locally with `git fetch --tags` then `dotnet run --project Build.fsproj -- Changelog`; commit CHANGELOG.md"
 
+            // The working tree's notes a released section already holds.
+            let folded =
+                match List.tryLast tags with
+                | None -> []
+                | Some(newest, _) ->
+                    let released = notesAt newest
+                    workingNotes () |> List.filter (fun n -> List.contains n released)
+
             match checkOnly, existing with
+            | true, Some current when current = document && not (List.isEmpty folded) ->
+                failwithf
+                    "Changelog --check: CHANGELOG.md is current, and %d release note(s) it already holds are still in `%s/` (%s) — `dotnet run --project Build.fsproj -- Changelog` removes them; commit the removal with it."
+                    folded.Length
+                    Changelog.ReleaseNotesFolder
+                    (folded |> List.map _.Path |> String.concat ", ")
             | true, Some current when current = document ->
                 Trace.tracefn "▶ Changelog --check: CHANGELOG.md is current (%d release(s))." releases.Length
             | true, Some _ ->
@@ -4685,14 +4745,19 @@ let main args =
                     "Changelog --check: CHANGELOG.md is not the released render of this tree — %s. A section headed `unreleased` in it is the pre-release-render form; the render drops it."
                     render
             | true, None -> failwithf "Changelog --check: CHANGELOG.md is absent — %s." render
-            | false, Some current when current = document ->
-                Trace.tracefn "▶ Changelog: CHANGELOG.md unchanged (%d release(s))." releases.Length
             | false, _ ->
-                File.WriteAllText(outPath, document)
+                if existing <> Some document then
+                    File.WriteAllText(outPath, document)
+
+                for n in folded do
+                    File.Delete(Path.Combine(root, n.Path))
 
                 Trace.tracefn
-                    "▶ Changelog: CHANGELOG.md rendered (%d release(s)). Commit it with the release; `-- Changelog --draft` prints the unreleased section."
-                    releases.Length)
+                    "▶ Changelog: CHANGELOG.md %s (%d release(s)), and %d folded release note(s) removed from `%s/`. Commit both with the release; `-- Changelog --draft` prints the unreleased section."
+                    (if existing = Some document then "unchanged" else "rendered")
+                    releases.Length
+                    folded.Length
+                    Changelog.ReleaseNotesFolder)
 
     // ── The release-candidate channel and its soak gate ──
     //
@@ -5072,13 +5137,30 @@ let main args =
 
             let costs = Census.readSummary (File.ReadAllText log)
 
+            // `projectGraph` counts the sources a project names; a project that
+            // finds its sources by glob is counted over the ones it reaches.
+            let withGlobs (project: string, references: string list, lines: int) =
+                let read (relative: string) =
+                    Some(File.ReadAllText(Path.Combine(root, relative)))
+
+                match TestLane.Selection.projectFile read project with
+                | Some p when not p.CompileGlobs.IsEmpty ->
+                    project,
+                    references,
+                    TestLane.Selection.sourcesOf (TestLane.Selection.filesUnder root) p
+                    |> List.sumBy (fun f -> Seq.length (File.ReadLines(Path.Combine(root, f))))
+                | _ -> project, references, lines
+
             let census = {
                 TreeSha = (Git.read root [ "rev-parse"; "HEAD" ]).Trim()
                 Machine = Census.machine ()
                 MeasuredAt = System.DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
                 WallSeconds = result.Elapsed.TotalSeconds
                 Command = "dotnet " + String.concat " " (Census.buildArgs solution "<log>")
-                Projects = Census.assemble root costs (Census.projectGraph root (Gate.solutionProjects solutionText))
+                Projects =
+                    Census.projectGraph root (Gate.solutionProjects solutionText)
+                    |> List.map withGlobs
+                    |> Census.assemble root costs
             }
 
             File.WriteAllText(censusPath, Census.render census)

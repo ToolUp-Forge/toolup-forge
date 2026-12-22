@@ -67,12 +67,6 @@
              whose reader loads its exclusions record. -->
         <Compile Include="..\..\SampleGate.fs" Link="SampleGate.fs" />
         <Compile Include="SampleGateTests.fs" />
-        <!-- The conformance-pack coverage gate. Pure file
-             scanning over the checkout (api-baselines, the Contracts
-             directory, the `.fs` tree), so it belongs beside the other
-             build-time gates rather than in the runtime Platform pack. -->
-        <Compile Include="ConformanceCoverage.fs" />
-        <Compile Include="ConformanceCoverageTests.fs" />
         <!-- The unregistered-[<Tests>]-list guard, source-linked from
              ToolUp.Platform.Tests so there is one implementation. -->
         <Compile Include="..\ToolUp.Platform.Tests\Support\TestRegistrationGuard.fs" Link="Support\TestRegistrationGuard.fs" />
@@ -92,6 +86,13 @@
         <Compile Include="..\ToolUp.Platform.Tests\Support\CoverageMap.fs" Link="Support\CoverageMap.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Support\TestLane.fs" Link="Support\TestLane.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Support\TestLaneFilter.fs" Link="Support\TestLaneFilter.fs" />
+        <!-- The conformance-pack coverage gate. Pure file
+             scanning over the checkout (api-baselines, the Contracts
+             directory, the `.fs` tree), so it belongs beside the other
+             build-time gates rather than in the runtime Platform pack. After
+             TestLane.fs, which reads the lists a pack discovers. -->
+        <Compile Include="ConformanceCoverage.fs" />
+        <Compile Include="ConformanceCoverageTests.fs" />
         <Compile Include="..\..\GateManifest.fs" Link="GateManifest.fs" />
         <Compile Include="..\..\VerifyGate.fs" Link="VerifyGate.fs" />
         <Compile Include="VerifyGateTests.fs" />

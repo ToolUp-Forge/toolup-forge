@@ -297,7 +297,6 @@ module Lists =
     /// each of these opens.
     let proseNames = [
         "Platform/ToolUp.Platform.Tests.InProcess.AuditEventRegistryTests.tests"
-        "Platform/ToolUp.Platform.Tests.InProcess.BaselineMergeDriverTests.tests"
         "Platform/ToolUp.Platform.Tests.InProcess.ConfigReferenceTests.tests"
         "Platform/ToolUp.Platform.Tests.InProcess.CrossRuntimeFederationConformanceTests.tests"
         "Platform/ToolUp.Platform.Tests.InProcess.SparseIndexCompositionTests.tests"
@@ -480,11 +479,13 @@ module Selection =
 
     type Firing = { Rule: string; Path: string }
 
-    /// One entry of the Platform pack's registered list, as `Program.fs`
-    /// spells it.
+    /// One list a Platform-family pack runs: an entry of its `Program.fs`, as
+    /// spelled there, or a list the pack discovers.
     type Registration = {
         /// The entry's head, e.g. `LocalFileStorageTests.tests`.
         Text: string
+        /// The module as `Program.fs` spells it, or fully qualified when the
+        /// list was discovered.
         ModuleRef: string
         Binding: string
         /// Called with arguments (a contract pack instantiated per
@@ -555,6 +556,9 @@ module Selection =
         Map: MapInputs option
         /// A repository-relative path to its text, `None` when absent.
         Read: string -> string option
+        /// The files under a repository-relative directory, for a pack whose
+        /// project finds its sources by glob.
+        Files: string -> string list
         ListsFile: string
         Command: string
     }
@@ -596,6 +600,19 @@ module Selection =
             p.Substring 2
         else
             p
+
+    /// The files on disk under the repository-relative `dir` of the checkout at
+    /// `root`, build output aside: what `Inputs.Files` is for a real tree.
+    let filesUnder (root: string) (dir: string) : string list =
+        let full = IO.Path.Combine(root, dir)
+
+        if not (IO.Directory.Exists full) then
+            []
+        else
+            IO.Directory.EnumerateFiles(full, "*", IO.SearchOption.AllDirectories)
+            |> Seq.map (fun f -> IO.Path.GetRelativePath(root, f) |> normalise)
+            |> Seq.filter (fun f -> not (f.Contains "/bin/" || f.Contains "/obj/"))
+            |> Seq.toList
 
     let private under (prefix: string) (path: string) =
         path.StartsWith(prefix, StringComparison.Ordinal)
@@ -897,19 +914,42 @@ module Selection =
     // ─── The graph source ───────────────────────────────────────────────
 
     /// A project file as the graph source reads it: the files its items
-    /// name, the directories its wildcard items cover, and the project
-    /// files it references. Repository-relative, forward slashes.
+    /// name, the sources its `Compile` globs reach, the directories its other
+    /// wildcard items cover, and the project files it references.
+    /// Repository-relative, forward slashes.
     type ProjectFile = {
         Path: string
         /// The project file's directory, with a trailing `/`.
         Dir: string
         Items: Set<string>
+        /// The `Compile` items that are globs.
+        CompileGlobs: string list
+        /// What the globs leave out: the `Exclude` and `Remove` patterns, and
+        /// the files named by a project whose text this one reads (the
+        /// Platform pack leaves out what a part pack names).
+        CompileLeftOut: string list
         ItemDirs: string list
         References: string list
     }
 
     let private itemPattern =
         Regex(@"<(Compile|None|Content|EmbeddedResource|ProjectReference)\b[^>]*?\bInclude=""([^""]+)""")
+
+    let private leftOutPattern =
+        Regex(@"<Compile\b[^>]*?\b(?:Exclude|Remove)=""([^""]+)""")
+
+    let private readProjectPattern =
+        Regex(@"ReadAllText\('\$\(MSBuildThisFileDirectory\)([^']+proj)'\)")
+
+    /// Does the MSBuild glob `pattern` match `path`?
+    let private globMatches (pattern: string) (path: string) =
+        if not (pattern.Contains '*') then
+            pattern = path
+        else
+            let body =
+                Regex.Escape(pattern).Replace(@"\*\*/", "\u0001").Replace(@"\*\*", ".*").Replace(@"\*", "[^/]*")
+
+            Regex.IsMatch(path, "^" + body.Replace("\u0001", "(?:.*/)?") + "$")
 
     /// `relative` resolved against the repository-relative directory `dir`
     /// (`..` and `.` segments folded).
@@ -930,7 +970,7 @@ module Selection =
     /// The project file at `path`, `None` when it cannot be read. An item
     /// spelled with an MSBuild property is not followed: the forcing rules
     /// cover the imports that define one.
-    let projectFile (read: string -> string option) (path: string) : ProjectFile option =
+    let rec projectFile (read: string -> string option) (path: string) : ProjectFile option =
         read path
         |> Option.map (fun text ->
             let dir =
@@ -940,14 +980,16 @@ module Selection =
 
             let items = [
                 for m in itemPattern.Matches text do
-                    let value = m.Groups[2].Value
-
-                    if not (value.Contains "$(") then
-                        yield m.Groups[1].Value, value
+                    for value in m.Groups[2].Value.Split(';') do
+                        if value <> "" && not (value.Contains "$(") then
+                            yield m.Groups[1].Value, value
             ]
 
             let isWild (s: string) = s.Contains "*" || s.Contains "%("
             let files = items |> List.filter (fun (kind, _) -> kind <> "ProjectReference")
+
+            let wildCompile, wildOther =
+                files |> List.filter (snd >> isWild) |> List.partition (fst >> (=) "Compile")
 
             {
                 Path = path
@@ -957,9 +999,19 @@ module Selection =
                     |> List.filter (snd >> isWild >> not)
                     |> List.map (snd >> resolvePath dir)
                     |> set
+                CompileGlobs = wildCompile |> List.map (snd >> resolvePath dir)
+                CompileLeftOut = [
+                    for m in leftOutPattern.Matches text do
+                        for value in m.Groups[1].Value.Split(';') do
+                            if value <> "" && not (value.Contains "@(" || value.Contains "$(") then
+                                yield resolvePath dir value
+                    for m in readProjectPattern.Matches text do
+                        match projectFile read (resolvePath dir m.Groups[1].Value) with
+                        | Some other -> yield! other.Items
+                        | None -> ()
+                ]
                 ItemDirs =
-                    files
-                    |> List.filter (snd >> isWild)
+                    wildOther
                     |> List.map (fun (_, glob) ->
                         let g = glob.Replace('\\', '/')
                         let first = g.IndexOfAny [| '*'; '%' |]
@@ -971,6 +1023,186 @@ module Selection =
                     |> List.filter (fun (kind, _) -> kind = "ProjectReference")
                     |> List.map (snd >> resolvePath dir)
             })
+
+    /// Does `project` compile or hold `path`, by naming it or by a `Compile`
+    /// glob that reaches it?
+    let private holds (project: ProjectFile) (path: string) =
+        project.Items.Contains path
+        || (project.CompileGlobs |> List.exists (fun g -> globMatches g path)
+            && not (project.CompileLeftOut |> List.exists (fun g -> globMatches g path)))
+
+    /// The F# sources `project` compiles: those it names and those its globs
+    /// reach among `files` (the files under a repository-relative directory).
+    let sourcesOf (files: string -> string list) (project: ProjectFile) : string list =
+        let named = project.Items |> Set.toList
+
+        let globbed =
+            if project.CompileGlobs.IsEmpty then
+                []
+            else
+                files project.Dir |> List.filter (holds project)
+
+        named @ globbed |> List.filter (fun f -> ext f = ".fs") |> List.distinct
+
+    // ─── The lists a pack discovers ─────────────────────────────────────
+
+    /// The call that makes a pack find its own lists, in its `Program.fs`.
+    [<Literal>]
+    let DiscoveryCall = "PackEntry.withDiscovered"
+
+    let private elsewherePattern =
+        Regex(@"Module\s*=\s*""([^""]+)""\s*;?\s*Pack\s*=\s*""([^""]+)""")
+
+    /// The modules a discovering pack compiles whose lists another pack runs,
+    /// each with that pack's row, as its `Program.fs` declares them.
+    let listsRunElsewhere (programText: string) : (string * string) list = [
+        for m in elsewherePattern.Matches programText -> m.Groups[1].Value, m.Groups[2].Value
+    ]
+
+    let private topBinding =
+        Regex(@"^(?:\[<Tests>\]\s*)?let\s+([a-z]\w*)\s*(?::\s*([\w.]+)\s*)?=\s*(.*)$")
+
+    let private testExpression =
+        Regex(
+            @"^(?:Expecto\.(?:Tests\.)?)?(?:[pf]?testList|[pf]?testCase|testSequenced)\w*\b|^[A-Z][\w.]*\.\w*[tT]ests\b"
+        )
+
+    let private stringLiteral = Regex(@"""(?:[^""\\]|\\.)*""")
+
+    /// The source's lines with string contents and `//` comments removed.
+    let private codeLines (text: string) =
+        text.Split('\n')
+        |> Array.map (fun l -> (stringLiteral.Replace(l, "\"\"") |> stripComment).TrimEnd())
+
+    let private qualifiedName = Regex(@"\b([A-Z]\w*\.[a-z]\w*)\b")
+
+    /// The test lists a source binds at the top level of its module, as the
+    /// pack's discovery sees them: public, without parameters, and part of no
+    /// other list in the file. F# infers a binding's type and text does not
+    /// show it, so a binding is taken for a list by its annotation (`: Test`),
+    /// its `[<Tests>]` attribute, the expression it starts with, or a name
+    /// ending in `tests`. The pack itself is red when this reading and its
+    /// discovery differ, so a list this misses gets an annotation.
+    let testBindings (text: string) : string list =
+        let lines = codeLines text
+
+        let nextCode i =
+            lines
+            |> Array.skip (i + 1)
+            |> Array.tryFind (fun l -> l.Trim() <> "")
+            |> Option.map _.Trim()
+            |> Option.defaultValue ""
+
+        let attributed i =
+            startsWith "[<Tests>]" lines[i]
+            || (i > 0 && (lines[i - 1].Trim() = "[<Tests>]"))
+
+        let found = [
+            for i in 0 .. lines.Length - 1 do
+                let m = topBinding.Match lines[i]
+
+                if m.Success then
+                    let name, annotation = m.Groups[1].Value, m.Groups[2].Value
+
+                    let expression =
+                        if m.Groups[3].Value = "" then
+                            nextCode i
+                        else
+                            m.Groups[3].Value
+
+                    if
+                        annotation = "Test"
+                        || annotation = "Expecto.Test"
+                        || (annotation = ""
+                            && (attributed i
+                                || testExpression.IsMatch expression
+                                || name.EndsWith("tests", StringComparison.OrdinalIgnoreCase)))
+                    then
+                        yield i, name
+        ]
+
+        found
+        |> List.filter (fun (i, name) ->
+            let used = Regex(@"(?<![\w.])" + Regex.Escape name + @"\b(?!\s*[:=])")
+
+            not (lines |> Array.indexed |> Array.exists (fun (j, l) -> j <> i && used.IsMatch l)))
+        |> List.map snd
+
+    /// The lists the pack whose `Program.fs` is `program` finds for itself: those
+    /// of the sources its project compiles, less what `Program.fs` names or
+    /// leaves to another pack and what another source builds its own list from. Empty when the pack does not discover. `files`
+    /// lists the files under a repository-relative directory.
+    let discoveredRegistrations
+        (read: string -> string option)
+        (files: string -> string list)
+        (program: string)
+        : Registration list =
+        let text = read program |> Option.defaultValue ""
+
+        if not (text.Contains DiscoveryCall) then
+            []
+        else
+            let dir = program.Substring(0, program.LastIndexOf '/' + 1)
+            let project = dir + fileName (dir.TrimEnd '/') + ".fsproj"
+
+            let sources =
+                projectFile read project
+                |> Option.map (sourcesOf files)
+                |> Option.defaultValue []
+                |> List.filter ((<>) program)
+
+            let elsewhere = listsRunElsewhere text |> List.map fst |> set
+            let named = registrations text |> List.filter (_.Applied >> not)
+
+            let isNamed (qualified: string) =
+                named
+                |> List.exists (fun r ->
+                    qualified = r.Text || qualified.EndsWith("." + r.Text, StringComparison.Ordinal))
+
+            let texts = sources |> List.map (fun f -> f, read f |> Option.defaultValue "")
+
+            // `Module.binding` as code spells it, with the files that do.
+            let usedIn =
+                [
+                    for file, text in texts do
+                        for line in codeLines text do
+                            for m in qualifiedName.Matches line -> m.Groups[1].Value, file
+                ]
+                |> List.groupBy fst
+                |> List.map (fun (name, files) -> name, files |> List.map snd |> set)
+                |> Map.ofList
+
+            let usedElsewhere (file: string) (name: string) =
+                usedIn.TryFind name
+                |> Option.exists (fun files -> not (Set.isEmpty (Set.remove file files)))
+
+            [
+                for file, text in texts do
+                    match modulesDefinedIn text with
+                    | m :: _ when not (elsewhere.Contains m) ->
+                        for binding in testBindings text do
+                            let name = m.Substring(m.LastIndexOf '.' + 1) + "." + binding
+
+                            if not (isNamed (m + "." + binding) || usedElsewhere file name) then
+                                yield {
+                                    Text = name
+                                    ModuleRef = m
+                                    Binding = binding
+                                    Applied = false
+                                }
+                    | _ -> ()
+            ]
+            |> List.sortBy (fun r -> r.ModuleRef, r.Binding)
+
+    /// Every list the pack whose `Program.fs` is `program` runs: its entries,
+    /// then what it discovers.
+    let packRegistrations
+        (read: string -> string option)
+        (files: string -> string list)
+        (program: string)
+        : Registration list =
+        registrations (read program |> Option.defaultValue "")
+        @ discoveredRegistrations read files program
 
     /// Every project reachable from `roots` through project references.
     let projectGraph (read: string -> string option) (roots: string list) : Map<string, ProjectFile> =
@@ -1001,8 +1233,8 @@ module Selection =
 
         walk Set.empty [ project ]
 
-    /// The projects a changed path belongs to: those whose items name it;
-    /// failing that, those whose wildcard items cover it; failing that, the
+    /// The projects a changed path belongs to: those that compile or name it;
+    /// failing that, those whose other wildcard items cover it; failing that, the
     /// project whose directory holds it most closely. A source compiled from
     /// another project's directory (a server part's file under the umbrella's
     /// folder, a test file a part's pack compiles from the residue's) is the
@@ -1010,7 +1242,7 @@ module Selection =
     let ownersOf (graph: Map<string, ProjectFile>) (path: string) : Set<string> =
         let files = graph |> Map.toList |> List.map snd
 
-        match files |> List.filter (fun f -> f.Items.Contains path) with
+        match files |> List.filter (fun f -> holds f path) with
         | _ :: _ as named -> named |> List.map _.Path |> set
         | [] ->
             match
@@ -1050,8 +1282,7 @@ module Selection =
         let regs =
             family
             |> List.collect (fun (row, program) ->
-                registrations (inputs.Read program |> Option.defaultValue "")
-                |> List.map (fun r -> row, r))
+                packRegistrations inputs.Read inputs.Files program |> List.map (fun r -> row, r))
 
         let unitOf (row: string) (name: string) = row + "/" + name
 
@@ -1064,10 +1295,15 @@ module Selection =
             q = r.ModuleRef || q.EndsWith("." + r.ModuleRef, StringComparison.Ordinal)
 
         // A name given as a registered binding: the full name, or the
-        // spelling `Program.fs` uses.
+        // spelling `Program.fs` uses; a discovered list by any qualification
+        // of its module.
         let matchesBinding (name: string) (r: Registration) =
+            let full = r.ModuleRef + "." + r.Binding
+
             not r.Applied
-            && (name = r.Text || name.EndsWith("." + r.Text, StringComparison.Ordinal))
+            && (name = full
+                || name.EndsWith("." + full, StringComparison.Ordinal)
+                || (name.Contains '.' && full.EndsWith("." + name, StringComparison.Ordinal)))
 
         let byBinding (name: string) =
             regs |> List.filter (snd >> matchesBinding name)

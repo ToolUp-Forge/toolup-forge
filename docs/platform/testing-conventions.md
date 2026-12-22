@@ -397,8 +397,8 @@ lane. The measurements the lane was sized from, and the share of past reds it wo
 ## The `prose` lane: a change to the documents, in minutes
 
 `TOOLUP_TEST_LANE=prose` runs what a commit that changes only forge's prose can turn red, and nothing else. The
-paths it covers are `GateManifest.proseCovers`: `docs/**` and the root `README.md`, `CHANGELOG.md`, `CLAUDE.md`,
-`CONTRIBUTING.md`, `SECURITY.md` and `DRAFT-NOTES.md`. `samples/**` is not one, because the `Samples` leg builds
+paths it covers are `GateManifest.proseCovers`: `docs/**`, `release-notes/**` and the root `README.md`,
+`CHANGELOG.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `SECURITY.md` and `DRAFT-NOTES.md`. `samples/**` is not one, because the `Samples` leg builds
 every sample from it.
 
 ```powershell
@@ -413,7 +413,7 @@ What it runs:
    `Platform.Remoting` run only their lists in `TestLane.Lists.proseNames`, selected the way the `affected` lane
    selects: the generated-reference checks (`AuditEventRegistryTests`, `ConfigReferenceTests`,
    `TrustBoundaryTests`), the cross-runtime drivers under `docs/interplatform/cross-runtime/`, the RAG API reference
-   (`SparseIndexCompositionTests`), the draft-notes ledger (`BaselineMergeDriverTests`) and the publication-boundary
+   (`SparseIndexCompositionTests`) and the publication-boundary
    sweep (`OpenCoreVocabularyNeutralityTests`), which reads every file it reads in the full lane.
 
 **It refuses a change it does not cover.** Before any row runs, `VerifyAll` reads the change since the merge base
@@ -648,8 +648,23 @@ The rules for a new list or a new test file:
   file's symbols reaches what that file reaches. A `[<Tests>]`-bearing file used by a file of a later pack moves to
   that pack. A file without bindings that two packs use is compiled by both. A list that reaches the umbrella or a
   companion built on it stays in the residue.
-- **Register it in its pack's `Program.fs`.** The registration guard sweeps that pack's assembly, so a list
-  registered in the wrong member is red in the right one.
+- **In the residue, `ToolUp.Platform.Tests`, a new test file is the whole change.** The project file finds sources by
+  glob and `Program.fs` finds the lists they hold (`PackEntry.withDiscovered`): every public `Test` value the assembly
+  has, in name order, that is not part of another. So write the file, bind its list at the top level of its module
+  (`let tests = testList …`), and touch neither shared file. Two changes that each add a test file have no file in
+  common. Three cases do need a row, and the comments beside the rows say so:
+  - a source **another** file uses is named in the project file, above the glob, because F# compiles in order;
+  - a list that must share a lock with others, or a contract applied to arguments in `Program.fs`, is named there. Bind
+    a contract in the file that tests the implementation instead (`let tests = IWidgetContract.tests "MyWidget" create`)
+    and nothing is named;
+  - a test file compiled here only for its fixtures, whose lists another pack runs, is in `runElsewhere`.
+- **In a part pack, name the file in its project and the list in its `Program.fs`.** The residue's glob leaves out every
+  source a part pack's project file names, so the lists run once. The registration guard sweeps the part pack's
+  assembly, so a list registered in the wrong member is red in the right one.
+- **Name or annotate a list so that text shows it is one.** The affected-lane selector reads the residue's lists off the
+  sources, before anything is built: a binding annotated `: Test`, attributed `[<Tests>]`, starting with a `testList`
+  expression, or named `…tests`. The `discovered lists` case is red when that reading and the pack's own discovery
+  differ, and names the binding.
 - **An `open` of a part the file does not use does not compile** in a pack that does not reference the part. Remove
   it: the partition removed every such open it exposed.
 - **Internals.** A member that reads a part's internals needs that part to grant `InternalsVisibleTo` to the member's
@@ -660,7 +675,7 @@ The map of every list to its pack, with the reach that placed it:
 
 ## `[<Tests>]` alone does not run a test list — register it (Phase 722)
 
-These packs do **not** use Expecto's `[<Tests>]` auto-discovery. Each `Program.fs` calls `runTestsWithCLIArgs` over an explicitly-enumerated list, so the attribute is decoration: a new `[<Tests>]`-attributed binding that is not appended to that list **compiles, is attributed exactly like every other, and silently never runs** — and the pack reports its usual green with a total nobody reads as suspicious. Phase 634 hit this: its first full-pack run reported `7,045 passed / 0 failed` having executed none of its seven new cases, and it was caught only by probing `--list-tests`. **So: append every new list to the pack's own list in `Program.fs`, and confirm with `--list-tests` (or the run's case count) before trusting a green.** A filtered run is worse, not better — Expecto's `--filter` joins the test path with `.` and reports `Success!` when it matched nothing.
+`ToolUp.Platform.Tests` finds its own lists, attributed or not (above), and carries this guard as a check on that. Every other pack registers: these packs do **not** use Expecto's `[<Tests>]` auto-discovery. Each `Program.fs` calls `runTestsWithCLIArgs` over an explicitly-enumerated list, so the attribute is decoration: a new `[<Tests>]`-attributed binding that is not appended to that list **compiles, is attributed exactly like every other, and silently never runs** — and the pack reports its usual green with a total nobody reads as suspicious. Phase 634 hit this: its first full-pack run reported `7,045 passed / 0 failed` having executed none of its seven new cases, and it was caught only by probing `--list-tests`. **So: append every new list to the pack's own list in `Program.fs`, and confirm with `--list-tests` (or the run's case count) before trusting a green.** A filtered run is worse, not better — Expecto's `--filter` joins the test path with `.` and reports `Success!` when it matched nothing.
 
 Since Phase 722 the omission is loud rather than silent. Every pack with this shape appends `TestRegistrationGuard` (source-linked from `src/ToolUp.Platform.Tests/Support/TestRegistrationGuard.fs`) to its own list:
 
@@ -738,7 +753,7 @@ selection policy for this repository, and until then nothing reads its manifest 
   Platform list by its label or by the binding a member's `Program.fs` registers; a bare binding is placed in the member
   that registers it, a bare label in the residue). A list in another pack runs anyway, because that pack runs whole.
 - **diffed** — every Platform-family list whose defining test file is in the diff, read off the members'
-  registrations and the module the file defines. A new test file's lists are in by construction. An edited test file
+  registrations (for the residue, the lists it discovers) and the module the file defines. A new test file's lists are in by construction. An edited test file
   re-runs whole.
 - **derived** — every Platform-family list whose recorded run executed a changed source, read off the coverage map
   (below). A change to a source a pack's start-up executed keeps that pack whole (`<row>/*`), except a test source:
@@ -820,8 +835,8 @@ Under a forcing rule the lists file holds `*`, so the Platform pack keeps every 
 pinned in both directions in `ToolUp.Platform.Build.Tests/AffectedLaneTests.fs`. A rule added without a pinned row
 fails that pack.
 
-**The Platform pack's `Program.fs` is deliberately NOT a forcing path.** Every change that adds a list touches it,
-and the registration guard runs in every lane. The cost: a registration added without its test file changing is not
+**A family pack's `Program.fs` is deliberately NOT a forcing path.** Every change that adds a list to a part pack
+touches one, and the registration guard runs in every lane. The cost: a registration added without its test file changing is not
 diffed. Declare it.
 
 **The legs follow the diff.** The `ClientTier` leg runs only when client-tier code moved. Samples builds every sample in every
@@ -1339,9 +1354,9 @@ The emitted manifest is UTF-8 without a BOM and contains no JSON `null` values:
 
 ### Documents changes in the selected lane
 
-When any changed path matches a narrower lane's `covers` in the rendered `gate-reads.json` record — for `prose`, `docs/**` and the root `CHANGELOG.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `DRAFT-NOTES.md`, `README.md`, and `SECURITY.md` — the selector adds every unit declared in that lane's `units` with `"source": "lane"`:
+When any changed path matches a narrower lane's `covers` in the rendered `gate-reads.json` record — for `prose`, `docs/**`, `release-notes/**` and the root `CHANGELOG.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `DRAFT-NOTES.md`, `README.md`, and `SECURITY.md` — the selector adds every unit declared in that lane's `units` with `"source": "lane"`:
 
-- Qualified Platform-family lists (`<row>/<binding>`) are added to `units` and `lists` and removed from `skipped` (the seven document-reading lists across `Platform` and `Platform.Remoting`).
+- Qualified Platform-family lists (`<row>/<binding>`) are added to `units` and `lists` and removed from `skipped` (the six document-reading lists across `Platform` and `Platform.Remoting`).
 - Pack rows are added as `<pack>/*` (`Platform.Build/*`), keeping them out of `graph.skipped` under `--source graph` as well as in the default source.
 - Leg rows are recorded as `leg/<row>` (`leg/FuaranOneVersionPerFamily`); `VerifySelected` ignores `leg/` prefixes when filtering Expecto packs and runs `FuaranOneVersionPerFamily` because `GateManifest.fs` includes it in `affected` (`readingLanes`).
 

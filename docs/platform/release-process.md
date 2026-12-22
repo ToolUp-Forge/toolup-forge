@@ -117,19 +117,22 @@ The trigger block is tag-only plus manual dispatch, and the Build test pack lint
 [`CHANGELOG.md`](../../CHANGELOG.md) is generated (`dotnet run --project Build.fsproj -- Changelog`)
 from the release tags, each tag's API baselines and the migration notes under `docs/migrations/`. The
 tracked file holds the **released** sections only, and it changes once per release, never per change.
-A change that moves a public surface regenerates its baselines and appends its line to
-[`DRAFT-NOTES.md`](../../DRAFT-NOTES.md); it does not touch `CHANGELOG.md`. When every such change
+A change that moves a public surface regenerates its baselines and adds its release note as one file under
+[`release-notes/`](../../release-notes/README.md); it does not touch `CHANGELOG.md`. When every such change
 regenerated the file, two of them landing concurrently always conflicted in the same unreleased section,
 and a text merge of a generated file is the one resolution that can silently drop a side.
 
-**A draft note goes in `DRAFT-NOTES.md`, never in `Directory.Build.props` (Phase 1210).** The props are
-imported by every project, so the affected lane's `msbuild-import` rule runs every test for any change to
-them, and rightly: the project graph cannot see past an import. Kept there, a one-line note put almost
-every versioned change on the full lane. The props keep the `<Version>` itself, which is a real build
-input; the note is prose and lives beside the changelog, append-only, merged by the `toolup-draftnote`
-driver `Setup` registers. Why not the changelog's own draft: the tracked file holds released sections
-only, and `Changelog --check` refuses anything else. The move and its replay:
-[`docs/migrations/1210-draft-note-ledger.md`](../migrations/1210-draft-note-ledger.md).
+**A release note is a file of its own: `release-notes/<phase>.md`, one line.** Two changes that each write one have
+no file in common, so they never wait for each other or merge. The render puts the notes a release adds, word for
+word, in that release's section, ahead of the surface movement, and the `Changelog` run that writes the section
+removes their files. It reads them at the tag, so the section renders the same after they are gone. They are listed
+by the number their file name starts with, then by name; not by when they landed, which a shallow clone cannot say
+and a merge can tie.
+
+A note goes neither in `Directory.Build.props` nor in the list of `DRAFT-NOTES.md`. The props are imported by every
+project, so the affected lane's `msbuild-import` rule runs every test for any change to them, and rightly: the
+project graph cannot see past an import. The props keep the `<Version>` itself, which is a real build input.
+`DRAFT-NOTES.md` was the notes' home up to 0.54.0, one appended line per change, and is closed.
 
 The render is the same function wherever it runs, so where it runs is a matter of having the inputs:
 
@@ -137,24 +140,26 @@ The render is the same function wherever it runs, so where it runs is a matter o
   `changelog` artefact. The section it adds for the tag is the section the draft showed, under the tag's
   date.
 - **After the run**, carry it to `main` in one commit. Download the artefact, or render it locally; both
-  give the same bytes, because both read the same tags, baselines and notes:
+  give the same bytes, because both read the same tags, baselines and notes. The local run also removes the
+  release-note files the tag carried, which the artefact alone does not do:
 
   ```powershell
   git fetch --tags
   git checkout main
   git pull --ff-only
-  dotnet run --project Build.fsproj -- Changelog          # adds the new release's section
-  dotnet run --project Build.fsproj -- Changelog --check  # exit 0: the file is the released render
-  git add CHANGELOG.md
+  dotnet run --project Build.fsproj -- Changelog          # adds the new release's section, removes the notes it folded in
+  dotnet run --project Build.fsproj -- Changelog --check  # exit 0: the file is the released render, and no folded note is left
+  git add CHANGELOG.md release-notes
   git commit -s -m "docs(changelog): render vX.Y.Z"
   ```
 
 - **Ahead of a release**, `dotnet run --project Build.fsproj -- Changelog --draft` prints the unreleased
-  section (the declared `<Version>`'s movement since the newest tag, over the working tree) to stdout and
-  writes nothing.
+  section (the notes written and the declared `<Version>`'s movement since the newest tag, over the working tree)
+  to stdout and writes nothing.
 
-`--check` exits 1 when the committed file is not the released render of the tree, which between a tag and
-its follow-up commit is expected: the new section exists only once the tag does.
+`--check` exits 1 when the committed file is not the released render of the tree, or when a note a release already
+folded is still in `release-notes/`. Between a tag and its
+follow-up commit a red check is expected: the new section exists only once the tag does.
 
 ## Cutting a release candidate
 
