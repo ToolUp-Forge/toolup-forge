@@ -63,7 +63,6 @@
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\ColumnMatcherTests.fs" Link="InProcess\ColumnMatcherTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\ColumnMappingTests.fs" Link="InProcess\ColumnMappingTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\DerivedColumnEvalTests.fs" Link="InProcess\DerivedColumnEvalTests.fs" />
-        <Compile Include="..\ToolUp.Platform.Tests\InProcess\ExperimentSubstrateTests.fs" Link="InProcess\ExperimentSubstrateTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\WorkflowEngineTests.fs" Link="InProcess\WorkflowEngineTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\MarkdownRendererTests.fs" Link="InProcess\MarkdownRendererTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\HtmlRendererTests.fs" Link="InProcess\HtmlRendererTests.fs" />
@@ -164,8 +163,6 @@
         <ProjectReference Include="..\AuthProviders\OidcClient\OidcClient.fsproj" />
         <ProjectReference Include="..\ToolUp.AuthProviders.Oidc.Shared\ToolUp.AuthProviders.Oidc.Shared.fsproj" />
         <ProjectReference Include="..\ToolUp.BrandKit\ToolUp.BrandKit.fsproj" />
-        <ProjectReference Include="..\ToolUp.Experiments.Core\ToolUp.Experiments.Core.fsproj" />
-        <ProjectReference Include="..\ToolUp.Experiments.Server\ToolUp.Experiments.Server.fsproj" />
         <ProjectReference Include="..\ToolUp.Facts.Core\ToolUp.Facts.Core.fsproj" />
         <ProjectReference Include="..\ToolUp.Facts.Presentation\ToolUp.Facts.Presentation.fsproj" />
         <ProjectReference Include="..\ToolUp.Facts.Shared\ToolUp.Facts.Shared.fsproj" />

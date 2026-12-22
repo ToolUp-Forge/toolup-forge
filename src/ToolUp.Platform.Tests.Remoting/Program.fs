@@ -21,7 +21,6 @@ let private registeredTests =
         ColumnMatcherTests.tests
         ColumnMappingTests.tests
         DerivedColumnEvalTests.tests
-        ExperimentSubstrateTests.tests
         WorkflowEngineTests.tests
         ClientBrandLiftTests.tests
         CellProvenanceTests.tests
