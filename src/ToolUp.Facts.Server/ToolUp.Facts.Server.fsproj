@@ -33,6 +33,7 @@
          census sketch, cache eviction) rather than only through timings. -->
     <ItemGroup>
         <InternalsVisibleTo Include="ToolUp.Platform.Tests" />
+        <InternalsVisibleTo Include="ToolUp.FactStores.Tests" />
     </ItemGroup>
     <ItemGroup>
         <Compile Include="Server\FactsAuditEvents.fs" />

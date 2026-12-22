@@ -5811,7 +5811,7 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
         for token, builder in bound do
             yield! resolveTarget (sprintf "modelledFacts.backend %s" token) builder
 
-            if not (returnsApp builder) then
+            if not (heldByCompanion builder || returnsApp builder) then
                 sprintf
                     "modelledFacts.backend %s: %A is not a builder returning the application"
                     token

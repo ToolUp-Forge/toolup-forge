@@ -57,232 +57,8 @@ open ToolUp.Platform.Config
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Tests.KernelFixtures
-
-// ─── Fixtures ────────────────────────────────────────────────────────
-
-let private t0 = DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc)
-
-let private newScope () = "team-" + Guid.NewGuid().ToString("N")
-
-let private metric (id: string) (rollUp: RollUp option) : MetricDefinition = {
-    ToolUp.Platform.Tests.KernelFixtures.metric id id "count" "count" "" with
-        Direction = HigherIsBetter
-        RollUp = rollUp
-}
-
-let private products: SubjectDefinition = {
-    Id = "products"
-    Name = "Products"
-    Levels = [ "brand"; "sku" ]
-    Calendar = None
-}
-
-let private registry: IMetricRegistry =
-    MetricRegistry.build [
-        {
-            MetricRegistration.Module = "sales"
-            Definition = metric "revenue" (Some(Additive(DecimalText.ofDecimal 0.01m)))
-        }
-        {
-            MetricRegistration.Module = "sales"
-            Definition = metric "segment" None
-        }
-    ] [
-        {
-            SubjectRegistration.Module = "sales"
-            Definition = products
-        }
-    ]
-
-let private skuTable (history: FactTableHistoryMode) : FactTableDefinition = {
-    Id = "sku-sales"
-    SchemaVersion = 1
-    Hierarchy = "products"
-    Level = "sku"
-    Columns = [
-        FactTableDefinition.column "revenue" FactTableValueShape.Scalar
-        {
-            (FactTableDefinition.column "segment" FactTableValueShape.Categorical) with
-                Disclosure = Some FactTableDisclosure.Internal
-        }
-    ]
-    PeriodGrain = FactTablePeriodGrain.Month
-    ProducingOperation = "sales-rollup"
-    RefreshCadence = TimeSpan.FromDays 1.0
-    HistoryMode = history
-    Disclosure = FactTableDisclosure.Surfaceable
-    Requirement = FactTableRequirement.Optional
-}
-
-let private tablesFor (history: FactTableHistoryMode) (destination: string) : IFactTableRegistry =
-    FactTableRegistry.build [
-        {
-            FactTableRegistration.Module = "sales"
-            Definition = skuTable history
-        }
-    ] [ BindFactTable("sku-sales", destination) ]
-
-let private september: TemporalExtent =
-    period
-        (DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc))
-        (DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc))
-        (Some "2026-09")
-
-let private row (brand: string) (sku: string) (revenue: decimal) : FactTableRow = {
-    Subject = [ brand; sku ]
-    Period = september
-    Values = Map.ofList [ "revenue", scalar revenue; "segment", Categorical "core" ]
-}
-
-/// A population with ties (the ranking's tiebreak is load-bearing) across
-/// ten brands.
-let private population (n: int) : FactTableRow list = [
-    for i in 1..n -> row (sprintf "brand-%02d" (i % 10)) (sprintf "sku-%06d" i) (decimal ((i * 37) % 97))
-]
-
-/// A clock that moves one second per reading.
-let private tickingClock () : unit -> DateTime =
-    let ticks = ref 0
-
-    fun () ->
-        ticks.Value <- ticks.Value + 1
-        t0.AddSeconds(float ticks.Value)
-
-type private World = {
-    Writer: IFactTableWriter
-    /// The composed store — the delegated decorator, or the plain store.
-    Store: IFactStore
-    /// The store under the decorator — what the fact tier actually holds.
-    Inner: IFactStore
-    Delegated: DelegatedFactStore option
-    Events: IEventStore
-    Storage: IBlobStorage
-    Scope: ResolvedScope
-}
-
-let private plainWorldOver (storage: IBlobStorage) (history: FactTableHistoryMode) : World =
-    let clock = tickingClock ()
-    let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
-
-    let store =
-        BlobFactStore.createWithRegistryAndClock storage events (Some registry) clock
-
-    {
-        Writer =
-            DefaultFactTableWriter.createWithClock
-                store
-                storage
-                events
-                (tablesFor history DefaultFactTableWriter.Destination)
-                (Some registry)
-                clock
-        Store = store
-        Inner = store
-        Delegated = None
-        Events = events
-        Storage = storage
-        Scope = TestScope.resolved (newScope ())
-    }
-
-let private plainWorld (history: FactTableHistoryMode) : World =
-    plainWorldOver (InMemoryBlobStorage() :> IBlobStorage) history
-
-let private delegatedWorldOver (storage: IBlobStorage) (history: FactTableHistoryMode) (refresh: bool) : World =
-    let clock = tickingClock ()
-    let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
-
-    let inner =
-        BlobFactStore.createWithRegistryAndClock storage events (Some registry) clock
-
-    let tables = tablesFor history DelegateFact.Destination
-
-    let delegates =
-        match DelegateFacts.resolve tables (Some registry) [ "sku-sales" ] with
-        | Ok ds -> ds
-        | Error e -> failtestf "resolve: %s" e
-
-    let delegated =
-        DelegatedFactStore.create inner storage delegates (Some registry) clock
-
-    let composed = delegated :> IFactStore
-
-    {
-        Writer =
-            DelegatedFactStore.writer
-                None
-                storage
-                events
-                tables
-                (Some registry)
-                delegates
-                (fun () -> if refresh then Some composed else None)
-                clock
-        Store = composed
-        Inner = inner
-        Delegated = Some delegated
-        Events = events
-        Storage = storage
-        Scope = TestScope.resolved (newScope ())
-    }
-
-let private delegatedWorldWith (history: FactTableHistoryMode) (refresh: bool) : World =
-    delegatedWorldOver (InMemoryBlobStorage() :> IBlobStorage) history refresh
-
-let private delegatedWorld (history: FactTableHistoryMode) = delegatedWorldWith history true
-
-/// Open, stage (in batches) and commit.
-let private commit (w: World) (rows: FactTableRow list) : string * FactTableCommit =
-    let opened =
-        match w.Writer.OpenRun(w.Scope, "sku-sales") |> Async.RunSynchronously with
-        | Ok r -> r
-        | Error e -> failtestf "open: %s" (FactTableWriteError.describe e)
-
-    for batch in rows |> List.chunkBySize 10_000 do
-        match w.Writer.WriteRows(w.Scope, opened.RunId, batch) |> Async.RunSynchronously with
-        | Ok _ -> ()
-        | Error e -> failtestf "write: %s" (FactTableWriteError.describe e)
-
-    match w.Writer.Commit(w.Scope, opened.RunId) |> Async.RunSynchronously with
-    | Ok c -> opened.RunId, c
-    | Error e -> failtestf "commit: %s" (FactTableWriteError.describe e)
-
-let private top (w: World) (k: int) (configure: PopulationQuery -> PopulationQuery) : PopulationResult =
-    let q =
-        {
-            PopulationQuery.create (MetricRef "revenue") "products" with
-                TopK = k
-                Ordering = Descending
-        }
-        |> configure
-
-    match w.Store.QueryPopulation(w.Scope, q) |> Async.RunSynchronously with
-    | Ok r -> r
-    | Error e -> failtestf "population: %s" (FactStoreError.describe e)
-
-let private point (w: World) (metricId: string) (path: string list) : Fact list =
-    w.Store.Query(w.Scope, FactQuery.forSubjectMetric { Hierarchy = "products"; Path = path } (MetricRef metricId))
-    |> TestScope.ok
-    |> Async.RunSynchronously
-
-/// Every fact the fact tier holds for a metric at the sku level (history
-/// included) — asked of the INNER store, so nothing is minted by asking.
-let private held (w: World) (metricId: string) : Fact list =
-    w.Inner.Query(
-        w.Scope,
-        {
-            FactQuery.all with
-                Metric = Some(MetricRef metricId)
-                IncludeSuperseded = true
-        }
-    )
-    |> TestScope.ok
-    |> Async.RunSynchronously
-    |> List.filter (fun f -> f.Subject.Path.Length = 2)
-
-let private valueOf (f: Fact) =
-    match f.Value with
-    | Scalar d -> DecimalText.toDecimal d
-    | other -> failtestf "expected a scalar, got %A" other
+open ToolUp.Platform.Narrative
+open ToolUp.Platform.Tests.InProcess.DelegateFactHarness
 
 // ─── 1. Equivalence ──────────────────────────────────────────────────
 
@@ -950,17 +726,6 @@ let private walkTests =
     ]
 
 // ─── 7. Composition ──────────────────────────────────────────────────
-
-let private enabledApp () = {
-    ServerApp.empty with
-        Config = {
-            ServerConfig.defaults with
-                Stores = {
-                    ServerConfig.defaults.Stores with
-                        FactStore = FeatureMode.Enabled
-                }
-        }
-}
 
 let private compositionTests =
     testList "composition" [
@@ -2276,8 +2041,6 @@ let private readFaultTests =
 
 // ─── 12. A fact the store cannot chain ───────────────────────────────
 
-open ToolUp.Platform.Narrative
-
 /// The inner store with some of its facts put off their lineage, as a
 /// PostgreSQL row whose lineage key is damaged or misfiled reads: each
 /// still reads by id, and its chain answers empty. A chain read of a
@@ -2306,47 +2069,6 @@ type private OffLineage(inner: IFactStore) =
 
         member _.QueryPopulation(scope, q) = inner.QueryPopulation(scope, q)
 
-/// The delegated decorator over `inner`, in `scopeId`, writing its tables to
-/// `storage`.
-let private delegatedOver
-    (inner: IFactStore)
-    (storage: IBlobStorage)
-    (events: IEventStore)
-    (clock: unit -> DateTime)
-    (history: FactTableHistoryMode)
-    (scopeId: string)
-    : World =
-    let tables = tablesFor history DelegateFact.Destination
-
-    let delegates =
-        match DelegateFacts.resolve tables (Some registry) [ "sku-sales" ] with
-        | Ok ds -> ds
-        | Error e -> failtestf "resolve: %s" e
-
-    let delegated =
-        DelegatedFactStore.create inner storage delegates (Some registry) clock
-
-    let composed = delegated :> IFactStore
-
-    {
-        Writer =
-            DelegatedFactStore.writer
-                None
-                storage
-                events
-                tables
-                (Some registry)
-                delegates
-                (fun () -> Some composed)
-                clock
-        Store = composed
-        Inner = inner
-        Delegated = Some delegated
-        Events = events
-        Storage = storage
-        Scope = TestScope.resolved scopeId
-    }
-
 /// A delegated world whose inner store can put a fact off its lineage:
 /// `Inner` is that store, so it is the same fact tier without the
 /// decorator.
@@ -2359,72 +2081,6 @@ let private pairedWorld (history: FactTableHistoryMode) : World * OffLineage =
         OffLineage(BlobFactStore.createWithRegistryAndClock storage events (Some registry) clock)
 
     delegatedOver offLineage storage events clock history (newScope ()), offLineage
-
-let private visitsDraft (store: string) (value: decimal) : FactDraft = {
-    Subject = {
-        Hierarchy = "stores"
-        Path = [ store ]
-    }
-    Metric = MetricRef "visits"
-    Value = scalar value
-    Period = september
-    Method = HumanAsserted "analyst"
-    Evidence = {
-        ResultRef = None
-        InputHashes = []
-        TriggerRef = None
-    }
-    Confidence = None
-    Disclosure = Surfaceable
-}
-
-let private assertedIn (store: IFactStore) (scope: ResolvedScope) (draft: FactDraft) : Fact =
-    match store.Assert(scope, draft) |> Async.RunSynchronously with
-    | Ok fact -> fact
-    | Error e -> failtestf "assert: %s" (FactStoreError.describe e)
-
-/// The ids of a fact's supersession chain, or the fault reading it.
-let private chainOf (store: IFactStore) (scope: ResolvedScope) (factId: string) =
-    store.QuerySupersessionChain(scope, factId)
-    |> Async.RunSynchronously
-    |> Result.map (List.map _.FactId)
-
-/// What the narrative grounding gate makes of one citation of `factId`
-/// stating `stated`, read through `store`: `Ok ()` when it grounds, else
-/// the reasons it is refused.
-let private groundingOf (store: IFactStore) (events: IEventStore) (scope: ResolvedScope) (factId: string) stated =
-    let issuer =
-        { new IGroundingCertificateIssuer with
-            member _.Issue(_, _, _, _) = async { return failwith "no certificate is issued here" }
-        }
-
-    let gate =
-        FactNarrativeGroundingGate.create store (FactDisclosureGate.create store events) None [] issuer
-
-    let document: NarrativeDocument = {
-        Title = "Summary"
-        Subtitle = None
-        Sections = [
-            {
-                Id = "summary"
-                Heading = "Summary"
-                Subheading = None
-                Elements = [
-                    NarrativeElement.Paragraph [ InlineSpan.Metric("Figure", stated, Some factId) ]
-                ]
-            }
-        ]
-        Provenance = None
-        Lang = None
-        CanonicalUrl = None
-    }
-
-    match
-        gate.Check(scope, "reader", FactNarrativePublication, document)
-        |> Async.RunSynchronously
-    with
-    | Grounded _ -> Ok()
-    | Ungrounded offences -> Error(offences |> List.map _.Reason)
 
 /// The stated form of a fact's value, as the gate renders it without a
 /// registry.
@@ -2632,211 +2288,6 @@ let private unchainableTests =
         }
     ]
 
-// ─── 13. The migration task behind the delegated store ───────────────
-
-/// A composition of the fact tier over the in-memory blob store, with
-/// `knobs` applied after the fact tier, the delegated tables and the
-/// migration task composed.
-let private migrationComposition (knobs: ServerApp -> ServerApp) (delegated: bool) =
-    let storage = InMemoryBlobStorage() :> IBlobStorage
-    let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
-
-    let app =
-        enabledApp ()
-        |> FactsCompose.withOptions FactsComposeOptions.defaults
-        |> knobs
-        |> (if delegated then
-                FactsCompose.withOptions {
-                    FactsComposeOptions.defaults with
-                        DelegateFacts = [ "sku-sales" ]
-                }
-            else
-                id)
-        |> ToolUp.FactStores.Postgres.FactStoreMigrationCompose.withFactsMigrateTask
-
-    let services = ServiceCollection() :> IServiceCollection
-    services.AddSingleton<IBlobStorage>(storage) |> ignore
-    services.AddSingleton<IEventStore>(events) |> ignore
-    services.AddSingleton<IMetricRegistry>(registry) |> ignore
-
-    services.AddSingleton<IFactTableRegistry>(tablesFor FactTableHistoryMode.AppendByRun DelegateFact.Destination)
-    |> ignore
-
-    match ServerApp.serviceConfig app with
-    | Some configure -> configure services |> ignore
-    | None -> failtest "the fact tier must be registered"
-
-    services.BuildServiceProvider() :> IServiceProvider, storage, events
-
-let private migrate (sp: IServiceProvider) (args: string list) =
-    ToolUp.FactStores.Postgres.FactsMigrateTask.runComposed sp args
-    |> Async.RunSynchronously
-
-let private migrationTests =
-    testList "facts-migrate behind the delegated store" [
-        test "over the blob store only, --ids moves the blob store's ids and says no PostgreSQL store is composed" {
-            let sp, _, _ = migrationComposition id true
-            Expect.isTrue (sp.GetRequiredService<IFactStore>() :? DelegatedFactStore) "the store is decorated"
-            let text, code = migrate sp [ "--scope"; newScope (); "--ids" ]
-            Expect.equal code 0 text
-            Expect.stringContains text "no Postgres fact store is composed" "it says so"
-        }
-
-        test "a PostgreSQL store composed and then replaced is named, and nothing runs as if it had looked" {
-            let replacement =
-                BlobFactStore.create (InMemoryBlobStorage()) (InMemoryEventStore.InMemoryEventStore())
-
-            let sp, _, _ =
-                migrationComposition
-                    (ToolUp.FactStores.Postgres.PostgresFactStoreCompose.withPostgresFactStore
-                        "Host=unreachable.invalid;Database=none"
-                        ToolUp.FactStores.Postgres.PostgresFactStoreOptions.defaults
-                     >> FactsCompose.withOptions {
-                         FactsComposeOptions.defaults with
-                             StoreImplementation = Some(FactStoreReplacement.create "test" (fun _ -> replacement))
-                     })
-                    true
-
-            for args in [ [ "--dry-run" ]; [ "--ids" ]; [ "--ids"; "--dry-run" ]; [] ] do
-                let text, code = migrate sp ([ "--scope"; newScope () ] @ args)
-                Expect.equal code 2 (sprintf "%A: %s" args text)
-
-                Expect.stringContains
-                    text
-                    "does not serve facts from it"
-                    (sprintf "%A names the composed store it could not reach" args)
-        }
-    ]
-
-// ─── 14. Live: delegated tables over the PostgreSQL store ────────────
-
-[<Literal>]
-let private LiveTable = "toolup_facts_delegated"
-
-let private liveOptions: ToolUp.FactStores.Postgres.PostgresFactStoreOptions = {
-    ToolUp.FactStores.Postgres.PostgresFactStoreOptions.defaults with
-        Table = LiveTable
-}
-
-let private liveTests (conn: string) =
-    let dataSource = Npgsql.NpgsqlDataSource.Create conn
-
-    let rowsIn (scopeId: string) =
-        use cmd =
-            dataSource.CreateCommand(sprintf "SELECT count(*) FROM %s WHERE scope = @scope" LiveTable)
-
-        cmd.Parameters.AddWithValue("scope", scopeId) |> ignore
-        cmd.ExecuteScalar() :?> int64
-
-    let composed (delegated: bool) =
-        migrationComposition
-            (ToolUp.FactStores.Postgres.PostgresFactStoreCompose.withPostgresFactStore conn liveOptions)
-            delegated
-
-    let seed (storage: IBlobStorage) (events: IEventStore) (scopeId: string) =
-        let source: IFactStore = BlobFactStore.create storage events
-
-        match
-            source.AssertBatch(
-                TestScope.resolved scopeId,
-                [ for i in 1..12 -> visitsDraft (sprintf "store-%02d" i) (decimal i) ]
-            )
-            |> Async.RunSynchronously
-        with
-        | Ok _ -> ()
-        | Error e -> failtestf "seed: %s" (FactStoreError.describe e)
-
-    // The report with its scope and its audit record's id taken out.
-    let normalised (scopeId: string) (text: string) =
-        Text.RegularExpressions.Regex.Replace(text.Replace(scopeId, "<scope>"), ", audit record [0-9a-fA-F-]+", "")
-
-    testList "live over PostgreSQL" [
-        test "a row off its lineage is not answered as current with delegated tables composed" {
-            let clock = tickingClock ()
-            let storage = InMemoryBlobStorage() :> IBlobStorage
-            let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
-
-            let inner =
-                ToolUp.FactStores.Postgres.PostgresFactStore.createWithDataSource
-                    dataSource
-                    liveOptions
-                    events
-                    (Some registry)
-                    clock
-                :> IFactStore
-
-            let w =
-                delegatedOver inner storage events clock FactTableHistoryMode.AppendByRun (newScope ())
-
-            commit w [ row "acme" "a1" 10m ] |> ignore
-            let damaged = assertedIn w.Store w.Scope (visitsDraft "south" 5m)
-
-            use cmd =
-                dataSource.CreateCommand(
-                    sprintf "UPDATE %s SET lineage_hash = 'misfiled' WHERE scope = @scope AND fact_id = @id" LiveTable
-                )
-
-            cmd.Parameters.AddWithValue("scope", w.Scope.ScopeId) |> ignore
-            cmd.Parameters.AddWithValue("id", damaged.FactId) |> ignore
-            Expect.equal (cmd.ExecuteNonQuery()) 1 "the row is put off its lineage"
-
-            Expect.equal (chainOf w.Inner w.Scope damaged.FactId) (Ok []) "the store alone chains it to nothing"
-            Expect.equal (chainOf w.Store w.Scope damaged.FactId) (Ok []) "and so does the delegated store"
-
-            Expect.equal
-                (groundingOf w.Store w.Events w.Scope damaged.FactId "5")
-                (groundingOf w.Inner w.Events w.Scope damaged.FactId "5")
-                "the verdict is the store's own"
-
-            Expect.equal
-                (groundingOf w.Store w.Events w.Scope damaged.FactId "5")
-                (Error [ UnresolvedReference damaged.FactId ])
-                "a refusal"
-        }
-
-        test "the migration task reads, and moves, the PostgreSQL rows of a host that delegates tables" {
-            let runOver (delegated: bool) =
-                let sp, storage, events = composed delegated
-                let scopeId = newScope ()
-                seed storage events scopeId
-
-                let dry, dryCode = migrate sp [ "--scope"; scopeId; "--dry-run" ]
-                let rowsAfterDry = rowsIn scopeId
-                let real, realCode = migrate sp [ "--scope"; scopeId ]
-                let ids, idsCode = migrate sp [ "--scope"; scopeId; "--ids"; "--dry-run" ]
-
-                (normalised scopeId dry, dryCode),
-                rowsAfterDry,
-                (normalised scopeId real, realCode),
-                rowsIn scopeId,
-                (normalised scopeId ids, idsCode)
-
-            let (dry, dryCode), rowsAfterDry, (real, realCode), rows, (ids, idsCode) =
-                runOver true
-
-            Expect.equal dryCode 0 dry
-            Expect.stringContains dry "would migrate" "the dry run reads the source and the table"
-            Expect.equal rowsAfterDry 0L "and writes nothing"
-            Expect.equal realCode 0 real
-            Expect.stringContains real "verified" "the real run copies and verifies"
-            Expect.equal rows 12L "every fact is a row"
-            Expect.equal idsCode 0 ids
-            Expect.stringContains ids "postgres" "the id migration reaches the table"
-            Expect.isFalse (ids.Contains "no Postgres fact store is composed") "and does not say it is absent"
-
-            Expect.equal
-                (runOver true)
-                (runOver false)
-                "the same reports and rows as the same host without delegated tables"
-        }
-    ]
-
-let private liveDelegatedTests =
-    match Environment.GetEnvironmentVariable "TOOLUP_TEST_POSTGRES" with
-    | null
-    | "" -> testList "live over PostgreSQL" [ ptestCase "skipped — TOOLUP_TEST_POSTGRES not set" <| fun _ -> () ]
-    | conn -> liveTests conn
-
 // ─── The coverage a head records ─────────────────────────────────────
 
 /// Rewrite a delegated table's head as the release before the period index
@@ -2982,47 +2433,6 @@ let private coverageTests =
         }
     ]
 
-// ─── A store replaced after what decorates it ────────────────────────
-//
-// `withOptions` composes a replacement before the decorations of the same
-// call, and a later call composes over the earlier one. A replacement in a
-// later call would remove the decorated store from under the delegated
-// tables and the coverage narrative, so the delegate writer would keep
-// writing where no read looks. It is refused, naming what it would discard;
-// the replacement first, then the decorations, composes and reads as before.
-
-/// The composition's registrations over a substrate, the way the platform
-/// hands them over: the app's own contributions applied to a collection that
-/// already holds the storage, the events and the registries.
-let private providerOf (storage: IBlobStorage) (events: IEventStore) (app: ServerApp) : IServiceProvider =
-    let services = ServiceCollection() :> IServiceCollection
-    services.AddSingleton<IBlobStorage>(storage) |> ignore
-    services.AddSingleton<IEventStore>(events) |> ignore
-    services.AddSingleton<IMetricRegistry>(registry) |> ignore
-
-    services.AddSingleton<IFactTableRegistry>(tablesFor FactTableHistoryMode.Replace DelegateFact.Destination)
-    |> ignore
-
-    services.AddSingleton<ILogger>(ConsoleLogger.ConsoleLogger() :> ILogger)
-    |> ignore
-
-    match ServerApp.serviceConfig app with
-    | Some configure -> configure services |> ignore
-    | None -> failtest "the composition registers nothing"
-
-    services.BuildServiceProvider() :> IServiceProvider
-
-/// The world a composed provider serves: its writer and its store.
-let private composedWorld (storage: IBlobStorage) (events: IEventStore) (inner: IFactStore) (sp: IServiceProvider) = {
-    Writer = sp.GetRequiredService<IFactTableWriter>()
-    Store = sp.GetRequiredService<IFactStore>()
-    Inner = inner
-    Delegated = ServiceComposition.tryService<DelegatedFactStore> sp
-    Events = events
-    Storage = storage
-    Scope = TestScope.resolved (newScope ())
-}
-
 /// The refusal `compose` raises when its registrations are applied; a
 /// composition that is not refused is published to and read back, and the
 /// failure says what the read returned.
@@ -3049,28 +2459,11 @@ let private refusalOf (compose: IFactStore -> ServerApp) : CompositionRefusal =
 
         failtestf "composed without a refusal; the published table read back %d of 50 rows" (top w 3 id).Stats.FactCount
 
-let private delegating (tables: string list) =
-    FactsCompose.withOptions {
-        FactsComposeOptions.defaults with
-            DelegateFacts = tables
-    }
-
 let private replacingWith (backend: string) (store: IFactStore) =
     FactsCompose.withOptions {
         FactsComposeOptions.defaults with
             StoreImplementation = Some(FactStoreReplacement.create backend (fun _ -> store))
     }
-
-let private expectReplacementRefused (refusal: CompositionRefusal) (names: string list) =
-    match refusal with
-    | CompositionRefusal.InvalidDeclaration(builder, reason) ->
-        Expect.equal builder "FactsComposeOptions.StoreImplementation" "the replacement is the field refused"
-
-        for name in names do
-            Expect.stringContains reason name "the refusal names what the replacement would discard"
-
-        Expect.stringContains reason "before" "and the order that works"
-    | other -> failtestf "expected the replacement refused, got %A" other
 
 /// A composition in the working order: published, read back whole, through
 /// the composed store and through the walks a coherence sweep reads.
@@ -3379,76 +2772,6 @@ let private delegationTwiceTests =
 
 #warnon "44"
 
-/// The PostgreSQL companion's composer in both orders, live. One Pending case
-/// without `TOOLUP_TEST_POSTGRES`, never Failed.
-let private livePostgresReplacementOrderTests =
-    let name = "a store replaced after what decorates it, over PostgreSQL (live)"
-
-    match Environment.GetEnvironmentVariable "TOOLUP_TEST_POSTGRES" with
-    | null
-    | "" -> testList name [ ptestCase "skipped — TOOLUP_TEST_POSTGRES not set" <| fun _ -> () ]
-    | conn ->
-        let options = {
-            ToolUp.FactStores.Postgres.PostgresFactStoreOptions.defaults with
-                Table = "toolup_facts_delegate_order"
-        }
-
-        let withPostgres =
-            ToolUp.FactStores.Postgres.PostgresFactStoreCompose.withPostgresFactStore conn options
-
-        testList name [
-            test "the root's delegation, then the composer, is refused before any connection" {
-                let storage = InMemoryBlobStorage() :> IBlobStorage
-                let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
-
-                let refused =
-                    try
-                        enabledApp ()
-                        |> delegating [ "sku-sales" ]
-                        |> withPostgres
-                        |> providerOf storage events
-                        |> fun sp ->
-                            let w = composedWorld storage events (sp.GetRequiredService<IFactStore>()) sp
-                            commit w (population 50) |> ignore
-
-                            failtestf
-                                "composed without a refusal; the published table read back %d of 50 rows"
-                                (top w 3 id).Stats.FactCount
-                    with CompositionRefused refusal ->
-                        refusal
-
-                expectReplacementRefused refused [ "sku-sales"; "withPostgresFactStore" ]
-            }
-
-            test "the composer, then the root's delegation, publishes and reads back from PostgreSQL" {
-                let storage = InMemoryBlobStorage() :> IBlobStorage
-                let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
-
-                let sp =
-                    enabledApp ()
-                    |> withPostgres
-                    |> delegating [ "sku-sales" ]
-                    |> providerOf storage events
-
-                let w = composedWorld storage events (sp.GetRequiredService<IFactStore>()) sp
-                let _, c = commit w (population 50)
-                Expect.equal c.FactsWritten 0 "the delegate writer holds the table"
-                Expect.equal (top w 3 id).Stats.FactCount 50 "the composed store reads what was published"
-
-                Expect.equal
-                    (top
-                        {
-                            w with
-                                Store = sp.GetRequiredService<IDelegatedFactWalks>() :> IFactStore
-                        }
-                        3
-                        id)
-                        .Stats.FactCount
-                    50
-                    "the store a coherence sweep reads is the composed one"
-            }
-        ]
-
 let tests =
     testList "Phase 889 — delegate facts" [
         contractTests
@@ -3469,10 +2792,7 @@ let tests =
         taintIndexContractTests
         taintIndexTests
         unchainableTests
-        migrationTests
-        liveDelegatedTests
         coverageTests
         replacementOrderTests
-        livePostgresReplacementOrderTests
         delegationTwiceTests
     ]
