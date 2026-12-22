@@ -371,8 +371,10 @@ and the test pack asserts each one binds it.
   subject at a recent `t` walked the scope's 20,000 rows in each part (about
   550 buffers each, for one fact and no successor) through the span index;
   bound once, the subject index and the transaction-time index answer it in a
-  few pages. A read with no filter, or at an early `t`, still reads what its
-  answer holds.
+  few pages. The full-history listing (`IncludeSuperseded`) binds it once for
+  the same reason: one subject's history walked the same 20,000 rows, and now
+  reads one row in four pages. A read with no filter, or at an early `t`, still
+  reads what its answer holds.
 - **Batches are all-or-nothing.** A malformed batch is refused before any
   write, naming offenders by position (the `BlobFactStore` message); a
   storage failure rolls the whole batch back.

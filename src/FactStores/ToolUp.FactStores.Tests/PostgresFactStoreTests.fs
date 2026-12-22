@@ -3400,16 +3400,25 @@ let private liveTests (conn: string) =
                 let table = TestTable + "_unseen_subject"
                 let! scope = unseenScope table
 
-                // The as-of read of one subject, as the store builds it for a
-                // query naming a subject and no metric: the subject's clauses
+                // A read of one subject, as the store builds it for a query
+                // naming a subject and no metric: the subject's clauses
                 // follow each `f.as_of_ticks <= @t`, where the row filter
                 // puts them.
-                let read =
-                    (Sql.scopeBoundStatements table |> List.find _.Contains("UNION ALL"))
-                        .Replace(
-                            "f.as_of_ticks <= @t",
-                            "f.as_of_ticks <= @t AND f.hierarchy = @hierarchy AND f.path = @path"
-                        )
+                let ofSubject (statement: string) =
+                    statement.Replace(
+                        "f.as_of_ticks <= @t",
+                        "f.as_of_ticks <= @t AND f.hierarchy = @hierarchy AND f.path = @path"
+                    )
+
+                let asOf, history =
+                    match
+                        Sql.scopeBoundStatements table
+                        |> List.filter _.Contains("f.as_of_ticks <= @t")
+                        |> List.partition _.Contains("UNION ALL")
+                    with
+                    | [ asOf ], [ history ] -> ofSubject asOf, ofSubject history
+                    | asOf, history ->
+                        failwithf "%d as-of reads and %d history reads, not one of each" asOf.Length history.Length
 
                 let bind (cmd: NpgsqlCommand) =
                     cmd.Parameters.AddWithValue("t", 1000L) |> ignore
@@ -3417,12 +3426,16 @@ let private liveTests (conn: string) =
                     cmd.Parameters.AddWithValue("path", [| "s7" |]) |> ignore
 
                 let parts =
-                    match read.Split("UNION ALL") with
-                    | [| heads; earlier |] -> [ "heads at the instant", heads; "versions superseded after it", earlier ]
+                    match asOf.Split("UNION ALL") with
+                    | [| heads; earlier |] -> [
+                        "heads at the instant", heads
+                        "versions superseded after it", earlier
+                        "full history", history
+                      ]
                     | split -> failwithf "the as-of read has %d parts, not 2" split.Length
 
-                // Both parts are measured before either is judged, so a
-                // failure shows each part's plan.
+                // Every part is measured before any is judged, so a failure
+                // shows each part's plan.
                 let! measured =
                     parts
                     |> List.map (fun (part, sql) -> async {
@@ -3432,10 +3445,11 @@ let private liveTests (conn: string) =
                     })
                     |> Async.Sequential
 
-                let! whole = explainBound dataSource scope read bind
-                use doc = JsonDocument.Parse whole
-                let answered = planCount (doc.RootElement[0].GetProperty "Plan") "Actual Rows"
-                Expect.equal answered 1L "the subject's one fact is visible at the instant"
+                for name, read in [ "as-of read", asOf; "full history", history ] do
+                    let! whole = explainBound dataSource scope read bind
+                    use doc = JsonDocument.Parse whole
+                    let answered = planCount (doc.RootElement[0].GetProperty "Plan") "Actual Rows"
+                    Expect.equal answered 1L (name + ": the subject's one fact, written by the instant")
 
                 for part, rows, sequential, pages in measured do
                     Expect.isFalse sequential (part + ": no sequential scan")
