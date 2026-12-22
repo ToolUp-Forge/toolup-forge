@@ -1,4 +1,4 @@
-module ToolUp.Platform.Tests.InProcess.ExperimentSubstrateTests
+module ToolUp.Experiments.Tests.ExperimentSubstrateTests
 
 open Expecto
 open ToolUp.Experiments
