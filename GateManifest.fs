@@ -236,7 +236,6 @@ let private platformEnv =
         "TOOLUP_EMIT_WIRE_FIXTURES"
         "TOOLUP_NEUTRALITY_REQUIRED"
         "TOOLUP_NEUTRALITY_TOKENS"
-        "TOOLUP_PG_FULLTEXT_CONNECTION_STRING"
         "TOOLUP_REDIS_CONNECTION"
         "TOOLUP_REGEN_AUDIT_EVENT_REFERENCE"
         "TOOLUP_REGEN_CONFIG_REFERENCE"
@@ -598,6 +597,12 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
         ([ Input.Tree ]
          @ env [ "TOOLUP_HNSW_SCALE_CORPUS"; "TOOLUP_PGVECTOR_CONNECTION_STRING" ])
     |> seed (minutes 1.)
+    |> also (Site.Ci PostgresLiveJob)
+    pack
+        "SparseIndices"
+        "src/SparseIndices/ToolUp.SparseIndices.Tests/ToolUp.SparseIndices.Tests.fsproj"
+        (env [ "TOOLUP_PG_FULLTEXT_CONNECTION_STRING" ])
+    |> seed (seconds 5.)
     |> also (Site.Ci PostgresLiveJob)
 
     // ── The legs `VerifyAll` runs after the packs ──────────────────────

@@ -1,4 +1,4 @@
-module ToolUp.Platform.Tests.InProcess.PostgresFullTextIndexTests
+module ToolUp.SparseIndices.Tests.PostgresFullTextIndexTests
 
 open System
 open Expecto
@@ -186,6 +186,19 @@ let private structuralTests =
                     "explicit wins"
             }
         ]
+
+        test "the index declares that every replica searches the one table" {
+            // The I/O-free constructor: nothing here touches a database.
+            use dataSource = NpgsqlDataSource.Create "Host=localhost;Database=unused"
+
+            use index =
+                new PostgresFullTextIndex(dataSource, PostgresFullTextOptions.defaults, "simple", false, None)
+
+            Expect.equal
+                (SparseIndexLocality.declared (index :> ISparseIndex))
+                (Some VectorIndexLocality.Shared)
+                "so a replica-count warning never names it"
+        }
 
         testList "option guards" [
             test "an unsafe table name is refused" {

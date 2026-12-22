@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
 
-module ToolUp.Platform.Tests.RAG.SparseAnalyzerContract
+module ToolUp.SparseIndices.Tests.SparseAnalyzerContract
 
+open ToolUp.Platform.Tests.Contracts
 open System
 open System.Text
 open Expecto
