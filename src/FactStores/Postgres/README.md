@@ -374,7 +374,12 @@ and the test pack asserts each one binds it.
   few pages. The full-history listing (`IncludeSuperseded`) binds it once for
   the same reason: one subject's history walked the same 20,000 rows, and now
   reads one row in four pages. A read with no filter, or at an early `t`, still
-  reads what its answer holds.
+  reads what its answer holds. The cost of binding the scope once is that, with
+  fresh statistics and one scope holding nearly the whole table, an unfiltered
+  history listing, like the as-of read's heads, may use the span index instead
+  of a sequential scan: at 20,000 rows, 527 buffer hits became 19,474 and about
+  2.5 ms became 7, and at 200,000 rows the two read about as many buffers
+  (single runs on PostgreSQL 17).
 - **Batches are all-or-nothing.** A malformed batch is refused before any
   write, naming offenders by position (the `BlobFactStore` message); a
   storage failure rolls the whole batch back.
@@ -676,6 +681,7 @@ scale-guard and composition tests run regardless. Read the passed count, not
 the exit code: an unarmed arm and a filter that matches nothing both exit 0.
 
 CI runs the same two lists on every push, in the `postgres-live` job of
-`.github/workflows/checks.yml`, against a PostgreSQL 17 service (`pgvector/pgvector:pg17`); the job
-fails when a pack passes fewer cases than its floor, or fails or errors any.
+`.github/workflows/checks.yml`, against a PostgreSQL 17 service
+(`pgvector/pgvector:pg17`); the job fails when a pack passes fewer cases than
+its floor, or fails or errors any.
 It is not yet a required check.
