@@ -224,7 +224,7 @@ Each companion sanitises scope IDs and keys into its vendor's allowed-character 
 - AWS Secrets Manager: scheduled deletion with 7-30 day recovery window. `GetSecretValue` returns "not found" immediately; re-create during the window fails with `InvalidRequestException`.
 - HashiCorp Vault: metadata-delete wipes ALL versions immediately; re-create is unconstrained.
 
-The `ISecretStore` contract test pack (`ISecretStoreContract.tests`) passes against every companion when the activating env vars are set, with each pack using GUID-suffixed scope IDs to dodge cross-test soft-delete collisions. CI bindings live in `src/ToolUp.Platform.Tests/InProcess/{AzureKeyVault,AwsSecretsManager,HashiCorpVault}SecretStoreTests.fs` and skip cleanly (single `pending` test) when the activating env var is unset.
+The `ISecretStore` contract test pack (`ISecretStoreContract.tests`) passes against every companion when the activating env vars are set, with each pack using GUID-suffixed scope IDs to dodge cross-test soft-delete collisions. CI bindings live in `src/Secrets/ToolUp.Secrets.Tests/{AzureKeyVault,AwsSecretsManager,HashiCorpVault}SecretStoreTests.fs` and skip cleanly (single `pending` test) when the activating env var is unset.
 
 ### In-process implementations
 

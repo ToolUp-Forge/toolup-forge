@@ -658,7 +658,7 @@ when `TOOLUP_TEST_POSTGRES` holds a connection string:
 ```powershell
 docker run -d --name toolup-pg -e POSTGRES_PASSWORD=<password> -p 5432:5432 postgres:17
 $env:TOOLUP_TEST_POSTGRES = "Host=localhost;Port=5432;Username=postgres;Password=<password>;Database=postgres"
-dotnet run --project src/ToolUp.Platform.Tests -- --filter-test-list "PostgresFactStore (live)"
+dotnet run --project src/FactStores/ToolUp.FactStores.Tests -- --filter-test-list "PostgresFactStore (live)"
 dotnet run --project src/ToolUp.Cli.Tests -- --filter-test-list "the task over a composed provider (live)"
 ```
 

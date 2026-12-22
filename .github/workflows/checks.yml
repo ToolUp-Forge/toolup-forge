@@ -2004,7 +2004,7 @@ jobs:
       # LOWER bound, so adding a case never needs an edit here.
       - name: Run the Postgres lists with the database armed
         env:
-          # Counted on 2026-12-06: the Platform pack's Postgres lists hold 109
+          # Counted on 2026-12-06: the FactStores pack's Postgres lists hold 109
           # cases (the store's contract packs and specifics, and the
           # migration's 10), the CLI pack's 3. Unarmed, each passes none.
           # Counted on 2026-12-16: the KnowledgeStores.Postgres pack's live list holds
@@ -2013,9 +2013,9 @@ jobs:
           FACTS_MIN_PASSED: 100
           CLI_MIN_PASSED: 3
           KNOWLEDGE_MIN_PASSED: 67
-          # Counted on 2026-12-16, in the Platform pack: the full-text keyword
+          # Counted on 2026-12-16: the SparseIndices pack's full-text keyword
           # index (its contracts, lifecycle and cross-index erasure) holds 53 cases
-          # armed, the pgvector store 87.
+          # armed, the VectorStores pack's pgvector store 87.
           FULLTEXT_MIN_PASSED: 53
           PGVECTOR_MIN_PASSED: 87
         run: |

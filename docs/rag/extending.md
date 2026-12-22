@@ -107,8 +107,8 @@ but the vector-store seam is not one of them — the requirements above are the
 contract, and the suites that hold the shipped implementations to it are
 per-implementation:
 
-- [`InProcess/HnswVectorStoreTests.fs`](../../src/ToolUp.Platform.Tests/InProcess/HnswVectorStoreTests.fs) — scope isolation (a query against the wrong scope must return zero, and a multi-scope query only the scopes asked for), tombstone exclusion + `RestoreChunk`, and deterministic ordering of equal-score matches.
-- [`InProcess/PgvectorVectorStoreTests.fs`](../../src/ToolUp.Platform.Tests/InProcess/PgvectorVectorStoreTests.fs) — the same properties asserted structurally, over the emitted SQL: every chunk-touching statement binds the scope column, and search filters tombstones.
+- [`HnswVectorStoreTests.fs`](../../src/VectorStores/ToolUp.VectorStores.Tests/HnswVectorStoreTests.fs) — scope isolation (a query against the wrong scope must return zero, and a multi-scope query only the scopes asked for), tombstone exclusion + `RestoreChunk`, and deterministic ordering of equal-score matches.
+- [`PgvectorVectorStoreTests.fs`](../../src/VectorStores/ToolUp.VectorStores.Tests/PgvectorVectorStoreTests.fs) — the same properties asserted structurally, over the emitted SQL: every chunk-touching statement binds the scope column, and search filters tombstones.
 
 Model your own Expecto suite on those and run it in CI. Scope isolation and
 soft-delete are the two worth pinning first: a violation of either is silent
@@ -349,10 +349,12 @@ seams — see `src/ToolUp.Platform.Tests/Contracts/`, where each pack is a
 `tests (name: string) (factory: unit -> IXxx)`. **None of the RAG seams on
 this page has one.** There is no `IEmbeddingProviderContract`, no
 `IVectorStoreContract` and no `IRetrievalPipelineContract`; those seams are
-held to their contracts by per-implementation suites under
-`src/ToolUp.Platform.Tests/InProcess/` (`HnswVectorStoreTests.fs`,
-`PgvectorVectorStoreTests.fs`, `LocalEmbeddingHashingTests.fs`,
-`LocalEmbeddingScopeTests.fs`, `EmbeddingProviderEnvTests.fs`). Model your
+held to their contracts by per-implementation suites in each companion
+family's own pack: `src/VectorStores/ToolUp.VectorStores.Tests/`
+(`HnswVectorStoreTests.fs`, `PgvectorVectorStoreTests.fs`) and
+`src/EmbeddingProviders/ToolUp.EmbeddingProviders.Tests/`
+(`LocalEmbeddingHashingTests.fs`, `LocalEmbeddingScopeTests.fs`,
+`EmbeddingProviderEnvTests.fs`). Model your
 own suite on the one nearest your seam and run it in CI.
 
 For higher-level integration tests, use the SDK's `InMemoryVectorStore` + `LocalEmbeddingProvider` as the dev substrate; build test fixtures over them; verify your higher-level code works end-to-end.

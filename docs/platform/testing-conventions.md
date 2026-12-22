@@ -266,11 +266,11 @@ schedule. `fantomas` runs in `verify.ps1` too. The `source-citations` job's two 
 `BlobResultsChecked`, are not legs: they are `Local` rows of every reading lane and of `preflight`, and the job runs them
 again for its early red.
 
-The `postgres-live` job is the other way round: its rows, `Platform` and `Cli`, are `Local`, but the lists it runs are
-not armed there. The Postgres fact store's contract and migration lists, and the CLI's `facts migrate` task over a
+The `postgres-live` job is the other way round: its rows (`FactStores`, `VectorStores`, `SparseIndices`,
+`KnowledgeStores.Postgres` and `Cli`) are `Local`, but the lists it runs are not armed there. The Postgres fact store's contract and migration lists, and the CLI's `facts migrate` task over a
 composed provider, run against a real database only when `TOOLUP_TEST_POSTGRES` holds a connection string, and report
 one Pending case otherwise, so `verify.ps1` on a machine without PostgreSQL passes them without running them. The
-Platform pack's pgvector store and full-text keyword index are armed the same way, by `TOOLUP_PGVECTOR_CONNECTION_STRING`
+pgvector store and the full-text keyword index are armed the same way, by `TOOLUP_PGVECTOR_CONNECTION_STRING`
 and `TOOLUP_PG_FULLTEXT_CONNECTION_STRING`. The job
 starts a PostgreSQL 17 service with pgvector, sets the variables, and runs each pack's Postgres lists by `--filter-test-list`; its gate
 is each pack's count of passed cases against a floor, because an unarmed list and a filter that matches nothing both
@@ -602,7 +602,7 @@ each referencing only its part's closure.
 | `Platform.Scope` | `src/ToolUp.Platform.Tests.Scope/` | the lists that reach the Scope part and no later one |
 | `Platform.Jobs` | `src/ToolUp.Platform.Tests.Jobs/` | the lists that reach the Jobs part and no later one |
 | `Platform.Audit` | `src/ToolUp.Platform.Tests.Audit/` | the lists that reach the Audit part and no later one |
-| `Platform` | `src/ToolUp.Platform.Tests/` | the residue: the lists that reach the umbrella (Compose, Lifecycle, Files) or a companion built on it |
+| `Platform` | `src/ToolUp.Platform.Tests/` | the residue: the lists that reach the umbrella (Compose, Lifecycle, Files) or a core tier built on it |
 | `Platform.PublicApi` | `src/ToolUp.Platform.Tests.PublicApi/` | the public-API approval gate, built over every packable project |
 
 **What the `Platform.PublicApi` pack prints while it runs.** One line per packable assembly, as that assembly's case
@@ -647,7 +647,7 @@ The rules for a new list or a new test file:
   of, or names in a string literal (a runtime load, or a scan of that part's sources). A file that uses another test
   file's symbols reaches what that file reaches. A `[<Tests>]`-bearing file used by a file of a later pack moves to
   that pack. A file without bindings that two packs use is compiled by both. A list that reaches the umbrella or a
-  companion built on it stays in the residue.
+  core tier built on it stays in the residue. No member references a companion: that is the next section.
 - **In the residue, `ToolUp.Platform.Tests`, a new test file is the whole change.** The project file finds sources by
   glob and `Program.fs` finds the lists they hold (`PackEntry.withDiscovered`): every public `Test` value the assembly
   has, in name order, that is not part of another. So write the file, bind its list at the top level of its module
@@ -699,10 +699,11 @@ A case belongs in a **companion pack** (`src/<Family>/ToolUp.<Family>.Tests/`, o
 the companion's own assembly is what it exercises. Examples are a sink's wire format, a backend's binding of the SDK
 contract pack, a provider's configuration parsing, and a live arm against the real service. A case stays in
 **`ToolUp.Platform.Tests`** when its subject is the core. That covers the SDK's contract packs themselves (the laws, under
-`Contracts/`, with their self-tests against the in-tree defaults) and the cases over the core's own implementations. It
-also covers integrations whose subject is a core tier and which use a companion as one backend among others, until that
-use is factored behind a fake. A companion pack references its family, the substrate and whatever the contract packs it
-hosts need, and no other SDK tier. A case that needs one is not a companion case.
+`Contracts/`, with their self-tests against the in-tree defaults), the cases over the core's own implementations, and
+an integration whose subject is a core tier, over a fake (the next section). No source under `src/ToolUp.Platform.Tests/`
+opens a companion's namespace, and no Platform pack references a companion project. The one exception is
+`Platform.PublicApi`, which builds every packable project to render its surface and compiles against none of them. A
+companion pack references its family, the substrate, and whatever the contract packs and harnesses it hosts need.
 
 Mechanics, all held by a gate:
 
@@ -724,8 +725,30 @@ Mechanics, all held by a gate:
   `VerifyScopeLiterals`. A pack under a directory named plain `Tests` reads to them as production code, and both legs
   go red on the moved fixtures.
 
-Which files have moved, and which are still in the Platform pack and why:
-[`docs/migrations/1197-companion-test-packs.md`](../migrations/1197-companion-test-packs.md).
+Where each file went: [`docs/migrations/1197-companion-test-packs.md`](../migrations/1197-companion-test-packs.md) for the
+first eleven families, and
+[`docs/migrations/1205-companion-packs-the-remainder.md`](../migrations/1205-companion-packs-the-remainder.md) for the rest.
+
+### A core case that needs a backend takes a fake
+
+A case whose subject is the core sometimes needs something a companion supplies: a signed-in reader, an embedder, an
+audit ledger, a model fit. **It takes a fake, never the companion.** A companion reference in the Platform pack makes
+every core change build that companion, and makes the companion's defect read as the core's.
+
+- **Look for the fake first**: `ToolUp.Platform.Testing`'s doubles (the table above), then the Platform pack's own
+  `Support/`. `FakeSignIn` signs in a declared person, `FakeAuditLedger` chains and signs rows, `FakeFitProvider` answers
+  every fit, `FakeEmbedders` hold a vocabulary, and `ProviderOAuthTestSupport.vendor` is an OAuth vendor nobody runs. A
+  fake one file needs stays in that file. One that two files need goes to `Support/`, and it is not added to a
+  packable library until a consumer needs it.
+- **The fake holds the seam's contract and no more.** It answers what the core reads. It does not copy the companion's
+  behaviour, because a copy passes while the companion changes.
+- **When the integration is the point, write both.** The case that proves the companion and the core meet, such as a
+  real OIDC token reaching a gated page, goes to the companion's pack. The core keeps a twin over the fake, so a change to
+  the core alone still goes red in the core's own pack.
+- **Share the harness, not the reference.** A composition both cases drive is a file with no `[<Tests>]` binding under
+  `src/ToolUp.Platform.Tests/`, which takes the backend as a parameter. The companion's pack source-links it.
+- **Where two implementations answer the same questions, write a contract** under `Contracts/`. The core binds its own
+  implementation in the Platform pack, and each companion binds its own in its family's pack.
 
 ## The `affected` lane: run the lists a change can reach
 

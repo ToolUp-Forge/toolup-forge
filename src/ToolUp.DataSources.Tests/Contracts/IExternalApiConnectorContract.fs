@@ -1293,7 +1293,7 @@ let private stripImportsTests =
 
 /// The kit-level cases over the mock connector. The parametrised pack
 /// above (`tests`) is bound per connector in
-/// `InProcess/ExternalApiConnectorBindingTests.fs`.
+/// `Tests/ExternalApiConnectorBindingTests.fs`.
 let kitTests =
     testList "Phase 128 — outbound API connector kit" [
         pagedFetchTests
