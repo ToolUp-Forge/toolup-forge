@@ -7,7 +7,7 @@ open System
 open Expecto
 open ToolUp.Platform
 open ToolUp.AI.AIAuditEvents
-open ToolUp.Platform.AuditSinks.ChainedLedger
+open ToolUp.Platform.Tests.Support.FakeAuditLedger
 open ToolUp.Platform.BlobStorage
 open ToolUp.Platform.Grounding
 open ToolUp.Platform.VectorKnowledgeTypes
@@ -235,17 +235,6 @@ let private payloadOf =
     | AIAudit(AnswerVerificationFlagged p) -> p
     | other -> failtestf "not an answer-verification row: %A" other
 
-// ─── The ledger ──────────────────────────────────────────────────────
-
-let private ledgerSettings: ChainedLedgerSettings = {
-    Container = "audit-ledger"
-    PathPrefix = Some "chain-join"
-}
-
-let private newLedger (dir: TempDir) =
-    let storage = LocalFileStorage.LocalFileStorage(dir.Path) :> IBlobStorage
-    storage, create "ledger-chain-join" ledgerSettings storage
-
 // ─── Tests ───────────────────────────────────────────────────────────
 
 let tests =
@@ -359,19 +348,18 @@ let tests =
 
             // ── Hop 5: the row is chainable. Replicated into the
             //    hash-chained ledger, the ledger verifies.
-            use dir = TempDir.create "chain-join-tests"
-            let storage, sink = newLedger dir
+            let ledger = FakeAuditLedger()
 
             let envelope =
                 AuditEnvelope.create AuditSubject.unattributed scopeId DateTime.UtcNow row
 
-            match sink.Deliver [ envelope ] |> Async.RunSynchronously with
+            match ledger.Append(None, [ envelope ]) |> Async.RunSynchronously with
             | Ok() -> ()
             | Error e -> failtestf "the ledger refused the answer-verification row: %s" e
 
-            match verify ledgerSettings storage None |> Async.RunSynchronously with
-            | Ok(LedgerVerified(count, _, _)) -> Expect.equal count 1L "the ledger holds exactly the delivered row"
-            | other -> failtestf "the ledger did not verify after delivery: %A" other
+            match ledger.Verify None |> Async.RunSynchronously with
+            | Ok head -> Expect.equal head.Records 1 "the ledger holds exactly the delivered row"
+            | Error e -> failtestf "the ledger did not verify after delivery: %s" e
 
             // The persisted `IEventStore` side of the audit log holds the
             // same one row — the projection the codec wrote is what the

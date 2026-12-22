@@ -11,7 +11,6 @@ open ToolUp.AI.AIAuditEvents
 open ToolUp.Platform.BlobStorage
 open ToolUp.Platform.ConfigKeys
 open ToolUp.Platform.DeploymentVerification
-open ToolUp.Platform.AuditSinks.ChainedLedger
 open ToolUp.Platform.Tests.Contracts
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Config
@@ -50,10 +49,9 @@ open ToolUp.Platform.Testing
 //     non-affirmative, and each a DIFFERENT non-affirmative — probed by
 //     asserting the verdict LABEL rather than a truthiness.
 //
-// The ledger half runs against a real `ChainedLedgerAuditSink` over real
-// file storage, perturbed at the byte level — the shape the Phase 658 and
-// 685 packs use — so the ledger section is answered by whatever survives
-// the tamper rather than by an in-memory list the tamper never touched.
+// The ledger half is answered by the evidence a ledger returns. What a
+// shipped ledger returns for a record really dropped from its stored bytes
+// is the audit-sink pack's to prove.
 
 // ─── Harness ─────────────────────────────────────────────────────────
 
@@ -407,76 +405,6 @@ let private onlyAdverse (report: DeploymentVerificationReport) (expected: string
 
     Expect.equal (exitCode report) 1 "an adverse section exits non-zero"
 
-// ─── Real chained ledger, for the ledger probes ──────────────────────
-
-let private ledgerSettings: ChainedLedgerSettings = {
-    Container = "audit-ledger"
-    PathPrefix = Some "verification"
-}
-
-let private newLedgerStorage (dir: TempDir) =
-    LocalFileStorage.LocalFileStorage(dir.Path) :> IBlobStorage
-
-/// Append a handful of real audit rows through a real chained sink.
-let private seedLedger (storage: IBlobStorage) = async {
-    let sink = create "verification-ledger" ledgerSettings storage
-
-    let batch =
-        [ 0..4 ]
-        |> List.map (fun i ->
-            AuditEnvelope.create
-                AuditSubject.unattributed
-                scope
-                (DateTime(2026, 8, 24, 9, 0, 0, DateTimeKind.Utc).AddSeconds(float i))
-                (DeploymentVerified {
-                    Actor = sprintf "seed-%d" i
-                    Outcome = "all-composed-verified"
-                    VerdictDigest = sprintf "digest-%d" i
-                    Sections = []
-                    ExitCode = 0
-                    OccurredAt = DateTimeOffset(DateTime(2026, 8, 24, 9, 0, 0, DateTimeKind.Utc))
-                }))
-
-    match! sink.Deliver batch with
-    | Ok() -> return ()
-    | Error message -> return failwithf "ledger seed failed: %s" message
-}
-
-let private segmentName (storage: IBlobStorage) = async {
-    let! names = storage.List(ledgerSettings.Container, "verification/records/")
-
-    return
-        names
-        |> List.sortWith (fun a b -> String.CompareOrdinal(a, b))
-        |> List.exactlyOne
-}
-
-/// Drop one record from the middle of the stored segment — the byte-level
-/// perturbation the Phase 658 pack uses, so the ledger section is
-/// answered by what survives rather than by an in-memory copy.
-let private dropMiddleRecord (storage: IBlobStorage) = async {
-    let! name = segmentName storage
-
-    match! storage.Download(ledgerSettings.Container, name) with
-    | Error message -> return failwithf "segment read failed: %s" message
-    | Ok bytes ->
-        let lines =
-            Encoding.UTF8.GetString bytes
-            |> fun text -> text.Split '\n'
-            |> Array.filter (String.IsNullOrWhiteSpace >> not)
-            |> Array.toList
-
-        let survivors =
-            lines
-            |> List.mapi (fun i l -> i, l)
-            |> List.filter (fun (i, _) -> i <> 2)
-            |> List.map snd
-
-        match! storage.Upload(ledgerSettings.Container, name, Encoding.UTF8.GetBytes(String.Join("\n", survivors))) with
-        | Ok _ -> return ()
-        | Error message -> return failwithf "segment write failed: %s" message
-}
-
 // ─── Tests ───────────────────────────────────────────────────────────
 
 [<Tests>]
@@ -708,13 +636,11 @@ let tests =
                     "the source verdict's own positioned account survives into the section"
             }
 
-            test "audit ledger — a real dropped record, positioned" {
-                use dir = TempDir.create "deployment-verification"
-                let storage = newLedgerStorage dir
-                seedLedger storage |> Async.RunSynchronously
-                dropMiddleRecord storage |> Async.RunSynchronously
+            test "audit ledger — a dropped record, positioned" {
+                let source () : Async<Result<LedgerIntegrity, string>> = async {
+                    return Ok(LedgerChainBroken(2L, "missing-record", "position 2 is absent from the chain"))
+                }
 
-                let source = deploymentVerificationSource ledgerSettings storage None
                 let evidence = fullEvidence None None (Some source) None None
                 let report = runReport evidence (NoOpAuditLog())
 
@@ -724,7 +650,7 @@ let tests =
 
                 Expect.stringContains
                     (VerificationSectionVerdict.detail (sectionOf report AuditLedgerSection).Verdict)
-                    "position"
+                    "position 2"
                     "the section names the position the chain broke at"
             }
 
@@ -1194,31 +1120,6 @@ let tests =
                 match ServerApp.bootSealEvidence (Ok(resultWith (BootVerificationVerdict.Unsealed "no record"))) with
                 | BootSealUnsealed(_, _, reason) -> Expect.stringContains reason "no record" "the reason survives"
                 | other -> failtestf "expected BootSealUnsealed, got %A" other
-            }
-        ]
-
-        testList "the ledger mapper" [
-            test "an unverifiable head and an invalid one map to different cases" {
-                let unverifiable =
-                    toLedgerIntegrity (
-                        LedgerHeadUntrusted(3L, "head", HeadSignatureUnverifiable("Ed25519", "no verifier supplied"))
-                    )
-
-                let invalid =
-                    toLedgerIntegrity (LedgerHeadUntrusted(3L, "head", HeadSignatureInvalid("key-1", "Ed25519")))
-
-                match unverifiable, invalid with
-                | LedgerHeadUnverifiable _, LedgerHeadRejected _ -> ()
-                | u, i -> failtestf "expected Unverifiable / Rejected, got %A / %A" u i
-            }
-
-            test "a clean verified head maps through with its record count" {
-                match toLedgerIntegrity (LedgerVerified(11L, "head", HeadUnsigned)) with
-                | LedgerChainVerified(records, digest, signature) ->
-                    Expect.equal records 11L "the record count survives"
-                    Expect.equal digest "head" "the head digest survives"
-                    Expect.stringContains signature "unsigned" "an unsigned head says so rather than reading as valid"
-                | other -> failtestf "expected LedgerChainVerified, got %A" other
             }
         ]
 

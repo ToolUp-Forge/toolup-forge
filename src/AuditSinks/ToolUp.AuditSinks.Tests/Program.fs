@@ -14,6 +14,9 @@ let private registeredTests =
         DatadogLogsAuditSinkTests.tests
         CefAuditSinkTests.tests
         ChainedAuditLedgerTests.tests
+        CrossModuleReadSinkTests.tests
+        DeploymentLedgerEvidenceTests.tests
+        CertificateIssuanceLedgerTests.tests
     ]
 
 /// Phase 722 - the registered list plus the guard that makes an

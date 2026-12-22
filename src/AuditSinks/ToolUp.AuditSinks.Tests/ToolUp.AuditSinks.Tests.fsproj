@@ -22,6 +22,16 @@
         <Compile Include="DatadogLogsAuditSinkTests.fs" />
         <Compile Include="S3ArchiveAuditSinkTests.fs" />
         <Compile Include="SplunkHecAuditSinkTests.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Testing\Testing\CoreFakes.fs" Link="Testing\CoreFakes.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Testing\Testing\Fakes.fs" Link="Testing\Fakes.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\InMemoryBlobStorage.fs" Link="Contracts\InMemoryBlobStorage.fs" />
+        <Compile Include="CrossModuleReadSinkTests.fs" />
+        <Compile Include="DeploymentLedgerEvidenceTests.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Support\TestScope.fs" Link="Support\TestScope.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\TestSupport\AccessContexts.fs" Link="TestSupport\AccessContexts.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\KernelFixtures.fs" Link="Contracts\KernelFixtures.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\InProcess\CertificateIssuanceHarness.fs" Link="InProcess\CertificateIssuanceHarness.fs" />
+        <Compile Include="CertificateIssuanceLedgerTests.fs" />
         <Compile Include="..\..\ToolUp.Platform.Tests\Support\TestRegistrationGuard.fs" Link="Support\TestRegistrationGuard.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
@@ -33,6 +43,11 @@
         <ProjectReference Include="..\DatadogLogs\ToolUp.AuditSinks.DatadogLogs.fsproj" />
         <ProjectReference Include="..\S3Archive\ToolUp.AuditSinks.S3Archive.fsproj" />
         <ProjectReference Include="..\SplunkHec\ToolUp.AuditSinks.SplunkHec.fsproj" />
+        <ProjectReference Include="..\..\ToolUp.AI.Core\ToolUp.AI.Core.fsproj" />
+        <ProjectReference Include="..\..\ToolUp.AI.Server\ToolUp.AI.Server.fsproj" />
+        <ProjectReference Include="..\..\ToolUp.ArtefactSigning\ArtefactSigning.fsproj" />
+        <ProjectReference Include="..\..\ToolUp.Facts.Core\ToolUp.Facts.Core.fsproj" />
+        <ProjectReference Include="..\..\ToolUp.Facts.Server\ToolUp.Facts.Server.fsproj" />
     </ItemGroup>
     <ItemGroup>
         <PackageReference Include="FSharp.Core" />
