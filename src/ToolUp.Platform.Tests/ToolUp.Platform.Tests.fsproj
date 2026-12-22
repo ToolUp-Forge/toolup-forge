@@ -130,7 +130,6 @@
         <ProjectReference Include="..\ToolUp.Graph.AGE\ToolUp.Graph.AGE.fsproj" />
         <ProjectReference Include="..\ToolUp.Graph.Projection\ToolUp.Graph.Projection.fsproj" />
         <ProjectReference Include="..\ToolUp.BrandKit\ToolUp.BrandKit.fsproj" />
-        <ProjectReference Include="..\Metrics\OpenTelemetry\ToolUp.Metrics.OpenTelemetry.fsproj" />
         <ProjectReference Include="..\EntityStores\Postgres\PostgresEntityStore.fsproj" />
         <ProjectReference Include="..\FactStores\Postgres\PostgresFactStore.fsproj" />
         <ProjectReference Include="..\KnowledgeStores\Postgres\ToolUp.KnowledgeStores.Postgres.fsproj" />

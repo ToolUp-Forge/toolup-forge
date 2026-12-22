@@ -549,6 +549,8 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
     |> seed (seconds 5.)
     pack "Workflow" "src/ToolUp.Workflow.Tests/ToolUp.Workflow.Tests.fsproj" []
     |> seed (seconds 5.)
+    pack "Metrics" "src/Metrics/ToolUp.Metrics.Tests/ToolUp.Metrics.Tests.fsproj" []
+    |> seed (seconds 5.)
 
     // ── The legs `VerifyAll` runs after the packs ──────────────────────
     // Every `*.Tests.fsproj` is a pack row or a named exclusion. Pure file
