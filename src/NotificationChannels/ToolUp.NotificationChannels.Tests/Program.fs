@@ -18,6 +18,7 @@ let private registeredTests =
         WebPushNotificationSinkTests.tests
         MetaWhatsAppCloudNotificationSinkTests.tests
         RedisNotificationChannelHealthTests.tests
+        MetaCloudHealthFaultTests.tests
     ]
 
 /// Phase 722 - the registered list plus the guard that makes an
