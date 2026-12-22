@@ -575,6 +575,11 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
         "src/ContentScanners/ToolUp.ContentScanners.Tests/ToolUp.ContentScanners.Tests.fsproj"
         ([ Input.Network ] @ env [ "TOOLUP_CLAMAV_HOST"; "TOOLUP_CLAMAV_PORT" ])
     |> seed (seconds 5.)
+    pack
+        "OcrProviders"
+        "src/OcrProviders/ToolUp.OcrProviders.Tests/ToolUp.OcrProviders.Tests.fsproj"
+        ([ Input.Tree ] @ env [ "TOOLUP_TESSDATA" ])
+    |> seed (seconds 5.)
 
     // ── The legs `VerifyAll` runs after the packs ──────────────────────
     // Every `*.Tests.fsproj` is a pack row or a named exclusion. Pure file

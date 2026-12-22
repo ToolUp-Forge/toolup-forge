@@ -3,16 +3,11 @@ module ToolUp.Platform.Tests.InProcess.OcrProviderTests
 open System
 open System.IO
 open Expecto
-open SkiaSharp
-open UglyToad.PdfPig.Core
-open UglyToad.PdfPig.Fonts.Standard14Fonts
-open UglyToad.PdfPig.Writer
 open ToolUp.Platform
 open ToolUp.Platform.BlobStorage
 open ToolUp.Platform.Infra.IOcrProvider
 open ToolUp.Platform.VectorKnowledgeTypes
 open ToolUp.RAG.IngestionTypes
-open ToolUp.RAG.OcrProviders.Tesseract.TesseractOcrProvider
 open SharedTypes
 open KnowledgeBase.ServerExtractors
 open KnowledgeBase.ServerIndexStorage
@@ -20,100 +15,20 @@ open KnowledgeBase.ServerApiDeps
 open KnowledgeBase.ServerApiDocuments
 open KnowledgeBase.ServerOriginalSourceResolver
 open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
+open ToolUp.Platform.Tests.Support.ScannedDocuments
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Audit
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Testing
 
-// ─── Phase 500 — OCR companion + "OCR unavailable" signal ────────────
+// ─── OCR: the "OCR unavailable" signal, and the wiring ───────────────
 //
-// Two arms, following the Pgvector / Redis companion precedent:
-//
-//  • **Structural arm (always on).** Everything provable with no native
-//    library and no language data anywhere near the machine — which is
-//    almost all of the phase, because the phase's *load-bearing* claim
-//    is not "Tesseract can read a scan" (Tesseract's own suite covers
-//    that) but "a deployment with no OCR companion says so, out loud,
-//    instead of reporting a successful index of nothing". That claim is
-//    about the KnowledgeBase extraction seam and is provable offline.
-//    The Tesseract companion's own create-time guards — the whole point
-//    of a fail-loud native companion — are likewise provable offline,
-//    because they fire BEFORE the native library is touched.
-//
-//  • **Native arm (env-gated on `TOOLUP_TESSDATA`).** Real engine, real
-//    language data, real OCR over a synthesised scan. Reported
-//    **Pending** when the variable is unset, so a fresh checkout and CI
-//    are green without provisioning tessdata — the same posture the
-//    `ToolUp.AIProviders.Tests` live arms take. No Docker, no
-//    Testcontainers.
-//
-// The fixtures are synthesised at run time rather than checked in:
-// SkiaSharp makes the raster, PdfPig's writer wraps it in a PDF. A
-// binary fixture in the tree would be opaque to review and would drift
-// silently from what the extractor actually does with it.
-
-[<Literal>]
-let private TessDataEnvVar = "TOOLUP_TESSDATA"
-
-let private tessDataPath =
-    match Environment.GetEnvironmentVariable TessDataEnvVar with
-    | null
-    | "" -> None
-    | path -> Some path
-
-// ─── Fixtures ────────────────────────────────────────────────────────
-
-/// A JPEG carrying `text` drawn large and black on white — the raster a
-/// scanner would produce. Used both as a standalone image upload and as
-/// the sole content of the scanned-PDF fixture.
-let private syntheticScanJpeg (text: string) : byte[] =
-    let width, height = 1200, 400
-    let info = SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul)
-    use bitmap = new SKBitmap(info)
-    use canvas = new SKCanvas(bitmap)
-    canvas.Clear SKColors.White
-
-    use paint = new SKPaint()
-    paint.Color <- SKColors.Black
-    paint.IsAntialias <- true
-
-    use font = new SKFont(SKTypeface.Default, 140.0f)
-    canvas.DrawText(text, 60.0f, 260.0f, font, paint)
-    canvas.Flush()
-
-    use image = SKImage.FromBitmap bitmap
-    use data = image.Encode(SKEncodedImageFormat.Jpeg, 92)
-    data.ToArray()
-
-/// A PDF whose single page carries one full-page image and no text
-/// layer at all — structurally what a scanner emits.
-let private scannedPdf (text: string) : byte[] =
-    use builder = new PdfDocumentBuilder()
-    let page = builder.AddPage(612.0, 792.0)
-
-    page.AddJpeg(syntheticScanJpeg text, PdfRectangle(50.0, 400.0, 550.0, 700.0))
-    |> ignore
-
-    builder.Build()
-
-/// An ordinary text PDF — the control. The probe must NOT claim this one
-/// needs OCR.
-let private textPdf (body: string) : byte[] =
-    use builder = new PdfDocumentBuilder()
-    let font = builder.AddStandard14Font Standard14Font.Helvetica
-    let page = builder.AddPage(612.0, 792.0)
-    page.AddText(body, 12.0, PdfPoint(50.0, 700.0), font) |> ignore
-    builder.Build()
-
-/// A PDF with neither text nor images. The probe must NOT claim this one
-/// needs OCR either — it is a genuinely empty document, and reporting
-/// every empty file as "OCR unavailable" would turn a precise signal
-/// into noise.
-let private blankPdf () : byte[] =
-    use builder = new PdfDocumentBuilder()
-    builder.AddPage(612.0, 792.0) |> ignore
-    builder.Build()
+// What the upload path does with an `IOcrProvider`, and with none: a scan that
+// no provider can read REPORTS that, rather than indexing nothing in silence.
+// The wiring must work for ANY provider, so it is proven over a stub; the
+// Tesseract companion's own guards and its native arm run in its own family's
+// pack.
 
 // ─── Test doubles ────────────────────────────────────────────────────
 
@@ -441,127 +356,6 @@ let private extractionWiring =
         }
     ]
 
-// ─── Structural arm: the Tesseract companion's own guards ────────────
-
-/// Assert `f` raises and that the message NAMES the problem. For a
-/// fail-loud companion the message text IS the behaviour under test —
-/// an error at the right moment that says nothing useful is only
-/// marginally better than one at the wrong moment.
-let private expectRaisesNaming (fragment: string) (message: string) (f: unit -> unit) =
-    let caught =
-        try
-            f ()
-            None
-        with ex ->
-            Some ex
-
-    match caught with
-    | None -> failtestf "%s — expected an exception naming '%s'; none was raised" message fragment
-    | Some ex -> Expect.stringContains ex.Message fragment message
-
-let private tesseractOptions =
-    testList "Tesseract options" [
-        test "the default options validate" {
-            match TesseractOcrOptions.validate (TesseractOcrOptions.forTessData "/tessdata") with
-            | Ok() -> ()
-            | Error problem -> failtestf "the shipped defaults must validate; got: %s" problem
-        }
-
-        test "every invalid lever is reported, not just the first" {
-            let broken = {
-                TesseractOcrOptions.forTessData "" with
-                    Language = ""
-                    MaxPages = 0
-                    DocumentTimeout = TimeSpan.Zero
-                    MaxConcurrency = 0
-                    MaxDocumentBytes = 0L
-            }
-
-            match TesseractOcrOptions.validate broken with
-            | Ok() -> failtest "wholly invalid options must not validate"
-            | Error problem ->
-                for lever in
-                    [
-                        "TessDataPath"
-                        "Language"
-                        "MaxPages"
-                        "DocumentTimeout"
-                        "MaxConcurrency"
-                        "MaxDocumentBytes"
-                    ] do
-                    Expect.stringContains
-                        problem
-                        lever
-                        (sprintf "an operator fixing a config wants every problem at once; '%s' was not reported" lever)
-        }
-
-        test "a '+'-joined language spec splits into its languages" {
-            let options = {
-                TesseractOcrOptions.forTessData "/tessdata" with
-                    Language = "eng+deu + fra"
-            }
-
-            Expect.equal
-                (TesseractOcrOptions.languages options)
-                [ "eng"; "deu"; "fra" ]
-                "each named language needs its own .traineddata, so each must be enumerable"
-        }
-    ]
-
-let private tesseractFailLoud =
-    testList "Tesseract fail-loud create" [
-        test "a missing tessdata directory fails at create, naming the path and the remedy" {
-            let absent =
-                Path.Combine(Path.GetTempPath(), "toolup-tessdata-" + Guid.NewGuid().ToString("N"))
-
-            expectRaisesNaming absent "create must name the directory it could not find" (fun () ->
-                create (TesseractOcrOptions.forTessData absent) |> ignore)
-
-            expectRaisesNaming "traineddata" "create must name what the directory is supposed to contain" (fun () ->
-                create (TesseractOcrOptions.forTessData absent) |> ignore)
-        }
-
-        test "a tessdata directory missing the language file fails at create, naming the file" {
-            use empty = TempDir.create "tessdata"
-
-            expectRaisesNaming "deu.traineddata" "create must name the specific language file that is absent" (fun () ->
-                create {
-                    TesseractOcrOptions.forTessData empty.Path with
-                        Language = "deu"
-                }
-                |> ignore)
-        }
-
-        test "invalid options fail at create, before any filesystem or native probe" {
-            expectRaisesNaming
-                "MaxConcurrency"
-                "option validation must run first — it is the cheapest check and the one most likely to be wrong"
-                (fun () ->
-                    create {
-                        TesseractOcrOptions.forTessData "/tessdata" with
-                            MaxConcurrency = 0
-                    }
-                    |> ignore)
-        }
-    ]
-
-let private tesseractMime =
-    testList "Tesseract MIME classification" [
-        test "image types are recognised" {
-            for mimeType in [ "image/png"; "image/jpeg"; "IMAGE/TIFF"; "image/png; charset=binary" ] do
-                Expect.isTrue (Mime.isImage mimeType) (sprintf "'%s' must classify as an image" mimeType)
-        }
-
-        test "pdf is recognised and is not an image" {
-            Expect.isTrue (Mime.isPdf "application/pdf") "application/pdf must classify as a PDF"
-            Expect.isFalse (Mime.isImage "application/pdf") "a PDF is not a single image"
-        }
-
-        test "an unsupported type is neither" {
-            Expect.isFalse (Mime.isSupported "application/zip") "OCR has nothing to offer a zip archive"
-        }
-    ]
-
 // ─── Structural arm: the upload path end to end (the GP 13 claim) ────
 //
 // Everything above proves a piece. This proves the sentence: *without
@@ -745,74 +539,6 @@ let private uploadPath =
 
 // ─── Native arm (env-gated) ──────────────────────────────────────────
 
-let private nativeArm =
-    match tessDataPath with
-    | None ->
-        testList "native Tesseract" [
-            ptest "requires TOOLUP_TESSDATA (a directory holding eng.traineddata)" { () }
-        ]
-    | Some path ->
-        testList "native Tesseract" [
-            test "create succeeds against real tessdata and reports its language" {
-                use provider = create (TesseractOcrOptions.forTessData path) :?> IDisposable
-
-                let named = provider :?> IOcrProvider
-                Expect.equal named.Name "tesseract-eng" "the provider must identify itself by engine and language"
-            }
-
-            test "IsScanned discriminates a scan from a text PDF" {
-                let provider = create (TesseractOcrOptions.forTessData path)
-
-                Expect.isTrue
-                    (provider.IsScanned (scannedPdf "INVOICE") "application/pdf"
-                     |> Async.RunSynchronously)
-                    "an image-only PDF must read as scanned"
-
-                Expect.isFalse
-                    (provider.IsScanned (textPdf "Quarterly revenue rose by eleven percent.") "application/pdf"
-                     |> Async.RunSynchronously)
-                    "a PDF with a real text layer must not read as scanned"
-
-                Expect.isTrue
-                    (provider.IsScanned (syntheticScanJpeg "TOTAL") "image/jpeg"
-                     |> Async.RunSynchronously)
-                    "an image upload has no text layer by construction"
-            }
-
-            test "a scanned PDF yields real text end to end" {
-                let provider = create (TesseractOcrOptions.forTessData path)
-
-                let pages =
-                    provider.ExtractText (scannedPdf "INVOICE") "application/pdf"
-                    |> Async.RunSynchronously
-
-                Expect.isNonEmpty pages "OCR must recover at least one page from the synthesised scan"
-
-                let text = pages |> List.map _.Text |> String.concat " "
-
-                Expect.stringContains
-                    (text.ToUpperInvariant())
-                    "INVOICE"
-                    "the word rendered into the scan must come back out of OCR"
-            }
-
-            test "an oversized document is refused rather than partially processed" {
-                let provider =
-                    create {
-                        TesseractOcrOptions.forTessData path with
-                            MaxDocumentBytes = 16L
-                    }
-
-                expectRaisesNaming
-                    "MaxDocumentBytes"
-                    "the size guard must refuse loudly, naming the lever the operator would raise"
-                    (fun () ->
-                        provider.ExtractText (scannedPdf "INVOICE") "application/pdf"
-                        |> Async.RunSynchronously
-                        |> ignore)
-            }
-        ]
-
 [<Tests>]
 let tests =
     testList "Phase 500 — OCR provider companion + OCR-unavailable signal" [
@@ -820,8 +546,4 @@ let tests =
         unavailableClassification
         extractionWiring
         uploadPath
-        tesseractOptions
-        tesseractFailLoud
-        tesseractMime
-        nativeArm
     ]
