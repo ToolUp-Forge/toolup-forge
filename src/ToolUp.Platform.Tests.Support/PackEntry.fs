@@ -21,6 +21,7 @@
 /// docs/platform/testing-conventions.md).
 module ToolUp.Platform.Tests.Support.PackEntry
 
+open System.Collections.Generic
 open System.Reflection
 open Expecto
 open ToolUp.Forge
@@ -38,7 +39,7 @@ type Pack = {
     Exemptions: TestRegistrationGuard.Exemption list
     /// The pack's measured slow lists and audited pure lists.
     Lanes: TestLaneFilter.LaneDeclaration
-    /// The explicitly-enumerated list the pack runs.
+    /// The list the pack runs.
     Registered: Test
 }
 
@@ -48,45 +49,116 @@ let private describe (tree: Test) =
         (TestLaneFilter.labelOf tree |> Option.defaultValue "<unlabelled list>")
         (TestLaneFilter.caseCount tree)
 
-/// The `Namespace.Module.binding` whose value is `child` or lies inside it,
-/// read by physical identity off the pack's static `Test` members.
-let private bindingOf (asm: Assembly) (child: Test) : string option =
-    let inside = System.Collections.Generic.HashSet<Test>(HashIdentity.Reference)
+/// Every node of `tree`, itself included, by physical identity.
+let private nodesOf (tree: Test) : HashSet<Test> =
+    let seen = HashSet<Test>(HashIdentity.Reference)
 
     let rec walk (t: Test) =
-        inside.Add t |> ignore
+        if seen.Add t then
+            match t with
+            | TestCase _ -> ()
+            | TestList(tests, _) -> tests |> Seq.iter walk
+            | TestLabel(_, inner, _) -> walk inner
+            | Test.Sequenced(_, inner) -> walk inner
 
-        match t with
-        | TestCase _ -> ()
-        | TestList(tests, _) -> tests |> Seq.iter walk
-        | TestLabel(_, inner, _) -> walk inner
-        | Test.Sequenced(_, inner) -> walk inner
+    walk tree
+    seen
 
-    walk child
-
+/// Every public static `Test` value of `asm`, by the name a lists file gives
+/// it (`Namespace.Module.binding`, as the source spells the module), in name
+/// order.
+let private testValues (asm: Assembly) : (string * Test) list =
     let types =
         try
             asm.GetTypes()
         with :? ReflectionTypeLoadException as ex ->
             ex.Types |> Array.filter (isNull >> not)
 
-    let candidates = [
+    // The compiler adds `Module` to a module that shares its name with a type.
+    let sourceName (t: System.Type) =
+        let suffixed =
+            t.GetCustomAttributes(typeof<CompilationRepresentationAttribute>, false)
+            |> Array.exists (fun a ->
+                (a :?> CompilationRepresentationAttribute).Flags.HasFlag CompilationRepresentationFlags.ModuleSuffix)
+
+        let full = t.FullName.Replace('+', '.')
+
+        if suffixed then
+            full.Substring(0, full.Length - "Module".Length)
+        else
+            full
+
+    [
         for t in types do
             if not (t.FullName.Contains "<" || t.FullName.Contains "$" || t.FullName.Contains "@") then
                 for p in t.GetProperties(BindingFlags.Public ||| BindingFlags.Static) do
                     if p.PropertyType = typeof<Test> && p.GetIndexParameters().Length = 0 then
-                        match
-                            (try
-                                p.GetValue null
-                             with _ ->
-                                 null)
-                        with
-                        | :? Test as v when inside.Contains v ->
-                            yield obj.ReferenceEquals(v, child), t.FullName.Replace('+', '.') + "." + p.Name
+                        match p.GetValue null with
+                        | :? Test as v -> yield sourceName t + "." + p.Name, v
                         | _ -> ()
     ]
+    |> List.sortWith (fun (a, _) (b, _) -> System.String.CompareOrdinal(a, b))
 
-    candidates |> List.sortBy (fst >> not) |> List.tryHead |> Option.map snd
+/// The `Namespace.Module.binding` whose value is `child` or lies inside it,
+/// read by physical identity off the pack's static `Test` members.
+let private bindingOf (asm: Assembly) (child: Test) : string option =
+    let inside = nodesOf child
+
+    testValues asm
+    |> List.filter (fun (_, v) -> inside.Contains v)
+    |> List.sortBy (fun (_, v) -> not (obj.ReferenceEquals(v, child)))
+    |> List.tryHead
+    |> Option.map fst
+
+/// A module this assembly compiles whose lists another pack runs: this pack's
+/// tests borrow its fixtures. `Pack` is that pack's gate-manifest row.
+type RunElsewhere = { Module: string; Pack: string }
+
+/// The lists of `asm` that nothing names: every public `Test` value that
+/// `named` does not hold already, that no other such value is built from, and
+/// whose module is not in `elsewhere`. In name order, so the run does not
+/// depend on the order the files compile in.
+let discover (asm: Assembly) (elsewhere: RunElsewhere list) (named: Test) : (string * Test) list =
+    let values = testValues asm
+    let moduleOf (name: string) = name.Substring(0, name.LastIndexOf '.')
+    let modules = values |> List.map (fst >> moduleOf) |> set
+
+    match elsewhere |> List.filter (fun e -> not (modules.Contains e.Module)) with
+    | [] -> ()
+    | stale ->
+        failwithf
+            "%s leaves module(s) to another pack that hold no list here; delete the entry: %s"
+            (asm.GetName().Name)
+            (stale |> List.map _.Module |> String.concat ", ")
+
+    let leftOut = elsewhere |> List.map _.Module |> set
+    let held = nodesOf named
+
+    for _, v in values do
+        held.UnionWith(nodesOf v |> Seq.filter (fun n -> not (obj.ReferenceEquals(n, v))))
+
+    // `Add` is false for a value a second binding also names.
+    values
+    |> List.filter (fun (name, v) -> not (leftOut.Contains(moduleOf name)) && held.Add v)
+
+/// `named` (a `testList "<pack>" [ … ]`) with the lists `discover` finds
+/// appended, so a new test file joins the pack without an entry anywhere.
+///
+/// The affected-lane selector reads the same lists off the sources
+/// (`TestLane.Selection.packRegistrations`); it knows a discovering pack by this
+/// call in its `Program.fs`, and reads `elsewhere` there.
+let withDiscovered (asm: Assembly) (elsewhere: RunElsewhere list) (named: Test) : Test =
+    match named with
+    | TestLabel(label, TestList(children, listState), labelState) ->
+        TestLabel(
+            label,
+            TestList(List.ofSeq children @ (discover asm elsewhere named |> List.map snd), listState),
+            labelState
+        )
+    | TestCase _
+    | TestList _
+    | TestLabel _
+    | Test.Sequenced _ -> invalidArg (nameof named) "the pack's root is not `testList \"<pack>\" [ … ]`"
 
 /// Record one registered list's coverage (`CoverageMap`): run the list the
 /// request names alone, and write which sources its run executed, and which

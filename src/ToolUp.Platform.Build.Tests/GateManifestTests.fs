@@ -785,6 +785,7 @@ let proseSelectionTests =
             Graph = None
             Map = None
             Read = reader
+            Files = Selection.filesUnder GateReconcileTests.repoRoot
             ListsFile = "selection.lists"
             Command = "Select --paths prose-test"
         }

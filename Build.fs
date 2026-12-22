@@ -766,6 +766,7 @@ let main args =
                             Some(File.ReadAllText full)
                         else
                             None
+                Files = TestLane.Selection.filesUnder root
                 ListsFile = listsFile
                 Command =
                     "dotnet run --project Build.fsproj -- "
@@ -5072,13 +5073,30 @@ let main args =
 
             let costs = Census.readSummary (File.ReadAllText log)
 
+            // `projectGraph` counts the sources a project names; a project that
+            // finds its sources by glob is counted over the ones it reaches.
+            let withGlobs (project: string, references: string list, lines: int) =
+                let read (relative: string) =
+                    Some(File.ReadAllText(Path.Combine(root, relative)))
+
+                match TestLane.Selection.projectFile read project with
+                | Some p when not p.CompileGlobs.IsEmpty ->
+                    project,
+                    references,
+                    TestLane.Selection.sourcesOf (TestLane.Selection.filesUnder root) p
+                    |> List.sumBy (fun f -> Seq.length (File.ReadLines(Path.Combine(root, f))))
+                | _ -> project, references, lines
+
             let census = {
                 TreeSha = (Git.read root [ "rev-parse"; "HEAD" ]).Trim()
                 Machine = Census.machine ()
                 MeasuredAt = System.DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
                 WallSeconds = result.Elapsed.TotalSeconds
                 Command = "dotnet " + String.concat " " (Census.buildArgs solution "<log>")
-                Projects = Census.assemble root costs (Census.projectGraph root (Gate.solutionProjects solutionText))
+                Projects =
+                    Census.projectGraph root (Gate.solutionProjects solutionText)
+                    |> List.map withGlobs
+                    |> Census.assemble root costs
             }
 
             File.WriteAllText(censusPath, Census.render census)

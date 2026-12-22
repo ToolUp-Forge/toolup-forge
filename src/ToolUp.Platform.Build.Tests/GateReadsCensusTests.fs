@@ -613,6 +613,7 @@ let tests =
                         Graph = None
                         Map = None
                         Read = fun p -> tryRead p
+                        Files = TestLane.Selection.filesUnder repoRoot
                         ListsFile = ""
                         Command = "census"
                     }
