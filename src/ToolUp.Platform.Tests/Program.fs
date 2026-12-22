@@ -53,8 +53,6 @@ let private runElsewhere: PackEntry.RunElsewhere list = [
 /// docs/migrations/1194-platform-pack-partition.md.
 let private registeredTests =
     testList "ToolUp.Platform.Tests" [
-        IModelScoreProviderContract.tests "reference" IModelScoreProviderContract.referenceSubject
-        IModelEvaluationMetricsContract.tests "reference" IModelEvaluationMetricsContract.referenceSubject
         IFactTableWriterContract.tests "DefaultFactTableWriter" IFactTableWriterContract.defaultWriterFactory
         IFactTableWriterContract.tests
             "DefaultFactTableWriter over a store the binding builds"

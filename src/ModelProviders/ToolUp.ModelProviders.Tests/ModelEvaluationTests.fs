@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
 
-module ToolUp.Platform.Tests.InProcess.ModelEvaluationTests
+module ToolUp.ModelProviders.Tests.ModelEvaluationTests
 
+open ToolUp.Platform.Tests.Contracts
 open System
 open System.Text
 open System.Security.Cryptography

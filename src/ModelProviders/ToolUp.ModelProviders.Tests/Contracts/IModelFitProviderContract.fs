@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
 
-module ToolUp.Platform.Tests.Contracts.IModelFitProviderContract
+module ToolUp.ModelProviders.Tests.Contracts.IModelFitProviderContract
 
 // Phase 603 — SpecHash opacity contract (submitter-minted, never re-derived).
 
