@@ -198,7 +198,6 @@
         <ProjectReference Include="..\..\samples\HelloWorld\HelloWorld.Module\HelloWorld.Module.fsproj" />
         <ProjectReference Include="..\ToolUp.Platform.Build\ToolUp.Platform.Build.fsproj" />
         <ProjectReference Include="..\ShareTokenStoreDecorators\RevokeOnIssuerRemoved\ToolUp.ShareTokenStoreDecorators.RevokeOnIssuerRemoved.fsproj" />
-        <ProjectReference Include="..\ContainerSchedulers\DockerLocal\ToolUp.ContainerSchedulers.DockerLocal.fsproj" />
         <ProjectReference Include="..\InterPlatform\InterPlatform.fsproj" />
         <ProjectReference Include="..\ToolUp.Experiments.Core\ToolUp.Experiments.Core.fsproj" />
         <ProjectReference Include="..\ToolUp.Experiments.Server\ToolUp.Experiments.Server.fsproj" />

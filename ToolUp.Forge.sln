@@ -705,6 +705,8 @@ Project("{F2A71F9B-5D33-465A-A702-920D77279786}") = "ToolUp.KnowledgeStores.Post
 EndProject
 Project("{F2A71F9B-5D33-465A-A702-920D77279786}") = "ToolUp.Hosts.Tests", "src\Hosts\ToolUp.Hosts.Tests\ToolUp.Hosts.Tests.fsproj", "{1542F9F9-B1F5-4620-94E6-B77563DA9DC0}"
 EndProject
+Project("{F2A71F9B-5D33-465A-A702-920D77279786}") = "ToolUp.ContainerSchedulers.Tests", "src\ContainerSchedulers\ToolUp.ContainerSchedulers.Tests\ToolUp.ContainerSchedulers.Tests.fsproj", "{8FE0AD28-06FD-4A69-A35E-D43FB80815AB}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -3835,6 +3837,18 @@ Global
 		{1542F9F9-B1F5-4620-94E6-B77563DA9DC0}.Release|x64.Build.0 = Release|Any CPU
 		{1542F9F9-B1F5-4620-94E6-B77563DA9DC0}.Release|x86.ActiveCfg = Release|Any CPU
 		{1542F9F9-B1F5-4620-94E6-B77563DA9DC0}.Release|x86.Build.0 = Release|Any CPU
+		{8FE0AD28-06FD-4A69-A35E-D43FB80815AB}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{8FE0AD28-06FD-4A69-A35E-D43FB80815AB}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{8FE0AD28-06FD-4A69-A35E-D43FB80815AB}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{8FE0AD28-06FD-4A69-A35E-D43FB80815AB}.Debug|x64.Build.0 = Debug|Any CPU
+		{8FE0AD28-06FD-4A69-A35E-D43FB80815AB}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{8FE0AD28-06FD-4A69-A35E-D43FB80815AB}.Debug|x86.Build.0 = Debug|Any CPU
+		{8FE0AD28-06FD-4A69-A35E-D43FB80815AB}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{8FE0AD28-06FD-4A69-A35E-D43FB80815AB}.Release|Any CPU.Build.0 = Release|Any CPU
+		{8FE0AD28-06FD-4A69-A35E-D43FB80815AB}.Release|x64.ActiveCfg = Release|Any CPU
+		{8FE0AD28-06FD-4A69-A35E-D43FB80815AB}.Release|x64.Build.0 = Release|Any CPU
+		{8FE0AD28-06FD-4A69-A35E-D43FB80815AB}.Release|x86.ActiveCfg = Release|Any CPU
+		{8FE0AD28-06FD-4A69-A35E-D43FB80815AB}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -4161,5 +4175,6 @@ Global
 		{7D979232-0184-42A0-A215-C21AA2102FE2} = {8D83264E-7BA3-2C76-9001-71270F24D7A5}
 		{EA9C4A3A-D7CC-4E37-B600-79895CD506EA} = {8D83264E-7BA3-2C76-9001-71270F24D7A5}
 		{1542F9F9-B1F5-4620-94E6-B77563DA9DC0} = {4EA2ECEC-E397-B4A9-C6D1-889F4724C41E}
+		{8FE0AD28-06FD-4A69-A35E-D43FB80815AB} = {4ED85916-0EBD-AE5F-C1BD-1701C711488E}
 	EndGlobalSection
 EndGlobal
