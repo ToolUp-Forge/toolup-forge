@@ -1,4 +1,4 @@
-module ToolUp.Platform.Tests.InProcess.OtelActivitySinkTests
+module ToolUp.Metrics.Tests.OtelActivitySinkTests
 
 open System.Diagnostics
 open ToolUp.Platform.Infra.Tracing
