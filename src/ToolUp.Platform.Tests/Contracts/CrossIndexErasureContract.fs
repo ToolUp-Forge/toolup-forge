@@ -59,7 +59,7 @@ open ToolUp.Platform.Testing
 // **Any keyword index (Phase 946).** The two randomised properties boot
 // their keyword index through a factory (`propertyTests`), and run over
 // the in-process `InMemoryBM25Index` always, in the Platform pack, and over
-// the database full-text index (Phase 893) on its live arm, in the sparse
+// the database full-text index on its live arm, in the sparse
 // index companions' own pack. Probed: with that index's `Erase` turned into
 // a dry run, both Postgres properties go red.
 
