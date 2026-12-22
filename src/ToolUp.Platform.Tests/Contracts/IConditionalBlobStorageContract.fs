@@ -48,6 +48,34 @@ let private silentLogger =
         member _.Error(_, _) = ()
     }
 
+/// Await `signal` for at most `limit`, holding no thread while it waits.
+/// Bounded so a case whose other party never arrives fails on its own
+/// assertions rather than hanging the pack.
+let private awaitWithin (limit: TimeSpan) (signal: Tasks.Task) : Async<unit> =
+    Tasks.Task.WhenAny(signal, Tasks.Task.Delay limit)
+    |> Async.AwaitTask
+    |> Async.Ignore
+
+/// The first `parties` arrivals at one blob, released together once the
+/// last of them has arrived. Arrivals after that pass straight through.
+type internal ReadRendezvous(parties: int) =
+    let mutable remaining = parties
+
+    let released =
+        Tasks.TaskCompletionSource<unit>(Tasks.TaskCreationOptions.RunContinuationsAsynchronously)
+
+    /// Count one arrival: `true` when it is one of the first `parties`, the
+    /// last of which releases them all.
+    member _.Arrive() : bool =
+        let left = Interlocked.Decrement(&remaining)
+
+        if left = 0 then
+            released.TrySetResult() |> ignore
+
+        left >= 0
+
+    member _.Released: Tasks.Task = released.Task :> Tasks.Task
+
 /// A forwarding decorator the pack scripts per case. Forwards the ETag
 /// seam to the inner store's, so a case exercises the real backend's CAS.
 type ScriptedStorage(inner: IBlobStorage) =
@@ -57,7 +85,7 @@ type ScriptedStorage(inner: IBlobStorage) =
         | _ -> failwith "IConditionalBlobStorageContract: the factory must return an IConditionalBlobStorage"
 
     let failNext = ConcurrentDictionary<string * string, int>()
-    let rendezvous = ConcurrentDictionary<string * string, CountdownEvent>()
+    let rendezvous = ConcurrentDictionary<string * string, ReadRendezvous>()
 
     let readSeen =
         ConcurrentDictionary<string * string, Tasks.TaskCompletionSource<unit>>()
@@ -94,7 +122,7 @@ type ScriptedStorage(inner: IBlobStorage) =
     /// Hold each of the first `parties` reads of one blob until all of
     /// them have read. Later reads pass straight through.
     member _.Rendezvous(container: string, blobName: string, parties: int) =
-        rendezvous[(container, blobName)] <- new CountdownEvent(parties)
+        rendezvous[(container, blobName)] <- ReadRendezvous parties
 
     member private _.BeforeRead(container: string, blobName: string) : Async<string option> = async {
         let key = (container, blobName)
@@ -128,18 +156,7 @@ type ScriptedStorage(inner: IBlobStorage) =
         | _ -> ()
 
         match rendezvous.TryGetValue((container, blobName)) with
-        | true, gate when not gate.IsSet ->
-            let signalled =
-                try
-                    gate.Signal() |> ignore
-                    true
-                with :? InvalidOperationException ->
-                    false
-
-            if signalled then
-                // Bounded: a case whose racers never all arrive fails on its
-                // own assertions rather than hanging the pack.
-                gate.Wait(TimeSpan.FromSeconds 10.0) |> ignore
+        | true, gate when gate.Arrive() -> do! awaitWithin (TimeSpan.FromSeconds 10.0) gate.Released
         | _ -> ()
     }
 
@@ -171,10 +188,7 @@ type ScriptedStorage(inner: IBlobStorage) =
 
         member _.Upload(container, blobName, content) = async {
             match casWritten.TryGetValue((container, blobName)) with
-            | true, signal ->
-                // Bounded, like the rendezvous: a case whose conditional
-                // writer never writes fails on its own assertions.
-                signal.Task.Wait(TimeSpan.FromSeconds 10.0) |> ignore
+            | true, signal -> do! awaitWithin (TimeSpan.FromSeconds 10.0) signal.Task
             | _ -> ()
 
             return! inner.Upload(container, blobName, content)
@@ -288,6 +302,22 @@ type private PlainForwardingStorage(inner: IBlobStorage) =
 
         member _.Erase(container, prefix, policy, dryRun) =
             inner.Erase(container, prefix, policy, dryRun)
+
+/// One replica's handle on a shared backend: a distinct instance forwarding
+/// both seams unchanged. A writer that keeps one store per storage instance
+/// (the knowledge-base index writer does) then keeps one per replica, as
+/// writers in separate processes do, rather than serialising every caller
+/// behind one in-process store.
+type private ReplicaView(shared: IBlobStorage) =
+    inherit PlainForwardingStorage(shared)
+    let cas = shared :?> IConditionalBlobStorage
+
+    interface IConditionalBlobStorage with
+        member _.DownloadWithETag(container, blobName) =
+            cas.DownloadWithETag(container, blobName)
+
+        member _.UploadWithETag(container, blobName, content, condition) =
+            cas.UploadWithETag(container, blobName, content, condition)
 
 /// The `knowledge-base:index-instance` startup validator over one composed
 /// storage, as preflight runs it.
@@ -752,8 +782,11 @@ let tests (name: string) (factory: unit -> IBlobStorage) =
             for doc in [ failing; counted; deleted ] do
                 do! KnowledgeBase.ServerIndexStorage.upsertIndexEntry raw kbContainer doc
 
+            // Each caller writes through a replica of its own: through one
+            // storage instance the index writer's in-process store would take
+            // the callers one at a time, so they could never all read first.
             let update change =
-                KnowledgeBase.ServerIndexStorage.updateIndexEntries raw kbContainer (fun docs ->
+                KnowledgeBase.ServerIndexStorage.updateIndexEntries (ReplicaView raw) kbContainer (fun docs ->
                     BlobUpdate.Write(change docs, ()))
 
             let mapDoc (docId: string) (f: SharedTypes.KnowledgeDocument -> SharedTypes.KnowledgeDocument) =

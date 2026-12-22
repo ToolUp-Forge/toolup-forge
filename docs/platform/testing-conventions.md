@@ -507,7 +507,8 @@ fold, the admission names the fold reads, a wall clock never below the body), ne
 formatter's configuration and `verify.ps1`) plus the record's `reads` as the gate's inputs, and everything outside the
 union as gate-inert: a commit on `main` touching only gate-inert files is crossed by a landing without a re-gate.
 The record is **generated**. `GateManifest.fs` declares it (`stepReads` for `verify.ps1`'s own steps, `rowReads` per
-row, `notRead`, `ciOnlyReads` per CI-only leg), `dotnet run --project Build.fsproj -- Gate --render` writes it, and `Gate --check` and the
+row, `ciOnlyReads` per CI-only leg), with `notRead` and `notBuilt` read from `gate-exceptions.json` (see the gate's held
+lists, below), `dotnet run --project Build.fsproj -- Gate --render` writes it, and `Gate --check` and the
 `GateReconcile` row are red when the committed file is not the render. Never edit the JSON by hand.
 
 **A path belongs in `reads` when the gate `verify.ps1` runs opens it.** That means one of its own steps (the root
@@ -550,6 +551,43 @@ a gate input, and a docs-only commit still re-gates. That is the honest answer w
 sweeps enumerate the checkout with `git ls-files --exclude-standard` and open only code-shaped files. They read every
 `.gitignore`, which is why `.gitignore` and `**/.gitignore` are in `reads`. Background and the census's red run:
 [`docs/migrations/1208-gate-reads.md`](../migrations/1208-gate-reads.md).
+
+## The gate's held lists: `gate-exceptions.json` and `sample-exclusions.json`
+
+Every list the gate holds as an allowance or an exclusion is a hand-kept record at the repository root, never a
+literal in a gate source. Adding or removing a row is a commit that touches no `.fs` file, and the record's
+`records` entry in `gate-reads.json` names the legs that read the file, which are what such a commit costs.
+`GateExceptions.fs` reads both records. Each has a `kind`, an optional `_` note and a `gates` object of sections, and
+each row takes its section's shape (`GateExceptions.shapes`). Paths are repo-relative with forward slashes.
+
+| Record | Section | Row | What a row says |
+|---|---|---|---|
+| `gate-exceptions.json` | `VerifyScopeLiterals` | `{ path, count, reason }` | the file may hold `count` scope-container literals |
+| `gate-exceptions.json` | `VerifyBlobDownloads` | `{ path, role, reason }` | the server-tier file calls `IBlobStorage.Download`: `role` is `home` (it reads blobs by design) or `allowed` (still to move onto the document store) |
+| `gate-exceptions.json` | `TempHygiene` | `{ family, reason }` | a full run may leave this fixture family's directories behind |
+| `gate-exceptions.json` | `GateReconcile` | `{ path, reason }` | the test project is deliberately not a pack row (read as `GateManifest.exclusions`) |
+| `gate-exceptions.json` | `notRead` | `{ path, reason }` | the reads census names the file and the gate does not open it |
+| `gate-exceptions.json` | `notBuilt` | `{ path, reason }` | the gate deliberately does not build the project; a row naming a `GateReconcile` project leaves `reason` out and takes that one |
+| `sample-exclusions.json` | `VerifySamples` | `{ path, reason }` | the sample is deliberately not built (read as `SampleGate.excluded`) |
+
+`gate-exceptions.json` is read by the `GateReconcile` and `ScopeLiterals` legs and the `Platform.Build` pack, about
+twenty seconds together. The sample exclusions are a record of their own because the `Samples` leg alone reads them,
+and it is the costliest local leg: kept in `gate-exceptions.json`, every row there would cost it too.
+
+**To add a row**, add it to its section and commit. A row with a member its shape does not have, a missing `reason`,
+a `role` outside the section's roles, a key named twice, or a section the reader does not know is refused, and the
+refusal names the file, the section and the row (`gate-exceptions.json: VerifyBlobDownloads row 3 has no reason`).
+A record that is missing or does not parse is red at the `GateReconcile` leg and at `Gate --check`, and each check
+that reads it fails rather than reading an empty list. After a `notRead` or `notBuilt` edit, run
+`dotnet run --project Build.fsproj -- Gate --render`, because `gate-reads.json` renders those two sections. The
+allowances only shrink. A `VerifyBlobDownloads` row whose file no longer calls `Download`, and a `TempHygiene` row
+whose family a full run did not leave behind, are red until the row is deleted. `GateExceptionsTests` holds each
+record's round trip through `GateExceptions.render`, the refusals, and the red of a row removed while a check still
+needs it.
+
+**A new held list** is a new section: add its name and shape to `GateExceptions.shapes` (a section a new gate alone
+reads, and that costs a slow leg, may be a sibling record instead, as the sample exclusions are), add the record to
+the reading row's `rowReads` in `GateManifest.fs`, and add a sibling record's file to `GateManifest.records`.
 
 ## The Platform family: one pack per server part
 

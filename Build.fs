@@ -250,7 +250,13 @@ let main args =
             |> Some
         | _ -> None
 
-    let rowRunsInVerify (r: GateLeg<TestLane.Lane>) =
+    /// The lanes a row runs in once the `affected` lane's selection is read.
+    /// The graph source names the packs no changed path reaches, a selected
+    /// manifest names only the unit packs to run, and the client tier is
+    /// transpiled only when the diff reached it (with no manifest to say, it
+    /// runs: a leg skipped on a guess is the direction that ships a broken
+    /// client tier). A skipped row runs nothing under the lane that selected it.
+    let effectiveLanes (r: GateLeg<TestLane.Lane>) =
         let graphSkipped =
             match affectedManifest with
             | Some m when not m.Forced ->
@@ -265,13 +271,13 @@ let main args =
 
         let fableSkipped = r.Name = "ClientTier" && not affectedClientTierMoved
 
-        let effectiveLanes =
-            if fableSkipped || graphSkipped || unitExcluded then
-                Set.remove TestLane.Lane.Affected r.Lanes
-            else
-                r.Lanes
+        if fableSkipped || graphSkipped || unitExcluded then
+            Set.remove TestLane.Lane.Affected r.Lanes
+        else
+            r.Lanes
 
-        Set.contains verifyLane effectiveLanes
+    let rowRunsInVerify (r: GateLeg<TestLane.Lane>) =
+        Set.contains verifyLane (effectiveLanes r)
 
     /// How many pack rows this lane runs, for the announcement.
     let selectedPackCount =
@@ -453,22 +459,27 @@ let main args =
             None
 
     /// The fixture families a run is allowed to leave behind, each with the
-    /// reason; empty, and it only shrinks (a listed family a full run did NOT
-    /// leave behind is itself a finding). A fixture whose directory must
-    /// outlive its case (a contract factory, a scheduler fixture) takes
-    /// `TempDir.forRun`, which the test process deletes when it exits.
-    let tempLeakAllowance: Map<string, string> = Map.empty
+    /// reason: the `TempHygiene` section of `gate-exceptions.json`. Empty, and
+    /// it only shrinks (a listed family a full run did NOT leave behind is
+    /// itself a finding). A fixture whose directory must outlive its case (a
+    /// contract factory, a scheduler fixture) takes `TempDir.forRun`, which
+    /// the test process deletes when it exits.
+    let tempLeakAllowance: Result<GateExceptions.Row list, string> =
+        GateExceptions.load __SOURCE_DIRECTORY__
+        |> Result.map (GateExceptions.section GateExceptions.TempHygieneSection)
 
     /// A fixture that creates a directory owns its deletion. After the packs
     /// have run, every `TempDir`-shaped directory left in this run's temp root
     /// is a fixture that did not dispose its directory: it is named by family
     /// and removed, and a family outside `tempLeakAllowance` fails the check.
-    /// Under the full lane a listed family that left nothing fails it too.
+    /// Under the full lane a listed family that left nothing fails it too, and
+    /// an unreadable record fails it whatever was left.
     /// Outside a VerifyAll run (no run temp root) there is nothing to read.
     let runTempHygiene () : Verdict =
-        match runTempRoot with
-        | None -> Verdict.Pass None
-        | Some root ->
+        match runTempRoot, tempLeakAllowance with
+        | None, _ -> Verdict.Pass None
+        | Some _, Error reason -> Verdict.Fail("TempHygiene: " + reason)
+        | Some root, Ok allowance ->
             Trace.tracefn "▶ VerifyAll: TempHygiene (fixture directories the packs left in %s)" root
 
             let left =
@@ -514,21 +525,11 @@ let main args =
                 with ex ->
                     Trace.traceImportant (sprintf "TempHygiene: could not remove %s: %s" dir ex.Message)
 
-            let leaked =
-                byFamily
-                |> List.filter (fun (family, _) -> not (tempLeakAllowance.ContainsKey family))
+            let leaked, stale =
+                GateExceptions.tempHygiene allowance byFamily (verifyLane = TestLane.Lane.Full)
 
             let pathsOf family =
                 left |> List.filter (fst >> (=) family) |> List.map snd
-
-            let stale =
-                if verifyLane = TestLane.Lane.Full then
-                    tempLeakAllowance
-                    |> Map.toList
-                    |> List.filter (fun (family, _) -> not (byFamily |> List.exists (fst >> (=) family)))
-                    |> List.map fst
-                else
-                    []
 
             for family, count in leaked do
                 Trace.traceError (
@@ -543,7 +544,7 @@ let main args =
             for family in stale do
                 Trace.traceError (
                     sprintf
-                        "TempHygiene: family '%s' is allowed to leak but a full run left nothing behind: remove it from tempLeakAllowance."
+                        "TempHygiene: family '%s' is allowed to leak but a full run left nothing behind: delete its row from the TempHygiene section of gate-exceptions.json."
                         family
                 )
 
@@ -1031,18 +1032,18 @@ let main args =
         Proc.exec "dotnet" [ "tool"; "restore" ] testDir |> Proc.ensure |> ignore
 
         // `ci`, not `install` — the lockfile is committed, so this is the
-        // reproducible form and it is the same one CI runs.
+        // reproducible form and it is the same one CI runs. Skipped when the
+        // installed tree is the one this lockfile installed last time.
         Trace.tracefn "▶ VerifyClientTier (2/4): npm ci"
+        ClientCache.npmCi npm testDir [ "--no-fund"; "--no-audit" ]
 
-        Proc.exec npm [ "ci"; "--no-fund"; "--no-audit" ] testDir
-        |> Proc.ensure
-        |> ignore
+        // `--noCache` unless nothing under src/ (nor the build files, nor the
+        // harness's restore graph) has changed since the last compile.
+        Trace.tracefn "▶ VerifyClientTier (3/4): dotnet fable -o output"
 
-        Trace.tracefn "▶ VerifyClientTier (3/4): dotnet fable -o output --noCache"
-
-        Proc.exec "dotnet" [ "fable"; "-o"; "output"; "--noCache" ] testDir
-        |> Proc.ensure
-        |> ignore
+        match ClientCache.fable (Path.getFullName ".") [ "src" ] testDir "output" with
+        | 0 -> ()
+        | code -> failwithf "VerifyClientTier: dotnet fable exited %d in %s." code testDir
 
         Trace.tracefn "▶ VerifyClientTier (4/4): node --test output/Program.js"
 
@@ -2283,11 +2284,11 @@ let main args =
     // `IBlobStorage.Download` decides for itself what an absent blob, an
     // unreadable one and an undecodable one mean, which is the defect class the
     // document store exists to end (a fault read as "empty", then written back).
-    // Every such file is either a named home below, with its reason, or on the
-    // allow-list of files not yet moved onto the store. The lists only shrink:
-    // a file that calls `Download` and is on neither list is red, and so is a
-    // file on either list that no longer calls it, so moving a store means
-    // deleting its line in the same commit.
+    // Every such file is a row of the `VerifyBlobDownloads` section of
+    // `gate-exceptions.json`, with its reason: a named `home`, or `allowed`
+    // until it moves onto the store. The rows only shrink: a file that calls
+    // `Download` and has no row is red, and so is a row whose file no longer
+    // calls it, so moving a store means deleting its row in the same commit.
     //
     // The scan is textual (`.Download(` or `.Download (`), over the server
     // tier's own sources; companions are outside it. A member DEFINITION
@@ -2295,46 +2296,14 @@ let main args =
     // call and does not count.
     //
     // Usage: `dotnet run --project Build.fsproj -- VerifyBlobDownloads`
-    //        `… -- VerifyBlobDownloads --root <dir>` scans that tree instead.
-    //        Also run by the `ScopeLiterals` leg of `VerifyAll`, in every lane
-    //        that runs it.
-    let blobDownloadHomes = [
-        "BlobMapStore.fs",
-        "the document store itself: the one place absence, decode failure and the ETag probe are decided"
-        "DataObjectStore.fs",
-        "the append-only slot claim over versioned objects, kept by design beside the document store"
-        "EncryptedBlobStorage.fs", "an IBlobStorage decorator: it implements Download, it does not read documents"
-        "Infra/ResilientBlobStorage.fs", "an IBlobStorage decorator"
-        "BackupCoordinator.fs",
-        "the backup plane copies and hashes opaque bytes (and decorates IBlobStorage); its one document, the manifest, already answers absent, unreadable and undecodable with typed BackupError cases"
-        "RestoreDrillVerifier.fs",
-        "hashes restored opaque bytes against the manifest; an unreadable blob is a recorded mismatch, never absence"
-        "ConfigValidator.fs", "a backend round-trip probe: it reads back the sentinel it just wrote"
-        "DataProtectionBackendValidator.fs", "a backend round-trip probe: it reads back the sentinel it just wrote"
-        "SmokeTests.fs", "a backend round-trip probe: it reads back the sentinel it just wrote"
-        "MemoizedComputeDispatcher.fs",
-        "a memo cache: an unreadable entry is a miss, and a miss recomputes the deterministic result it would have served"
-        "SecondaryIndex.fs",
-        "index refs are hints whose canonical document lives elsewhere; a lost ref is drift that IndexConsistencyCheck reports, never authority"
-        "BlobXmlRepository.fs",
-        "the ASP.NET Core IXmlRepository adapter: it hands the framework's opaque key XML to the key manager, which owns the policy for an unreadable key"
-        "IdempotencySweepJob.fs",
-        "a maintenance sweep that deletes only what it read and proved expired; an unreadable entry is left for the next pass"
-        "ResultStore.fs",
-        "the lineage outbox is a queue, not a document store: a relay pass reads each staged intent once, leaves an unreadable one in place for the next pass, and MOVES a poison one out of the queue (lineage-outbox-poison/) so the relay drains; the document store's leave-in-place quarantine would wedge it"
-    ]
-
-    let blobDownloadAllowList = [
-        // Excluded from the move by the move's own rule until range predicates
-        // evaluate on the head's value and the outbox withdraw binds to the
-        // save it witnessed.
-        "EntityOutbox.fs"
-    ]
-
+    //        `… -- VerifyBlobDownloads --root <dir>` scans that tree, against
+    //        the record at its root. Also run by the `ScopeLiterals` leg of
+    //        `VerifyAll`, in every lane that runs it.
     let runVerifyBlobDownloads (root: string) : int =
         let serverDir = Path.Combine(root, "src", "ToolUp.Platform.Server", "Server")
 
-        if not (Directory.Exists serverDir) then
+        match Directory.Exists serverDir, GateExceptions.load root with
+        | false, _ ->
             Trace.traceError (
                 sprintf
                     "VerifyBlobDownloads: no `src/ToolUp.Platform.Server/Server` under %s — nothing to scan is not a pass."
@@ -2342,29 +2311,38 @@ let main args =
             )
 
             1
-        else
+        | true, Error reason ->
+            Trace.traceError (sprintf "VerifyBlobDownloads: %s — an unreadable record is not a pass." reason)
+            1
+        | true, Ok record ->
             let download =
                 System.Text.RegularExpressions.Regex(@"(?<!\bmember\s+\w+)\.Download\s*\(")
 
             let callers =
                 Directory.EnumerateFiles(serverDir, "*.fs", SearchOption.AllDirectories)
                 |> Seq.filter (fun file -> download.IsMatch(File.ReadAllText file))
-                |> Seq.map (fun file -> Path.GetRelativePath(serverDir, file).Replace('\\', '/'))
+                |> Seq.map (fun file -> Path.GetRelativePath(root, file).Replace('\\', '/'))
                 |> Set.ofSeq
 
-            let homes = blobDownloadHomes |> List.map fst |> Set.ofList
-            let allowed = Set.ofList blobDownloadAllowList
-            let unlisted = Set.difference callers (Set.union homes allowed)
-            let stale = Set.difference (Set.union homes allowed) callers
-            let listedTwice = Set.intersect homes allowed
+            let rows = GateExceptions.section GateExceptions.BlobDownloadsSection record
+            let unlisted, stale = GateExceptions.blobDownloadFindings rows callers
+
+            let allowed =
+                rows
+                |> List.filter (fun r -> r.Role = GateExceptions.BlobAllowed)
+                |> List.map _.Path
 
             Trace.tracefn ""
             Trace.tracefn "VerifyBlobDownloads summary:"
             Trace.tracefn "  files calling IBlobStorage.Download : %d" callers.Count
-            Trace.tracefn "  named homes                         : %d" homes.Count
-            Trace.tracefn "  still to move onto the store        : %d" (Set.intersect allowed callers).Count
 
-            if unlisted.IsEmpty && stale.IsEmpty && listedTwice.IsEmpty then
+            Trace.tracefn
+                "  named homes                         : %d"
+                (rows |> List.filter (fun r -> r.Role = GateExceptions.BlobHome)).Length
+
+            Trace.tracefn "  still to move onto the store        : %d" (allowed |> List.filter callers.Contains).Length
+
+            if unlisted.IsEmpty && stale.IsEmpty then
                 Trace.tracefn ""
 
                 Trace.tracefn
@@ -2384,12 +2362,11 @@ let main args =
                 for file in stale do
                     Trace.traceError (
                         sprintf
-                            "  %s is listed but no longer calls Download: delete its line from blobDownloadAllowList or blobDownloadHomes."
+                            "  %s is listed but no longer calls Download: delete its row from the %s section of %s."
                             file
+                            GateExceptions.BlobDownloadsSection
+                            GateExceptions.FileName
                     )
-
-                for file in listedTwice do
-                    Trace.traceError (sprintf "  %s is both a named home and on the allow-list." file)
 
                 1
 
@@ -2807,6 +2784,33 @@ let main args =
                 Shell.deleteDir feedDir
                 Directory.ensure feedDir
 
+                // The closure is built ONCE, from its two roots, as `dotnet pack`
+                // would build it (Release, the throwaway version, the source
+                // revision a pack stamps); each pack then packages that build
+                // (`--no-build`) instead of re-walking the closure per project.
+                let version = sprintf "-p:Version=%s" publishedConsumerBuildVersion
+
+                for proj in publishedConsumerBuildRoots do
+                    Trace.tracefn
+                        "▶ VerifyFuaranPublishedConsumerBuild: building %s @ %s (Release)"
+                        proj
+                        publishedConsumerBuildVersion
+
+                    Proc.exec
+                        "dotnet"
+                        [
+                            "build"
+                            proj
+                            "-c"
+                            "Release"
+                            version
+                            "-p:StampSourceRevision=true"
+                            "--nologo"
+                        ]
+                        root
+                    |> Proc.ensure
+                    |> ignore
+
                 for proj in closure do
                     Trace.tracefn
                         "▶ VerifyFuaranPublishedConsumerBuild: packing %s @ %s"
@@ -2818,7 +2822,10 @@ let main args =
                         [
                             "pack"
                             proj
-                            sprintf "-p:Version=%s" publishedConsumerBuildVersion
+                            "-c"
+                            "Release"
+                            version
+                            "--no-build"
                             "-o"
                             feedDir
                             "--nologo"
@@ -5174,38 +5181,7 @@ let main args =
     let manifest = GateManifest.rows bodies
 
     for row in manifest do
-        // The `affected` lane transpiles the client tier only when the diff
-        // reached it: a leg skipped on a guess is the direction that ships
-        // a broken client tier, so with no manifest to say, it runs.
-        let row =
-            let graphSkipped =
-                match affectedManifest with
-                | Some m when not m.Forced ->
-                    m.Graph
-                    |> Option.exists (fun g -> g.Skipped |> List.exists (fun (pack, _) -> pack = row.Name))
-                | _ -> false
-
-            let unitExcluded =
-                match selectedUnitPacks, row.Kind with
-                | Some keepPacks, LegKind.ExpectoPack _ -> not (keepPacks.Contains row.Name)
-                | _ -> false
-
-            // The graph source names the packs no changed path reaches, and a
-            // selected manifest names only the unit packs to run: skipped rows
-            // run nothing under the lane that selected them.
-            if
-                (row.Name = "ClientTier" && not affectedClientTierMoved)
-                || graphSkipped
-                || unitExcluded
-            then
-                {
-                    row with
-                        Lanes = Set.remove TestLane.Lane.Affected row.Lanes
-                }
-            else
-                row
-
-        Gate.register verifyLane row
+        Gate.register verifyLane { row with Lanes = effectiveLanes row }
 
     for subset, rowNames in GateManifest.verifyAllSubsets manifest do
         Gate.registerSubset subset rowNames
@@ -5464,6 +5440,22 @@ let main args =
                                 "GateTimings --record: the fold would fail GateReconcile, so nothing was written — %s. Widen --since to a window the rows ran in, or declare a seed."
                                 (String.concat "; " errors))
 
+
+    ClientCache.cleanRequested <-
+        match System.Environment.GetEnvironmentVariable "TOOLUP_GATE_CLEAN_CACHE" with
+        | null
+        | ""
+        | "0" -> false
+        | value -> not (System.String.Equals(value, "false", System.StringComparison.OrdinalIgnoreCase))
+
+    TestPackHost.configuredPackDegree <-
+        match System.Environment.GetEnvironmentVariable "TOOLUP_GATE_JOBS" with
+        | null
+        | "" -> None
+        | value ->
+            match System.Int32.TryParse value with
+            | true, n when n > 0 -> Some n
+            | _ -> failwithf "VerifyAll: TOOLUP_GATE_JOBS takes a positive whole number; got '%s'." value
 
     // `VerifyAll` serialises itself machine-wide, per repository:
     // a named OS mutex keyed on `git rev-parse --git-common-dir`, so every
