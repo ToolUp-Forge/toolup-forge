@@ -3,6 +3,7 @@
 
 module ToolUp.KnowledgeStores.Postgres.Tests.CompositionProfileBindingTests
 
+open System.Text.Json
 open Expecto
 open ToolUp.Platform.Tests.Support.CompositionProfileDocument
 
@@ -24,5 +25,14 @@ let tests =
                 (targets |> List.collect (fun (path, e) -> resolveBoundTarget path e))
                 []
                 "every target resolves"
+
+            for path, e in targets do
+                let planted = "\"withPlantedBuilder\""
+                let named = "\"" + (str "member" e |> Option.defaultValue "?") + "\""
+                let broken = JsonDocument.Parse(e.GetRawText().Replace(named, planted)).RootElement
+
+                Expect.isNonEmpty
+                    (resolveBoundTarget path broken)
+                    (path + ": a builder that is not there must be reported")
         }
     ]

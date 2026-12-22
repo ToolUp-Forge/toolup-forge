@@ -7645,8 +7645,8 @@ let tests =
                 surfaceFindings
                     (withBinding (fun t ->
                         t.Replace(
-                            "\"member\": \"withPostgresModelledFactStoreSignIn\"",
-                            "\"member\": \"withPlantedModelledFactStore\""
+                            "\"type\": \"ToolUp.Facts.FactsCompose\", \"member\": \"withModelledFactStore\"",
+                            "\"type\": \"ToolUp.Facts.FactsCompose\", \"member\": \"withPlantedModelledFactStore\""
                         )))
                     surface
                 "a modelled-facts backend token the registry does not carry",

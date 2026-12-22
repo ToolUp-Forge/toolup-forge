@@ -4,6 +4,7 @@
 module ToolUp.FactStores.Tests.CompositionProfileBindingTests
 
 open System.Reflection
+open System.Text.Json
 open Expecto
 open ToolUp.Platform
 open ToolUp.Platform.Compose
@@ -27,6 +28,15 @@ let tests =
                 (targets |> List.collect (fun (path, e) -> resolveBoundTarget path e))
                 []
                 "every target resolves"
+
+            for path, e in targets do
+                let planted = "\"withPlantedBuilder\""
+                let named = "\"" + (str "member" e |> Option.defaultValue "?") + "\""
+                let broken = JsonDocument.Parse(e.GetRawText().Replace(named, planted)).RootElement
+
+                Expect.isNonEmpty
+                    (resolveBoundTarget path broken)
+                    (path + ": a builder that is not there must be reported")
 
             for path, e in targets do
                 match resolveType Companion (str "type" e |> Option.defaultValue "?") with
