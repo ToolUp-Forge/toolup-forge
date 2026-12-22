@@ -175,10 +175,6 @@
         <ProjectReference Include="..\ToolUp.PublicRendering\ToolUp.PublicRendering.fsproj" />
         <ProjectReference Include="..\ToolUp.Forms.Server\ToolUp.Forms.Server.fsproj" />
         <ProjectReference Include="..\ToolUp.AssetStore\ToolUp.AssetStore.fsproj" />
-        <ProjectReference Include="..\Media\MediaLibrary\ToolUp.MediaLibrary.fsproj" />
-        <ProjectReference Include="..\Media\FFmpeg\ToolUp.Media.FFmpeg.fsproj" />
-        <ProjectReference Include="..\Hosts\EdgeCache\ToolUp.Hosts.EdgeCache.fsproj" />
-        <ProjectReference Include="..\Hosts\DeliveredEgress\ToolUp.Hosts.DeliveredEgress.fsproj" />
         <ProjectReference Include="..\ContentAuthoring\ToolUp.ContentAuthoring.fsproj" />
         <ProjectReference Include="..\ToolUp.Platform.Client\ToolUp.Platform.Client.fsproj" />
         <ProjectReference Include="..\..\samples\ToyTreeBinding\ToyTreeBinding.fsproj" />

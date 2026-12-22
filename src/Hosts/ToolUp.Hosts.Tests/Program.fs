@@ -8,7 +8,12 @@ open Expecto
 open ToolUp.Platform.Tests.Support
 
 let private registeredTests =
-    testList "ToolUp.Hosts.Tests" [ ServerlessRequestScopeTests.tests; ServerlessHostHeadersTests.tests ]
+    testList "ToolUp.Hosts.Tests" [
+        ServerlessRequestScopeTests.tests
+        ServerlessHostHeadersTests.tests
+        DeliveredEgressTests.tests
+        EdgeCacheAdapterTests.tests
+    ]
 
 /// The registered list plus the guard that makes an unregistered `[<Tests>]`
 /// binding fail loudly instead of vanishing: this pack runs an
