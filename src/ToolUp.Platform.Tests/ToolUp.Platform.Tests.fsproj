@@ -20,9 +20,11 @@
         <FrameworkReference Include="Microsoft.AspNetCore.App" />
     </ItemGroup>
     <!-- The residue pack: the lists whose test files reach the umbrella (Compose,
-         Lifecycle, Files) or a companion built on it. The lists that reach only a
+         Lifecycle, Files) or a core tier built on it. The lists that reach only a
          server part are in that part's pack, and the approval gate in its own
-         (docs/migrations/1194-platform-pack-partition.md). Those packs compile
+         (docs/migrations/1194-platform-pack-partition.md). A companion's cases are
+         in its family's pack, so no companion project is referenced here
+         (docs/platform/testing-conventions.md). Those packs compile
          their sources from this folder and name each one, so what a part pack
          names, the globs below leave out. -->
     <PropertyGroup>
@@ -163,9 +165,6 @@
         <ProjectReference Include="..\InterPlatform\InterPlatform.fsproj" />
         <ProjectReference Include="..\ExternalCompute\ToolUp.ExternalCompute.Http\ToolUp.ExternalCompute.Http.fsproj" />
     </ItemGroup>
-    <ItemGroup>
-        <PackageReference Include="OpenFeature" />
-    </ItemGroup>
     <!-- Retrieval fixtures kept in the RAG.Evaluation project, copied to
          the output so their loaders find them at run time. -->
     <ItemGroup>
@@ -206,13 +205,6 @@
     <ItemGroup>
         <PackageReference Include="FSharp.Core" />
         <PackageReference Include="Expecto" />
-        <PackageReference Include="StackExchange.Redis" />
-        <PackageReference Include="MailKit" />
-        <!-- MailKit brings Pkcs 10.0.0 through MimeKit; referenced directly to
-             lift it to the patched central pin (see Directory.Packages.props). -->
-        <PackageReference Include="System.Security.Cryptography.Pkcs" />
-        <PackageReference Include="WebPush" />
-        <PackageReference Include="HNSW" />
         <PackageReference Include="Microsoft.AspNetCore.TestHost" />
         <PackageReference Include="System.Reflection.MetadataLoadContext" />
         <!-- JSON Schema evaluator for the SBOM conformance
