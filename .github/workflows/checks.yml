@@ -983,7 +983,7 @@ jobs:
           # RENDERED from the gate manifest (`GateManifest.rows` in
           # GateManifest.fs): the count of rows whose `Where` carries
           # `Ci "verify-packs"`. `dotnet run -- Gate --check` refuses drift.
-          EXPECTED_PACKS: 74
+          EXPECTED_PACKS: 75
           MSBUILDDISABLENODEREUSE: "1"
           TOOLUP_MODEL_EXECUTION_CORPUS: ${{ github.workspace }}/.model-execution-corpus/wire-fixtures
         run: |
@@ -1995,6 +1995,7 @@ jobs:
         run: |
           dotnet build src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj -c Debug
           dotnet build src/VectorStores/ToolUp.VectorStores.Tests/ToolUp.VectorStores.Tests/ToolUp.VectorStores.Tests.fsproj -c Debug
+          dotnet build src/SparseIndices/ToolUp.SparseIndices.Tests/ToolUp.SparseIndices.Tests/ToolUp.SparseIndices.Tests.fsproj -c Debug
           dotnet build src/ToolUp.Cli.Tests/ToolUp.Cli.Tests.fsproj -c Debug
           dotnet build src/KnowledgeStores/Postgres.Tests/ToolUp.KnowledgeStores.Postgres.Tests.fsproj -c Debug
 
@@ -2051,7 +2052,7 @@ jobs:
           }
 
           run_pack platform src/ToolUp.Platform.Tests/bin/Debug/net10.0/ToolUp.Platform.Tests.dll "PostgresFactStore (live)" "${PLATFORM_MIN_PASSED}"
-          run_pack fulltext src/ToolUp.Platform.Tests/bin/Debug/net10.0/ToolUp.Platform.Tests.dll "PostgresFullTextIndex" "${FULLTEXT_MIN_PASSED}"
+          run_pack fulltext src/SparseIndices/ToolUp.SparseIndices.Tests/ToolUp.SparseIndices.Tests/bin/Debug/net10.0/ToolUp.SparseIndices.Tests.dll "PostgresFullTextIndex" "${FULLTEXT_MIN_PASSED}"
           run_pack pgvector src/VectorStores/ToolUp.VectorStores.Tests/ToolUp.VectorStores.Tests/bin/Debug/net10.0/ToolUp.VectorStores.Tests.dll "PgvectorVectorStore" "${PGVECTOR_MIN_PASSED}"
           run_pack cli src/ToolUp.Cli.Tests/bin/Debug/net10.0/ToolUp.Cli.Tests.dll "the task over a composed provider (live)" "${CLI_MIN_PASSED}"
           run_pack knowledge src/KnowledgeStores/Postgres.Tests/bin/Debug/net10.0/ToolUp.KnowledgeStores.Postgres.Tests.dll "PostgresKnowledgeChunkStore (live)" "${KNOWLEDGE_MIN_PASSED}"

@@ -1293,26 +1293,20 @@ let tests =
                     (Some VectorIndexLocality.InProcess)
                     "BM25 keeps its postings in the process"
 
-                // The I/O-free constructor: nothing here touches a database.
-                use dataSource = Npgsql.NpgsqlDataSource.Create "Host=localhost;Database=unused"
+                let inner = externalIndex ()
 
-                use postgresIndex =
-                    new ToolUp.SparseIndices.Postgres.PostgresFullTextIndex.PostgresFullTextIndex(
-                        dataSource,
-                        ToolUp.SparseIndices.Postgres.PostgresFullTextIndex.PostgresFullTextOptions.defaults,
-                        "simple",
-                        false,
-                        None
-                    )
+                let shared =
+                    { new ISparseIndex with
+                        member _.Upsert s c x = inner.Upsert s c x
+                        member _.Search s q k = inner.Search s q k
+                        member _.DeleteByScope s = inner.DeleteByScope s
+                        member _.DeleteChunk s c = inner.DeleteChunk s c
+                        member _.Erase(s, u, p, d) = inner.Erase(s, u, p, d)
+                      interface ISparseIndexLocality with
+                          member _.IndexLocality = Some VectorIndexLocality.Shared
+                    }
 
-                let postgres = postgresIndex :> ISparseIndex
-
-                Expect.equal
-                    (SparseIndexLocality.declared postgres)
-                    (Some VectorIndexLocality.Shared)
-                    "every replica searches the one full-text table"
-
-                Expect.isFalse (isInProcessSparseIndex postgres) "so it never trips the warning"
+                Expect.isFalse (isInProcessSparseIndex shared) "an index every replica searches never trips the warning"
 
                 Expect.equal
                     (SparseIndexLocality.declared (TracingSparseIndex(externalIndex ()) :> ISparseIndex))

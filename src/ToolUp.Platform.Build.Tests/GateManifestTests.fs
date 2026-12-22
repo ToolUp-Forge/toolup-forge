@@ -205,7 +205,7 @@ let tests =
 
         test "the pack view is the Local pack rows, and a row that reads nothing is in the pure lane" {
             let packs = Gate.packs rows
-            Expect.equal packs.Length 64 "sixty-four packs run locally"
+            Expect.equal packs.Length 65 "sixty-five packs run locally"
 
             for row in rows do
                 match row.Kind with
@@ -414,10 +414,10 @@ let tests =
             // Each row and the connection variables that arm its lists.
             let arms = [
                 "Platform", "TOOLUP_TEST_POSTGRES"
-                "Platform", "TOOLUP_PG_FULLTEXT_CONNECTION_STRING"
                 "Cli", "TOOLUP_TEST_POSTGRES"
                 "KnowledgeStores.Postgres", "TOOLUP_PGVECTOR_CONNECTION_STRING"
                 "VectorStores", "TOOLUP_PGVECTOR_CONNECTION_STRING"
+                "SparseIndices", "TOOLUP_PG_FULLTEXT_CONNECTION_STRING"
             ]
 
             Expect.equal
