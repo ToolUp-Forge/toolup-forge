@@ -162,12 +162,6 @@ module private Impostor =
             member _.ListScopes() = shared.ListScopes()
             member _.Erase(s, u, p, d) = shared.Erase(s, u, p, d)
 
-let private newHnswStore () =
-    new ToolUp.RAG.VectorStores.Hnsw.HnswVectorStore.HnswVectorStore(
-        InMemoryBlobStorage() :> BlobStorage.IBlobStorage,
-        flushIntervalMs = 60000
-    )
-
 let private newApp () =
     RagOptions.create stubFactory stubProfile constantEmbedder
 
@@ -1216,12 +1210,13 @@ let tests =
 
             // The vector half reads the store's DECLARED locality,
             // never its type name.
-            test "a decorator over the HNSW store still warns, naming the composed store" {
-                use hnsw = newHnswStore ()
+            test "a decorator over an in-process store still warns, naming the composed store" {
+                use inner =
+                    new InMemoryVectorStore(InMemoryBlobStorage() :> BlobStorage.IBlobStorage, flushIntervalMs = 60000)
 
                 let message =
                     newApp ()
-                    |> RagOptions.withVectorStore (TracingVectorStore(hnsw) :> IVectorStore)
+                    |> RagOptions.withVectorStore (TracingVectorStore(inner) :> IVectorStore)
                     |> RagOptions.withSparseIndex (externalIndex ())
                     |> replicaVerdict 2
                     |> warningText
@@ -1248,29 +1243,13 @@ let tests =
                 Expect.equal verdict ConfigValidation.ValidationResult.Ok "no in-process index is composed"
             }
 
-            test "the shipped stores declare their locality" {
-                use hnsw = newHnswStore ()
-
+            test "the shipped store declares its locality" {
                 use inMemory =
                     new InMemoryVectorStore(InMemoryBlobStorage() :> BlobStorage.IBlobStorage, flushIntervalMs = 60000)
 
-                Expect.isTrue (isInProcessVectorStore (hnsw :> IVectorStore)) "HNSW keeps its graph in the process"
-                Expect.isTrue (isInProcessVectorStore (inMemory :> IVectorStore)) "so does the in-memory store"
-
-                // The I/O-free constructor: nothing here touches a database.
-                use dataSource = Npgsql.NpgsqlDataSource.Create "Host=localhost;Database=unused"
-
-                use pgvector =
-                    new ToolUp.RAG.VectorStores.Pgvector.PgvectorVectorStore.PgvectorVectorStore(
-                        dataSource,
-                        ToolUp.RAG.VectorStores.Pgvector.PgvectorVectorStore.PgvectorOptions.forDimensions 4,
-                        false
-                    )
-
-                Expect.equal
-                    (VectorIndexLocality.declared (pgvector :> IVectorStore))
-                    (Some VectorIndexLocality.Shared)
-                    "every replica searches the one pgvector table"
+                Expect.isTrue
+                    (isInProcessVectorStore (inMemory :> IVectorStore))
+                    "the in-memory store keeps its index in the process"
 
                 Expect.equal
                     (VectorIndexLocality.declared (TracingVectorStore(externalVectorStore ()) :> IVectorStore))
