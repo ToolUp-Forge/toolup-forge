@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
 
-module ToolUp.Platform.Tests.InProcess.GoogleAnalyticsTests
+module ToolUp.DataSources.Tests.Tests.GoogleAnalyticsConnectorTests
 
 // Phase 10f — Google Analytics 4 connector: IDataSource +
 // IOAuthCredentialFlow contract re-binds over a faked network,

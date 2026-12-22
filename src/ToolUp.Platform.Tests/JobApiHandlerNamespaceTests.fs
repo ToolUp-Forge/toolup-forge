@@ -15,6 +15,7 @@ open ToolUp.Platform.Compose
 open ToolUp.Platform.Config.TeamManagement
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Testing
+open ToolUp.Platform.Tests.Support.JobApiHarness
 
 // ─── The job API schedules only handlers a caller may name ───────────
 //
@@ -36,149 +37,9 @@ open ToolUp.Platform.Testing
 // a handler declared protected has `Cancel`, `Disable` and `Enable` refused
 // for every caller but a platform administrator.
 
-// ─── A scheduler that records what reaches it ────────────────────────
-
-type private RecordingScheduler() =
-    let jobs = ConcurrentDictionary<JobId, JobDefinition>()
-    let triggered = ConcurrentQueue<string * JobId>()
-    let scheduled = ConcurrentQueue<JobRegistration>()
-    let transitions = ConcurrentQueue<string * string * JobId>()
-
-    member _.Scheduled = List.ofSeq scheduled
-    member _.Triggered = List.ofSeq triggered
-
-    /// Every status transition that reached the scheduler: verb, scope, job.
-    member _.Transitions = List.ofSeq transitions
-
-    /// Seed a job as if a registration had already been stored.
-    member _.Seed(scopeId: string, handler: string, payload: string) : JobId =
-        let id = Guid.NewGuid()
-
-        jobs[id] <- {
-            JobId = id
-            ScopeId = scopeId
-            Handler = handler
-            Payload = payload
-            Trigger = Manual
-            Idempotency = None
-            RetryPolicy = JobRetryPolicy.defaults
-            ShardKey = None
-            Precision = Minute
-            Status = JobStatus.Active
-            CreatedAt = DateTime.UtcNow
-            CreatedBy = "seed"
-            NextRunAt = None
-            LastRunAt = None
-            LastRunStatus = None
-            LastRunError = None
-            ConsecutiveFailures = 0
-            Tags = Map.empty
-            LastRunWarning = None
-        }
-
-        id
-
-    interface IJobScheduler with
-        member _.RegisterHandler(_, _) = ()
-        member _.RegisterHandlerAsync(_, _) = async { return Ok() }
-
-        member this.Schedule(scope: ResolvedScope, registration: JobRegistration) =
-            (this :> IJobScheduler).Schedule {
-                registration with
-                    ScopeId = scope.ScopeId
-            }
-
-        member this.Schedule(registration: JobRegistration) = async {
-            scheduled.Enqueue registration
-            let id = this.Seed(registration.ScopeId, registration.Handler, registration.Payload)
-            return Ok(Scheduled id)
-        }
-
-        member _.Cancel(scopeId, jobId) = async {
-            transitions.Enqueue("cancel", scopeId, jobId)
-            return Ok()
-        }
-
-        member _.Disable(scopeId, jobId) = async {
-            transitions.Enqueue("disable", scopeId, jobId)
-            return Ok()
-        }
-
-        member _.Enable(scopeId, jobId) = async {
-            transitions.Enqueue("enable", scopeId, jobId)
-            return Ok()
-        }
-
-        member _.Get(scopeId, jobId) = async {
-            match jobs.TryGetValue jobId with
-            | true, job when job.ScopeId = scopeId -> return Some job
-            | _ -> return None
-        }
-
-        member _.ListJobs(scopeId) = async {
-            return jobs.Values |> Seq.filter (fun j -> j.ScopeId = scopeId) |> List.ofSeq
-        }
-
-        member this.ListJobsUnderKey(scopeId, handler, shardKey) = async {
-            let! listed = (this :> IJobScheduler).ListJobs scopeId
-
-            return
-                listed
-                |> List.filter (fun j -> j.Handler = handler && j.ShardKey = Some shardKey)
-        }
-
-        member _.GetRecentRuns(_, _, _) = async { return [] }
-
-        member _.TriggerOnce(scopeId, jobId, _) = async {
-            triggered.Enqueue(scopeId, jobId)
-            return Ok()
-        }
-
-        member _.NotifyEventWritten(_, _, _) = async { return () }
-
 // ─── The caller ──────────────────────────────────────────────────────
 
-let private attackerTeam = "team-attacker"
 let private victimTeam = "team-victim"
-
-/// A team store in which every member holds `role`: the caller passes the
-/// job API's write gate exactly when `role` may write team config.
-let private teamStoreWith (role: TeamRole) : ITeamStore =
-    { new ITeamStore with
-        member _.GetMemberRole(_, _) = async { return Some role }
-        member _.ListTeams() = failwith "not used"
-        member _.GetTeam _ = failwith "not used"
-        member _.CreateTeam(_, _) = failwith "not used"
-        member _.DeleteTeam _ = failwith "not used"
-        member _.AddMember(_, _, _) = failwith "not used"
-        member _.RemoveMember(_, _) = failwith "not used"
-        member _.ChangeMemberRole(_, _, _) = failwith "not used"
-        member _.GetTeamsForUser _ = failwith "not used"
-        member _.GetTeamMembers _ = failwith "not used"
-        member _.GetActiveTeam _ = failwith "not used"
-        member _.SetActiveTeam(_, _) = failwith "not used"
-        member _.SetArchived(_, _) = failwith "not used"
-        member _.PurgeTeam _ = failwith "not used"
-        member _.PurgeUser _ = failwith "not used"
-    }
-
-let private jobApiFor
-    (access: AccessContext)
-    (scheduler: IJobScheduler)
-    (configure: IServiceCollection -> unit)
-    : JobApi =
-    let services = ServiceCollection()
-    services.AddSingleton<AccessContext>(access) |> ignore
-    services.AddSingleton<IJobScheduler>(scheduler) |> ignore
-    services.AddSingleton<ITeamStore>(teamStoreWith TeamRole.Admin) |> ignore
-    configure services
-    let ctx = DefaultHttpContext() :> HttpContext
-    ctx.RequestServices <- services.BuildServiceProvider()
-    JobApiHandler.jobApi ctx
-
-/// An admin of the attacker team: a member-scoped caller who passes the
-/// job API's write gate.
-let private teamAdmin = AccessContexts.teamMember "mallory" attackerTeam
 
 let private registration (handler: string) (payload: string) : JobRegistration = {
     ScopeId = victimTeam
@@ -761,18 +622,6 @@ let private protectedHandler =
 let private declareProtected (services: IServiceCollection) =
     JobApiHandler.declareProtected protectedHandler services |> ignore
 
-let private platformAdmin = {
-    teamAdmin with
-        PlatformRole = Some PlatformRole.PlatformAdmin
-}
-
-/// Each of the three stop-and-start verbs, by the name the scheduler records.
-let private verbs: (string * (JobApi -> Guid -> Async<Result<unit, string>>)) list = [
-    "cancel", (fun api jobId -> api.Cancel jobId)
-    "disable", (fun api jobId -> api.Disable jobId)
-    "enable", (fun api jobId -> api.Enable jobId)
-]
-
 let private protectedHandlers =
     testList "a protected handler's job is stopped by a platform administrator only" [
 
@@ -869,101 +718,6 @@ let private protectedHandlers =
                 "the lifecycle and grace-period poll handlers are protected"
     ]
 
-// ─── The companions declare their tenant-scoped handlers ─────────────
-//
-// The declared-delivery watch (data-sources) and the Google and Microsoft
-// renewal jobs (calendar) run under the tenant scopes a deployment lists.
-// A deployment that composes the companion and declares nothing of its own
-// gets the protection: each composition declares its handler.
-
-/// A bridge the renewal compositions only close over; no member is called.
-let private unusedBridge: ToolUp.Scheduling.ICalendarBridge.ICalendarBridge =
-    { new ToolUp.Scheduling.ICalendarBridge.ICalendarBridge with
-        member _.Kind = "unused"
-        member _.Capabilities = failwith "not used"
-        member _.LinkResource _ = failwith "not used"
-        member _.UnlinkResource _ = failwith "not used"
-        member _.Push(_, _, _) = failwith "not used"
-        member _.Pull(_, _, _) = failwith "not used"
-        member _.HandleWebhook(_, _) = failwith "not used"
-    }
-
-/// Applies a composed app's service configuration, as `ServerApp.run` does.
-let private composedFrom (app: ServerApp) (services: IServiceCollection) =
-    match ServerApp.serviceConfig app with
-    | Some configure -> configure services |> ignore
-    | None -> failtest "the composition registers nothing"
-
-let private renewalCron = CronTrigger "0 * * * *"
-
-/// Each companion family: its handler, and the companion composed with no
-/// declaration of the deployment's own.
-let private companionFamilies: (string * string * (IServiceCollection -> unit)) list = [
-    "the declared-delivery watch",
-    ToolUp.DataSources.Common.DeclaredDelivery.WatchJobHandlerName,
-    (fun services ->
-        ToolUp.DataSources.Common.DeclaredDelivery.withDeclaredDataSources
-            ServerConfig.defaults
-            { Principals = []; Sources = [] }
-            ToolUp.DataSources.Common.DeclaredDelivery.DefaultWatchPoll
-            services
-        |> ignore)
-
-    "the Google channel renewal",
-    ToolUp.Calendar.GoogleCalendarChannels.RenewalHandlerName,
-    composedFrom (
-        ServerApp.empty
-        |> ToolUp.Calendar.GoogleCalendarChannels.withChannelRenewal unusedBridge [ attackerTeam ] renewalCron
-    )
-
-    "the Microsoft subscription renewal",
-    ToolUp.Calendar.MicrosoftGraphSubscriptions.RenewalHandlerName,
-    composedFrom (
-        ServerApp.empty
-        |> ToolUp.Calendar.MicrosoftGraphSubscriptions.withSubscriptionRenewal unusedBridge [ attackerTeam ] renewalCron
-    )
-]
-
-let private companionHandlers =
-    testList "a companion's tenant-scoped job is stopped by a platform administrator only" [
-
-        for family, handler, compose in companionFamilies do
-            for verb, call in verbs do
-                testCaseAsync $"a team admin cannot {verb} {family} job in a deployment declaring nothing"
-                <| async {
-                    let scheduler = RecordingScheduler()
-                    let jobId = scheduler.Seed(attackerTeam, handler, "")
-                    let api = jobApiFor teamAdmin scheduler compose
-                    let! answered = call api jobId
-
-                    Expect.equal
-                        answered
-                        (Error JobApiHandler.ProtectedHandlerRefusal)
-                        "the companion declared its handler protected"
-
-                    Expect.isEmpty scheduler.Transitions "nothing reached the scheduler"
-                }
-
-                testCaseAsync $"a platform administrator can {verb} {family} job"
-                <| async {
-                    let scheduler = RecordingScheduler()
-                    let jobId = scheduler.Seed(attackerTeam, handler, "")
-                    let api = jobApiFor platformAdmin scheduler compose
-                    let! answered = call api jobId
-                    Expect.isOk answered "a platform administrator manages the job"
-                    Expect.equal scheduler.Transitions [ verb, attackerTeam, jobId ] "the transition ran once, in scope"
-                }
-
-            testCase $"{family} cannot also be declared wire-schedulable"
-            <| fun () ->
-                let services = ServiceCollection()
-                compose services
-
-                Expect.throws
-                    (fun () -> JobApiHandler.declareWireSchedulable handler services |> ignore)
-                    "the companion's protected handler is refused as wire-schedulable"
-    ]
-
 let tests =
     testList "The job API schedules only handlers a caller may name" [
         wireRefusals
@@ -973,5 +727,4 @@ let tests =
         helperTests
         stillRuns
         protectedHandlers
-        companionHandlers
     ]

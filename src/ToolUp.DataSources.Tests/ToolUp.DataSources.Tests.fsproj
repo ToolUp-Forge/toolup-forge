@@ -78,6 +78,22 @@
         <Compile Include="AmbientCredentialTests.fs" />
         <!-- Phase 722 — the unregistered-[<Tests>]-list guard, source-linked from
              ToolUp.Platform.Tests so there is one implementation. -->
+        <Compile Include="..\ToolUp.Platform.Testing\Testing\TempDir.fs" Link="Testing\TempDir.fs" />
+        <Compile Include="..\ToolUp.Platform.Tests\TestSupport\AccessContexts.fs" Link="TestSupport\AccessContexts.fs" />
+        <Compile Include="..\ToolUp.Platform.Tests\Contracts\IOAuthCredentialFlowContract.fs" Link="Contracts\IOAuthCredentialFlowContract.fs" />
+        <Compile Include="..\ToolUp.Platform.Tests\Contracts\IHttpTransportContract.fs" Link="Contracts\IHttpTransportContract.fs" />
+        <Compile Include="..\ToolUp.Platform.Tests\Contracts\IDatasetStoreContract.fs" Link="Contracts\IDatasetStoreContract.fs" />
+        <Compile Include="..\ToolUp.Platform.Tests\InProcess\DatasetStoreTests.fs" Link="InProcess\DatasetStoreTests.fs" />
+        <Compile Include="..\ToolUp.Platform.Tests\Support\JobApiHarness.fs" Link="Support\JobApiHarness.fs" />
+        <Compile Include="Contracts\IExternalApiConnectorContract.fs" />
+        <Compile Include="Tests\ExternalApiConnectorBindingTests.fs" />
+        <Compile Include="Tests\OutboundRateBudgetTransportTests.fs" />
+        <Compile Include="Tests\GitHubAppFlowTests.fs" />
+        <Compile Include="Tests\GoogleAnalyticsConnectorTests.fs" />
+        <Compile Include="Tests\ParquetDatasetCodecTests.fs" />
+        <Compile Include="DeclaredDeliveryJobTests.fs" />
+        <Compile Include="..\ToolUp.Platform.Tests\Support\ProviderFaults.fs" Link="Support\ProviderFaults.fs" />
+        <Compile Include="Tests\ProviderFaultTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Support\TestRegistrationGuard.fs" Link="Support\TestRegistrationGuard.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
@@ -97,6 +113,7 @@
         <ProjectReference Include="..\DataSources\Excel\ToolUp.DataSources.Excel.fsproj" />
         <ProjectReference Include="..\DataSources\Parquet\ToolUp.DataSources.Parquet.fsproj" />
         <ProjectReference Include="..\DataSources\GoogleAnalytics\ToolUp.DataSources.GoogleAnalytics.fsproj" />
+        <ProjectReference Include="..\DataSources\GitHub\GitHubApp.fsproj" />
     </ItemGroup>
     <ItemGroup>
         <PackageReference Include="FSharp.Core" />

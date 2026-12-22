@@ -17,6 +17,7 @@ open ToolUp.Platform.ProviderExceptions
 open ToolUp.Platform.Secrets
 open ToolUp.Platform.Infra.IEmbeddingProvider
 open ToolUp.Platform.Infra
+open ToolUp.Platform.Tests.Support.ProviderFaults
 
 // ─── Phase 972 — provider exception matches see through Async.AwaitTask ───
 //
@@ -28,17 +29,6 @@ open ToolUp.Platform.Infra
 // the outcome the code was written to produce. Before Phase 972 every pin
 // here was red: the failure either fell to a generic branch (the wrong
 // outcome) or escaped the function as an `AggregateException`.
-
-/// A transport whose every send faults its task with `fault ()` — what a
-/// refused connection, a DNS failure or a reset socket does to `HttpClient`.
-type private FaultingHandler(fault: unit -> exn) =
-    inherit HttpMessageHandler()
-    let mutable sends = 0
-    member _.Sends = sends
-
-    override _.SendAsync(_request: HttpRequestMessage, _ct: CancellationToken) : Task<HttpResponseMessage> =
-        Interlocked.Increment &sends |> ignore
-        Task.FromException<HttpResponseMessage>(fault ())
 
 /// Faults the first `failures` sends, then answers `ok ()`.
 type private FlakyHandler(failures: int, ok: unit -> HttpResponseMessage) =
@@ -53,28 +43,6 @@ type private FlakyHandler(failures: int, ok: unit -> HttpResponseMessage) =
             Task.FromException<HttpResponseMessage>(HttpRequestException("connection refused"))
         else
             Task.FromResult(ok ())
-
-/// Every key holds a value, so a flow gets past its credential read and
-/// reaches the network.
-type private AnySecretStore() =
-    interface ISecretStore with
-        member _.GetSecret(_scope, key) = async { return Some("value-of-" + key) }
-        member _.SetSecret(_scope, _key, _value) = async { return Ok() }
-        member _.DeleteSecret(_scope, _key) = async { return Ok() }
-        member _.ListKeys(_scope) = async { return [] }
-
-let private refused () : exn =
-    HttpRequestException("connection refused")
-
-let private clientOver (handler: HttpMessageHandler) = new HttpClient(handler)
-
-/// Run `work`; an exception that escapes it is the defect this phase
-/// fixes, reported as such rather than as an unexplained test error.
-let private orEscaped (work: Async<'T>) : Async<Result<'T, string>> = async {
-    match! Async.Catch work with
-    | Choice1Of2 value -> return Ok value
-    | Choice2Of2 ex -> return Error(sprintf "the failure ESCAPED as %s: %s" (ex.GetType().Name) ex.Message)
-}
 
 // ─── The shared pattern ────────────────────────────────────────────────
 
@@ -216,57 +184,10 @@ let private githubTests =
             | Ok(Ok _) -> failtest "a refused connection reported success"
             | Error escaped -> failtest escaped
         }
-
-        testCaseAsync "GitHubAppFlow: ExchangeCode and Revoke report NetworkError on a refused connection"
-        <| async {
-            use client = clientOver (new FaultingHandler(refused))
-
-            let flow =
-                ToolUp.DataSources.GitHubAppFlow.create
-                    client
-                    (AnySecretStore())
-                    (ToolUp.DataSources.GitHubAppFlow.GitHubAppFlowConfig.create [ "repo" ])
-
-            let ctx = OAuthFlowContext.forDataSource "team-scope-1" "ds-1" None
-
-            match! orEscaped (flow.ExchangeCode(ctx, "code", "https://app/cb", None)) with
-            | Ok(Error(NetworkError _)) -> ()
-            | Ok other -> failtestf "ExchangeCode: expected NetworkError, got %A" other
-            | Error escaped -> failtest ("ExchangeCode: " + escaped)
-
-            match! orEscaped (flow.Revoke(ctx, "refresh")) with
-            | Ok(Error(NetworkError _)) -> ()
-            | Ok other -> failtestf "Revoke: expected NetworkError, got %A" other
-            | Error escaped -> failtest ("Revoke: " + escaped)
-        }
     ]
 
 let private oauthTests =
     testList "OAuth token endpoints" [
-
-        testCaseAsync "GoogleOAuthFlow: ExchangeCode and Revoke report NetworkError on a refused connection"
-        <| async {
-            use client = clientOver (new FaultingHandler(refused))
-
-            let flow =
-                ToolUp.DataSources.GoogleOAuthFlow.create
-                    client
-                    (AnySecretStore())
-                    None
-                    ToolUp.DataSources.GoogleOAuthFlow.GoogleOAuthFlowConfig.analyticsReadonly
-
-            let ctx = OAuthFlowContext.forDataSource "team-scope-1" "ds-1" None
-
-            match! orEscaped (flow.ExchangeCode(ctx, "code", "https://app/cb", None)) with
-            | Ok(Error(NetworkError _)) -> ()
-            | Ok other -> failtestf "ExchangeCode: expected NetworkError, got %A" other
-            | Error escaped -> failtest ("ExchangeCode: " + escaped)
-
-            match! orEscaped (flow.Revoke(ctx, "refresh")) with
-            | Ok(Error(NetworkError _)) -> ()
-            | Ok other -> failtestf "Revoke: expected NetworkError, got %A" other
-            | Error escaped -> failtest ("Revoke: " + escaped)
-        }
 
         testCaseAsync "ProviderOAuthFlow.httpPost (every provider's token POST) reports NetworkError"
         <| async {

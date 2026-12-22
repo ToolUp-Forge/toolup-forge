@@ -140,12 +140,6 @@
         <ProjectReference Include="..\AuthProviders\GoogleIdentityClient\GoogleIdentityClient.fsproj" />
         <ProjectReference Include="..\AuthProviders\GoogleDirectory\GoogleDirectory.fsproj" />
         <ProjectReference Include="..\AuthProviders\GitHub\GitHubAuth.fsproj" />
-        <ProjectReference Include="..\DataSources\GitHub\GitHubApp.fsproj" />
-        <ProjectReference Include="..\DataSources\Parquet\ToolUp.DataSources.Parquet.fsproj" />
-        <ProjectReference Include="..\DataSources\GoogleAnalytics\ToolUp.DataSources.GoogleAnalytics.fsproj" />
-        <ProjectReference Include="..\DataSources\Common\ToolUp.DataSources.Common.fsproj" />
-        <ProjectReference Include="..\Calendar\Google\ToolUp.Calendar.Google.fsproj" />
-        <ProjectReference Include="..\Calendar\Microsoft\ToolUp.Calendar.Microsoft.fsproj" />
         <ProjectReference Include="..\AuthProviders\LdapActiveDirectory\LdapActiveDirectory.fsproj" />
         <ProjectReference Include="..\AuthProviders\Scim\Scim.fsproj" />
         <ProjectReference Include="..\ToolUp.Reporting.Core\ToolUp.Reporting.Core.fsproj" />
