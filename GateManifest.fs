@@ -1037,7 +1037,6 @@ let rowReads: (string * string list) list = [
     [
         ".gitignore"
         "**/.gitignore"
-        "DRAFT-NOTES.md"
         "api-baselines/**"
         "composition-baselines/**"
         "dev-scripts/merge-baselines.ps1"
@@ -1075,6 +1074,7 @@ let rowReads: (string * string list) list = [
         ".github/workflows/publish-nuget.yml"
         "CHANGELOG.md"
         "CLAUDE.md"
+        "DRAFT-NOTES.md"
         "api-baselines/**"
         "build-census.json"
         "dev-scripts/cwv-budget-gate.ps1"
@@ -1086,6 +1086,7 @@ let rowReads: (string * string list) list = [
         "perf-budgets.json"
         "proofs.json"
         "release-channel.json"
+        "release-notes/**"
         "sample-exclusions.json"
         "samples/PublicSite/cwv-budget.json"
         "templates/*/.config/dotnet-tools.json"
@@ -1393,6 +1394,7 @@ let proseCovers = [
     "README.md"
     "SECURITY.md"
     "docs/**"
+    "release-notes/**"
 ]
 
 /// What each list of `TestLane.Lists.proseNames` opens, from its row's
@@ -1401,7 +1403,6 @@ let proseCovers = [
 let proseListReads: (string * string list) list = [
     "Platform/ToolUp.Platform.Tests.InProcess.AuditEventRegistryTests.tests",
     [ "docs/platform/events.md"; "docs/reference/audit-event-reference.md" ]
-    "Platform/ToolUp.Platform.Tests.InProcess.BaselineMergeDriverTests.tests", [ "DRAFT-NOTES.md" ]
     "Platform/ToolUp.Platform.Tests.InProcess.ConfigReferenceTests.tests",
     [
         "docs/operations/env-vars.md"

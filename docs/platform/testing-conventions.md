@@ -397,8 +397,8 @@ lane. The measurements the lane was sized from, and the share of past reds it wo
 ## The `prose` lane: a change to the documents, in minutes
 
 `TOOLUP_TEST_LANE=prose` runs what a commit that changes only forge's prose can turn red, and nothing else. The
-paths it covers are `GateManifest.proseCovers`: `docs/**` and the root `README.md`, `CHANGELOG.md`, `CLAUDE.md`,
-`CONTRIBUTING.md`, `SECURITY.md` and `DRAFT-NOTES.md`. `samples/**` is not one, because the `Samples` leg builds
+paths it covers are `GateManifest.proseCovers`: `docs/**`, `release-notes/**` and the root `README.md`,
+`CHANGELOG.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `SECURITY.md` and `DRAFT-NOTES.md`. `samples/**` is not one, because the `Samples` leg builds
 every sample from it.
 
 ```powershell
@@ -413,7 +413,7 @@ What it runs:
    `Platform.Remoting` run only their lists in `TestLane.Lists.proseNames`, selected the way the `affected` lane
    selects: the generated-reference checks (`AuditEventRegistryTests`, `ConfigReferenceTests`,
    `TrustBoundaryTests`), the cross-runtime drivers under `docs/interplatform/cross-runtime/`, the RAG API reference
-   (`SparseIndexCompositionTests`), the draft-notes ledger (`BaselineMergeDriverTests`) and the publication-boundary
+   (`SparseIndexCompositionTests`) and the publication-boundary
    sweep (`OpenCoreVocabularyNeutralityTests`), which reads every file it reads in the full lane.
 
 **It refuses a change it does not cover.** Before any row runs, `VerifyAll` reads the change since the merge base
@@ -1354,9 +1354,9 @@ The emitted manifest is UTF-8 without a BOM and contains no JSON `null` values:
 
 ### Documents changes in the selected lane
 
-When any changed path matches a narrower lane's `covers` in the rendered `gate-reads.json` record — for `prose`, `docs/**` and the root `CHANGELOG.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `DRAFT-NOTES.md`, `README.md`, and `SECURITY.md` — the selector adds every unit declared in that lane's `units` with `"source": "lane"`:
+When any changed path matches a narrower lane's `covers` in the rendered `gate-reads.json` record — for `prose`, `docs/**`, `release-notes/**` and the root `CHANGELOG.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `DRAFT-NOTES.md`, `README.md`, and `SECURITY.md` — the selector adds every unit declared in that lane's `units` with `"source": "lane"`:
 
-- Qualified Platform-family lists (`<row>/<binding>`) are added to `units` and `lists` and removed from `skipped` (the seven document-reading lists across `Platform` and `Platform.Remoting`).
+- Qualified Platform-family lists (`<row>/<binding>`) are added to `units` and `lists` and removed from `skipped` (the six document-reading lists across `Platform` and `Platform.Remoting`).
 - Pack rows are added as `<pack>/*` (`Platform.Build/*`), keeping them out of `graph.skipped` under `--source graph` as well as in the default source.
 - Leg rows are recorded as `leg/<row>` (`leg/FuaranOneVersionPerFamily`); `VerifySelected` ignores `leg/` prefixes when filtering Expecto packs and runs `FuaranOneVersionPerFamily` because `GateManifest.fs` includes it in `affected` (`readingLanes`).
 

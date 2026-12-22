@@ -30,6 +30,7 @@
     "projections.json",
     "proofs.json",
     "release-channel.json",
+    "release-notes/**",
     "sample-exclusions.json",
     "samples/**",
     "spec/**",
@@ -179,11 +180,11 @@
         "DRAFT-NOTES.md",
         "README.md",
         "SECURITY.md",
-        "docs/**"
+        "docs/**",
+        "release-notes/**"
       ],
       "units": [
         "Platform/ToolUp.Platform.Tests.InProcess.AuditEventRegistryTests.tests",
-        "Platform/ToolUp.Platform.Tests.InProcess.BaselineMergeDriverTests.tests",
         "Platform/ToolUp.Platform.Tests.InProcess.ConfigReferenceTests.tests",
         "Platform/ToolUp.Platform.Tests.InProcess.CrossRuntimeFederationConformanceTests.tests",
         "Platform/ToolUp.Platform.Tests.InProcess.SparseIndexCompositionTests.tests",

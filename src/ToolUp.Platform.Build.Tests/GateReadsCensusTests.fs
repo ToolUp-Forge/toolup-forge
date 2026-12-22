@@ -521,6 +521,7 @@ let tests =
                         "README.md"
                         "CLAUDE.md"
                         "DRAFT-NOTES.md"
+                        "release-notes/1234.md"
                         "LICENSE"
                     ])
                     "documents and an inert file"

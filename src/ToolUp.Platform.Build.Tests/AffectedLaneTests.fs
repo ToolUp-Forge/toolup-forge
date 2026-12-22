@@ -34,6 +34,7 @@ let private forcingTable = [
         "docs/props.md"
         "src/ToolUp.Platform.Server/Server/Props.fs"
         "DRAFT-NOTES.md"
+        "release-notes/1234.md"
     ]
     "solution", [ "ToolUp.Forge.sln"; "tools/x.slnx" ], [ "docs/solution.md" ]
     "build-script",
@@ -936,18 +937,18 @@ let tests =
 
                 Expect.isFalse root.Forced "the composition root forced a graph selection"
 
-            testCase "a draft note is not an import: appending one forces nothing and the graph selects"
+            testCase "a release note is not an import: adding one forces nothing and the graph selects"
             <| fun () ->
                 let code = graphOver [ "src/Umbrella/Server/B1.fs" ]
-                let noted = graphOver [ "src/Umbrella/Server/B1.fs"; "DRAFT-NOTES.md" ]
-                Expect.isFalse noted.Forced (sprintf "a draft note forced the full lane: %A" noted.Fired)
-                Expect.isEmpty noted.Fired "a forcing rule fired on the draft note"
+                let noted = graphOver [ "src/Umbrella/Server/B1.fs"; "release-notes/1234.md" ]
+                Expect.isFalse noted.Forced (sprintf "a release note forced the full lane: %A" noted.Fired)
+                Expect.isEmpty noted.Fired "a forcing rule fired on the release note"
                 Expect.equal (selectedPacks noted) (selectedPacks code) "the note changed what the graph selects"
                 Expect.equal (skippedPacks noted) (skippedPacks code) "the note changed what the graph skips"
 
                 Expect.equal
                     (noted.Graph |> Option.map _.Unowned)
-                    (Some [ "DRAFT-NOTES.md" ])
+                    (Some [ "release-notes/1234.md" ])
                     "the note is an unowned path, which selects nothing"
 
                 Expect.isTrue
