@@ -553,6 +553,11 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
     |> seed (seconds 5.)
     pack "Observability" "src/Observability/ToolUp.Observability.Tests/ToolUp.Observability.Tests.fsproj" []
     |> seed (seconds 5.)
+    pack
+        "TelemetrySinks"
+        "src/TelemetrySinks/ToolUp.TelemetrySinks.Tests/ToolUp.TelemetrySinks.Tests.fsproj"
+        ([ Input.Network ] @ env [ "TOOLUP_GA4_API_SECRET"; "TOOLUP_GA4_MEASUREMENT_ID" ])
+    |> seed (seconds 5.)
 
     // ── The legs `VerifyAll` runs after the packs ──────────────────────
     // Every `*.Tests.fsproj` is a pack row or a named exclusion. Pure file
