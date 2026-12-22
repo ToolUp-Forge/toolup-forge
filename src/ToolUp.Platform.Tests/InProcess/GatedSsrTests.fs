@@ -259,6 +259,128 @@ let private handlerTests =
 
 // ─── 4. Gated exclusion + cross-tenant isolation ────────────────────
 
+/// Run the page handler for `accessContext`, with `signedIn` saying whether the
+/// request carried an accepted credential: the status, the headers in name order
+/// and the body.
+let private runRefusal
+    (accessContext: AccessContext)
+    (signedIn: bool)
+    (register: IServiceCollection -> unit)
+    (verb: string)
+    (accept: string)
+    (page: PublicPage)
+    =
+    let services = ServiceCollection()
+    services.AddSingleton<AccessContext>(accessContext) |> ignore
+    register services
+    let ctx = DefaultHttpContext()
+    ctx.RequestServices <- services.BuildServiceProvider()
+    ctx.Request.Method <- verb
+    ctx.Request.Path <- PathString("/" + Slug.value page.Slug)
+    ctx.Request.QueryString <- QueryString "?tab=q3"
+    ctx.Request.Headers.Accept <- accept
+
+    if signedIn then
+        AccessContexts.stampUser ctx.Items {
+            AuthenticatedUser.anonymous with
+                UserId = UserId "u1"
+        }
+
+    use body = new MemoryStream()
+    ctx.Response.Body <- body
+
+    (PublicPageHandler.handler (mkApi (Map[Slug.value page.Slug, page])) layouts (fun c -> Task.FromResult(Some c)) ctx)
+        .GetAwaiter()
+        .GetResult()
+    |> ignore
+
+    let headers =
+        ctx.Response.Headers
+        |> Seq.map (fun h -> $"{h.Key}: {h.Value}")
+        |> Seq.sort
+        |> String.concat "\n"
+
+    ctx.Response.StatusCode, headers, Encoding.UTF8.GetString(body.ToArray())
+
+/// What a signed-in reader who is refused a page is answered with, with and
+/// without the refusal page of a sign-in that offers a choice of account.
+let private refusalPageTests =
+    let browser = "text/html,application/xhtml+xml"
+    let editors = mkPage "editors" (PageAudience.ScopeGated [ "editor" ])
+
+    let signIn (services: IServiceCollection) =
+        services.AddSingleton<InteractiveSignIn>({ SignInPath = "/auth/sign-in" })
+        |> ignore
+
+    let withRefusal (services: IServiceCollection) =
+        signIn services
+
+        services.AddSingleton<InteractiveSignInRefusal>(
+            InteractiveSignInRefusal.create (fun returnUrl -> $"<a href=\"/choose?for={returnUrl}\">other</a>")
+        )
+        |> ignore
+
+    let bareHeaders (length: int) =
+        $"Cache-Control: private, no-store\nContent-Length: {length}\nVary: Cookie, Authorization\nX-Robots-Tag: noindex"
+
+    testList "PublicPageHandler — a signed-in reader who is refused" [
+        testCase "without the refusal page, a 403 keeps its bytes for a navigation and for any other request"
+        <| fun _ ->
+            for register in [ ignore; signIn ] do
+                for verb, accept in [ "GET", browser; "GET", "application/json"; "POST", browser ] do
+                    Expect.equal
+                        (runRefusal userNoEditor true register verb accept editors)
+                        (403, bareHeaders 9, "Forbidden")
+                        $"{verb} {accept}"
+
+        testCase "with it, a navigation is answered 403 with the page, and never redirected"
+        <| fun _ ->
+            let page = "<a href=\"/choose?for=/editors?tab=q3\">other</a>"
+
+            for verb, written in [ "GET", page; "HEAD", "" ] do
+                let status, headers, body =
+                    runRefusal userNoEditor true withRefusal verb browser editors
+
+                Expect.equal status 403 "still a refusal"
+                Expect.equal body written "the page, for this address"
+                Expect.stringContains headers $"Content-Length: {page.Length}" "whose length a HEAD states"
+                Expect.stringContains headers "Content-Type: text/html; charset=utf-8" "HTML"
+                Expect.stringContains headers "Cache-Control: private, no-store" "kept by no cache"
+                Expect.stringContains headers "X-Robots-Tag: noindex" "not indexed"
+                Expect.isFalse (headers.Contains "Location") "no redirect, so no loop"
+
+        testCase "with it, any other request keeps the bare 403"
+        <| fun _ ->
+            for verb, accept in [ "GET", "application/json"; "GET", ""; "POST", browser ] do
+                Expect.equal
+                    (runRefusal userNoEditor true withRefusal verb accept editors)
+                    (403, bareHeaders 9, "Forbidden")
+                    $"{verb} {accept}"
+
+        testCase "a signed-in principal the deployment serves no subject for gets the page too"
+        <| fun _ ->
+            let sentence = "This account is signed in but has no access to this page."
+
+            Expect.equal
+                (runRefusal anon true signIn "GET" browser editors)
+                (403, bareHeaders sentence.Length, sentence)
+                "without the refusal page, today's sentence"
+
+            let status, _, body = runRefusal anon true withRefusal "GET" browser editors
+            Expect.equal status 403 "a refusal"
+            Expect.stringContains body "/choose?for=/editors" "with the way out"
+
+        testCase "a reader with no credential is still sent to sign in, and a reader admitted is served"
+        <| fun _ ->
+            let status, headers, _ = runRefusal anon false withRefusal "GET" browser editors
+            Expect.equal status 302 "to the sign-in"
+            Expect.stringContains headers "Location: /auth/sign-in?returnUrl=%2Feditors%3Ftab%3Dq3" "with the page"
+
+            let served, _, body = runRefusal userEditor true withRefusal "GET" browser editors
+            Expect.equal served 200 "admitted"
+            Expect.stringContains body "Title-editors" "the page itself"
+    ]
+
 let private exclusionTests =
     testList "Phase 86 — gated exclusion + tenant isolation" [
         testCase "SitemapGenerator excludes non-Public pages"
@@ -1670,6 +1792,7 @@ let tests =
         parseTests
         gateTests
         handlerTests
+        refusalPageTests
         exclusionTests
         pipelineTests
         claimMappingTests

@@ -141,6 +141,43 @@ A confidential client sets `ClientSecret = Some <secret from your secret store>`
 - **It shares its name with the SPA's cookie, and the SPA can replace it (Phase 1047).** The cookie is `toolup-auth-token` by default, the name the SPA writes and the event streams read. A browser never lets script replace an `HttpOnly` cookie, so when the SPA signs in after the server did, its own write is dropped. The SDK client notices that and sends its token to `POST /api/auth/session`, which validates it and writes it `HttpOnly`. Whichever sign-in happened last then holds the cookie, and the event streams (`/api/notifications`, `/api/ai/events`) stay authenticated for as long as REST does. Composing the interactive sign-in therefore also mounts `POST` / `DELETE /api/auth/session` whenever `CookieName` is the SDK's. Both routes are behind the CSRF middleware like any other mutating `/api` call. Signing out of the SPA clears the server-held cookie through `DELETE`. Migration note: [`docs/migrations/1047-stream-auth-both-sign-ins.md`](../migrations/1047-stream-auth-both-sign-ins.md).
 - Only a credential-less browser navigation (`GET` / `HEAD` accepting `text/html`) is redirected; an API-style fetch keeps the `401`. A signed-in reader who lacks the role gets `403`, never a redirect, so a sign-in cannot loop. A forged or expired `state`, an IdP error, a failed exchange, a refused token or a nonce mismatch ends on an error page with no session cookie.
 
+### Offering a different account
+
+An identity provider that still holds a session signs its reader in again without asking. A reader who arrives signed in with the wrong account is therefore never asked which one to use, and a refusal leaves them there. A deployment can offer the choice:
+
+```fsharp
+open ToolUp.AuthProviders
+
+let signInPages =
+    OidcSsrSignIn.SignInPage.defaults
+    |> OidcSsrSignIn.SignInPage.withStylesheet "/theme.css" // optional
+    |> OidcSsrSignIn.SignInPage.withAccountChoice "Use a different account" [ "prompt", "select_account" ]
+
+ServerApp.empty
+|> ServerApp.withConfig config
+|> ServerApp.withAuth authProvider
+|> OidcSsrSignIn.withInteractiveSignInPage signInPages (new System.Net.Http.HttpClient()) signIn
+|> PublicRenderingCompose.withPublicRendering (PublicRenderingOptions.create () |> PublicRenderingOptions.withLayout (LayoutName "page") pageLayout)
+|> ServerApp.run
+```
+
+The label is the second link's text. The parameters are added to the authorize request when it is taken: `prompt=select_account` is one Microsoft Entra and Google read; use your provider's own where it differs. It is off by default, and without it every response below is the one in the first column.
+
+| Response | Without the setting | With it |
+|---|---|---|
+| `GET /auth/sign-in?returnUrl=…` | `302` to the identity provider | `200`: a page with "Sign in" and the second choice. No state is sealed until one is taken |
+| "Try again" on the failure page | starts the same sign-in | opens the choice page |
+| `403` to a signed-in reader's browser navigation | bare text | `403`: a page with a link, under the same label, to the choice page |
+| `403` to any other request | bare text | bare text |
+
+- **A request picks a choice, never a parameter.** The link carries a fixed marker, and the authorize parameters come from the composition alone. Nothing in the query string reaches the identity provider.
+- **A declaration that could not work stops the boot.** `withAccountChoice` throws `ArgumentException` for a blank label, no parameters, a parameter with no name or value, a name given twice, and a name the sign-in sends itself (`state`, `nonce`, `redirect_uri` and the rest); the routes throw it for a name `AuthorizationEndpoint` already carries.
+- **The `403` is never a redirect**, so a reader no account admits does not loop.
+- **Both pages need no JavaScript**, are `no-store` and `noindex`, and take `withStylesheet`. Their class hooks are `signin-choice` (`-reason`, `-primary`, `-other`) and `signin-refused` (`-reason`, `-other`), beside the failure page's `signin-failure`.
+- **It changes the account this site uses, not the identity provider's session.** The new session cookie replaces the old one; nobody is signed out at the provider.
+
+A composition that mounts the routes itself passes the same `SignInPage` to `OidcSsrSignIn.registerWithPage` and `OidcSsrSignIn.routesWithPage`. Migration note: [`docs/migrations/1777-gated-page-account-choice.md`](../migrations/1777-gated-page-account-choice.md).
+
 ## Readers outside the app — a publication audience
 
 A `ScopeGated` page read through a directory role still treats the reader as an app user. It signs them in as an individual user, who reaches every `/api` route that declares nothing narrower (see the security notes), and the page reads the *reader's* scope. A **publication audience** is for readers who need not be app users: a client's board, an external group, readers of one team's reports (Phase 996). A reader may also be an app user: a user who holds a reader role reads the page and keeps the rest of its access, while a reader admitted only by the publication is confined to it, as below.

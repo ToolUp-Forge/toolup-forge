@@ -8388,6 +8388,10 @@ ToolUp.Platform.InteractiveSignInModule (class)
 ToolUp.Platform.InteractiveSignInModule.ReturnUrlParameter : System.String (literal)
 ToolUp.Platform.InteractiveSignInModule.isLocalReturnUrl(System.String) : System.Boolean
 ToolUp.Platform.InteractiveSignInModule.redirectFor(ToolUp.Platform.InteractiveSignIn, System.String) : System.String
+ToolUp.Platform.InteractiveSignInRefusal (class)
+ToolUp.Platform.InteractiveSignInRefusalModule (class)
+ToolUp.Platform.InteractiveSignInRefusalModule.create(Microsoft.FSharp.Core.FSharpFunc`2[System.String, System.String]) : ToolUp.Platform.InteractiveSignInRefusal
+ToolUp.Platform.InteractiveSignInRefusalModule.render(ToolUp.Platform.InteractiveSignInRefusal, System.String) : System.String
 ToolUp.Platform.InvalidatesAttribute (class)
 ToolUp.Platform.InvalidatesAttribute..ctor(System.String[])
 ToolUp.Platform.InvalidatesAttribute.MethodNames : System.String[] { get }

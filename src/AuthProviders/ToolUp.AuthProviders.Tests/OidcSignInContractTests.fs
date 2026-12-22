@@ -11,6 +11,7 @@ open System.Security.Cryptography
 open System.Text
 open System.Text.Json
 open Microsoft.AspNetCore.Http
+open Microsoft.Extensions.DependencyInjection
 open Microsoft.Extensions.Primitives
 open Expecto
 open ToolUp.Platform
@@ -698,6 +699,327 @@ let private signInFailurePageTests: Test =
         }
     ]
 
+// ─── A choice of account at the sign-in ──────────────────────────────
+//
+// Drives the same handlers as the failure page: with the choice composed, the
+// sign-in path answers a page and each of its links starts the flow; without
+// it, every response keeps its bytes.
+
+let private accountChoiceTests: Test =
+    let otherLabel = "Use a different account"
+
+    let choosing =
+        OidcSsrSignIn.SignInPage.defaults
+        |> OidcSsrSignIn.SignInPage.withAccountChoice otherLabel [ "prompt", "select_account"; "domain hint", "a&b=c" ]
+
+    let services () =
+        FailurePage.services (Ok FailurePage.signedIn) true
+
+    let signInWith page query =
+        FailurePage.run
+            (services ())
+            (OidcSsrSignIn.routesWithPage page (new HttpClient()) FailurePage.config)
+            "/auth/sign-in"
+            query
+            None
+
+    /// The `href`s of a page, HTML-decoded, in document order.
+    let hrefs (body: string) =
+        RegularExpressions.Regex.Matches(body, "<a [^>]*href=\"([^\"]*)\"")
+        |> Seq.map (fun m -> WebUtility.HtmlDecode m.Groups[1].Value)
+        |> Seq.toList
+
+    /// The two links of the choice page shown for `query`.
+    let choices query = async {
+        let! _, body = signInWith choosing query
+
+        match hrefs body with
+        | [ primary; other ] -> return primary, other
+        | found -> return failtestf "the page offers two choices, not %A" found
+    }
+
+    let follow (href: string) = async {
+        Expect.stringStarts href "/auth/sign-in?" "a choice re-enters the sign-in path"
+        let! ctx, _ = signInWith choosing (href.Substring(href.IndexOf '?'))
+        Expect.equal ctx.Response.StatusCode 302 "a choice starts the flow"
+        return string ctx.Response.Headers["Location"]
+    }
+
+    /// An authorize URL with the values minted per sign-in masked.
+    let masked (location: string) =
+        RegularExpressions.Regex.Replace(location, "(state|nonce|code_challenge)=[A-Za-z0-9_-]{43}(?=&|$)", "$1=*")
+
+    let todaysRedirect =
+        "https://idp.test/authorize?response_type=code&client_id=cid"
+        + "&redirect_uri=https%3A%2F%2Fapp.test%2Fauth%2Fcallback&scope=openid%20profile%20email"
+        + "&state=*&nonce=*&code_challenge=*&code_challenge_method=S256"
+
+    let stateCookies (ctx: HttpContext) =
+        FailurePage.setCookies ctx
+        |> List.filter (fun c -> c.StartsWith(OidcSsrSignIn.StateCookieName + "="))
+
+    /// Complete the flow a choice starts, through a provider that accepts the
+    /// reader, and return where the callback sends the browser.
+    let landing (href: string) = async {
+        let sp = services ()
+
+        let! started, _ =
+            FailurePage.run
+                sp
+                (OidcSsrSignIn.routesWithPage choosing (new HttpClient()) FailurePage.config)
+                "/auth/sign-in"
+                (href.Substring(href.IndexOf '?'))
+                None
+
+        let location = string started.Response.Headers["Location"]
+        let cookie = (stateCookies started |> List.head).Split(';')[0]
+
+        let token =
+            FailurePage.token (FailurePage.queryOf location "nonce") FailurePage.future
+
+        let! landed, _ =
+            FailurePage.callback
+                sp
+                choosing
+                (FailurePage.httpOf HttpStatusCode.OK (FailurePage.tokenBody token))
+                ("?code=c&state=" + FailurePage.queryOf location "state")
+                (Some cookie)
+
+        return string landed.Response.Headers["Location"]
+    }
+
+    testList "a choice of account at the sign-in" [
+        testCaseAsync "not composed: the redirect keeps its parameters and order, whatever the query carries"
+        <| async {
+            for query in
+                [
+                    ""
+                    "?returnUrl=%2Freports%2Fq3"
+                    "?returnUrl=%2Freports%2Fq3&choice=other-account&prompt=login"
+                ] do
+                let! ctx, body = signInWith OidcSsrSignIn.SignInPage.defaults query
+                Expect.equal ctx.Response.StatusCode 302 "a redirect"
+                Expect.equal (masked (string ctx.Response.Headers["Location"])) todaysRedirect "byte for byte"
+                Expect.equal body "" "no body"
+                Expect.equal (stateCookies ctx).Length 1 "the state is sealed"
+        }
+
+        testCaseAsync "not composed: the failure page keeps its bytes"
+        <| async {
+            let! ctx, body =
+                FailurePage.callback
+                    (services ())
+                    OidcSsrSignIn.SignInPage.defaults
+                    (new HttpClient())
+                    "?code=c&state=s"
+                    None
+
+            Expect.equal ctx.Response.StatusCode 400 "status"
+
+            Expect.equal
+                body
+                ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+                 + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                 + "<meta name=\"robots\" content=\"noindex\"><title>Sign-in problem</title>"
+                 + "<style>body{font-family:system-ui,sans-serif;margin:0;display:grid;min-height:100vh;place-items:center}"
+                 + "main{max-width:32rem;padding:2rem}a{font-weight:600}</style></head><body>"
+                 + "<main class=\"signin-failure\" data-reason=\"expired\"><h1>Sign-in problem</h1>"
+                 + "<p class=\"signin-failure-reason\">This sign-in has expired or was not started here.</p>"
+                 + "<p><a class=\"signin-failure-retry\" href=\"/auth/sign-in?returnUrl=%2F\">Try again</a></p>"
+                 + "</main></body></html>")
+                "byte for byte"
+        }
+
+        testCaseAsync "composed: the sign-in path answers a page with both choices, and seals no state"
+        <| async {
+            let! ctx, body = signInWith choosing "?returnUrl=%2Freports%2Fq3"
+            Expect.equal ctx.Response.StatusCode 200 "a page, not a redirect"
+            Expect.stringStarts ctx.Response.ContentType "text/html" "HTML"
+            Expect.isEmpty (FailurePage.setCookies ctx) "no cookie until a choice is made"
+            Expect.equal (string ctx.Response.Headers["Cache-Control"]) "no-store" "not cached"
+            Expect.equal (string ctx.Response.Headers["X-Robots-Tag"]) "noindex" "not indexed"
+            Expect.equal (hrefs body).Length 2 "two choices"
+            Expect.stringContains body ">Sign in</a>" "the first"
+            Expect.stringContains body $">{otherLabel}</a>" "the second"
+            Expect.isFalse (body.Contains "<script") "works without JavaScript"
+            Expect.isFalse (body.Contains "select_account") "the parameters stay on the server"
+        }
+
+        testCaseAsync "the first choice sends today's parameters; the second adds the declared ones once each"
+        <| async {
+            let! primary, other = choices "?returnUrl=%2Freports%2Fq3"
+            let! first = follow primary
+            let! second = follow other
+            Expect.equal (masked first) todaysRedirect "nothing added"
+
+            Expect.equal
+                (masked second)
+                (todaysRedirect + "&prompt=select_account&domain%20hint=a%26b%3Dc")
+                "the declared parameters, encoded, after today's"
+        }
+
+        testCaseAsync "both choices return to the page that was asked for; a foreign return URL becomes /"
+        <| async {
+            for asked, expected in
+                [
+                    "/reports/q3?tab=a&b=\"c\"", "/reports/q3?tab=a&b=\"c\""
+                    "//evil.example/x", "/"
+                    "https://evil.example/x", "/"
+                ] do
+                let! primary, other = choices ("?returnUrl=" + Uri.EscapeDataString asked)
+
+                for href in [ primary; other ] do
+                    let! landed = landing href
+                    Expect.equal landed expected $"'{asked}' through {href}"
+        }
+
+        testCaseAsync "nothing in the request reaches the authorize URL, and an unknown choice shows the page"
+        <| async {
+            let hostile =
+                "&prompt=none&login_hint=x&label=EVIL&redirect_uri=https%3A%2F%2Fevil.example"
+
+            let! page, body = signInWith choosing ("?returnUrl=%2F" + hostile)
+            Expect.equal page.Response.StatusCode 200 "the page"
+
+            for leaked in [ "EVIL"; "evil.example"; "login_hint" ] do
+                Expect.isFalse (body.Contains leaked) $"'{leaked}' is not carried by the page"
+
+            let! primary, other = choices "?returnUrl=%2F"
+            let! first = follow (primary + hostile)
+            let! second = follow (other + hostile)
+            Expect.equal (masked first) todaysRedirect "the first choice"
+            Expect.stringEnds second "&prompt=select_account&domain%20hint=a%26b%3Dc" "the second choice"
+            Expect.isFalse (second.Contains "evil.example") "no foreign value"
+
+            let! unknown, _ = signInWith choosing "?returnUrl=%2F&choice=prompt%3Dnone"
+            Expect.equal unknown.Response.StatusCode 200 "an unknown choice starts nothing"
+        }
+
+        testCaseAsync "the label and the return URL are HTML-encoded"
+        <| async {
+            let page =
+                OidcSsrSignIn.SignInPage.defaults
+                |> OidcSsrSignIn.SignInPage.withAccountChoice "<b>\"Other\" & co</b>" [ "prompt", "login" ]
+
+            let! _, body = signInWith page ("?returnUrl=" + Uri.EscapeDataString "/x\"><script>alert(1)</script>")
+            Expect.stringContains body "&lt;b&gt;&quot;Other&quot; &amp; co&lt;/b&gt;</a>" "the label"
+            Expect.isFalse (body.Contains "<script") "the return URL"
+            Expect.isFalse (body.Contains "<b>") "no markup from the label"
+        }
+
+        testCaseAsync "the page takes the stylesheet setting, in either order of composition"
+        <| async {
+            let themed = [
+                choosing |> OidcSsrSignIn.SignInPage.withStylesheet "/theme.css"
+                OidcSsrSignIn.SignInPage.defaults
+                |> OidcSsrSignIn.SignInPage.withStylesheet "/theme.css"
+                |> OidcSsrSignIn.SignInPage.withAccountChoice otherLabel [ "prompt", "login" ]
+            ]
+
+            for page in themed do
+                let! _, body = signInWith page ""
+                Expect.stringContains body "<link rel=\"stylesheet\" href=\"/theme.css\">" "the deployment's theme"
+                Expect.isFalse (body.Contains "<style>") "no inline style when themed"
+                Expect.equal (hrefs body).Length 2 "and both choices"
+
+            let! _, plain = signInWith choosing ""
+            Expect.stringContains plain "<style>" "minimal inline styling by default"
+        }
+
+        testCaseAsync "Try again on the failure page opens the choice page"
+        <| async {
+            let! ctx, body = FailurePage.callback (services ()) choosing (new HttpClient()) "?code=c&state=s" None
+
+            Expect.equal ctx.Response.StatusCode 400 "the status is unchanged"
+            let retry = hrefs body |> List.exactlyOne
+            let! page, _ = signInWith choosing (retry.Substring(retry.IndexOf '?'))
+            Expect.equal page.Response.StatusCode 200 "the choice page, not a silent sign-in"
+        }
+
+        testCaseAsync "without DataProtection the sign-in is unavailable, and no choice is offered"
+        <| async {
+            let! ctx, body =
+                FailurePage.run
+                    (FailurePage.services (Ok FailurePage.signedIn) false)
+                    (OidcSsrSignIn.routesWithPage choosing (new HttpClient()) FailurePage.config)
+                    "/auth/sign-in"
+                    ""
+                    None
+
+            Expect.equal ctx.Response.StatusCode 500 "refused"
+            Expect.isEmpty (hrefs body) "a choice could not work"
+        }
+
+        test "a declaration that could not work is refused at composition" {
+            let declare label parameters =
+                fun () ->
+                    OidcSsrSignIn.SignInPage.defaults
+                    |> OidcSsrSignIn.SignInPage.withAccountChoice label parameters
+                    |> ignore
+
+            for reserved in
+                [
+                    "response_type"
+                    "client_id"
+                    "redirect_uri"
+                    "scope"
+                    "state"
+                    "nonce"
+                    "code_challenge"
+                    "code_challenge_method"
+                    "State"
+                ] do
+                Expect.throwsT<ArgumentException>
+                    (declare otherLabel [ "prompt", "login"; reserved, "x" ])
+                    $"'{reserved}' is the sign-in's own"
+
+            Expect.throwsT<ArgumentException> (declare " " [ "prompt", "login" ]) "a blank label"
+            Expect.throwsT<ArgumentException> (declare otherLabel []) "no parameter: the second choice is the first"
+            Expect.throwsT<ArgumentException> (declare otherLabel [ "", "login" ]) "a blank name"
+            Expect.throwsT<ArgumentException> (declare otherLabel [ "prompt", null ]) "no value"
+
+            Expect.throwsT<ArgumentException>
+                (declare otherLabel [ "prompt", "login"; "prompt", "consent" ])
+                "a name given twice"
+
+            Expect.throwsT<ArgumentException>
+                (fun () ->
+                    OidcSsrSignIn.routesWithPage choosing (new HttpClient()) {
+                        FailurePage.config with
+                            AuthorizationEndpoint = "https://idp.test/authorize?prompt=login"
+                    }
+                    |> ignore)
+                "a name the authorization endpoint already carries"
+        }
+
+        test "the refusal page is registered by the setting alone, and leads to the choice page" {
+            let refusalOf page =
+                let s = ServiceCollection()
+                OidcSsrSignIn.registerWithPage page s FailurePage.config |> ignore
+                let sp = s.BuildServiceProvider()
+                Expect.isNotNull (sp.GetService(typeof<InteractiveSignIn>)) "the sign-in is registered either way"
+
+                match sp.GetService(typeof<InteractiveSignInRefusal>) with
+                | :? InteractiveSignInRefusal as r -> Some r
+                | _ -> None
+
+            Expect.isNone (refusalOf OidcSsrSignIn.SignInPage.defaults) "nothing without the setting"
+
+            let html =
+                match refusalOf choosing with
+                | Some refusal -> InteractiveSignInRefusal.render refusal "/x?a=1&b=\"><script>"
+                | None -> failtest "registered with the setting"
+
+            Expect.equal
+                (hrefs html)
+                [ "/auth/sign-in?returnUrl=" + Uri.EscapeDataString "/x?a=1&b=\"><script>" ]
+                "one link, to the choice page, carrying the page"
+
+            Expect.isFalse (html.Contains "<script") "encoded"
+            Expect.stringContains html $">{otherLabel}</a>" "under the deployment's label"
+        }
+    ]
+
 // ─── Test pack ───────────────────────────────────────────────────────
 
 let tests: Test =
@@ -826,4 +1148,4 @@ let tests: Test =
             ]
         )
 
-    testList "OIDC sign-in" [ mockIssuerPack; phase3bATests; signInFailurePageTests ]
+    testList "OIDC sign-in" [ mockIssuerPack; phase3bATests; signInFailurePageTests; accountChoiceTests ]

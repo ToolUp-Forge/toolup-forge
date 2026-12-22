@@ -50,7 +50,7 @@ ToolUp.AuthProviders.GitHub 46/81
 ToolUp.AuthProviders.GoogleDirectory 32/59
 ToolUp.AuthProviders.GoogleIdentity.Client 57/123
 ToolUp.AuthProviders.LdapActiveDirectory 76/130
-ToolUp.AuthProviders.Oidc 79/102
+ToolUp.AuthProviders.Oidc 81/104
 ToolUp.AuthProviders.Oidc.Client 128/331
 ToolUp.AuthProviders.Oidc.Shared 33/52
 ToolUp.AuthProviders.Passkey 111/194
@@ -141,7 +141,7 @@ ToolUp.OpenXml.Spreadsheet 49/141
 ToolUp.OpenXml.SvgRasterizer.Skia 3/3
 ToolUp.Platform.Build 600/1080
 ToolUp.Platform.Client 2241/5593
-ToolUp.Platform.Core 8468/17499
+ToolUp.Platform.Core 8471/17503
 ToolUp.Platform.Server 3256/5777
 ToolUp.Platform.Server.Audit 403/727
 ToolUp.Platform.Server.Config 440/733
