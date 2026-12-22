@@ -3394,6 +3394,62 @@ let private liveTests (conn: string) =
             }
 
             testCaseAsync
+                "a read of one subject at a recent instant in a scope the statistics have not seen reads that subject, not the scope"
+            <| async {
+                let table = TestTable + "_unseen_subject"
+                let! scope = unseenScope table
+
+                // The as-of read of one subject, as the store builds it for a
+                // query naming a subject and no metric: the subject's clauses
+                // follow each `f.as_of_ticks <= @t`, where the row filter
+                // puts them.
+                let read =
+                    (Sql.scopeBoundStatements table |> List.find _.Contains("UNION ALL"))
+                        .Replace(
+                            "f.as_of_ticks <= @t",
+                            "f.as_of_ticks <= @t AND f.hierarchy = @hierarchy AND f.path = @path"
+                        )
+
+                let bind (cmd: NpgsqlCommand) =
+                    cmd.Parameters.AddWithValue("t", 1000L) |> ignore
+                    cmd.Parameters.AddWithValue("hierarchy", "geography") |> ignore
+                    cmd.Parameters.AddWithValue("path", [| "s7" |]) |> ignore
+
+                let parts =
+                    match read.Split("UNION ALL") with
+                    | [| heads; earlier |] -> [ "heads at the instant", heads; "versions superseded after it", earlier ]
+                    | split -> failwithf "the as-of read has %d parts, not 2" split.Length
+
+                // Both parts are measured before either is judged, so a
+                // failure shows each part's plan.
+                let! measured =
+                    parts
+                    |> List.map (fun (part, sql) -> async {
+                        let! plan = explainBound dataSource scope sql bind
+                        let _, rows, sequential, pages = planFigures part plan
+                        return part, rows, sequential, pages
+                    })
+                    |> Async.Sequential
+
+                let! whole = explainBound dataSource scope read bind
+                use doc = JsonDocument.Parse whole
+                let answered = planCount (doc.RootElement[0].GetProperty "Plan") "Actual Rows"
+                Expect.equal answered 1L "the subject's one fact is visible at the instant"
+
+                for part, rows, sequential, pages in measured do
+                    Expect.isFalse sequential (part + ": no sequential scan")
+
+                    Expect.isLessThanOrEqual
+                        rows
+                        10L
+                        (part + ": the rows of the subject or of the range, not of the scope")
+
+                    Expect.isLessThanOrEqual pages 20L (part + ": a few pages, not the scope's")
+
+                do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
+            }
+
+            testCaseAsync
                 "the facts without a taint node in a scope the statistics have not seen probe the taint index by key"
             <| async {
                 let table = TestTable + "_unseen_taint"
