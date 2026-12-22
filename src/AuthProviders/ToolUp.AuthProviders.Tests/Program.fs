@@ -20,6 +20,7 @@ let private registeredTests =
         OidcPresetsTests.tests
         OidcRefreshPlanTests.tests
         OidcSecondaryFlowTests.tests
+        OidcSignInContractTests.tests
         OidcSignInSpaPrecedenceTests.tests
         OidcStateMachineTests.tests
         OidcTracerTests.tests
