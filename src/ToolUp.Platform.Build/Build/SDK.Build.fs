@@ -2300,7 +2300,7 @@ module VerifyLeg =
 
 open ToolUp.Platform
 
-/// How `VerifyAll` reaches a test pack (Phase 731).
+/// How `VerifyAll` reaches a test pack.
 ///
 /// It used to be `dotnet run --project <fsproj>` per pack — a build and a
 /// launch in one call. That launch path intermittently WEDGES before the
@@ -3234,7 +3234,7 @@ let registerTargets (config: BuildConfig) =
         // hence this target exists to give operators + CI a single call
         // shape.
         //
-        // Phase 731: the target BUILDS ONCE and then invokes each pack's
+        // The target BUILDS ONCE and then invokes each pack's
         // built dll directly, rather than shelling `dotnet run --project`
         // per pack. See `TestPackHost` above for why (briefly: the
         // `dotnet run` launch path intermittently hangs before the suite
@@ -3254,15 +3254,11 @@ let registerTargets (config: BuildConfig) =
         // known-red pack costs — briefly, "the gate is red" says nothing
         // about the eleven packs that never ran.
         // Diagnostic pass-through: `TOOLUP_TEST_ARGS` (whitespace-split)
-        // is appended to every pack invocation. (Before Phase 731 it went
-        // after the `--` that separated `dotnet run`'s own arguments from
-        // the app's; invoking the dll directly, every argument is already
-        // the app's, so the separator has nothing left to separate and the
-        // pack sees the identical argv.) Exists so CI
+        // is appended to every pack invocation. Exists so CI
         // can run the suite with e.g. `--debug` (Expecto names each test
         // as it starts) when hunting a failure that only reproduces on a
         // runner — a killed run then names its last-started test in the
-        // log. Empty/unset ⇒ byte-for-byte the previous invocation.
+        // log. Empty/unset adds nothing.
         let extraTestArgs =
             match System.Environment.GetEnvironmentVariable "TOOLUP_TEST_ARGS" with
             | null
