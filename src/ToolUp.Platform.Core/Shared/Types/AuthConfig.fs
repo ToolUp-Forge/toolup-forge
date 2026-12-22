@@ -481,12 +481,14 @@ module InteractiveSignIn =
 /// page, which leads back to the sign-in; never a redirect, so no loop can
 /// form. Every other request, and every deployment that registers nothing,
 /// keeps the bare `403` (GP 11).
-type InteractiveSignInRefusal = private { Page: string -> string }
+type InteractiveSignInRefusal = private InteractiveSignInRefusal of page: (string -> string)
 
 module InteractiveSignInRefusal =
     /// `page` takes the refused page's local path and query, unencoded, and
     /// returns a whole HTML document. It must encode what it writes.
-    let create (page: string -> string) : InteractiveSignInRefusal = { Page = page }
+    let create (page: string -> string) : InteractiveSignInRefusal = InteractiveSignInRefusal page
 
     /// The HTML document for a reader refused the page at `returnUrl`.
-    let render (refusal: InteractiveSignInRefusal) (returnUrl: string) : string = refusal.Page returnUrl
+    let render (refusal: InteractiveSignInRefusal) (returnUrl: string) : string =
+        let (InteractiveSignInRefusal page) = refusal
+        page returnUrl
