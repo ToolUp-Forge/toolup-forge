@@ -15,7 +15,6 @@ open Expecto
 open ToolUp.Platform
 open ToolUp.Platform.ProviderExceptions
 open ToolUp.Platform.Secrets
-open ToolUp.Platform.Infra.IEmbeddingProvider
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Tests.Support.ProviderFaults
 
@@ -29,20 +28,6 @@ open ToolUp.Platform.Tests.Support.ProviderFaults
 // the outcome the code was written to produce. Before Phase 972 every pin
 // here was red: the failure either fell to a generic branch (the wrong
 // outcome) or escaped the function as an `AggregateException`.
-
-/// Faults the first `failures` sends, then answers `ok ()`.
-type private FlakyHandler(failures: int, ok: unit -> HttpResponseMessage) =
-    inherit HttpMessageHandler()
-    let mutable sends = 0
-    member _.Sends = sends
-
-    override _.SendAsync(_request: HttpRequestMessage, _ct: CancellationToken) : Task<HttpResponseMessage> =
-        let n = Interlocked.Increment &sends
-
-        if n <= failures then
-            Task.FromException<HttpResponseMessage>(HttpRequestException("connection refused"))
-        else
-            Task.FromResult(ok ())
 
 // ─── The shared pattern ────────────────────────────────────────────────
 
@@ -205,47 +190,6 @@ let private oauthTests =
         }
     ]
 
-let private embeddingTests =
-    testList "OpenAI embedding provider" [
-
-        testCaseAsync "a refused connection is a TRANSIENT attempt — retried, not thrown on the first try"
-        <| async {
-            let ok () =
-                let vector = String.Join(",", Array.create 1536 "0.5")
-
-                new HttpResponseMessage(
-                    HttpStatusCode.OK,
-                    Content =
-                        new StringContent(
-                            sprintf "{\"data\":[{\"index\":0,\"embedding\":[%s]}]}" vector,
-                            Encoding.UTF8,
-                            "application/json"
-                        )
-                )
-
-            let handler = new FlakyHandler(1, ok)
-            use client = new HttpClient(handler, BaseAddress = Uri "https://api.openai.invalid")
-
-            let options =
-                OpenAIEmbeddingProvider.OpenAIEmbeddingOptions.defaults
-                |> OpenAIEmbeddingProvider.withEmbedderRetryPolicy {
-                    EmbedderRetryPolicy.noRetry with
-                        MaxAttempts = 2
-                        InitialBackoff = TimeSpan.FromMilliseconds 1.0
-                        MaxBackoff = TimeSpan.FromMilliseconds 1.0
-                }
-
-            let provider =
-                OpenAIEmbeddingProvider.createWithClient client (AnySecretStore()) options
-
-            match! orEscaped (provider.GenerateEmbedding "text") with
-            | Ok vector -> Expect.equal vector.Length 1536 "the retry succeeded"
-            | Error escaped -> failtest escaped
-
-            Expect.equal handler.Sends 2 "the transport failure was retried under the policy"
-        }
-    ]
-
 let private healthTests =
     testList "Meta WhatsApp readiness probe" [
 
@@ -395,7 +339,6 @@ let tests =
         patternTests
         githubTests
         oauthTests
-        embeddingTests
         healthTests
         azureTableTests
     ]

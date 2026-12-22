@@ -1,5 +1,6 @@
-module ToolUp.Platform.Tests.InProcess.LocalEmbeddingScopeTests
+module ToolUp.EmbeddingProviders.Tests.LocalEmbeddingScopeTests
 
+open ToolUp.Platform.Tests.Contracts
 open Expecto
 open ToolUp.Platform
 open ToolUp.Platform.BlobStorage

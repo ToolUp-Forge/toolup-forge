@@ -806,66 +806,6 @@ let private phase894 =
 // for work without holding a worker permit. Each was pinned red on the
 // pre-change tree before the change that turns it green.
 
-/// Answers each request from a script indexed by request number (0-based)
-/// and counts the requests that reached the wire.
-type private ScriptedHandler(respond: int -> System.Net.Http.HttpResponseMessage) =
-    inherit System.Net.Http.HttpMessageHandler()
-    let mutable requests = 0
-    member _.Requests = Volatile.Read(&requests)
-
-    override _.SendAsync(_request, _ct) =
-        let n = Interlocked.Increment(&requests) - 1
-        Tasks.Task.FromResult(respond n)
-
-let private embeddingOk () =
-    new System.Net.Http.HttpResponseMessage(
-        Net.HttpStatusCode.OK,
-        Content =
-            new System.Net.Http.StringContent(
-                "{\"data\":[{\"index\":0,\"embedding\":[0.5,0.5,0.5]}]}",
-                Text.Encoding.UTF8,
-                "application/json"
-            )
-    )
-
-let private embeddingUnavailable () =
-    new System.Net.Http.HttpResponseMessage(
-        Net.HttpStatusCode.ServiceUnavailable,
-        Content = new System.Net.Http.StringContent("upstream is down")
-    )
-
-/// Fails twice with a 503, then answers.
-let private failsTwice (n: int) =
-    if n < 2 then embeddingUnavailable () else embeddingOk ()
-
-let private keyStore =
-    { new ToolUp.Platform.Secrets.ISecretStore with
-        member _.GetSecret(_, _) = async { return Some "sk-test" }
-        member _.SetSecret(_, _, _) = async { return Error "read-only" }
-        member _.DeleteSecret(_, _) = async { return Ok() }
-        member _.ListKeys _ = async { return [] }
-    }
-
-/// An OpenAI embedder over `handler` with three attempts and `backoff`
-/// before the second (doubling before the third), no jitter.
-let private openAiOverWith (backoff: TimeSpan) (handler: ScriptedHandler) =
-    let client =
-        new System.Net.Http.HttpClient(handler, BaseAddress = Uri("https://api.openai.invalid"))
-
-    OpenAIEmbeddingProvider.OpenAIEmbeddingOptions.defaults
-    |> OpenAIEmbeddingProvider.withEmbedderModel "test-embedding-model" 3
-    |> OpenAIEmbeddingProvider.withEmbedderRetryPolicy {
-        MaxAttempts = 3
-        InitialBackoff = backoff
-        MaxBackoff = TimeSpan.FromSeconds 30.0
-        JitterFactor = 0.0
-    }
-    |> OpenAIEmbeddingProvider.createWithClient client keyStore
-
-/// The provider's own retry sequence is 400 ms then 800 ms of backoff —
-/// 1.2 s, longer than the query budgets below.
-let private openAiOver = openAiOverWith (TimeSpan.FromMilliseconds 400.0)
-
 /// A provider that retries internally (three attempts by default) over a
 /// transport failing its first two requests, and honours a per-call
 /// override — the shape of an API-backed provider, without the network.
@@ -908,12 +848,12 @@ let private embedderRetries =
     testList "(a) the query policy governs the embedder's retries" [
         testCaseAsync "a query embed makes the attempts its policy names, decides inside its budget, and frees its slot"
         <| async {
-            let handler = new ScriptedHandler(failsTwice)
+            let provider = RetryingFake()
 
             // The composed shape: the provider behind the caching decorator.
             let embedder =
                 ToolUp.RAG.CachingEmbeddingProvider.create
-                    (openAiOver handler)
+                    provider
                     (new ToolUp.RAG.InMemoryEmbeddingCache.InMemoryEmbeddingCache())
 
             // A budget no busy host can exhaust on one failing request. The
@@ -942,27 +882,16 @@ let private embedderRetries =
                 "Refused"
                 "the first embed's slot was free once it answered — no provider retry was still holding it"
 
-            // Long enough for the provider's own sequence (1.2 s) to have run.
-            do! Async.Sleep 1600
-
-            Expect.equal handler.Requests 2 "one request per query embed: the provider did not retry on the query path"
+            Expect.equal provider.Requests 2 "one request per query embed: the provider did not retry on the query path"
         }
 
         testCaseAsync "ingestion keeps the provider's own retry policy"
         <| async {
-            let handler = new ScriptedHandler(failsTwice)
-            let! vector = (openAiOver handler).GenerateEmbedding "a chunk"
-            Expect.equal vector.Length 3 "the third attempt answered"
-            Expect.equal handler.Requests 3 "the provider retried twice, as configured"
+            let provider = RetryingFake()
+            let! vector = (provider :> IEmbeddingProvider).GenerateEmbedding "a chunk"
+            Expect.equal vector.Length 8 "the third attempt answered"
+            Expect.equal provider.Requests 3 "the provider retried twice, as configured"
         }
-
-        IEmbeddingProviderCallOverrideContract.tests "OpenAIEmbeddingProvider" (fun () ->
-            let handler = new ScriptedHandler(failsTwice)
-
-            {
-                Provider = openAiOverWith (TimeSpan.FromMilliseconds 1.0) handler
-                Requests = fun () -> handler.Requests
-            })
 
         IEmbeddingProviderCallOverrideContract.tests "CachingEmbeddingProvider" (fun () ->
             let inner = RetryingFake()
