@@ -1,4 +1,4 @@
-module ToolUp.Platform.Tests.InProcess.WorkflowEngineTests
+module ToolUp.Workflow.Tests.WorkflowEngineTests
 
 open Expecto
 open ToolUp.Workflow
