@@ -81,8 +81,10 @@
         <Compile Include="InProcess\MockOidcServer.fs" />
         <Compile Include="InProcess\AuthProviderTests.fs" />
         <Compile Include="InProcess\DatasetStoreTests.fs" />
+        <Compile Include="InProcess\ModelledFactComposition.fs" />
+        <Compile Include="InProcess\DelegateHistoryHarness.fs" />
+        <Compile Include="InProcess\DelegateFactHarness.fs" />
         <Compile Include="InProcess\CertificateIssuanceHarness.fs" />
-        <Compile Include="InProcess\PostgresFactStoreTests.fs" />
         <Compile Include="InProcess\TransactionalDispatcherTests.fs" />
         <Compile Include="InProcess\HostedServiceGateTests.fs" />
         <Compile Include="InProcess\ShareTokenStoreTests.fs" />
@@ -132,9 +134,6 @@
         <ProjectReference Include="..\ToolUp.Graph.AGE\ToolUp.Graph.AGE.fsproj" />
         <ProjectReference Include="..\ToolUp.Graph.Projection\ToolUp.Graph.Projection.fsproj" />
         <ProjectReference Include="..\ToolUp.BrandKit\ToolUp.BrandKit.fsproj" />
-        <ProjectReference Include="..\EntityStores\Postgres\PostgresEntityStore.fsproj" />
-        <ProjectReference Include="..\FactStores\Postgres\PostgresFactStore.fsproj" />
-        <ProjectReference Include="..\KnowledgeStores\Postgres\ToolUp.KnowledgeStores.Postgres.fsproj" />
         <ProjectReference Include="..\AuthProviders\Oidc\OidcAuthProvider.fsproj" />
         <ProjectReference Include="..\AuthProviders\Passkey\PasskeyAuthProvider.fsproj" />
         <ProjectReference Include="..\AuthProviders\OidcClient\OidcClient.fsproj" />

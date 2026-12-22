@@ -983,7 +983,7 @@ jobs:
           # RENDERED from the gate manifest (`GateManifest.rows` in
           # GateManifest.fs): the count of rows whose `Where` carries
           # `Ci "verify-packs"`. `dotnet run -- Gate --check` refuses drift.
-          EXPECTED_PACKS: 75
+          EXPECTED_PACKS: 76
           MSBUILDDISABLENODEREUSE: "1"
           TOOLUP_MODEL_EXECUTION_CORPUS: ${{ github.workspace }}/.model-execution-corpus/wire-fixtures
         run: |
@@ -1993,9 +1993,9 @@ jobs:
 
       - name: Build the packs that host the Postgres lists
         run: |
-          dotnet build src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj -c Debug
           dotnet build src/VectorStores/ToolUp.VectorStores.Tests/ToolUp.VectorStores.Tests/ToolUp.VectorStores.Tests.fsproj -c Debug
           dotnet build src/SparseIndices/ToolUp.SparseIndices.Tests/ToolUp.SparseIndices.Tests/ToolUp.SparseIndices.Tests.fsproj -c Debug
+          dotnet build src/FactStores/ToolUp.FactStores.Tests/ToolUp.FactStores.Tests/ToolUp.FactStores.Tests.fsproj -c Debug
           dotnet build src/ToolUp.Cli.Tests/ToolUp.Cli.Tests.fsproj -c Debug
           dotnet build src/KnowledgeStores/Postgres.Tests/ToolUp.KnowledgeStores.Postgres.Tests.fsproj -c Debug
 
@@ -2010,7 +2010,7 @@ jobs:
           # Counted on 2026-12-16: the KnowledgeStores.Postgres pack's live list holds
           # 67 cases (the vector store, batch write, keyword index and scored
           # pipeline contracts, the pushdown, storage, hybrid and plan cases).
-          PLATFORM_MIN_PASSED: 100
+          FACTS_MIN_PASSED: 100
           CLI_MIN_PASSED: 3
           KNOWLEDGE_MIN_PASSED: 67
           # Counted on 2026-12-16, in the Platform pack: the full-text keyword
@@ -2051,7 +2051,7 @@ jobs:
             fi
           }
 
-          run_pack platform src/ToolUp.Platform.Tests/bin/Debug/net10.0/ToolUp.Platform.Tests.dll "PostgresFactStore (live)" "${PLATFORM_MIN_PASSED}"
+          run_pack facts src/FactStores/ToolUp.FactStores.Tests/ToolUp.FactStores.Tests/bin/Debug/net10.0/ToolUp.FactStores.Tests.dll "PostgresFactStore (live)" "${FACTS_MIN_PASSED}"
           run_pack fulltext src/SparseIndices/ToolUp.SparseIndices.Tests/ToolUp.SparseIndices.Tests/bin/Debug/net10.0/ToolUp.SparseIndices.Tests.dll "PostgresFullTextIndex" "${FULLTEXT_MIN_PASSED}"
           run_pack pgvector src/VectorStores/ToolUp.VectorStores.Tests/ToolUp.VectorStores.Tests/bin/Debug/net10.0/ToolUp.VectorStores.Tests.dll "PgvectorVectorStore" "${PGVECTOR_MIN_PASSED}"
           run_pack cli src/ToolUp.Cli.Tests/bin/Debug/net10.0/ToolUp.Cli.Tests.dll "the task over a composed provider (live)" "${CLI_MIN_PASSED}"

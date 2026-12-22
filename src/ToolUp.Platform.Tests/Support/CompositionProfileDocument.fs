@@ -213,7 +213,7 @@ let resolveType (assembly: string) (typeName: string) : Result<Type, string> =
     with ex ->
         Error(sprintf "assembly %s does not load: %s" assembly ex.Message)
 
-let resolveTarget (what: string) (e: JsonElement) = [
+let resolveBoundTarget (what: string) (e: JsonElement) = [
     match str "assembly" e, str "type" e with
     | Some asm, Some typeName ->
         match resolveType asm typeName with
@@ -229,6 +229,37 @@ let resolveTarget (what: string) (e: JsonElement) = [
             | _ -> ()
     | _ -> sprintf "%s: the binding names no assembly or type" what
 ]
+
+/// The assemblies a companion family ships and the profile binds a builder in.
+/// The core pack references none of them, so each family's own pack resolves its
+/// targets, through `companionTargetFindings`.
+let companionAssemblies =
+    set [ "ToolUp.FactStores.Postgres"; "ToolUp.KnowledgeStores.Postgres" ]
+
+/// Whether a binding's target is one a companion family's own pack resolves.
+let heldByCompanion (e: JsonElement) =
+    str "assembly" e |> Option.exists companionAssemblies.Contains
+
+let resolveTarget (what: string) (e: JsonElement) =
+    if heldByCompanion e then [] else resolveBoundTarget what e
+
+/// Every target of the surface binding that names `assembly`, with where it is.
+let targetsIn (assembly: string) (p: Profile) : (string * JsonElement) list =
+    let rec walk (path: string) (e: JsonElement) = [
+        match e.ValueKind with
+        | JsonValueKind.Object ->
+            if str "assembly" e = Some assembly then
+                path, e
+
+            for child in e.EnumerateObject() do
+                yield! walk (path + "." + child.Name) child.Value
+        | JsonValueKind.Array ->
+            for child in e.EnumerateArray() do
+                yield! walk path child
+        | _ -> ()
+    ]
+
+    walk "surface-binding" p.Binding
 
 /// Each compose step a node kind's binding names is one the kind's §P3 section (`### <section> `<kind>``)
 /// states it reduces to, and a step that says which profile version brought it names one no later than

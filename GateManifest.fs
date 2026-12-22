@@ -242,7 +242,6 @@ let private platformEnv =
         "TOOLUP_REPLICA_COUNT"
         "TOOLUP_SECRETS_MASTER_KEY"
         "TOOLUP_SECRET_STORE"
-        "TOOLUP_TEST_POSTGRES"
         "TOOLUP_TRANSITION_PIN_OUT"
     ]
 
@@ -342,8 +341,6 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
     |> seed (minutes 15.)
     |> prose
     |> onVerifyJob VerifyPlatformJob
-    // The `postgres-live` job runs its Postgres lists against a real database.
-    |> also (Site.Ci PostgresLiveJob)
     // The Platform pack partitioned by server part: each part's pack holds the
     // lists whose test files reach that part and no later one, and references
     // only the part's closure (docs/migrations/1194-platform-pack-partition.md).
@@ -603,6 +600,12 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
         "src/SparseIndices/ToolUp.SparseIndices.Tests/ToolUp.SparseIndices.Tests.fsproj"
         (env [ "TOOLUP_PG_FULLTEXT_CONNECTION_STRING" ])
     |> seed (seconds 5.)
+    |> also (Site.Ci PostgresLiveJob)
+    pack
+        "FactStores"
+        "src/FactStores/ToolUp.FactStores.Tests/ToolUp.FactStores.Tests.fsproj"
+        ([ Input.Tree ] @ env [ "TOOLUP_TEST_POSTGRES" ])
+    |> seed (seconds 20.)
     |> also (Site.Ci PostgresLiveJob)
 
     // ── The legs `VerifyAll` runs after the packs ──────────────────────

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
 
-module ToolUp.Platform.Tests.InProcess.PostgresFactStoreTests
+module ToolUp.FactStores.Tests.PostgresFactStoreTests
 
+open ToolUp.Platform.Testing
 open System
 open System.Text
 open System.Text.Json
