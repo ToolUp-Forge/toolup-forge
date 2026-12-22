@@ -743,19 +743,22 @@ module Sql =
     /// nested loop re-scanning every successor per superseded row (91 ms of
     /// a 94 ms summary at 12,000 facts; a 3.4 s population read at four
     /// callers), a walk of every successor, and a walk of every superseded
-    /// row of the metric. A fresh `ANALYZE` hid all three. The fetch by id
-    /// and the check for a successor by `@t` bind the scope once
-    /// (`scopeOnce`): bound as `@scope`, a scope written since the last
-    /// `ANALYZE` was costed at a row or so, and the check compared every
-    /// superseded row with every row of the scope (200M comparisons, 4.7 s,
-    /// at 10,000 supersessions in a scope of 30,000 rows).
+    /// row of the metric. A fresh `ANALYZE` hid all three. Every part binds
+    /// the scope once (`scopeOnce`): bound as `@scope`, a scope written
+    /// since the last `ANALYZE` was costed at a row or so, so any index that
+    /// leads with the scope looked as good as any other. The check for a
+    /// successor by `@t` then compared every superseded row with every row of
+    /// the scope (200M comparisons, 4.7 s, at 10,000 supersessions in a scope
+    /// of 30,000 rows), and the heads and the successors after `@t` each
+    /// walked the scope to answer a read of one subject at a recent `@t`
+    /// (20,000 rows each, for one answer and no successor).
     let internal visibleAt (table: string) (columns: string) (filter: RowFilter) : string =
         let clauses = filterClauses table "f" filter
 
         $"""SELECT {columns} FROM {table} f
-WHERE f.scope = @scope AND f.is_head AND f.as_of_ticks <= @t{clauses}
+WHERE f.scope = {scopeOnce} AND f.is_head AND f.as_of_ticks <= @t{clauses}
 UNION ALL
-SELECT {columns} FROM unnest(array_remove(ARRAY(SELECT DISTINCT s.supersedes FROM {table} s WHERE s.scope = @scope AND s.as_of_ticks > @t), NULL)) AS p(id)
+SELECT {columns} FROM unnest(array_remove(ARRAY(SELECT DISTINCT s.supersedes FROM {table} s WHERE s.scope = {scopeOnce} AND s.as_of_ticks > @t), NULL)) AS p(id)
 CROSS JOIN LATERAL (SELECT * FROM {table} x WHERE x.scope = {scopeOnce} AND x.fact_id = p.id OFFSET 0) f
 WHERE NOT f.is_head AND f.as_of_ticks <= @t{clauses}
   AND NOT EXISTS (SELECT 1 FROM {table} s2 WHERE s2.scope = {scopeOnce} AND s2.supersedes = f.fact_id AND s2.as_of_ticks <= @t)"""

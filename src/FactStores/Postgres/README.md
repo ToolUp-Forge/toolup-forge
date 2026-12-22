@@ -365,7 +365,14 @@ and the test pack asserts each one binds it.
   supersession index, 76 ms), the read of the facts with no taint node (148M
   index rows and 31 s at 20,000 facts; bound once, one probe of the node index
   per fact, 65 ms), and the migration's re-key, drop and re-lineage of a row
-  (the scope's 20,000 rows per statement; bound once, one).
+  (the scope's 20,000 rows per statement; bound once, one). The as-of read's
+  other two parts, the heads written by `t` and the successors written after
+  it, bind it once too, so a read's own filter chooses the index: a read of one
+  subject at a recent `t` walked the scope's 20,000 rows in each part (about
+  550 buffers each, for one fact and no successor) through the span index;
+  bound once, the subject index and the transaction-time index answer it in a
+  few pages. A read with no filter, or at an early `t`, still reads what its
+  answer holds.
 - **Batches are all-or-nothing.** A malformed batch is refused before any
   write, naming offenders by position (the `BlobFactStore` message); a
   storage failure rolls the whole batch back.
