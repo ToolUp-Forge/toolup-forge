@@ -182,7 +182,6 @@
         <ProjectReference Include="..\ToolUp.Platform.Build\ToolUp.Platform.Build.fsproj" />
         <ProjectReference Include="..\InterPlatform\InterPlatform.fsproj" />
         <ProjectReference Include="..\ExternalCompute\ToolUp.ExternalCompute.Http\ToolUp.ExternalCompute.Http.fsproj" />
-    <ProjectReference Include="..\RateLimit\AzureTableStorage\ToolUp.RateLimit.AzureTableStorage.fsproj" />
     </ItemGroup>
     <ItemGroup>
         <PackageReference Include="OpenFeature" />

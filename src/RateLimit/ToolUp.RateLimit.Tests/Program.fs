@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
+
+module ToolUp.RateLimit.Tests.Program
+
+open System.Reflection
+open Expecto
+open ToolUp.Platform.Tests.Support
+
+let private registeredTests =
+    testList "ToolUp.RateLimit.Tests" [
+        AzureTableRateLimitStoreTests.tests
+        AzureTableRateLimitStoreTests.contractTests
+        RedisRateLimitStoreTests.contractTests
+    ]
+
+/// The registered list plus the guard that makes an unregistered `[<Tests>]`
+/// binding fail loudly instead of vanishing: this pack runs an
+/// explicitly-enumerated list, not Expecto's `[<Tests>]` auto-discovery.
+let allTests =
+    TestRegistrationGuard.withGuard (Assembly.GetExecutingAssembly()) 0 registeredTests
+
+// Sequenced by default - Expecto deadlocks when parallel tests write to the
+// console. `--parallel` still overrides.
+[<EntryPoint>]
+let main argv =
+    runTestsWithCLIArgs [ CLIArguments.Sequenced ] argv allTests
