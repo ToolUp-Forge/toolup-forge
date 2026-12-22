@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net10.0</TargetFramework>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+    <!-- The rate-limit store companions (Azure Table Storage, Redis). Hosts
+         IRateLimitStoreContract over each, Pending without its backend. The contract is
+         source-linked from ToolUp.Platform.Tests, so there is one copy of each law. -->
+    <ItemGroup>
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IRateLimitStoreContract.fs" Link="Contracts\IRateLimitStoreContract.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Support\ProviderFaults.fs" Link="Support\ProviderFaults.fs" />
+        <Compile Include="AzureTableRateLimitStoreTests.fs" />
+        <Compile Include="RedisRateLimitStoreTests.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Support\TestRegistrationGuard.fs" Link="Support\TestRegistrationGuard.fs" />
+        <Compile Include="Program.fs" />
+    </ItemGroup>
+    <ItemGroup>
+        <ProjectReference Include="..\..\ToolUp.Platform.Core\ToolUp.Platform.Core.fsproj" />
+        <ProjectReference Include="..\..\ToolUp.Platform.Server\ToolUp.Platform.Server.fsproj" />
+        <ProjectReference Include="..\AzureTableStorage\ToolUp.RateLimit.AzureTableStorage.fsproj" />
+        <ProjectReference Include="..\Redis\ToolUp.RateLimit.Redis.fsproj" />
+    </ItemGroup>
+    <ItemGroup>
+        <PackageReference Include="FSharp.Core" />
+        <PackageReference Include="Expecto" />
+    </ItemGroup>
+</Project>
