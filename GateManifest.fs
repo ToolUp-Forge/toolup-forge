@@ -558,6 +558,11 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
         "src/TelemetrySinks/ToolUp.TelemetrySinks.Tests/ToolUp.TelemetrySinks.Tests.fsproj"
         ([ Input.Network ] @ env [ "TOOLUP_GA4_API_SECRET"; "TOOLUP_GA4_MEASUREMENT_ID" ])
     |> seed (seconds 5.)
+    pack
+        "ShareTokenStoreDecorators"
+        "src/ShareTokenStoreDecorators/ToolUp.ShareTokenStoreDecorators.Tests/ToolUp.ShareTokenStoreDecorators.Tests.fsproj"
+        [ Input.Tree ]
+    |> seed (seconds 5.)
 
     // ── The legs `VerifyAll` runs after the packs ──────────────────────
     // Every `*.Tests.fsproj` is a pack row or a named exclusion. Pure file
