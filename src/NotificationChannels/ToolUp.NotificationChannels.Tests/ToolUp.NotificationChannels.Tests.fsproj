@@ -31,6 +31,8 @@
         <Compile Include="TwilioNotificationSinkTests.fs" />
         <Compile Include="TwilioWhatsAppNotificationSinkTests.fs" />
         <Compile Include="WebPushNotificationSinkTests.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Support\ProviderFaults.fs" Link="Support\ProviderFaults.fs" />
+        <Compile Include="MetaCloudHealthFaultTests.fs" />
         <Compile Include="..\..\ToolUp.Platform.Tests\Support\TestRegistrationGuard.fs" Link="Support\TestRegistrationGuard.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
