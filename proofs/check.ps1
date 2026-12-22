@@ -551,7 +551,8 @@ else {
     # file is compiled by whichever pack claims it: the remoting decoder oracle
     # is in ToolUp.Platform.Tests.Remoting, the tool gate's stays in
     # ToolUp.Platform.Tests. The pack is read from the project that
-    # compiles the host file proofs.json records (`evidence.host`), and
+    # compiles the host file proofs.json records (`evidence.host`): the
+    # one that names it, else the wildcard pack whose folder holds it, and
     # its Expecto root is read from its own listing, so a later move
     # needs no edit here. Each pack is built and listed once.
     $packProjects = Get-ChildItem (Join-Path $repoRoot "src") -Directory -Filter "ToolUp.Platform.Tests*" |
@@ -582,6 +583,19 @@ else {
             $text = Get-Content $_.FullName -Raw
             @($hostFiles | Where-Object { $text -match ('<Compile Include="[^"]*[\\/]' + [regex]::Escape($_) + '"') }).Count -gt 0
         } | Select-Object -First 1
+        # A pack that finds its sources by a wildcard names no file. It
+        # compiles the host only when no pack names it and the file is
+        # under that pack's own folder.
+        if (-not $project) {
+            $project = $packProjects | Where-Object {
+                $dir = $_.DirectoryName
+                ((Get-Content $_.FullName -Raw) -match '<Compile Include="[^"]*\*') -and
+                @($hostFiles | Where-Object {
+                    Get-ChildItem $dir -Recurse -File -Filter $_ |
+                        Where-Object { $_.FullName.Substring($dir.Length) -notmatch '[\\/](bin|obj)[\\/]' }
+                }).Count -gt 0
+            } | Select-Object -First 1
+        }
         if (-not $project) { Fail "no pack under src/ToolUp.Platform.Tests* compiles $($hostFiles -join ' or '), the host proofs.json records under `"$($module.HostList)`"." }
         $listing = Get-PackListing $project
         $dll = $listing.Dll
