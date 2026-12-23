@@ -461,6 +461,22 @@ let internal bodyRows: Gate.BodyRow list =
         alone "PublishedPackages" []
     ]
 
+/// The time limit on every case of every pack the gate runs, on a workstation
+/// and in CI: this value and no other (`Build.fs` hands it to the pack host).
+///
+/// Measured over every pack on a workstation at full load (2026-12-23), the
+/// slowest honest case took 290 seconds: a browser render that takes 5 on an
+/// idle machine. The next took 98. Fifteen minutes is three times the slowest,
+/// and a job that runs a pack still has room to report the hang before its own
+/// `timeout-minutes` ends it. Do not raise it for one slow case: that case
+/// declares its own, as `[limit 25 min]` in its name.
+let caseLimit = TimeSpan.FromMinutes 15.
+
+/// Where a hung pack's threads are recorded. Under `obj/`, which git ignores and
+/// which outlives the run's temp root; `checks.yml` keeps it as an artefact.
+[<Literal>]
+let HangRecordsDir = "obj/gate-hangs"
+
 /// The rows. Order is the order `VerifyAll` reports them: the packs, then the
 /// legs, then the rows that run elsewhere. It is the order they run in too when
 /// one runs at a time; `bodyRows` says when a leg runs otherwise.

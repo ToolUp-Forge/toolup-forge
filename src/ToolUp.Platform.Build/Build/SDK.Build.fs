@@ -2499,6 +2499,291 @@ module VerifyLeg =
 
 open ToolUp.Platform
 
+/// The time limit on a test case, applied by the process that started the
+/// pack and never by the pack: a hang that holds the console, or every thread
+/// of its process, stops nothing here.
+///
+/// Expecto's `--debug` prints a line when a case starts and one when it ends,
+/// and the first is written before the case's body runs, so the last line read
+/// names the case a silent pack is in. The clock is the time since the runner
+/// last said either; what a case prints of its own does not reset it, so a
+/// hang beside a chatty logger is still a hang.
+///
+/// `internal` for the reason `TestPackHost` below is.
+module internal CaseWatch =
+
+    /// The limit on a run's cases, and how a hung process's threads are recorded.
+    type Limit = {
+        /// How long a case may run before its pack is ended, unless its name
+        /// declares longer (`declaredIn`).
+        PerCase: TimeSpan
+        /// Record what the threads of a process are doing: the pack's name, its
+        /// process id and the temp root it was given, when that is its own; the
+        /// record's path, or why there is none. It must not run for ever.
+        RecordThreads: string -> int -> string option -> Result<string, string>
+    }
+
+    let private declared = Text.RegularExpressions.Regex(@"\[limit (\d{1,4}) min\]")
+
+    /// The limit the case `name` declares, as `[limit <minutes> min]` in its own
+    /// name or in that of a list it is in; the innermost when there are several.
+    let declaredIn (name: string) : TimeSpan option =
+        declared.Matches name
+        |> Seq.tryLast
+        |> Option.map (fun m -> TimeSpan.FromMinutes(float m.Groups[1].Value))
+
+    /// What the runner said of a case.
+    [<RequireQualifiedAccess>]
+    type Report =
+        | Started of case: string
+        | Ended of case: string
+
+    let private colour = Text.RegularExpressions.Regex(@"\x1b\[[0-9;?]*[A-Za-z]")
+
+    let private started =
+        Text.RegularExpressions.Regex(@"\[\d\d:\d\d:\d\d DBG\] (?<case>.+) starting\.\.\.( <[^<>]*>)?\s*$")
+
+    let private ended =
+        Text.RegularExpressions.Regex(
+            @"\[\d\d:\d\d:\d\d (?<level>DBG|ERR)\] (?<case>.+?) (passed in |failed in |errored in |was ignored\. )"
+        )
+
+    /// What `line` reports of a case, and what is left of it for the log: all of
+    /// it when it reports nothing or a failure, and otherwise what a case had
+    /// written on that line before the runner did, if anything.
+    let read (line: string) : Report option * string option =
+        let plain = colour.Replace(line, "")
+
+        let before (m: Text.RegularExpressions.Match) =
+            match plain.Substring(0, m.Index) with
+            | text when String.IsNullOrWhiteSpace text -> None
+            | text -> Some text
+
+        match started.Match plain, ended.Match plain with
+        | m, _ when m.Success -> Some(Report.Started m.Groups["case"].Value), before m
+        | _, m when m.Success && m.Groups["level"].Value = "ERR" -> Some(Report.Ended m.Groups["case"].Value), Some line
+        | _, m when m.Success -> Some(Report.Ended m.Groups["case"].Value), before m
+        | _ -> None, Some line
+
+    /// A pack that outlived the limit.
+    type Hang = {
+        /// The cases that had begun and not ended, newest first, each with how
+        /// long it had been running. Empty when the pack hung outside a case.
+        Running: (string * TimeSpan) list
+        /// The last case that ended.
+        LastEnded: string option
+        /// How long the runner had reported nothing.
+        Quiet: TimeSpan
+        Limit: TimeSpan
+    }
+
+    /// The longest one wait counts for: a machine that was asleep, or a gate
+    /// that was not scheduled, did not watch the case for that time.
+    let longestTick = TimeSpan.FromSeconds 5.
+
+    /// Where a pack has got to, from what its runner reports.
+    type Progress(perCase: TimeSpan) =
+        let gate = obj ()
+        let mutable watched = TimeSpan.Zero
+        let mutable reported = TimeSpan.Zero
+        let mutable running: (string * TimeSpan) list = []
+        let mutable lastEnded: string option = None
+        let mutable begun = 0
+
+        /// How many cases the runner said it started.
+        member _.Begun = lock gate (fun () -> begun)
+
+        member _.Report(report: Report) =
+            lock gate (fun () ->
+                reported <- watched
+
+                match report with
+                | Report.Started case ->
+                    begun <- begun + 1
+                    running <- (case, watched) :: running
+                | Report.Ended case ->
+                    lastEnded <- Some case
+
+                    match running |> List.tryFindIndex (fst >> (=) case) with
+                    | Some at -> running <- List.removeAt at running
+                    | None -> ())
+
+        /// Count `waited` more, and answer with the hang if the limit is past.
+        member _.Wait(waited: TimeSpan) : Hang option =
+            lock gate (fun () ->
+                watched <- watched + min waited longestTick
+                let quiet = watched - reported
+
+                let limit = running |> List.choose (fst >> declaredIn) |> List.fold max perCase
+
+                if quiet <= limit then
+                    None
+                else
+                    Some {
+                        Running = running |> List.map (fun (case, since) -> case, watched - since)
+                        LastEnded = lastEnded
+                        Quiet = quiet
+                        Limit = limit
+                    })
+
+    let private span (t: TimeSpan) =
+        if t < TimeSpan.FromMinutes 1. then
+            sprintf "%.0f s" t.TotalSeconds
+        else
+            sprintf "%d min %02d s" (int t.TotalMinutes) t.Seconds
+
+    /// The hang in one line: the case, how long it ran and the limit.
+    let describe (hang: Hang) : string =
+        match hang.Running with
+        | (case, ran) :: others ->
+            sprintf
+                "HUNG: the case \"%s\" had been running for %s and had not ended (limit %s)%s"
+                case
+                (span ran)
+                (span hang.Limit)
+                (match others with
+                 | [] -> ""
+                 | _ ->
+                     others
+                     |> List.map (fun (case, ran) -> sprintf "\"%s\" (%s)" case (span ran))
+                     |> String.concat ", "
+                     |> sprintf "; begun before it and not reported ended: %s")
+        | [] ->
+            sprintf
+                "HUNG: the pack was in no case and had reported nothing for %s (limit %s); %s"
+                (span hang.Quiet)
+                (span hang.Limit)
+                (match hang.LastEnded with
+                 | Some case -> sprintf "the last case to end was \"%s\"" case
+                 | None -> "no case had started")
+
+    /// How often a running process is looked at.
+    let private tick = TimeSpan.FromMilliseconds 250.
+
+    /// How long the output of an ended process is waited for. A process it left
+    /// behind can hold the pipe open for as long as it lives.
+    let private drain = TimeSpan.FromSeconds 10.
+
+    /// Run a command, every line it writes going to `out` or `err`, until it
+    /// ends or `stop` answers. `stop` is asked every tick with the process id
+    /// and the time since it was last asked; once it answers, the process and
+    /// everything it started are killed. The exit code, or the answer.
+    let attend
+        (environment: (string * string) list)
+        (exe: string)
+        (argv: string list)
+        (out: string -> unit)
+        (err: string -> unit)
+        (stop: int -> TimeSpan -> 'stop option)
+        : Result<int, 'stop> =
+        let info =
+            Diagnostics.ProcessStartInfo(
+                exe,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            )
+
+        argv |> List.iter info.ArgumentList.Add
+
+        for name, value in environment do
+            info.Environment[name] <- value
+
+        use child = new Diagnostics.Process(StartInfo = info)
+        // Never disposed: a pipe that outlives the wait below ends when it ends.
+        let drained = new Threading.CountdownEvent 2
+
+        let forward (write: string -> unit) =
+            Diagnostics.DataReceivedEventHandler(fun _ line ->
+                if isNull line.Data then
+                    drained.Signal() |> ignore
+                else
+                    write line.Data)
+
+        child.OutputDataReceived.AddHandler(forward out)
+        child.ErrorDataReceived.AddHandler(forward err)
+        child.Start() |> ignore
+        child.BeginOutputReadLine()
+        child.BeginErrorReadLine()
+
+        let rec wait (since: int64) =
+            if child.WaitForExit tick then
+                Ok child.ExitCode
+            else
+                let now = Diagnostics.Stopwatch.GetTimestamp()
+
+                match stop child.Id (Diagnostics.Stopwatch.GetElapsedTime(since, now)) with
+                | None -> wait now
+                | Some answer ->
+                    // A process of the tree that ends first, or that cannot be
+                    // killed, does not change the answer.
+                    try
+                        child.Kill true
+                    with _ ->
+                        ()
+
+                    child.WaitForExit drain |> ignore
+                    Error answer
+
+        let result = wait (Diagnostics.Stopwatch.GetTimestamp())
+
+        if not (drained.Wait drain) then
+            child.CancelOutputRead()
+            child.CancelErrorRead()
+
+        result
+
+    /// The tool that reads a .NET process's stacks, at the version it is run at.
+    [<Literal>]
+    let private StackTool = "dotnet-stack@10.0.750501"
+
+    /// How long recording a hung process's threads may take.
+    let private recordBound = TimeSpan.FromMinutes 2.
+
+    /// Record the managed stack of every thread of process `pid` in
+    /// `<dir>/<pack>.threads.txt`. The tool is fetched when a hang is found, not
+    /// installed before one. It finds the process through a socket in that
+    /// process's temp root on Linux and macOS, hence `temp`.
+    let recordStacks (dir: string) (pack: string) (pid: int) (temp: string option) : Result<string, string> =
+        try
+            let lines = Collections.Concurrent.ConcurrentQueue<string>()
+            let clock = Diagnostics.Stopwatch.StartNew()
+
+            let result =
+                attend
+                    (temp |> Option.map (fun t -> "TMPDIR", t) |> Option.toList)
+                    "dotnet"
+                    [
+                        "tool"
+                        "execute"
+                        StackTool
+                        "--yes"
+                        "--allow-roll-forward"
+                        "--source"
+                        "https://api.nuget.org/v3/index.json"
+                        "--"
+                        "report"
+                        "--process-id"
+                        string pid
+                    ]
+                    lines.Enqueue
+                    lines.Enqueue
+                    (fun _ _ -> if clock.Elapsed > recordBound then Some() else None)
+
+            match result with
+            | Ok 0 ->
+                IO.Directory.CreateDirectory dir |> ignore
+                let path = IO.Path.Combine(dir, pack + ".threads.txt")
+                IO.File.WriteAllLines(path, lines)
+                Ok path
+            | Ok code ->
+                Error(
+                    sprintf "%s exited %d: %s" StackTool code (lines |> Seq.tryLast |> Option.defaultValue "no output")
+                )
+            | Error() -> Error(sprintf "%s did not finish in %s" StackTool (span recordBound))
+        with ex ->
+            Error ex.Message
+
 /// How `VerifyAll` reaches a test pack.
 ///
 /// It used to be `dotnet run --project <fsproj>` per pack — a build and a
@@ -2699,9 +2984,19 @@ module internal TestPackHost =
             | Input.Network -> None)
         |> Set.ofList
 
+    /// The limit every pack's cases run under, set by the build script; `None`
+    /// runs a pack to its own end, however long it takes.
+    let mutable configuredCaseLimit: CaseWatch.Limit option = None
+
     /// Expecto's JUnit summary carries no `tests` attribute; the cases are
     /// its `<testcase` elements.
     let private junitCase = Text.RegularExpressions.Regex(@"<testcase\b")
+
+    let private junitSkipped = Text.RegularExpressions.Regex(@"<skipped\b")
+
+    /// The argument that has Expecto name each case as it starts and ends.
+    [<Literal>]
+    let private NameEachCase = "--debug"
 
     /// Where a pack run beside others sends its output, and the temp root
     /// its process gets in place of the shared one.
@@ -2749,6 +3044,92 @@ module internal TestPackHost =
          |> Fake.Core.Proc.run)
             .ExitCode
 
+    /// Start a pack's built dll with `args`, its JUnit summary written to
+    /// `summary`, and answer with its exit code. Every pack the gate runs starts
+    /// here, so every one is under `configuredCaseLimit`: `Error` names the case
+    /// that outlived it, or says that the pack ran cases and named none, which
+    /// the limit could not have seen. The lines that name the cases are read and
+    /// left out of the output, unless `args` asked for them.
+    let private start
+        (capture: Capture option)
+        (environment: (string * string) list)
+        (name: string)
+        (dll: string)
+        (args: string list)
+        (summary: string)
+        : Result<int, string> =
+        IO.Directory.CreateDirectory(IO.Path.GetDirectoryName summary) |> ignore
+        IO.File.Delete summary
+        let argv = dll :: args @ [ "--junit-summary"; summary ]
+
+        match configuredCaseLimit, capture with
+        | None, None ->
+            Ok
+                (Proc.execWith
+                    {
+                        Proc.options with
+                            Environment = environment
+                    }
+                    "dotnet"
+                    argv
+                    ".")
+                    .ExitCode
+        | None, Some c -> Ok(runLines c.Emit environment "dotnet" argv)
+        | Some limit, _ ->
+            let asked = List.contains NameEachCase args
+            let argv = if asked then argv else argv @ [ NameEachCase ]
+
+            let out, err =
+                match capture with
+                | Some c -> c.Emit, c.Emit
+                | None -> (fun line -> Console.Out.WriteLine line), (fun line -> Console.Error.WriteLine line)
+
+            out (sprintf "%s> dotnet %s" (IO.Path.GetFullPath ".") (String.concat " " argv))
+
+            let progress = CaseWatch.Progress limit.PerCase
+
+            let watch (write: string -> unit) (line: string) =
+                let report, rest = CaseWatch.read line
+                report |> Option.iter progress.Report
+                (if asked then Some line else rest) |> Option.iter write
+
+            let ended =
+                CaseWatch.attend environment "dotnet" argv (watch out) (watch err) (fun pid waited ->
+                    progress.Wait waited
+                    |> Option.map (fun hang -> hang, limit.RecordThreads name pid (capture |> Option.map _.Temp)))
+
+            match ended with
+            | Error(hang, threads) ->
+                let what = CaseWatch.describe hang
+                err (sprintf "VerifyAll: %s — %s" name what)
+
+                match threads with
+                | Ok path -> err (sprintf "VerifyAll: %s — what its threads were doing: %s" name path)
+                | Error why -> err (sprintf "VerifyAll: %s — its threads were not recorded: %s" name why)
+
+                Error what
+            | Ok code ->
+                let ran =
+                    if IO.File.Exists summary then
+                        let text = IO.File.ReadAllText summary
+                        junitCase.Matches(text).Count - junitSkipped.Matches(text).Count
+                    else
+                        0
+
+                if ran > 0 && progress.Begun = 0 then
+                    Error(
+                        sprintf
+                            "it ran %d case(s) and named none as they started, so the time limit could not watch them: its entry point must pass its arguments to the runner"
+                            ran
+                    )
+                else
+                    Ok code
+
+    /// Run a test harness that is no row's pack of its own: its built dll, on the
+    /// console, under the limit every pack runs under.
+    let runHarness (name: string) (dll: string) (summary: string) : Result<int, string> =
+        start None [] name dll [] summary
+
     /// Run one pack's resolved dll and return its verdict. Never throws for
     /// an ordinary failure. The case count is read from the JUnit summary
     /// Expecto writes (`--junit-summary`), a structured record, never from
@@ -2779,10 +3160,8 @@ module internal TestPackHost =
 
             Verdict.Fail message
         | Ok dll ->
-            let summaryDir = Scratch.root "toolup-verifyall"
-            IO.Directory.CreateDirectory summaryDir |> ignore
-            let summary = IO.Path.Combine(summaryDir, pack.Name + ".junit.xml")
-            IO.File.Delete summary
+            let summary =
+                IO.Path.Combine(Scratch.root "toolup-verifyall", pack.Name + ".junit.xml")
 
             let environment = [
                 yield! environment
@@ -2796,21 +3175,7 @@ module internal TestPackHost =
             // assumed — `dotnet run` does NOT move the child into the
             // project directory). Any pack resolving a path relative to
             // cwd therefore sees exactly what it saw before.
-            let argv = dll :: extraArgs @ [ "--junit-summary"; summary ]
-
-            let exitCode =
-                match capture with
-                | None ->
-                    (Proc.execWith
-                        {
-                            Proc.options with
-                                Environment = environment
-                        }
-                        "dotnet"
-                        argv
-                        ".")
-                        .ExitCode
-                | Some c -> runLines c.Emit environment "dotnet" argv
+            let ended = start capture environment pack.Name dll extraArgs summary
 
             let cases =
                 if IO.File.Exists summary then
@@ -2818,9 +3183,10 @@ module internal TestPackHost =
                 else
                     None
 
-            match Gate.verdictOfExit exitCode with
-            | Verdict.Pass _ -> Verdict.Pass cases
-            | other -> other
+            match ended |> Result.map Gate.verdictOfExit with
+            | Ok(Verdict.Pass _) -> Verdict.Pass cases
+            | Ok other -> other
+            | Error why -> Verdict.Fail why
 
     /// The environment entries that clear `names` for a child, so a pack
     /// reads only the inputs its row declares (`Gate.scrubbedFor`).

@@ -1,0 +1,464 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
+
+/// A case that never returns ends its pack, by name, within the limit.
+///
+/// The packs here are this pack's own executable started again with
+/// `ChildArgument`, so a hang is a real one, in a process of its own, reached
+/// the way the gate reaches every pack (`TestPackHost`).
+module ToolUp.Platform.Build.Tests.TestTimeLimitTests
+
+open System
+open System.Diagnostics
+open System.IO
+open System.Reflection
+open System.Text.RegularExpressions
+open System.Threading
+open Expecto
+open ToolUp.Forge
+open ToolUp.Platform
+open ToolUp.Platform.Build
+open ToolUp.Platform.Testing
+
+/// The argument that makes this pack's executable run a small pack instead of
+/// itself; the next argument names which.
+[<Literal>]
+let ChildArgument = "--time-limit-fixture"
+
+/// The process's own writer. `runFixture` reads it before Expecto's runner
+/// puts its own in front.
+let mutable private console: TextWriter = null
+
+let private forEver () = Thread.Sleep Timeout.Infinite
+
+let private background (body: unit -> unit) =
+    let thread = Thread(ThreadStart body, IsBackground = true)
+    thread.Start()
+
+/// A case that takes the lock every raw console write needs and keeps it, with
+/// a second thread stopped inside a write: nothing in the process can print.
+let private holdTheConsole () =
+    lock console (fun () ->
+        background (fun () -> Console.Error.WriteLine "never printed")
+        forEver ())
+
+let private fixtureTree (kind: string) : Test =
+    let quick = testCase "returns" (fun () -> printfn "said by a case")
+
+    let hang =
+        match kind with
+        | "none" -> [ ptestCase "is pending" ignore ]
+        | "plain" -> [ testCase "never returns" forEver ]
+        | "console" -> [ testCase "never returns and holds the console" holdTheConsole ]
+        | "chatty" -> [
+            testCase "never returns beside a logger" (fun () ->
+                background (fun () ->
+                    while true do
+                        Console.Out.WriteLine "still here"
+                        Thread.Sleep 100)
+
+                forEver ())
+          ]
+        | "declared" -> [ testCase "is slow and says so [limit 1 min]" (fun () -> Thread.Sleep 6000) ]
+        | "after" -> [
+            testCase "leaves a thread that keeps the process" (fun () -> Thread(forEver).Start())
+          ]
+        | other -> failwithf "no fixture named %s" other
+
+    testList "fixture" [ quick; testCase "still \u2192 returns" ignore; yield! hang ]
+
+/// Run the fixture `argv` names. `silent` is a pack whose entry point drops
+/// the arguments it does not know.
+let runFixture (argv: string list) : int =
+    console <- Console.Out
+
+    match argv with
+    | "silent" :: rest ->
+        runTestsWithCLIArgs
+            [ CLIArguments.Sequenced ]
+            (rest |> List.filter ((<>) "--debug") |> Array.ofList)
+            (fixtureTree "none")
+    | kind :: rest -> runTestsWithCLIArgs [ CLIArguments.Sequenced ] (Array.ofList rest) (fixtureTree kind)
+    | [] -> failwith "no fixture named"
+
+/// What a fixture pack may take between two reports. The declared case sleeps
+/// for twice it.
+let private limit = TimeSpan.FromSeconds 3.
+
+/// How long a hung fixture may take to be ended: the limit, a process start on
+/// a loaded machine, and the kill.
+let private bound = TimeSpan.FromSeconds 60.
+
+let private withLimit (configured: CaseWatch.Limit option) (body: unit -> 'a) : 'a =
+    let before = TestPackHost.configuredCaseLimit
+    TestPackHost.configuredCaseLimit <- configured
+
+    try
+        body ()
+    finally
+        TestPackHost.configuredCaseLimit <- before
+
+let private recorded = Ok "threads.txt"
+
+let private limited: CaseWatch.Limit = {
+    PerCase = limit
+    RecordThreads = fun _ _ _ -> recorded
+}
+
+/// Run the fixture `kind` as the gate runs a pack beside others: its verdict,
+/// what it printed, and how long it took.
+let private run (configured: CaseWatch.Limit option) (kind: string) : Verdict * string list * TimeSpan =
+    let lines = ResizeArray<string>()
+    let clock = Stopwatch.StartNew()
+
+    let verdict =
+        withLimit configured (fun () ->
+            TestPackHost.runPackCaptured
+                (Ok(Assembly.GetExecutingAssembly().Location))
+                [ ChildArgument; kind ]
+                []
+                (fun line -> lock lines (fun () -> lines.Add line))
+                (TestPack.create ("time-limit-" + kind) "fixture"))
+
+    verdict, lock lines (fun () -> List.ofSeq lines), clock.Elapsed
+
+let private hungWith (kind: string) (case: string) =
+    let verdict, lines, elapsed = run (Some limited) kind
+    let output = String.concat "\n" lines
+
+    match verdict with
+    | Verdict.Fail why ->
+        Expect.stringStarts why "HUNG: " "it says the pack hung"
+        Expect.stringContains why case "the reason, which the summary prints, names the case"
+        Expect.stringContains why "(limit 3 s)" "and the limit"
+    | other -> failtestf "a hung pack answered %A" other
+
+    Expect.stringContains output case "the log names the case"
+    Expect.stringContains output "what its threads were doing: threads.txt" "and where the threads are recorded"
+    Expect.stringContains output "said by a case" "what the pack printed before the hang is kept"
+    Expect.isLessThan elapsed bound "ended within the limit, not by whoever gave up waiting"
+
+let private root = GateReadsCensusTests.repoRoot
+
+let private text (path: string) =
+    File.ReadAllText(Path.Combine(root, path))
+
+/// A line of a workflow that starts a built test dll itself, or runs a test
+/// project, with no limit on its cases.
+let private bareLaunch =
+    Regex(@"\bdotnet\s+(""?\S*(\.Tests\S*\.dll|\$\{?dll\}?)|run\s+--project\s+\S*Tests\S*\.fsproj)")
+
+/// What puts a pack the gate runs outside the limit, in a workflow text: a job
+/// that does not run a pack row it is a site of through the driver, and a line
+/// that launches a test dll itself.
+let private workflowFindings (rows: GateLeg<_> list) (workflow: string) : string list = [
+    for row in rows do
+        match row.Kind with
+        | LegKind.ExpectoPack project ->
+            for job in GateManifest.jobsOf row do
+                match PublishedSmoke.jobBlock job workflow with
+                | None -> sprintf "%s runs in job %s, which the workflow does not declare" row.Name job
+                | Some block ->
+                    // The driver's own invocations, never the project path a build step names.
+                    let through = GateManifest.runTokens job row |> List.filter ((<>) project)
+
+                    let body = String.concat "\n" block + "\n"
+
+                    if
+                        through
+                        |> List.exists (fun token -> Regex.IsMatch(body, Regex.Escape token + @"(?![\w.])"))
+                        |> not
+                    then
+                        sprintf "%s runs in job %s outside the driver, so outside the limit" row.Name job
+        | LegKind.Body _
+        | LegKind.Script _ -> ()
+
+    for line in workflow.Replace("\r\n", "\n").Split '\n' do
+        if not (line.TrimStart().StartsWith '#') && bareLaunch.IsMatch line then
+            sprintf "a bare launch of a test pack: %s" (line.Trim())
+]
+
+let private rows = GateManifest.rows GateManifest.unbound
+
+let private progressTests =
+    testList "the clock" [
+        test "a report restarts it, and a wait longer than a tick may be counts as one" {
+            let progress = CaseWatch.Progress(TimeSpan.FromSeconds 12.)
+            progress.Report(CaseWatch.Report.Started "a")
+
+            // A machine that slept for an hour watched the case for one tick.
+            Expect.isNone (progress.Wait(TimeSpan.FromHours 1.)) "asleep"
+            Expect.isNone (progress.Wait(TimeSpan.FromSeconds 5.)) "10 s"
+            progress.Report(CaseWatch.Report.Ended "a")
+            progress.Report(CaseWatch.Report.Started "b")
+            Expect.isNone (progress.Wait(TimeSpan.FromSeconds 5.)) "5 s into b"
+            Expect.isNone (progress.Wait(TimeSpan.FromSeconds 5.)) "10 s into b"
+
+            match progress.Wait(TimeSpan.FromSeconds 5.) with
+            | None -> failtest "15 s into b is past 12 s"
+            | Some hang ->
+                Expect.equal hang.Running [ "b", TimeSpan.FromSeconds 15. ] "b, for as long as it was watched"
+                Expect.equal hang.LastEnded (Some "a") "after a"
+        }
+
+        test "the newest of the cases still running is the one named, and the rest are listed" {
+            let progress = CaseWatch.Progress TimeSpan.Zero
+            progress.Report(CaseWatch.Report.Started "outer")
+            progress.Wait(TimeSpan.FromSeconds 1.) |> ignore
+            progress.Report(CaseWatch.Report.Started "inner")
+
+            match progress.Wait(TimeSpan.FromSeconds 2.) with
+            | None -> failtest "past the limit"
+            | Some hang ->
+                Expect.equal
+                    (CaseWatch.describe hang)
+                    "HUNG: the case \"inner\" had been running for 2 s and had not ended (limit 0 s); begun before it and not reported ended: \"outer\" (3 s)"
+                    "both, newest first"
+        }
+
+        test "a declared limit raises the one a case runs under and never lowers it" {
+            Expect.equal
+                (CaseWatch.declaredIn "pack.list [limit 5 min].case [limit 25 min]")
+                (Some(TimeSpan.FromMinutes 25.))
+                "the innermost"
+
+            Expect.isNone (CaseWatch.declaredIn "pack.a case about a [limit]") "not a declaration"
+
+            let progress = CaseWatch.Progress(TimeSpan.FromSeconds 90.)
+            progress.Report(CaseWatch.Report.Started "a [limit 1 min]")
+
+            let waits =
+                Seq.initInfinite (fun _ -> progress.Wait CaseWatch.longestTick)
+                |> Seq.takeWhile Option.isNone
+                |> Seq.length
+
+            Expect.equal waits 18 "90 s, not 60"
+        }
+
+        test "the runner's lines are read with their colours, and what a case left on the line is kept" {
+            let esc = "\u001b["
+
+            let started =
+                esc
+                + "0m"
+                + esc
+                + "37m["
+                + esc
+                + "37m16:10:04 DBG"
+                + esc
+                + "37m] "
+                + esc
+                + "36ma.b c"
+                + esc
+                + "37m starting..."
+                + esc
+                + "37m <Expecto>"
+
+            Expect.equal (CaseWatch.read started) (Some(CaseWatch.Report.Started "a.b c"), None) "a start, not printed"
+
+            Expect.equal
+                (CaseWatch.read "half a line[16:10:04 DBG] a.b c passed in 00:00:00.01. <Expecto>")
+                (Some(CaseWatch.Report.Ended "a.b c"), Some "half a line")
+                "an end, and the text before it"
+
+            let failed = "[16:10:04 ERR] a.b c failed in 00:00:00.01. "
+
+            Expect.equal
+                (CaseWatch.read failed)
+                (Some(CaseWatch.Report.Ended "a.b c"), Some failed)
+                "a failure is an end, and is printed"
+
+            Expect.equal (CaseWatch.read "starting... soon") (None, Some "starting... soon") "a case's own words"
+        }
+    ]
+
+let tests =
+    testList "the time limit on a test case" [
+        progressTests
+
+        test "a case that never returns ends its pack, by name" { hungWith "plain" "fixture.never returns" }
+
+        test "so does one that holds the console" { hungWith "console" "fixture.never returns and holds the console" }
+
+        test "so does one whose process goes on printing" { hungWith "chatty" "fixture.never returns beside a logger" }
+
+        test "a pack that hangs after its last case is ended too, and the case is named" {
+            let verdict, _, elapsed = run (Some limited) "after"
+
+            match verdict with
+            | Verdict.Fail why ->
+                Expect.stringContains why "in no case" "nothing was running"
+
+                Expect.stringContains
+                    why
+                    "the last case to end was \"fixture.leaves a thread that keeps the process\""
+                    "the case to look at"
+            | other -> failtestf "a hung pack answered %A" other
+
+            Expect.isLessThan elapsed bound "within the limit"
+        }
+
+        test "the pack a leg runs alone, on the console, is under it too" {
+            let clock = Stopwatch.StartNew()
+            use written = new StringWriter()
+            let writer = TextWriter.Synchronized written
+            let out, err = Console.Out, Console.Error
+            Console.SetOut writer
+            Console.SetError writer
+
+            let verdict =
+                try
+                    withLimit (Some limited) (fun () ->
+                        TestPackHost.runResolvedPack
+                            (Ok(Assembly.GetExecutingAssembly().Location))
+                            [ ChildArgument; "console" ]
+                            []
+                            (TestPack.create "time-limit-alone" "fixture"))
+                finally
+                    Console.SetOut out
+                    Console.SetError err
+
+            match verdict with
+            | Verdict.Fail why -> Expect.stringContains why "fixture.never returns and holds the console" "named"
+            | other -> failtestf "a hung pack answered %A" other
+
+            Expect.stringContains (string written) "said by a case" "the console carries what the pack printed"
+            Expect.stringContains (string written) "HUNG: " "and why it was ended"
+            Expect.isLessThan clock.Elapsed bound "within the limit"
+        }
+
+        test "a case that declares longer runs for longer" {
+            let verdict, _, _ = run (Some limited) "declared"
+            Expect.equal verdict (Verdict.Pass(Some 3)) "it slept for twice the limit, and passed"
+        }
+
+        test "a pack with no hang answers and prints as it did" {
+            // Times differ from run to run, and so does the place Expecto resets
+            // the cursor from.
+            let said (lines: string list) =
+                lines
+                |> List.map (fun line -> Regex.Replace(line, @"\x1b\[[0-9;?]*[A-Za-z]", ""))
+                |> List.map (fun line -> Regex.Replace(line, @"\d\d:\d\d:\d\d(\.\d+)?", "T"))
+                |> List.filter (fun line -> not (String.IsNullOrWhiteSpace line || line.Contains "> "))
+
+            let before, plain, _ = run None "none"
+            let after, watched, _ = run (Some limited) "none"
+            Expect.equal after before "the verdict and the count"
+            Expect.equal after (Verdict.Pass(Some 3)) "which are these"
+            Expect.equal (said watched) (said plain) "the same lines"
+            Expect.isNonEmpty (said watched) "of which there are some"
+        }
+
+        test "a pack that names no case as it starts is outside the limit, and fails" {
+            match run (Some limited) "silent" with
+            | Verdict.Fail why, _, _ -> Expect.stringContains why "named none as they started" "it says why"
+            | other, _, _ -> failtestf "a pack the limit cannot see answered %A" other
+        }
+
+        test "a hang whose threads cannot be recorded is still reported, with the reason" {
+            let unrecorded = {
+                limited with
+                    RecordThreads = fun _ _ _ -> Error "no network"
+            }
+
+            match run (Some unrecorded) "plain" with
+            | Verdict.Fail why, lines, _ ->
+                Expect.stringContains why "fixture.never returns" "named"
+
+                Expect.exists
+                    lines
+                    (fun line -> line.Contains "its threads were not recorded: no network")
+                    "and the reason is printed"
+            | other, _, _ -> failtestf "a hung pack answered %A" other
+        }
+
+        testList "every pack the gate runs is under it" [
+            test "the driver sets the manifest's limit, and only the pack host starts a pack" {
+                let driver = text "Build.fs"
+                let host = text "src/ToolUp.Platform.Build/Build/SDK.Build.fs"
+                Expect.stringContains driver "PerCase = GateManifest.caseLimit" "the one definition"
+
+                // A count of cases comes from the summary this argument asks for,
+                // so a second launcher of packs would name it too.
+                let launchers (source: string) =
+                    Regex.Matches(source, "\"--junit-summary\"").Count
+
+                Expect.equal (launchers driver) 0 "Build.fs starts no pack itself"
+                Expect.equal (launchers host) 1 "the pack host does, in one place"
+            }
+
+            test "every pack row runs through the driver in every job it is a site of" {
+                let packs =
+                    rows
+                    |> List.filter (fun r ->
+                        match r.Kind with
+                        | LegKind.ExpectoPack _ -> true
+                        | LegKind.Body _
+                        | LegKind.Script _ -> false)
+
+                Expect.isGreaterThan packs.Length 60 "the manifest's packs were read"
+
+                for pack in packs do
+                    Expect.isNonEmpty
+                        (GateManifest.jobsOf pack)
+                        (sprintf "%s runs in CI, so its limit there can be checked" pack.Name)
+
+                Expect.isEmpty (workflowFindings rows (text ".github/workflows/checks.yml")) "none is outside"
+            }
+
+            test "a job that starts a pack itself is found" {
+                let checks = text ".github/workflows/checks.yml"
+
+                let bare =
+                    checks.Replace(
+                        "Gate --run Cloud.Parity",
+                        "src/ToolUp.Cloud.Parity.Tests/bin/Debug/net10.0/ToolUp.Cloud.Parity.Tests.dll"
+                    )
+
+                Expect.notEqual bare checks "the job runs the row through the driver now"
+
+                Expect.exists
+                    (workflowFindings rows bare)
+                    (fun f -> f.StartsWith "Cloud.Parity runs in job cloud-parity outside the driver")
+                    "the row"
+
+                Expect.exists
+                    (workflowFindings rows "      dotnet \"${dll}\" --filter-test-list x")
+                    (fun f -> f.StartsWith "a bare launch")
+                    "the line"
+            }
+
+            test "every job that runs a pack outlives the limit, and keeps a hung one's threads" {
+                let checks = text ".github/workflows/checks.yml"
+
+                let jobs =
+                    rows
+                    |> List.filter (fun r -> r.Name = "BrowserSmoke" || r.Kind.IsExpectoPack)
+                    |> List.collect GateManifest.jobsOf
+                    |> List.distinct
+
+                for job in jobs do
+                    match PublishedSmoke.jobBlock job checks with
+                    | None -> failtestf "checks.yml declares no %s job" job
+                    | Some block ->
+                        Expect.stringContains
+                            (String.concat "\n" block)
+                            (sprintf "path: %s" GateManifest.HangRecordsDir)
+                            (sprintf "%s uploads what a hang recorded" job)
+
+                        // A job its own timeout ends first says nothing of the case.
+                        let timeouts =
+                            block
+                            |> List.filter (fun line -> line.StartsWith "    timeout-minutes:")
+                            |> List.collect (fun line -> [
+                                for m in Regex.Matches(line, @"\d+") -> TimeSpan.FromMinutes(float m.Value)
+                            ])
+
+                        for timeout in timeouts do
+                            Expect.isGreaterThan
+                                timeout
+                                GateManifest.caseLimit
+                                (sprintf "%s outlives the limit on a case" job)
+            }
+        ]
+    ]

@@ -158,6 +158,8 @@
         <Compile Include="BodyRowWritesTests.fs" />
         <Compile Include="FableDateFormatTests.fs" />
         <Compile Include="ConsoleLockTests.fs" />
+        <!-- After GateReadsCensusTests.fs, whose repoRoot it reads. -->
+        <Compile Include="TestTimeLimitTests.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
     <ItemGroup>

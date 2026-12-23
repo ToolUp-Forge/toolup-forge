@@ -417,6 +417,15 @@ jobs:
       - name: Run the AI.Wire.Fable row (browser host under node:test)
         run: dotnet run --project Build.fsproj -- Gate --run AI.Wire.Fable
 
+      # The stacks of a pack a hang ended; absent when nothing hung.
+      - name: Keep a hung pack's threads
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hung-threads-fable-wire-smoke
+          path: obj/gate-hangs
+          if-no-files-found: ignore
+
   # The portability CONFORMANCE gate. Where
   # fable-wire-smoke proves the wire layer compiles + round-trips on each
   # host, this job proves the connector MAPPERS (OpenAI + Gemini + Claude)
@@ -456,6 +465,15 @@ jobs:
 
       - name: Run the AI.Wire.Conformance.Fable row (browser host under node:test)
         run: dotnet run --project Build.fsproj -- Gate --run AI.Wire.Conformance.Fable
+
+      # The stacks of a pack a hang ended; absent when nothing hung.
+      - name: Keep a hung pack's threads
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hung-threads-ai-wire-conformance
+          path: obj/gate-hangs
+          if-no-files-found: ignore
 
   # ─── The repo's two real test gates ────────────────────────────────
   #
@@ -929,6 +947,15 @@ jobs:
             exit 1
           fi
 
+      # The stacks of a pack a hang ended; absent when nothing hung.
+      - name: Keep a hung pack's threads
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hung-threads-verify-platform-${{ matrix.shard }}
+          path: obj/gate-hangs
+          if-no-files-found: ignore
+
   verify-packs:
     needs: gate-check
     if: needs.gate-check.outputs.skip != 'true'
@@ -1022,6 +1049,15 @@ jobs:
             echo "::error::Only ${passed} pack(s) ran; expected at least ${EXPECTED_PACKS}. Check GateManifest.rows in GateManifest.fs before lowering EXPECTED_PACKS; \`dotnet run -- Gate --render\` writes the manifest's count."
             exit 1
           fi
+
+      # The stacks of a pack a hang ended; absent when nothing hung.
+      - name: Keep a hung pack's threads
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hung-threads-verify-packs
+          path: obj/gate-hangs
+          if-no-files-found: ignore
 
   verify-samples:
     needs: gate-check
@@ -1299,10 +1335,9 @@ jobs:
       - name: Build the Cloud.Parity pack
         run: dotnet build src/ToolUp.Cloud.Parity.Tests/ToolUp.Cloud.Parity.Tests.fsproj -c Debug
 
-      # Invoke the built dll directly, per the finding that
-      # `dotnet run --project` intermittently hangs before the suite
-      # starts. The pack exits non-zero on failure, but the assertions
-      # below are the gate — read the COUNT, never the exit code.
+      # Through the driver, which starts the built dll under the time limit
+      # every case runs under. The pack exits non-zero on failure, but the
+      # assertions below are the gate — read the COUNT, never the exit code.
       - name: Run the parity pack with the Azurite leg armed
         env:
           TOOLUP_PARITY_AZURITE: UseDevelopmentStorage=true
@@ -1315,7 +1350,7 @@ jobs:
           MIN_CASES: 30
         run: |
           set -uo pipefail
-          dotnet src/ToolUp.Cloud.Parity.Tests/bin/Debug/net10.0/ToolUp.Cloud.Parity.Tests.dll 2>&1 | tee parity-raw.log || true
+          dotnet run --project Build.fsproj -- Gate --run Cloud.Parity 2>&1 | tee parity-raw.log || true
           sed 's/\x1b\[[0-9;]*m//g' parity-raw.log > parity.log
 
           summary=$(grep -oE 'EXPECTO! [0-9]+ tests run .*errored' parity.log | tail -1 || true)
@@ -1341,6 +1376,15 @@ jobs:
       - name: Tear down the emulator lane
         if: always()
         run: docker compose -f compose.parity.yml down -v
+
+      # The stacks of a pack a hang ended; absent when nothing hung.
+      - name: Keep a hung pack's threads
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hung-threads-cloud-parity
+          path: obj/gate-hangs
+          if-no-files-found: ignore
 
   # Gate 2 of 2 — the client-tier harness. Fable-transpiled F# run under
   # Node's built-in `node:test`; it is the only place the Platform.Client
@@ -1811,6 +1855,15 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      # The stacks of a pack a hang ended; absent when nothing hung.
+      - name: Keep a hung pack's threads
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hung-threads-browser-smoke
+          path: obj/gate-hangs
+          if-no-files-found: ignore
+
   # ─── The cold-start / hot-path perf-budget gate ────────────────────
   #
   # The cold-start MITIGATION shipped quoting one
@@ -2013,9 +2066,9 @@ jobs:
           dotnet build src/ToolUp.Cli.Tests/ToolUp.Cli.Tests.fsproj -c Debug
           dotnet build src/KnowledgeStores/Postgres.Tests/ToolUp.KnowledgeStores.Postgres.Tests.fsproj -c Debug
 
-      # The built dlls are invoked directly, as `cloud-parity` does: `dotnet
-      # run --project` can hang before the suite starts. Each floor is a
-      # LOWER bound, so adding a case never needs an edit here.
+      # Through the driver, as `cloud-parity` does: it starts the built dll
+      # under the time limit every case runs under. Each floor is a LOWER
+      # bound, so adding a case never needs an edit here.
       - name: Run the Postgres lists with the database armed
         env:
           # Counted on 2026-12-06: the FactStores pack's Postgres lists hold 109
@@ -2037,8 +2090,9 @@ jobs:
           status=0
 
           run_pack() {
-            local name="$1" dll="$2" list="$3" floor="$4"
-            dotnet "${dll}" --filter-test-list "${list}" 2>&1 | tee "${name}-raw.log" || true
+            local name="$1" floor="$2"
+            shift 2
+            dotnet run --project Build.fsproj -- "$@" 2>&1 | tee "${name}-raw.log" || true
             sed 's/\x1b\[[0-9;]*m//g' "${name}-raw.log" > "${name}.log"
 
             local summary
@@ -2065,9 +2119,18 @@ jobs:
             fi
           }
 
-          run_pack facts src/FactStores/ToolUp.FactStores.Tests/bin/Debug/net10.0/ToolUp.FactStores.Tests.dll "PostgresFactStore (live)" "${FACTS_MIN_PASSED}"
-          run_pack fulltext src/SparseIndices/ToolUp.SparseIndices.Tests/bin/Debug/net10.0/ToolUp.SparseIndices.Tests.dll "PostgresFullTextIndex" "${FULLTEXT_MIN_PASSED}"
-          run_pack pgvector src/VectorStores/ToolUp.VectorStores.Tests/bin/Debug/net10.0/ToolUp.VectorStores.Tests.dll "PgvectorVectorStore" "${PGVECTOR_MIN_PASSED}"
-          run_pack cli src/ToolUp.Cli.Tests/bin/Debug/net10.0/ToolUp.Cli.Tests.dll "the task over a composed provider (live)" "${CLI_MIN_PASSED}"
-          run_pack knowledge src/KnowledgeStores/Postgres.Tests/bin/Debug/net10.0/ToolUp.KnowledgeStores.Postgres.Tests.dll "PostgresKnowledgeChunkStore (live)" "${KNOWLEDGE_MIN_PASSED}"
+          run_pack facts "${FACTS_MIN_PASSED}" Gate --run FactStores "PostgresFactStore (live)"
+          run_pack fulltext "${FULLTEXT_MIN_PASSED}" Gate --run SparseIndices "PostgresFullTextIndex"
+          run_pack pgvector "${PGVECTOR_MIN_PASSED}" Gate --run VectorStores "PgvectorVectorStore"
+          run_pack cli "${CLI_MIN_PASSED}" Gate --run Cli "the task over a composed provider (live)"
+          run_pack knowledge "${KNOWLEDGE_MIN_PASSED}" Gate --run KnowledgeStores.Postgres "PostgresKnowledgeChunkStore (live)"
           exit "${status}"
+
+      # The stacks of a pack a hang ended; absent when nothing hung.
+      - name: Keep a hung pack's threads
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hung-threads-postgres-live
+          path: obj/gate-hangs
+          if-no-files-found: ignore

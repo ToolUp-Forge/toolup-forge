@@ -1561,12 +1561,9 @@ let main args =
         let summary =
             Path.Combine(Scratch.root "toolup-verifyall", "BrowserSmoke.junit.xml")
 
-        Directory.CreateDirectory(Path.GetDirectoryName summary) |> ignore
-        File.Delete summary
-        let result = Proc.exec "dotnet" [ targetPath; "--junit-summary"; summary ] "."
-
-        match junitCounts summary with
-        | Some(tests, failed, skipped) ->
+        match TestPackHost.runHarness "BrowserSmoke" targetPath summary, junitCounts summary with
+        | Error why, _ -> Verdict.Fail why
+        | Ok exitCode, Some(tests, failed, skipped) ->
             let passed = tests - failed - skipped
             Trace.tracefn ""
             Trace.tracefn "VerifyBrowserSmoke summary: %d passed, %d ignored." passed skipped
@@ -1577,11 +1574,11 @@ let main args =
                     skipped
                     installer
 
-            if result.ExitCode <> 0 then
-                Verdict.Fail(sprintf "the harness exited %d." result.ExitCode)
+            if exitCode <> 0 then
+                Verdict.Fail(sprintf "the harness exited %d." exitCode)
             else
                 Verdict.Pass(Some passed)
-        | None ->
+        | Ok _, None ->
             Verdict.Fail
                 "the harness wrote no JUnit summary — it did not run. The counts are checked rather than the exit status alone precisely because a harness that never started can still exit 0."
 
@@ -5315,6 +5312,10 @@ let main args =
     //                                     CI-only jobs invoke theirs and the
     //                                     command gate-reads.json gives each
     //                                     `ciOnly` leg
+    //   dotnet run -- Gate --run <pack> "<list>"
+    //                                     run the lists of one pack whose name
+    //                                     holds the text, for a job that arms
+    //                                     only those
     Target.create "Gate" (fun _ ->
         let root = __SOURCE_DIRECTORY__
         let checksPath = Path.Combine(root, ".github", "workflows", "checks.yml")
@@ -5351,7 +5352,13 @@ let main args =
                     |> Proc.ensure
                     |> ignore
 
-                    TestPackHost.runPack [] [] (TestPack.create row.Name project)
+                    let only =
+                        match flags.Positionals with
+                        | [] -> []
+                        | [ list ] -> [ "--filter-test-list"; list ]
+                        | lists -> failwithf "Gate --run %s takes one test list, not %d." row.Name lists.Length
+
+                    TestPackHost.runPack only [] (TestPack.create row.Name project)
                 | LegKind.Body run ->
                     try
                         run ()
@@ -5581,6 +5588,12 @@ let main args =
         | ""
         | "0" -> false
         | value -> not (System.String.Equals(value, "false", System.StringComparison.OrdinalIgnoreCase))
+
+    TestPackHost.configuredCaseLimit <-
+        Some {
+            PerCase = GateManifest.caseLimit
+            RecordThreads = CaseWatch.recordStacks GateManifest.HangRecordsDir
+        }
 
     TestPackHost.configuredPackDegree <-
         match System.Environment.GetEnvironmentVariable "TOOLUP_GATE_JOBS" with

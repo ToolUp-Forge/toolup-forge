@@ -116,6 +116,8 @@ let private registeredTests =
         FableDateFormatTests.tests
         // Runs this pack's own executable as a child, for the race it may not survive.
         ConsoleLockTests.tests
+        // Runs it again for each hang the gate must end by name.
+        TestTimeLimitTests.tests
     ]
 
 /// The registered list plus the guard that makes an
@@ -134,4 +136,6 @@ let allTests =
 let main argv =
     match argv with
     | [| ConsoleLockTests.ChildArgument |] -> ConsoleLockTests.runRace ()
+    | _ when Array.tryHead argv = Some TestTimeLimitTests.ChildArgument ->
+        TestTimeLimitTests.runFixture (List.tail (List.ofArray argv))
     | _ -> runTestsWithCLIArgs [ CLIArguments.Sequenced ] argv allTests
