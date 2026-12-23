@@ -1,1 +1,0 @@
-- fable-date-formats (next release): none — the webhook admin page and the offline conflict card no longer throw in the browser on a date format Fable does not print; the webhook text is unchanged in shape (`yyyy-MM-dd HH:mm:ssZ`, UTC) and the conflict card writes `yyyy-MM-dd HH:mm` in local time.
