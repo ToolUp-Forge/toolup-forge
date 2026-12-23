@@ -157,6 +157,7 @@
         <Compile Include="PackShardTests.fs" />
         <Compile Include="BodyRowWritesTests.fs" />
         <Compile Include="FableDateFormatTests.fs" />
+        <Compile Include="ConsoleLockTests.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
     <ItemGroup>

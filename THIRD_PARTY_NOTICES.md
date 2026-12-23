@@ -51,7 +51,7 @@ metadata omits a licence — check the package's repository or README directly.
 | `DocumentFormat.OpenXml` | `3.5.1` | `MIT` | [link](https://github.com/dotnet/Open-XML-SDK) |
 | `DocumentFormat.OpenXml.Framework` | `3.5.1` | `MIT` | [link](https://github.com/dotnet/Open-XML-SDK) |
 | `ExCSS` | `4.3.1` | `MIT` | [link](https://github.com/TylerBrinks/ExCSS) |
-| `Expecto` | `10.2.3` | `Apache-2.0` | [link](https://github.com/haf/expecto) |
+| `Expecto` | `11.1.1` | `Apache-2.0` | [link](https://github.com/haf/expecto) |
 | `Fable.AST` | `5.0.0-rc.3` | Embedded file: `LICENSE` | [link](http://fable.io/) |
 | `Fable.Browser.Blob` | `1.4.0` | Embedded file: `LICENSE` | [link](http://fable.io/) |
 | `Fable.Browser.Blob` | `1.1.4` | Embedded file: `LICENSE` | [link](http://fable.io/) |
