@@ -1084,48 +1084,48 @@
   -->
   <PropertyGroup>
     <ToolUpProjectRelativePath>$([MSBuild]::MakeRelative('$(MSBuildThisFileDirectory)', '$(MSBuildProjectFullPath)').Replace('\', '/'))</ToolUpProjectRelativePath>
-    <ToolUpAIProvidersVersion>0.40.12</ToolUpAIProvidersVersion>
-    <ToolUpAlgorithmProvidersVersion>0.39.15</ToolUpAlgorithmProvidersVersion>
-    <ToolUpArtefactSigningVersion>0.39.15</ToolUpArtefactSigningVersion>
-    <ToolUpAuditSinksVersion>0.39.15</ToolUpAuditSinksVersion>
-    <ToolUpAuthProvidersVersion>0.42.5</ToolUpAuthProvidersVersion>
-    <ToolUpCalendarVersion>0.39.15</ToolUpCalendarVersion>
+    <ToolUpAIProvidersVersion>0.40.13</ToolUpAIProvidersVersion>
+    <ToolUpAlgorithmProvidersVersion>0.39.16</ToolUpAlgorithmProvidersVersion>
+    <ToolUpArtefactSigningVersion>0.39.16</ToolUpArtefactSigningVersion>
+    <ToolUpAuditSinksVersion>0.39.16</ToolUpAuditSinksVersion>
+    <ToolUpAuthProvidersVersion>0.42.6</ToolUpAuthProvidersVersion>
+    <ToolUpCalendarVersion>0.39.16</ToolUpCalendarVersion>
     <ToolUpCloudVersion>0.39.1</ToolUpCloudVersion>
-    <ToolUpContainerSchedulersVersion>0.39.15</ToolUpContainerSchedulersVersion>
-    <ToolUpContentScannersVersion>0.39.15</ToolUpContentScannersVersion>
-    <ToolUpDataSourcesVersion>0.41.8</ToolUpDataSourcesVersion>
-    <ToolUpEmbeddingCachesVersion>0.39.15</ToolUpEmbeddingCachesVersion>
-    <ToolUpEmbeddingProvidersVersion>0.39.15</ToolUpEmbeddingProvidersVersion>
-    <ToolUpEncryptionVersion>0.39.15</ToolUpEncryptionVersion>
-    <ToolUpEntityStoresVersion>0.39.15</ToolUpEntityStoresVersion>
-    <ToolUpFactStoresVersion>0.40.11</ToolUpFactStoresVersion>
-    <ToolUpFeatureFlagProvidersVersion>0.1.16-alpha</ToolUpFeatureFlagProvidersVersion>
-    <ToolUpHostsVersion>0.39.16</ToolUpHostsVersion>
-    <ToolUpIngestionQueuesVersion>0.39.15</ToolUpIngestionQueuesVersion>
-    <ToolUpJobSchedulersVersion>0.40.8</ToolUpJobSchedulersVersion>
-    <ToolUpMediaVersion>0.39.15</ToolUpMediaVersion>
-    <ToolUpMetricsVersion>0.39.15</ToolUpMetricsVersion>
-    <ToolUpModelProvidersVersion>0.39.15</ToolUpModelProvidersVersion>
-    <ToolUpNotificationChannelsVersion>0.39.15</ToolUpNotificationChannelsVersion>
-    <ToolUpObservabilityVersion>0.39.15</ToolUpObservabilityVersion>
-    <ToolUpOcrProvidersVersion>0.39.15</ToolUpOcrProvidersVersion>
-    <ToolUpRateLimitVersion>0.39.15</ToolUpRateLimitVersion>
-    <ToolUpReportRenderersVersion>0.40.5</ToolUpReportRenderersVersion>
-    <ToolUpRerankersVersion>0.39.15</ToolUpRerankersVersion>
-    <ToolUpSecretsVersion>0.39.15</ToolUpSecretsVersion>
-    <ToolUpShareTokenStoreDecoratorsVersion>0.39.15</ToolUpShareTokenStoreDecoratorsVersion>
-    <ToolUpSparseIndicesVersion>0.39.15</ToolUpSparseIndicesVersion>
-    <ToolUpStorageVersion>0.40.12</ToolUpStorageVersion>
-    <ToolUpSvgRasterizersVersion>0.39.15</ToolUpSvgRasterizersVersion>
-    <ToolUpTelemetrySinksVersion>0.39.15</ToolUpTelemetrySinksVersion>
-    <ToolUpTimeSeriesStoresVersion>0.39.15</ToolUpTimeSeriesStoresVersion>
-    <ToolUpVectorStoresVersion>0.40.12</ToolUpVectorStoresVersion>
-    <ToolUpVoiceProvidersVersion>0.39.15</ToolUpVoiceProvidersVersion>
+    <ToolUpContainerSchedulersVersion>0.39.16</ToolUpContainerSchedulersVersion>
+    <ToolUpContentScannersVersion>0.39.16</ToolUpContentScannersVersion>
+    <ToolUpDataSourcesVersion>0.41.9</ToolUpDataSourcesVersion>
+    <ToolUpEmbeddingCachesVersion>0.39.16</ToolUpEmbeddingCachesVersion>
+    <ToolUpEmbeddingProvidersVersion>0.39.16</ToolUpEmbeddingProvidersVersion>
+    <ToolUpEncryptionVersion>0.39.16</ToolUpEncryptionVersion>
+    <ToolUpEntityStoresVersion>0.39.16</ToolUpEntityStoresVersion>
+    <ToolUpFactStoresVersion>0.40.12</ToolUpFactStoresVersion>
+    <ToolUpFeatureFlagProvidersVersion>0.1.17-alpha</ToolUpFeatureFlagProvidersVersion>
+    <ToolUpHostsVersion>0.39.17</ToolUpHostsVersion>
+    <ToolUpIngestionQueuesVersion>0.39.16</ToolUpIngestionQueuesVersion>
+    <ToolUpJobSchedulersVersion>0.40.9</ToolUpJobSchedulersVersion>
+    <ToolUpMediaVersion>0.39.16</ToolUpMediaVersion>
+    <ToolUpMetricsVersion>0.39.16</ToolUpMetricsVersion>
+    <ToolUpModelProvidersVersion>0.39.16</ToolUpModelProvidersVersion>
+    <ToolUpNotificationChannelsVersion>0.39.16</ToolUpNotificationChannelsVersion>
+    <ToolUpObservabilityVersion>0.39.16</ToolUpObservabilityVersion>
+    <ToolUpOcrProvidersVersion>0.39.16</ToolUpOcrProvidersVersion>
+    <ToolUpRateLimitVersion>0.39.16</ToolUpRateLimitVersion>
+    <ToolUpReportRenderersVersion>0.40.6</ToolUpReportRenderersVersion>
+    <ToolUpRerankersVersion>0.39.16</ToolUpRerankersVersion>
+    <ToolUpSecretsVersion>0.39.16</ToolUpSecretsVersion>
+    <ToolUpShareTokenStoreDecoratorsVersion>0.39.16</ToolUpShareTokenStoreDecoratorsVersion>
+    <ToolUpSparseIndicesVersion>0.39.16</ToolUpSparseIndicesVersion>
+    <ToolUpStorageVersion>0.40.13</ToolUpStorageVersion>
+    <ToolUpSvgRasterizersVersion>0.39.16</ToolUpSvgRasterizersVersion>
+    <ToolUpTelemetrySinksVersion>0.39.16</ToolUpTelemetrySinksVersion>
+    <ToolUpTimeSeriesStoresVersion>0.39.16</ToolUpTimeSeriesStoresVersion>
+    <ToolUpVectorStoresVersion>0.40.13</ToolUpVectorStoresVersion>
+    <ToolUpVoiceProvidersVersion>0.39.16</ToolUpVoiceProvidersVersion>
     <ToolUpExperimentsVersion>0.1.0-alpha</ToolUpExperimentsVersion>
-    <ToolUpStripeVersion>0.3.5</ToolUpStripeVersion>
+    <ToolUpStripeVersion>0.3.6</ToolUpStripeVersion>
     <ToolUpWorkflowVersion>0.1.0-alpha</ToolUpWorkflowVersion>
     <ToolUpWebhooksVersion>0.2.0-alpha</ToolUpWebhooksVersion>
-    <ToolUpKnowledgeStoresVersion>0.1.1-alpha</ToolUpKnowledgeStoresVersion>
+    <ToolUpKnowledgeStoresVersion>0.1.2-alpha</ToolUpKnowledgeStoresVersion>
   </PropertyGroup>
   <PropertyGroup Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(ToolUpProjectRelativePath)', '^src/ToolUp\.Platform\.[^/]*/.*\z|^src/ToolUp\.AI\.[^/]*/.*\z|^src/ToolUp\.Algorithms\.[^/]*/.*\z|^src/ToolUp\.ArtefactSigning/.*\z|^src/ToolUp\.AssetStore/.*\z|^src/ToolUp\.BrandKit/.*\z|^src/ToolUp\.Cli/.*\z|^src/ToolUp\.Client\.ModelViewer/.*\z|^src/ToolUp\.Companions\.Isolation/.*\z|^src/ToolUp\.Facts\.[^/]*/.*\z|^src/ToolUp\.Forms\.[^/]*/.*\z|^src/ToolUp\.Graph\.[^/]*/.*\z|^src/ToolUp\.KnowledgeBase\.[^/]*/.*\z|^src/ToolUp\.Offline\.[^/]*/.*\z|^src/ToolUp\.OpenXml/.*\z|^src/ToolUp\.OpenXml\.[^/]*/.*\z|^src/ToolUp\.PublicRendering/.*\z|^src/ToolUp\.RAG\.[^/]*/.*\z|^src/ToolUp\.Remoting\.[^/]*/.*\z|^src/ToolUp\.Reporting\.[^/]*/.*\z|^src/ToolUp\.Scheduling\.[^/]*/.*\z|^src/ToolUp\.Sdk/.*\z|^src/ToolUp\.Tabular/.*\z|^src/ToolUp\.Voice\.[^/]*/.*\z|^src/Feliz\.[^/]*/.*\z|^src/AI\.Samples/.*\z|^src/AIExtensions/.*\z|^src/AICookbooks/.*\z|^src/ContentAuthoring/.*\z|^src/ExternalCompute/.*\z|^src/InterPlatform/.*\z'))">
     <ToolUpVersionGroup>core</ToolUpVersionGroup>

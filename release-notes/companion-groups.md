@@ -1,0 +1,1 @@
+- companion-groups (0.55.0): none — the core broke since 0.54.0, so 38 companion version groups advance by a patch with this release: `ai-providers`, `auth-providers` and `knowledge-stores` moved additively, and the rest were compiled against the core that broke.
