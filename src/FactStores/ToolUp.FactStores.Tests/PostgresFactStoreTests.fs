@@ -494,6 +494,14 @@ let offlineTests =
             for statement in statements do
                 Expect.isTrue (bindsScope statement) (sprintf "the statement binds the scope: %s" statement)
 
+            // A read made of several arms binds it in every one: each place
+            // it reads the fact table compares the scope once.
+            for statement in statements |> List.filter _.Contains("UNION ALL") do
+                Expect.equal
+                    (RegularExpressions.Regex.Count(statement, @"scope = (@scope|\(SELECT @scope\))"))
+                    (RegularExpressions.Regex.Count(statement, @"FROM toolup_facts\b"))
+                    (sprintf "every arm binds the scope: %s" statement)
+
             Expect.stringStarts
                 (Sql.copyIn "toolup_facts")
                 "COPY toolup_facts (scope,"
@@ -2001,12 +2009,8 @@ let private liveTests (conn: string) =
         ()
     }
 
-    // A table whose statistics were gathered while it held a few small
-    // scopes, every one of them in the most-common list, so a scope written
-    // after is costed as about one row; then 20,000 rows in that scope, all
-    // at one transaction time, which leaves the index on (scope, as_of_ticks)
-    // a fraction of the primary key's size. Answers the scope.
-    let unseenScope (table: string) = async {
+    // An empty fact table, whose statistics are what a case gathers.
+    let freshTable (table: string) = async {
         do! execute (sprintf "DROP TABLE IF EXISTS %s, %s_taint CASCADE" table table)
 
         use _ =
@@ -2018,30 +2022,136 @@ let private liveTests (conn: string) =
                 (fun () -> DateTime.UtcNow)
 
         do! execute (sprintf "ALTER TABLE %s SET (autovacuum_enabled = false)" table)
+    }
 
-        // Rows in the table's own shape, written in SQL: the plan of
-        // the lookups is under test, not the write.
-        let load (scopeOf: string) (asOf: string) (count: int) = async {
-            use cmd =
-                dataSource.CreateCommand(
-                    sprintf
-                        "INSERT INTO %s (scope, fact_id, hierarchy, path, metric, period_from_ticks, period_to_ticks, method_identity, lineage_hash, as_of_ticks, as_of, supersedes, is_head, magnitude, payload) SELECT %s, md5('f' || i), 'geography', ARRAY['s' || i], 'load', i, i + 864000000000, 'rollup', md5('l' || %s || i), %s, now(), NULL, true, i, '{}' FROM generate_series(1, @count) i"
-                        table
-                        scopeOf
-                        scopeOf
-                        asOf
-                )
+    // Facts `first` to `last` in the table's own shape, written in SQL: the
+    // plan or the answer of a read is under test, not the write. The scope,
+    // the path's one segment, the period's length, the transaction time and
+    // the order the rows are laid down in are SQL over the fact's number `i`.
+    let insertSized
+        (length: string)
+        (payload: string)
+        (table: string)
+        (scopeOf: string)
+        (segment: string)
+        (asOf: string)
+        (order: string)
+        first
+        last
+        =
+        execute (
+            sprintf
+                "INSERT INTO %s (scope, fact_id, hierarchy, path, metric, period_from_ticks, period_to_ticks, method_identity, lineage_hash, as_of_ticks, as_of, supersedes, is_head, magnitude, payload) SELECT %s, md5('f' || i), 'geography', ARRAY[%s], 'load', i, i + %s, 'rollup', md5('l' || %s || i), %s, now(), NULL, true, i, %s FROM generate_series(%d, %d) i ORDER BY %s"
+                table
+                scopeOf
+                segment
+                length
+                scopeOf
+                asOf
+                payload
+                first
+                last
+                order
+        )
 
-            cmd.Parameters.AddWithValue("count", count) |> ignore
-            let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
-            return ()
-        }
+    let insertFacts = insertSized "864000000000" "'{}'"
 
-        do! load "'team-' || (i % 50)" "i" 550
+    // A table whose statistics were gathered while it held a few small
+    // scopes, every one of them in the most-common list, so a scope written
+    // after is costed as about one row; then 20,000 rows in that scope, all
+    // at one transaction time, which leaves the index on (scope, as_of_ticks)
+    // a fraction of the primary key's size. Answers the scope.
+    let unseenScope (table: string) = async {
+        do! freshTable table
+        do! insertFacts table "'team-' || (i % 50)" "'s' || i" "i" "i" 1 550
         do! execute (sprintf "ANALYZE %s" table)
         let scope = "unseen-" + Guid.NewGuid().ToString("N").Substring(0, 12)
-        do! load (sprintf "'%s'" scope) "42" 20_000
+        do! insertFacts table (sprintf "'%s'" scope) "'s' || i" "42" "i" 1 20_000
         return scope
+    }
+
+    // The as-of read and the full history as the store issues them, from its
+    // list of the statements that bind the scope: of one subject, or of the
+    // whole scope.
+    let asOfAndHistory (table: string) (ofSubject: bool) =
+        match
+            Sql.scopeBoundStatements table
+            |> List.filter (fun statement ->
+                statement.Contains "f.as_of_ticks <= @t"
+                && not (statement.Contains "@period_from")
+                && statement.Contains "f.path = @path" = ofSubject)
+            |> List.partition _.Contains("unnest(")
+        with
+        | [ asOf ], [ history ] -> asOf, history
+        | asOf, history -> failwithf "%d as-of reads and %d history reads, not one of each" asOf.Length history.Length
+
+    // The length of the bounded probe such a read orders by `column`.
+    let capOver (table: string) (column: string) =
+        let asOf, _ = asOfAndHistory table true
+        let found = RegularExpressions.Regex.Match(asOf, column + @" LIMIT (\d+)")
+        Expect.isTrue found.Success (sprintf "a probe ordered by %s is bounded" column)
+        int found.Groups[1].Value
+
+    // The instant and the one-segment subject such a read takes.
+    let bindRead (at: int64) (segment: string option) (cmd: NpgsqlCommand) =
+        cmd.Parameters.AddWithValue("t", at) |> ignore
+
+        match segment with
+        | Some segment ->
+            cmd.Parameters.AddWithValue("hierarchy", "geography") |> ignore
+            cmd.Parameters.AddWithValue("path", [| segment |]) |> ignore
+        | None -> ()
+
+    // The ids `sql` answers, in order.
+    let idsOf (scope: string) (sql: string) (bind: NpgsqlCommand -> unit) = async {
+        use cmd =
+            dataSource.CreateCommand(sprintf "SELECT q.fact_id FROM (%s) q ORDER BY q.fact_id" sql)
+
+        cmd.Parameters.AddWithValue("scope", scope) |> ignore
+        bind cmd
+        use! reader = cmd.ExecuteReaderAsync() |> Async.AwaitTask
+        let found = ResizeArray<string>()
+        let mutable more = true
+
+        while more do
+            let! next = reader.ReadAsync() |> Async.AwaitTask
+            more <- next
+
+            if next then
+                found.Add(reader.GetString 0)
+
+        return List.ofSeq found
+    }
+
+    // Both reads of a scope answer what one unhurried statement of the rule
+    // answers: every fact written by the instant, less for the as-of read
+    // those a fact written by then supersedes. Answers the two counts.
+    let expectPlainAnswers (label: string) (table: string) (scope: string) (at: int64) (segment: string option) = async {
+        let asOf, history = asOfAndHistory table segment.IsSome
+        let bind = bindRead at segment
+
+        let subject =
+            if segment.IsSome then
+                " AND p.hierarchy = @hierarchy AND p.path = @path"
+            else
+                ""
+
+        let written =
+            sprintf "SELECT p.fact_id FROM %s p WHERE p.scope = @scope AND p.as_of_ticks <= @t%s" table subject
+
+        let visible =
+            sprintf
+                "%s AND NOT EXISTS (SELECT 1 FROM %s s WHERE s.scope = p.scope AND s.supersedes = p.fact_id AND s.as_of_ticks <= @t)"
+                written
+                table
+
+        let! expectedVisible = idsOf scope visible bind
+        let! expectedWritten = idsOf scope written bind
+        let! foundVisible = idsOf scope asOf bind
+        let! foundWritten = idsOf scope history bind
+        Expect.equal foundVisible expectedVisible (label + ": the as-of read answers the facts visible at the instant")
+        Expect.equal foundWritten expectedWritten (label + ": the history answers the facts written by the instant")
+        return expectedVisible.Length, expectedWritten.Length
     }
 
     let writerFactory =
@@ -3400,39 +3510,18 @@ let private liveTests (conn: string) =
                 let table = TestTable + "_unseen_subject"
                 let! scope = unseenScope table
 
-                // A read of one subject, as the store builds it for a query
-                // naming a subject and no metric: the subject's clauses
-                // follow each `f.as_of_ticks <= @t`, where the row filter
-                // puts them.
-                let ofSubject (statement: string) =
-                    statement.Replace(
-                        "f.as_of_ticks <= @t",
-                        "f.as_of_ticks <= @t AND f.hierarchy = @hierarchy AND f.path = @path"
-                    )
+                let asOf, history = asOfAndHistory table true
+                let bind = bindRead 1000L (Some "s7")
 
-                let asOf, history =
-                    match
-                        Sql.scopeBoundStatements table
-                        |> List.filter _.Contains("f.as_of_ticks <= @t")
-                        |> List.partition _.Contains("UNION ALL")
-                    with
-                    | [ asOf ], [ history ] -> ofSubject asOf, ofSubject history
-                    | asOf, history ->
-                        failwithf "%d as-of reads and %d history reads, not one of each" asOf.Length history.Length
+                // The heads read holds a UNION ALL of its own, so the last
+                // one joins the as-of read's two parts.
+                let joined = asOf.LastIndexOf "UNION ALL"
 
-                let bind (cmd: NpgsqlCommand) =
-                    cmd.Parameters.AddWithValue("t", 1000L) |> ignore
-                    cmd.Parameters.AddWithValue("hierarchy", "geography") |> ignore
-                    cmd.Parameters.AddWithValue("path", [| "s7" |]) |> ignore
-
-                let parts =
-                    match asOf.Split("UNION ALL") with
-                    | [| heads; earlier |] -> [
-                        "heads at the instant", heads
-                        "versions superseded after it", earlier
-                        "full history", history
-                      ]
-                    | split -> failwithf "the as-of read has %d parts, not 2" split.Length
+                let parts = [
+                    "heads at the instant", asOf.Substring(0, joined)
+                    "versions superseded after it", asOf.Substring(joined + "UNION ALL".Length)
+                    "full history", history
+                ]
 
                 // Every part is measured before any is judged, so a failure
                 // shows each part's plan.
@@ -3460,6 +3549,182 @@ let private liveTests (conn: string) =
                         (part + ": the rows of the subject or of the range, not of the scope")
 
                     Expect.isLessThanOrEqual pages 20L (part + ": a few pages, not the scope's")
+
+                do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
+            }
+
+            testCaseAsync
+                "a read of a scope that holds nearly the whole table reads the table once, not a page per index entry"
+            <| async {
+                let table = TestTable + "_dominated"
+                do! freshTable table
+                // The rows lie in no index's order, and are too wide for many
+                // to share a page, so a read through an index visits a page
+                // per row.
+                let insertShuffled scopeOf =
+                    insertSized "i" "repeat('x', 300)" table scopeOf "'s' || i" "i" "md5(i::text)" 1
+
+                do! insertShuffled "'team-' || (i % 50)" 550
+                do! insertShuffled "'big'" 20_000
+                do! execute (sprintf "VACUUM ANALYZE %s" table)
+                let asOf, history = asOfAndHistory table false
+
+                let! measured =
+                    [ "whole-scope as-of read", asOf; "whole-scope history", history ]
+                    |> List.map (fun (read, sql) -> async {
+                        let! plan = explainBound dataSource "big" sql (bindRead 100_000L None)
+                        let _, _, _, pages = planFigures read plan
+                        use doc = JsonDocument.Parse plan
+                        return read, planCount (doc.RootElement[0].GetProperty "Plan") "Actual Rows", pages
+                    })
+                    |> Async.Sequential
+
+                for read, answered, pages in measured do
+                    Expect.equal answered 20_000L (read + ": every fact of the scope")
+                    Expect.isLessThanOrEqual pages 2_000L (read + ": the table's pages, not one per fact")
+
+                do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
+            }
+
+            testCaseAsync
+                "a read of a subject a small scope does not hold, in a table one other scope fills, finds that out by key"
+            <| async {
+                let table = TestTable + "_absent"
+                do! freshTable table
+                // The subject is most of the large scope, so the table's
+                // statistics call it common; the small scope has none of it.
+                do!
+                    insertFacts
+                        table
+                        "'big'"
+                        "CASE WHEN i % 10 = 0 THEN 's' || i ELSE 'all' END"
+                        "i"
+                        "md5(i::text)"
+                        1
+                        60_000
+
+                do! insertFacts table "'small'" "'s' || i" "i" "md5(i::text)" 1 2_000
+                do! execute (sprintf "VACUUM ANALYZE %s" table)
+                let asOf, history = asOfAndHistory table true
+
+                let! measured =
+                    [ "absent subject's as-of read", asOf; "absent subject's history", history ]
+                    |> List.map (fun (read, sql) -> async {
+                        let! plan = explainBound dataSource "small" sql (bindRead 100_000L (Some "all"))
+                        let _, rows, _, pages = planFigures read plan
+                        return read, rows, pages
+                    })
+                    |> Async.Sequential
+
+                for read, rows, pages in measured do
+                    Expect.isLessThanOrEqual rows 10L (read + ": no row of the scope is examined to find none")
+                    Expect.isLessThanOrEqual pages 20L (read + ": a few pages, not the scope's")
+
+                do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
+            }
+
+            testCaseAsync "a subject below, at and above the bounded probe's length answers as a plain read does"
+            <| async {
+                let table = TestTable + "_subject_cap"
+                do! freshTable table
+
+                let cap = capOver table "period_from_ticks"
+
+                // Ten facts more than the window of the last read holds, so
+                // the subject and its window both meet the cap.
+                for held in cap - 1 .. cap + 11 do
+                    let inWindow = held - 10
+                    let scope = sprintf "holds-%d" held
+                    // One fact in ten was written by instant 50, so nine in
+                    // ten are read by the probe and refused outside it.
+                    do!
+                        insertFacts
+                            table
+                            (sprintf "'%s'" scope)
+                            "'one'"
+                            "CASE WHEN i % 10 = 0 THEN 10 ELSE 100 END"
+                            "i"
+                            1
+                            held
+
+                    do! insertFacts table (sprintf "'%s'" scope) "'s' || i" "10" "i" 2_001 2_300
+
+                    let label = sprintf "a subject of %d facts" held
+                    let! early = expectPlainAnswers (label + ", most written later") table scope 50L (Some "one")
+                    Expect.equal early (held / 10, held / 10) (label + ": the facts written by the early instant")
+                    let! late = expectPlainAnswers label table scope 1_000L (Some "one")
+                    Expect.equal late (held, held) (label + ": every fact of the subject")
+
+                    // The same subject through a window of one metric, which
+                    // is counted within the window. The window's facts are
+                    // the subject's, less the first ten.
+                    let window =
+                        Sql.scopeBoundStatements table
+                        |> List.find (fun statement ->
+                            statement.Contains "f.as_of_ticks <= @t" && statement.Contains "@period_from")
+
+                    let bind (cmd: NpgsqlCommand) =
+                        bindRead 1_000L (Some "one") cmd
+                        cmd.Parameters.AddWithValue("metric", "load") |> ignore
+                        cmd.Parameters.AddWithValue("period_from", 864_000_000_010L) |> ignore
+                        cmd.Parameters.AddWithValue("period_to", 864_000_010_000L) |> ignore
+
+                    let! expected =
+                        idsOf
+                            scope
+                            (sprintf
+                                "SELECT p.fact_id FROM %s p WHERE p.scope = @scope AND p.as_of_ticks <= @t AND p.hierarchy = @hierarchy AND p.path = @path AND p.metric = @metric AND p.period_from_ticks < @period_to AND @period_from < p.period_to_ticks"
+                                table)
+                            bind
+
+                    let! found = idsOf scope window bind
+                    Expect.hasLength expected inWindow (label + ": the facts the window holds")
+                    Expect.equal found expected (label + ": the windowed read answers them")
+
+                do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
+            }
+
+            testCaseAsync
+                "a range of later versions below, at and above the bounded probe's length answers as a plain read does"
+            <| async {
+                let table = TestTable + "_later_cap"
+                do! freshTable table
+
+                let cap = capOver table "as_of_ticks"
+
+                for later in [ cap - 1; cap; cap + 1 ] do
+                    let scope = sprintf "later-%d" later
+                    do! insertFacts table (sprintf "'%s'" scope) "'s' || i" "10" "i" 1 300
+                    // Facts 1 to 20 were superseded before the instant; the
+                    // `later` facts after it supersede one of the rest each,
+                    // but for five that supersede nothing.
+                    do! insertFacts table (sprintf "'%s'" scope) "'s' || (i - 1000)" "20" "i" 1_001 1_020
+                    do! insertFacts table (sprintf "'%s'" scope) "'s' || (i - 2000)" "100" "i" 2_021 (2_020 + later)
+
+                    do!
+                        execute (
+                            sprintf
+                                "UPDATE %s f SET supersedes = md5('f' || (f.period_from_ticks %% 1000)) WHERE f.scope = '%s' AND f.period_from_ticks > 1000 AND f.period_from_ticks <= %d"
+                                table
+                                scope
+                                (2_020 + later - 5)
+                        )
+
+                    do!
+                        execute (
+                            sprintf
+                                "UPDATE %s f SET is_head = false WHERE f.scope = '%s' AND f.fact_id IN (SELECT s.supersedes FROM %s s WHERE s.scope = '%s')"
+                                table
+                                scope
+                                table
+                                scope
+                        )
+
+                    let label = sprintf "%d versions after the instant" later
+                    let! whole = expectPlainAnswers label table scope 50L None
+                    Expect.equal whole (300, 320) (label + ": the versions in force at the instant, and all written")
+                    let! one = expectPlainAnswers (label + ", one subject") table scope 50L (Some "s21")
+                    Expect.equal one (1, 1) (label + ": the one version of a subject superseded after the instant")
 
                 do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
             }

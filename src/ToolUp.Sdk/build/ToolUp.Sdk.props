@@ -147,7 +147,7 @@
     <ToolUpEncryptionVersion Condition="'$(ToolUpEncryptionVersion)' == ''">0.39.16</ToolUpEncryptionVersion>
     <ToolUpEntityStoresVersion Condition="'$(ToolUpEntityStoresVersion)' == ''">0.39.16</ToolUpEntityStoresVersion>
     <ToolUpExperimentsVersion Condition="'$(ToolUpExperimentsVersion)' == ''">0.1.0-alpha</ToolUpExperimentsVersion>
-    <ToolUpFactStoresVersion Condition="'$(ToolUpFactStoresVersion)' == ''">0.40.12</ToolUpFactStoresVersion>
+    <ToolUpFactStoresVersion Condition="'$(ToolUpFactStoresVersion)' == ''">0.40.13</ToolUpFactStoresVersion>
     <ToolUpFeatureFlagProvidersVersion Condition="'$(ToolUpFeatureFlagProvidersVersion)' == ''">0.1.17-alpha</ToolUpFeatureFlagProvidersVersion>
     <ToolUpHostsVersion Condition="'$(ToolUpHostsVersion)' == ''">0.39.17</ToolUpHostsVersion>
     <ToolUpIngestionQueuesVersion Condition="'$(ToolUpIngestionQueuesVersion)' == ''">0.39.16</ToolUpIngestionQueuesVersion>

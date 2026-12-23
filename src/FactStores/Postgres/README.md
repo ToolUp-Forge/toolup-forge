@@ -365,21 +365,49 @@ and the test pack asserts each one binds it.
   supersession index, 76 ms), the read of the facts with no taint node (148M
   index rows and 31 s at 20,000 facts; bound once, one probe of the node index
   per fact, 65 ms), and the migration's re-key, drop and re-lineage of a row
-  (the scope's 20,000 rows per statement; bound once, one). The as-of read's
-  other two parts, the heads written by `t` and the successors written after
-  it, bind it once too, so a read's own filter chooses the index: a read of one
-  subject at a recent `t` walked the scope's 20,000 rows in each part (about
-  550 buffers each, for one fact and no successor) through the span index;
-  bound once, the subject index and the transaction-time index answer it in a
-  few pages. The full-history listing (`IncludeSuperseded`) binds it once for
-  the same reason: one subject's history walked the same 20,000 rows, and now
-  reads one row in four pages. A read with no filter, or at an early `t`, still
-  reads what its answer holds. The cost of binding the scope once is that, with
-  fresh statistics and one scope holding nearly the whole table, an unfiltered
-  history listing, like the as-of read's heads, may use the span index instead
-  of a sequential scan: at 20,000 rows, 527 buffer hits became 19,474 and about
-  2.5 ms became 7, and at 200,000 rows the two read about as many buffers
-  (single runs on PostgreSQL 17).
+  (the scope's 20,000 rows per statement; bound once, one).
+- **A read whose length is not bounded binds the scope as a parameter.** The
+  average share is the wrong figure for a scope that holds most of the table,
+  or for a small one in a table of few, so a long read bound once took an index
+  where a sequential scan is cheaper, or the reverse. On PostgreSQL 17, a
+  history listing of a scope of 3.15M rows in a table of 3.25M, laid down in no
+  index's order, took 3.2 s and 2.2M buffers bound once against 1.1 s and
+  0.46M bound as a parameter with 6 GB of shared buffers (medians of three),
+  and 10.6 s against 1.6 s with 128 MB.
+  - **A read that names a subject** (hierarchy and path) first counts the
+    subject's rows through the subject index, up to 1,000, whatever the
+    statistics say of the scope. Fewer are read the same way; a subject of
+    1,000 facts or more is read by the plain statement. Both are in one
+    statement, and one of them runs. A read that names one metric and a period
+    as well counts the facts whose periods start in the window's range. In a
+    scope of 1M rows written after the last `ANALYZE`, one subject's history of
+    200 facts reads 412 buffers in 0.2 ms; the plain statement read all 1M rows
+    in 1.4 s. The count costs less than a millisecond, planning included, on a
+    small answer.
+  - **The successors an as-of read looks for after `t`** are read through the
+    transaction-time index up to 100, and by the plain statement from there.
+  - **A read by metric that names no subject** binds the scope as a parameter
+    too. Which binding is faster depends on whether the table fits in shared
+    buffers, which the planner is not told. In a scope of 3.15M rows in a
+    table of 3.25M (3.6 GB), the history of one metric in eight, bound as a
+    parameter, is a sequential scan of the table: 1.2 to 1.6 s with shared
+    buffers from 128 MB to 6 GB. Bound once, as release 0.55.0 did, it is an
+    index read: 0.2 to 0.4 s at 4 and 6 GB, but 1.2 to 2.2 s at 2 GB and below,
+    and 2.2 to 6.3 s against 1.3 to 2.8 s for two metrics. So while the table
+    fits, these reads are slower than in 0.55.0: the history or as-of listing
+    of one to three metrics, alone or with a level, a method or a threshold,
+    1.1 to 6.8 times, and the bucketed read of them up to 1.4 times. Where one
+    metric holds most of a scope, the listing is 1.2 to 1.9 times faster than
+    0.55.0 or level, and the summary, the top members and the members are up
+    to 2.3 times slower (tables of 1M rows that fit). A metric with a period
+    is level.
+  - **Three reads still walk the scope** when it was written after the last
+    `ANALYZE`: a subject of 1,000 facts or more, an as-of read with 100 or
+    more facts written after `t`, and a read that names no subject. The last
+    includes a read by metric: in such a scope of 1M rows, the history of a
+    metric of 25,000 facts takes 0.6 to 1.2 s where 0.55.0 took 20 to 39 ms,
+    and that of a metric the scope does not hold walks it as well (0.8 to 0.9 s
+    against under 1 ms). Analysing the table ends all three.
 - **Batches are all-or-nothing.** A malformed batch is refused before any
   write, naming offenders by position (the `BlobFactStore` message); a
   storage failure rolls the whole batch back.
@@ -533,6 +561,11 @@ statistics. As a plain `= ANY` filter, a table never analysed was walked
 through its model index: a lookup of 960 ids read 200,000 rows at 100,000
 records held. The migration runs with no command timeout, as the observed
 store's does.
+
+A query by model alone, or with its version or a metric, binds the scope as
+those probes do, so one model of a scope written since the last `ANALYZE` is
+read through the model index: 100 records of 20,000 in 98 buffers, where the
+scope was walked in 20,145. Every other query binds the scope as a parameter.
 
 ## Migrating from `BlobFactStore`
 

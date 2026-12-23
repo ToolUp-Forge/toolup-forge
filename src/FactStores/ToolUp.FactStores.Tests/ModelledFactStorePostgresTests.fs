@@ -371,6 +371,60 @@ let private liveTests (conn: string) =
             do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
         }
 
+        testCaseAsync "a query by model in a scope the statistics have not seen reads that model, not the scope"
+        <| async {
+            let table = uniqueTable "toolup_mfacts_unseen"
+
+            use _ =
+                PostgresModelledFactStore.createWithDataSource
+                    dataSource
+                    { modelledOptions with Table = table }
+                    (InMemoryEventStore.InMemoryEventStore())
+                    (fun () -> DateTime.UtcNow)
+
+            do! execute (sprintf "ALTER TABLE %s SET (autovacuum_enabled = false)" table)
+
+            // 1,000 metrics over 200 models, laid down in no index's order.
+            let load (scopeOf: string) (count: int) =
+                execute (
+                    sprintf
+                        "INSERT INTO %s (scope, modelled_fact_id, hierarchy, path, metric, period_from_ticks, period_to_ticks, model_id, model_version, dataset_vintage_hash, run_mode, as_of_ticks, payload) SELECT %s, md5(i::text), 'site', ARRAY['s' || i], 'm' || (i %% 1000), i, i + 1, 'model' || (i %% 200), 'v1', 'vintage', 'promoted', i, repeat('x', 200) FROM generate_series(1, %d) i ORDER BY md5(i::text)"
+                        table
+                        scopeOf
+                        count
+                )
+
+            // The statistics count fifty small scopes, then one is written.
+            do! load "'team-' || (i % 50)" 550
+            do! execute (sprintf "ANALYZE %s" table)
+            // The scope's name is short, which leaves the subject index the
+            // smaller of the two that lead with it.
+            let scope = "unseen"
+            do! load (sprintf "'%s'" scope) 20_000
+
+            // The statement as the store issues it, without the version: the
+            // shortest key a query by model gives.
+            let! plan =
+                PostgresFactStoreTests.explainOne
+                    dataSource
+                    scope
+                    (ModelledFactSql.select table {
+                        ModelledFactQuery.all with
+                            ModelId = Some "model39"
+                    })
+                    "model_id"
+                    "model39"
+
+            let indexes, rows, sequential, pages =
+                PostgresFactStoreTests.planFigures "query by model" plan
+
+            Expect.isFalse sequential "no sequential scan"
+            Expect.contains indexes (table + "_model_idx") "the model index answers it"
+            Expect.isLessThanOrEqual rows 200L "the model's 100 records, not the scope's 20,000"
+            Expect.isLessThanOrEqual pages 200L "the model's pages, not the scope's"
+            do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
+        }
+
         testCaseAsync
             "a start-up that builds an index waits for a write already open, past the data source's command timeout"
         <| async {
