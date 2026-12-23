@@ -170,10 +170,16 @@ let private deliberatelyUnregistered: TestRegistrationGuard.Exemption list = []
 /// vocabulary and `Support/TestLaneFilter.fs` for how a declaration is
 /// applied (by physical identity, after the guard).
 ///
-/// **`Slow` is measured, not judged.** The rule is: a registered list
-/// costs ≥ 10 s of wall-clock AND its slowest single case is ≥ 2 s —
-/// i.e. it is slow because it holds long-running cases (benchmarks,
-/// timeout clamps, polling waits), not because it holds many cheap ones.
+/// **`Slow` is measured, not judged, and the measure only makes a list
+/// eligible.** A registered list may be declared slow when it costs ≥ 10 s
+/// of wall-clock AND its slowest single case is ≥ 2 s — i.e. it is slow
+/// because it holds long-running cases (benchmarks, timeout clamps, polling
+/// waits), not because it holds many cheap ones. An eligible list is moved
+/// only while this pack's row is the longest row of the `fast` lane: leaving
+/// a list out costs the lane its coverage of that list, and buys time only
+/// when the pack is what the lane waits for. The pack runs as several
+/// processes side by side, so that is no longer a given; time the `fast`
+/// lane and read its longest row before adding a list here.
 /// The second clause is what earns the rule its keep: on the 2026-09-12
 /// measurement it correctly left the public-API approval baseline
 /// (13.6 s spread over 182 cases, slowest 0.3 s) IN the fast lane, where a
