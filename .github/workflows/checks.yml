@@ -519,9 +519,10 @@ jobs:
   #      surfaced it — `ToolUp.Platform.Tests` deadlocks the same way,
   #      and had only been getting away with it because a 2-core runner
   #      rarely wins the race (it still hangs 2 runs in 6 at
-  #      `--parallel-workers 2`). No Expecto flag avoids it and 11.1.0
-  #      is worse than the pinned 10.2.3, so all twelve packs now
-  #      default to `CLIArguments.Sequenced`. Costs nothing measurable:
+  #      `--parallel-workers 2`). No Expecto flag avoids it, and 11.1.0
+  #      was worse than the 10.2.3 pinned then, so every pack defaults
+  #      to `CLIArguments.Sequenced`. The 11.1.1 pinned now takes the
+  #      locks in one order; the packs stay sequenced. Costs nothing measurable:
   #      the 5,214-case Platform pack runs in 4m28s sequenced. Full
   #      analysis: docs/platform/testing-conventions.md.
   #   2. Ten `IAssetStore` cases errored with `DllNotFoundException:
@@ -2014,17 +2015,15 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # The live-Postgres leg of the fact store. Its contract and migration
-  # lists run against a real database only when `TOOLUP_TEST_POSTGRES` holds
-  # a connection string, and report one Pending case otherwise; `verify-all`
-  # has no database, so this job is the only place they run. A throwaway
-  # PostgreSQL 17 service (`pgvector/pgvector:pg17`); each pack runs its
-  # Postgres lists alone, by `Gate --run <row> "<list>"`.
+  # The test lists that need a real PostgreSQL. Each is armed by a connection
+  # variable this job sets, and is one Pending case without it; `verify-all`
+  # has no database, so this job is the only place they run. The database is
+  # a throwaway PostgreSQL 17 service (`pgvector/pgvector:pg17`).
   #
-  # Expecto reports success when a filter matches nothing and when an arm
-  # falls back to Pending, so the gate is the COUNT: each pack must pass at
-  # least its floor of cases (an unarmed pack passes none), and fail or
-  # error none.
+  # Each pack runs WHOLE, by `Gate --run <row>`, so every list the variables
+  # arm is selected and none is named to be. Expecto reports success when an
+  # arm falls back to Pending, so the gate is the COUNT: each list in
+  # `LIVE_LISTS` must pass at least its floor of cases.
   postgres-live:
     needs: gate-check
     if: needs.gate-check.outputs.skip != 'true'
@@ -2070,73 +2069,83 @@ jobs:
       - name: Create empty local-feed dir (CI workaround)
         run: mkdir -p ../../local-nuget-feed
 
-      - name: Build the packs that host the Postgres lists
-        run: |
-          dotnet build src/VectorStores/ToolUp.VectorStores.Tests/ToolUp.VectorStores.Tests.fsproj -c Debug
-          dotnet build src/SparseIndices/ToolUp.SparseIndices.Tests/ToolUp.SparseIndices.Tests.fsproj -c Debug
-          dotnet build src/FactStores/ToolUp.FactStores.Tests/ToolUp.FactStores.Tests.fsproj -c Debug
-          dotnet build src/ToolUp.Cli.Tests/ToolUp.Cli.Tests.fsproj -c Debug
-          dotnet build src/KnowledgeStores/Postgres.Tests/ToolUp.KnowledgeStores.Postgres.Tests.fsproj -c Debug
-
-      # Through the driver, as `cloud-parity` does: it starts the built dll
-      # under the time limit every case runs under. Each floor is a LOWER
-      # bound, so adding a case never needs an edit here.
-      - name: Run the Postgres lists with the database armed
+      # Through the driver, which builds each pack and starts it under the time
+      # limit every case runs under.
+      - name: Run the packs that hold the Postgres lists, the database armed
+        shell: pwsh
         env:
-          # Counted on 2026-12-06: the FactStores pack's Postgres lists hold 109
-          # cases (the store's contract packs and specifics, and the
-          # migration's 10), the CLI pack's 3. Unarmed, each passes none.
-          # Counted on 2026-12-16: the KnowledgeStores.Postgres pack's live list holds
-          # 67 cases (the vector store, batch write, keyword index and scored
-          # pipeline contracts, the pushdown, storage, hybrid and plan cases).
-          FACTS_MIN_PASSED: 100
-          CLI_MIN_PASSED: 3
-          KNOWLEDGE_MIN_PASSED: 67
-          # Counted on 2026-12-16: the SparseIndices pack's full-text keyword
-          # index (its contracts, lifecycle and cross-index erasure) holds 53 cases
-          # armed, the VectorStores pack's pgvector store 87.
-          FULLTEXT_MIN_PASSED: 53
-          PGVECTOR_MIN_PASSED: 87
+          # One line for each list: its floor, the pack's row in GateManifest.fs
+          # and the list's full name, as `--list-tests` prints it. Every floor
+          # was the list's exact count on 2026-12-23. A floor may fall behind a
+          # growing list by a tenth of its cases, rounded up, and no further.
+          # `GateManifestTests` holds that margin, and is red when a list these
+          # variables arm has no line here.
+          LIVE_LISTS: |
+            136 | FactStores | ToolUp.FactStores.Tests.Phase 888 — PostgresFactStore (live)
+            6 | FactStores | ToolUp.FactStores.Tests.PostgresFactStore — the browse slice read.the browse slice read over the PostgreSQL store (live)
+            13 | FactStores | ToolUp.FactStores.Tests.PostgresFactStore — the browse slice read.a coarse-grain read summed in the database (live)
+            2 | FactStores | ToolUp.FactStores.Tests.PostgresFactStore — the browse slice read.the corpus read through a delegated table: a coarse-grain read summed in one pass.the corpus read through a delegated table, against PostgreSQL (live)
+            6 | FactStores | ToolUp.FactStores.Tests.PostgresFactStore — the browse slice read.a view's leading roll-up answered by the store.a view's leading roll-up answered by the store (live)
+            2 | FactStores | ToolUp.FactStores.Tests.Phase 1586 — the id migration re-keys the disclosure-taint index (live)
+            6 | FactStores | ToolUp.FactStores.Tests.PostgreSQL sign-in with a credential the host renews.PostgreSQL sign-in (live)
+            6 | FactStores | ToolUp.FactStores.Tests.the PostgreSQL fact stores' schema mode, set by the deployment.the deployment's schema mode (live)
+            17 | FactStores | ToolUp.FactStores.Tests.Phase 1525 — PostgresModelledFactStore (live)
+            2 | FactStores | ToolUp.FactStores.Tests.Phase 889 — delegate facts.live over PostgreSQL
+            2 | FactStores | ToolUp.FactStores.Tests.Phase 889 — delegate facts.a store replaced after what decorates it, over PostgreSQL (live)
+            7 | FactStores | ToolUp.FactStores.Tests.Phase 1542 — a delegated day-grain table over a year of daily deliveries.the row read over the PostgreSQL store (live)
+            34 | EntityStores | ToolUp.EntityStores.Tests.Phase 531 — PostgresEntityStore
+            3 | Cli | ToolUp.Cli.Tests.toolup facts migrate.the task over a composed provider (live)
+            68 | KnowledgeStores.Postgres | ToolUp.KnowledgeStores.Postgres.Tests.knowledge chunk store.PostgresKnowledgeChunkStore (live)
+            6 | KnowledgeStores.Postgres | ToolUp.KnowledgeStores.Postgres.Tests.PostgresQueueAndEmbeddingCacheTests.PostgresQueueAndEmbeddingCache (live)
+            16 | KnowledgeStores.Postgres | ToolUp.KnowledgeStores.Postgres.Tests.PostgresCatalogAndNarrativeStoreTests.PostgresKnowledgeCatalogStore & PostgresNarrativeStore (live)
+            5 | KnowledgeStores.Postgres | ToolUp.KnowledgeStores.Postgres.Tests.KnowledgeStoreMigration.live
+            32 | VectorStores | ToolUp.VectorStores.Tests.PgvectorVectorStore.live (TOOLUP_PGVECTOR_CONNECTION_STRING set)
+            40 | SparseIndices | ToolUp.SparseIndices.Tests.PostgresFullTextIndex.live (TOOLUP_PG_FULLTEXT_CONNECTION_STRING set)
+            2 | SparseIndices | ToolUp.SparseIndices.Tests.Phase 204 — cross-index erasure conformance.PostgresFullTextIndex
         run: |
-          set -uo pipefail
-          status=0
-
-          run_pack() {
-            local name="$1" floor="$2"
-            shift 2
-            dotnet run --project Build.fsproj -- "$@" 2>&1 | tee "${name}-raw.log" || true
-            sed 's/\x1b\[[0-9;]*m//g' "${name}-raw.log" > "${name}.log"
-
-            local summary
-            summary=$(grep -oE 'EXPECTO! [0-9]+ tests run .*errored' "${name}.log" | tail -1 || true)
-            if [ -z "${summary}" ]; then
-              echo "::error::The ${name} pack printed no Expecto summary line: it did not complete."
-              status=1
-              return
-            fi
-            echo "${name}: ${summary}"
-
-            local passed failed errored
-            passed=$(printf '%s' "${summary}" | grep -oE '[0-9]+ passed' | grep -oE '[0-9]+')
-            failed=$(printf '%s' "${summary}" | grep -oE '[0-9]+ failed' | grep -oE '[0-9]+')
-            errored=$(printf '%s' "${summary}" | grep -oE '[0-9]+ errored' | grep -oE '[0-9]+')
-
-            if [ "${passed}" -lt "${floor}" ]; then
-              echo "::error::The ${name} pack passed ${passed} Postgres case(s); its floor is ${floor}. The live leg did not arm (it fell back to Pending) or a list vanished: check that the service is healthy and the job's connection variables reached the process."
-              status=1
-            fi
-            if [ "${failed}" -ne 0 ] || [ "${errored}" -ne 0 ]; then
-              echo "::error::The ${name} pack: ${failed} failed / ${errored} errored Postgres case(s). Fix the store or the migration, never the contract case."
-              status=1
-            fi
+          $lists = foreach ($line in $env:LIVE_LISTS.Trim() -split '\r?\n') {
+            $floor, $row, $name = $line.Trim() -split ' \| ', 3
+            [pscustomobject]@{ Floor = [int]$floor; Row = $row; Name = $name }
           }
 
-          run_pack facts "${FACTS_MIN_PASSED}" Gate --run FactStores "PostgresFactStore (live)"
-          run_pack fulltext "${FULLTEXT_MIN_PASSED}" Gate --run SparseIndices "PostgresFullTextIndex"
-          run_pack pgvector "${PGVECTOR_MIN_PASSED}" Gate --run VectorStores "PgvectorVectorStore"
-          run_pack cli "${CLI_MIN_PASSED}" Gate --run Cli "the task over a composed provider (live)"
-          run_pack knowledge "${KNOWLEDGE_MIN_PASSED}" Gate --run KnowledgeStores.Postgres "PostgresKnowledgeChunkStore (live)"
-          exit "${status}"
+          $script:findings = 0
+          function Add-Finding([string]$Message) {
+            Write-Host "::error::$Message"
+            $script:findings++
+          }
+
+          # Run one pack, then count what each of its lists passed in the JUnit
+          # summary the driver has it write.
+          function Invoke-LivePack {
+            $row = $args[-1]
+            dotnet run --project Build.fsproj -- @args 2>&1 | Tee-Object -Variable output | Out-Host
+            if ($LASTEXITCODE -ne 0) {
+              Add-Finding "The $row pack failed: read its cases above. Fix the store, never the contract case."
+            }
+
+            $summary = [regex]::Match(($output -join "`n"), '--junit-summary (\S+)').Groups[1].Value
+            if (-not $summary -or -not (Test-Path $summary)) {
+              Add-Finding "The $row pack wrote no summary: it did not complete."
+              return
+            }
+
+            $passed = ([xml](Get-Content -Raw $summary)).SelectNodes('//testcase[not(skipped or failure or error)]')
+            foreach ($list in $lists | Where-Object Row -EQ $row) {
+              $count = @($passed | Where-Object { $_.name.StartsWith("$($list.Name).", 'Ordinal') }).Count
+              Write-Host "LIVE $row | $count passed, floor $($list.Floor) | $($list.Name)"
+              if ($count -lt $list.Floor) {
+                Add-Finding "$($list.Name) passed $count case(s); its floor is $($list.Floor). It did not arm (it fell back to Pending), or it lost cases: check that the service is healthy and that the job's connection variables reached the pack."
+              }
+            }
+          }
+
+          Invoke-LivePack Gate --run FactStores
+          Invoke-LivePack Gate --run EntityStores
+          Invoke-LivePack Gate --run Cli
+          Invoke-LivePack Gate --run KnowledgeStores.Postgres
+          Invoke-LivePack Gate --run VectorStores
+          Invoke-LivePack Gate --run SparseIndices
+          exit [int]($script:findings -gt 0)
 
       # The stacks of a pack a hang ended; absent when nothing hung.
       - name: Keep a hung pack's threads

@@ -404,19 +404,42 @@ schedule. `fantomas` runs in `verify.ps1` too. The `source-citations` job's two 
 `BlobResultsChecked`, are not legs: they are `Local` rows of every reading lane and of `preflight`, and the job runs them
 again for its early red.
 
-The `postgres-live` job is the other way round: its rows (`FactStores`, `VectorStores`, `SparseIndices`,
-`KnowledgeStores.Postgres` and `Cli`) are `Local`, but the lists it runs are not armed there. The Postgres fact store's contract and migration lists, and the CLI's `facts migrate` task over a
-composed provider, run against a real database only when `TOOLUP_TEST_POSTGRES` holds a connection string, and report
-one Pending case otherwise, so `verify.ps1` on a machine without PostgreSQL passes them without running them. The
-pgvector store and the full-text keyword index are armed the same way, by `TOOLUP_PGVECTOR_CONNECTION_STRING`
-and `TOOLUP_PG_FULLTEXT_CONNECTION_STRING`. The job
-starts a PostgreSQL 17 service with pgvector, sets the variables, and runs each pack's Postgres lists by `Gate --run <row> "<list>"`; its gate
-is each pack's count of passed cases against a floor, because an unarmed list and a filter that matches nothing both
-exit 0. Before pushing a change to the store, the migration or a fact contract pack, run the same lists against a
-local database (`src/FactStores/Postgres/README.md`, "Testing"). The job runs on every push and is not yet a required
-check. It is not a `ciOnly` leg, and neither is `cloud-parity` over the `Cloud.Parity` row: each arms, on a row the
-local lane runs, what that lane leaves Pending without its variable, and the manifest holds no mark that tells such a
-job from one that merely repeats a `Local` row.
+The `postgres-live` job is the other way round: its rows are `Local`, but some of their lists are armed only where a
+connection variable names a PostgreSQL server (`TOOLUP_TEST_POSTGRES`, `TOOLUP_PGVECTOR_CONNECTION_STRING` and
+`TOOLUP_PG_FULLTEXT_CONNECTION_STRING`). Without it each is one Pending case, so `verify.ps1` on a machine without
+PostgreSQL passes them without running them. The job starts a PostgreSQL 17 service with pgvector, sets the variables
+and runs every pack that reads one of them, whole, by `Gate --run <row>`. An unarmed list exits 0, so what gates is a
+count for each list ([below](#a-list-that-needs-a-live-postgresql)). The job runs on every push and is not yet a
+required check. Before pushing a change to a store it covers, run the same packs against a local database
+(`src/FactStores/Postgres/README.md`, "Testing"). It is not a `ciOnly` leg, and neither is `cloud-parity` over the
+`Cloud.Parity` row: each arms, on a row the local lane runs, what that lane leaves Pending without its variable, and
+the manifest holds no mark that tells such a job from one that merely repeats a `Local` row.
+
+### A list that needs a live PostgreSQL
+
+Register it so that the `postgres-live` job runs it:
+
+1. **Leave one Pending case where the list would be**, in a list of the same name, and name the variable in it:
+
+   ```fsharp skip=fragment
+   match Environment.GetEnvironmentVariable "TOOLUP_TEST_POSTGRES" with
+   | null
+   | "" -> testList "my store (live)" [ ptestCase "skipped — TOOLUP_TEST_POSTGRES not set" <| fun _ -> () ]
+   | conn -> liveTests conn // testList "my store (live)" [ … ]
+   ```
+
+   That case is how the list is found. Building the armed list must open no connection: a case does that, or a `lazy`
+   the cases share.
+2. **Declare the variable on the pack's row** in `GateManifest.fs`. A pack new to the job also takes
+   `also (Site.Ci PostgresLiveJob)`, an `Invoke-LivePack Gate --run <row>` line in the job, and a `Gate --render`.
+3. **Add the list's line to `LIVE_LISTS`** in the job: its floor, the row, and the list's full name as
+   `dotnet <the pack's dll> --list-tests` prints it. The floor is the number of cases the list holds when armed.
+
+`GateManifestTests` asks each built pack for its cases, unarmed and armed, and is red when a list the job's variables
+arm has no line, when the job does not run a pack that reads one or runs only part of it, and when a floor is over the
+list's count or more than a tenth of it (rounded up) below. So a growing list asks for its floor to be raised, and
+removing cases asks for it to be lowered in the same change. A list that also names a variable the job does not set is a
+measurement run by hand, and needs no line.
 
 ## The citable gate: a `checks` run on the head that lands
 

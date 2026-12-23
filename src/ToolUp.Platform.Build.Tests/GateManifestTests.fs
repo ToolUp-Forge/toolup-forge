@@ -5,6 +5,7 @@ module ToolUp.Platform.Build.Tests.GateManifestTests
 
 open System
 open System.IO
+open System.Text.RegularExpressions
 open Expecto
 open ToolUp.Platform
 open ToolUp.Platform.Build
@@ -130,6 +131,173 @@ let packRowNameFindings (rows: GateLeg<Lane> list) : string list = [
         | LegKind.Body _
         | LegKind.Script _ -> ()
 ]
+
+// ─── The lists a live PostgreSQL arms ────────────────────────────────
+//
+// A live list is one Pending case until its connection variable is set, and
+// that case's name says which variable. So the lists are read from the built
+// packs themselves: asked for their cases with the job's variables unset, each
+// answers with one case for every list they arm, and asked again with a
+// connection that nothing opens, with the cases themselves.
+
+/// One line of the job's `LIVE_LISTS`.
+type private LiveList = {
+    Floor: int
+    Row: string
+    Name: string
+}
+
+let private liveJob (checks: string) : string list =
+    PublishedSmoke.jobBlock GateManifest.PostgresLiveJob checks
+    |> Option.map List.ofSeq
+    |> Option.defaultValue []
+
+let private liveListsOf (job: string list) : LiveList list = [
+    for line in job do
+        let m = Regex.Match(line, @"^\s*(\d+) \| (\S+) \| (.+?)\s*$")
+
+        if m.Success then
+            {
+                Floor = int m.Groups[1].Value
+                Row = m.Groups[2].Value
+                Name = m.Groups[3].Value
+            }
+]
+
+/// The job's own connection variables.
+let private liveVariables (job: string list) : string list = [
+    for line in job do
+        let m = Regex.Match(line, @"^\s+(TOOLUP_\w+): Host=")
+
+        if m.Success then
+            m.Groups[1].Value
+]
+
+/// The cases `project`'s built pack lists with every one of `variables` set to
+/// `value`. A console's code page rewrites a dash, so names compare without.
+let private casesWith (project: string) (variables: string list) (value: string) : string list =
+    let output = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, '/')
+    let framework = Path.GetFileName output
+    let configuration = Path.GetFileName(Path.GetDirectoryName output)
+
+    let dll =
+        Path.Combine(
+            root,
+            Path.GetDirectoryName project,
+            "bin",
+            configuration,
+            framework,
+            Path.GetFileNameWithoutExtension project + ".dll"
+        )
+
+    if not (File.Exists dll) then
+        failtestf "%s is not built: run `dotnet build ToolUp.Forge.sln` first" dll
+
+    match CaseWatch.casesOf (variables |> List.map (fun v -> v, value)) dll [] with
+    | Some(_ :: _ as cases) -> cases
+    | _ -> failtestf "%s did not list its cases" dll
+
+let private comparable (name: string) =
+    name |> String.filter (fun c -> Char.IsAscii c && c <> '-')
+
+/// (project, variables) -> its cases unarmed, and armed.
+let private listings =
+    System.Collections.Concurrent.ConcurrentDictionary<string * string list, string list * string list>()
+
+/// What leaves a list the job's variables arm out of the job: a pack that reads
+/// one and that the job does not run, or runs in part; a list with no floor;
+/// and a floor over the list's count, or under it by more than the margin, a
+/// tenth of the count rounded up.
+let private liveListFindings (rows: GateLeg<Lane> list) (checks: string) : string list =
+    let job = liveJob checks
+    let variables = liveVariables job
+    let declared = liveListsOf job
+
+    [
+        if List.isEmpty variables then
+            "the job sets no connection variable"
+
+        for row in rows do
+            match row.Kind with
+            | LegKind.ExpectoPack project ->
+                let reads =
+                    variables |> List.exists (fun v -> List.contains (Input.Env v) row.Reads)
+
+                if not reads then
+                    let sources =
+                        Directory.GetFiles(
+                            Path.Combine(root, Path.GetDirectoryName project),
+                            "*.fs",
+                            SearchOption.TopDirectoryOnly
+                        )
+                        |> Array.map File.ReadAllText
+
+                    for v in variables do
+                        if sources |> Array.exists _.Contains("\"" + v + "\"") then
+                            sprintf "row `%s` does not declare %s, which its tests read" row.Name v
+                elif not (Set.contains (Site.Ci GateManifest.PostgresLiveJob) row.Where) then
+                    sprintf "row `%s` reads a variable the job sets, and the job does not run it" row.Name
+                else
+                    let whole = "Gate --run " + row.Name
+
+                    if
+                        job
+                        |> List.filter (fun line -> Regex.IsMatch(line, Regex.Escape whole + @"(?![\w.])"))
+                        |> List.exists _.TrimEnd().EndsWith(whole)
+                        |> not
+                    then
+                        sprintf "the job does not run `%s` whole" row.Name
+
+                    let unarmed, armed =
+                        listings.GetOrAdd(
+                            (project, variables),
+                            fun _ ->
+                                casesWith project variables "",
+                                casesWith project variables "Host=127.0.0.1;Port=1;Username=none;Database=none"
+                                |> List.map comparable
+                        )
+
+                    let mine =
+                        declared
+                        |> List.filter (fun l -> l.Row = row.Name)
+                        |> List.map (fun l -> l, comparable l.Name + ".")
+
+                    for case in unarmed do
+                        let at = case.LastIndexOf '.' + 1
+                        let named = Regex.Matches(case.Substring at, @"TOOLUP_\w+") |> Seq.map _.Value
+
+                        // A case that names another variable too is a list the
+                        // job's variables do not arm: a measurement, by hand.
+                        if
+                            not (Seq.isEmpty named)
+                            && named |> Seq.forall (fun v -> List.contains v variables)
+                            && not (
+                                mine
+                                |> List.exists (fun (_, name) ->
+                                    name.StartsWith(comparable (case.Substring(0, at)), StringComparison.Ordinal))
+                            )
+                        then
+                            sprintf
+                                "the list of `%s` is armed by the job and has no line in its LIVE_LISTS: add one, with the list's count as its floor"
+                                case
+
+                    for list, name in mine do
+                        let count =
+                            armed |> List.filter _.StartsWith(name, StringComparison.Ordinal) |> List.length
+
+                        if list.Floor > count || list.Floor < max 1 (count - (count + 9) / 10) then
+                            sprintf
+                                "`%s` holds %d case(s), and its floor in LIVE_LISTS is %d: set it to the count"
+                                list.Name
+                                count
+                                list.Floor
+            | LegKind.Body _
+            | LegKind.Script _ -> ()
+
+        for list in declared do
+            if not (rows |> List.exists (fun r -> r.Name = list.Row)) then
+                sprintf "LIVE_LISTS names row `%s`, which the manifest does not hold" list.Row
+    ]
 
 let tests =
     testList "the gate manifest" [
@@ -407,48 +575,69 @@ let tests =
                 "a drifted floor reads back different from the manifest's, which is what `Gate --check` refuses"
         }
 
-        test "the live-Postgres job arms the connection its rows read, against a PostgreSQL service" {
-            let checks = workflows () |> List.find (fst >> (=) "checks.yml") |> snd
+        test "the live-Postgres job runs every list its variables arm, each against a floor near its count" {
+            let checks = read ".github/workflows/checks.yml"
 
-            let mine =
+            match liveListFindings rows checks with
+            | [] -> ()
+            | findings -> failtestf "%s" (String.concat "\n" findings)
+
+            let declared = liveListsOf (liveJob checks)
+            Expect.isNonEmpty declared "the job names its lists"
+
+            // The pgvector image is a PostgreSQL server with the extension
+            // installed; its tag names the PostgreSQL major.
+            Expect.stringContains
+                (String.concat "\n" (liveJob checks))
+                "image: pgvector/pgvector:pg"
+                "the connection names a PostgreSQL service that carries pgvector"
+
+            let red (name: string) (rows: GateLeg<Lane> list) (workflow: string) (says: string) =
+                Expect.exists (liveListFindings rows workflow) (fun f -> f.Contains says) name
+
+            let first = List.head declared
+            let line = sprintf "%d | %s | %s" first.Floor first.Row first.Name
+
+            red "a list with no floor" rows (checks.Replace(line, "")) "is armed by the job and has no line"
+
+            red
+                "a floor over the count"
                 rows
-                |> List.filter (fun r -> Set.contains (Site.Ci GateManifest.PostgresLiveJob) r.Where)
+                (checks.Replace(line, sprintf "%d | %s | %s" (first.Floor + 1000) first.Row first.Name))
+                "holds"
 
-            // Each row and the connection variables that arm its lists.
-            let arms = [
-                "Cli", "TOOLUP_TEST_POSTGRES"
-                "KnowledgeStores.Postgres", "TOOLUP_PGVECTOR_CONNECTION_STRING"
-                "VectorStores", "TOOLUP_PGVECTOR_CONNECTION_STRING"
-                "SparseIndices", "TOOLUP_PG_FULLTEXT_CONNECTION_STRING"
-                "FactStores", "TOOLUP_TEST_POSTGRES"
-            ]
+            red
+                "a floor far under the count"
+                rows
+                (checks.Replace(line, sprintf "1 | %s | %s" first.Row first.Name))
+                "holds"
 
-            Expect.equal
-                (mine |> List.map _.Name)
-                (arms |> List.map fst |> List.distinct)
-                "the packs that host the Postgres lists"
+            red
+                "a pack narrowed to one list"
+                rows
+                (checks.Replace("Gate --run EntityStores", "Gate --run EntityStores \"one list\""))
+                "does not run `EntityStores` whole"
 
-            for r in mine do
-                for _, variable in arms |> List.filter (fst >> (=) r.Name) do
-                    Expect.contains r.Reads (Input.Env variable) (sprintf "row `%s` reads %s" r.Name variable)
+            red
+                "a pack that reads the variable and is not the job's"
+                (rows
+                 |> List.map (fun r ->
+                     if r.Name = "EntityStores" then
+                         {
+                             r with
+                                 Where = Set.remove (Site.Ci GateManifest.PostgresLiveJob) r.Where
+                         }
+                     else
+                         r))
+                checks
+                "row `EntityStores` reads a variable the job sets"
 
-            match PublishedSmoke.jobBlock GateManifest.PostgresLiveJob checks with
-            | None -> failtest "checks.yml declares no postgres-live job"
-            | Some block ->
-                let body = String.concat "\n" block
-
-                for variable in arms |> List.map snd |> List.distinct do
-                    Expect.stringContains
-                        body
-                        (variable + ":")
-                        (sprintf "the job sets %s, or the lists it arms are Pending" variable)
-
-                // The pgvector image is a PostgreSQL server with the extension
-                // installed; its tag names the PostgreSQL major.
-                Expect.stringContains
-                    body
-                    "image: pgvector/pgvector:pg"
-                    "the connection names a PostgreSQL service that carries pgvector"
+            red
+                "a pack whose row does not declare the variable its tests read"
+                (rows
+                 |> List.map (fun r -> if r.Name = "EntityStores" then { r with Reads = [] } else r))
+                checks
+                "row `EntityStores` does not declare"
         }
 
         test "a Pending verdict is never counted as a pass" {
