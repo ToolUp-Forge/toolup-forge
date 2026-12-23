@@ -1,1 +1,0 @@
-- gate-journal-subset (next release): none — a `VerifyAll --subset` run, sharded or not, says so on its line of the gate's admission journal, and `GateTimings --record` folds it into no lane or row median, where it used to count as a run of the whole lane; journal lines already written still read as whole-lane runs.
