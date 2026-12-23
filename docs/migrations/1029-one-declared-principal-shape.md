@@ -1,5 +1,7 @@
 # One declared-principal shape — `DeclaredPrincipal` in Platform.Core, `StandingSubscriptionPrincipal` deprecated onto it
 
+> **Valid as of SDK 0.28.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core (`DeclaredPrincipal`, moved here from ToolUp.Platform.Server — same namespace,
 same fields), ToolUp.Platform.Server (the `DeclaredPrincipal.user` / `userOf` / `missingGrant` readings, unchanged),
 ToolUp.Reporting.Core (`StandingSubscriptionPrincipal`, now an obsolete abbreviation of `DeclaredPrincipal`), and

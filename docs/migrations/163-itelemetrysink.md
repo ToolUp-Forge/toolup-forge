@@ -1,5 +1,7 @@
 # Phase 163 — `ITelemetrySink` substrate
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A clean seam for **end-user product telemetry** (page
 views, funnel events, feature usage) — distinct from `IEventStore` /
 `IAuditLog` (system-of-record) and `IMetricsSink` (operational metrics).

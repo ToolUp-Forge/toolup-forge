@@ -51,6 +51,17 @@
 /// `SignInPath` carrying the sealed, already-validated return URL, and either
 /// the deployment's own stylesheet (`SignInPage.withStylesheet`) or minimal
 /// inline styling. Status codes are unchanged.
+///
+/// **A choice of account.** An identity provider that still holds a session
+/// signs its reader in again without asking, so a reader sent here signed in
+/// with the wrong account has no way to change it. `SignInPage.withAccountChoice`
+/// makes `SignInPath` answer a page with two links instead of the redirect:
+/// one starts the flow above, the other starts it with the authorize
+/// parameters the deployment declared. The link carries only which of the two
+/// was taken; no authorize parameter is ever read from a request. State is
+/// sealed when a choice is made, not when the page is shown. The setting also
+/// registers an `InteractiveSignInRefusal`, the `403` page through which a
+/// signed-in reader who is refused reaches the choice.
 module ToolUp.AuthProviders.OidcSsrSignIn
 
 open System
@@ -63,6 +74,7 @@ open System.Threading.Tasks
 open Giraffe
 open Microsoft.AspNetCore.DataProtection
 open Microsoft.AspNetCore.Http
+open Microsoft.AspNetCore.WebUtilities
 open Microsoft.Extensions.DependencyInjection
 open ToolUp.Platform
 open ToolUp.Platform.Auth
@@ -112,40 +124,6 @@ type OidcSsrSignInConfig = {
     StateLifetime: TimeSpan
 }
 
-/// Phase 1139 — how the sign-in failure page looks. Kept apart from
-/// `OidcSsrSignInConfig` so that record's shape (and every full-literal
-/// construction of it) is untouched; opaque, so a later appearance setting
-/// is an addition here and breaks no caller. Build it with
-/// `SignInPage.defaults` and `SignInPage.withStylesheet`.
-type SignInPage = private {
-    StylesheetPath: string option
-}
-
-[<RequireQualifiedAccess>]
-module SignInPage =
-    /// No stylesheet: the failure page carries minimal inline styling.
-    let defaults: SignInPage = { StylesheetPath = None }
-
-    /// The page links `path` — a local, rooted path such as `/theme.css` —
-    /// as its one stylesheet, so a failure takes the deployment's theme.
-    /// Anything that is not a local path (an absolute URL, `//host`, a path
-    /// with whitespace, a quote, an angle bracket, a backtick or a
-    /// backslash) is refused with `ArgumentException`, at composition time,
-    /// so a bad value stops the boot rather than shipping a broken or
-    /// foreign `<link>`.
-    let withStylesheet (path: string) (page: SignInPage) : SignInPage =
-        let clean =
-            InteractiveSignIn.isLocalReturnUrl path
-            && not (path |> Seq.exists (fun c -> Char.IsWhiteSpace c || "\"'<>`\\".Contains c))
-
-        if not clean then
-            invalidArg (nameof path) "the sign-in stylesheet must be a local, rooted path such as /theme.css"
-
-        { page with StylesheetPath = Some path }
-
-    /// The stylesheet path, if one is set.
-    let stylesheet (page: SignInPage) : string option = page.StylesheetPath
-
 /// Name of the short-lived cookie carrying the sealed sign-in state.
 [<Literal>]
 let StateCookieName = "toolup-ssr-signin"
@@ -179,21 +157,6 @@ let defaults
 /// The `InteractiveSignIn` the page handler reads for this configuration.
 let interactiveSignIn (config: OidcSsrSignInConfig) : InteractiveSignIn = { SignInPath = config.SignInPath }
 
-/// Register the `InteractiveSignIn` this configuration implies, so gated
-/// pages redirect a credential-less browser to `SignInPath`. Mount
-/// `routes` as well; one without the other is either a dead redirect or an
-/// unused route.
-///
-/// Phase 992 — it also arms `SpaFallbackPrecedence.RouterFirst`. The
-/// sign-in and callback routes are extensionless GETs, which the SPA
-/// fallback otherwise answers with the client shell whenever a bundle
-/// ships, so a deployment composing interactive sign-in without
-/// PublicRendering would never reach them. `useRouterFirst` is idempotent,
-/// so composing PublicRendering as well leaves one registration.
-let register (services: IServiceCollection) (config: OidcSsrSignInConfig) : IServiceCollection =
-    services.AddSingleton<InteractiveSignIn>(interactiveSignIn config)
-    |> SpaFallbackPrecedence.useRouterFirst
-
 // ─── Helpers ─────────────────────────────────────────────────────────
 
 let private b64url (bytes: byte[]) =
@@ -205,6 +168,146 @@ let private randomToken () =
 /// RFC 7636 `S256`: BASE64URL(SHA256(ASCII(verifier))).
 let codeChallenge (verifier: string) =
     b64url (SHA256.HashData(Encoding.ASCII.GetBytes verifier))
+
+/// The sealed sign-in state: what the callback must find to finish.
+type private SignInState = {
+    State: string
+    Verifier: string
+    Nonce: string
+    ReturnUrl: string
+}
+
+/// The authorize parameters every sign-in sends, in order.
+let private authorizeParameters (config: OidcSsrSignInConfig) (s: SignInState) = [
+    "response_type", "code"
+    "client_id", config.ClientId
+    "redirect_uri", config.RedirectUri
+    "scope", String.Join(" ", config.Scopes)
+    "state", s.State
+    "nonce", s.Nonce
+    "code_challenge", codeChallenge s.Verifier
+    "code_challenge_method", "S256"
+]
+
+/// The names of `authorizeParameters`, which no deployment may declare: read
+/// from the list itself, so the two cannot drift.
+let private ownAuthorizeParameters =
+    lazy
+        (authorizeParameters (defaults "" "" "" "") {
+            State = ""
+            Verifier = ""
+            Nonce = ""
+            ReturnUrl = "/"
+         }
+         |> List.map fst)
+
+/// The authorize request for `s`, with `extra` after the sign-in's own
+/// parameters.
+let private authorizeUrl (config: OidcSsrSignInConfig) (extra: (string * string) list) (s: SignInState) =
+    let query =
+        authorizeParameters config s @ extra
+        |> List.map (fun (k, v) -> $"{Uri.EscapeDataString k}={Uri.EscapeDataString v}")
+        |> String.concat "&"
+
+    let sep =
+        if config.AuthorizationEndpoint.Contains "?" then
+            "&"
+        else
+            "?"
+
+    $"{config.AuthorizationEndpoint}{sep}{query}"
+
+/// The second choice on the sign-in page: its link text, and the authorize
+/// parameters it adds.
+type private AccountChoice = {
+    Label: string
+    Parameters: (string * string) list
+}
+
+/// The pages the sign-in shows: how they look, and whether the reader is
+/// offered a choice of account. Kept apart from `OidcSsrSignInConfig` so that
+/// record's shape (and every full-literal construction of it) is untouched;
+/// opaque, so a later setting is an addition here and breaks no caller. Build
+/// it with `SignInPage.defaults`, `SignInPage.withStylesheet` and
+/// `SignInPage.withAccountChoice`.
+type SignInPage = private {
+    StylesheetPath: string option
+    AccountChoice: AccountChoice option
+}
+
+[<RequireQualifiedAccess>]
+module SignInPage =
+    /// No stylesheet, so a page carries minimal inline styling, and no choice
+    /// of account, so `SignInPath` redirects straight to the identity provider.
+    let defaults: SignInPage = {
+        StylesheetPath = None
+        AccountChoice = None
+    }
+
+    /// The page links `path` — a local, rooted path such as `/theme.css` —
+    /// as its one stylesheet, so it takes the deployment's theme.
+    /// Anything that is not a local path (an absolute URL, `//host`, a path
+    /// with whitespace, a quote, an angle bracket, a backtick or a
+    /// backslash) is refused with `ArgumentException`, at composition time,
+    /// so a bad value stops the boot rather than shipping a broken or
+    /// foreign `<link>`.
+    let withStylesheet (path: string) (page: SignInPage) : SignInPage =
+        let clean =
+            InteractiveSignIn.isLocalReturnUrl path
+            && not (path |> Seq.exists (fun c -> Char.IsWhiteSpace c || "\"'<>`\\".Contains c))
+
+        if not clean then
+            invalidArg (nameof path) "the sign-in stylesheet must be a local, rooted path such as /theme.css"
+
+        { page with StylesheetPath = Some path }
+
+    /// `SignInPath` answers a page offering two choices: "Sign in", which
+    /// starts the sign-in as it is without this setting, and `label`, which
+    /// starts it with `authorizeParameters` added to the authorize request. The
+    /// parameters are the identity provider's way to ask which account to use;
+    /// `prompt=select_account` is one several providers read.
+    ///
+    /// Refused with `ArgumentException`, at composition time: a blank label; no
+    /// parameters (the second choice would be the first); a blank name, no
+    /// value, a name given twice, or one the sign-in sends itself (`state`, `redirect_uri`
+    /// and the rest), since a provider's reading of a repeated parameter is
+    /// undefined.
+    let withAccountChoice
+        (label: string)
+        (authorizeParameters: (string * string) list)
+        (page: SignInPage)
+        : SignInPage =
+        if String.IsNullOrWhiteSpace label then
+            invalidArg (nameof label) "the second sign-in choice needs a label"
+
+        let names = authorizeParameters |> List.map fst
+
+        if
+            names.IsEmpty
+            || authorizeParameters
+               |> List.exists (fun (name, value) -> String.IsNullOrWhiteSpace name || isNull value)
+        then
+            invalidArg
+                (nameof authorizeParameters)
+                "the second sign-in choice needs at least one authorize parameter, each with a name and a value"
+
+        for name, uses in names |> List.countBy _.ToLowerInvariant() do
+            if uses > 1 || List.contains name ownAuthorizeParameters.Value then
+                invalidArg
+                    (nameof authorizeParameters)
+                    $"the authorize parameter '{name}' would be sent twice: it is declared more than once, or the sign-in sends it itself"
+
+        {
+            page with
+                AccountChoice =
+                    Some {
+                        Label = label
+                        Parameters = authorizeParameters
+                    }
+        }
+
+    /// The stylesheet path, if one is set.
+    let stylesheet (page: SignInPage) : string option = page.StylesheetPath
 
 let private fixedTimeEquals (a: string) (b: string) =
     CryptographicOperations.FixedTimeEquals(
@@ -268,39 +371,23 @@ let private minimalStyle =
     "body{font-family:system-ui,sans-serif;margin:0;display:grid;min-height:100vh;place-items:center}"
     + "main{max-width:32rem;padding:2rem}a{font-weight:600}"
 
-/// The one renderer for every failure path. `returnUrl` is already validated
-/// local (it comes from the sealed state, or is `/`); the try-again link
-/// re-enters `SignInPath` with it, except when sign-in itself is unavailable.
-let private writeFailure
-    (page: SignInPage)
-    (config: OidcSsrSignInConfig)
-    (ctx: HttpContext)
-    (failure: SignInFailure)
-    (returnUrl: string)
-    : Task<HttpContext option> =
-    let status, code, reason = failureDetail failure
-    let enc (s: string) = System.Net.WebUtility.HtmlEncode s
+let private enc (s: string) = System.Net.WebUtility.HtmlEncode s
 
+/// The one document every page of the sign-in is written as. `main` is markup:
+/// its caller has encoded what it carries.
+let private document (page: SignInPage) (title: string) (main: string) =
     let head =
         match page.StylesheetPath with
         | Some href -> $"<link rel=\"stylesheet\" href=\"{enc href}\">"
         | None -> $"<style>{minimalStyle}</style>"
 
-    let retry =
-        match failure with
-        | Unavailable -> ""
-        | _ ->
-            let href = InteractiveSignIn.redirectFor (interactiveSignIn config) returnUrl
-            $"<p><a class=\"signin-failure-retry\" href=\"{enc href}\">Try again</a></p>"
+    "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+    + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+    + $"<meta name=\"robots\" content=\"noindex\"><title>{enc title}</title>"
+    + head
+    + $"</head><body>{main}</body></html>"
 
-    let html =
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
-        + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-        + "<meta name=\"robots\" content=\"noindex\"><title>Sign-in problem</title>"
-        + head
-        + $"</head><body><main class=\"signin-failure\" data-reason=\"{code}\"><h1>Sign-in problem</h1>"
-        + $"<p class=\"signin-failure-reason\">{enc reason}</p>{retry}</main></body></html>"
-
+let private writePage (ctx: HttpContext) (status: int) (html: string) : Task<HttpContext option> =
     ctx.Response.StatusCode <- status
     ctx.Response.ContentType <- "text/html; charset=utf-8"
     ctx.Response.Headers["Cache-Control"] <- "no-store"
@@ -311,19 +398,77 @@ let private writeFailure
         return Some ctx
     }
 
+/// `SignInPath` with `returnUrl`: the choice page when one is composed, else
+/// the start of the sign-in.
+let private signInHref (config: OidcSsrSignInConfig) (returnUrl: string) =
+    InteractiveSignIn.redirectFor (interactiveSignIn config) returnUrl
+
+/// Every failure path. `returnUrl` is already validated local (it comes from
+/// the sealed state, or is `/`); the try-again link re-enters `SignInPath` with
+/// it, except when sign-in itself is unavailable.
+let private writeFailure
+    (page: SignInPage)
+    (config: OidcSsrSignInConfig)
+    (ctx: HttpContext)
+    (failure: SignInFailure)
+    (returnUrl: string)
+    : Task<HttpContext option> =
+    let status, code, reason = failureDetail failure
+
+    let retry =
+        match failure with
+        | Unavailable -> ""
+        | _ -> $"<p><a class=\"signin-failure-retry\" href=\"{enc (signInHref config returnUrl)}\">Try again</a></p>"
+
+    $"<main class=\"signin-failure\" data-reason=\"{code}\"><h1>Sign-in problem</h1>"
+    + $"<p class=\"signin-failure-reason\">{enc reason}</p>{retry}</main>"
+    |> document page "Sign-in problem"
+    |> writePage ctx status
+
+/// Query parameter saying which choice was taken. Its value only ever selects
+/// one of the two flows below; any other value shows the page.
+[<Literal>]
+let private ChoiceParameter = "choice"
+
+[<Literal>]
+let private SignInChoice = "sign-in"
+
+[<Literal>]
+let private OtherAccountChoice = "other-account"
+
+/// The page offering the two choices, for a validated local `returnUrl`.
+let private writeChoices
+    (page: SignInPage)
+    (config: OidcSsrSignInConfig)
+    (ctx: HttpContext)
+    (choice: AccountChoice)
+    (returnUrl: string)
+    : Task<HttpContext option> =
+    let link (cssClass: string) (marker: string) (text: string) =
+        let href = $"{signInHref config returnUrl}&{ChoiceParameter}={marker}"
+        $"<p><a class=\"{cssClass}\" href=\"{enc href}\">{enc text}</a></p>"
+
+    "<main class=\"signin-choice\"><h1>Sign in</h1>"
+    + "<p class=\"signin-choice-reason\">You need to sign in to continue.</p>"
+    + link "signin-choice-primary" SignInChoice "Sign in"
+    + link "signin-choice-other" OtherAccountChoice choice.Label
+    + "</main>"
+    |> document page "Sign in"
+    |> writePage ctx 200
+
+/// The `403` document for a signed-in reader refused the page at `returnUrl`,
+/// with the way back to the choice page.
+let private refusalPage (page: SignInPage) (config: OidcSsrSignInConfig) (choice: AccountChoice) (returnUrl: string) =
+    "<main class=\"signin-refused\"><h1>No access</h1>"
+    + "<p class=\"signin-refused-reason\">This account is signed in but has no access to this page.</p>"
+    + $"<p><a class=\"signin-refused-other\" href=\"{enc (signInHref config returnUrl)}\">{enc choice.Label}</a></p></main>"
+    |> document page "No access"
+
 let private redirect (ctx: HttpContext) (location: string) : Task<HttpContext option> =
     ctx.Response.StatusCode <- 302
     ctx.Response.Headers["Location"] <- location
     ctx.Response.Headers["Cache-Control"] <- "no-store"
     Task.FromResult(Some ctx)
-
-/// The sealed sign-in state: what the callback must find to finish.
-type private SignInState = {
-    State: string
-    Verifier: string
-    Nonce: string
-    ReturnUrl: string
-}
 
 let private sealState (p: ITimeLimitedDataProtector) (lifetime: TimeSpan) (s: SignInState) =
     let json =
@@ -345,30 +490,6 @@ let private unsealState (p: ITimeLimitedDataProtector) (sealedValue: string) : S
     with _ ->
         // Tampered, expired, or sealed under another key ring: no state.
         None
-
-let private authorizeUrl (config: OidcSsrSignInConfig) (s: SignInState) =
-    let q (k: string) (v: string) = $"{k}={Uri.EscapeDataString v}"
-
-    let query =
-        [
-            q "response_type" "code"
-            q "client_id" config.ClientId
-            q "redirect_uri" config.RedirectUri
-            q "scope" (String.Join(" ", config.Scopes))
-            q "state" s.State
-            q "nonce" s.Nonce
-            q "code_challenge" (codeChallenge s.Verifier)
-            q "code_challenge_method" "S256"
-        ]
-        |> String.concat "&"
-
-    let sep =
-        if config.AuthorizationEndpoint.Contains "?" then
-            "&"
-        else
-            "?"
-
-    $"{config.AuthorizationEndpoint}{sep}{query}"
 
 /// The claim `name` of an already-validated JWT, read by `read`, if any.
 let private claimOf (token: string) (name: string) (read: JsonElement -> 'a option) : 'a option =
@@ -417,36 +538,77 @@ let private validateWithProvider (ctx: HttpContext) (cookieName: string) (token:
     | _ -> return Error "no IAuthProvider is registered"
 }
 
+/// Register the `InteractiveSignIn` this configuration implies, so gated
+/// pages redirect a credential-less browser to `SignInPath`, and, when `page`
+/// offers a choice of account, the `InteractiveSignInRefusal` that gives a
+/// signed-in reader who is refused a way to it. Mount `routesWithPage` with the
+/// same `page`; one without the other is either a dead redirect or an unused
+/// route.
+///
+/// It also arms `SpaFallbackPrecedence.RouterFirst`. The
+/// sign-in and callback routes are extensionless GETs, which the SPA
+/// fallback otherwise answers with the client shell whenever a bundle
+/// ships, so a deployment composing interactive sign-in without
+/// PublicRendering would never reach them. `useRouterFirst` is idempotent,
+/// so composing PublicRendering as well leaves one registration.
+let registerWithPage
+    (page: SignInPage)
+    (services: IServiceCollection)
+    (config: OidcSsrSignInConfig)
+    : IServiceCollection =
+    page.AccountChoice
+    |> Option.iter (fun choice ->
+        services.AddSingleton<InteractiveSignInRefusal>(
+            InteractiveSignInRefusal.create (refusalPage page config choice)
+        )
+        |> ignore)
+
+    services.AddSingleton<InteractiveSignIn>(interactiveSignIn config)
+    |> SpaFallbackPrecedence.useRouterFirst
+
+/// `registerWithPage` with the default pages, which offer no choice of account.
+let register (services: IServiceCollection) (config: OidcSsrSignInConfig) : IServiceCollection =
+    registerWithPage SignInPage.defaults services config
+
 // ─── Routes ──────────────────────────────────────────────────────────
+
+/// The first value of the query parameter `name`, if it is given and not empty.
+let private queryValue (ctx: HttpContext) (name: string) : string option =
+    match ctx.Request.Query.TryGetValue name with
+    | true, v when v.Count > 0 && not (String.IsNullOrEmpty(string v[0])) -> Some(string v[0])
+    | _ -> None
 
 let private signIn (page: SignInPage) (config: OidcSsrSignInConfig) : HttpHandler =
     fun _next ctx ->
         match protector ctx with
         | None -> writeFailure page config ctx Unavailable "/"
         | Some p ->
-            let requested =
-                match ctx.Request.Query.TryGetValue InteractiveSignIn.ReturnUrlParameter with
-                | true, v when v.Count > 0 -> string v[0]
-                | _ -> "/"
+            let returnUrl =
+                queryValue ctx InteractiveSignIn.ReturnUrlParameter
+                |> Option.filter InteractiveSignIn.isLocalReturnUrl
+                |> Option.defaultValue "/"
 
-            let state = {
-                State = randomToken ()
-                Verifier = randomToken ()
-                Nonce = randomToken ()
-                ReturnUrl =
-                    if InteractiveSignIn.isLocalReturnUrl requested then
-                        requested
-                    else
-                        "/"
-            }
+            let start (extra: (string * string) list) =
+                let state = {
+                    State = randomToken ()
+                    Verifier = randomToken ()
+                    Nonce = randomToken ()
+                    ReturnUrl = returnUrl
+                }
 
-            ctx.Response.Cookies.Append(
-                StateCookieName,
-                sealState p config.StateLifetime state,
-                stateCookieOptions config ctx
-            )
+                ctx.Response.Cookies.Append(
+                    StateCookieName,
+                    sealState p config.StateLifetime state,
+                    stateCookieOptions config ctx
+                )
 
-            redirect ctx (authorizeUrl config state)
+                redirect ctx (authorizeUrl config extra state)
+
+            match page.AccountChoice, queryValue ctx ChoiceParameter with
+            | None, _
+            | Some _, Some SignInChoice -> start []
+            | Some choice, Some OtherAccountChoice -> start choice.Parameters
+            | Some choice, _ -> writeChoices page config ctx choice returnUrl
 
 let private exchangeCode (http: HttpClient) (config: OidcSsrSignInConfig) (code: string) (verifier: string) = task {
     let form =
@@ -492,10 +654,7 @@ let private exchangeCode (http: HttpClient) (config: OidcSsrSignInConfig) (code:
 
 let private callback (page: SignInPage) (http: HttpClient) (config: OidcSsrSignInConfig) : HttpHandler =
     fun _next ctx -> task {
-        let query (name: string) =
-            match ctx.Request.Query.TryGetValue name with
-            | true, v when v.Count > 0 && not (String.IsNullOrEmpty(string v[0])) -> Some(string v[0])
-            | _ -> None
+        let query = queryValue ctx
 
         let sealedState =
             match protector ctx, ctx.Request.Cookies.TryGetValue StateCookieName with
@@ -562,7 +721,21 @@ let private callback (page: SignInPage) (http: HttpClient) (config: OidcSsrSignI
 /// middleware like every mutating `/api` call. Mounting it twice (beside
 /// `AuthCookieIssuance = FeatureMode.Enabled`) is harmless: the
 /// handlers are the same and the first match answers.
+///
+/// Refused with `ArgumentException`: a `page` whose second choice declares a
+/// parameter `AuthorizationEndpoint` already carries, which would send it twice.
 let routesWithPage (page: SignInPage) (http: HttpClient) (config: OidcSsrSignInConfig) : HttpHandler =
+    match page.AccountChoice, config.AuthorizationEndpoint.IndexOf '?' with
+    | Some choice, at when at >= 0 ->
+        let carried = QueryHelpers.ParseQuery(config.AuthorizationEndpoint.Substring at)
+
+        for name, _ in choice.Parameters do
+            if carried.ContainsKey name then
+                invalidArg
+                    (nameof page)
+                    $"the authorize parameter '{name}' would be sent twice: the authorization endpoint already carries it"
+    | _ -> ()
+
     choose [
         GET >=> route config.SignInPath >=> signIn page config
         GET >=> route config.CallbackPath >=> callback page http config
@@ -570,14 +743,14 @@ let routesWithPage (page: SignInPage) (http: HttpClient) (config: OidcSsrSignInC
             yield! AuthSession.routes
     ]
 
-/// `routesWithPage` with the default failure page (Phase 1139: minimal
-/// inline styling).
+/// `routesWithPage` with the default pages: minimal inline styling, and no
+/// choice of account.
 let routes (http: HttpClient) (config: OidcSsrSignInConfig) : HttpHandler =
     routesWithPage SignInPage.defaults http config
 
-/// Compose the interactive sign-in onto a `ServerApp` with `page` as the failure page: the two routes are
+/// Compose the interactive sign-in onto a `ServerApp` with `page` as its pages: the two routes are
 /// appended to the router through `ComposeExtensions.Handlers` and the
-/// `InteractiveSignIn` registration through its `ServiceConfig`, the seam
+/// `registerWithPage` registrations through its `ServiceConfig`, the seam
 /// every companion contributes through. Apply it BEFORE
 /// `PublicRenderingCompose.withPublicRendering`, so the routes precede the
 /// public-page catch-all.
@@ -588,18 +761,18 @@ let withInteractiveSignInPage
     (config: OidcSsrSignInConfig)
     (app: ServerApp)
     : ServerApp =
-    let registerSignIn (s: IServiceCollection) = register s config
+    let registerSignIn (s: IServiceCollection) = registerWithPage page s config
 
     {
         app with
-            Extensions = {
-                app.Extensions with
-                    Handlers = app.Extensions.Handlers @ [ routesWithPage page http config ]
-            }
+            Extensions =
+                ComposeExtensions.addHandlers
+                    [ DescribedHandler.route (routesWithPage page http config) ]
+                    app.Extensions
     }
     |> ServerApp.addServiceConfig registerSignIn
 
-/// `withInteractiveSignInPage` with the default failure page.
+/// `withInteractiveSignInPage` with the default pages.
 /// **Adds** what `withInteractiveSignInPage` adds.
 let withInteractiveSignIn (http: HttpClient) (config: OidcSsrSignInConfig) (app: ServerApp) : ServerApp =
     withInteractiveSignInPage SignInPage.defaults http config app

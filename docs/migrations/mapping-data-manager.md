@@ -1,5 +1,7 @@
 # Mapping-aware Data Manager — CSV → DataType column mapping (consumer adoption)
 
+> **Valid as of SDK 0.5.22.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A new **opt-in** Data Manager adds a front mapping stage so an
 arbitrary CSV can be coerced into any registered, schema-bearing `DataType`. The
 built-in `FileManagerUI` only ingests a CSV whose header row already matches a

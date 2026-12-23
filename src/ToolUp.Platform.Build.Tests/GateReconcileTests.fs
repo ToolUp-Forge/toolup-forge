@@ -162,11 +162,15 @@ let tests =
 
                 let blind =
                     rows
-                    |> List.map (fun r -> if r.Name = "Build" then { r with Reads = [] } else r)
+                    |> List.map (fun r ->
+                        if r.Name = "Platform.Build" then
+                            { r with Reads = [] }
+                        else
+                            r)
 
                 Expect.exists
                     (GateManifest.gateReadsFindings blind (Some(record ())))
-                    (fun f -> f.Contains "`Build`" && f.Contains "tree")
+                    (fun f -> f.Contains "`Platform.Build`" && f.Contains "tree")
                     "a row declaring file reads without reading the tree"
             }
 
@@ -235,11 +239,11 @@ let tests =
             }
 
             test "a record measuring a row the manifest no longer runs is red" {
-                let withoutBuild = rows |> List.filter (fun r -> r.Name <> "Build")
+                let withoutBuild = rows |> List.filter (fun r -> r.Name <> "Platform.Build")
 
                 Expect.exists
                     (fst (GateManifest.timingsFindings withoutBuild here until (Some(record ()))))
-                    (fun f -> f.Contains "`Build`" && f.Contains "no row")
+                    (fun f -> f.Contains "`Platform.Build`" && f.Contains "no row")
                     "a measured row the manifest lacks"
             }
 
@@ -268,9 +272,13 @@ let tests =
             }
 
             test "every finding names the section it read: this machine's, or the primary when it has none" {
-                let section = snd (parsed ()).Sections.Head
+                // The primary is the section with the most green full-lane runs, not the first listed.
+                let primaryLabel, section =
+                    match GateManifest.primarySection (parsed ()) with
+                    | Some primary -> primary
+                    | None -> failtest "gate-timings.json has a primary section"
+
                 let other = "00000000"
-                let primaryLabel = fst (parsed ()).Sections.Head
 
                 let twoSections =
                     GateManifest.renderTimings {
@@ -295,7 +303,7 @@ let tests =
 
                 let ownErrors, ownWarnings =
                     GateManifest.timingsFindings
-                        (rows |> List.filter (fun r -> r.Name <> "Build"))
+                        (rows |> List.filter (fun r -> r.Name <> "Platform.Build"))
                         primaryLabel
                         at
                         (Some twoSections)
@@ -318,12 +326,12 @@ let tests =
 
                 let ciErrors, ciWarnings =
                     GateManifest.timingsFindings
-                        (rows |> List.filter (fun r -> r.Name <> "Build"))
+                        (rows |> List.filter (fun r -> r.Name <> "Platform.Build"))
                         "ffffffff"
                         at
                         (Some twoSections)
 
-                Expect.isNonEmpty ciErrors "the primary measures Build, which these rows lack"
+                Expect.isNonEmpty ciErrors "the primary measures Platform.Build, which these rows lack"
 
                 Expect.all
                     (ciErrors @ (ciWarnings |> List.filter (fun w -> w.Contains "14 days")))

@@ -1,5 +1,7 @@
 # Phase 160 — Azure Key Vault + GCP KMS artefact-signing arms
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** Two new opt-in, server-only companion packages complete
 the Phase 40 `IArtefactSigner` cloud-signing story for non-AWS clouds:
 

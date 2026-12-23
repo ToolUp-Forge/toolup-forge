@@ -1,5 +1,7 @@
 # A grounded narrative run is funded by the scope it carries
 
+> **Valid as of SDK 0.25.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Server (`GroundedNarrativeOutcome.GroundedNarrativeUnfunded`,
 `GroundedNarrativeRequest.Access`), ToolUp.Platform.Core (`AccessContext.forConfigScope`), ToolUp.AI.Server
 (`GroundedNarrativeRunner`), ToolUp.Facts.Server (`GroundedNarrativeTrigger`), ToolUp.Reporting.Server

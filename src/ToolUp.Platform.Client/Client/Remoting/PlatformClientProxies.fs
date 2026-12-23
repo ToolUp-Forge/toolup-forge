@@ -981,14 +981,16 @@ module PlatformClientProxies =
 
     /// Generated JSON decoder for `AccessibleModulesResponse` — members by name, cases by case name, read off the type's own shape.
     let decodeAccessibleModulesResponse: JsonDecoder<AccessibleModulesResponse> =
-        JsonDecode.succeed (fun managed accessible visibilityProfile -> ({
+        JsonDecode.succeed (fun managed accessible visibilityProfile servedApis -> ({
             Managed = managed
             Accessible = accessible
             VisibilityProfile = visibilityProfile
+            ServedApis = servedApis
         }: AccessibleModulesResponse))
         |> JsonDecode.apply (JsonDecode.field "Managed" (JsonDecode.list JsonDecode.asString))
         |> JsonDecode.apply (JsonDecode.field "Accessible" (JsonDecode.list JsonDecode.asString))
         |> JsonDecode.apply (JsonDecode.optionalField "VisibilityProfile" decodeModuleVisibilityResolution)
+        |> JsonDecode.apply (JsonDecode.optionalField "ServedApis" (JsonDecode.list JsonDecode.asString))
 
     /// Generated JSON decoder for `DataManagementTypes.ColumnType` — members by name, cases by case name, read off the type's own shape.
     let decodeColumnType: JsonDecoder<DataManagementTypes.ColumnType> =
@@ -3567,12 +3569,16 @@ module PlatformClientProxies =
 
     /// Generated JSON decoder for `PlatformInfo` — members by name, cases by case name, read off the type's own shape.
     let decodePlatformInfo: JsonDecoder<PlatformInfo> =
-        JsonDecode.succeed (fun requiresAuth fileManagementMounted -> ({
+        JsonDecode.succeed (fun requiresAuth fileManagementMounted notificationsMounted presenceServed -> ({
             RequiresAuth = requiresAuth
             FileManagementMounted = fileManagementMounted
+            NotificationsMounted = notificationsMounted
+            PresenceServed = presenceServed
         }: PlatformInfo))
         |> JsonDecode.apply (JsonDecode.field "RequiresAuth" JsonDecode.asBool)
         |> JsonDecode.apply (JsonDecode.field "FileManagementMounted" JsonDecode.asBool)
+        |> JsonDecode.apply (JsonDecode.field "NotificationsMounted" JsonDecode.asBool)
+        |> JsonDecode.apply (JsonDecode.optionalField "PresenceServed" JsonDecode.asBool)
 
     /// Generated JSON decoder for `TeamMembership` — members by name, cases by case name, read off the type's own shape.
     let decodeTeamMembership: JsonDecoder<TeamMembership> =

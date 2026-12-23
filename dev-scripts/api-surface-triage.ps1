@@ -8,7 +8,7 @@
 #      cross-package seam test — F# has no visibility between public and assembly-private
 #      beyond InternalsVisibleTo, so a symbol a sibling package consumes MUST stay public)?
 #   2. Is it referenced from any first-party consumer tree handed in via -ConsumerRoots
-#      (Applications/*, cookbook-apps/*, Modules/*, the in-tree samples/ + templates/)?
+#      (a downstream consumer's source tree, the in-tree samples/ + templates/)?
 #
 # and tags each type with a name-pattern class (`entry-point`, `impl`, `helper`, `compiler`,
 # `contract`). The output is a CSV — one row per top-level type — that the migration doc
@@ -28,7 +28,7 @@
 #
 # Usage (from the repo root):
 #   pwsh ./dev-scripts/api-surface-triage.ps1 -Out api-surface-triage.csv
-#   pwsh ./dev-scripts/api-surface-triage.ps1 -Out triage.csv -ConsumerRoots ../../Applications,../cookbook-apps
+#   pwsh ./dev-scripts/api-surface-triage.ps1 -Out triage.csv -ConsumerRoots ../my-consumer-app,../another-consumer
 #   pwsh ./dev-scripts/api-surface-triage.ps1 -Out triage.csv -Markdown docs/reference/public-surface-triage.md
 
 [CmdletBinding()]

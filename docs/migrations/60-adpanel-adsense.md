@@ -1,5 +1,7 @@
 # Phase 60 — AdSense `AdPanel` substrate (consumer migration)
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** SDK ships an AdSense embedding substrate: `Components.AdSlot` Feliz component + `AdScriptLoader` idempotent bootstrap + `IAdAnalyticsSink` interface + `NoOpAdAnalyticsSink` (default) + `ServerSinkAdAnalytics` (reference impl) + server-side `/api/_platform/ads/{impression,click}` endpoints mounted via `ServerConfig.AdAnalytics = EnabledAdAnalytics`.
 
 **Scope.** Opt-in. Default `ClientConfig.AdPanel = NoAdPanel` + `ServerConfig.AdAnalytics = NoAdAnalytics` preserve today's behaviour byte-for-byte — `<AdSlot>` returns `Html.none` and no AdSense JS loads.

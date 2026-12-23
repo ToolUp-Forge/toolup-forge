@@ -1,5 +1,7 @@
 # 1167 — The layout tools: page edits proposed as ops, saved under the layer gate
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Presentation.Server and ToolUp.Platform.Server 0.38.0. It rides the 0.38.0 draft, and
 its class is additive: new types and functions, with nothing existing changing shape.
 

@@ -1,5 +1,7 @@
 # A data source binds what it is given: bound statements
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core and ToolUp.Platform.Server 0.42.1. The change is breaking-class for one narrow
 reason: `ConnectorCapabilities` gains two fields and `ConnectorCapability` two cases. Everything else is new surface.
 

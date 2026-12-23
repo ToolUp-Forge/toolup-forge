@@ -1,5 +1,7 @@
 # Migration — Phase 435 cross-version composition upgrade planner (`CompositionUpgradePlan`)
 
+> **Valid as of SDK 0.11.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** net-new, opt-in, purely additive. No existing type, function, or default changed; nothing is registered into DI, no middleware is added, nothing runs at compose. A deployment that never calls the planner composes byte-for-byte what it did before and pays nothing at runtime (GP 11 / GP 13). **No consumer action is required to upgrade.**
 
 ## Why

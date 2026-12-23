@@ -34,6 +34,7 @@ let private forcingTable = [
         "docs/props.md"
         "src/ToolUp.Platform.Server/Server/Props.fs"
         "DRAFT-NOTES.md"
+        "release-notes/1234.md"
     ]
     "solution", [ "ToolUp.Forge.sln"; "tools/x.slnx" ], [ "docs/solution.md" ]
     "build-script",
@@ -138,6 +139,7 @@ let private selectOver (paths: string list) (declared: string list) =
         Graph = None
         Map = None
         Read = fun p -> Map.tryFind p files
+        Files = fun _ -> []
         ListsFile = "out/selection.lists"
         Command = "dotnet run --project Build.fsproj -- Select --base base0 --head head0 --out out/selection.json"
     }
@@ -228,6 +230,7 @@ let private mapOver (map: CoverageMap.Map) (age: float option) (paths: string li
                 FamilyProjects = [ residueProject ]
             }
         Read = fun p -> Map.tryFind p mapFiles
+        Files = fun _ -> []
         ListsFile = "out/selection.lists"
         Command = "Select --base base0 --head head0"
     }
@@ -316,6 +319,7 @@ let private graphOver (paths: string list) =
             }
         Map = None
         Read = fun p -> Map.tryFind p graphFiles
+        Files = fun _ -> []
         ListsFile = "out/selection.lists"
         Command = "Select --source graph"
     }
@@ -491,7 +495,7 @@ let tests =
                 let regs =
                     family
                     |> List.collect (fun (row, program) ->
-                        registrations (File.ReadAllText(Path.Combine(GateReconcileTests.repoRoot, program)))
+                        packRegistrations realRead (filesUnder GateReconcileTests.repoRoot) program
                         |> List.map (fun r -> row, r))
 
                 Expect.isGreaterThan regs.Length 900 "the registration parser read almost nothing"
@@ -504,6 +508,161 @@ let tests =
                     "the always-on list is registered once, in the approval pack"
 
                 Expect.exists regs (fun (_, r) -> r.Applied) "no applied (contract) entry was recognised"
+
+            testCase "a binding is a list by annotation, attribute, expression or name; a part of another is not"
+            <| fun () ->
+                Expect.equal
+                    (testBindings
+                        "module A.B\n\nlet helper = 1\nlet private hiddenTests = testList \"h\" []\nlet partTests =\n    testList \"p\" []\nlet tests =\n    testList \"all partTests2\" [ partTests ]\nlet cases x = testList x []\n[<Tests>]\nlet marked = build ()\nlet typed: Test = build ()\nlet sequenced =\n    // why\n    testSequenced (testList \"s\" [])\nlet lawTests =\n    let x = 1\n    testList \"l\" []\nlet count: int = 3\n")
+                    [ "tests"; "marked"; "typed"; "sequenced"; "lawTests" ]
+                    "the bindings were misread"
+
+            testCase
+                "a pack that discovers runs what its globs reach, less what Program.fs names or leaves to another pack"
+            <| fun () ->
+                let files =
+                    Map.ofList [
+                        "src/P.Tests/P.Tests.fsproj",
+                        "<Project>\n<PropertyGroup><Parts>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\\P.Tests.Part\\P.Tests.Part.fsproj'))</Parts></PropertyGroup>\n<ItemGroup>\n<Compile Include=\"Sub\\First.fs\" />\n<Compile Include=\"..\\Shared\\Linked.fs\" />\n<Compile Include=\"**\\*.fs\" Exclude=\"@(Compile);Program.fs;obj\\**\" />\n<Compile Remove=\"Sub\\Left.fs\" />\n</ItemGroup>\n</Project>\n"
+                        "src/P.Tests.Part/P.Tests.Part.fsproj",
+                        "<Project><ItemGroup><Compile Include=\"..\\P.Tests\\Sub\\Parts.fs\" /></ItemGroup></Project>"
+                        "src/P.Tests/Program.fs",
+                        "module P.Program\n\nlet private elsewhere = [ { Module = \"P.Borrowed\"; Pack = \"P.Part\" } ]\n\nlet private registeredTests =\n    testList \"P\" [\n        Contract.tests \"x\" create\n        Grouped.tests\n    ]\n    |> PackEntry.withDiscovered asm elsewhere\n"
+                        "src/P.Tests/Sub/First.fs", "module P.First\nlet tests = testList \"f\" []\n"
+                        "src/Shared/Linked.fs", "module P.Linked\nlet tests = testList \"k\" []\n"
+                        "src/P.Tests/Root.fs", "module P.Root\nlet tests = testList \"r\" []\n"
+                        "src/P.Tests/Sub/Grouped.fs", "module P.Grouped\nlet tests = testList \"g\" []\n"
+                        "src/P.Tests/Sub/Left.fs", "module P.Left\nlet tests = testList \"l\" []\n"
+                        "src/P.Tests/Sub/Parts.fs", "module P.Parts\nlet tests = testList \"p\" []\n"
+                        "src/P.Tests/Borrowed.fs", "module P.Borrowed\nlet tests = testList \"b\" []\n"
+                        "src/P.Tests/obj/Gen.fs", "module P.Gen\nlet tests = testList \"n\" []\n"
+                    ]
+
+                let read (p: string) = Map.tryFind p files
+
+                let under (dir: string) =
+                    files |> Map.toList |> List.map fst |> List.filter _.StartsWith(dir)
+
+                Expect.equal
+                    (packRegistrations read under "src/P.Tests/Program.fs"
+                     |> List.map (fun r -> r.ModuleRef + "." + r.Binding, r.Applied))
+                    [
+                        "Contract.tests", true
+                        "Grouped.tests", false
+                        "P.First.tests", false
+                        "P.Linked.tests", false
+                        "P.Root.tests", false
+                    ]
+                    "the lists were misread"
+
+                let graph =
+                    projectGraph read [ "src/P.Tests/P.Tests.fsproj"; "src/P.Tests.Part/P.Tests.Part.fsproj" ]
+
+                Expect.equal
+                    (ownersOf graph "src/P.Tests/Brand/New.fs")
+                    (set [ "src/P.Tests/P.Tests.fsproj" ])
+                    "a new file is the globbing project's"
+
+                Expect.equal
+                    (ownersOf graph "src/P.Tests/Sub/Parts.fs")
+                    (set [ "src/P.Tests.Part/P.Tests.Part.fsproj" ])
+                    "a file a part pack names is that pack's alone"
+
+            testCase "a module the Platform pack leaves to another pack has every list registered there"
+            <| fun () ->
+                let read = realRead
+                let files = filesUnder GateReconcileTests.repoRoot
+                let programs = realFamily () |> Map.ofList
+                let elsewhere = listsRunElsewhere ((read PlatformProgram).Value)
+                Expect.isNonEmpty elsewhere "the declaration was not read"
+
+                let sources =
+                    files PlatformTestRoot
+                    |> List.filter (fun f -> f.EndsWith ".fs")
+                    |> List.map (fun f -> (read f).Value)
+
+                let missing = [
+                    for m, pack in elsewhere do
+                        let registered =
+                            packRegistrations read files programs[pack] |> List.map _.Text |> set
+
+                        for text in sources do
+                            if modulesDefinedIn text |> List.tryHead = Some m then
+                                for b in testBindings text do
+                                    let entry = m.Substring(m.LastIndexOf '.' + 1) + "." + b
+
+                                    if not (registered.Contains entry) then
+                                        yield sprintf "%s is not registered in %s" entry pack
+                ]
+
+                Expect.isEmpty missing "a list neither pack runs"
+
+            testCase "no source is both globbed by the Platform pack and named by a part pack"
+            <| fun () ->
+                let read = realRead
+                let residue = PlatformTestRoot + "ToolUp.Platform.Tests.fsproj"
+                let platform = (projectFile read residue).Value
+
+                let partPacks =
+                    Directory.GetFiles(
+                        Path.Combine(GateReconcileTests.repoRoot, "src"),
+                        "ToolUp.Platform.Tests.*.fsproj",
+                        SearchOption.AllDirectories
+                    )
+                    |> Array.map (fun f -> Path.GetRelativePath(GateReconcileTests.repoRoot, f) |> normalise)
+                    |> Array.filter ((<>) residue)
+                    |> Array.toList
+
+                Expect.isGreaterThanOrEqual partPacks.Length 8 "the part packs and the support library were not found"
+                let graph = projectGraph read (residue :: partPacks)
+
+                let twice = [
+                    for p in partPacks do
+                        for f in graph[p].Items do
+                            if
+                                f.StartsWith PlatformTestRoot
+                                && not (platform.Items.Contains f)
+                                && (ownersOf graph f).Contains residue
+                            then
+                                yield sprintf "%s (%s)" f p
+                ]
+
+                Expect.isEmpty
+                    twice
+                    "ToolUp.Platform.Tests.fsproj does not read this part pack's project file, so its lists run twice"
+
+            testCase "a test file only a part pack compiles selects that pack's list, on the real tree"
+            <| fun () ->
+                // A part pack owns only its Program.fs and source-links its
+                // test files from the residue's folder, so a diff touching
+                // one of them is read by the diffed source and lands on the
+                // part pack's row, not on nothing.
+                let packs = realPackProjects ()
+
+                let m =
+                    select {
+                        Base = Some "base0"
+                        Head = Some "head0"
+                        Paths = [ "src/ToolUp.Platform.Tests/InProcess/OpenCoreVocabularyNeutralityTests.fs" ]
+                        Declared = []
+                        Packs = packs |> List.map fst
+                        Family = familyOf packs
+                        Graph = None
+                        Map = None
+                        Read = realRead
+                        Files = filesUnder GateReconcileTests.repoRoot
+                        ListsFile = "out/selection.lists"
+                        Command = "Select"
+                    }
+
+                Expect.isFalse m.Forced "a test file alone forces nothing"
+
+                Expect.equal
+                    (unitsFrom Source.Diffed m)
+                    [
+                        "Platform.Remoting/ToolUp.Platform.Tests.InProcess.OpenCoreVocabularyNeutralityTests.tests"
+                    ]
+                    "the part pack that compiles the file runs its list"
         ]
 
         testList "the selection" [
@@ -598,14 +757,14 @@ let tests =
                     ] do
                     Expect.equal m.Fired [ { Rule = UnpinnedRule; Path = path } ] (sprintf "%s did not force" path)
 
-            testCase "a client-tier path runs the Fable leg and the sample transpiles"
+            testCase "a client-tier path runs the ClientTier leg and the sample transpiles"
             <| fun () ->
                 Expect.isTrue (selectOver [ "src/ToolUp.Platform.Client/Client/Shell.fs" ] []).ClientTierMoved "client"
                 Expect.isTrue (selectOver [ "samples/HelloWorld/x.fs" ] []).ClientTierMoved "sample"
                 Expect.isTrue (selectOver [ "src/ToolUp.AI.Wire.Fable.Tests/x.fs" ] []).ClientTierMoved "fable tests"
                 Expect.isFalse (selectOver [ "src/ToolUp.Forms.Server/x.fs"; "docs/a.md" ] []).ClientTierMoved "server"
 
-            testCase "the manifest carries map: none and reads back to itself"
+            testCase "the manifest omits map and forced when absent and reads back to itself"
             <| fun () ->
                 let m =
                     selectOver [ "src/ToolUp.Platform.Tests/InProcess/BetaTests.fs" ] [
@@ -614,7 +773,14 @@ let tests =
                     ]
 
                 let json = toJson m
-                Expect.stringContains json "\"map\": \"none\"" "map"
+                use doc = System.Text.Json.JsonDocument.Parse json
+                let root = doc.RootElement
+                let hasProp (name: string) = root.TryGetProperty(name) |> fst
+                Expect.isFalse (hasProp "map") "map omitted when None"
+                Expect.isFalse (hasProp "forced") "forced omitted when unforced"
+                Expect.equal (root.GetProperty("base").GetString()) "base0" "range base preserved"
+                Expect.equal (root.GetProperty("head").GetString()) "head0" "range head preserved"
+                Expect.stringContains json "\"forcingChecked\": [" "top-level forcingChecked"
                 Expect.stringContains json "\"derived\": []" "derived"
                 Expect.stringContains json "\"kind\": \"selectionManifest\"" "kind"
                 Expect.stringContains json "\"skippedExact\": false" "skippedExact"
@@ -645,6 +811,7 @@ let tests =
                         Graph = None
                         Map = None
                         Read = read
+                        Files = filesUnder GateReconcileTests.repoRoot
                         ListsFile = "selection.lists"
                         Command = "Select --paths p"
                     }
@@ -681,8 +848,12 @@ let tests =
                     (List.contains "IngestionStatusStreamTests.tests" m.Skipped)
                     "the selected list is skipped"
 
-                Expect.isFalse m.ClientTierMoved "a server change ran the Fable leg"
-                Expect.stringContains (toJson m) "\"map\": \"none\"" "map"
+                Expect.isFalse m.ClientTierMoved "a server change ran the ClientTier leg"
+
+                Expect.isFalse
+                    (System.Text.Json.JsonDocument.Parse(toJson m).RootElement.TryGetProperty("map")
+                     |> fst)
+                    "map omitted when None"
 
                 let full = over [ testFile; "Directory.Build.props" ] [ binding ]
                 Expect.isTrue full.Forced "Directory.Build.props did not force the full lane"
@@ -766,18 +937,18 @@ let tests =
 
                 Expect.isFalse root.Forced "the composition root forced a graph selection"
 
-            testCase "a draft note is not an import: appending one forces nothing and the graph selects"
+            testCase "a release note is not an import: adding one forces nothing and the graph selects"
             <| fun () ->
                 let code = graphOver [ "src/Umbrella/Server/B1.fs" ]
-                let noted = graphOver [ "src/Umbrella/Server/B1.fs"; "DRAFT-NOTES.md" ]
-                Expect.isFalse noted.Forced (sprintf "a draft note forced the full lane: %A" noted.Fired)
-                Expect.isEmpty noted.Fired "a forcing rule fired on the draft note"
+                let noted = graphOver [ "src/Umbrella/Server/B1.fs"; "release-notes/1234.md" ]
+                Expect.isFalse noted.Forced (sprintf "a release note forced the full lane: %A" noted.Fired)
+                Expect.isEmpty noted.Fired "a forcing rule fired on the release note"
                 Expect.equal (selectedPacks noted) (selectedPacks code) "the note changed what the graph selects"
                 Expect.equal (skippedPacks noted) (skippedPacks code) "the note changed what the graph skips"
 
                 Expect.equal
                     (noted.Graph |> Option.map _.Unowned)
-                    (Some [ "DRAFT-NOTES.md" ])
+                    (Some [ "release-notes/1234.md" ])
                     "the note is an unowned path, which selects nothing"
 
                 Expect.isTrue
@@ -807,7 +978,12 @@ let tests =
                 let m = graphOver [ "src/Umbrella/Server/B1.fs"; "docs/x.md" ]
                 let json = toJson m
                 Expect.stringContains json "\"source\": \"graph\"" "source"
-                Expect.stringContains json "\"map\": \"none\"" "map"
+
+                Expect.isFalse
+                    (System.Text.Json.JsonDocument.Parse(json).RootElement.TryGetProperty("map")
+                     |> fst)
+                    "map omitted when None"
+
                 Expect.equal (ofJson json) (Ok m) "the manifest does not round-trip"
 
             testCase
@@ -828,6 +1004,7 @@ let tests =
                             }
                         Map = None
                         Read = realRead
+                        Files = filesUnder GateReconcileTests.repoRoot
                         ListsFile = "selection.lists"
                         Command = "Select --source graph"
                     }
@@ -1029,6 +1206,7 @@ let tests =
                                 FamilyProjects = [ residueProject ]
                             }
                         Read = fun p -> Map.tryFind p mapFiles
+                        Files = fun _ -> []
                         ListsFile = "l"
                         Command = "c"
                     }
@@ -1040,6 +1218,7 @@ let tests =
                 let m = fresh [ kbFile ]
                 let json = toJson m
                 Expect.stringContains json (CoverageMap.digestOf syntheticMap) "digest"
+                Expect.stringContains json "\"ageHours\": 24" "ageHours"
                 Expect.stringContains json "\"ageDays\": 1" "age"
                 Expect.stringContains json "\"maxAgeDays\": 14" "bound"
                 Expect.stringContains json "\"derived\": [" "derived"
@@ -1202,5 +1381,102 @@ let tests =
                 Expect.isNone
                     (resolve "ToolUp.Platform.Build.Tests.PureLaneTests.noSuchBinding")
                     "a missing member resolved"
+        ]
+
+        testList "selection manifest wire schema" [
+            testCase "base/head, all four source tokens, forcingChecked, forced object, and unknown-tree map ageHours"
+            <| fun () ->
+                let unforcedWithAllSources =
+                    select {
+                        Base = Some "1111111111111111111111111111111111111111"
+                        Head = Some "2222222222222222222222222222222222222222"
+                        Paths = [ "src/ToolUp.Platform.Tests/InProcess/BetaTests.fs"; kbFile ]
+                        Declared = [ "Platform/ToolUp.Platform.Tests.InProcess.GammaTests.tests" ]
+                        Packs = [ PlatformPack; "Forms" ]
+                        Family = []
+                        Graph = None
+                        Map =
+                            Some {
+                                Map = syntheticMap
+                                Digest = CoverageMap.digestOf syntheticMap
+                                Path = CoverageMap.FileName
+                                Age = Some(System.TimeSpan.FromHours 5.2)
+                                FamilyProjects = []
+                            }
+                        Read = fun p -> Map.tryFind p mapFiles
+                        Files = fun _ -> []
+                        ListsFile = "selection.lists"
+                        Command = "Select --base a --head b --out m.json"
+                    }
+
+                let unforcedJson = toJson unforcedWithAllSources
+                use unforcedDoc = System.Text.Json.JsonDocument.Parse unforcedJson
+                let uRoot = unforcedDoc.RootElement
+                Expect.equal (uRoot.GetProperty("base").GetString()) "1111111111111111111111111111111111111111" "base"
+                Expect.equal (uRoot.GetProperty("head").GetString()) "2222222222222222222222222222222222222222" "head"
+                Expect.isFalse (uRoot.TryGetProperty("forced") |> fst) "forced omitted when unforced"
+
+                Expect.equal
+                    (uRoot.GetProperty("command").GetString())
+                    "Select --base a --head b --out m.json"
+                    "command"
+
+                let mapEl = uRoot.GetProperty "map"
+                Expect.equal (mapEl.GetProperty("digest").GetString()) (CoverageMap.digestOf syntheticMap) "map digest"
+                Expect.equal (mapEl.GetProperty("ageHours").GetInt32()) 5 "map ageHours"
+                Expect.isGreaterThan (uRoot.GetProperty("forcingChecked").GetArrayLength()) 0 "forcingChecked populated"
+
+                let sources =
+                    [
+                        for el in uRoot.GetProperty("units").EnumerateArray() -> el.GetProperty("source").GetString()
+                    ]
+                    |> set
+
+                Expect.equal
+                    sources
+                    (set [ "declared"; "diffed"; "derived"; "always" ])
+                    "all four canonical source tokens"
+
+                Expect.equal (ofJson unforcedJson) (Ok unforcedWithAllSources) "unforced round-trip"
+
+                let forcedMulti =
+                    select {
+                        Base = None
+                        Head = None
+                        Paths = [ "Build.fs"; "Directory.Build.props" ]
+                        Declared = []
+                        Packs = [ PlatformPack; "Forms" ]
+                        Family = []
+                        Graph = None
+                        Map =
+                            Some {
+                                Map = syntheticMap
+                                Digest = CoverageMap.digestOf syntheticMap
+                                Path = CoverageMap.FileName
+                                Age = None
+                                FamilyProjects = []
+                            }
+                        Read = fun p -> Map.tryFind p mapFiles
+                        Files = fun _ -> []
+                        ListsFile = "selection.lists"
+                        Command = "Select --paths p.txt --out m.json"
+                    }
+
+                let forcedJson = toJson forcedMulti
+                use forcedDoc = System.Text.Json.JsonDocument.Parse forcedJson
+                let fRoot = forcedDoc.RootElement
+                Expect.equal (fRoot.GetProperty("base").GetString()) "" "paths mode base"
+                Expect.equal (fRoot.GetProperty("head").GetString()) "paths" "paths mode head"
+                let forcedEl = fRoot.GetProperty "forced"
+                Expect.isNonEmpty (forcedEl.GetProperty("rule").GetString()) "forced.rule"
+                Expect.isNonEmpty (forcedEl.GetProperty("path").GetString()) "forced.path"
+
+                Expect.isGreaterThanOrEqual
+                    (fRoot.GetProperty("map").GetProperty("ageHours").GetInt32())
+                    0
+                    "non-negative ageHours even when Age = None"
+
+                Expect.isFalse (forcedJson.Contains ": null") "no JSON null anywhere"
+                Expect.equal (ofJson forcedJson) (Ok forcedMulti) "forced multi round-trip"
         ]
     ]

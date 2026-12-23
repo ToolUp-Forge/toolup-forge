@@ -1,5 +1,7 @@
 # Phase 16a — `ProcessProfile` gating (`WebOnly` / `WorkerOnly` / `DispatcherOnly`)
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `ServerConfig.ProcessProfile` now drives `IHostedService` registration in `SDK.Server.compose` through a centralised gating matrix. Each role activates a documented subset of the SDK's background subsystems so a deployment can horizontally scale per role against a shared persistence tier — same binary, same image, different `TOOLUP_PROCESS_PROFILE` env var.
 
 The matrix lives in `Server/Compose/ProcessProfileGate.fs` and combines two orthogonal `ServerConfig` switches:

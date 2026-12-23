@@ -1,5 +1,7 @@
 # Migration — `FableJsonConverter` (Newtonsoft) → `FableConverters` (System.Text.Json)
 
+> **Valid as of SDK 0.4.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Released in:** v0.5.0 (forge `e75b955`).
 
 ## What changes

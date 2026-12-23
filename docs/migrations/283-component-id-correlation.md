@@ -1,5 +1,7 @@
 # Phase 283 — component-id telemetry / audit correlation (consumer migration)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** Two additive surfaces thread the stable Phase 279 `ComponentId` into the telemetry
 and audit paths so per-component metrics and audit trails correlate cleanly across a display-name
 rename:

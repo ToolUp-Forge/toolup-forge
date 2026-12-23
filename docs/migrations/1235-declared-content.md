@@ -1,5 +1,7 @@
 # 1235 — declared content on pages and layouts (`server-app-host` 7.1)
 
+> **Valid as of SDK 0.39.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Class:** additive. No `ToolUp.*` package surface moves; the composition profile in `spec/` moves 7.0 → 7.1.
 
 ## What changes

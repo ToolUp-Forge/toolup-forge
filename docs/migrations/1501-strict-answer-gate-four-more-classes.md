@@ -1,5 +1,7 @@
 # The strict answer gate admits four more classes
 
+> **Valid as of SDK 0.50.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core, ToolUp.RAG.Server, ToolUp.AI.Core and ToolUp.AI.Server, next release. Two records
 gain a field and one closed union gains a case, which breaks a full record literal of either record and a complete
 match over the union; everything else is additive.

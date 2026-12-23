@@ -1,5 +1,7 @@
 # Migration — Phase 583 module-graph composition rules
 
+> **Valid as of SDK 0.11.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** four net-new composition well-formedness rules, plus one new optional field on `ServerConfig` and on `ClientConfig`. Three of the four rules can now **fail a preflight that previously passed** — see "What newly fails" below; the fourth is dormant until you declare it. No consumer action is required to upgrade a composition that is already well-formed.
 
 ## Why

@@ -33,10 +33,15 @@
          census sketch, cache eviction) rather than only through timings. -->
     <ItemGroup>
         <InternalsVisibleTo Include="ToolUp.Platform.Tests" />
+        <InternalsVisibleTo Include="ToolUp.FactStores.Tests" />
     </ItemGroup>
     <ItemGroup>
         <Compile Include="Server\FactsAuditEvents.fs" />
         <Compile Include="Server\IFactStore.fs" />
+        <!-- The coverage a store records, read without the population: a
+             seam the delegated store offers and every decorator of
+             `IFactStore` forwards. -->
+        <Compile Include="Server\FactCoverageRead.fs" />
         <Compile Include="Server\FactStorageJson.fs" />
         <Compile Include="Server\DisplayFormatText.fs" />
         <!-- The metric surface: the derived, columnar
@@ -156,6 +161,8 @@
              reads. Before the narrative grounding gate and the compose root,
              which both declare it beside the other fact tools. -->
         <Compile Include="Server\FactTablesTool.fs" />
+        <!-- The typed reads of one kernel cell: every case named, no default arm. -->
+        <Compile Include="Server\CellRead.fs" />
         <!-- Authorised narrative calculations: the declarations, the calculate
              tool (through Fuaran.Compute) and the independent re-derivation the
              gate resolves a calc reference through. After the certificate

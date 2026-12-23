@@ -1,5 +1,7 @@
 # forge#1073: the admin page kit and the admin sub-models
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `ToolUp.Platform.UI` carries the shapes every admin page draws, and the SDK's admin
 modules are rebuilt on them:
 

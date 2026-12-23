@@ -1,5 +1,7 @@
 # Phase 1136 — a grounded run accepts requested projections and marks conjecture
 
+> **Valid as of SDK 0.37.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Class:** breaking on the 0.37.0 draft (already breaking), additive for anyone who builds a
 `GroundedNarrativeDefinition` with `GroundedNarrativeDefinition.create`. A run that uses neither new form
 renders exactly as before, and its instruction is the same, byte for byte (GP 11).

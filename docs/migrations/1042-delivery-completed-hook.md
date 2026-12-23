@@ -1,5 +1,7 @@
 # A module registers a delivery-completed callback
 
+> **Valid as of SDK 0.30.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Server: the `DeliveryCompleted` module (`Delivery`, `DeliveredRun`,
 `DeliveredOutcome`, `DeliveryOrigin`, `DeliveryCompletedCallback`, `DeliveryCompletedHook`, `aroundJob`, the
 `Delivery.committed` / `failed` / `isComplete` readers), `ServerModule.withDeliveryCompleted`,

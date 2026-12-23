@@ -1,5 +1,7 @@
 # Migration — OIDC refresh policy (margins, wake catch-up, opt-out)
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 `OidcAppConfig` and `OidcUIConfig` each gain `RefreshPolicy: OidcRefreshPolicy option` — the knobs for the client companion's automatic pre-expiry refresh timer. The timer itself already shipped; this phase makes its margins configurable, adds an opt-out, and closes two ways a session could still die quietly.
 
 **Default behaviour is unchanged (GP 11).** `RefreshPolicy = None` arms the timer with the margins it shipped with — 60 s ahead of `exp`, a 5 s floor, a 300 s fallback cadence when the bearer carries no readable `exp`. Every `OidcPresets.*` constructor, `OidcAppConfig.create`, `OidcUIConfig.defaults` and every companion projection supplies `None`.

@@ -1,5 +1,7 @@
 # Migration — Phase 170: Module-binding trust-anchor config surface (`fromEnv`)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 Gives the Phase 165 module-binding gate a **runtime** way to declare its trust anchors + the
 unbound-allowed policy bit, so one container image is configured for binding by environment alone
 (matching the Wave 22 runtime-config theme) rather than baking anchors at compile time. Symmetric key

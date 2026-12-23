@@ -1,5 +1,7 @@
 # A tool result attaches a block to the assistant turn
 
+> **Valid as of SDK 0.37.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.AI.Core and ToolUp.AI.Server 0.37.0 (and every package built with them). It rides the untagged
 0.37.0 draft, whose class is already breaking. This change is additive for a tool author. It is breaking only for
 code that matches `AIStreamEvent` exhaustively, or that builds a `RegisteredTool` as a full record literal.

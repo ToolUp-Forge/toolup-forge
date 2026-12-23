@@ -1,5 +1,7 @@
 # 882 — A missing access context refuses, and unrestricted is stated
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 An empty permission map used to mean two things: "this team never configured permissions" and "nothing was
 resolved". Both read as every module. A request that reached a handler without `ScopeResolutionMiddleware`
 having stamped a permission map therefore passed every module check a team had configured, and about fifty

@@ -1,5 +1,7 @@
 # Phase 158 — `IResultStore` delete-by-key + eviction surface (consumer adoption)
 
+> **Valid as of SDK 0.5.22.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `IResultStore` gains two methods — `DeleteResult` and
 `DeleteByPrefix` — giving the result store a real eviction surface. Before
 this, the store was append-only (`SaveResult` / `GetLatest` / `ListResults` /

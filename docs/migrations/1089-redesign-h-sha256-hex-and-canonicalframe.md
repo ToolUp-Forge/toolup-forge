@@ -1,5 +1,7 @@
 # Fact ids move onto one canonical frame, once
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core, ToolUp.Platform.Server, ToolUp.Facts.Core, ToolUp.Facts.Server and
 ToolUp.FactStores.Postgres 0.38.0, the next minor after the tagged 0.37.0. The change is breaking-class twice
 over: a public helper is removed (`CountersignatureCanonical.sha256Hex`), and every

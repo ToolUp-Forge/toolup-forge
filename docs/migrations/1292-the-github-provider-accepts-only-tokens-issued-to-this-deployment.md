@@ -1,5 +1,7 @@
 # Phase 1292 — the GitHub provider accepts only tokens issued to this deployment
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Who this is for:** deployments composing `ToolUp.AuthProviders.GitHub`. **Breaking:** the provider now needs
 the OAuth app's client id and the deployment's `ISecretStore`, and refuses every GitHub token that was not
 issued to that app, personal access tokens included.

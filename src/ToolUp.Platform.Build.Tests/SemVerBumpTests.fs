@@ -113,6 +113,40 @@ let tests =
             Expect.equal c.Class Breaking "a retype is a removal from the consumer's side"
             Expect.equal c.Removed [ alpha ] "the old token is reported as lost")
 
+        // ── A case added to a published union ─────────────────────────
+        // It removes no token, so a removal-only reading calls it growth;
+        // every exhaustive match a consumer wrote over the union breaks.
+
+        testCase "a nullary case added to a published union is breaking" (fun _ ->
+            let union = "Demo.Kind (class)"
+            let red = "Demo.Kind.Red : Demo.Kind { get }"
+            let isRed = "Demo.Kind.IsRed : System.Boolean { get }"
+            let green = "Demo.Kind.Green : Demo.Kind { get }"
+            let isGreen = "Demo.Kind.IsGreen : System.Boolean { get }"
+            let c = change [ union; red; isRed ] [ union; red; isRed; green; isGreen ]
+            Expect.equal c.Class Breaking "an exhaustive match over the union stops compiling"
+            Expect.isEmpty c.Removed "nothing was removed: the class comes from the case"
+            Expect.equal (unionCasesAdded (baseline [ union; red; isRed ]) c.Added) [ "Demo.Kind.Green" ] "the case")
+
+        testCase "a case carrying fields added to a published union is breaking" (fun _ ->
+            let union = "Demo.Shape (class)"
+            let newCircle = "Demo.Shape.NewCircle(System.Double) : Demo.Shape"
+            let isCircle = "Demo.Shape.IsCircle : System.Boolean { get }"
+            let c = change [ union ] [ union; newCircle; isCircle ]
+            Expect.equal c.Class Breaking "a case with fields is a case")
+
+        testCase "a union published for the first time, with its cases, is additive" (fun _ ->
+            let union = "Demo.Kind (class)"
+            let red = "Demo.Kind.Red : Demo.Kind { get }"
+            let isRed = "Demo.Kind.IsRed : System.Boolean { get }"
+            let c = change [ alpha ] [ alpha; union; red; isRed ]
+            Expect.equal c.Class Additive "nobody could have matched over a type the release did not carry")
+
+        testCase "a boolean property named Is… on a class is not a union case" (fun _ ->
+            let isReady = "Demo.T.IsReady : System.Boolean { get }"
+            let c = change [ tHeader; alpha ] [ tHeader; alpha; isReady ]
+            Expect.equal c.Class Additive "a tester with no case beside it is an ordinary property")
+
         // ── The comparer is the GATE's, not a second copy ─────────────
 
         testCase "an [<Obsolete>] marking classifies additive with no special case" (fun _ ->

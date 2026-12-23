@@ -1,5 +1,7 @@
 # Phase 1232 — the neutrality guard finds its list from any worktree, and an absent list is red under the gate
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for a contributor:** nothing to edit. Keep the private token list as one untracked
 `neutrality-tokens.local.txt` at the root of your primary checkout; every linked worktree of the clone now finds it
 there. Under the local gate an absent list fails the publication-boundary guard instead of skipping it. No package

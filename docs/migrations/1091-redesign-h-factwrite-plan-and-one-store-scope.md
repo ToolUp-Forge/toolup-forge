@@ -1,5 +1,7 @@
 # The write of a fact is one plan, executed by every store
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Core, ToolUp.Facts.Server and ToolUp.FactStores.Postgres 0.38.0, the next minor after
 the tagged 0.37.0. Breaking-class: the types a write is described in moved assembly (source that opens `ToolUp.Facts`
 recompiles unchanged), and six public `DelegateMint` constructors are removed. Nothing persisted changes shape.

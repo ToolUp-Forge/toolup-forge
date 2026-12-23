@@ -1,5 +1,7 @@
 # Phase 801 — Safe decoder adoption and the served-set coverage facet
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Applies to:** every deployment (the platform's own remoting decoders changed); any repository
 that registers generated decoders; any composition root that reads `RemotingDecoderFacet`.
 **Breaking:** no wire change — no byte on either remoting wire moved. Additive surface on

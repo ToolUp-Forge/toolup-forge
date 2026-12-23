@@ -1,5 +1,7 @@
 # Money renders in the metric's declared currency: `FactRendering.renderFor`
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Core and ToolUp.Facts.Server 0.38.0.
 
 **Affected:** a deployment that registers a metric with `Dimensionality = "currency"`, an ISO 4217 `Unit`

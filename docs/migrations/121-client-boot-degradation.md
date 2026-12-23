@@ -1,5 +1,7 @@
 # Phase 121 — Client boot-degradation surface (consumer migration)
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** The client shell's boot loaders (`GetMyTeams`, `GetActiveTeam`, accessible-modules, configs, flags, platform-role, sole-team auto-select) no longer swallow failures into benign-looking defaults. A failed load still renders with the same default (empty teams, no active team, permissive sidebar, empty config/flag maps) — but the shell now records a typed `BootDegradation` entry and renders one standard, dismissible "Some data failed to load" banner with per-source retry. Companion fix: `UserSession`'s auth-bridge refresh loop counts consecutive `GetJwt` failures and surfaces a persistent failure ("Session refresh is failing — you may be signed out shortly") through `AuthDiagnostics`, the `client.auth.bridge` category logger, and the same banner; re-installing a bridge no longer leaks the previous refresh interval.
 
 **Scope.** `ToolUp.Platform.Client` only. No server change, no wire change.

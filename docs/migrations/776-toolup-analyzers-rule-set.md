@@ -1,5 +1,7 @@
 # Phase 776 — the containment rules (TUA001–TUA003) in `ToolUp.Remoting.Analyzers`
 
+> **Valid as of SDK 0.28.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** The SDK's analyser package gains a second analyser, `ToolUpContainment`, with three
 rules. Each is the compile-time half of a runtime check, and every message names the sanctioned
 alternative:

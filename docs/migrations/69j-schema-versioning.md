@@ -1,5 +1,7 @@
 # Phase 69j — Schema-versioned wire envelopes (consumer migration)
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** The remoting dispatcher now reads an `X-Remoting-Schema: <n>` request header,
 publishes a per-method supported-version vector on the docs schema, and can route one logical method
 to a version-specific handler. Two attributes are new — `[<SupportsSchema>]` and

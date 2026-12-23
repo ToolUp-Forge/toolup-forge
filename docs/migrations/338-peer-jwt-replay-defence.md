@@ -1,5 +1,7 @@
 # Peer JWT replay defence + call scoping
 
+> **Valid as of SDK 0.15.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.InterPlatform (Phase 338).
 
 ## What changes

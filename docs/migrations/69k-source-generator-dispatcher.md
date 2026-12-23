@@ -1,5 +1,7 @@
 # Phase 69k — generated dispatch and generated decoders
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 > **Substrate status: the generator ships as a build-time package; nothing in your deployment changes until you declare something.** `ToolUp.Remoting.Generator` reads an assembly's API records and emits two things: closed-algebra response decoders, and a typed server-side argument-parse table. Since Phase 804 it is a **`PackageReference`-able build-time package** (no runtime assembly, no dependencies, `PrivateAssets="all"`): its packed targets run the generator after the build of any project that declares what to emit, and are inert everywhere else. **The consumer action is one item declaration — see [Adopt](#adopt-phase-804).** This doc records what the generator does, the route it takes and why that route is not the one the phase originally named, and — since 804 — what was measured: the AOT proof and the generated-versus-reflection numbers.
 
 ## The headline, for a consumer: compile-time errors, not speed

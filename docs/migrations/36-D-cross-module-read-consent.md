@@ -1,5 +1,7 @@
 # Migration — Phase 36.D: cross-module read consent
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes:** before a `_platform.ai.*` tool reads from a module, the user is asked. The
 default is `RememberPerConversation`, so **a deployment that adopts this version starts prompting**.
 

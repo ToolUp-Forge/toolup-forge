@@ -1,5 +1,7 @@
 # Forge takes Fuaran.MVU — the client runtime leaves the tree
 
+> **Valid as of SDK 0.43.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## What changes
 
 `ToolUp.Platform.Client` no longer carries its own MVU runtime. The shell runs on the published

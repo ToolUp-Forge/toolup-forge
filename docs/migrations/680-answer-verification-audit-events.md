@@ -1,5 +1,7 @@
 # 680 — answer-verification audit events + the provenance join
 
+> **Valid as of SDK 0.20.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes:** the answer-verification verdict now lands as a typed `AuditEvent` through
 `IAuditLog`, **beside** the per-token `IEventStore` trail it has written since the numeric-fidelity
 gate shipped — not instead of it. The recorded row additionally names the provenance the answer

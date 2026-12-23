@@ -30,6 +30,8 @@ let private registeredTests =
         // A booking is changed only by its owner or an admin; booking writes
         // serialise per resource; the slot search is bounded.
         SchedulingAuthorizationTests.tests
+        // the calendar companions' renewal jobs, protected by their own compositions
+        CalendarRenewalJobTests.tests
     ]
 
 /// Phase 722 — the registered list plus the guard that makes an

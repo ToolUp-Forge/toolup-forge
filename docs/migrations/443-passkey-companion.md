@@ -1,5 +1,7 @@
 # Phase 443 — WebAuthn / passkey auth companion
 
+> **Valid as of SDK 0.10.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes:** a new opt-in auth companion pair — `ToolUp.AuthProviders.Passkey`
 (server) and `ToolUp.AuthProviders.Passkey.Client` (Fable client) — gives a self-hosted
 deployment with **no external IdP** phishing-resistant, passwordless sign-in over WebAuthn.

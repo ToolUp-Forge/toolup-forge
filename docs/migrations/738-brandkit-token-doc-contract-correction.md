@@ -1,5 +1,7 @@
 # BrandKit token docs describe the real theming contract (Phase 738)
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** documentation-only — **no emitted markup, no public surface and no behaviour changes.
 Nothing to adopt.**
 

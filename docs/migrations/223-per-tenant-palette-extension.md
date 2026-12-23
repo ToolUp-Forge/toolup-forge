@@ -1,5 +1,7 @@
 # Migration — Phase 223: per-tenant palette extension
 
+> **Valid as of SDK 0.6.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Type:** additive, backward-compatible (no consumer action required).
 
 ## What changed

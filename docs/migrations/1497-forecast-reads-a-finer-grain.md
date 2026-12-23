@@ -1,5 +1,7 @@
 # Phase 1497 — a forecast reads a finer-grain additive metric rolled up to its grain
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A declared forecast read only Facts whose period was exactly one period of its grain, so a
 deployment that published a metric daily could declare a weekly forecast, but every request for it was refused
 (`has no point for 2026-W01; a gap is never filled in`). A consumer may now declare a forecast at a **coarser grain

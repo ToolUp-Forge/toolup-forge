@@ -32,21 +32,22 @@ open ToolUp.Forge.TestLane
 /// a floor on the row is applied by the fold, never by the body.
 type Bodies = {
     GateReconcile: unit -> Verdict
-    Fable: unit -> Verdict
+    ClientTier: unit -> Verdict
     Samples: unit -> Verdict
     Analyzers: unit -> Verdict
     ScopeLiterals: unit -> Verdict
     ServiceConfigFold: unit -> Verdict
-    NavRoleFinding: unit -> Verdict
-    FuaranCoResolution: unit -> Verdict
-    FuaranCoBuild: unit -> Verdict
-    FuaranReferences: unit -> Verdict
+    DeprecatedNavGroupFallback: unit -> Verdict
+    FuaranOneVersionPerFamily: unit -> Verdict
+    FuaranPublishedConsumerBuild: unit -> Verdict
+    FuaranRuntimeBinding: unit -> Verdict
     MergeDrivers: unit -> Verdict
-    WireFable: unit -> Verdict
-    WireConformanceFable: unit -> Verdict
+    AIWireFable: unit -> Verdict
+    AIWireConformanceFable: unit -> Verdict
     DocSnippets: unit -> Verdict
     SourceCitations: unit -> Verdict
-    UploadResults: unit -> Verdict
+    BlobResultsChecked: unit -> Verdict
+    RawControlBytes: unit -> Verdict
     Templates: unit -> Verdict
     PackagedModuleTemplate: unit -> Verdict
     DataPlatformTemplate: unit -> Verdict
@@ -63,21 +64,22 @@ let unbound: Bodies =
 
     {
         GateReconcile = unboundBody
-        Fable = unboundBody
+        ClientTier = unboundBody
         Samples = unboundBody
         Analyzers = unboundBody
         ScopeLiterals = unboundBody
         ServiceConfigFold = unboundBody
-        NavRoleFinding = unboundBody
-        FuaranCoResolution = unboundBody
-        FuaranCoBuild = unboundBody
-        FuaranReferences = unboundBody
+        DeprecatedNavGroupFallback = unboundBody
+        FuaranOneVersionPerFamily = unboundBody
+        FuaranPublishedConsumerBuild = unboundBody
+        FuaranRuntimeBinding = unboundBody
         MergeDrivers = unboundBody
-        WireFable = unboundBody
-        WireConformanceFable = unboundBody
+        AIWireFable = unboundBody
+        AIWireConformanceFable = unboundBody
         DocSnippets = unboundBody
         SourceCitations = unboundBody
-        UploadResults = unboundBody
+        BlobResultsChecked = unboundBody
+        RawControlBytes = unboundBody
         Templates = unboundBody
         PackagedModuleTemplate = unboundBody
         DataPlatformTemplate = unboundBody
@@ -87,10 +89,39 @@ let unbound: Bodies =
         PublishedPackages = unboundBody
     }
 
-/// The job `VerifyAll` runs under in `checks.yml`; `ciFloor` counts the
-/// rows it runs, which is CI's `EXPECTED_PACKS`.
+/// The required-check aggregator job in `checks.yml` that depends on every
+/// parallel `VerifyAll` subset job.
 [<Literal>]
 let VerifyAllJob = "verify-all"
+
+/// The fast pre-check job in `checks.yml` that skips re-running on `push` to
+/// `main` when a green branch run already covered the exact git tree.
+[<Literal>]
+let GateCheckJob = "gate-check"
+
+/// The four parallel `VerifyAll` subset jobs in `checks.yml`. Together their
+/// rows partition the `Local` full lane; each job's `EXPECTED_PACKS` floor is
+/// `Gate.ciFloor <job> manifest`.
+[<Literal>]
+let VerifyPlatformJob = "verify-platform"
+
+[<Literal>]
+let VerifyPacksJob = "verify-packs"
+
+[<Literal>]
+let VerifySamplesJob = "verify-samples"
+
+[<Literal>]
+let VerifyCobuildJob = "verify-cobuild"
+
+/// Each parallel `VerifyAll` CI job paired with the `--subset` name it passes
+/// to `VerifyAll`. Every `Local` full-lane row belongs to exactly one job.
+let verifyAllSubsetJobs: (string * string) list = [
+    VerifyPlatformJob, "platform"
+    VerifyPacksJob, "packs"
+    VerifySamplesJob, "samples"
+    VerifyCobuildJob, "cobuild"
+]
 
 /// The job that arms `TOOLUP_TEST_POSTGRES` against a PostgreSQL service and
 /// runs the Postgres lists of the packs that read it.
@@ -105,7 +136,7 @@ let private everyLane = set [ Lane.Pure; Lane.Fast; Lane.Affected; Lane.Full ]
 /// network is the opposite of that lane's claim.
 let private readingLanes = set [ Lane.Fast; Lane.Affected; Lane.Full ]
 
-let private local = set [ Site.Local; Site.Ci VerifyAllJob ]
+let private local = set [ Site.Local; Site.Ci VerifyPacksJob ]
 
 let private minutes (m: float) = Some(TimeSpan.FromMinutes m)
 let private seconds (s: float) = Some(TimeSpan.FromSeconds s)
@@ -175,6 +206,14 @@ let private also (site: Site) (row: GateLeg<Lane>) = {
         Where = Set.add site row.Where
 }
 
+/// Move a `Local` row from the default `verify-packs` CI subset job onto one
+/// of the other parallel `VerifyAll` subset jobs, keeping `Site.Local` and any
+/// additional CI sites intact.
+let private onVerifyJob (job: string) (row: GateLeg<Lane>) = {
+    row with
+        Where = row.Where |> Set.remove (Site.Ci VerifyPacksJob) |> Set.add (Site.Ci job)
+}
+
 let private env (names: string list) = names |> List.map Input.Env
 
 let private apiKeys =
@@ -195,16 +234,13 @@ let private platformEnv =
         "TOOLUP_AUTH_MODE"
         "TOOLUP_BUNDLE_FIXTURE_DIR"
         "TOOLUP_EMIT_WIRE_FIXTURES"
-        "TOOLUP_HNSW_SCALE_CORPUS"
         "TOOLUP_NEUTRALITY_REQUIRED"
         "TOOLUP_NEUTRALITY_TOKENS"
-        "TOOLUP_REDIS_CONNECTION"
         "TOOLUP_REGEN_AUDIT_EVENT_REFERENCE"
         "TOOLUP_REGEN_CONFIG_REFERENCE"
         "TOOLUP_REPLICA_COUNT"
         "TOOLUP_SECRETS_MASTER_KEY"
         "TOOLUP_SECRET_STORE"
-        "TOOLUP_TEST_POSTGRES"
         "TOOLUP_TRANSITION_PIN_OUT"
     ]
 
@@ -247,6 +283,7 @@ let private dataSourcesEnv =
             "SAMPLE_SQL"
             "TABLE"
         ]
+        @ backend "GA4" [ "CLIENT_ID"; "CLIENT_SECRET"; "PROPERTY_ID"; "REFRESH_TOKEN" ]
         @ backend "REDSHIFT" [
             "CLUSTER_IDENTIFIER"
             "CREDENTIAL_JSON"
@@ -288,8 +325,146 @@ let private dataSourcesEnv =
         ]
     )
 
-/// The rows. Order is the order `VerifyAll` runs them: the packs, then the
-/// legs, then the rows that run elsewhere. A row's `Budget` here is its
+/// How a pack row is run as several processes side by side: its name, how many,
+/// and the declared variables its shards may hold at once.
+type ShardedRow = {
+    Row: string
+    Count: int
+    Shared: string list
+}
+
+/// The pack rows `VerifyAll` runs as shards in the lanes `shardedLanes` names.
+/// A row belongs here when it alone decides how long the packs take: every
+/// shard starts the pack over again, so sharding a short pack costs time. Its
+/// pack divides its own lists (`PackEntry.runSharded`), and `checks.yml` runs
+/// one shard per matrix leg of the row's job.
+let shardedRows: ShardedRow list = [
+    {
+        Row = "Platform"
+        Count = 3
+        // The neutrality guard's switch and token list, set by every local
+        // run and only read. Every other variable the row declares keeps its
+        // shards apart while it is set: it names a store, or a file to write.
+        Shared = [ "TOOLUP_NEUTRALITY_REQUIRED"; "TOOLUP_NEUTRALITY_TOKENS" ]
+    }
+]
+
+/// The lanes that run a sharded row's lists in full, or near it. A lane that
+/// selects a few lists by name runs them in one process.
+let shardedLanes = set [ Lane.Full; Lane.Fast ]
+
+/// How `VerifyAll` runs `declared` in `lane`: the pack's own division
+/// (`TestLane.Shards`) behind the driver's seam.
+let internal shardingIn (lane: Lane) (declared: ShardedRow) : Gate.Sharding = {
+    Count = if Set.contains lane shardedLanes then declared.Count else 1
+    Environment =
+        fun index account -> [
+            Shards.VariableName,
+            Shards.render {
+                Index = index
+                Count = declared.Count
+            }
+            Shards.AccountVariableName, account
+        ]
+    Reconcile =
+        fun texts ->
+            let accounts = texts |> List.map Shards.parseAccount
+
+            match
+                accounts
+                |> List.choose (function
+                    | Error why -> Some why
+                    | Ok _ -> None)
+            with
+            | [] -> accounts |> List.choose Result.toOption |> Shards.accountFindings declared.Count
+            | unread -> unread
+    Shared = declared.Shared |> List.map (fun name -> "env:" + name) |> Set.ofList
+}
+
+/// The trees a pack row's cases read as they lie on disk, what git ignores
+/// included: a file a leg rewrites or deletes under the read fails it, so no
+/// leg that writes in one runs beside the row (`Gate.registerWalks`).
+let treeWalkers: (string * string list) list = [
+    "Platform", [ "src"; "samples" ]
+    "Platform.Remoting", [ "src"; "samples" ]
+    "Platform.Scope", [ "src" ]
+    "Platform.PublicApi", [ "src" ]
+    "Platform.Build", [ "src"; "samples"; "tests"; "tools"; "templates"; "docs-snippets" ]
+    // It packs a project of `src/` from the build output there.
+    "AICookbooks", [ "src" ]
+]
+
+/// The build output of each project the solution builds under `src/`, one
+/// project at a time: `src/**/obj` would overlap every tree under `src/`.
+let private builtProjects: string list =
+    IO.File.ReadAllText(IO.Path.Combine(__SOURCE_DIRECTORY__, "ToolUp.Forge.sln"))
+    |> Gate.solutionProjects
+    |> List.filter _.StartsWith("src/")
+    |> List.collect (fun project ->
+        let dir = project.Substring(0, project.LastIndexOf '/')
+        [ dir + "/bin"; dir + "/obj" ])
+
+/// What every body row of `rows` writes outside its own temp directory, and
+/// so when `VerifyAll` runs it. `GateReconcile` and `Gate --check` are red for
+/// a body row that is not here. The shared package folder and npm's cache are
+/// named nowhere: both are written by any number of processes at once.
+let internal bodyRows: Gate.BodyRow list =
+    let row turn name writes : Gate.BodyRow = {
+        Row = name
+        Turn = turn
+        Writes = writes
+    }
+
+    let beside = row Gate.BodyTurn.Beside
+    let alone = row Gate.BodyTurn.Alone
+    let last = row Gate.BodyTurn.Last
+
+    [
+        // Its temp check reads what every other row left in the run's temp root.
+        last "GateReconcile" []
+        beside "ClientTier" [
+            "src/ToolUp.AI.Client.Tests/node_modules"
+            "src/ToolUp.AI.Client.Tests/output"
+            "obj/gate-client-tier"
+        ]
+        // Each sample is built on the solution build's output, some of which the
+        // build writes again.
+        beside "Samples" ("samples" :: "obj/gate-samples" :: builtProjects)
+        beside "FuaranPublishedConsumerBuild" [
+            "obj/fuaran-publishedconsumerbuild-build"
+            "obj/fuaran-publishedconsumerbuild-feed"
+            "obj/fuaran-publishedconsumerbuild-packages"
+        ]
+
+        // Seconds each: a process of its own would cost what it saves.
+        alone "Analyzers" []
+        alone "ScopeLiterals" []
+        alone "ServiceConfigFold" []
+        alone "DeprecatedNavGroupFallback" []
+        alone "FuaranOneVersionPerFamily" []
+        alone "FuaranRuntimeBinding" [ "obj/fuaran-references-packages" ]
+        alone "MergeDrivers" []
+        alone "SourceCitations" []
+        alone "BlobResultsChecked" []
+        alone "RawControlBytes" []
+
+        // Rows `VerifyAll` does not run.
+        alone "AI.Wire.Fable" [ "src/ToolUp.AI.Wire.Fable.Tests/output"; "src/**/obj" ]
+        alone "AI.Wire.Conformance.Fable" [ "src/ToolUp.AI.Wire.Conformance/Fable/output"; "src/**/obj" ]
+        alone "DocSnippets" [ "docs-snippets"; "src/**/obj"; "src/**/bin" ]
+        alone "Templates" [ "src/**/obj"; "src/**/bin" ]
+        alone "PackagedModuleTemplate" [ "src/**/obj"; "src/**/bin" ]
+        alone "DataPlatformTemplate" [ "src/**/obj"; "src/**/bin" ]
+        alone "BrowserSmoke" [ "tests/BrowserSmoke"; "samples/HelloWorld"; "src/**/obj"; "src/**/bin" ]
+        alone "SemVerBump" []
+        alone "ReleaseChannel" []
+        alone "PublishedPackages" []
+    ]
+
+/// The rows. Order is the order `VerifyAll` reports them: the packs, then the
+/// legs, then the rows that run elsewhere. It is the order they run in too when
+/// one runs at a time; `bodyRows` says when a leg runs otherwise.
+/// A row's `Budget` here is its
 /// SEED (`seed`): the figure it keeps when the committed timings record
 /// (`gate-timings.json`) carries no measured median for it.
 /// `withRecordedBudgets` replaces every seed the record measures, and
@@ -302,8 +477,7 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
         ([ Input.Tree; Input.Git; Input.Docker ] @ platformEnv)
     |> seed (minutes 15.)
     |> prose
-    // The `postgres-live` job runs its Postgres lists against a real database.
-    |> also (Site.Ci PostgresLiveJob)
+    |> onVerifyJob VerifyPlatformJob
     // The Platform pack partitioned by server part: each part's pack holds the
     // lists whose test files reach that part and no later one, and references
     // only the part's closure (docs/migrations/1194-platform-pack-partition.md).
@@ -367,11 +541,13 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
         ([ Input.Tree; Input.Network ] @ apiKeys @ env [ "AZURE_OPENAI_ENDPOINT" ])
     pack "Stripe" "src/ToolUp.Stripe.Tests/ToolUp.Stripe.Tests.fsproj" [ Input.Tree ]
     pack
-        "Build"
+        "Platform.Build"
         "src/ToolUp.Platform.Build.Tests/ToolUp.Platform.Build.Tests.fsproj"
         ([ Input.Tree; Input.Git ] @ env [ "TOOLUP_APPROVE"; "TOOLUP_APPROVE_API" ])
     |> prose
-    pack "RemotingAnalyzers" "src/ToolUp.Remoting.Analyzers.Tests/ToolUp.Remoting.Analyzers.Tests.fsproj" [ Input.Tree ]
+    pack "Remoting.Analyzers" "src/ToolUp.Remoting.Analyzers.Tests/ToolUp.Remoting.Analyzers.Tests.fsproj" [
+        Input.Tree
+    ]
     pack
         "Cli"
         "src/ToolUp.Cli.Tests/ToolUp.Cli.Tests.fsproj"
@@ -390,45 +566,48 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
     // Every emulator leg is env-gated; the `cloud-parity` job arms the
     // Azurite one and asserts a case floor of its own.
     pack
-        "CloudParity"
+        "Cloud.Parity"
         "src/ToolUp.Cloud.Parity.Tests/ToolUp.Cloud.Parity.Tests.fsproj"
         ([ Input.Tree; Input.Docker ] @ cloudParityEnv)
     |> also (Site.Ci "cloud-parity")
     pack "ArtefactSigning" "src/ToolUp.ArtefactSigning.Tests/ToolUp.ArtefactSigning.Tests.fsproj" [ Input.Tree ]
-    pack "ReportingDocx" "src/Reporting/Docx.Tests/ToolUp.Reporting.Docx.Tests.fsproj" [ Input.Tree ]
-    pack "ReportingXlsx" "src/Reporting/Xlsx.Tests/ToolUp.Reporting.Xlsx.Tests.fsproj" [ Input.Tree ]
+    pack "Reporting.Docx" "src/Reporting/Docx.Tests/ToolUp.Reporting.Docx.Tests.fsproj" [ Input.Tree ]
+    pack "Reporting.Xlsx" "src/Reporting/Xlsx.Tests/ToolUp.Reporting.Xlsx.Tests.fsproj" [ Input.Tree ]
     pack
         "DataSources"
         "src/ToolUp.DataSources.Tests/ToolUp.DataSources.Tests.fsproj"
         ([ Input.Tree; Input.Network ] @ dataSourcesEnv)
     pack "OpenXml" "src/ToolUp.OpenXml.Tests/ToolUp.OpenXml.Tests.fsproj" ([ Input.Tree ] @ env [ "TOOLUP_APPROVE" ])
-    pack "OpenXmlSpreadsheet" "src/ToolUp.OpenXml.Spreadsheet.Tests/ToolUp.OpenXml.Spreadsheet.Tests.fsproj" [
+    pack "OpenXml.Spreadsheet" "src/ToolUp.OpenXml.Spreadsheet.Tests/ToolUp.OpenXml.Spreadsheet.Tests.fsproj" [
         Input.Tree
     ]
     pack "AssetStore" "src/ToolUp.AssetStore.Tests/ToolUp.AssetStore.Tests.fsproj" []
-    pack "SvgRasterizerSkia" "src/SvgRasterizers/Skia.Tests/ToolUp.OpenXml.SvgRasterizer.Skia.Tests.fsproj" [
+    pack "OpenXml.SvgRasterizer.Skia" "src/SvgRasterizers/Skia.Tests/ToolUp.OpenXml.SvgRasterizer.Skia.Tests.fsproj" [
         Input.Tree
     ]
     pack "Reporting" "src/ToolUp.Reporting.Tests/ToolUp.Reporting.Tests.fsproj" []
     pack "Offline" "src/ToolUp.Offline.Tests/ToolUp.Offline.Tests.fsproj" [ Input.Tree ]
     // Every out-of-process case starts a real child through `dotnet exec`.
-    pack "CompanionsIsolation" "src/ToolUp.Companions.Isolation.Tests/ToolUp.Companions.Isolation.Tests.fsproj" [
+    pack "Companions.Isolation" "src/ToolUp.Companions.Isolation.Tests/ToolUp.Companions.Isolation.Tests.fsproj" [
         Input.Tree
     ]
     // The offline self-test pack only; the live replay and judge arms
     // report Pending unless a provider key is set.
-    pack "AIEvaluation" "src/ToolUp.AI.Evaluation/ToolUp.AI.Evaluation.fsproj" ([ Input.Tree ] @ apiKeys)
+    pack "AI.Evaluation" "src/ToolUp.AI.Evaluation/ToolUp.AI.Evaluation.fsproj" ([ Input.Tree ] @ apiKeys)
     pack
         "TriageCalibration"
         "tools/ToolUp.TriageCalibration.Tests/ToolUp.TriageCalibration.Tests.fsproj"
         ([ Input.Tree ] @ env [ "TOOLUP_APPROVE"; "TOOLUP_APPROVE_API" ])
     pack "Tabular" "src/ToolUp.Tabular.Tests/ToolUp.Tabular.Tests.fsproj" [ Input.Tree ]
-    pack "Classification" "src/ToolUp.Platform.Classification.Tests/ToolUp.Platform.Classification.Tests.fsproj" [
+    pack
+        "Platform.Classification"
+        "src/ToolUp.Platform.Classification.Tests/ToolUp.Platform.Classification.Tests.fsproj"
+        [ Input.Tree ]
+    pack "Platform.DataSubject" "src/ToolUp.Platform.DataSubject.Tests/ToolUp.Platform.DataSubject.Tests.fsproj" [
         Input.Tree
     ]
-    pack "DataSubject" "src/ToolUp.Platform.DataSubject.Tests/ToolUp.Platform.DataSubject.Tests.fsproj" [ Input.Tree ]
     pack
-        "ReportingHtmlPdf"
+        "Reporting.HtmlPdf"
         "src/Reporting/HtmlPdf.Tests/ToolUp.Reporting.HtmlPdf.Tests.fsproj"
         ([ Input.Tree; Input.Browser ] @ env [ "PLAYWRIGHT_BROWSERS_PATH" ])
     // A companion family's tests beside the family, building
@@ -480,21 +659,110 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
         "src/FeatureFlagProviders/ToolUp.FeatureFlagProviders.Tests/ToolUp.FeatureFlagProviders.Tests.fsproj"
         [ Input.Tree ]
     pack "Media" "src/Media/ToolUp.Media.Tests/ToolUp.Media.Tests.fsproj" [ Input.Tree ]
+    // The knowledge chunk store: its live arm needs a server with pgvector,
+    // which the `postgres-live` job provides.
+    pack
+        "KnowledgeStores.Postgres"
+        "src/KnowledgeStores/Postgres.Tests/ToolUp.KnowledgeStores.Postgres.Tests.fsproj"
+        (env [ "TOOLUP_PGVECTOR_CONNECTION_STRING" ])
+    |> seed (seconds 10.)
+    |> also (Site.Ci PostgresLiveJob)
+    // The serverless host adapters, each driven through its public bridge
+    // against a composed pipeline. The host builder reads the content root.
+    pack "Hosts" "src/Hosts/ToolUp.Hosts.Tests/ToolUp.Hosts.Tests.fsproj" [ Input.Tree ]
+    |> seed (seconds 10.)
+    // The Docker scheduler: its wire DTOs, and the contract over a reachable engine.
+    pack
+        "ContainerSchedulers"
+        "src/ContainerSchedulers/ToolUp.ContainerSchedulers.Tests/ToolUp.ContainerSchedulers.Tests.fsproj"
+        [ Input.Tree; Input.Docker ]
+    |> seed (seconds 10.)
+    pack "Experiments" "src/ToolUp.Experiments.Tests/ToolUp.Experiments.Tests.fsproj" []
+    |> seed (seconds 5.)
+    pack "Workflow" "src/ToolUp.Workflow.Tests/ToolUp.Workflow.Tests.fsproj" []
+    |> seed (seconds 5.)
+    pack "Metrics" "src/Metrics/ToolUp.Metrics.Tests/ToolUp.Metrics.Tests.fsproj" []
+    |> seed (seconds 5.)
+    pack "Observability" "src/Observability/ToolUp.Observability.Tests/ToolUp.Observability.Tests.fsproj" [ Input.Tree ]
+    |> seed (seconds 5.)
+    pack
+        "TelemetrySinks"
+        "src/TelemetrySinks/ToolUp.TelemetrySinks.Tests/ToolUp.TelemetrySinks.Tests.fsproj"
+        ([ Input.Network ] @ env [ "TOOLUP_GA4_API_SECRET"; "TOOLUP_GA4_MEASUREMENT_ID" ])
+    |> seed (seconds 5.)
+    pack
+        "ShareTokenStoreDecorators"
+        "src/ShareTokenStoreDecorators/ToolUp.ShareTokenStoreDecorators.Tests/ToolUp.ShareTokenStoreDecorators.Tests.fsproj"
+        [ Input.Tree ]
+    |> seed (seconds 5.)
+    pack
+        "RateLimit"
+        "src/RateLimit/ToolUp.RateLimit.Tests/ToolUp.RateLimit.Tests.fsproj"
+        ([ Input.Network ]
+         @ env [ "TOOLUP_AZURE_STORAGE_CONNECTION_STRING"; "TOOLUP_REDIS_CONNECTION" ])
+    |> seed (seconds 10.)
+    pack
+        "ContentScanners"
+        "src/ContentScanners/ToolUp.ContentScanners.Tests/ToolUp.ContentScanners.Tests.fsproj"
+        ([ Input.Network ] @ env [ "TOOLUP_CLAMAV_HOST"; "TOOLUP_CLAMAV_PORT" ])
+    |> seed (seconds 5.)
+    pack
+        "OcrProviders"
+        "src/OcrProviders/ToolUp.OcrProviders.Tests/ToolUp.OcrProviders.Tests.fsproj"
+        ([ Input.Tree ] @ env [ "TOOLUP_TESSDATA" ])
+    |> seed (seconds 5.)
+    pack
+        "IngestionQueues"
+        "src/IngestionQueues/ToolUp.IngestionQueues.Tests/ToolUp.IngestionQueues.Tests.fsproj"
+        ([ Input.Network ] @ env [ "TOOLUP_REDIS_CONNECTION" ])
+    |> seed (seconds 5.)
+    pack
+        "EmbeddingCaches"
+        "src/EmbeddingCaches/ToolUp.EmbeddingCaches.Tests/ToolUp.EmbeddingCaches.Tests.fsproj"
+        ([ Input.Network ] @ env [ "TOOLUP_REDIS_CONNECTION" ])
+    |> seed (seconds 5.)
+    pack "ModelProviders" "src/ModelProviders/ToolUp.ModelProviders.Tests/ToolUp.ModelProviders.Tests.fsproj" [
+        Input.Tree
+    ]
+    |> seed (seconds 20.)
+    pack
+        "VectorStores"
+        "src/VectorStores/ToolUp.VectorStores.Tests/ToolUp.VectorStores.Tests.fsproj"
+        ([ Input.Tree ]
+         @ env [ "TOOLUP_HNSW_SCALE_CORPUS"; "TOOLUP_PGVECTOR_CONNECTION_STRING" ])
+    |> seed (minutes 1.)
+    |> also (Site.Ci PostgresLiveJob)
+    pack
+        "SparseIndices"
+        "src/SparseIndices/ToolUp.SparseIndices.Tests/ToolUp.SparseIndices.Tests.fsproj"
+        (env [ "TOOLUP_PG_FULLTEXT_CONNECTION_STRING" ])
+    |> seed (seconds 5.)
+    |> also (Site.Ci PostgresLiveJob)
+    pack
+        "FactStores"
+        "src/FactStores/ToolUp.FactStores.Tests/ToolUp.FactStores.Tests.fsproj"
+        ([ Input.Tree ] @ env [ "TOOLUP_TEST_POSTGRES" ])
+    |> seed (seconds 20.)
+    |> also (Site.Ci PostgresLiveJob)
+    pack "AuthProviders" "src/AuthProviders/ToolUp.AuthProviders.Tests/ToolUp.AuthProviders.Tests.fsproj" [ Input.Tree ]
+    |> seed (seconds 60.)
 
-    // ── The legs `VerifyAll` runs after the packs ──────────────────────
+    // ── The legs `VerifyAll` runs beside and after the packs ───────────
     // Every `*.Tests.fsproj` is a pack row or a named exclusion. Pure file
     // reading, so it runs in every lane, `pure` included.
     leg "GateReconcile" b.GateReconcile everyLane [ Input.Tree ] |> preflight
     // The client-tier `node:test` harness; the `fable-tier` job runs the
     // same recipe on a Node-provisioned runner.
-    leg "Fable" b.Fable readingLanes [ Input.Tree; Input.Node ]
+    leg "ClientTier" b.ClientTier readingLanes [ Input.Tree; Input.Node ]
     |> seed (minutes 1.5)
     |> floor' (Floor.AtLeast 100)
+    |> onVerifyJob VerifyCobuildJob
     |> also (Site.Ci "fable-tier")
     |> preflight
     // Every sample builds; the Fable ones transpile in the full lane only.
     leg "Samples" b.Samples readingLanes [ Input.Tree; Input.Node ]
     |> seed (minutes 10.)
+    |> onVerifyJob VerifySamplesJob
     leg "Analyzers" b.Analyzers readingLanes [ Input.Tree; Input.Git ]
     |> seed (seconds 6.)
     |> preflight
@@ -503,19 +771,28 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
     |> preflight
     // Prints the modules gated by the deprecated group-name fallback, or
     // "none"; the fallback and this row go together at 1.0.
-    leg "NavRoleFinding" b.NavRoleFinding readingLanes [ Input.Tree ]
+    leg "DeprecatedNavGroupFallback" b.DeprecatedNavGroupFallback readingLanes [ Input.Tree ]
     |> seed (seconds 2.)
     |> preflight
-    leg "FuaranCoResolution" b.FuaranCoResolution readingLanes [ Input.Tree ]
+    // The floors beside the published Fuaran.UI, and every solution project's
+    // restore graph (its `obj/project.assets.json`, which the solution build
+    // that precedes `VerifyAll` in every lane writes): the same body as the
+    // `VerifyFuaranOneVersionPerFamily` target.
+    leg "FuaranOneVersionPerFamily" b.FuaranOneVersionPerFamily readingLanes [ Input.Tree ]
     |> preflight
     |> prose
     // Restores the published Fuaran.UI from nuget.org and Fable-compiles
     // the fact tier beside it: the full lane only.
-    leg "FuaranCoBuild" b.FuaranCoBuild (set [ Lane.Full ]) [ Input.Tree; Input.Node; Input.Network ]
+    leg "FuaranPublishedConsumerBuild" b.FuaranPublishedConsumerBuild (set [ Lane.Full ]) [
+        Input.Tree
+        Input.Node
+        Input.Network
+    ]
+    |> onVerifyJob VerifyCobuildJob
     // Restores every Fuaran pin from nuget.org and binds each resolved Fuaran
     // package's type and member references against the resolved Fuaran
     // assemblies: a pin move is gated here, in the full lane.
-    leg "FuaranReferences" b.FuaranReferences (set [ Lane.Full ]) [ Input.Tree; Input.Network ]
+    leg "FuaranRuntimeBinding" b.FuaranRuntimeBinding (set [ Lane.Full ]) [ Input.Tree; Input.Network ]
     |> seed (seconds 10.)
     leg "MergeDrivers" b.MergeDrivers readingLanes [ Input.Git ]
     // Two textual checks over `src/**`, seconds each and no compile: every
@@ -526,23 +803,31 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
     |> seed (seconds 8.)
     |> also (Site.Ci "source-citations")
     |> preflight
-    leg "UploadResults" b.UploadResults readingLanes [ Input.Tree ]
+    leg "BlobResultsChecked" b.BlobResultsChecked readingLanes [ Input.Tree ]
     |> seed (seconds 1.)
+    |> also (Site.Ci "source-citations")
+    |> preflight
+    // A raw control byte in a tracked `.fs` / `.fsx` / `.fsproj` / `.props` /
+    // `.md` / `.json` file: the escape in a literal compiles to the same string.
+    leg "RawControlBytes" b.RawControlBytes readingLanes [ Input.Tree ]
+    |> seed (seconds 2.)
     |> also (Site.Ci "source-citations")
     |> preflight
 
     // ── Rows CI runs and `VerifyAll` does not ──────────────────────────
     // The wire layer on both hosts: the .NET pack and its Fable twin.
-    elsewhere "WireTests" (LegKind.ExpectoPack "src/ToolUp.AI.Wire.Tests/ToolUp.AI.Wire.Tests.fsproj") [
+    elsewhere "AI.Wire" (LegKind.ExpectoPack "src/ToolUp.AI.Wire.Tests/ToolUp.AI.Wire.Tests.fsproj") [
         Site.Ci "fable-wire-smoke"
     ] []
-    elsewhere "WireFable" (LegKind.Body b.WireFable) [ Site.Ci "fable-wire-smoke" ] [ Input.Tree; Input.Node ]
+    elsewhere "AI.Wire.Fable" (LegKind.Body b.AIWireFable) [ Site.Ci "fable-wire-smoke" ] [ Input.Tree; Input.Node ]
     |> floor' (Floor.AtLeast 1)
     // The connector mappers over one corpus, on both hosts.
-    elsewhere "WireConformance" (LegKind.ExpectoPack "src/ToolUp.AI.Wire.Conformance/ToolUp.AI.Wire.Conformance.fsproj") [
-        Site.Ci "ai-wire-conformance"
-    ] []
-    elsewhere "WireConformanceFable" (LegKind.Body b.WireConformanceFable) [ Site.Ci "ai-wire-conformance" ] [
+    elsewhere
+        "AI.Wire.Conformance"
+        (LegKind.ExpectoPack "src/ToolUp.AI.Wire.Conformance/ToolUp.AI.Wire.Conformance.fsproj") [
+            Site.Ci "ai-wire-conformance"
+        ] []
+    elsewhere "AI.Wire.Conformance.Fable" (LegKind.Body b.AIWireConformanceFable) [ Site.Ci "ai-wire-conformance" ] [
         Input.Tree
         Input.Node
     ]
@@ -562,19 +847,19 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
         Input.Tree
         Input.Network
     ]
-    // Twenty-five real-browser scenarios, and the only CI transpile of
-    // `ToolUp.Offline.Client`. Seventeen of them run the HelloWorld sample's
+    // Twenty-six real-browser scenarios, and the only CI transpile of
+    // `ToolUp.Offline.Client`. Eighteen of them run the HelloWorld sample's
     // server and client (samples/HelloWorld, under `samples/**`) and open
     // the shell's tree surfaces in it. The floor is exact: each scenario is
     // expensive, so losing one silently is what it must catch. It counts
-    // the passed cases, which are the twenty-five and the registration guard's two.
+    // the passed cases, which are the twenty-six and the registration guard's two.
     elsewhere "BrowserSmoke" (LegKind.Body b.BrowserSmoke) [ Site.Ci "browser-smoke" ] [
         Input.Tree
         Input.Node
         Input.Browser
         Input.Env "TOOLUP_BROWSER_SMOKE_SKIP_INSTALL"
     ]
-    |> floor' (Floor.Exactly 27)
+    |> floor' (Floor.Exactly 28)
     // The two measured gates: each script measures, then runs the SDK's
     // deciding target over the committed budget file.
     elsewhere "PerfBudget" (LegKind.Script "dev-scripts/perf-budget-gate.ps1") [ Site.Ci "perf-budget" ] [
@@ -598,39 +883,39 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
     elsewhere "PublishedPackages" (LegKind.Body b.PublishedPackages) [ Site.Release ] [ Input.Network ]
 ]
 
-/// The test projects `VerifyAll` deliberately does not run as
-/// packs, each with the runner that does run it or the input it needs. The
-/// `GateReconcile` leg is red for any test project (in the solution, or
-/// on disk under `src/`, `tests/`, `tools/`) that is neither a pack row of `rows` nor
-/// named here, and for an entry here that names nothing.
-let exclusions: Gate.Exclusion list = [
-    Gate.exclude
-        "src/ToolUp.AI.Client.Tests/ToolUp.AI.Client.Tests.fsproj"
-        "Fable-tier node:test harness, not an Expecto pack: run by the Fable leg of VerifyAll (VerifyFable) and the fable-tier CI job."
-    Gate.exclude
-        "src/ToolUp.AI.Wire.Fable.Tests/ToolUp.AI.Wire.Fable.Tests.fsproj"
-        "Fable-host twin of the wire pack, run under node:test after a Fable compile: the checks.yml fable-wire-smoke job runs it."
-    Gate.exclude
-        "src/ToolUp.AI.Wire.Tests/ToolUp.AI.Wire.Tests.fsproj"
-        "the .NET host half of the wire-layer smoke, run beside its Fable twin by the checks.yml fable-wire-smoke job."
-    Gate.exclude
-        "tests/BrowserSmoke/ToolUp.BrowserSmoke.Tests/ToolUp.BrowserSmoke.Tests.fsproj"
-        "launches real browsers (Phase 761): run by the opt-in VerifyBrowserSmoke target and its own CI job, outside the solution."
-    Gate.exclude
-        "tests/CompanionFuzz/ToolUp.Companions.Fuzz.Tests.fsproj"
-        "needs Verovio.NET's native libverovio off the local feed (not on nuget.org, so it cannot join the solution CI restores) and a host that enforces a per-child kernel memory cap; run by an operator per tests/CompanionFuzz/README.md."
-    Gate.exclude
-        "src/ToolUp.Platform.Tests.Support/ToolUp.Platform.Tests.Support.fsproj"
-        "a library, not a pack: the harness every pack of the Platform family references (the lane filter, the registration guard, the shared entry point). It holds no cases."
-]
+// ─── The held lists, read from the record ───────────────────────────
 
-/// The `checks.yml` jobs that are not rows, each with why: a lint with no
-/// driver target behind it.
+/// `gate-exceptions.json` at the root of this repository: the lists below
+/// are its sections. An unreadable record leaves them empty and is reported
+/// by `recordFindings`, which the `GateReconcile` leg and `Gate --check` hold.
+let private held = GateExceptions.load __SOURCE_DIRECTORY__
+
+let private heldRows (name: string) =
+    match held with
+    | Ok record -> GateExceptions.section name record
+    | Error _ -> []
+
+/// The test projects `VerifyAll` deliberately does not run as
+/// packs, each with the runner that does run it or the input it needs: the
+/// record's `GateReconcile` section. The `GateReconcile` leg is red for any
+/// test project (in the solution, or on disk under `src/`, `tests/`, `tools/`)
+/// that is neither a pack row of `rows` nor named there, and for an entry
+/// there that names nothing.
+let exclusions: Gate.Exclusion list =
+    heldRows GateExceptions.TestProjectsSection
+    |> List.map (fun r -> Gate.exclude r.Path r.Reason)
+
+/// The `checks.yml` jobs that are not rows, each with why: a lint or
+/// workflow coordination job with no driver target behind it.
 let ciOnlyJobs: (string * string) list = [
+    GateCheckJob,
+    "skips re-running on push to main when a green branch run already covered the exact git tree; no driver target"
     "spdx-headers", "a shell lint over the Fable-packed sources' headers; no driver target"
     "fantomas", "the formatter's own `--check`, which `verify.ps1` also runs"
     "dco", "a commit-message lint; PR only, since direct-to-main is this repo's integration path"
-    "coverage-map", "commits the coverage map `verify-all` records on the weekly schedule; no driver target"
+    VerifyAllJob,
+    "aggregates the parallel verify-platform, verify-packs, verify-samples and verify-cobuild jobs under one required status check"
+    "coverage-map", "commits the coverage map `verify-platform` records on the weekly schedule; no driver target"
 ]
 
 /// What a job's "Gates?" column says when it is not simply `yes`.
@@ -668,6 +953,7 @@ let gatedTargets (rows: GateLeg<Lane> list) : Set<string> =
     |> List.map target
     |> Set.ofList
     |> Set.add "VerifyAll"
+    |> Set.add "VerifySelected"
 
 /// The job ids a row runs under.
 let jobsOf (row: GateLeg<Lane>) =
@@ -678,12 +964,30 @@ let jobsOf (row: GateLeg<Lane>) =
         | Site.Local
         | Site.Release -> None)
 
-/// The text a workflow job that runs `row` must carry: `VerifyAll` for the
-/// rows `VerifyAll` runs, else the row's own target, `Gate --run <Name>`,
-/// the script path or the pack's project path.
+/// The named `VerifyAll` row subsets, derived from the manifest's CI sites:
+/// one subset per parallel `VerifyAll` job, holding the `Local` full-lane
+/// rows whose `Where` carries that job.
+let verifyAllSubsets (rows: GateLeg<Lane> list) : (string * string list) list =
+    verifyAllSubsetJobs
+    |> List.map (fun (job, subset) ->
+        let names =
+            localRows rows
+            |> List.filter (fun r -> Set.contains (Site.Ci job) r.Where)
+            |> List.map _.Name
+
+        subset, names)
+
+/// The manifest's `EXPECTED_PACKS` floor for each parallel `VerifyAll` job.
+let verifyAllJobFloors (rows: GateLeg<Lane> list) : (string * int) list =
+    verifyAllSubsetJobs |> List.map (fun (job, _) -> job, Gate.ciFloor job rows)
+
+/// The text a workflow job that runs `row` must carry: `VerifyAll --subset <name>`
+/// for the parallel `VerifyAll` subset jobs, else the row's own target,
+/// `Gate --run <Name>`, the script path or the pack's project path.
 let runTokens (job: string) (row: GateLeg<Lane>) : string list = [
-    if job = VerifyAllJob && Set.contains Site.Local row.Where then
-        "VerifyAll"
+    match verifyAllSubsetJobs |> List.tryFind (fst >> (=) job) with
+    | Some(_, subset) when Set.contains Site.Local row.Where -> sprintf "VerifyAll --subset %s" subset
+    | _ -> ()
 
     "Gate --run " + row.Name
 
@@ -707,14 +1011,111 @@ let jobIds (workflowText: string) : string list =
 
 let private expectedPacks = Regex(@"EXPECTED_PACKS:\s*(\d+)")
 
-/// The `EXPECTED_PACKS` value a `checks.yml` text declares, if one.
-let readExpectedPacks (workflowText: string) : int option =
-    let m = expectedPacks.Match workflowText
-    if m.Success then Some(int m.Groups[1].Value) else None
+/// The lines of `workflowText`, each with the job block it lies in.
+let private linesByJob (workflowText: string) : (string option * string) list =
+    let lines = workflowText.Replace("\r\n", "\n").Split('\n') |> List.ofArray
 
-/// The workflow text with `EXPECTED_PACKS` set to the manifest's floor.
-let renderExpectedPacks (floor: int) (workflowText: string) : string =
-    expectedPacks.Replace(workflowText, sprintf "EXPECTED_PACKS: %d" floor, 1)
+    let step (inJobs, job) (line: string) =
+        if not inJobs then
+            (None, line), (line.TrimEnd() = "jobs:", None)
+        else
+            let m = jobLine.Match line
+            let job = if m.Success then Some m.Groups["id"].Value else job
+            (job, line), (true, job)
+
+    lines |> List.mapFold step (false, None) |> fst
+
+/// The first match of `pattern` inside the block of `job`.
+let private matchInJob (pattern: Regex) (job: string) (workflowText: string) : Match option =
+    linesByJob workflowText
+    |> List.tryPick (fun (at, line) ->
+        let m = pattern.Match line
+        if at = Some job && m.Success then Some m else None)
+
+/// `workflowText` with every line `pattern` matches inside a job of
+/// `rendered` rewritten to that job's text.
+let private renderInJobs (pattern: Regex) (rendered: Map<string, string>) (workflowText: string) : string =
+    linesByJob workflowText
+    |> List.map (fun (at, line) ->
+        match at |> Option.bind (fun job -> Map.tryFind job rendered) with
+        | Some text when pattern.IsMatch line -> pattern.Replace(line, text, 1)
+        | _ -> line)
+    |> String.concat (if workflowText.Contains "\r\n" then "\r\n" else "\n")
+
+/// The `EXPECTED_PACKS` value declared inside one named job block of a
+/// `checks.yml` text, if present.
+let readJobExpectedPacks (job: string) (workflowText: string) : int option =
+    matchInJob expectedPacks job workflowText
+    |> Option.map (fun m -> int m.Groups[1].Value)
+
+/// Rewrite the `EXPECTED_PACKS` line inside each named job block in
+/// `workflowText` to its manifest floor.
+let renderJobExpectedPacks (floors: (string * int) list) (workflowText: string) : string =
+    let rendered =
+        floors
+        |> List.map (fun (job, floor) -> job, sprintf "EXPECTED_PACKS: %d" floor)
+        |> Map.ofList
+
+    renderInJobs expectedPacks rendered workflowText
+
+/// Each `VerifyAll` job that runs a sharded row, with its shard count: the
+/// job is a matrix with one leg per shard.
+let shardedJobs (rows: GateLeg<Lane> list) : (string * int) list = [
+    for job, _ in verifyAllSubsetJobs do
+        for declared in shardedRows do
+            if
+                rows
+                |> List.exists (fun r -> r.Name = declared.Row && Set.contains (Site.Ci job) r.Where)
+            then
+                job, declared.Count
+]
+
+/// The matrix line of a sharded job.
+let private shardMatrix = Regex(@"^(\s*)shard: \[[^\]]*\]")
+
+let private shardMatrixOf (count: int) =
+    sprintf "shard: [%s]" ([ 1..count ] |> List.map string |> String.concat ", ")
+
+/// Rewrite each sharded job's matrix in `workflowText` to one leg per shard.
+let renderJobShards (jobs: (string * int) list) (workflowText: string) : string =
+    let rendered =
+        jobs
+        |> List.map (fun (job, count) -> job, "$1" + shardMatrixOf count)
+        |> Map.ofList
+
+    renderInJobs shardMatrix rendered workflowText
+
+let private requiredJobs = Regex(@"required_jobs='(\[[^']*\])'")
+
+/// What is wrong with `checks.yml` as the runner of `jobs`' shards: a matrix
+/// that is not one leg per shard, and a leg missing from the jobs `gate-check`
+/// requires of a run before it lets a landing skip its own. A matrix leg
+/// reports as `<job> (<shard>)`, never as the bare job name.
+let shardJobFindings (jobs: (string * int) list) (workflowText: string) : string list = [
+    let required =
+        match matchInJob requiredJobs GateCheckJob workflowText with
+        | None -> []
+        | Some m -> Text.Json.JsonSerializer.Deserialize<string[]> m.Groups[1].Value |> List.ofArray
+
+    for job, count in jobs do
+        match matchInJob shardMatrix job workflowText with
+        | Some m when m.Value.Trim() = shardMatrixOf count -> ()
+        | Some m ->
+            sprintf "checks.yml job `%s` declares `%s`; its row runs as `%s`" job (m.Value.Trim()) (shardMatrixOf count)
+        | None -> sprintf "checks.yml job `%s` declares no shard matrix; its row runs as `%s`" job (shardMatrixOf count)
+
+        for shard in 1..count do
+            let leg = sprintf "%s (%d)" job shard
+
+            if not (List.contains leg required) then
+                sprintf "gate-check's required_jobs does not name `%s`, so a run without it would excuse a landing" leg
+
+        if List.contains job required then
+            sprintf
+                "gate-check's required_jobs names `%s`, which no job reports as: its legs are `%s (<shard>)`"
+                job
+                job
+]
 
 // ─── The CI table in CLAUDE.md ───────────────────────────────────────
 
@@ -776,13 +1177,21 @@ let ciTable (jobs: string list) (rows: GateLeg<Lane> list) : string list =
             | [], None -> sprintf "| `%s` | — (NOT IN THE MANIFEST) | — | %s |" job (note job)
             | mine, _ ->
                 let names =
-                    if job = VerifyAllJob then
+                    match verifyAllSubsetJobs |> List.tryFind (fst >> (=) job) with
+                    | Some(_, subset) ->
+                        let legs =
+                            shardedJobs rows
+                            |> List.tryFind (fst >> (=) job)
+                            |> Option.map (snd >> sprintf ", one matrix leg per shard of %d")
+                            |> Option.defaultValue ""
+
                         sprintf
-                            "%d rows, every `Local` row of the full lane: %s"
+                            "%d row(s) (`VerifyAll --subset %s`%s): %s"
                             mine.Length
+                            subset
+                            legs
                             (mine |> List.map _.Name |> String.concat ", ")
-                    else
-                        mine |> List.map _.Name |> String.concat ", "
+                    | None -> mine |> List.map _.Name |> String.concat ", "
 
                 let reads = mine |> List.collect _.Reads |> List.distinct
                 sprintf "| `%s` | %s | %s | %s |" job names (readsCell reads) (note job)
@@ -885,7 +1294,6 @@ let rowReads: (string * string list) list = [
     [
         ".gitignore"
         "**/.gitignore"
-        "DRAFT-NOTES.md"
         "api-baselines/**"
         "composition-baselines/**"
         "dev-scripts/merge-baselines.ps1"
@@ -917,12 +1325,13 @@ let rowReads: (string * string list) list = [
         "spec/**"
     ]
     "Platform.PublicApi", [ "api-baselines/**" ]
-    "Build",
+    "Platform.Build",
     [
         ".github/workflows/checks.yml"
         ".github/workflows/publish-nuget.yml"
         "CHANGELOG.md"
         "CLAUDE.md"
+        "DRAFT-NOTES.md"
         "api-baselines/**"
         "build-census.json"
         "dev-scripts/cwv-budget-gate.ps1"
@@ -934,16 +1343,23 @@ let rowReads: (string * string list) list = [
         "perf-budgets.json"
         "proofs.json"
         "release-channel.json"
+        "release-notes/**"
+        "sample-exclusions.json"
         "samples/PublicSite/cwv-budget.json"
         "templates/*/.config/dotnet-tools.json"
         "v1-readiness.json"
         "version-groups.json"
     ]
-    // The held counts its scan excuses: the record's `VerifyScopeLiterals` section.
+    // The test projects that are not packs, the census's settled files and
+    // unbuilt projects, and the temp-hygiene allowance: the record's
+    // `GateReconcile`, `notRead`, `notBuilt` and `TempHygiene` sections.
+    "GateReconcile", [ "gate-exceptions.json" ]
+    // The held counts its scan excuses and the blob-download callers: the
+    // record's `VerifyScopeLiterals` and `VerifyBlobDownloads` sections.
     "ScopeLiterals", [ "gate-exceptions.json" ]
     // The declared Fuaran leads it holds the floors against.
-    "FuaranCoResolution", [ "docs/platform/open-core-boundary.md" ]
-    "Samples", [ "samples/**" ]
+    "FuaranOneVersionPerFamily", [ "docs/platform/open-core-boundary.md" ]
+    "Samples", [ "sample-exclusions.json"; "samples/**" ]
     // The surface every citation resolves against.
     "SourceCitations", [ "api-baselines/**" ]
 ]
@@ -977,28 +1393,28 @@ let ciOnlyCommand (row: GateLeg<Lane>) =
 /// a `Body` row's code sits in the driver among every other target's, so its
 /// list is reviewed by hand rather than seen by the census.
 let ciOnlyReads: (string * string list) list = [
-    "WireTests",
+    "AI.Wire",
     [
         "src/AIProviders/*/*.Wire.fs"
         "src/ToolUp.AI.Wire.Tests/**"
         "src/ToolUp.AI.Wire/**"
         "src/ToolUp.Platform.Tests/Support/TestRegistrationGuard.fs"
     ]
-    "WireFable",
+    "AI.Wire.Fable",
     [
         "src/AIProviders/*/*.Wire.fs"
         "src/ToolUp.AI.Wire.Fable.Tests/**"
         "src/ToolUp.AI.Wire.Tests/*WireFixtures.fs"
         "src/ToolUp.AI.Wire/**"
     ]
-    "WireConformance",
+    "AI.Wire.Conformance",
     [
         "src/AIProviders/*/*.Wire.fs"
         "src/ToolUp.AI.Wire.Conformance/**"
         "src/ToolUp.AI.Wire.Tests/*WireFixtures.fs"
         "src/ToolUp.AI.Wire/**"
     ]
-    "WireConformanceFable",
+    "AI.Wire.Conformance.Fable",
     [
         "src/AIProviders/*/*.Wire.fs"
         "src/ToolUp.AI.Wire.Conformance/**"
@@ -1067,43 +1483,11 @@ let ciOnly (rows: GateLeg<Lane> list) : (string * string * string list) list =
         r.Name, ciOnlyCommand r, reads |> List.distinct |> List.sortWith (fun a b -> String.CompareOrdinal(a, b)))
 
 /// Paths the census flags (a source names them) that the gate does not
-/// read, each with why. Read by the census only: a `notRead` entry never
-/// widens what the landing tooling treats as inert.
-let notRead: (string * string) list = [
-    "**/README.md",
-    "file-name literal: AffectedLaneTests, TemplateGateTests and the driver's template gates name README.md for fixtures; the READMEs the gate opens are in reads (the root README, docs/**, samples/**) or a default input (src/**)"
-    "THIRD_PARTY_NOTICES.md", "written, not read: the ThirdPartyNotices target emits it and no leg opens it"
-    "test-coverage-map.json",
-    "the coverage map: the Coverage target writes it and Select reads it to derive the affected lane's lists; no leg VerifyAll runs opens it, so a commit of the map alone is gate-inert"
-    "gate-timings.json",
-    "the gate's measured cost, written by GateTimings --record: GateReconcile reads it only to hold it against the manifest, and --record refuses to write a record that check fails, so committing a fold never flips a verdict; the stale-holder bound reads its budgets, which decide how long a run waits, never whether it passes"
-    "docs-snippets/corpus-floor.txt",
-    "read by the DocSnippets row, which the doc-snippets CI job runs and VerifyAll does not"
-    "docs-snippets/known-drift.txt",
-    "read by the DocSnippets row, which the doc-snippets CI job runs and VerifyAll does not"
-    "templates/*/global.json",
-    "named by the template gates (CI-only rows) and by AffectedLaneTests' fixture literals; no leg VerifyAll runs opens a template's own"
-    "templates/*/nuget.config",
-    "named by the template gates (CI-only rows) and by fixture literals in AffectedLaneTests and PublishedSmokeTests; no leg VerifyAll runs opens a template's own"
-    "templates/*/.gitattributes",
-    "file-name literal: dotnetDefault here names the root .gitattributes, a default input; a template's own pins its declared files' line endings in the scaffold, which no leg VerifyAll runs opens"
-    "templates/*/run.ps1",
-    "file-name literal: dotnetDefault here names the root run.ps1, a default input; a template's own is its scaffold's entry point, which no leg VerifyAll runs opens"
-    "templates/*/compose.yml", "named by tools/ToolUp.PortGuard, which is outside the solution and which no leg runs"
-    "templates/**/vite.config.mts",
-    "named by tools/ToolUp.PortGuard, which is outside the solution and which no leg runs"
-    "templates/**/launchSettings.json",
-    "named by tools/ToolUp.PortGuard, which is outside the solution and which no leg runs"
-    "templates/**/package.json",
-    "a template client's npm manifest, held to the SDK client contract and installed by the Templates row (VerifyTemplates), which the templates CI job runs and VerifyAll does not"
-    "templates/**/package-lock.json",
-    "a template client's lock file, installed by the Templates row (CI-only) when it bundles the client"
-    "templates/**/index.html", "a template client's page, held to the shell's mount id by the Templates row (CI-only)"
-    "client-styling/check-drift.ps1",
-    "run by the Templates row (VerifyTemplates), which the templates CI job runs and VerifyAll does not"
-    "client-styling/tailwind/**",
-    "the styling drift check's canonical sources, read by the Templates row (CI-only) through client-styling/check-drift.ps1"
-]
+/// read, each with why: the record's `notRead` section. Read by the census
+/// only: a `notRead` entry never widens what the landing tooling treats as
+/// inert.
+let notRead: (string * string) list =
+    heldRows GateExceptions.NotReadSection |> List.map (fun r -> r.Path, r.Reason)
 
 /// What the gate BUILDS, as the record's `builds`: the solution
 /// `verify.ps1` builds, the driver every row runs through, and each sample
@@ -1139,36 +1523,56 @@ let builds: string list = [
     "samples/ToyTreeBinding/ToyTreeBinding.fsproj"
 ]
 
-/// A test project `exclusions` names, with the reason it gives there: one
-/// statement of why the gate leaves it alone, not two.
-let private excludedPack (project: string) =
-    match exclusions |> List.tryFind (fun e -> e.Project = project) with
-    | Some e -> project, e.Reason
-    | None -> failwithf "notBuilt cites `%s`, which `exclusions` does not name" project
-
 /// The projects the gate deliberately does not build, each with why: a path
-/// or a glob in the record's grammar (`specCovers`). Read by the landing
-/// tooling's coverage check, which refuses a landing into this repository
-/// while a tracked project is neither built nor named here.
-let notBuilt: (string * string) list = [
-    "docs-snippets/ToolUp.DocSnippets.fsproj",
-    "built and run by the DocSnippets row, which the doc-snippets CI job runs and VerifyAll does not"
-    excludedPack "tests/BrowserSmoke/ToolUp.BrowserSmoke.Tests/ToolUp.BrowserSmoke.Tests.fsproj"
-    "tests/BrowserSmoke/fixture/BrowserSmokeFixture.fsproj",
-    "the browser-smoke fixture, transpiled with Fable and bundled by the BrowserSmoke row, which the browser-smoke CI job runs and VerifyAll does not"
-    excludedPack "tests/CompanionFuzz/ToolUp.Companions.Fuzz.Tests.fsproj"
-    "templates/**",
-    "the `dotnet new` scaffolds and the SAFER template pack: the Templates, PackagedModuleTemplate and DataPlatformTemplate rows build the scaffolds against gate-version packages in the templates CI job, which VerifyAll does not run, the standalone solutions among them build only once instantiated, and the content-only pack (templates/safer-pack) is packed by the PackTemplates target"
-    "tools/ToolUp.DeadCode/ToolUp.DeadCode.fsproj",
-    "the dead-code report, run on demand by the DeadCodeReport target; outside the solution, and no leg runs it"
-    "tools/ToolUp.PortGuard/ToolUp.PortGuard.fsproj",
-    "the port-clash check run before a template is instantiated; outside the solution, and no leg runs it"
-    "dev/remoting-harness/ToolUp.Remoting.Harness.fsproj",
-    "a private development harness with its own solution, run by hand; it is not packed and no leg builds it"
-    "probes/EntraDirectory.Probe/EntraDirectory.Probe.fsproj",
-    "a probe run by hand against a live directory service with the developer's own credential; no leg builds it"
-    "proofs/oracle/custard/Custard.fsproj",
-    "the project file the proof extraction writes beside the extracted modules, committed as written and held byte-for-byte by proofs/check.ps1; the gate compiles the same sources through proofs/oracle/ToolUp.Remoting.Proofs.Oracle.fsproj, which the solution's test packs reference"
+/// or a glob in the record's grammar (`specCovers`), from the record's
+/// `notBuilt` section. A row naming a test project `exclusions` names leaves
+/// its reason out and takes that one: one statement of why the gate leaves
+/// it alone, not two. Read by the landing tooling's coverage check, which
+/// refuses a landing into this repository while a tracked project is neither
+/// built nor named here.
+let notBuilt: (string * string) list =
+    heldRows GateExceptions.NotBuiltSection
+    |> List.map (fun r ->
+        match r.Reason, exclusions |> List.tryFind (fun e -> e.Project = r.Path) with
+        | "", Some e -> r.Path, e.Reason
+        | reason, _ -> r.Path, reason)
+
+/// The held-list records, each with the rows whose `rowReads` name it: the
+/// legs a landing that changes only that record owes, rendered as the
+/// record's `records`.
+let records = [ GateExceptions.FileName; GateExceptions.SampleExclusionsFile ]
+
+/// Each record of `records` with the keys of `reads` that name it, sorted.
+let recordLegsOf (reads: (string * string list) list) : (string * string list) list =
+    records
+    |> List.map (fun record ->
+        record,
+        reads
+        |> List.filter (fun (_, specs) -> specs |> List.exists (fun s -> specCovers s record))
+        |> List.map fst
+        |> List.sortWith (fun a b -> String.CompareOrdinal(a, b)))
+
+let recordLegs () = recordLegsOf rowReads
+
+/// Why the held-list records cannot stand: one that does not read (it is
+/// missing, is not JSON, or a section or row is malformed, each naming the
+/// file and the row), and a `notBuilt` row that leaves its reason out without
+/// naming a test project `exclusions` names. Empty when both stand.
+let recordFindings: string list = [
+    match held with
+    | Error e -> yield e
+    | Ok _ -> ()
+    match GateExceptions.loadSampleExclusions __SOURCE_DIRECTORY__ with
+    | Error e -> yield e
+    | Ok _ -> ()
+    for path, reason in notBuilt do
+        if reason = "" then
+            yield
+                sprintf
+                    "%s: notBuilt row `%s` has no `reason` and names no %s project to take one from"
+                    GateExceptions.FileName
+                    path
+                    GateExceptions.TestProjectsSection
 ]
 
 /// The record's `reads`: the union of the step and row declarations, each
@@ -1231,8 +1635,8 @@ let dotnetDefault = [
 //
 // A commit that changes only forge's prose is held to the rows that open
 // prose: `verify.ps1`'s steps (the build packs the root README), the
-// Platform family's lists that read a document, the Build pack and the
-// `FuaranCoResolution` leg. `proseCovers` is what the lane covers, and
+// Platform family's lists that read a document, the Platform.Build pack and the
+// `FuaranOneVersionPerFamily` leg. `proseCovers` is what the lane covers, and
 // `proseFindings` refuses a cover that a row outside the lane also reads,
 // so the lane's verdict over a covered path is the full lane's.
 
@@ -1247,6 +1651,7 @@ let proseCovers = [
     "README.md"
     "SECURITY.md"
     "docs/**"
+    "release-notes/**"
 ]
 
 /// What each list of `TestLane.Lists.proseNames` opens, from its row's
@@ -1255,7 +1660,6 @@ let proseCovers = [
 let proseListReads: (string * string list) list = [
     "Platform/ToolUp.Platform.Tests.InProcess.AuditEventRegistryTests.tests",
     [ "docs/platform/events.md"; "docs/reference/audit-event-reference.md" ]
-    "Platform/ToolUp.Platform.Tests.InProcess.BaselineMergeDriverTests.tests", [ "DRAFT-NOTES.md" ]
     "Platform/ToolUp.Platform.Tests.InProcess.ConfigReferenceTests.tests",
     [
         "docs/operations/env-vars.md"
@@ -1375,7 +1779,7 @@ let private jsonString (s: string) =
 
 /// Why the record exists, as its `_` member says it.
 let private gateReadsNote =
-    "GENERATED by `dotnet run --project Build.fsproj -- Gate --render` from GateManifest.fs (stepReads, rowReads, notRead, ciOnlyReads, proseCovers, the prose lane's rows and lists, builds, notBuilt); do not edit by hand. reads: the non-code files the gate verify.ps1 runs reads beyond the .NET default (sources, tests, proofs, build and project files, the formatter configuration, the gate script); a commit touching nothing in the union is gate-inert. Checked by GateReadsCensusTests. ciOnly: the checks only CI runs, which a landing on the local gate (verify.ps1) does not run: one leg per manifest row whose sites name a CI job and not the local gate (a release-only row and a row with no site are not legs, since no CI job runs them), each with the command that runs it locally and the files it reads beyond what every gate compiles (ciOnlyReads; a leg with no declaration reads **, so every landing names it until one is declared). A CI job that arms what the local gate leaves pending on a row the local gate runs (postgres-live, cloud-parity) is not a leg: its row is local. Each notRead entry whose reason says a CI job reads it is covered by some leg's reads. No row sweeps the whole tracked set: the publication-boundary sweep reads docs/**, samples/** and the root README, CONTRIBUTING and SECURITY, so it records those rather than **. builds: what the gate builds (the solution, the driver, and each sample the Samples leg builds); notBuilt: each tracked project it deliberately does not build, with why. Checked by GateReadsCensusTests against every tracked project. lanes: each lane narrower than the full one that can stand for a change, with the env that selects it, the reads entries it covers and the units it runs (<row>/<list> for a list of a Platform-family pack, a bare row name for a row run whole); a change is the lane's when no path is a .NET default input or under a reads entry the lane does not cover. Informational until the landing tooling admits a selected lane under a declared policy; the full lane is the gate. landingAnnouncements: false, because this repository's origin is public and takes no landing-announcement refs."
+    "GENERATED by `dotnet run --project Build.fsproj -- Gate --render` from GateManifest.fs (stepReads, rowReads, ciOnlyReads, proseCovers, the prose lane's rows and lists, builds) and from gate-exceptions.json (notRead, notBuilt); do not edit by hand. reads: the non-code files the gate verify.ps1 runs reads beyond the .NET default (sources, tests, proofs, build and project files, the formatter configuration, the gate script); a commit touching nothing in the union is gate-inert. Checked by GateReadsCensusTests. ciOnly: the checks only CI runs, which a landing on the local gate (verify.ps1) does not run: one leg per manifest row whose sites name a CI job and not the local gate (a release-only row and a row with no site are not legs, since no CI job runs them), each with the command that runs it locally and the files it reads beyond what every gate compiles (ciOnlyReads; a leg with no declaration reads **, so every landing names it until one is declared). A CI job that arms what the local gate leaves pending on a row the local gate runs (postgres-live, cloud-parity) is not a leg: its row is local. Each notRead entry whose reason says a CI job reads it is covered by some leg's reads. No row sweeps the whole tracked set: the publication-boundary sweep reads docs/**, samples/** and the root README, CONTRIBUTING and SECURITY, so it records those rather than **. builds: what the gate builds (the solution, the driver, and each sample the Samples leg builds); notBuilt: each tracked project it deliberately does not build, with why. Checked by GateReadsCensusTests against every tracked project. lanes: each lane narrower than the full one that can stand for a change, with the env that selects it, the reads entries it covers and the units it runs (<row>/<list> for a list of a Platform-family pack, a bare row name for a row run whole); a change is the lane's when no path is a .NET default input or under a reads entry the lane does not cover. Informational until the landing tooling admits a selected lane under a declared policy; the full lane is the gate. records: each hand-kept record of the gate's held lists, with the legs that read it (the rows whose declared reads name it): a change to the record alone is checked by those legs, and no other leg's verdict can move. landingAnnouncements: false, because this repository's origin is public and takes no landing-announcement refs."
 
 /// Does this repository take landing announcements? A landing tool that
 /// announces an in-flight landing does so by publishing a ref on the
@@ -1385,8 +1789,14 @@ let private gateReadsNote =
 let landingAnnouncements = false
 
 /// The record's text over `rows`, as `Gate --render` writes it for the
-/// manifest's own rows.
+/// manifest's own rows. Refused while a held-list record does not stand.
 let renderGateReadsOf (rows: GateLeg<Lane> list) : string =
+    if not recordFindings.IsEmpty then
+        failwithf
+            "%s is not rendered over a record that does not stand: %s"
+            GateReadsFile
+            (String.concat "; " recordFindings)
+
     let paths (ps: string list) =
         ps |> List.map (fun p -> "    " + jsonString p) |> String.concat ",\n"
 
@@ -1436,6 +1846,15 @@ let renderGateReadsOf (rows: GateLeg<Lane> list) : string =
         "      ]"
         "    }"
         "  ],"
+        "  \"records\": ["
+        recordLegs ()
+        |> List.map (fun (record, legs) ->
+            sprintf
+                "    { \"path\": %s, \"legs\": [ %s ] }"
+                (jsonString record)
+                (legs |> List.map jsonString |> String.concat ", "))
+        |> String.concat ",\n"
+        "  ],"
         "  \"builds\": ["
         paths builds
         "  ],"
@@ -1448,6 +1867,23 @@ let renderGateReadsOf (rows: GateLeg<Lane> list) : string =
 
 /// The record's text, exactly as `Gate --render` writes it.
 let renderGateReads () : string = renderGateReadsOf (rows unbound)
+
+/// What is wrong with `bodyRows` and `treeWalkers` as declarations over `rows`.
+let bodyRowFindings (rows: GateLeg<Lane> list) : string list =
+    let bodies, others =
+        rows
+        |> List.partition (fun r ->
+            match r.Kind with
+            | LegKind.Body _ -> true
+            | LegKind.ExpectoPack _
+            | LegKind.Script _ -> false)
+
+    Gate.bodyRowFindings (bodies |> List.map _.Name) bodyRows
+    @ [
+        for name, _ in treeWalkers do
+            if not (others |> List.exists (fun r -> r.Name = name)) then
+                sprintf "treeWalkers names `%s`, which is no pack row of the manifest" name
+    ]
 
 /// Why the declarations or the committed record disagree with the rows: a
 /// key naming no row, a `rowReads` key naming a row the gate does not run,
@@ -1492,12 +1928,20 @@ let gateReadsFindings (rows: GateLeg<Lane> list) (recordText: string option) : s
 
     yield! proseFindings rows
 
+    for record, legs in recordLegs () do
+        if List.isEmpty legs then
+            sprintf "the record %s is read by no row's rowReads, so a change to it would name no leg" record
+
+    yield! recordFindings
+
     match recordText with
     | None -> sprintf "%s is absent; `Gate --render` writes it" GateReadsFile
+    | Some _ when not recordFindings.IsEmpty -> ()
     | Some text when text.Replace("\r\n", "\n") <> renderGateReads () ->
         sprintf
-            "%s is not the render of GateManifest.fs (stepReads, rowReads, notRead, ciOnlyReads, builds, notBuilt)"
+            "%s is not the render of GateManifest.fs (stepReads, rowReads, ciOnlyReads, builds) and %s (notRead, notBuilt)"
             GateReadsFile
+            GateExceptions.FileName
     | Some _ -> ()
 ]
 
@@ -1723,9 +2167,49 @@ let renderTimings (t: Timings) : string =
         ""
     ]
 
+/// Rows that were renamed, old name to current name. The admission journal
+/// and a committed record keep the name a row ran under, so a measurement
+/// taken before a rename is read under the row's current name: the record's
+/// sections when they are parsed, and the journal's legs when they are
+/// folded. An entry can go once no fold window or committed section holds
+/// the old name.
+let renamedRows: (string * string) list = [
+    "Build", "Platform.Build"
+    "Classification", "Platform.Classification"
+    "DataSubject", "Platform.DataSubject"
+    "ReportingDocx", "Reporting.Docx"
+    "ReportingXlsx", "Reporting.Xlsx"
+    "ReportingHtmlPdf", "Reporting.HtmlPdf"
+    "OpenXmlSpreadsheet", "OpenXml.Spreadsheet"
+    "SvgRasterizerSkia", "OpenXml.SvgRasterizer.Skia"
+    "CompanionsIsolation", "Companions.Isolation"
+    "CloudParity", "Cloud.Parity"
+    "RemotingAnalyzers", "Remoting.Analyzers"
+    "AIEvaluation", "AI.Evaluation"
+    "WireTests", "AI.Wire"
+    "WireConformance", "AI.Wire.Conformance"
+    "FuaranCoResolution", "FuaranOneVersionPerFamily"
+    "FuaranCoBuild", "FuaranPublishedConsumerBuild"
+    "FuaranReferences", "FuaranRuntimeBinding"
+    "UploadResults", "BlobResultsChecked"
+    "NavRoleFinding", "DeprecatedNavGroupFallback"
+    "Fable", "ClientTier"
+    "WireFable", "AI.Wire.Fable"
+    "WireConformanceFable", "AI.Wire.Conformance.Fable"
+]
+
+/// A row's current name: `name` itself unless `renamedRows` renamed it.
+let currentRowName (name: string) =
+    renamedRows
+    |> List.tryFind (fst >> (=) name)
+    |> Option.map snd
+    |> Option.defaultValue name
+
 /// One section's members read from `e`. A lane's `body` written before it
 /// carried its own `runs` folded every green run the lane counted, so it
-/// reads the lane's count.
+/// reads the lane's count. A row is read under its current name
+/// (`currentRowName`); where the section holds a row under both its old and
+/// its current name, the current name's figure is kept.
 let private parseSection (e: Text.Json.JsonElement) : TimingsSection =
     let prop (name: string) =
         match e.TryGetProperty name with
@@ -1767,14 +2251,18 @@ let private parseSection (e: Text.Json.JsonElement) : TimingsSection =
                         | _ -> None
                 }
         ]
-        Rows = [
-            for name, v in entries "rows" ->
-                name,
-                {
-                    RowTiming.Median = v.GetProperty("median").GetDouble()
-                    Runs = v.GetProperty("runs").GetInt32()
-                }
-        ]
+        Rows =
+            [
+                for name, v in entries "rows" ->
+                    name,
+                    {
+                        RowTiming.Median = v.GetProperty("median").GetDouble()
+                        Runs = v.GetProperty("runs").GetInt32()
+                    }
+            ]
+            |> List.sortBy (fun (name, _) -> currentRowName name <> name)
+            |> List.map (fun (name, timing) -> currentRowName name, timing)
+            |> List.distinctBy fst
         FoldedAt =
             match e.TryGetProperty "foldedAt" with
             | true, v -> Some(v.GetString())

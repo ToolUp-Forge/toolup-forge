@@ -178,6 +178,66 @@ let groupLinesOf (groups: SdkManifest.VersionGroup list) (projects: (string * st
             |> Set.ofSeq
     })
 
+// ─── Release notes ───────────────────────────────────────────────────
+
+/// Where each change's release note is written: one file per note, so two
+/// changes that each write one share no file. `release-notes/README.md`
+/// states the format.
+[<Literal>]
+let ReleaseNotesFolder = "release-notes"
+
+/// One note: the file that holds it, and its line.
+type ReleaseNote = { Path: string; Line: string }
+
+/// Whether `path` (repo-relative, forward slashes) is a note: a file directly
+/// in the folder, other than the README that states the format.
+let isReleaseNote (path: string) : bool =
+    match path.Split '/' with
+    | [| ReleaseNotesFolder; file |] -> file <> "README.md"
+    | _ -> false
+
+let private noteLine =
+    RegularExpressions.Regex @"^- [\w.-]+ \([^()]+\): (breaking|additive|none)\b.* — .+$"
+
+/// The note in the file at `path`, or why the file is not one: a note is a
+/// `.md` file holding exactly one line, of the README's form.
+let parseReleaseNote (path: string) (text: string) : Result<ReleaseNote, string> =
+    let lines =
+        text.Split '\n'
+        |> Array.map _.TrimEnd()
+        |> Array.filter (String.IsNullOrWhiteSpace >> not)
+
+    match lines with
+    | _ when not (path.EndsWith(".md", StringComparison.Ordinal)) ->
+        Error(sprintf "%s is not a `.md` file; `%s/` holds release notes only" path ReleaseNotesFolder)
+    | [| line |] when noteLine.IsMatch line -> Ok { Path = path; Line = line }
+    | _ ->
+        Error(
+            sprintf
+                "%s does not hold exactly one line of the form `- <phase> (<version>): <breaking|additive|none> — <one sentence>`"
+                path
+        )
+
+/// The notes in the order a section lists them: by the number the file name
+/// starts with, then by name, a name with no number last. The order is a
+/// function of the names alone, so a shallow clone, a merge commit and an
+/// uncommitted note all render as the tag does; the order the notes landed in
+/// is not one.
+let orderReleaseNotes (notes: ReleaseNote list) : ReleaseNote list =
+    notes
+    |> List.sortBy (fun n ->
+        let file = n.Path.Substring(n.Path.LastIndexOf '/' + 1)
+
+        match file |> Seq.takeWhile Char.IsAsciiDigit |> Seq.toArray |> String with
+        | "" -> true, 0I, file
+        | digits -> false, bigint.Parse digits, file)
+
+/// The notes `here` that `since` did not already carry: what an interval
+/// adds. A note is the same one only while its file and its line both are, so
+/// a file name used again after its release folded is a new note.
+let releaseNotesAdded (since: ReleaseNote list) (here: ReleaseNote list) : ReleaseNote list =
+    here |> List.filter (fun n -> not (List.contains n since)) |> orderReleaseNotes
+
 /// One section's worth of data. `Tag = None` is the draft at the top —
 /// the declared version's movement since the newest tag, over the
 /// WORKING tree's baselines — and carries no date by construction.
@@ -193,6 +253,9 @@ type Release = {
     Surface: Surface
     /// Repo-relative, forward-slash paths under `docs/migrations/`.
     MigrationDocs: string list
+    /// The notes the release's changes wrote, in the order they are listed;
+    /// empty for a release from before one file held each.
+    Notes: ReleaseNote list
     /// The version lines the release shipped, from the `version-groups.json`
     /// it carried; empty for a release from before version groups, whose
     /// section renders as one line.
@@ -211,6 +274,22 @@ let defaultLimits = {
     ChangedPerPackage = 50
     RemovedPerPackage = 50
 }
+
+// ─── Tags that are not releases ──────────────────────────────────────
+
+/// Tags that were pushed but never published, each with the reason. A tag
+/// is a release only when its packages went out; one the publish workflow
+/// refused is not, and the interval it would have opened belongs to the
+/// next tag, which shipped that content. Append here when a tag is refused
+/// at publish and never re-run.
+let withdrawnTags: (string * string) list = [
+    "v0.33.1", "refused at publish by the version-bump check; its content shipped as 0.34.0"
+]
+
+/// The release line with every withdrawn tag removed, order kept.
+let publishedTags (withdrawn: (string * string) list) (tags: (string * 'version) list) : (string * 'version) list =
+    let skip = withdrawn |> List.map fst |> Set.ofList
+    tags |> List.filter (fun (tag, _) -> not (skip.Contains tag))
 
 // ─── Migration-doc matching ──────────────────────────────────────────
 
@@ -450,6 +529,14 @@ let renderRelease (limits: Limits) (r: Release) : string =
 
         for d in r.MigrationDocs |> List.sortWith (fun a b -> String.CompareOrdinal(a, b)) do
             sb.Append(docLink d).Append('\n') |> ignore
+
+        sb.Append('\n') |> ignore
+
+    if not (List.isEmpty r.Notes) then
+        sb.Append("Release notes:\n\n") |> ignore
+
+        for n in r.Notes do
+            sb.Append(n.Line).Append('\n') |> ignore
 
         sb.Append('\n') |> ignore
 

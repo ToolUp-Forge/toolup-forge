@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net10.0</TargetFramework>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+    <!-- The knowledge chunk store's tests live beside it and build against its
+         closure. The contract packs it conforms to are SOURCE-LINKED from
+         ToolUp.Platform.Tests (Link=...), so there is one copy of each law; the
+         live arm reads TOOLUP_PGVECTOR_CONNECTION_STRING and is Pending
+         without it. -->
+    <ItemGroup>
+        <Compile Include="..\..\ToolUp.Platform.Tests\TestSupport\AccessContexts.fs" Link="TestSupport\AccessContexts.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\InMemoryBlobStorage.fs" Link="Contracts\InMemoryBlobStorage.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IVectorStoreContract.fs" Link="Contracts\IVectorStoreContract.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IVectorStoreBatchContract.fs" Link="Contracts\IVectorStoreBatchContract.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\ISparseIndexContract.fs" Link="Contracts\ISparseIndexContract.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\ISparseIndexBatchContract.fs" Link="Contracts\ISparseIndexBatchContract.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\ISparseIndexLifecycleContract.fs" Link="Contracts\ISparseIndexLifecycleContract.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IScoredRetrievalPipelineContract.fs" Link="Contracts\IScoredRetrievalPipelineContract.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IKnowledgeCatalogStoreContract.fs" Link="Contracts\IKnowledgeCatalogStoreContract.fs" />
+        <Compile Include="PostgresKnowledgeChunkStoreTests.fs" />
+        <Compile Include="PostgresQueueAndEmbeddingCacheTests.fs" />
+        <Compile Include="PostgresCatalogAndNarrativeStoreTests.fs" />
+        <Compile Include="KnowledgeStoreMigrationTests.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Support\CompositionProfileDocument.fs" Link="Support\CompositionProfileDocument.fs" />
+        <Compile Include="CompositionProfileBindingTests.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Support\TestRegistrationGuard.fs" Link="Support\TestRegistrationGuard.fs" />
+        <Compile Include="Program.fs" />
+    </ItemGroup>
+    <ItemGroup>
+        <ProjectReference Include="..\..\ToolUp.Platform.Core\ToolUp.Platform.Core.fsproj" />
+        <ProjectReference Include="..\..\ToolUp.Platform.Server\ToolUp.Platform.Server.fsproj" />
+        <ProjectReference Include="..\..\ToolUp.RAG.Server\ToolUp.RAG.Server.fsproj" />
+        <ProjectReference Include="..\..\ToolUp.KnowledgeBase.Core\ToolUp.KnowledgeBase.Core.fsproj" />
+        <ProjectReference Include="..\..\ToolUp.KnowledgeBase.Server\ToolUp.KnowledgeBase.Server.fsproj" />
+        <ProjectReference Include="..\..\FactStores\Postgres\PostgresFactStore.fsproj" />
+        <ProjectReference Include="..\Postgres\ToolUp.KnowledgeStores.Postgres.fsproj" />
+    </ItemGroup>
+    <ItemGroup>
+        <PackageReference Include="FSharp.Core" />
+        <PackageReference Include="Expecto" />
+        <PackageReference Include="Npgsql" />
+    </ItemGroup>
+</Project>

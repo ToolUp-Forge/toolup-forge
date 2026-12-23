@@ -437,3 +437,25 @@ let withCollections (collections: KnowledgeCollections.KnowledgeCollection list)
 let withKnowledgeReads (narrativeKey: string) (collectionIds: string list) (app: ServerApp) : ServerApp =
     app
     |> ServerApp.addServiceConfig (KnowledgeCitableReference.registerReads narrativeKey collectionIds)
+
+/// **Sets** the publication readers a passage of the declared collection
+/// `collectionId` may be cited to; a later call for the same collection replaces
+/// them, and an empty list names none. Each entry names a reader role and the
+/// publishing scope it is read for: a reader the host admits only as a
+/// publication's reader is shown a cited passage of the collection on a page of
+/// that scope when it holds the role, from its identity provider or by a grant
+/// for that scope, and has it withheld otherwise. A user of the application is
+/// judged by the collection's audience, as at every other door. Naming a reader
+/// admits it to no retrieval, listing, opening or search of the collection. The
+/// start is refused when the collection is not declared, is not
+/// `Authenticated`, holds the users' uploads, or names a reader twice or by
+/// something that is not a name (`KnowledgeCitedTo`):
+///
+///     ServerApp.empty
+///     |> ToolUp.KnowledgeBase.Server.AICompose.withCollections collections
+///     |> ToolUp.KnowledgeBase.Server.AICompose.withCitedTo "policies" [
+///         { PublishingScope = boardScopeId; Role = "board-readers" }
+///     ]
+let withCitedTo (collectionId: string) (readers: PublicationReaderGrant list) (app: ServerApp) : ServerApp =
+    app
+    |> ServerApp.addServiceConfig (KnowledgeCitableReference.registerCitedTo collectionId readers)

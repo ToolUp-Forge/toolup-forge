@@ -18,13 +18,13 @@ open ToolUp.Platform.Infra
 open ToolUp.Platform.Config
 open ToolUp.Platform.Compose
 
-// ─── Phase 893 — the keyword index is a composition choice ───────────
+// ─── The keyword index is a composition choice ──────────────────────────
 //
 // `composeRAG` used to construct `InMemoryBM25Index` unconditionally, so a
 // deployment that had moved its dense store to the database still kept its
 // keyword index in one process. What is pinned here:
 //
-//  • unset is the pre-893 composition — the in-process index, resolved from
+//  • unset is the earlier composition — the in-process index, resolved from
 //    DI exactly as before (the byte-identical pin, GP 11);
 //  • `withSparseIndex` registers the supplied index verbatim, and refuses
 //    at composition when an analyzer is composed beside it (the analyzer
@@ -162,12 +162,6 @@ module private Impostor =
             member _.ListScopes() = shared.ListScopes()
             member _.Erase(s, u, p, d) = shared.Erase(s, u, p, d)
 
-let private newHnswStore () =
-    new ToolUp.RAG.VectorStores.Hnsw.HnswVectorStore.HnswVectorStore(
-        InMemoryBlobStorage() :> BlobStorage.IBlobStorage,
-        flushIntervalMs = 60000
-    )
-
 let private newApp () =
     RagOptions.create stubFactory stubProfile constantEmbedder
 
@@ -219,7 +213,7 @@ let private warningText (result: ConfigValidation.ValidationResult) =
     | ConfigValidation.ValidationResult.Warning message -> message
     | other -> failtestf "expected a Warning, got %A" other
 
-// ─── Phase 866 — retrieval scores carry their scale ──────────────────
+// ─── Retrieval scores carry their scale ────────────────────────────────
 //
 // The default composition always builds a keyword index, so every default
 // retrieval is fused by reciprocal rank fusion (k = 60), whose raw scores
@@ -415,10 +409,9 @@ let private externalPipeline () =
         member _.DeleteByScope _ = async { return () }
     }
 
-// ─── Phase 978 — the retrieval pipeline orders once ──────────────────
+// ─── The retrieval pipeline orders once ──────────────────────────────────
 //
-// Phase 866 found three ordering defects that pre-dated it, each pinned red
-// here before the fix: (1) a pool larger than the reranker's batch kept an
+// Three ordering defects, each pinned red here before the fix: (1) a pool larger than the reranker's batch kept an
 // unreranked tail on the fused scale, and the Interleaved merge sorted
 // across the two; (2) the boosts ran BEFORE the reranker, which replaced
 // every score and so discarded them; (3) the Interleaved merge re-sorted
@@ -737,8 +730,305 @@ let private markScenarios: (string * Async<string list>) list =
         "fused-every-bound-degraded", fullyWiredStages true
     ]
 
+// ─── Admission runs inside the pipeline ─────────────────────────────────
+//
+// A caller's audience may admit only part of a shared scope. Chunks it may
+// not read must neither take its result slots nor move the scores of the
+// chunks it may read: the admission laws, over the real in-memory stores in
+// each composition.
+
+let private audienceKey = "audience"
+
+/// Admits the chunks marked open, and nothing else.
+let private openAudience =
+    { new ToolUp.RAG.RetrievalAdmission.IRetrievalAdmission with
+        member _.Admit _ matches =
+            async.Return(matches |> List.filter (fun m -> m.Metadata.TryFind audienceKey = Some "open"))
+    }
+
+/// A vector store and a keyword index that evaluate a `RetrievalFilter`
+/// themselves, as a relational store does in its `WHERE` clause, counting
+/// the searches they answer. `declines` answers `None` to every filtered
+/// search, so the pipeline searches unfiltered; `leaks` ignores the
+/// filter's metadata, as an under-filtering store would.
+type private FilteringStores(declines: bool, leaks: bool) =
+    let vectors =
+        new InMemoryVectorStore(InMemoryBlobStorage() :> BlobStorage.IBlobStorage, flushIntervalMs = 60000)
+        :> IVectorStore
+
+    let keywords =
+        new InMemoryBM25Index(InMemoryBlobStorage() :> BlobStorage.IBlobStorage, flushIntervalMs = 60000)
+        :> ISparseIndex
+
+    let mutable filtered = 0
+    let mutable unfiltered = 0
+
+    let slice (filter: RetrievalFilter) (all: VectorMatch list) (topK: int) =
+        let filter =
+            if leaks then
+                {
+                    filter with
+                        RequiredMetadata = Map.empty
+                }
+            else
+                filter
+
+        all |> List.filter (RetrievalFilter.admits filter) |> List.truncate topK
+
+    let answer (filter: RetrievalFilter) (query: FilteredQuery) (topK: int) = async {
+        if declines then
+            return None
+        else
+            filtered <- filtered + 1
+
+            let! all =
+                match query with
+                | FilteredQuery.Dense vector -> vectors.Search filter.SearchScopes vector 100_000
+                | FilteredQuery.Keyword text -> keywords.Search filter.SearchScopes text 100_000
+
+            return Some(slice filter all topK)
+    }
+
+    member _.Filtered = filtered
+    member _.Unfiltered = unfiltered
+
+    member _.Store =
+        { new IVectorStore with
+            member _.Upsert s c v t = vectors.Upsert s c v t
+
+            member _.Search s q k =
+                unfiltered <- unfiltered + 1
+                vectors.Search s q k
+
+            member _.ListChunks s d = vectors.ListChunks s d
+            member _.DeleteChunk s c = vectors.DeleteChunk s c
+            member _.RestoreChunk s c = vectors.RestoreChunk s c
+            member _.Vacuum s r = vectors.Vacuum s r
+            member _.DeleteByScope s = vectors.DeleteByScope s
+            member _.ListScopes() = vectors.ListScopes()
+            member _.Erase(s, u, p, d) = vectors.Erase(s, u, p, d)
+          interface IFilteredRetrievalStore with
+              member _.SearchFiltered filter query topK = answer filter query topK
+        }
+
+    member _.Index =
+        { new ISparseIndex with
+            member _.Upsert s c t = keywords.Upsert s c t
+
+            member _.Search s q k =
+                unfiltered <- unfiltered + 1
+                keywords.Search s q k
+
+            member _.DeleteByScope s = keywords.DeleteByScope s
+            member _.DeleteChunk s c = keywords.DeleteChunk s c
+            member _.Erase(s, u, p, d) = keywords.Erase(s, u, p, d)
+          interface IFilteredRetrievalStore with
+              member _.SearchFiltered filter query topK = answer filter query topK
+        }
+
+/// The default pipeline over in-memory stores, composed with `admission`.
+let private admittedPipeline
+    (composition: string)
+    (admission: ToolUp.RAG.RetrievalAdmission.IRetrievalAdmission)
+    : IRetrievalPipeline =
+    let store =
+        new InMemoryVectorStore(InMemoryBlobStorage() :> BlobStorage.IBlobStorage, flushIntervalMs = 60000)
+        :> IVectorStore
+
+    let keyword () =
+        new InMemoryBM25Index(InMemoryBlobStorage() :> BlobStorage.IBlobStorage, flushIntervalMs = 60000)
+        :> ISparseIndex
+
+    match composition with
+    | "dense-only" ->
+        new ToolUp.RAG.RetrievalPipeline.RetrievalPipeline(store, lexicalEmbedder, Some admission, options = noBoosts)
+    | "reranked" ->
+        new ToolUp.RAG.RetrievalPipeline.RetrievalPipeline(
+            store,
+            lexicalEmbedder,
+            Some admission,
+            sparseIndex = keyword (),
+            options = {
+                noBoosts with
+                    Reranker = Some stubReranker
+            }
+        )
+    | "pushdown" ->
+        let stores = FilteringStores(false, false)
+
+        new ToolUp.RAG.RetrievalPipeline.RetrievalPipeline(
+            stores.Store,
+            lexicalEmbedder,
+            Some admission,
+            sparseIndex = stores.Index,
+            options = noBoosts
+        )
+    | _ ->
+        new ToolUp.RAG.RetrievalPipeline.RetrievalPipeline(
+            store,
+            lexicalEmbedder,
+            Some admission,
+            sparseIndex = keyword (),
+            options = noBoosts
+        )
+    :> IRetrievalPipeline
+
+/// Five open chunks, and `restricted` closed chunks that each outrank every
+/// open one on both the dense and the keyword ranking. The open chunks are
+/// one length, so the keyword index orders them the same way whatever else
+/// it holds.
+let private admissionSubject (composition: string) (restricted: int) (withRestricted: bool) = async {
+    let pipeline = admittedPipeline composition openAudience
+
+    do!
+        indexAll pipeline [
+            for word in [ "amber"; "birch"; "cedar"; "delta"; "ember" ] do
+                "open-" + word, sprintf "revenue forecast notes %s quarter review" word, [ audienceKey, "open" ]
+            if withRestricted then
+                for i in 1..restricted do
+                    sprintf "closed-%02d" i, "revenue forecast revenue forecast", [ audienceKey, "closed" ]
+        ]
+
+    let subject: IScoredRetrievalPipelineContract.AdmissionSubject = {
+        Retrieval = {
+            Pipeline = pipeline
+            Request = RetrievalRequest.create "revenue forecast" [ teamScope ] 5 Interleaved
+            Access = teamAccess
+        }
+        Admissible = 5
+        IsAdmitted = fun m -> m.Metadata.TryFind audienceKey = Some "open"
+    }
+
+    return subject
+}
+
 let tests =
     testList "Phase 893 — the keyword index is a composition choice" [
+
+        testList "admission runs before the pool is ranked" [
+            IScoredRetrievalPipelineContract.admissionTests "dense-only, 10 closed" (admissionSubject "dense-only" 10)
+            IScoredRetrievalPipelineContract.admissionTests "fused, 10 closed" (admissionSubject "fused" 10)
+            IScoredRetrievalPipelineContract.admissionTests "fused, 40 closed" (admissionSubject "fused" 40)
+            IScoredRetrievalPipelineContract.admissionTests "reranked, 10 closed" (admissionSubject "reranked" 10)
+            IScoredRetrievalPipelineContract.admissionTests
+                "filtered-store pushdown, 10 closed"
+                (admissionSubject "pushdown" 10)
+
+            testCaseAsync "a store that evaluates the filter answers each leg in one search"
+            <| async {
+                let stores = FilteringStores(false, false)
+
+                let pipeline =
+                    new ToolUp.RAG.RetrievalPipeline.RetrievalPipeline(
+                        stores.Store,
+                        lexicalEmbedder,
+                        sparseIndex = stores.Index,
+                        options = noBoosts
+                    )
+                    :> IRetrievalPipeline
+
+                do!
+                    indexAll pipeline [
+                        for i in 1..20 do
+                            sprintf "other-%02d" i, "revenue forecast revenue forecast", [ "dept", "sales" ]
+                        for i in 1..3 do
+                            sprintf "ops-%d" i, sprintf "revenue forecast ops note %d" i, [ "dept", "ops" ]
+                    ]
+
+                let request = {
+                    RetrievalRequest.create "revenue forecast" [ teamScope ] 2 Interleaved with
+                        Filters = Some(Map.ofList [ "dept", "ops" ])
+                }
+
+                let! matches = pipeline.Retrieve request teamAccess
+
+                Expect.hasLength matches 2 "TopK of the filtered slice"
+                Expect.all matches (fun m -> m.ChunkId.StartsWith "ops-") "only the filtered slice"
+                Expect.equal stores.Filtered 2 "one filtered search per leg"
+                Expect.equal stores.Unfiltered 0 "no unfiltered search"
+            }
+
+            testCaseAsync "a store that declines, or under-filters, gives the same result"
+            <| async {
+                let run (declines: bool) (leaks: bool) = async {
+                    let stores = FilteringStores(declines, leaks)
+
+                    let pipeline =
+                        new ToolUp.RAG.RetrievalPipeline.RetrievalPipeline(
+                            stores.Store,
+                            lexicalEmbedder,
+                            Some openAudience,
+                            sparseIndex = stores.Index,
+                            options = noBoosts
+                        )
+                        :> IRetrievalPipeline
+
+                    do!
+                        indexAll pipeline [
+                            for i in 1..12 do
+                                sprintf "closed-%02d" i,
+                                "revenue forecast revenue forecast",
+                                [ audienceKey, "closed"; "dept", "ops" ]
+                            for i in 1..12 do
+                                sprintf "sales-%02d" i,
+                                "revenue forecast revenue forecast",
+                                [ audienceKey, "open"; "dept", "sales" ]
+                            for word in [ "amber"; "birch"; "cedar" ] do
+                                "ops-" + word,
+                                sprintf "revenue forecast notes %s review" word,
+                                [ audienceKey, "open"; "dept", "ops" ]
+                        ]
+
+                    let request = {
+                        RetrievalRequest.create "revenue forecast" [ teamScope ] 3 Interleaved with
+                            Filters = Some(Map.ofList [ "dept", "ops" ])
+                    }
+
+                    let! matches = pipeline.Retrieve request teamAccess
+                    return matches |> List.map (fun m -> m.ChunkId, m.Score)
+                }
+
+                let! pushed = run false false
+                let! declined = run true false
+                let! leaked = run false true
+
+                Expect.equal
+                    (pushed |> List.map fst |> List.sort)
+                    [ "ops-amber"; "ops-birch"; "ops-cedar" ]
+                    "the open ops chunks"
+
+                Expect.equal declined pushed "a declining store gives the pushed-down result"
+                Expect.equal leaked pushed "an under-filtering store gives the pushed-down result"
+            }
+
+            test "the filter's reference semantics" {
+                let filter = {
+                    RetrievalFilter.ofScopes [ teamScope ] with
+                        RequiredMetadata = Map.ofList [ "dept", "ops" ]
+                        AllowedOrigins = Some(Set.ofList [ ChunkOrigin.Document ])
+                }
+
+                let doc = ChunkOrigin.toMetadataValue ChunkOrigin.Document
+                let note = ChunkOrigin.toMetadataValue ChunkOrigin.Note
+
+                for name, m, expected in
+                    [
+                        "inside", rankedMatch "a" [ "dept", "ops"; ChunkMetadata.OriginKey, doc ], true
+                        "no origin stamp", rankedMatch "b" [ "dept", "ops" ], true
+                        "another origin", rankedMatch "c" [ "dept", "ops"; ChunkMetadata.OriginKey, note ], false
+                        "missing key", rankedMatch "d" [ ChunkMetadata.OriginKey, doc ], false
+                        "another value", rankedMatch "e" [ "dept", "sales" ], false
+                        "another scope",
+                        {
+                            rankedMatch "f" [ "dept", "ops" ] with
+                                Scope = Team "t2"
+                        },
+                        false
+                    ] do
+                    Expect.equal (RetrievalFilter.admits filter m) expected name
+
+            }
+        ]
 
         testList "withSparseIndex / withAnalyzedSparseIndex / withoutSparseIndex" [
             test "unset ⇒ the composition still builds InMemoryBM25Index (GP 11)" {
@@ -920,12 +1210,13 @@ let tests =
 
             // The vector half reads the store's DECLARED locality,
             // never its type name.
-            test "a decorator over the HNSW store still warns, naming the composed store" {
-                use hnsw = newHnswStore ()
+            test "a decorator over an in-process store still warns, naming the composed store" {
+                use inner =
+                    new InMemoryVectorStore(InMemoryBlobStorage() :> BlobStorage.IBlobStorage, flushIntervalMs = 60000)
 
                 let message =
                     newApp ()
-                    |> RagOptions.withVectorStore (TracingVectorStore(hnsw) :> IVectorStore)
+                    |> RagOptions.withVectorStore (TracingVectorStore(inner) :> IVectorStore)
                     |> RagOptions.withSparseIndex (externalIndex ())
                     |> replicaVerdict 2
                     |> warningText
@@ -952,29 +1243,13 @@ let tests =
                 Expect.equal verdict ConfigValidation.ValidationResult.Ok "no in-process index is composed"
             }
 
-            test "the shipped stores declare their locality" {
-                use hnsw = newHnswStore ()
-
+            test "the shipped store declares its locality" {
                 use inMemory =
                     new InMemoryVectorStore(InMemoryBlobStorage() :> BlobStorage.IBlobStorage, flushIntervalMs = 60000)
 
-                Expect.isTrue (isInProcessVectorStore (hnsw :> IVectorStore)) "HNSW keeps its graph in the process"
-                Expect.isTrue (isInProcessVectorStore (inMemory :> IVectorStore)) "so does the in-memory store"
-
-                // The I/O-free constructor: nothing here touches a database.
-                use dataSource = Npgsql.NpgsqlDataSource.Create "Host=localhost;Database=unused"
-
-                use pgvector =
-                    new ToolUp.RAG.VectorStores.Pgvector.PgvectorVectorStore.PgvectorVectorStore(
-                        dataSource,
-                        ToolUp.RAG.VectorStores.Pgvector.PgvectorVectorStore.PgvectorOptions.forDimensions 4,
-                        false
-                    )
-
-                Expect.equal
-                    (VectorIndexLocality.declared (pgvector :> IVectorStore))
-                    (Some VectorIndexLocality.Shared)
-                    "every replica searches the one pgvector table"
+                Expect.isTrue
+                    (isInProcessVectorStore (inMemory :> IVectorStore))
+                    "the in-memory store keeps its index in the process"
 
                 Expect.equal
                     (VectorIndexLocality.declared (TracingVectorStore(externalVectorStore ()) :> IVectorStore))
@@ -1018,26 +1293,20 @@ let tests =
                     (Some VectorIndexLocality.InProcess)
                     "BM25 keeps its postings in the process"
 
-                // The I/O-free constructor: nothing here touches a database.
-                use dataSource = Npgsql.NpgsqlDataSource.Create "Host=localhost;Database=unused"
+                let inner = externalIndex ()
 
-                use postgresIndex =
-                    new ToolUp.SparseIndices.Postgres.PostgresFullTextIndex.PostgresFullTextIndex(
-                        dataSource,
-                        ToolUp.SparseIndices.Postgres.PostgresFullTextIndex.PostgresFullTextOptions.defaults,
-                        "simple",
-                        false,
-                        None
-                    )
+                let shared =
+                    { new ISparseIndex with
+                        member _.Upsert s c x = inner.Upsert s c x
+                        member _.Search s q k = inner.Search s q k
+                        member _.DeleteByScope s = inner.DeleteByScope s
+                        member _.DeleteChunk s c = inner.DeleteChunk s c
+                        member _.Erase(s, u, p, d) = inner.Erase(s, u, p, d)
+                      interface ISparseIndexLocality with
+                          member _.IndexLocality = Some VectorIndexLocality.Shared
+                    }
 
-                let postgres = postgresIndex :> ISparseIndex
-
-                Expect.equal
-                    (SparseIndexLocality.declared postgres)
-                    (Some VectorIndexLocality.Shared)
-                    "every replica searches the one full-text table"
-
-                Expect.isFalse (isInProcessSparseIndex postgres) "so it never trips the warning"
+                Expect.isFalse (isInProcessSparseIndex shared) "an index every replica searches never trips the warning"
 
                 Expect.equal
                     (SparseIndexLocality.declared (TracingSparseIndex(externalIndex ()) :> ISparseIndex))
@@ -1167,7 +1436,8 @@ let tests =
 
             testAsync "a summary does not outrank a far better chunk" {
                 // `a` leads both lists; the summary trails both. Raw fused
-                // scores top out at 2/61, so before Phase 866 the +0.10
+                // scores top out at 2/61, so before the fused pool was
+                // normalised the +0.10
                 // summary boost alone lifted `s` over everything.
                 let a = rankedMatch "a" []
                 let fillers = [ for i in 1..8 -> rankedMatch (sprintf "f%d" i) [] ]

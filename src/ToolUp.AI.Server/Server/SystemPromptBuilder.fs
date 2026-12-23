@@ -249,7 +249,8 @@ module PromptContribution =
     /// Run `builder` over `context` and read what it contributed. The
     /// context's three side-data cells are the builder contract; this is
     /// the one place they are read, so the turn holds a value, not cells.
-    /// No builder contributes nothing.
+    /// The typed grounding a retrieving builder reports beside them is read
+    /// by `PromptGrounding.reported`. No builder contributes nothing.
     let collect (builder: SystemPromptBuilder option) (context: PromptContext) : Async<PromptContribution> = async {
         let! text =
             match builder with
@@ -263,6 +264,70 @@ module PromptContribution =
             PlannedAnswerId = context.PlannedAnswerId.Value
         }
     }
+
+/// The typed record of what retrieving builders grounded one turn's prompt
+/// on: the facts they pushed, each with its disclosure verdict and scope,
+/// and the passages they wrote, each with its admission verdict. The
+/// prompt text stays the builders' `string`; this is the half a string
+/// cannot carry, and the half the turn's `ModelInput` is assembled from.
+type PromptGrounding = {
+    /// The facts pushed into the prompt.
+    Facts: DisclosedFact list
+    /// The retrieved passages written into the prompt.
+    Passages: PassageVerdict list
+}
+
+module PromptGrounding =
+
+    /// Nothing reported.
+    let empty: PromptGrounding = { Facts = []; Passages = [] }
+
+    // A turn's grounding rides beside its context's `RetrievedSources`
+    // cell, which every turn allocates fresh and every builder of the
+    // turn shares, so it lives exactly as long as that cell and is never
+    // seen by another turn. Keyed to the cell rather than to the context
+    // record so a builder that copies the context still reports into the
+    // same turn.
+    let private cells =
+        System.Runtime.CompilerServices.ConditionalWeakTable<RetrievedSource list ref, PromptGrounding ref>()
+
+    /// Record `grounding` for the turn `context` belongs to, after
+    /// whatever earlier builders of the turn reported.
+    let report (context: PromptContext) (grounding: PromptGrounding) : unit =
+        let cell = cells.GetValue(context.RetrievedSources, (fun _ -> ref empty))
+
+        lock cell (fun () ->
+            cell.Value <- {
+                Facts = cell.Value.Facts @ grounding.Facts
+                Passages = cell.Value.Passages @ grounding.Passages
+            })
+
+    /// What the builders of the turn `context` belongs to reported.
+    let reported (context: PromptContext) : PromptGrounding =
+        match cells.TryGetValue context.RetrievedSources with
+        | true, cell -> lock cell (fun () -> cell.Value)
+        | _ -> empty
+
+    /// The turn's model input: the composed prompt verbatim as one block,
+    /// so rendering reproduces it byte for byte; every reported fact
+    /// through `ModelInput.addFact`; and every reported passage through
+    /// `ModelInput.tryAddChunk` against `scope`, the scope the turn's
+    /// request resolved to. The first refusal refuses the whole value: the
+    /// composed prompt may carry the refused passage's text, so nothing of
+    /// the turn may reach a provider.
+    let modelInput
+        (scope: ResolvedScope)
+        (contribution: PromptContribution)
+        (grounding: PromptGrounding)
+        : Result<ModelInput, string> =
+        let withFacts =
+            grounding.Facts
+            |> List.fold
+                (fun acc fact -> acc |> Result.bind (ModelInput.addFact fact))
+                (Ok(ModelInput.ofSystemPrompt "SystemPromptBuilder" contribution.SystemPrompt []))
+
+        grounding.Passages
+        |> List.fold (fun acc passage -> acc |> Result.bind (ModelInput.tryAddChunk scope passage)) withFacts
 
 /// The agent loop's limits. Every field defaults to the value the loop has
 /// always used (`AgentLoopLimits.defaults`); a deployment that needs other

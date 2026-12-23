@@ -7,45 +7,42 @@ open Fable.Core
 open Fable.Core.JsInterop
 open ToolUp.Platform
 
-// ─── Phase 9j / Phase 13a — client-side request-header seam ──────────
+// ─── Client-side request-header seam ─────────────────────────────────
 //
 // This module owns the SINGLE place the client attaches per-request
 // dynamic headers. `installRequestGuard` wraps both `window.fetch`
-// (ToolUp.Remoting's default transport since Phase 855, its batch
-// envelopes, streaming, and the AI client-tool-result / cancel /
-// audit-beacon POSTs) AND the `XMLHttpRequest` transport (the Remoting
-// opt-out, `Http.useTransport Http.Transport.Xhr`), reading the live
-// caches at *send* time. On the `fetch` path the headers are set on the
-// request's own `Headers` object — no prototype patch is involved; the
+// (ToolUp.Remoting's default transport, its batch envelopes, streaming,
+// and the AI client-tool-result / cancel / audit-beacon POSTs) AND the
+// `XMLHttpRequest` transport (the Remoting opt-out,
+// `Http.useTransport Http.Transport.Xhr`), reading the live caches at
+// *send* time. On the `fetch` path the headers are set on the request's
+// own `Headers` object — no prototype patch is involved; the
 // `XMLHttpRequest.prototype` wrap below serves only the XHR opt-out. It is
 // therefore correct no matter how — or whether — the calling proxy or
 // closure was constructed.
 //
-// It replaced the old `UserSession.withRequestHeaders` splice:
-// `Remoting.withCustomHeader` freezes its header list at proxy-build
-// time, so any module-level proxy built before sign-in / before the
-// async CSRF prefetch resolved silently lost BOTH the identity header
-// and the CSRF header (401 / 403 under `DefaultSecurityHardening`).
-//
-// Phase 13a: `installRequestGuard` now takes the seam getters
-// (`identityGetter`, `apiOriginGetter`) as explicit parameters rather
-// than reading from module-level mutables. The CSRF token cache stays
-// here (it's a fetch-result cache, not a registry) and is read via
-// the local `tokenOrEmpty` helper. The caller (`SDK.Client.program`)
-// composes the identity getter from
-// `UserSession.identityHeaderPairs` + `config.RequestSeam.HeaderProviders`
-// and supplies the api-origin getter from `config.RequestSeam.ApiOrigin`.
+// The seam getters (`identityGetter`, `apiOriginGetter`) are explicit
+// parameters. The caller (`SDK.Client.program`) composes the identity
+// getter from `UserSession.identityHeaderPairs` +
+// `config.RequestSeam.HeaderProviders` and supplies the api-origin getter
+// from `config.RequestSeam.ApiOrigin`. The CSRF token is a fetch-result
+// cache held by a `TokenSource`, not a registry.
 //
 //  * Identity (`Authorization` / `X-User-Id`) is attached on every
 //    eligible request, GET included (reads are authenticated too).
 //  * `X-CSRF-Token` is attached only on state-changing methods, and
 //    only when the deployment declares an authenticated surface
 //    (`csrfEnabled` — passed in from `ClientConfig.requiresAnyAuth`).
-//    Anonymous-only deployments skip the entire CSRF branch: the
-//    server doesn't mount `/api/csrf-token`, anonymous-admitting
-//    routes are exempt from `CsrfMiddleware` validation, and the
-//    `notoken` console warn that would otherwise fire on every
-//    state-changing call is suppressed.
+//    Anonymous-only deployments skip the entire CSRF branch: they never
+//    ask for a token, anonymous-admitting routes are exempt from
+//    `CsrfMiddleware` validation, and no `notoken` warning fires.
+//  * The token endpoint answers in one of three ways, and the guard
+//    tells them apart: a token (attached); `204 No Content`, which says
+//    tokens are not in use on this deployment (`NoSecurityHardening`:
+//    nothing attached, nothing logged); or anything else — a 404 from an
+//    older server, a 503, a network failure, an unreadable body — which
+//    keeps the `notoken` warning, because a hardened server will refuse
+//    the call.
 //  * Eligibility: path starts with `/api/` AND origin is same-origin
 //    OR the explicitly-configured API origin. A `/api/`-looking
 //    request to an excluded origin emits a one-time `console.warn`
@@ -53,129 +50,140 @@ open ToolUp.Platform
 //  * Headers are added only when absent; the original transport is
 //    always invoked; never throws; idempotent via sentinels.
 //
-// Zero-impact under `NoSecurityHardening`: the `/api/csrf-token` route
-// is unmounted, the cache stays `None`, no `X-CSRF-Token` is added,
-// and the identity pairs are exactly what the old splice sent (GP 13).
-//
 /// Header the server's `CsrfMiddleware` validates.
 [<Literal>]
 let HeaderName = "X-CSRF-Token"
 
-/// Sanctioned process-singleton state for the request-guard concern —
-/// this module's ONE ambient mutable (see `state` below). These are
-/// process-singleton caches / sentinels, not registry-style mutables —
-/// `setIdentityProvider` and `setApiOrigin` (the legacy registry
-/// seams) have been replaced by parameters on `installRequestGuard`.
-/// Phase 496 consolidated the previous three scattered module-level
-/// mutables into this record.
-type private CsrfClientState = {
-    /// Fetch-result cache: the per-session CSRF token, if the startup
-    /// pre-fetch (or a later `ensure`) succeeded.
-    CachedToken: string option
-    /// Shared in-flight Promise so multiple `ensure()` callers share
-    /// one `/api/csrf-token` round-trip (a JS promise is multicast).
-    InFlight: JS.Promise<string> option
-    /// One-time-install sentinel for the XHR / fetch wrappers.
-    GuardInstalled: bool
-}
-
-let mutable private state = {
-    CachedToken = None
-    InFlight = None
-    GuardInstalled = false
-}
-
-/// The cached token, if the startup pre-fetch succeeded.
-let currentToken () : string option = state.CachedToken
-
-/// Header pairs to splice into `Remoting.withCustomHeader`. Empty
-/// until/unless a token has been fetched.
-let headerPairs () : (string * string) list =
-    match state.CachedToken with
-    | Some t -> [ HeaderName, t ]
-    | None -> []
+/// What the token endpoint said.
+type internal TokenAnswer =
+    /// A token to echo on state-changing calls.
+    | Issued of token: string
+    /// `204 No Content`: tokens are not in use on this deployment.
+    | NotInUse
+    /// Anything else: a non-success status, a network failure, or a body
+    /// that carries no token. A hardened server will refuse the call.
+    | Unavailable
 
 [<Emit("JSON.parse($0)")>]
 let private jsonParse (s: string) : obj = jsNative
 
-// Same-origin GET so the ASP.NET session cookie rides along. Resolves
-// to the JSON body string on 2xx, or `null` on any non-OK / network
-// failure (then the cache simply stays None — fail-safe).
-[<Emit("fetch('/api/csrf-token', { credentials: 'same-origin', headers: { 'Accept': 'application/json' } }).then(function(r){ return r.ok ? r.text() : null; }).catch(function(){ return null; })")>]
-let private fetchTokenRaw () : JS.Promise<string> = jsNative
-
-let private cache (raw: string) : unit =
-    try
-        if not (isNull (box raw)) && raw <> "" then
-            match (jsonParse raw)?Token with
-            | null -> ()
+/// Read the endpoint's answer from its status and body. Status `0` stands
+/// for a network failure (no answer at all).
+let internal readAnswer (status: int) (body: string) : TokenAnswer =
+    if status = 204 then
+        NotInUse
+    elif status >= 200 && status < 300 && not (isNull (box body)) && body <> "" then
+        try
+            match (jsonParse body)?Token with
+            | null -> Unavailable
             | t ->
                 let s = string t
 
-                if not (System.String.IsNullOrEmpty s) then
-                    state <- { state with CachedToken = Some s }
-    with _ ->
-        ()
-
-// One shared in-flight fetch (`state.InFlight`). A JS promise is
-// multicast, so the eager `prefetch` warm-up and a later awaited
-// `ensure` resolve from the same single `/api/csrf-token` round-trip.
-let private fetchOnce () : JS.Promise<string> =
-    match state.InFlight with
-    | Some p -> p
-    | None ->
-        let p = fetchTokenRaw ()
-        state <- { state with InFlight = Some p }
-        p
-
-/// Await the per-session CSRF token fetch. Completes once the token is
-/// cached or the fetch has definitively failed (cache then stays `None`
-/// and no header is attached — the `NoSecurityHardening` default is
-/// unchanged). Safe to await from several boot loaders; they share one
-/// round-trip. Never throws.
-let ensure () : Async<unit> = async {
-    if Option.isNone state.CachedToken then
-        try
-            let! raw = fetchOnce () |> Async.AwaitPromise
-            cache raw
+                if System.String.IsNullOrEmpty s then
+                    Unavailable
+                else
+                    Issued s
         with _ ->
-            ()
-}
+            Unavailable
+    else
+        Unavailable
 
-let private tokenOrEmpty () : string =
-    match state.CachedToken with
-    | Some t -> t
-    | None -> ""
+// Same-origin GET so the cookie rides along. Resolves to
+// `[status, body]`; a network failure resolves to `[0, null]`. Never
+// rejects.
+[<Emit("fetch('/api/csrf-token', { credentials: 'same-origin', headers: { 'Accept': 'application/json' } }).then(function(r){ return r.text().then(function(t){ return [r.status, t]; }, function(){ return [r.status, null]; }); }).catch(function(){ return [0, null]; })")>]
+let internal fetchTokenRaw () : JS.Promise<int * string> = jsNative
 
-/// JS-awaitable view of `ensure ()` for the request-guard's fetch
-/// branch: resolves (never rejects — `ensure` swallows) once the
-/// shared token fetch has completed and the cache is populated,
-/// returning the token or "". Multicast like `ensure` itself — the
-/// boot prefetch and any guard-side wait share one round-trip.
-let private ensureTokenForGuard () : JS.Promise<string> =
-    Async.StartAsPromise(
-        async {
-            do! ensure ()
-            return tokenOrEmpty ()
-        }
-    )
+/// The token cache for one page: one shared round-trip to the token
+/// endpoint, and what it answered. A JS promise is multicast, so the eager
+/// prefetch and every later `Ensure` resolve from the same single request.
+/// The answer lives as long as the page; a reload asks again.
+type internal TokenSource(fetchRaw: unit -> JS.Promise<int * string>) =
+    let mutable answer: TokenAnswer option = None
+    let mutable inFlight: JS.Promise<int * string> option = None
+
+    let fetchOnce () =
+        match inFlight with
+        | Some p -> p
+        | None ->
+            let p = fetchRaw ()
+            inFlight <- Some p
+            p
+
+    /// The cached token, if the endpoint issued one.
+    member _.Token: string option =
+        match answer with
+        | Some(Issued t) -> Some t
+        | _ -> None
+
+    /// True once the endpoint has said tokens are not in use here.
+    member _.NotInUse: bool = answer = Some NotInUse
+
+    /// Await the shared fetch. Completes once it has answered or failed;
+    /// a failure leaves the cache empty. Never throws.
+    member _.Ensure() : Async<unit> = async {
+        match answer with
+        | Some(Issued _)
+        | Some NotInUse -> ()
+        | _ ->
+            try
+                let! status, body = fetchOnce () |> Async.AwaitPromise
+                answer <- Some(readAnswer status body)
+            with _ ->
+                ()
+    }
+
+    /// `Ensure` as a promise that never rejects, for the guard's wait.
+    member this.EnsureForGuard() : JS.Promise<string> =
+        Async.StartAsPromise(
+            async {
+                do! this.Ensure()
+                return Option.defaultValue "" this.Token
+            }
+        )
+
+/// Sanctioned process-singleton state for the request-guard concern —
+/// this module's ambient mutables: the page's token source, and the
+/// one-time-install sentinel for the XHR / fetch wrappers.
+let private source = TokenSource fetchTokenRaw
+
+let mutable private guardInstalled = false
+
+/// The cached token, if the startup pre-fetch succeeded.
+let currentToken () : string option = source.Token
+
+/// Header pairs to splice into `Remoting.withCustomHeader`. Empty
+/// until/unless a token has been fetched.
+let headerPairs () : (string * string) list =
+    match source.Token with
+    | Some t -> [ HeaderName, t ]
+    | None -> []
+
+/// Await the token fetch. Completes once the token is cached, the server
+/// has said tokens are not in use, or the fetch has definitively failed
+/// (no header is attached then). Safe to await from several boot loaders;
+/// they share one round-trip. Never throws.
+let ensure () : Async<unit> = source.Ensure()
 
 // One-time wrap of `XMLHttpRequest.prototype.{open,send,setRequestHeader}`
-// and `window.fetch`. $0 = CSRF-token getter, $1 = identity-pairs getter
-// (`[[k,v],...]`), $2 = configured-API-origin getter ("" = unset),
-// $3 = per-request correlation-id getter (returns fresh string per call),
-// $4 = warnOnce sink callback (called as `sink(kind, message)` on the
-// first occurrence of each kind — A6 routes these through F#-side
-// AuthDiagnostics + Logger), $5 = csrfEnabled boolean (false in
-// anonymous-only deployments — short-circuits the state-changing
-// branch so no token attempt is made and no `notoken` warn fires),
-// $6 = ensure-token awaitable (returns the shared in-flight token
-// fetch as a Promise — the fetch branch awaits it up to 2s before a
-// state-changing dispatch when the cache is still empty).
+// and `fetch` on the host (`window` in a browser). $0 = the host,
+// $1 = CSRF-token getter, $2 = identity-pairs getter (`[[k,v],...]`),
+// $3 = configured-API-origin getter ("" = unset), $4 = per-request
+// correlation-id getter (returns fresh string per call), $5 = warnOnce
+// sink callback (called as `sink(kind, message)` on the first occurrence
+// of each kind — routed through F#-side AuthDiagnostics + Logger),
+// $6 = csrfEnabled boolean (false in anonymous-only deployments —
+// short-circuits the state-changing branch so no token attempt is made
+// and no `notoken` warn fires), $7 = ensure-token awaitable (returns the
+// shared in-flight token fetch as a Promise — both paths await it up to
+// 2s before a state-changing dispatch when the cache is still empty),
+// $8 = not-in-use getter (true once the server has answered 204: no
+// token is attached, nothing is awaited, nothing is logged).
 // Reads the getters at send time, so it is correct regardless of when
 // the calling proxy/closure was built. Never throws; the original
 // transport is always invoked; idempotent via sentinels.
-[<Emit("""(function(getTok, getIdent, getApiOrigin, getCorrId, warnOnceSink, csrfEnabled, getEnsure){
+[<Emit("""(function(host, getTok, getIdent, getApiOrigin, getCorrId, warnOnceSink, csrfEnabled, getEnsure, getNotInUse){
+  if (!host) { return; }
   var WARNED = {};
   function warnOnce(k, msg){
     if (!WARNED[k]) {
@@ -184,13 +192,16 @@ let private ensureTokenForGuard () : JS.Promise<string> =
       try { warnOnceSink(k, msg); } catch(e){}
     }
   }
+  function notInUse(){
+    try { return !!getNotInUse(); } catch(e){ return false; }
+  }
   function eligible(method, urlStr){
     var u;
-    try { u = new URL(String(urlStr), window.location.href); } catch(e){ return null; }
+    try { u = new URL(String(urlStr), host.location.href); } catch(e){ return null; }
     if (u.pathname.indexOf('/api/') !== 0) { return null; }
     var ao = '';
     try { ao = getApiOrigin() || ''; } catch(e){}
-    if (u.origin === window.location.origin || (ao && u.origin === ao)) {
+    if (u.origin === host.location.origin || (ao && u.origin === ao)) {
       return { method: String(method || 'GET').toUpperCase() };
     }
     warnOnce('xorigin', 'request to ' + u.origin + u.pathname + ' is not same-origin and no matching ClientConfig.RequestSeam.ApiOrigin is configured; identity/CSRF headers were NOT attached. If this is a split-origin SPA/API deployment, set ClientConfig.RequestSeam.ApiOrigin from the composition root.');
@@ -203,9 +214,8 @@ let private ensureTokenForGuard () : JS.Promise<string> =
       var k = pairs[i][0], v = pairs[i][1];
       if (k && v != null && !hasHeader(k)) { try { setHeader(k, v); } catch(e){} }
     }
-    // 0.4.1 — x-correlation-id attached to every eligible request so
-    // server-side observability (Giraffe adapter reads the header per
-    // Phase 69b.D) can stitch client -> server traces. Each call to
+    // x-correlation-id attached to every eligible request so server-side
+    // observability can stitch client -> server traces. Each call to
     // getCorrId() returns a fresh value (the SDK default generates a
     // GUID per request; consumers can override via
     // ClientConfig.Composition.RequestSeam.CorrelationIdProvider).
@@ -215,20 +225,31 @@ let private ensureTokenForGuard () : JS.Promise<string> =
       if (corrId) { try { setHeader('x-correlation-id', corrId); } catch(e){} }
     }
     if (ctx.method === 'POST' || ctx.method === 'PUT' || ctx.method === 'PATCH' || ctx.method === 'DELETE') {
-      // csrfEnabled === false in anonymous-only deployments: no
-      // /api/csrf-token route, anonymous-admitting routes are
-      // server-side CSRF-exempt, and the `notoken` warn would
-      // otherwise fire on every state-changing call. Skip both.
+      // csrfEnabled === false in anonymous-only deployments: they never
+      // ask for a token and anonymous-admitting routes are server-side
+      // CSRF-exempt. Skip the token and the warning.
       if (!csrfEnabled) { return; }
       var tok = '';
       try { tok = getTok() || ''; } catch(e){}
+      // A token always goes out when there is one; the server's 204 only
+      // explains its absence.
       if (tok) { if (!hasHeader('X-CSRF-Token')) { try { setHeader('X-CSRF-Token', tok); } catch(e){} } }
-      else { warnOnce('notoken', 'a state-changing /api request was dispatched without a CSRF token. Both the fetch and XHR/Remoting paths wait up to 2s for the shared token fetch before dispatching, so this warning means the token was STILL unavailable after that wait — the /api/csrf-token endpoint is unreachable or slow. If it 403s, a manual retry after the token resolves will succeed.'); }
+      else if (!notInUse()) { warnOnce('notoken', 'a state-changing /api request was dispatched without a CSRF token. Both the fetch and XHR/Remoting paths wait up to 2s for the shared token fetch before dispatching, so this warning means the token was STILL unavailable after that wait — the /api/csrf-token endpoint failed, or is unreachable or slow. If it 403s, a manual retry after the token resolves will succeed.'); }
     }
   }
+  // True when a state-changing dispatch should wait for the shared token
+  // fetch: no token yet, and the server has not said tokens are unused.
+  function shouldWait(ctx){
+    var stateChanging = ctx.method === 'POST' || ctx.method === 'PUT' || ctx.method === 'PATCH' || ctx.method === 'DELETE';
+    if (!csrfEnabled || !stateChanging) { return false; }
+    var tok = '';
+    try { tok = getTok() || ''; } catch(e){}
+    return !tok && !notInUse();
+  }
 
-  if (typeof XMLHttpRequest !== 'undefined' && !XMLHttpRequest.prototype.__toolupReqGuard) {
-    var P = XMLHttpRequest.prototype;
+  var Xhr = host.XMLHttpRequest;
+  if (typeof Xhr !== 'undefined' && Xhr && !Xhr.prototype.__toolupReqGuard) {
+    var P = Xhr.prototype;
     P.__toolupReqGuard = true;
     var rawOpen = P.open;
     var rawSend = P.send;
@@ -254,37 +275,30 @@ let private ensureTokenForGuard () : JS.Promise<string> =
           var self = this;
           var hasHeader = function(k){ return !!(self.__tuSet && self.__tuSet[k.toLowerCase()]); };
           var setHeader = function(k, v){ self.setRequestHeader(k, v); };
-          var stateChanging = ctx.method === 'POST' || ctx.method === 'PUT' || ctx.method === 'PATCH' || ctx.method === 'DELETE';
-          if (csrfEnabled && stateChanging) {
-            var tok = '';
-            try { tok = getTok() || ''; } catch(e){}
-            if (!tok) {
-              // First-dispatch protection for the XHR/Remoting path: the
-              // token cache is empty (a fast click after paint can beat
-              // the boot prefetch). The XHR is open()ed but not yet sent,
-              // so we can DEFER the actual dispatch until the SHARED
-              // in-flight token fetch resolves (multicast — never a second
-              // round-trip), capped at 2s, then apply headers (so the
-              // now-resolved token attaches) and send. Returning from
-              // send() before calling rawSend is valid — setRequestHeader
-              // + send remain legal while the request is still OPENED.
-              // Mirrors the fetch path; previously the XHR path could not
-              // wait and 403'd on the first state-changing call.
-              var waited = null;
-              try { waited = getEnsure(); } catch(e){ waited = null; }
-              if (waited && typeof waited.then === 'function') {
-                var capped = new Promise(function(res){ setTimeout(res, 2000); });
-                var go = function(){
-                  try { applyHeaders(ctx, hasHeader, setHeader); } catch(e){}
-                  rawSend.apply(self, sendArgs);
-                };
-                Promise.race([waited, capped]).then(go, go);
-                return;
-              }
+          if (shouldWait(ctx)) {
+            // First-dispatch protection for the XHR/Remoting path: the
+            // token cache is empty (a fast click after paint can beat
+            // the boot prefetch). The XHR is open()ed but not yet sent,
+            // so we DEFER the actual dispatch until the SHARED in-flight
+            // token fetch resolves (multicast — never a second
+            // round-trip), capped at 2s, then apply headers (so the
+            // now-resolved token attaches) and send. Returning from
+            // send() before calling rawSend is valid — setRequestHeader
+            // + send remain legal while the request is still OPENED.
+            var waited = null;
+            try { waited = getEnsure(); } catch(e){ waited = null; }
+            if (waited && typeof waited.then === 'function') {
+              var capped = new Promise(function(res){ setTimeout(res, 2000); });
+              var go = function(){
+                try { applyHeaders(ctx, hasHeader, setHeader); } catch(e){}
+                rawSend.apply(self, sendArgs);
+              };
+              Promise.race([waited, capped]).then(go, go);
+              return;
             }
           }
-          // Token already present, or not a CSRF-relevant request: apply
-          // headers and dispatch synchronously as before.
+          // Token already present, tokens not in use, or not a
+          // CSRF-relevant request: apply headers and dispatch at once.
           applyHeaders(ctx, hasHeader, setHeader);
         }
       } catch (e) {}
@@ -292,8 +306,8 @@ let private ensureTokenForGuard () : JS.Promise<string> =
     };
   }
 
-  if (typeof window !== 'undefined' && typeof window.fetch === 'function' && !window.fetch.__toolupReqGuard) {
-    var rawFetch = window.fetch;
+  if (typeof host.fetch === 'function' && !host.fetch.__toolupReqGuard) {
+    var rawFetch = host.fetch;
     var wrapped = function(input, init){
       try {
         var isReq = input && typeof input === 'object' && 'url' in input;
@@ -308,23 +322,18 @@ let private ensureTokenForGuard () : JS.Promise<string> =
             var newInit = Object.assign({}, init || {}, { headers: h });
             return rawFetch.call(self, input, newInit);
           };
-          var stateChanging = ctx.method === 'POST' || ctx.method === 'PUT' || ctx.method === 'PATCH' || ctx.method === 'DELETE';
-          if (csrfEnabled && stateChanging) {
-            var tok = '';
-            try { tok = getTok() || ''; } catch(e){}
-            if (!tok) {
-              // First-click protection: the token cache is empty (a
-              // fast click after paint can beat the boot prefetch).
-              // Await the SHARED in-flight token fetch — multicast, so
-              // this never issues a second round-trip — capped at 2s,
-              // then dispatch with whatever resolved. (The XHR branch
-              // above defers its send the same way.)
-              var waited;
-              try { waited = getEnsure(); } catch(e){ waited = null; }
-              if (waited && typeof waited.then === 'function') {
-                var capped = new Promise(function(res){ setTimeout(res, 2000); });
-                return Promise.race([waited, capped]).then(dispatch, dispatch);
-              }
+          if (shouldWait(ctx)) {
+            // First-click protection: the token cache is empty (a fast
+            // click after paint can beat the boot prefetch). Await the
+            // SHARED in-flight token fetch — multicast, so this never
+            // issues a second round-trip — capped at 2s, then dispatch
+            // with whatever resolved. (The XHR branch above defers its
+            // send the same way.)
+            var waited;
+            try { waited = getEnsure(); } catch(e){ waited = null; }
+            if (waited && typeof waited.then === 'function') {
+              var capped = new Promise(function(res){ setTimeout(res, 2000); });
+              return Promise.race([waited, capped]).then(dispatch, dispatch);
             }
           }
           return dispatch();
@@ -333,10 +342,11 @@ let private ensureTokenForGuard () : JS.Promise<string> =
       return rawFetch.apply(this, arguments);
     };
     wrapped.__toolupReqGuard = true;
-    window.fetch = wrapped;
+    host.fetch = wrapped;
   }
-})($0, $1, $2, $3, $4, $5, $6)""")>]
+})($0, $1, $2, $3, $4, $5, $6, $7, $8)""")>]
 let private installGuardJs
+    (host: obj)
     (tokenGetter: unit -> string)
     (identityGetter: unit -> (string * string)[])
     (apiOriginGetter: unit -> string)
@@ -344,8 +354,35 @@ let private installGuardJs
     (warnOnceSink: string -> string -> unit)
     (csrfEnabled: bool)
     (ensureToken: unit -> JS.Promise<string>)
+    (notInUseGetter: unit -> bool)
     : unit =
     jsNative
+
+/// Install the guard on `host` (a `window`-shaped object: `location`,
+/// `fetch`, `XMLHttpRequest`) over `tokens`. `installRequestGuard` calls it
+/// with the page's window and token source.
+let internal installGuardOn
+    (host: obj)
+    (tokens: TokenSource)
+    (identityGetter: unit -> (string * string)[])
+    (apiOriginGetter: unit -> string)
+    (correlationGetter: unit -> string)
+    (warnOnceSink: string -> string -> unit)
+    (csrfEnabled: bool)
+    : unit =
+    installGuardJs
+        host
+        (fun () -> Option.defaultValue "" tokens.Token)
+        identityGetter
+        apiOriginGetter
+        correlationGetter
+        warnOnceSink
+        csrfEnabled
+        tokens.EnsureForGuard
+        (fun () -> tokens.NotInUse)
+
+[<Emit("(typeof window !== 'undefined' ? window : undefined)")>]
+let private pageWindow () : obj = jsNative
 
 /// Install the one-time request-guard — the SINGLE client-side seam
 /// for per-request dynamic headers (identity on every eligible
@@ -353,18 +390,16 @@ let private installGuardJs
 /// both XHR and `fetch`. Reads the live caches at send time, so every
 /// proxy/closure is correct regardless of when it was constructed.
 ///
-/// Phase 13a — `identityGetter` and `apiOriginGetter` are now passed
-/// in by the caller (`SDK.Client.program`) instead of read from
-/// module-level mutables. The composition is:
+/// `identityGetter` and `apiOriginGetter` are passed in by the caller
+/// (`SDK.Client.program`):
 ///   * `identityGetter` = `UserSession.identityHeaderPairs ++
 ///     each provider in config.RequestSeam.HeaderProviders`
 ///   * `apiOriginGetter` = `config.RequestSeam.ApiOrigin >> Option.defaultValue ""`
 ///
 /// `csrfEnabled` short-circuits the state-changing CSRF branch in
 /// anonymous-only deployments (`ClientConfig.requiresAnyAuth = false`).
-/// In that shape the server doesn't mount `/api/csrf-token`,
-/// anonymous-admitting routes are exempt from `CsrfMiddleware`, and
-/// the boot prefetch is already skipped — so the `notoken` console
+/// In that shape the boot prefetch is skipped and anonymous-admitting
+/// routes are exempt from `CsrfMiddleware`, so the `notoken` console
 /// warn would fire on every state-changing call with no actionable
 /// signal. Identity + correlation headers still attach as normal.
 ///
@@ -379,10 +414,10 @@ let installRequestGuard
     (correlationGetter: unit -> string)
     (csrfEnabled: bool)
     : unit =
-    if not state.GuardInstalled then
-        state <- { state with GuardInstalled = true }
+    if not guardInstalled then
+        guardInstalled <- true
 
-        // A6 — the JS `warnOnce` call also fans out to F# AuthDiagnostics
+        // The JS `warnOnce` call also fans out to F# AuthDiagnostics
         // + Logger so structured observability (Datadog forwarder, audit
         // dashboards) sees the same one-time warnings devtools-only
         // operators read in `console.warn`.
@@ -399,14 +434,7 @@ let installRequestGuard
                 ()
 
         try
-            installGuardJs
-                tokenOrEmpty
-                identityGetter
-                apiOriginGetter
-                correlationGetter
-                warnSink
-                csrfEnabled
-                ensureTokenForGuard
+            installGuardOn (pageWindow ()) source identityGetter apiOriginGetter correlationGetter warnSink csrfEnabled
         with _ ->
             ()
 

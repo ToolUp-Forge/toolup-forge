@@ -43,6 +43,7 @@ case ToolUp.Platform BootSealRejected ToolUp.Platform.Compose
 case ToolUp.Platform BootSealUnsealed ToolUp.Platform.Compose
 case ToolUp.Platform BootSealVerified ToolUp.Platform.Compose
 case ToolUp.Platform BootSealVerifiedUnrecorded ToolUp.Platform.Compose
+case ToolUp.Platform Broadcast ToolUp.Platform.Infra
 case ToolUp.Platform BudgetDenied ToolUp.Platform.Infra
 case ToolUp.Platform BudgetExceeded ToolUp.Platform.Compose
 case ToolUp.Platform BudgetExhausted ToolUp.Platform.Compose
@@ -76,6 +77,7 @@ case ToolUp.Platform CitesFact ToolUp.Platform.Infra
 case ToolUp.Platform ClaimsIncomplete ToolUp.Platform.Compose
 case ToolUp.Platform ClaimsUnparseable ToolUp.Platform.Compose
 case ToolUp.Platform ClientCredentialMissing ToolUp.Platform.Infra
+case ToolUp.Platform CloudMetadata ToolUp.Platform.Infra
 case ToolUp.Platform Coalesced ToolUp.Platform.Jobs
 case ToolUp.Platform CompanionComponent ToolUp.Platform.Compose
 case ToolUp.Platform ComparisonNotFound ToolUp.Platform.Jobs
@@ -149,6 +151,7 @@ case ToolUp.Platform Delivered ToolUp.Platform.Jobs
 case ToolUp.Platform Denied ToolUp.Platform.Compose
 case ToolUp.Platform Derived ToolUp.Platform.Compose
 case ToolUp.Platform DerivedFrom ToolUp.Platform.Infra
+case ToolUp.Platform DescribedRoutes ToolUp.Platform.Compose
 case ToolUp.Platform DescriptorSchemaMigration ToolUp.Platform.Compose
 case ToolUp.Platform DescriptorSchemaRejected ToolUp.Platform.Compose
 case ToolUp.Platform DescriptorTooNew ToolUp.Platform.Compose
@@ -191,7 +194,6 @@ case ToolUp.Platform EdgePurgeMetered ToolUp.Platform.Infra
 case ToolUp.Platform EdgePurgeUnmetered ToolUp.Platform.Infra
 case ToolUp.Platform EmptyBatch ToolUp.Platform.Infra
 case ToolUp.Platform EmptyLabel ToolUp.Platform.Infra
-case ToolUp.Platform EnabledHotSwap ToolUp.Platform.Compose
 case ToolUp.Platform Enforced ToolUp.Platform.Compose
 case ToolUp.Platform EnvelopeMalformed ToolUp.Platform.Audit
 case ToolUp.Platform EnvelopePayloadTypeMismatch ToolUp.Platform.Audit
@@ -223,6 +225,7 @@ case ToolUp.Platform FilledSlot ToolUp.Platform.Compose
 case ToolUp.Platform Filter ToolUp.Platform.Infra
 case ToolUp.Platform Fitted ToolUp.Platform.Infra
 case ToolUp.Platform Float ToolUp.Platform.Infra
+case ToolUp.Platform Follow ToolUp.Platform.Compose
 case ToolUp.Platform FontSrc ToolUp.Platform.Scope
 case ToolUp.Platform Forbidden ToolUp.Platform.Infra
 case ToolUp.Platform ForwardedSecureCookie ToolUp.Platform.Compose
@@ -303,11 +306,13 @@ case ToolUp.Platform LedgerHeadRejected ToolUp.Platform.Compose
 case ToolUp.Platform LedgerHeadUnverifiable ToolUp.Platform.Compose
 case ToolUp.Platform LeftOuter ToolUp.Platform.Infra
 case ToolUp.Platform LifecycleOrderUnsatisfiable ToolUp.Platform.Compose
+case ToolUp.Platform LinkLocal ToolUp.Platform.Infra
 case ToolUp.Platform Loaded ToolUp.Platform.Infra
 case ToolUp.Platform Local ToolUp.Platform.Infra
 case ToolUp.Platform LocalUser ToolUp.Platform.Infra
 case ToolUp.Platform LogAndServe ToolUp.Platform.Compose
 case ToolUp.Platform LogSink ToolUp.Platform.Audit
+case ToolUp.Platform Loopback ToolUp.Platform.Infra
 case ToolUp.Platform LowerIsBetter ToolUp.Platform.Infra
 case ToolUp.Platform MajorBump ToolUp.Platform.Compose
 case ToolUp.Platform MalformedArtifact ToolUp.Platform.Jobs
@@ -340,6 +345,7 @@ case ToolUp.Platform MultiImpl ToolUp.Platform.Compose
 case ToolUp.Platform MultiInstance ToolUp.Platform.Compose
 case ToolUp.Platform MultiInstanceSafe ToolUp.Platform.Compose
 case ToolUp.Platform MultiInstanceWith ToolUp.Platform.Compose
+case ToolUp.Platform Multicast ToolUp.Platform.Infra
 case ToolUp.Platform MutationMovesNothing ToolUp.Platform.Compose
 case ToolUp.Platform MutationSubjectMismatch ToolUp.Platform.Compose
 case ToolUp.Platform Named ToolUp.Platform.Infra
@@ -358,7 +364,6 @@ case ToolUp.Platform NoComparableMetrics ToolUp.Platform.Infra
 case ToolUp.Platform NoCredential ToolUp.Platform.Infra
 case ToolUp.Platform NoCurrentArtifact ToolUp.Platform.Infra
 case ToolUp.Platform NoEvidenceChainWalker ToolUp.Platform.Audit
-case ToolUp.Platform NoHotSwap ToolUp.Platform.Compose
 case ToolUp.Platform NoOps ToolUp.Platform.Compose
 case ToolUp.Platform NoReaderComposed ToolUp.Platform.Infra
 case ToolUp.Platform NoRecordedSpec ToolUp.Platform.Jobs
@@ -392,6 +397,7 @@ case ToolUp.Platform OutOfPathDrift ToolUp.Platform.Compose
 case ToolUp.Platform OutsideVocabulary ToolUp.Platform.Compose
 case ToolUp.Platform OverwriteExisting ToolUp.Platform.Compose
 case ToolUp.Platform Page ToolUp.Platform.Infra
+case ToolUp.Platform PassThrough ToolUp.Platform.Compose
 case ToolUp.Platform PatchBump ToolUp.Platform.Compose
 case ToolUp.Platform PayloadConflict ToolUp.Platform.Infra
 case ToolUp.Platform Peer ToolUp.Platform.Infra
@@ -416,6 +422,7 @@ case ToolUp.Platform PreflightSection ToolUp.Platform.Compose
 case ToolUp.Platform PremiumOnly ToolUp.Platform.Config
 case ToolUp.Platform Present ToolUp.Platform.Infra
 case ToolUp.Platform PriorUnreadable ToolUp.Platform.Jobs
+case ToolUp.Platform PrivateNetwork ToolUp.Platform.Infra
 case ToolUp.Platform ProcessLocal ToolUp.Platform.Compose
 case ToolUp.Platform Profile ToolUp.Platform.Compose
 case ToolUp.Platform ProvenanceAttachmentNode ToolUp.Platform.Infra
@@ -426,6 +433,7 @@ case ToolUp.Platform ProviderNotFound ToolUp.Platform.Infra
 case ToolUp.Platform ProviderRefused ToolUp.Platform.Infra
 case ToolUp.Platform ProviderRejected ToolUp.Platform.Infra
 case ToolUp.Platform ProvidesFacet ToolUp.Platform.Compose
+case ToolUp.Platform Public ToolUp.Platform.Infra
 case ToolUp.Platform PublishFailed ToolUp.Platform.Compose
 case ToolUp.Platform PublishSucceeded ToolUp.Platform.Compose
 case ToolUp.Platform PurgeEventualUnbounded ToolUp.Platform.Infra
@@ -470,6 +478,7 @@ case ToolUp.Platform RequireForIsolatingBackends ToolUp.Platform.Infra
 case ToolUp.Platform Required ToolUp.Platform.Infra
 case ToolUp.Platform RequirementCycle ToolUp.Platform.Compose
 case ToolUp.Platform Resample ToolUp.Platform.Infra
+case ToolUp.Platform Reserved ToolUp.Platform.Infra
 case ToolUp.Platform ReservedParameter ToolUp.Platform.Infra
 case ToolUp.Platform Resolved ToolUp.Platform.Infra
 case ToolUp.Platform ResolverMissing ToolUp.Platform.Infra
@@ -521,6 +530,7 @@ case ToolUp.Platform Service ToolUp.Platform.Compose
 case ToolUp.Platform ServiceAccountPrincipal ToolUp.Platform.Compose
 case ToolUp.Platform SessionVerifierUncomposed ToolUp.Platform.Compose
 case ToolUp.Platform ShadowComparison ToolUp.Platform.Jobs
+case ToolUp.Platform SharedAddressSpace ToolUp.Platform.Infra
 case ToolUp.Platform SharedWork ToolUp.Platform.Compose
 case ToolUp.Platform ShellFirst ToolUp.Platform.Infra
 case ToolUp.Platform SignatureInvalid ToolUp.Platform.Infra
@@ -531,6 +541,7 @@ case ToolUp.Platform SingleImpl ToolUp.Platform.Compose
 case ToolUp.Platform SingleInstance ToolUp.Platform.Compose
 case ToolUp.Platform SingleInstanceOnly ToolUp.Platform.Compose
 case ToolUp.Platform SinkNotConfigured ToolUp.Platform.Infra
+case ToolUp.Platform SiteLocal ToolUp.Platform.Infra
 case ToolUp.Platform Skipped ToolUp.Platform.Compose
 case ToolUp.Platform Skipped ToolUp.Platform.Jobs
 case ToolUp.Platform SourceUnavailable ToolUp.Platform.Infra
@@ -596,6 +607,7 @@ case ToolUp.Platform TrainTestWindow ToolUp.Platform.Infra
 case ToolUp.Platform TransientFailure ToolUp.Platform.Jobs
 case ToolUp.Platform TransitionFailed ToolUp.Platform.Jobs
 case ToolUp.Platform TransitionRefused ToolUp.Platform.Infra
+case ToolUp.Platform TransitionTunnel ToolUp.Platform.Infra
 case ToolUp.Platform TriggerRefused ToolUp.Platform.Infra
 case ToolUp.Platform TypeMismatch ToolUp.Platform.Infra
 case ToolUp.Platform Unbudgeted ToolUp.Platform.Compose
@@ -603,11 +615,13 @@ case ToolUp.Platform Unenforced ToolUp.Platform.Compose
 case ToolUp.Platform Unentitled ToolUp.Platform.Compose
 case ToolUp.Platform UnfilledDescriptorHole ToolUp.Platform.Compose
 case ToolUp.Platform UnfilledHoles ToolUp.Platform.Compose
+case ToolUp.Platform UniqueLocal ToolUp.Platform.Infra
 case ToolUp.Platform UnknownArtifact ToolUp.Platform.Infra
 case ToolUp.Platform UnknownColumn ToolUp.Platform.Infra
 case ToolUp.Platform UnknownComponents ToolUp.Platform.Compose
 case ToolUp.Platform UnknownConfigKeyRefusal ToolUp.Platform.Compose
 case ToolUp.Platform UnknownDescriptorVersion ToolUp.Platform.Compose
+case ToolUp.Platform UnknownFamily ToolUp.Platform.Infra
 case ToolUp.Platform UnknownKey ToolUp.Platform.Infra
 case ToolUp.Platform UnknownLine ToolUp.Platform.Infra
 case ToolUp.Platform UnknownWorkerKey ToolUp.Platform.Infra
@@ -619,6 +633,7 @@ case ToolUp.Platform Unreadable ToolUp.Platform.Infra
 case ToolUp.Platform Unresolved ToolUp.Platform.Compose
 case ToolUp.Platform UnresolvedComponent ToolUp.Platform.Compose
 case ToolUp.Platform Unsealed ToolUp.Platform.Compose
+case ToolUp.Platform Unspecified ToolUp.Platform.Infra
 case ToolUp.Platform Unsupported ToolUp.Platform.Jobs
 case ToolUp.Platform UnsupportedImplementation ToolUp.Platform.Compose
 case ToolUp.Platform UpgradeAttention ToolUp.Platform.Compose
@@ -702,6 +717,7 @@ type ToolUp.Platform AccessAttestation ToolUp.Platform.Compose
 type ToolUp.Platform AccessClassification ToolUp.Platform.Compose
 type ToolUp.Platform AdAnalyticsApiHandler ToolUp.Platform.Audit
 type ToolUp.Platform AdUnitConfigApi ToolUp.Platform.Audit
+type ToolUp.Platform AddressClass ToolUp.Platform.Infra
 type ToolUp.Platform AdminMutationApproval ToolUp.Platform.Scope
 type ToolUp.Platform AdminTokenValidator ToolUp.Platform.Scope
 type ToolUp.Platform AgGridCdnCspContributor ToolUp.Platform.Scope
@@ -1081,8 +1097,10 @@ type ToolUp.Platform DeployPlaneDepsValidator ToolUp.Platform.Jobs
 type ToolUp.Platform DeployPlanner ToolUp.Platform.Infra
 type ToolUp.Platform DeployRecords ToolUp.Platform.Infra
 type ToolUp.Platform DeploymentReadinessReport ToolUp.Platform.Compose
+type ToolUp.Platform DeploymentTranslations ToolUp.Platform.Compose
 type ToolUp.Platform DeploymentVerificationEvidence ToolUp.Platform.Compose
 type ToolUp.Platform DeploymentVerificationReport ToolUp.Platform.Compose
+type ToolUp.Platform DescribedHandler ToolUp.Platform.Compose
 type ToolUp.Platform DescriptorError ToolUp.Platform.Compose
 type ToolUp.Platform DescriptorHole ToolUp.Platform.Compose
 type ToolUp.Platform DescriptorMigrationError ToolUp.Platform.Compose
@@ -1138,6 +1156,7 @@ type ToolUp.Platform EgressGate ToolUp.Platform.Audit
 type ToolUp.Platform EgressIntegrity ToolUp.Platform.Compose
 type ToolUp.Platform EgressLabelContext ToolUp.Platform.Compose
 type ToolUp.Platform EgressPolicyHandler ToolUp.Platform.Compose
+type ToolUp.Platform EgressRedirects ToolUp.Platform.Compose
 type ToolUp.Platform EgressRouteContext ToolUp.Platform.Compose
 type ToolUp.Platform EmbeddingProviderEnv ToolUp.Platform.Config
 type ToolUp.Platform EncryptedBlobStorage ToolUp.Platform.Infra
@@ -1322,7 +1341,6 @@ type ToolUp.Platform HostingControlState ToolUp.Platform.Compose
 type ToolUp.Platform HostingObservation ToolUp.Platform.Compose
 type ToolUp.Platform HostingRow ToolUp.Platform.Compose
 type ToolUp.Platform HotSwapEvent ToolUp.Platform.Compose
-type ToolUp.Platform HotSwapMode ToolUp.Platform.Compose
 type ToolUp.Platform HotSwapOutcome ToolUp.Platform.Compose
 type ToolUp.Platform HttpBodyBinding ToolUp.Remoting.Server.Http
 type ToolUp.Platform IArtifactProvenanceSource ToolUp.Platform.Infra
@@ -1391,6 +1409,7 @@ type ToolUp.Platform IExternalContactStore ToolUp.Platform.Jobs
 type ToolUp.Platform IExternalHandOffReconciler ToolUp.Platform.Jobs
 type ToolUp.Platform IExternalHandleStore ToolUp.Platform.Infra
 type ToolUp.Platform IFactEvidenceSource ToolUp.Platform.Infra
+type ToolUp.Platform IFactLineageHeads ToolUp.Platform.Compose
 type ToolUp.Platform IFeatureFlagStore ToolUp.Platform.Config
 type ToolUp.Platform IFieldClassifier ToolUp.Platform.Audit
 type ToolUp.Platform IFlagSource ToolUp.Platform.Config
@@ -1401,6 +1420,7 @@ type ToolUp.Platform IHostedTreeUsageExport ToolUp.Platform.Compose
 type ToolUp.Platform IHostingBaselineEvidence ToolUp.Platform.Compose
 type ToolUp.Platform IImageEmbedder ToolUp.Platform.Infra
 type ToolUp.Platform IIndexLifecycle ToolUp.Platform.Infra
+type ToolUp.Platform IIndexedNarrativeStaleQuery ToolUp.Platform.Compose
 type ToolUp.Platform IIngestionAttemptStore ToolUp.Platform.Infra
 type ToolUp.Platform IIngestionRecoverySurface ToolUp.Platform.Compose
 type ToolUp.Platform IIngestionStatusStore ToolUp.Platform.Infra
@@ -1717,6 +1737,7 @@ type ToolUp.Platform NarrativeEntryInfo ToolUp.Platform.Compose
 type ToolUp.Platform NarrativeGroundingCertificate ToolUp.Platform.Compose
 type ToolUp.Platform NarrativeId ToolUp.Platform.Compose
 type ToolUp.Platform NarrativeIngestOutcome ToolUp.Platform.Infra
+type ToolUp.Platform NarrativeNoteWording ToolUp.Platform.Compose
 type ToolUp.Platform NarrativeNotifications ToolUp.Platform.Compose
 type ToolUp.Platform NarrativePublishOutcome ToolUp.Platform.Compose
 type ToolUp.Platform NarrativePublisher ToolUp.Platform.Compose
@@ -1882,6 +1903,7 @@ type ToolUp.Platform RateLimitVerdict ToolUp.Platform.Infra
 type ToolUp.Platform RateLimiterInstanceValidator ToolUp.Platform.Config
 type ToolUp.Platform RateLimiting ToolUp.Platform.Infra
 type ToolUp.Platform RedactionAllowlist ToolUp.Platform.Config
+type ToolUp.Platform RedirectMode ToolUp.Platform.Compose
 type ToolUp.Platform ReevaluationSweepRequest ToolUp.Platform.Jobs
 type ToolUp.Platform ReferenceCell ToolUp.Platform.Compose
 type ToolUp.Platform ReferenceColumn ToolUp.Platform.Compose

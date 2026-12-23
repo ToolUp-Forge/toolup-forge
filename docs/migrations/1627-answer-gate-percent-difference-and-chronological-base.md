@@ -1,5 +1,7 @@
 # The answer gate states a difference as a plain number and a change over time from its earlier period
 
+> **Valid as of SDK 0.51.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.AI.Server, next release. One record gains a field, which breaks a full record literal of it;
 everything else is additive.
 

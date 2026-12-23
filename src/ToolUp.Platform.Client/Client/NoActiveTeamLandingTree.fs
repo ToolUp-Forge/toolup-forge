@@ -30,8 +30,8 @@ let private statusLine (msgs: NoActiveTeamLandingMessages) (state: CheckState) :
             Fuaran.callout "no-team-status" {
                 Defaults.callout with
                     Body = Nodes.literal message
-                    Tone = ToneVariant.Critical
             }
+            |> Node.withTone ToneVariant.Critical
         )
 
 /// The page: the deployment's heading and body (its words about its own
@@ -42,7 +42,7 @@ let tree (msgs: NoActiveTeamLandingMessages) (title: string) (body: string) (mod
 
     Fuaran.box "no-team" {
         Defaults.box with
-            Role = BoxRole.Card
+            Role = BoxRole.Section
             Layout = BoxLayout.Flex(Orientation.Vertical, false, Some 16)
             Children = [
                 Nodes.heading "no-team-title" 2 title
@@ -53,13 +53,14 @@ let tree (msgs: NoActiveTeamLandingMessages) (title: string) (body: string) (mod
                 Nodes.Layout.row "no-team-actions" [
                     Nodes.Actions.button
                         "no-team-check"
-                        ButtonVariant.Primary
+                        Fuaran.primaryButton
                         (if checking then msgs.Checking else msgs.CheckForInvitations)
                         checking
                         CheckInvites
                 ]
             ]
     }
+    |> Nodes.Panel.asCard
 
 /// The deferred component `NoActiveTeamLandingUI`'s view mounts.
 let Surface (props: NoActiveTeamLandingUI.SurfaceProps) : Fable.React.ReactElement =

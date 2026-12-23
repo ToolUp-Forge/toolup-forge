@@ -1,5 +1,7 @@
 # Migration — Phase 138: OAuth credential-at-rest encryption refusal
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** new fail-closed startup preflight (security-class `IConfigValidator`). A deployment with no OAuth connector flow, an Anonymous deployment, or one already on an encrypting / KMS-backed `ISecretStore` is byte-for-byte unchanged. A deployment that registers an `IOAuthCredentialFlow` against a **plaintext** secret store in a non-Anonymous mode now **refuses to start** instead of silently persisting refresh tokens in cleartext.
 
 ## What changes

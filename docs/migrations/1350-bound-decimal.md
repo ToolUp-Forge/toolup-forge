@@ -1,5 +1,7 @@
 # Migration — a bound statement carries an exact decimal (`BoundValue.Decimal`)
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `BoundValue`, the value a bound statement's parameter carries
 ([915](915-bound-statements.md)), gains `Decimal of digits: string`: an exact decimal as **canonical
 decimal text**, the same form a `DatasetValue.Decimal` cell holds

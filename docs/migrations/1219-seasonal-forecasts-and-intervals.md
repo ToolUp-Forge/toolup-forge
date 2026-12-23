@@ -1,5 +1,7 @@
 # Phase 1219 — seasonal and event forecasts, with prediction intervals
 
+> **Valid as of SDK 0.44.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A declared forecast could only be a straight line, and it carried no interval, so a
 published report refused every forecast. A deployment may now declare its **calendar features** as data
 and two more methods over them: `linearTrendSeasonal` (the trend, a period-of-cycle indicator, a long

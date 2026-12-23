@@ -1,5 +1,7 @@
 # Phase 69f — idempotency keys on mutating methods
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 > **Substrate status: complete.** The `[<Idempotent>]` attribute (server-tier + the Fable-safe `ToolUp.Platform` mirror, recognised family-agnostically), the `IIdempotencyStore` seam, the bounded `InMemoryIdempotencyStore` default, the **distributed `BlobIdempotencyStore`** (over any `IBlobStorage`), the `IIdempotencyStoreContract` portability conformance pack, and the dispatcher enforcement (including request-body conflict detection) are all live (`Server/Remoting/Idempotency.fs` + `Types.fs`).
 
 ## What changes

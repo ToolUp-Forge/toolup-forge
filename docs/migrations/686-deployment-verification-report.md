@@ -1,3 +1,5 @@
+> **Valid as of SDK 0.20.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
 # Deployment verification report

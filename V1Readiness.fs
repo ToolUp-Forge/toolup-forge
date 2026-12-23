@@ -777,4 +777,9 @@ let render (generatedAt: string) (treeSha: string) (thresholdsSource: string) (r
             thresholdsFileName
     )
 
+    line ""
+    line "The default thresholds stand by decision: two stable releases, 100% conformance-pack coverage and 100%"
+    line "documentation coverage. A replaceable seam with no conformance pack is admitted only as a named allowance"
+    line "with its reason in the scorecard's data, never by lowering the percentage."
+
     sb.ToString()

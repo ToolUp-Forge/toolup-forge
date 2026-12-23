@@ -1,5 +1,7 @@
 # Phase 132 — fail-closed authorization defaults
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** `ToolUp.Platform.Server` (the in-tree ToolUp.Remoting dispatcher
 + `Api.make` + a new admin path-prefix middleware).
 

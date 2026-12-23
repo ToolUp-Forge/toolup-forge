@@ -914,6 +914,144 @@ let fableGuardFindings
                 yield sprintf "%s — pinned, but the project no longer lists it. Delete the stale pin." pin.File
     ]
 
+// ─── Rule: a view starts no timer, listener or subscription of its own ─
+
+/// A React effect hook: where a view would start something of its own.
+let viewHookPattern =
+    Regex(@"\bReact\.use(Layout)?Effect(Once)?\b", RegexOptions.Compiled)
+
+/// What starts a long-lived source of messages: a recurring timer, a
+/// browser listener, a notification or bus subscription (by hand, or
+/// through `NotificationClient.listen` / `listenCustom`), a stream. A
+/// one-shot `setTimeout` is not one.
+let viewSourcePattern =
+    Regex(
+        @"\bsetInterval\b|\baddEventListener\b|\b[A-Z]\w*(\.\w+)*\.subscribe\b|\bNotificationClient\.listen(Custom)?\b|\bEventSource\b",
+        RegexOptions.Compiled
+    )
+
+let private indentOf (line: string) =
+    line.Length - line.TrimStart(' ').Length
+
+let private isCommentLine (line: string) = line.TrimStart().StartsWith "//"
+
+/// The 1-indexed lines of `source` at which an effect hook starts a source
+/// of messages in its own body: the hook's line and every deeper-indented
+/// line after it, up to the first line back at the hook's indentation. A
+/// source a module lists as a `Subscription` is not in a hook's body, so it
+/// is not found; a source a hook starts through a helper defined elsewhere
+/// is not found either, which is this text scan's limit.
+let viewSourceSites (source: string) : int list =
+    let lines = source.Replace("\r\n", "\n").Split('\n')
+
+    [
+        for i in 0 .. lines.Length - 1 do
+            let line = lines[i]
+            let hook = viewHookPattern.Match line
+
+            if hook.Success && not (isCommentLine line) then
+                let indent = indentOf line
+
+                let body = seq {
+                    yield line.Substring(hook.Index + hook.Length)
+
+                    yield!
+                        lines
+                        |> Seq.skip (i + 1)
+                        |> Seq.takeWhile (fun l -> l.Trim() = "" || indentOf l > indent)
+                        |> Seq.filter (isCommentLine >> not)
+                }
+
+                if body |> Seq.exists viewSourcePattern.IsMatch then
+                    yield i + 1
+    ]
+
+/// A file whose views may start their own sources, and why.
+type ViewSourceException = {
+    /// Repo-relative path, forward-slashed.
+    File: string
+    Reason: string
+}
+
+/// The named exceptions: the shell's chrome and the shared components that
+/// have no module model to list from, and the assistant page until its
+/// stream moves to the model.
+let viewSourceExceptions: ViewSourceException list = [
+    {
+        File = "src/ToolUp.AI.Client/Client/AIAssistantUI.fs"
+        Reason =
+            "the assistant page: its stream, watchdog and refresh listener move to its model with the stream cutover phase"
+    }
+    {
+        File = "src/ToolUp.AI.Client/Client/ConversationPanel.fs"
+        Reason =
+            "shared conversation components (the inventory badge, the zero-state questions) drawn by the assistant page and the chat composer; they keep React state, not a module model"
+    }
+    {
+        File = "src/ToolUp.Platform.Client/Client/PresenceMount.fs"
+        Reason = "the shared presence and lock provider a host mounts around any view; it has no module model"
+    }
+    {
+        File = "src/ToolUp.Platform.Client/Client/SDK.Client.fs"
+        Reason =
+            "the shell's chrome: the team switcher closes on an outside click; its own sources are listed as shell resources"
+    }
+    {
+        File = "src/ToolUp.Platform.Client/Client/UserDirectoryTypeahead.fs"
+        Reason = "a shared input that closes its suggestion list on an outside click; it has no module model"
+    }
+    {
+        File = "src/ToolUp.Platform.Client/Components/CommandPalette.fs"
+        Reason = "the shell's chrome: the palette's keyboard shortcut"
+    }
+    {
+        File = "src/ToolUp.Platform.Client/Components/ToastCentre.fs"
+        Reason = "the shell's chrome: the toast stack listens for notices and expires them on a timer"
+    }
+    {
+        File = "src/ToolUp.Platform.UI/Toolkit/Forms.fs"
+        Reason = "the toolkit's dropdown closes on an outside click; a shared component with no module model"
+    }
+]
+
+/// Every client-side `.fs` file the rule reads, repo-relative: the
+/// projects under `src/` and the samples, without the test projects.
+let viewSourceFiles () : string list =
+    let root = repoRoot ()
+
+    [ "src"; "samples" ]
+    |> List.collect (fun dir -> fsFilesUnder (Path.Combine(root, dir)))
+    |> List.map relative
+    |> List.filter (fun rel -> not (rel.Contains ".Tests/" || rel.Contains "/Tests/"))
+
+/// The rule, pure over its inputs: a view that starts a source of its own
+/// outside the named exceptions, and an exception that no longer holds
+/// one or names no file the rule read. Empty is a pass.
+let viewSourceFindings (exceptions: ViewSourceException list) (sources: (string * string) list) : string list = [
+    let sites =
+        sources
+        |> List.map (fun (file, source) -> file, viewSourceSites source)
+        |> Map.ofList
+
+    for file, lines in Map.toList sites do
+        if
+            not (List.isEmpty lines)
+            && not (exceptions |> List.exists (fun e -> e.File = file))
+        then
+            for line in lines do
+                yield
+                    sprintf
+                        "%s:%d — a view's effect hook starts a timer, a listener or a subscription of its own. List it from the module's model with ClientModule.withResources, or name the file as an exception with its reason."
+                        file
+                        line
+
+    for e in exceptions do
+        match Map.tryFind e.File sites with
+        | None -> yield sprintf "%s — an exception for a file the rule did not read. Delete it." e.File
+        | Some [] -> yield sprintf "%s — an exception, but no view there starts a source any more. Delete it." e.File
+        | Some _ -> ()
+]
+
 // ─── Formatting ───────────────────────────────────────────────────────
 
 let formatEdge (e: ReferenceEdge) : string = sprintf "  %s → %s" e.From e.To

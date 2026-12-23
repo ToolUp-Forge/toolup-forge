@@ -1,5 +1,7 @@
 # Migration — Phase 135: anonymous-session ownership binding
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** behavioural, no API signature change. A deployment on the default `NoOpAnonymousSessionMigrator` (the stock configuration) is byte-for-byte unchanged and emits no binding cookie. Only a deployment that composes a **real** `IAnonymousSessionMigrator` is affected — and the change closes a horizontal-data-theft hole in that path.
 
 ## What changes

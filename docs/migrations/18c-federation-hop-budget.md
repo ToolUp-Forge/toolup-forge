@@ -1,5 +1,7 @@
 # Phase 18c — federation cascade: sizing `HopBudget`
 
+> **Valid as of SDK 0.5.22.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 > Setup guide for first-time federation. The cascade primitives
 > (`IPeerCascade` / `DefaultPeerCascade`) ship without consumer-side code
 > changes — this doc exists because the one knob a consumer **must** size

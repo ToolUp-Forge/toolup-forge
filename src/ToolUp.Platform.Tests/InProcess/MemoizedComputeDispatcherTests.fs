@@ -937,4 +937,195 @@ let evictionTests =
 
             Expect.equal memo.Stats.MaxEntries 2 "and the configured cap is reported for an operator to compare against"
         }
+
+        testList "the shared index, bounded by weight" [
+            // An index of `int64` values, each weighing its value.
+            let weighed (bound: int64) =
+                BoundedMemoIndex<string, int64>(bound, id, ignore)
+
+            // The weights of the keys `keys` still holds, together.
+            let heldWeight (index: BoundedMemoIndex<string, int64>) (keys: string seq) =
+                keys |> Seq.choose index.TryGet |> Seq.sumBy (max 1L)
+
+            test "filling past the bound holds the bound and keeps the entry most recently read" {
+                let index = weighed 10L
+
+                for i in 0..9 do
+                    index.Set(sprintf "k%d" i, 1L)
+
+                Expect.equal index.Weight 10L "full"
+                Expect.isSome (index.TryGet "k0") "the oldest set is read"
+                index.Set("new", 1L)
+
+                Expect.isSome (index.TryGet "k0") "the entry read a moment ago survives"
+                Expect.isNone (index.TryGet "k1") "the entry used longest ago went in its place"
+
+                for i in 0..99 do
+                    index.Set(sprintf "more%d" i, 1L + int64 (i % 3))
+                    Expect.isLessThanOrEqual index.Weight index.MaxWeight "the bound holds at every set"
+
+                Expect.isSome (index.TryGet "more99") "the entry just set is held"
+                Expect.equal index.MaxEntries Int32.MaxValue "no count bound beside the weight"
+            }
+
+            test "bounded by count, the index still drains in insertion order and each entry weighs one" {
+                let index = BoundedMemoIndex<string, int>(3, ignore)
+                index.Set("a", 1)
+                index.Set("b", 2)
+                index.Set("c", 3)
+                Expect.isSome (index.TryGet "a") "a is read"
+                index.Set("d", 4)
+
+                Expect.isNone (index.TryGet "a") "the oldest set goes, read or not"
+                Expect.equal (index.Count, index.Weight, index.MaxWeight) (3, 3L, 3L) "each entry weighs one"
+                Expect.equal index.Evictions 1L "one eviction"
+            }
+
+            test "a key set again counts its new weight once" {
+                let index = weighed 10L
+                index.Set("a", 4L)
+                index.Set("b", 2L)
+                index.Set("a", 6L)
+
+                Expect.equal (index.Count, index.Weight) (2, 8L) "a counts six, not ten"
+                Expect.equal (index.TryGet "a") (Some 6L) "and holds its new value"
+                Expect.equal index.Evictions 0L "nothing evicted"
+            }
+
+            test "a weight of zero or below counts one, so no entry is free" {
+                let index = weighed 10L
+
+                for i in 0..19 do
+                    index.Set(sprintf "k%d" i, (if i % 2 = 0 then 0L else -5L))
+
+                Expect.equal (index.Count, index.Weight) (10, 10L) "ten entries at one each"
+                Expect.equal index.Evictions 10L "the first ten went"
+            }
+
+            test "an entry heavier than the whole bound is not held, and evicts nothing" {
+                let index = weighed 10L
+
+                for i in 0..4 do
+                    index.Set(sprintf "k%d" i, 2L)
+
+                index.Set("huge", 11L)
+                Expect.isNone (index.TryGet "huge") "not held, so not held for ever"
+                Expect.equal (index.Count, index.Weight, index.Evictions) (5, 10L, 0L) "the rest stay"
+
+                index.Set("k0", 11L)
+                Expect.isNone (index.TryGet "k0") "a held key set again too heavy is not held at its old value"
+                Expect.equal (index.Count, index.Weight, index.Evictions) (4, 8L, 0L) "and the rest stay"
+            }
+
+            test "the weight total stays exact after many evictions" {
+                let index = weighed 100L
+                let keys = [ for i in 0..499 -> sprintf "k%d" i ]
+                let random = Random 1720
+
+                for _ in 1..10_000 do
+                    index.Set(keys[random.Next keys.Length], int64 (random.Next(-1, 8)))
+
+                Expect.isGreaterThan index.Evictions 1000L "many evictions"
+                Expect.isLessThanOrEqual index.Weight 100L "within the bound"
+                Expect.equal index.Weight (heldWeight index keys) "the total is the held entries' weights"
+            }
+
+            test "many readers at once, on one key and on many, keep the total and the bound" {
+                let index = weighed 200L
+                index.Set("hot", 1L)
+
+                let hits =
+                    Array.Parallel.init 8 (fun _ ->
+                        [ for _ in 1..50_000 -> index.TryGet "hot" ]
+                        |> List.filter Option.isSome
+                        |> List.length)
+
+                Expect.equal (Array.sum hits) 400_000 "every read of the one key finds it"
+
+                let keys = [| for i in 0..999 -> sprintf "k%d" i |]
+
+                Threading.Tasks.Parallel.For(
+                    0,
+                    8,
+                    fun worker ->
+                        let random = Random worker
+
+                        for _ in 1..50_000 do
+                            let key = keys[random.Next keys.Length]
+
+                            if random.Next 4 = 0 then
+                                index.Set(key, int64 (random.Next(0, 5)))
+                            else
+                                index.TryGet key |> ignore
+                )
+                |> ignore
+
+                Expect.isLessThanOrEqual index.Weight 200L "within the bound"
+
+                Expect.equal
+                    index.Weight
+                    (heldWeight index (Array.append keys [| "hot" |]))
+                    "the total is the held entries' weights"
+            }
+
+            test "a scan of a large table leaves a hot small one that is read between its steps" {
+                let index = weighed 100L
+                let hot = [ for i in 0..9 -> sprintf "hot%d" i ]
+
+                for key in hot do
+                    index.Set(key, 1L)
+
+                for i in 0..999 do
+                    index.Set(sprintf "scan%d" i, 1L)
+
+                    if i % 50 = 0 then
+                        for key in hot do
+                            index.TryGet key |> ignore
+
+                Expect.isTrue (hot |> List.forall (index.TryGet >> Option.isSome)) "every hot entry is held"
+
+                // By last use: a scan heavier than the bound with no read of
+                // the hot entries between its steps passes them by.
+                for i in 0..199 do
+                    index.Set(sprintf "again%d" i, 1L)
+
+                Expect.isTrue (hot |> List.forall (index.TryGet >> Option.isNone)) "an unread entry goes"
+            }
+
+            test "a read costs the same at a hundred entries and at a hundred thousand, under concurrent reads" {
+                let perRead (entries: int) =
+                    let index = weighed (int64 entries)
+                    let keys = [| for i in 0 .. entries - 1 -> sprintf "k%d" i |]
+
+                    for key in keys do
+                        index.Set(key, 1L)
+
+                    let readAll () =
+                        Threading.Tasks.Parallel.For(
+                            0,
+                            8,
+                            fun worker ->
+                                let random = Random worker
+
+                                for _ in 1..100_000 do
+                                    index.TryGet keys[random.Next keys.Length] |> ignore
+                        )
+                        |> ignore
+
+                    readAll ()
+                    let sw = Diagnostics.Stopwatch.StartNew()
+                    readAll ()
+                    sw.Elapsed.TotalMilliseconds * 1e6 / 800_000.0
+
+                let small = perRead 100
+                let large = perRead 100_000
+
+                printfn
+                    "[BoundedMemoIndex] by weight, eight concurrent readers: %.0f ns a read over 100 entries, %.0f ns over 100,000"
+                    small
+                    large
+
+                Expect.isLessThan large (10.0 * small + 1000.0) "a read does not grow with the entries held"
+            }
+        ]
     ]

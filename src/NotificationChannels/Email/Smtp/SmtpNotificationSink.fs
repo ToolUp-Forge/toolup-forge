@@ -9,7 +9,7 @@ open ToolUp.Platform.Jobs
 
 // ─── Public surface ──────────────────────────────────────────────
 //
-// SDK-default email sink — Phase 6f. Implements `INotificationSink`
+// SDK-default email sink. Implements `INotificationSink`
 // over MailKit's `SmtpClient` (MIT-licensed, no paid deps required —
 // works against any vanilla SMTP server: customer-owned mail relay,
 // MailHog / Mailpit for local dev, AWS SES / SendGrid SMTP-mode
@@ -56,6 +56,19 @@ type SmtpSettings = {
     DefaultFromDisplayName: string option
 }
 
+/// What a deployment's `TOOLUP_SMTP_*` settings come to at start.
+[<RequireQualifiedAccess>]
+type SmtpSetup =
+    /// The host, port and sender are set and readable: the sink sends with these settings.
+    | Configured of
+        /// The settings the sink sends with.
+        settings: SmtpSettings
+    /// None of the sink's settings is set. The host starts, says so at start and through health, and the sink
+    /// refuses every send by naming `missing`, the settings it cannot send without.
+    | Unconfigured of
+        /// The settings the sink cannot send without, each by its variable name.
+        missing: string list
+
 module SmtpSettings =
     /// Read connection details from the standard env vars:
     ///   TOOLUP_SMTP_HOST       — required
@@ -69,6 +82,8 @@ module SmtpSettings =
     /// Throws on missing required env vars — a deployment with an
     /// `EnabledSmtp` config but no host / from is misconfigured and
     /// should fail loudly at startup, not silently swallow every send.
+    /// A host that may start before its mail is set up reads
+    /// `SmtpSetup.fromEnv` instead.
     let fromEnv () : SmtpSettings =
         let read name =
             match Environment.GetEnvironmentVariable name with
@@ -79,12 +94,12 @@ module SmtpSettings =
         let readRequired name =
             match read name with
             | Some v -> v
-            | None -> failwithf "Phase 6f Smtp: env var %s is required" name
+            | None -> failwithf "Smtp: env var %s is required" name
 
         let port =
             match Int32.TryParse(readRequired ConfigKeys.Names.smtpPort) with
             | true, n when n >= 1 && n <= 65535 -> n
-            | _ -> failwithf "Phase 6f Smtp: TOOLUP_SMTP_PORT must be an integer in 1-65535"
+            | _ -> failwithf "Smtp: TOOLUP_SMTP_PORT must be an integer in 1-65535"
 
         let useTls =
             match read ConfigKeys.Names.smtpTls with
@@ -100,6 +115,89 @@ module SmtpSettings =
             DefaultFromAddress = readRequired ConfigKeys.Names.smtpFrom
             DefaultFromDisplayName = read ConfigKeys.Names.smtpFromName
         }
+
+    /// Read the sink's settings through `lookup`, which gives a setting's value by name, `None` when it is unset.
+    /// `Ok Unconfigured` when none of the `TOOLUP_SMTP_*` settings is set; `Ok Configured` when the host, port and
+    /// sender are set and the port is an integer in 1-65535. Anything else, a partly set sink or an unreadable
+    /// port, is `Error` naming every such setting: no host, port or sender is ever defaulted.
+    let read (lookup: string -> string option) : Result<SmtpSetup, string> =
+        let value name =
+            lookup name |> Option.filter (String.IsNullOrWhiteSpace >> not)
+
+        let required = [
+            ConfigKeys.Names.smtpHost
+            ConfigKeys.Names.smtpPort
+            ConfigKeys.Names.smtpFrom
+        ]
+
+        let optional = [
+            ConfigKeys.Names.smtpUsername
+            ConfigKeys.Names.smtpPassword
+            ConfigKeys.Names.smtpTls
+            ConfigKeys.Names.smtpFromName
+        ]
+
+        let port =
+            value ConfigKeys.Names.smtpPort
+            |> Option.map (fun v ->
+                match Int32.TryParse v with
+                | true, n when n >= 1 && n <= 65535 -> Some n
+                | _ -> None)
+
+        if required @ optional |> List.forall (value >> Option.isNone) then
+            Ok(SmtpSetup.Unconfigured required)
+        else
+            match value ConfigKeys.Names.smtpHost, port, value ConfigKeys.Names.smtpFrom with
+            | Some host, Some(Some port), Some from ->
+                Ok(
+                    SmtpSetup.Configured {
+                        Host = host
+                        Port = port
+                        Username = value ConfigKeys.Names.smtpUsername
+                        Password = value ConfigKeys.Names.smtpPassword
+                        UseTls =
+                            value ConfigKeys.Names.smtpTls
+                            |> Option.forall (fun v -> not (v.Equals("false", StringComparison.OrdinalIgnoreCase)))
+                        DefaultFromAddress = from
+                        DefaultFromDisplayName = value ConfigKeys.Names.smtpFromName
+                    }
+                )
+            | _ ->
+                let faults = [
+                    for name in required do
+                        if (value name).IsNone then
+                            sprintf "%s is not set" name
+                    if port = Some None then
+                        sprintf "%s is not an integer in 1-65535" ConfigKeys.Names.smtpPort
+                ]
+
+                Error(
+                    sprintf
+                        "the SMTP sink is partly configured and cannot send: %s. Set %s, or none of the TOOLUP_SMTP_* settings to start without mail."
+                        (String.concat "; " faults)
+                        (String.concat ", " required)
+                )
+
+/// The one line an unconfigured sink refuses each send with, and its start-up finding says.
+let internal notConfigured (missing: string list) =
+    let names =
+        match List.rev missing with
+        | [] -> "its settings"
+        | [ one ] -> one
+        | last :: rest -> sprintf "%s and %s" (rest |> List.rev |> String.concat ", ") last
+
+    let are = if List.length missing = 1 then "is" else "are"
+
+    sprintf "mail is not configured: %s %s not set, so the SMTP sink refuses every email until %s set" names are are
+
+/// Reading the SMTP sink's setup at start.
+module SmtpSetup =
+    /// Read the setup from the process environment. Raises, naming every setting at fault, when the sink is
+    /// partly set or its port unreadable, so a host that composes the sink at start is refused there.
+    let fromEnv () : SmtpSetup =
+        match SmtpSettings.read (Environment.GetEnvironmentVariable >> Option.ofObj) with
+        | Ok setup -> setup
+        | Error refusal -> invalidOp refusal
 
 /// Stable provider string — separate constant so test code asserts
 /// against the same value the dispatcher route sees. The sink's
@@ -157,8 +255,8 @@ let private resolveFromAddress (settings: SmtpSettings) (_scopeId: string) : Res
             Error $"From: address parse failed: {settings.DefaultFromAddress} — {ex.GetType().Name}: {ex.Message}"
 
 // Map a vendor-neutral `EmailAddress` to MailKit's `MailboxAddress`.
-// Phase 6f uses MimeKit at the wire boundary only — `EmailAddress`
-// stays in the shared layer so a future SendGrid sink reuses it.
+// MimeKit is used at the wire boundary only — `EmailAddress`
+// stays in the shared layer, where the SendGrid sink reuses it.
 // Vendor exceptions can surface at the `with` handlers below wrapped
 // in `AggregateException` — MailKit's connect/authenticate/disconnect
 // calls are non-generic `Task` awaits, the highest-risk shape for the
@@ -168,8 +266,7 @@ let private resolveFromAddress (settings: SmtpSettings) (_scopeId: string) : Res
 // through the wrapper: flatten and take the single inner exception a
 // one-Task await carries; a bare exception passes through unchanged.
 //
-// Phase 972: the private `(|Unwrapped|)` this note introduced is now the
-// shared `ToolUp.Platform.ProviderExceptions` (`ProviderException` / `Unwrapped`).
+// The match is the shared `ToolUp.Platform.ProviderExceptions` (`ProviderException` / `Unwrapped`).
 
 let private toMailbox (addr: EmailAddress) : MailboxAddress =
     let display = addr.DisplayName |> Option.defaultValue ""
@@ -189,7 +286,7 @@ type SmtpNotificationSink(addressBook: INotificationAddressBook, settings: SmtpS
         | None -> ()
 
     /// Resolve every recipient to an address, dropping the ones with
-    /// none. Phase 6f.A widened the parameter from `userId list` to
+    /// none. The parameter is a
     /// `RecipientId list`: an `External` recipient resolves through the
     /// address book's consent-gated arm, so a contact with no live
     /// opt-in yields nothing here exactly as a user with no address
@@ -326,3 +423,22 @@ module SmtpNotificationSink =
     /// Fails fast on missing env vars — see `SmtpSettings.fromEnv`.
     let fromEnv (addressBook: INotificationAddressBook) (logger: ILogger option) : INotificationSink =
         SmtpNotificationSink(addressBook, SmtpSettings.fromEnv (), logger) :> _
+
+    /// Construct the sink a setup comes to: a configured setup sends as `create` does; an unconfigured one yields
+    /// a sink that refuses every send as a `PermanentFailure` naming the settings it cannot send without, so the
+    /// dispatcher records each send as failed, never as delivered.
+    let ofSetup
+        (addressBook: INotificationAddressBook)
+        (setup: SmtpSetup)
+        (logger: ILogger option)
+        : INotificationSink =
+        match setup with
+        | SmtpSetup.Configured settings -> create addressBook settings logger
+        | SmtpSetup.Unconfigured missing ->
+            let refusal = notConfigured missing
+
+            { new INotificationSink with
+                member _.Kind = NotificationKind.SinkKind.Email
+                member _.Provider = ProviderName
+                member _.Send(_, _) = async { return SinkResult.PermanentFailure refusal }
+            }

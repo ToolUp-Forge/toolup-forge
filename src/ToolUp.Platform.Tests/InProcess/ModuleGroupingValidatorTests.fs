@@ -20,15 +20,11 @@ let private erasedModule (id: string) (name: string) (group: string option) : Er
         Icon = Unchecked.defaultof<ReactElement>
         Pages = []
     }
-    Init = fun _ -> box (), []
-    Update = fun _ state -> state, []
-    View = None
-    PageViews = None
+    Child = Unchecked.defaultof<_>
+    PageRoutes = None
     NeedsData = None
     NeedsDataKeys = None
     DataTypes = []
-    ProvidesProcessedData = None
-    ProvidesNarrative = None
     Config = None
     FeatureFlags = []
     Availability = Always
@@ -43,7 +39,6 @@ let private erasedModule (id: string) (name: string) (group: string option) : Er
     ActionKeys = None
     Visibility = Visibility.visibleToAll
     EventSubscriptions = Map.empty
-    InspectState = None
 }
 
 [<Tests>]

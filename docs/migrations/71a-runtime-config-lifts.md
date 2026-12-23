@@ -1,5 +1,7 @@
 # Phase 71.A — Runtime-resolvable configuration lifts (`fromEnv` env-var cluster)
 
+> **Valid as of SDK 0.5.22.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 Operationalises the [Phase 71 runtime-config audit](71-runtime-config-audit.md). This first increment lifts the highest-value runtime-liftable `ServerConfig` fields onto the `ServerConfig.fromEnv` seam so one container image reconfigures by environment alone.
 
 ## What changes

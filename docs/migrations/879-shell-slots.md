@@ -1,5 +1,7 @@
 # Phase 879 — built-in client modules fill declared shell slots
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you:** if you set any of the twenty per-built-in `ClientConfig` fields below
 (`TeamManager = NoTeamManager`, `DataManager = MappingDataManager`, `HealthMonitor =
 ExternalHealthMonitor m`, …), run the codemod. A deployment that set none of them changes nothing:

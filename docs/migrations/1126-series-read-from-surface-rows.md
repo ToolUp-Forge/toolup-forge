@@ -1,5 +1,7 @@
 # A chart is one download — the series read answers from the metric surface's rows
 
+> **Valid as of SDK 0.35.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Server 0.35.0 (`HeldFactRow`, `IHeldFactRowDisclosureGate`, `FactDisclosureGate`,
 `FactBrowseHandler`, the blob store's metric surface). Rides the 0.35.0 draft (untagged, publicly unpinned,
 breaking-class since Phase 1123): the record, its module and the interface are additions, and nothing existing

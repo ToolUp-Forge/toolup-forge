@@ -1,5 +1,7 @@
 # Phases 886, 909 and 929 — `PerfMetric` gained nine cases, and the load budget two storage arms
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you: nothing, unless you `match` on `ToolUp.Platform.PerfMetric` yourself.** The
 perf-budget gate's metric type lives in `ToolUp.Platform.Build`, and two phases added cases to it.
 A closed union gaining a case breaks every exhaustive `match` over it (FS0025 under

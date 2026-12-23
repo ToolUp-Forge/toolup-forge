@@ -1,5 +1,7 @@
 # Phase 69n — `fromContextAsync` build-once dispatcher table (migration)
 
+> **Valid as of SDK 0.5.9.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## What changes
 
 `Remoting.fromContextAsync` now matches the build-once / read-per-call semantics its docstring promises. Pre-69n the Giraffe adapter's `fromContextAsync` arm called `buildFromImplementation` on every request, rebuilding the entire dispatcher substrate (TypeShape proxy + six attribute-driven classifier maps + `rmsManager` + compose-time guards) per dispatch. The async resolver itself ran per request as intended, but the substrate cost was paid every time — a load-bearing latent landmine for any consumer adopting the documented pattern at scale.

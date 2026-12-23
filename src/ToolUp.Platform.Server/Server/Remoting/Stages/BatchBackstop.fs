@@ -247,9 +247,10 @@ module RemotingBatch =
     /// callbacks the pipeline registers and runs them as a server would, so
     /// middleware that stamps headers or defers work at response time
     /// behaves as it does for a call that arrived alone. Internal rather
-    /// than private because the hardening-baseline probe drives a
-    /// request through the composed pipeline the same way and reads the
-    /// same callbacks (`HostingBaseline.probe`).
+    /// than private because two other drivers of the composed pipeline need
+    /// the same callbacks: the hardening-baseline probe
+    /// (`HostingBaseline.probe`), and `IServerHost.Invoke` for a context built
+    /// by hand (a serverless adapter's), whose own response feature drops them.
     type internal ElementResponseFeature() =
         inherit HttpResponseFeature()
         let starting = Stack<Func<obj, Task> * obj>()
@@ -259,24 +260,38 @@ module RemotingBatch =
         override _.OnStarting(callback, state) = starting.Push(callback, state)
         override _.OnCompleted(callback, state) = completed.Push(callback, state)
 
-        member _.Start() : Task = task {
+        /// Run the `OnStarting` callbacks once, latest first. A callback that
+        /// throws stops the rest, as on a server, and goes to `fault`.
+        member _.Start(fault: exn -> unit) : Task = task {
             if not started then
                 started <- true
 
-                while starting.Count > 0 do
-                    let callback, state = starting.Pop()
-                    do! callback.Invoke state
+                try
+                    while starting.Count > 0 do
+                        let callback, state = starting.Pop()
+                        do! callback.Invoke state
+                with ex ->
+                    fault ex
         }
 
-        member _.Complete() : Task = task {
+        /// `Start`, with a throwing callback's exception raised to the caller.
+        member this.Start() : Task =
+            this.Start(fun ex -> Runtime.ExceptionServices.ExceptionDispatchInfo.Throw ex)
+
+        /// Run the `OnCompleted` callbacks, latest first. A callback that
+        /// throws goes to `fault` and the rest still run.
+        member _.Complete(fault: exn -> unit) : Task = task {
             while completed.Count > 0 do
                 let callback, state = completed.Pop()
 
                 try
                     do! callback.Invoke state
-                with _ ->
-                    ()
+                with ex ->
+                    fault ex
         }
+
+        /// `Complete`, with a throwing callback's exception discarded.
+        member this.Complete() : Task = this.Complete ignore
 
     let private notCopied =
         HashSet<string>([ "Content-Length"; "Transfer-Encoding"; "Content-Encoding" ], StringComparer.OrdinalIgnoreCase)
@@ -360,7 +375,14 @@ module RemotingBatch =
 
         do! response.Start()
         do! responseBodyFeature.CompleteAsync()
-        do! response.Complete()
+
+        do!
+            response.Complete(fun ex ->
+                eprintfn
+                    "[remoting] batch element %s completion callback threw %s: %s"
+                    element.Route
+                    (ex.GetType().FullName)
+                    ex.Message)
 
         let cookies = response.Headers.SetCookie.ToArray()
         return response.StatusCode, Encoding.UTF8.GetString(responseBody.ToArray()), cookies

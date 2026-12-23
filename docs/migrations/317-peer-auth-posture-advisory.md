@@ -1,5 +1,7 @@
 # Peer-auth posture advisory — static bearer vs signed JWT
 
+> **Valid as of SDK 0.15.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Server (Phase 317).
 
 **Nothing you compose changes behaviour, and nothing refuses.** This phase adds

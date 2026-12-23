@@ -1,5 +1,7 @@
 # Phase 179 — i18n translation-coverage gate + pseudo-localisation
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core (`ToolUp.Platform.I18nCoverage`,
 `ToolUp.Platform.PseudoLocale`, two new `ServerConfig` fields) + ToolUp.Platform.Client
 (the `I18n.tr` pseudo-locale branch).

@@ -1,5 +1,7 @@
 # Phase 9y — OpenTelemetry default-on (audit finding: promotion dropped)
 
+> **Valid as of SDK 0.4.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **TL;DR.** Phase 9y proposed promoting `services.AddOpenTelemetry()` from companion-opt-in (`ToolUp.Platform.Metrics.OpenTelemetry`) to default-on in `ToolUp.Platform.Server`. The portability audit (Task #1 in the phase body) concluded **the promotion is not genuinely zero-cost** and would violate GP 1 (companion isolation) + GP 13 (advanced behaviour is opt-in; deployments that don't use it pay nothing). **The companion-only design holds.** No consumer-side change is required.
 
 ## What this migration is (and isn't)

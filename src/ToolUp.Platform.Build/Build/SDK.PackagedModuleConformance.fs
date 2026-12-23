@@ -658,8 +658,10 @@ module PackagedModuleConformance =
         ///
         /// NuGet's path mapping is reproduced: a wildcard include lands
         /// each match under `PackagePath` at its path relative to the
-        /// glob's fixed prefix; a literal include lands flattened to its
-        /// file name.
+        /// glob's fixed prefix; a literal include lands at `PackagePath`
+        /// itself when that names a file (no trailing separator, and the
+        /// included file's extension), and otherwise flattened to its file
+        /// name under it.
         let packDeclarationsFromXml (label: string) (root: string option) (xml: string) : PackagedModuleManifest =
             let doc = XDocument.Parse xml
             let paths = ResizeArray<string>()
@@ -708,14 +710,25 @@ module PackagedModuleConformance =
                                         $"{packageRoot}/{rel}"
                                 )
                         else
+                            let namesFolder =
+                                packagePathAttr.TrimEnd().EndsWith '/'
+                                || packagePathAttr.TrimEnd().EndsWith '\\'
+
                             for r in resolved do
                                 let fileName = Path.GetFileName r
+                                let extension = Path.GetExtension r
+
+                                let namesThisFile =
+                                    not namesFolder
+                                    && not (String.IsNullOrEmpty extension)
+                                    && Path
+                                        .GetExtension(packageRoot)
+                                        .Equals(extension, StringComparison.OrdinalIgnoreCase)
 
                                 paths.Add(
-                                    if String.IsNullOrEmpty packageRoot then
-                                        fileName
-                                    else
-                                        $"{packageRoot}/{fileName}"
+                                    if String.IsNullOrEmpty packageRoot then fileName
+                                    elif namesThisFile then packageRoot
+                                    else $"{packageRoot}/{fileName}"
                                 )
 
             {

@@ -1,5 +1,7 @@
 # forge#1074: `ClientConfig` by concern, the chrome rows as `ChromeFill`, the AI family as slots
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** The client twin of [877](877-nested-server-config.md). `ClientConfig` was one record of
 forty-five fields; it is now the identity fields beside the concern records:
 

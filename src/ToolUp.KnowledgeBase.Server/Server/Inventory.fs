@@ -7,6 +7,7 @@ open ToolUp.Platform.BlobStorage
 open ToolUp.AI.SystemPromptBuilder
 open SharedTypes
 open KnowledgeBase.ServerJsonHelpers
+open KnowledgeBase.ServerKnowledgeCatalogStore
 open KnowledgeBase.ServerIndexStorage
 open KnowledgeBase.ServerAIContext
 open ToolUp.Platform.Jobs
@@ -50,7 +51,10 @@ let internal suggestedQuestions (activeModule: string option) (docs: KnowledgeDo
 
 // ─── Inventory notification publisher ────────────────────────────
 
-let publishInventoryUpdate
+/// Publish an `InventorySummary` notification reading document heads from
+/// `catalog` and standing AI context from `storage`.
+let publishInventoryUpdateWithCatalog
+    (catalog: IKnowledgeCatalogStore)
     (storage: IBlobStorage)
     (channel: INotificationChannel)
     (logger: ILogger)
@@ -59,14 +63,23 @@ let publishInventoryUpdate
     : Async<unit> =
     async {
         try
-            let! docs = loadListing logger storage container
+            let! docs = async {
+                match! catalog.ListDocuments container with
+                | Ok documents -> return documents
+                | Error error ->
+                    logger.Error(
+                        sprintf
+                            "[KnowledgeBase] %s; listing the scope '%s' as empty."
+                            (CatalogReadError.describe error)
+                            container,
+                        None
+                    )
+
+                    return []
+            }
+
             let! aiContext = loadAIContext storage container
 
-            // Heuristic-only suggested questions (WS4.4) — sample doc
-            // names + notes to seed the AI panel's zero-state. Server-
-            // side AI-generated suggestions are a follow-up. Carrying
-            // them in the inventory payload keeps the AI client free
-            // of any KB compile-time dependency.
             let documents, notes = partitionInventory docs
             let documentCount = documents.Length
             let noteCount = notes.Length
@@ -86,6 +99,21 @@ let publishInventoryUpdate
         with ex ->
             logger.Warn(sprintf "[KnowledgeBase] Failed to publish InventoryUpdated notification: %s" ex.Message)
     }
+
+let publishInventoryUpdate
+    (storage: IBlobStorage)
+    (channel: INotificationChannel)
+    (logger: ILogger)
+    (userId: string)
+    (container: string)
+    : Async<unit> =
+    publishInventoryUpdateWithCatalog
+        (BlobKnowledgeCatalogStore.forStorage storage)
+        storage
+        channel
+        logger
+        userId
+        container
 
 // ─── Inventory cache + formatter + system-prompt builder ────────
 

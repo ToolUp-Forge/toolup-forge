@@ -1,5 +1,7 @@
 # Phase 1278: the complement rule and the near-duplicate filter on the clean-room gate
 
+> **Valid as of SDK 0.43.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Who this is for:** a deployment that answers a peer's cohort questions through the clean-room gate (a survey
 holder, a model-execution data host) and wants the gate to guard against **differencing**: a released cell whose
 complement within its split is a handful of people, and two answers whose filters differ by one member. Both checks

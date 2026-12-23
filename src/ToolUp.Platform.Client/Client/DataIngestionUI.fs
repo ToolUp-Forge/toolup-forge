@@ -296,7 +296,9 @@ let builtIn: BuiltIn<Model, Msg> = {
     }
     Group = Some "Data Management"
     NavRole = Some ToolUp.Platform.NavRole.TeamOwnerAdmin
-    Area = Product
+    // An admin-gated module belongs in the administration area, whatever
+    // sidebar group files it.
+    Area = Administration
     Visibility = ToolUp.Platform.Visibility.visibleToAuthenticated
     Init = fun _ -> init ()
     Update = update

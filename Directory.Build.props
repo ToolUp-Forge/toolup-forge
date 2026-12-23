@@ -182,6 +182,36 @@
     <ProduceReferenceAssembly>true</ProduceReferenceAssembly>
   </PropertyGroup>
 
+  <!--
+    Local non-pack, non-CI builds skip stamping `+<git-sha>` onto
+    AssemblyInformationalVersionAttribute and skip SourceLink generation.
+    The .NET SDK defaults both IncludeSourceRevisionInInformationalVersion
+    and EnableSourceLink to true, which rewrites every project's generated
+    AssemblyInfo and sourcelink.json on every commit and forces a full
+    solution rebuild even for leaf or prose commits. Packing (`dotnet pack`,
+    which sets _IsPacking=true), CI builds (CI, GITHUB_ACTIONS,
+    ContinuousIntegrationBuild), GeneratePackageOnBuild, or an explicit
+    StampSourceRevision=true / IncludeSourceRevisionInInformationalVersion=true
+    keep commit provenance and SourceLink on every published package and CI
+    build. See docs/platform/testing-conventions.md.
+  -->
+  <PropertyGroup>
+    <_ToolUpStampSourceRevision>false</_ToolUpStampSourceRevision>
+    <_ToolUpStampSourceRevision Condition="'$(_IsPacking)' == 'true' Or '$(IsPacking)' == 'true' Or '$(ContinuousIntegrationBuild)' == 'true' Or '$(CI)' == 'true' Or '$(GITHUB_ACTIONS)' == 'true' Or '$(StampSourceRevision)' == 'true' Or '$(GeneratePackageOnBuild)' == 'true' Or '$(IncludeSourceRevisionInInformationalVersion)' == 'true'">true</_ToolUpStampSourceRevision>
+    <_ToolUpStampSourceRevision Condition="'$(IncludeSourceRevisionInInformationalVersion)' == 'false'">false</_ToolUpStampSourceRevision>
+  </PropertyGroup>
+
+  <!-- Only ever `false`. A stamped build leaves all three unset, because the
+       SDK's own default is not a plain `true`: it keeps SourceLink off in a
+       design-time build. Fable reads its compiler arguments from one, and an
+       explicit `true` here hands it compiler `embed` arguments it takes for source
+       files. -->
+  <PropertyGroup Condition="'$(_ToolUpStampSourceRevision)' != 'true'">
+    <IncludeSourceRevisionInInformationalVersion Condition="'$(IncludeSourceRevisionInInformationalVersion)' == ''">false</IncludeSourceRevisionInInformationalVersion>
+    <EnableSourceLink Condition="'$(EnableSourceLink)' == ''">false</EnableSourceLink>
+    <EnableSourceControlManagerQueries Condition="'$(EnableSourceControlManagerQueries)' == ''">false</EnableSourceControlManagerQueries>
+  </PropertyGroup>
+
   <PropertyGroup>
     <Authors>Andrew J. Willshire</Authors>
     <Company>ToolUp Analytics Ltd (UK)</Company>
@@ -1016,8 +1046,8 @@
       `ServerModule.describeSubjects`, `ServerApp.metricRegistry`, `MetricRegistry.buildDescribed`,
       `MetricRegistry.trySubjectDescription`. Recipe: `docs/migrations/1150-fact-table-descriptions.md`.
     -->
-    <Version>0.51.0</Version>
-    <!-- Draft notes for this <Version> are appended to DRAFT-NOTES.md, one line per change. Never here: every project imports this file, so any edit to it runs the full test lane. -->
+    <Version>0.55.1</Version>
+    <!-- Release notes for this <Version> are files under release-notes/, one per change. Never here: every project imports this file, so any edit to it runs the full test lane. -->
     <!--
       IsPackable defaults to true for SDK-style projects that produce a
       DLL. Non-publishable projects (App composition roots, modules,
@@ -1054,47 +1084,48 @@
   -->
   <PropertyGroup>
     <ToolUpProjectRelativePath>$([MSBuild]::MakeRelative('$(MSBuildThisFileDirectory)', '$(MSBuildProjectFullPath)').Replace('\', '/'))</ToolUpProjectRelativePath>
-    <ToolUpAIProvidersVersion>0.40.8</ToolUpAIProvidersVersion>
-    <ToolUpAlgorithmProvidersVersion>0.39.11</ToolUpAlgorithmProvidersVersion>
-    <ToolUpArtefactSigningVersion>0.39.11</ToolUpArtefactSigningVersion>
-    <ToolUpAuditSinksVersion>0.39.11</ToolUpAuditSinksVersion>
-    <ToolUpAuthProvidersVersion>0.42.1</ToolUpAuthProvidersVersion>
-    <ToolUpCalendarVersion>0.39.11</ToolUpCalendarVersion>
+    <ToolUpAIProvidersVersion>0.40.13</ToolUpAIProvidersVersion>
+    <ToolUpAlgorithmProvidersVersion>0.39.16</ToolUpAlgorithmProvidersVersion>
+    <ToolUpArtefactSigningVersion>0.39.16</ToolUpArtefactSigningVersion>
+    <ToolUpAuditSinksVersion>0.39.16</ToolUpAuditSinksVersion>
+    <ToolUpAuthProvidersVersion>0.42.6</ToolUpAuthProvidersVersion>
+    <ToolUpCalendarVersion>0.39.16</ToolUpCalendarVersion>
     <ToolUpCloudVersion>0.39.1</ToolUpCloudVersion>
-    <ToolUpContainerSchedulersVersion>0.39.11</ToolUpContainerSchedulersVersion>
-    <ToolUpContentScannersVersion>0.39.11</ToolUpContentScannersVersion>
-    <ToolUpDataSourcesVersion>0.41.4</ToolUpDataSourcesVersion>
-    <ToolUpEmbeddingCachesVersion>0.39.11</ToolUpEmbeddingCachesVersion>
-    <ToolUpEmbeddingProvidersVersion>0.39.11</ToolUpEmbeddingProvidersVersion>
-    <ToolUpEncryptionVersion>0.39.11</ToolUpEncryptionVersion>
-    <ToolUpEntityStoresVersion>0.39.11</ToolUpEntityStoresVersion>
-    <ToolUpFactStoresVersion>0.40.7</ToolUpFactStoresVersion>
-    <ToolUpFeatureFlagProvidersVersion>0.1.12-alpha</ToolUpFeatureFlagProvidersVersion>
-    <ToolUpHostsVersion>0.39.12</ToolUpHostsVersion>
-    <ToolUpIngestionQueuesVersion>0.39.11</ToolUpIngestionQueuesVersion>
-    <ToolUpJobSchedulersVersion>0.40.4</ToolUpJobSchedulersVersion>
-    <ToolUpMediaVersion>0.39.11</ToolUpMediaVersion>
-    <ToolUpMetricsVersion>0.39.11</ToolUpMetricsVersion>
-    <ToolUpModelProvidersVersion>0.39.11</ToolUpModelProvidersVersion>
-    <ToolUpNotificationChannelsVersion>0.39.11</ToolUpNotificationChannelsVersion>
-    <ToolUpObservabilityVersion>0.39.11</ToolUpObservabilityVersion>
-    <ToolUpOcrProvidersVersion>0.39.11</ToolUpOcrProvidersVersion>
-    <ToolUpRateLimitVersion>0.39.11</ToolUpRateLimitVersion>
-    <ToolUpReportRenderersVersion>0.40.1</ToolUpReportRenderersVersion>
-    <ToolUpRerankersVersion>0.39.11</ToolUpRerankersVersion>
-    <ToolUpSecretsVersion>0.39.11</ToolUpSecretsVersion>
-    <ToolUpShareTokenStoreDecoratorsVersion>0.39.11</ToolUpShareTokenStoreDecoratorsVersion>
-    <ToolUpSparseIndicesVersion>0.39.11</ToolUpSparseIndicesVersion>
-    <ToolUpStorageVersion>0.40.8</ToolUpStorageVersion>
-    <ToolUpSvgRasterizersVersion>0.39.11</ToolUpSvgRasterizersVersion>
-    <ToolUpTelemetrySinksVersion>0.39.11</ToolUpTelemetrySinksVersion>
-    <ToolUpTimeSeriesStoresVersion>0.39.11</ToolUpTimeSeriesStoresVersion>
-    <ToolUpVectorStoresVersion>0.40.8</ToolUpVectorStoresVersion>
-    <ToolUpVoiceProvidersVersion>0.39.11</ToolUpVoiceProvidersVersion>
+    <ToolUpContainerSchedulersVersion>0.39.16</ToolUpContainerSchedulersVersion>
+    <ToolUpContentScannersVersion>0.39.16</ToolUpContentScannersVersion>
+    <ToolUpDataSourcesVersion>0.41.9</ToolUpDataSourcesVersion>
+    <ToolUpEmbeddingCachesVersion>0.39.16</ToolUpEmbeddingCachesVersion>
+    <ToolUpEmbeddingProvidersVersion>0.39.16</ToolUpEmbeddingProvidersVersion>
+    <ToolUpEncryptionVersion>0.39.16</ToolUpEncryptionVersion>
+    <ToolUpEntityStoresVersion>0.39.16</ToolUpEntityStoresVersion>
+    <ToolUpFactStoresVersion>0.40.13</ToolUpFactStoresVersion>
+    <ToolUpFeatureFlagProvidersVersion>0.1.17-alpha</ToolUpFeatureFlagProvidersVersion>
+    <ToolUpHostsVersion>0.39.17</ToolUpHostsVersion>
+    <ToolUpIngestionQueuesVersion>0.39.16</ToolUpIngestionQueuesVersion>
+    <ToolUpJobSchedulersVersion>0.40.9</ToolUpJobSchedulersVersion>
+    <ToolUpMediaVersion>0.39.16</ToolUpMediaVersion>
+    <ToolUpMetricsVersion>0.39.16</ToolUpMetricsVersion>
+    <ToolUpModelProvidersVersion>0.39.16</ToolUpModelProvidersVersion>
+    <ToolUpNotificationChannelsVersion>0.39.16</ToolUpNotificationChannelsVersion>
+    <ToolUpObservabilityVersion>0.39.16</ToolUpObservabilityVersion>
+    <ToolUpOcrProvidersVersion>0.39.16</ToolUpOcrProvidersVersion>
+    <ToolUpRateLimitVersion>0.39.16</ToolUpRateLimitVersion>
+    <ToolUpReportRenderersVersion>0.40.6</ToolUpReportRenderersVersion>
+    <ToolUpRerankersVersion>0.39.16</ToolUpRerankersVersion>
+    <ToolUpSecretsVersion>0.39.16</ToolUpSecretsVersion>
+    <ToolUpShareTokenStoreDecoratorsVersion>0.39.16</ToolUpShareTokenStoreDecoratorsVersion>
+    <ToolUpSparseIndicesVersion>0.39.16</ToolUpSparseIndicesVersion>
+    <ToolUpStorageVersion>0.40.13</ToolUpStorageVersion>
+    <ToolUpSvgRasterizersVersion>0.39.16</ToolUpSvgRasterizersVersion>
+    <ToolUpTelemetrySinksVersion>0.39.16</ToolUpTelemetrySinksVersion>
+    <ToolUpTimeSeriesStoresVersion>0.39.16</ToolUpTimeSeriesStoresVersion>
+    <ToolUpVectorStoresVersion>0.40.13</ToolUpVectorStoresVersion>
+    <ToolUpVoiceProvidersVersion>0.39.16</ToolUpVoiceProvidersVersion>
     <ToolUpExperimentsVersion>0.1.0-alpha</ToolUpExperimentsVersion>
-    <ToolUpStripeVersion>0.3.1</ToolUpStripeVersion>
+    <ToolUpStripeVersion>0.3.6</ToolUpStripeVersion>
     <ToolUpWorkflowVersion>0.1.0-alpha</ToolUpWorkflowVersion>
     <ToolUpWebhooksVersion>0.2.0-alpha</ToolUpWebhooksVersion>
+    <ToolUpKnowledgeStoresVersion>0.1.2-alpha</ToolUpKnowledgeStoresVersion>
   </PropertyGroup>
   <PropertyGroup Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(ToolUpProjectRelativePath)', '^src/ToolUp\.Platform\.[^/]*/.*\z|^src/ToolUp\.AI\.[^/]*/.*\z|^src/ToolUp\.Algorithms\.[^/]*/.*\z|^src/ToolUp\.ArtefactSigning/.*\z|^src/ToolUp\.AssetStore/.*\z|^src/ToolUp\.BrandKit/.*\z|^src/ToolUp\.Cli/.*\z|^src/ToolUp\.Client\.ModelViewer/.*\z|^src/ToolUp\.Companions\.Isolation/.*\z|^src/ToolUp\.Facts\.[^/]*/.*\z|^src/ToolUp\.Forms\.[^/]*/.*\z|^src/ToolUp\.Graph\.[^/]*/.*\z|^src/ToolUp\.KnowledgeBase\.[^/]*/.*\z|^src/ToolUp\.Offline\.[^/]*/.*\z|^src/ToolUp\.OpenXml/.*\z|^src/ToolUp\.OpenXml\.[^/]*/.*\z|^src/ToolUp\.PublicRendering/.*\z|^src/ToolUp\.RAG\.[^/]*/.*\z|^src/ToolUp\.Remoting\.[^/]*/.*\z|^src/ToolUp\.Reporting\.[^/]*/.*\z|^src/ToolUp\.Scheduling\.[^/]*/.*\z|^src/ToolUp\.Sdk/.*\z|^src/ToolUp\.Tabular/.*\z|^src/ToolUp\.Voice\.[^/]*/.*\z|^src/Feliz\.[^/]*/.*\z|^src/AI\.Samples/.*\z|^src/AIExtensions/.*\z|^src/AICookbooks/.*\z|^src/ContentAuthoring/.*\z|^src/ExternalCompute/.*\z|^src/InterPlatform/.*\z'))">
     <ToolUpVersionGroup>core</ToolUpVersionGroup>
@@ -1222,6 +1253,9 @@
   <PropertyGroup Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(ToolUpProjectRelativePath)', '^src/Webhooks/.*\z'))">
     <ToolUpVersionGroup>webhooks</ToolUpVersionGroup>
   </PropertyGroup>
+  <PropertyGroup Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(ToolUpProjectRelativePath)', '^src/KnowledgeStores/.*\z'))">
+    <ToolUpVersionGroup>knowledge-stores</ToolUpVersionGroup>
+  </PropertyGroup>
   <PropertyGroup>
     <Version Condition="'$(ToolUpVersionGroup)' == 'ai-providers'">$(ToolUpAIProvidersVersion)</Version>
     <Version Condition="'$(ToolUpVersionGroup)' == 'algorithm-providers'">$(ToolUpAlgorithmProvidersVersion)</Version>
@@ -1264,6 +1298,7 @@
     <Version Condition="'$(ToolUpVersionGroup)' == 'stripe'">$(ToolUpStripeVersion)</Version>
     <Version Condition="'$(ToolUpVersionGroup)' == 'workflow'">$(ToolUpWorkflowVersion)</Version>
     <Version Condition="'$(ToolUpVersionGroup)' == 'webhooks'">$(ToolUpWebhooksVersion)</Version>
+    <Version Condition="'$(ToolUpVersionGroup)' == 'knowledge-stores'">$(ToolUpKnowledgeStoresVersion)</Version>
   </PropertyGroup>
   <PropertyGroup Condition="'$(TOOLUP_RELEASE_PRERELEASE)' != '' And '$(ToolUpVersionGroup)' != '' And '$(ToolUpVersionGroup)' != 'core'">
     <IsPackable>false</IsPackable>

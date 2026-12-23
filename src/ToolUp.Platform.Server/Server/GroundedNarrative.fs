@@ -389,27 +389,28 @@ module CitationDisclosure =
         | CitationVerdict.SessionVerifierUncomposed -> "no-session-verifier"
         | CitationVerdict.Disclosable -> "disclosable"
 
-    /// The "Withheld values" section appended to a redacted document: it notes
-    /// each withheld reference (a Fact by its id, any other citation as the
-    /// narrative writes it, with the policy and the canonical refusal wording)
-    /// without ever carrying the value.
-    let private withheldNote (withheld: (string * string) list) : NarrativeSection = {
+    /// The "Withheld values" section appended to a redacted document, worded
+    /// in `wording` (`sdk.narrative.withheld.*`): it notes each withheld
+    /// reference (a Fact by its id, any other citation as the narrative
+    /// writes it, with the policy that withholds it) without ever carrying
+    /// the value.
+    let private withheldNote (wording: NarrativeNoteWording) (withheld: (string * string) list) : NarrativeSection = {
         Id = "withheld-values"
-        Heading = "Withheld values"
+        Heading = NarrativeNoteWording.text wording "sdk.narrative.withheld.heading" []
         Subheading = None
         Elements =
             withheld
             |> List.map (fun (reference, policyRef) ->
-                let noun =
+                let key =
                     match NarrativeFacts.CitationRef.tryParse reference with
-                    | Some(NarrativeFacts.CitationRef.Fact _) -> "Fact"
-                    | _ -> "Citation"
+                    | Some(NarrativeFacts.CitationRef.Fact _) -> "sdk.narrative.withheld.fact"
+                    | _ -> "sdk.narrative.withheld.citation"
 
                 Callout(
                     Notice,
                     [
                         InlineSpan.Text(
-                            sprintf "%s %s — %s." noun reference (FactDisclosureVerdict.refusalText policyRef)
+                            NarrativeNoteWording.text wording key [ "reference", reference; "policy", policyRef ]
                         )
                     ]
                 ))
@@ -417,10 +418,15 @@ module CitationDisclosure =
 
     /// `document` with each withheld `(reference, policyRef)` redacted to the
     /// policy-naming marker (`NarrativeFacts.redactDeniedFacts`) and the
-    /// "Withheld values" note appended. Withholding nothing returns `document`
-    /// unchanged. Every door that serves a narrative with its refused
-    /// citations withheld and named builds the marker and the note here.
-    let withhold (withheld: (string * string) list) (document: NarrativeDocument) : NarrativeDocument =
+    /// "Withheld values" note appended, worded in `wording`. Withholding
+    /// nothing returns `document` unchanged. Every door that serves a
+    /// narrative with its refused citations withheld and named builds the
+    /// marker and the note here.
+    let withhold
+        (wording: NarrativeNoteWording)
+        (withheld: (string * string) list)
+        (document: NarrativeDocument)
+        : NarrativeDocument =
         match withheld with
         | [] -> document
         | withheld ->
@@ -428,7 +434,7 @@ module CitationDisclosure =
 
             {
                 redacted with
-                    Sections = redacted.Sections @ [ withheldNote withheld ]
+                    Sections = redacted.Sections @ [ withheldNote wording withheld ]
             }
 
 /// A grounding certificate issued over a published grounded narrative: the
@@ -584,8 +590,8 @@ module GroundingGrammar =
 
     // ── Periods ─────────────────────────────────────────────────────
 
-    let private year = @"(?:19|20|21)\d{2}"
-    let private isoWeek = @"(?:0?[1-9]|[1-4]\d|5[0-3])"
+    let private year = @"(?:19|20|21)[0-9]{2}"
+    let private isoWeek = @"(?:0?[1-9]|[1-4][0-9]|5[0-3])"
 
     /// The calendar periods written with a number the day forms below do not
     /// read: weeks, a numbered month, quarters and a year.
@@ -607,7 +613,8 @@ module GroundingGrammar =
     /// `August 2026`), a quarter (`2026-Q3`, `Q3 2026`), a year from 1900 to
     /// 2199, or a period `declared` names (each pattern matching the whole
     /// label)? Surrounding and repeated spaces are ignored. A free number
-    /// (`1250`), a currency figure or a percentage is not a period.
+    /// (`1250`), a currency figure or a percentage is not a period, and
+    /// neither is a calendar form written in any digits but ASCII (`W4٩`).
     let isPeriodLabel (declared: Regex list) (label: string) : bool =
         let l = if isNull label then "" else collapseSpaces label
 
@@ -774,6 +781,10 @@ module GroundingGrammar =
             w.Substring(0, w.Length - 1)
         else
             w
+
+    /// Does `word`, in either number and any case, make a number beside it a
+    /// currency amount ("pounds", "Euro", "pence")?
+    let isCurrencyNoun (word: string) : bool = currencyNouns.Contains(singular word)
 
     let private tokenPattern =
         Regex(@"(?<num>\p{N}+)|(?<word>\p{L}+(?:[-'’]\p{L}+)*)|(?<other>\S)", RegexOptions.CultureInvariant)

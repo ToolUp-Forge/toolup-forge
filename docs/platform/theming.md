@@ -82,6 +82,11 @@ holds the two together), and the `--bk-*` rows carry the BrandKit primitives. A 
 palette itself wins over one bridged from it. Emit the bag's `:root` block (`HostThemeTokens.toRootCss`) after the
 stylesheets, so the deployment's values win over the reference defaults and the bridge.
 
+**There is no dark theme, by decision.** Neither the shell nor the canonical Tailwind block carries one, and none is
+planned for the Tailwind shell: a dark theme belongs to the Fuaran-UI theming the client moves onto before 1.0, where
+it is one more set of `--fuaran-*` values rather than a second copy of every utility. A deployment that needs one now
+overrides the `:root` tokens itself.
+
 ## Holding the class contract
 
 `TreeStylesheetTests` in `src/ToolUp.AI.Client.Tests` renders a surface built from the tree authoring helpers,

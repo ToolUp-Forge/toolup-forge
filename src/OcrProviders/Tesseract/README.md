@@ -114,7 +114,7 @@ This companion declares no `DllImport` of its own — the extern surface is the 
 
 ## Tests
 
-`src/ToolUp.Platform.Tests/InProcess/OcrProviderTests.fs`. The structural arm runs everywhere with no native library and no language data. The native arm is env-gated on `TOOLUP_TESSDATA` (point it at a directory holding `eng.traineddata`) and reports `Pending` when unset, so a fresh checkout is green without provisioning OCR.
+`src/OcrProviders/ToolUp.OcrProviders.Tests/TesseractOcrProviderTests.fs`. The structural arm runs everywhere with no native library and no language data. The native arm is env-gated on `TOOLUP_TESSDATA` (point it at a directory holding `eng.traineddata`) and reports `Pending` when unset, so a fresh checkout is green without provisioning OCR.
 
 ## See also
 

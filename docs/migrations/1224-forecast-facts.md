@@ -1,5 +1,7 @@
 # Phase 1224 — forecasts kept as facts, and forecast accuracy as a query
 
+> **Valid as of SDK 0.44.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A declared forecast's `fcst:` reference is fitted again whenever it is cited and names no
 fact, so nothing kept a forecast to check it against what happened. A deployment may now opt in: with
 `FactsComposeOptions.ForecastFacts = true`, the `forecast` tool takes `assert: true` and keeps the forecast as

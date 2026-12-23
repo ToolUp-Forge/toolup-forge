@@ -1,5 +1,7 @@
 # Phase 14y — Retrieval rate-limit + query-size cap + endpoint exposure docs
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** `ToolUp.RAG.Server` (`RetrievalPipeline`, `RAGCompose`/`RAGServerApp`,
 `RagConfigValidator`) + a new root `DEPLOYMENT.md`. **Additive / opt-in with a safe default — a
 deployment that never touches the new helpers changes behaviour only for pathologically long

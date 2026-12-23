@@ -1,5 +1,7 @@
 # ToolUp.OpenXml — out-of-band custom OPC parts (consumer migration)
 
+> **Valid as of SDK 0.6.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `ToolUp.OpenXml` gains a generic custom-parts capability: attach
 arbitrary extra OPC parts to the `.docx` package on emit and read them back on
 import, folded into the single emit/import pass. Previously a consumer needing an

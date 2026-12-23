@@ -55,9 +55,7 @@ cases:
   whole label must be the period. The calendar forms are always periods: a day (`2026-08-03`,
   `3 Aug 2026`), an ISO week (`2026-W32`, `Week 32`), a month (`2026-08`, `August 2026`), a quarter
   (`2026-Q3`, `Q3 2026`) and a year from 1900 to 2199. A deployment declares its own periods, such
-  as a fiscal period, as patterns on the policy, each matched against the whole label ignoring
-  case: `NarrativeGrounding.defaultPolicy |> NarrativeGrounding.withPeriodPatterns
-  [ @"FY\d{2} P(0[1-9]|1[0-3])" ]`, passed to `FactNarrativeGroundingGate.createWithPolicy`.
+  as a fiscal period, where it composes the fact tier ([below](#a-hosts-own-period-labels)).
 - **It names the subject** of every Fact its row, column or entry cites: the whole readable subject
   (`hierarchy/member>member`) or a trailing run of its members. So a product row labelled
   `House Blend 500g Tin` keeps its row when the row's cells cite that product's Facts. A label
@@ -69,6 +67,104 @@ product label over another product's Fact. A period stated in prose ("in week 32
 judged exactly as before, and so is a metric's label. A key is **not an admission**: the verdict
 records nothing for it and [the certificate](#the-grounding-certificate) seals nothing for it,
 because the figures beside it still each need their reference.
+
+### A host's own period labels
+
+A host that reports by fiscal period declares its labels in `FactsComposeOptions.PeriodLabels`,
+and the composed gate reads a label in a key position that one of them matches whole as a period,
+beside the calendar forms. The declaration is typed, not a regular expression, so it cannot be
+written wider than a period. A `PeriodLabelForm` is its parts in the order they are written:
+
+| Part | Holds | Bounds |
+|---|---|---|
+| `LabelText` | a marker or a separator (`FY`, ` P`, ` / W`), matched ignoring case and repeated spaces; adjacent text parts are read as one text | letters, spaces, `/` and `-` only; no number word |
+| `LabelYear(digits, first, last)` | a year, written with 4 digits or its last 2 | 1900 to 2199; two-digit years span at most 100 years |
+| `LabelPeriod(last, written)` | a period of the year: a fiscal period, a month, a quarter (`last` 4) | 1 to `last`, at most 13 |
+| `LabelWeek(last, written)` | a week of the year | 1 to `last`, at most 53 |
+
+`written` is `Unpadded` (`P3`), `ZeroPadded` (`P03`) or `PaddedOrNot`. Three common forms:
+
+```fsharp skip=fragment
+FactsCompose.withOptions {
+    FactsComposeOptions.defaults with
+        PeriodLabels = [
+            // FY26 P05
+            PeriodLabelForm.create [ LabelText "FY"; LabelYear(2, 2020, 2035); LabelText " P"; LabelPeriod(13, ZeroPadded) ]
+            // FY2025 / P3 / W9
+            PeriodLabelForm.create [
+                LabelText "FY"; LabelYear(4, 2020, 2035)
+                LabelText " / P"; LabelPeriod(13, Unpadded)
+                LabelText " / W"; LabelWeek(53, Unpadded)
+            ]
+            // FY2025 W09
+            PeriodLabelForm.create [ LabelText "FY"; LabelYear(4, 2020, 2035); LabelText " W"; LabelWeek(53, ZeroPadded) ]
+        ]
+}
+```
+
+**What a declared label admits, and what it does not.** A label matches only when the whole of
+it is one declared form, with every number inside its bounds and written as declared: `FY26 P14`,
+`FY26 P5` under `ZeroPadded`, `FY36 P05` past the last year, `P3` alone where the form is fiscal,
+and `FY26 P05 1250` are figures, as they were before. Numbers match in ASCII digits only, so a
+label written in other digits (`FY٢٦ P05`, `FY２６ P05`) is a figure too. A label is matched
+without backtracking, so a long one costs linear time. The declaration changes nothing outside a
+key position: the same label in a paragraph, a heading, a callout, a metric's label or a key/value
+grid's value is prose, and is judged exactly as before.
+
+**A form that could admit a figure is refused when the fact tier composes**, by
+`FactsComposeOptions.refusals` and `withOptions`, as `InvalidDeclaration("FactsComposeOptions.PeriodLabels", …)`
+naming the form (`period label 'P{period 1-14}': part 2 (…): a period runs from 1 to at most 13`).
+Refused: a form with no parts, or no year, period or week; empty text; text holding anything but
+letters, spaces, `/` and `-` (so a digit in any script, a currency sign, `%`, `.`, `*`, `|`, `\`
+and `(`); text holding a number word (`million`, `percent`); a number with no marker carrying a
+letter before it, which would let the label be a bare figure; a number run into what follows it
+(`P5m`, `P5%`); and a number out of its bounds. A number that reads as money, a percentage or a
+magnitude is refused as well, with adjacent text parts read joined, so splitting a word across
+parts (`G` + `BP `) changes nothing:
+
+- a number whose marker's last word is an ISO 4217 currency code, in any case, since a label is
+  matched ignoring case (`GBP `, `usd `), or a currency noun (`pounds `, `Euro `); `FY`, `Qtr`,
+  `Wk` and `Per` are not codes and declare;
+- a number followed by text whose first word is a currency code or noun (` GBP`, ` pence`), a
+  percentage word (`percent`, `percentage`, `pct`, `per cent`, `bp`, `bps`) or a magnitude suffix
+  (`k`, `m`, `mm`, `mn`, `mln`, `b`, `bn`, `bln`, `tn`, `trn`), in any case. A word that runs
+  straight into the next number is that number's marker, not a unit: ` M` + a period, reading
+  `FY2026 M3`, declares.
+
+The currency nouns are the grounding grammar's own (`pound`, `pence`, `dollar`, `euro`, ...,
+read in either number); the codes and unit words are fixed English lists. Two `withOptions` calls
+that both declare labels are refused too: declare them all in one list.
+
+**What the typed form cannot express**, so a host that needs one of these keeps its label out of
+key positions or builds its gate by hand: a split fiscal year (`FY2025/26`, whose second year has
+no marker), a number with no marker (`2025.03`), a number followed directly by a letter
+(`P5a`, `5th`), a day of a period, and a year outside 1900 to 2199. A half or a quarter of a
+fiscal year is writable as a period with `last` 2 or 4 (`H` + a period + ` FY` + a year reads
+`H1 FY27`). It cannot judge whether a marker reads as prose either: a host that declared
+` up ` before a period would admit `up 5` in a key position, so markers are the host's own text and
+the host's responsibility.
+
+**Where the reported week is named.** A report that must name its day's fiscal week once does so in
+a key position: a key/value grid entry whose key is the label (`FY2025 W09` → "the reported
+week"), a table's header or row label, or a chart's axis. A heading element or a grid's value is
+not a key position, and the declaration does not make it one: either would admit a period in a
+place that holds running text, and would change what a host that declares nothing is told about
+the calendar forms there. The title and section headings are the deployment's structure and are
+not inspected at all.
+
+**One declaration, one judgement.** The composed gate is the one judge of a narrative's numbers:
+the run's check, the repair loop's checks and the check `CertifyWith` makes again before it issues
+all read the same declaration. A served narrative is judged again for its citations only
+(disclosure, withholding, restatement), never for its keys, and the certificate seals no key. So
+an issued narrative keeps its certificate and is still served when the declaration later changes;
+the next run is judged under the new declaration. A hand-built gate declares labels through its
+policy: `NarrativeGrounding.withPeriodLabels forms NarrativeGrounding.defaultPolicy` (an `Error`
+naming the first malformed form) passed to `FactNarrativeGroundingGate.createWithPolicy`. The other
+static constructors declare none. `NarrativeGrounding.withPeriodPatterns` still takes raw
+expressions for a hand-built gate, unchecked: an expression wider than a period (`.*`, `\d+`) admits
+figures in every key position. The assistant's chat answer check keeps its own fixed fiscal forms
+for answers in conversation; it is not a narrative gate and does not read this declaration. The
+migration is `docs/migrations/1745-a-host-declares-its-own-period-labels.md`.
 
 ### What counts as a number, and the two that pass without a Fact
 
@@ -615,6 +711,37 @@ services.AddSingleton<ICitableReferenceKind>(calendar)
 The fact tier's gate picks up every registered kind. Give the model a tool to look the references
 up by adding it to the run's tools.
 
+### A week or month of a view series
+
+A figure a page draws through a registered view is cited by a `view:` reference
+(`ViewRegistry.withCitations` registers the kind). A point at the table's own periods is cited by
+the reference `ViewRegistry.citationOf` mints from the series. A bucket of a series read at a
+coarser grain (`FactSeriesQuery.Grain`, a week or a month) is a sum of the days it holds, and
+the series does not say which days those were, so the reference comes from a reading mint:
+
+```fsharp skip=fragment
+let! reference =
+    ViewRegistry.bucketCitation views deps scope "reporter" FactNarrativePublication
+        weeklyQuery [ "north"; "s1" ] monday
+// view:unit_value@1.0.0/revenue//2026-10-05/2026-10-19/north%3Es1/2026-10-05/2026-10-12
+//   /@isoWeek/2026-10-05..2026-10-06,2026-10-06..2026-10-07,…
+```
+
+The mint reads, under the reader's gate, the bucket at its grain and the bucket's periods at the
+table's own grain, and names the grain and those periods. A day the view's own table holds no row
+for is not named, so a reader can see the week is short. The gate reads both again for the
+narrative's reader and admits the figure only when:
+
+- the bucket's figure is the stated one, re-derived from the summed parts, so a ratio is the
+  quotient of its sums and never the mean of its days' ratios;
+- the periods the bucket sums are exactly the ones the reference names, and a refusal names each
+  period that differs;
+- no period it sums is withheld from the reader. A withheld day withholds the week.
+
+A metric whose registry declaration does not say it adds up is refused by the mint, in the words
+the coarser-grain read uses. A reference at the table's own periods is unchanged. See
+`docs/migrations/1768-bucket-citation.md`.
+
 ## Published model outputs
 
 A model's published output is a `ModelledFact` in `IModelledFactStore`
@@ -860,6 +987,7 @@ A declared page reads it by a route capture: `ServedNarrative.Capture` names the
         Capture = Some(NarrativeCapture.ByAddress "date")
         Body = fun _ document -> Narrative document
         PublishingPrincipal = Some "svc-publisher"
+        Listing = None
     }
 }
 ```
@@ -881,21 +1009,29 @@ scope, one of another run, one naming nothing and one not well-formed all answer
 audited as `nothing-published`, so no answer says which it was. Compose refuses a `ById` capture the route does not
 have. The migration is `docs/migrations/1602-a-declared-page-serves-a-narrative-by-id.md`.
 
-Both lookups judge every citation the narrative carries, through the composed `ICitationDisclosureGate`, at
-`FactNarrativePublication`, in the publishing scope, with the reader as the principal. A Fact is judged by the
-disclosure gate and every other kind (`calc:`, `fcst:`, `mfact:`, `view:`, `knowledge:`, `session:`) by the resolver
-that owns it. With only an `IFactDisclosureGate` composed, the read judges Facts through
-`CitationDisclosure.ofFactGate`. The narrative is served to every reader the audience admits, with each citation that
-is not `Disclosable` withheld and named, as the report doors and the assistant's narrative tools serve it: a citation
-refused, of a kind no resolver is composed for, with no verdict, or reading as no citation at all. When no gate is
-composed every citation is withheld under `no-disclosure-gate`, and when the publishing scope does not resolve every
-citation is withheld as `unresolved`; the narrative is still served. Each withheld value is replaced by the marker
-naming its policy and listed in the "Withheld values" note (`CitationDisclosure.withhold`, the one function every
-narrative door uses), and `PublicationNarrative.Served` carries each withheld reference with its verdict. A narrative
-citing nothing, or whose every citation is cleared, is served as stored. The audit row tells the two reads apart:
+Both lookups judge the narrative's citations in the publishing scope, with the reader as the principal, and serve it
+to every reader the audience admits under [the one withholding rule](#one-withholding-rule-at-every-door). The audit
+row tells the two reads apart:
 `read` withheld nothing, and `withheld` names each withheld citation as the algebra writes it, with its policy or
 reason, never a value. The migrations are `docs/migrations/1644-published-pages-judge-every-citation-kind.md` and
 `docs/migrations/1674-published-pages-withhold-and-name.md`.
+
+### A served narrative citing a restated figure (Phase 1677)
+
+A narrative is served long after the run that wrote it, and a Fact it cites may have been restated since. Both
+lookups flag each such citation stale, after the disclosure judgement above and without rewriting the stored narrative
+(plan D4). The fact tier registers `IFactLineageHeads` with its store: of the Facts a served narrative cites, it names
+each that is no longer the head of its lineage in the publishing scope, and the head that superseded it, read through
+the store's existing supersession chain. `PublicationRead.flagStale` asks it about every Fact citation the read served,
+and `NarrativeSupersession.flag` marks each superseded one: the span keeps its stated value with ` (restated)` appended,
+and a "Restated figures" note names the fact and, by id, the fact that now states the figure. The marker and the note
+are worded in the reader's locale ([below](#the-notes-are-worded-in-the-readers-locale)); the English is shown here. The other citations are
+untouched and the narrative is still served. `flagStale` returns the flags beside the narrative
+(`NarrativeFacts.StaleNarrativeFlag`, one per superseded citation), and the `…In` reads a declared page uses apply it
+whenever `IFactLineageHeads` is composed and the publishing scope resolved; with no fact tier composed nothing is known
+superseded and nothing is flagged. A withheld citation is never asked about and never flagged, because no figure of it
+was served. The walk is `NarrativeSupersession.staleIn`, a pure application of `NarrativeFacts.staleFlags`, the same
+flagging `NarrativeSupersession.findStaleNarratives` applies across a scope's stored narratives.
 
 ### The grounding certificate
 
@@ -997,6 +1133,113 @@ meets the same budget and pays for another partial reply.
 **Why the scope must be resolved.** The model reads facts through the request-path fact tools,
 which take only a scope the platform resolved (Phase 797). A run is handed one — a job passes its
 `JobContext.Scope` — and the anonymous scope is refused rather than read.
+
+## One withholding rule at every door
+
+This is the one statement of what a door does with a narrative's citations when it serves the narrative to a
+reader. Every other page points here.
+
+**The doors.** Each judges at one surface, with the reader as the principal:
+
+| Door | Surface |
+|---|---|
+| The report API (`ReportApiHandler.create` / `createWithDisclosureGate`) | `FactExport` |
+| The scheduled report's file (`ReportSubscriptionJobHandler`) | `FactExport` |
+| The scheduled report's e-mail digest | `FactEmail` |
+| The chart export bundle (`NarrativeExportBundle`) | `FactExport` |
+| The reporting AI tool `render_report`, in the turn and as its background job | `FactExport` |
+| The published page, latest and by id (`PublicationRead.latestNarrativeIn` / `narrativeByIdIn`) | `FactNarrativePublication` |
+| The assistant's `get_narrative` and `get_narrative_section` | `FactToolResult` |
+
+`list_narratives` lists every narrative in the reader's scope whatever it withholds, and serves no figure.
+
+**The rule.** A door judges every citation the narrative carries, of every kind, through
+`CitationDisclosure.withheldIn`, with the gate the deployment composed (`CitationDisclosure.composedIn`: the
+`ICitationDisclosureGate`, else the `IFactDisclosureGate` judging Facts alone through
+`CitationDisclosure.ofFactGate`). Only a `Disclosable` verdict serves a citation. Every other citation is withheld and
+named, and the narrative is still served:
+
+- its value is replaced by the marker `[not disclosable under policy P]`;
+- the "Withheld values" note appended to the narrative lists it, as `Fact <id> — computed, but not disclosable under
+  policy P.` or `Citation <reference> — …` in English, worded in the reader's locale
+  ([below](#the-notes-are-worded-in-the-readers-locale)), never with its value;
+- where the door answers in a typed form, the answer carries the same entries: `PublicationNarrative.Served` carries
+  each withheld reference with its verdict, and the assistant's answers a `withheld` list of `reference`,
+  `policyRef` and `status`.
+
+`P` is `CitationDisclosure.markerRef` of the verdict: the policy the gate gave, `superseded`, `unresolved` (no
+verdict, or a reference of no citable kind), `no-resolver:<kind>` (no resolver composed for the kind), or
+`no-session-verifier`. `CitationDisclosure.withhold` builds the marker and the note for every door.
+
+- **No gate composed:** every citation is withheld under `no-disclosure-gate`.
+- **Every citation cleared:** the narrative is served as written, with no note.
+- **Nothing cited:** no gate is asked, and the narrative is served as written.
+- **A published page whose publishing scope does not resolve** (no reading principal, or one resolving to another
+  scope): the gate is not asked, and every citation is withheld as `unresolved`.
+- **The e-mail digest** is an excerpt with its citation markup removed. It withholds the same citations with the same
+  marker, carries no note, and points at the report, whose file names them. The run's warning counts what the digest
+  withheld.
+
+Three acts refuse a narrative rather than serving it withheld. `publish_narrative` refuses a narrative any of whose
+citations is not cleared at `FactNarrativePublication`, and names none of them. The knowledge-base commit refuses a
+narrative with a citation it does not clear, and retrieval drops a chunk carrying one.
+
+[`NarrativeDoorConsistencyTests.fs`](../../src/ToolUp.Platform.Tests/InProcess/NarrativeDoorConsistencyTests.fs)
+holds the doors to this rule. It runs one narrative and one reader through every door, and compares what each served:
+each figure served or replaced by a marker, the policy each marker names, the note's entries, the typed entries, and
+the reader and surface each gate was asked about. It runs one refused citation among cleared ones, every citation
+cleared, a narrative citing nothing, and no gate composed. It also runs view citations judged by the real composed
+gate (`ViewRegistry.withCitations` and the grounding gate's `ICitationDisclosureGate`), for a reader the gate admits
+and for one it refuses, and an undeclared view. It counts the doors it ran, and one door departing from the rule
+turns it red, naming that door. Migrations:
+[`1643`](../migrations/1643-report-doors-judge-every-citation-kind.md),
+[`1644`](../migrations/1644-published-pages-judge-every-citation-kind.md),
+[`1645`](../migrations/1645-ai-narrative-tools-judge-every-citation-kind.md),
+[`1673`](../migrations/1673-assistant-narrative-tools-withhold-and-name.md),
+[`1674`](../migrations/1674-published-pages-withhold-and-name.md).
+
+### The notes are worded in the reader's locale
+
+The "Withheld values" note, the "Restated figures" note and the marker appended to a restated figure are worded through
+the message catalogue, under the keys `sdk.narrative.withheld.*` and `sdk.narrative.restated.*` that
+`I18nDefaults.sdkTranslations` seeds in English and French. A value goes into a line by the catalogue's `{name}`
+placeholders (`ApiError.applyPlaceholders`), so a translation may place them in any order. What is withheld or
+flagged, the section ids (`withheld-values`, `restated-figures`) and the marker replacing a withheld value
+(`[not disclosable under policy P]`) do not change with the locale, and neither does `FactDisclosureVerdict.refusalText`,
+which the assistant's typed `status` and the other refusal surfaces read.
+
+Every door is handed a `NarrativeNoteWording`: the deployment's translations, the reader's locale and the deployment's
+default locale. A deployment registers its own translations as a `DeploymentTranslations` singleton
+(`DeploymentTranslations.over myTranslations`, through `ServerApp.addServiceConfig`), merged over the seed; with none
+registered the seed alone is read. The reader's locale is what the composed `ILocaleResolver` (the default
+`LocaleResolver.create ()` when none is) answers for the reader and the request's `Accept-Language` header, and the
+default locale is its answer with no header. `NarrativeNoteWording.forReader services access acceptLanguage` builds it
+for a reader (`acceptLanguageOf request` reads the header off a request), and `forDeployment services` for a read with
+no reader, which reads in the default locale.
+
+| Door | Locale it words its notes in |
+|---|---|
+| The report API, the chart export bundle | the `wording` its caller hands it |
+| The reporting AI tool, in the turn and as its background job | the requesting reader's, read when the request is served |
+| The scheduled report's file | the deployment's default locale (`ReportSubscriptionJobDeps.NoteWording`) |
+| The published page, latest and by id | the reader's: `latestNarrativeIn` / `narrativeByIdIn` take the `Accept-Language` header, and `DeclaredPages` reads the render's (`RenderLanguage.acceptLanguageIn`): the request being served, carried as a value through every render the page handler runs |
+| The assistant's `get_narrative` and `get_narrative_section` | the requesting reader's |
+
+With a render cache composed, a `Publication` page's render is cached and coalesced per locale its notes read in, so
+a cached page is served only to a request whose notes read alike. A request whose notes read as the default locale's
+(a locale the translations do not word included) reads and writes the partition's key as before; any other is keyed by
+the locale the translations word its notes in (`NarrativeNoteWording.wordedIn`), never by the header itself, as the
+key's content version `notes:<locale>`, so the entries are as few as the table's locales. A page that words no notes,
+and every page in the shared anonymous partition (no anonymous request is admitted to a `Publication` page), keeps one
+entry for every locale. The stale-while-revalidate refresh renders in the language of the request that found the entry
+stale, carried as a value (`RenderLanguage.carrying`), never read from a request that has ended, and `PurgeSlug` purges
+every locale of a slug.
+
+A key the reader's locale does not word falls back as the catalogue falls back: to the locale's language, then to the
+default locale, then to the key itself, so a note is never dropped and never blank. A deployment requiring a third
+locale and auditing coverage with `I18nCoverage.validator` under `FailOnMissing` is refused at preflight, naming each
+`sdk.narrative.*` key it does not word. The migration is
+[`1724`](../migrations/1724-narrative-notes-in-the-readers-locale.md).
 
 ## Projections: the tables a report draws (Phase 1136)
 
@@ -1404,8 +1647,10 @@ FactTableRunOptions.none
 ```
 
 The run commits exactly as any other, and its period counts as held. The delivery trigger fires nothing for its
-commit and logs at Warning, per run the table names, that the run was opened as a history load. A tolerance trigger
-does not ask about a table the unit moved only through history runs, and says so the same way; in a unit that also
+commit. It logs one Warning when a load of a table begins, naming the runs the table names, and one Information line
+per commit after that, so a load of years of days warns once; the next commit of the table that is not a history load
+ends the load, and a later load warns again. A tolerance trigger does not ask about a table the unit moved only
+through history runs, and logs it the same way; in a unit that also
 delivered a run unmarked, it asks about that run's table as it always has. The newest period delivered after the
 load fires as any new period does, and so does a correction of the last period the load brought, since the
 correction is not marked. The writer keeps the mark on the run's record (`RunOptions.History`), which the trigger
@@ -1557,9 +1802,10 @@ app |> FactPublication.withPublicationPrincipals [ "team-publishing", "PUBLICATI
 let! publishing = FactPublication.declaredPrincipal audience.PublishingScope services
 ```
 
-`None` is a refusal, logged at Warning with its reason, and the read then serves the narrative with every citation
-it carries withheld and named: no binding, a setting with no value, no `DeclaredPrincipalResolver`, a principal lacking
-a grant, or one resolving to another scope. A declared page names its principal on the page instead
+`None` is a refusal, logged at Warning with its reason, and the read then serves the narrative as
+[the one withholding rule](#one-withholding-rule-at-every-door) says of a publishing scope that does not resolve. The
+reasons are no binding, a setting with no value, no `DeclaredPrincipalResolver`, a principal lacking a grant, or one
+resolving to another scope. A declared page names its principal on the page instead
 (`ServedNarrative.PublishingPrincipal`).
 
 Binding a principal composes the narrative publication read, so the disclosure reach finding
@@ -1703,6 +1949,8 @@ fails the start naming the subscription and what it lacks; and neither the princ
 reporting tier can build a resolved scope from a string.
 [`AssistantFactScopeTests.fs`](../../src/ToolUp.Platform.Tests/InProcess/AssistantFactScopeTests.fs)
 drives a chat turn whose `query_facts` call reads the requesting team's Fact and no other.
+[`NarrativeDoorConsistencyTests.fs`](../../src/ToolUp.Platform.Tests/InProcess/NarrativeDoorConsistencyTests.fs)
+holds every narrative door to [the one withholding rule](#one-withholding-rule-at-every-door).
 [`NarrativeCalculationTests.fs`](../../src/ToolUp.Platform.Tests/InProcess/NarrativeCalculationTests.fs)
 covers authorised calculations: the declaration refusals, the two evaluations held equal over a
 generated corpus, the tool and the gate over a real store with each refusal, the run's instruction,

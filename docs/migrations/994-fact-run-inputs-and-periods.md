@@ -1,5 +1,7 @@
 # Phase 994 — a fact-table run names its inputs, can replace one period, and is exclusive per table
 
+> **Valid as of SDK 0.24.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `IFactTableWriter.OpenRun` takes a fourth optional argument,
 `?options: FactTableRunOptions`, with two fields:
 

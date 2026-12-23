@@ -54,8 +54,6 @@ open ToolUp.Reporting.IReportTemplateStore
 open ToolUp.Platform.Tests.Contracts
 open ToolUp.Platform.Tests.KernelFixtures
 open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
-open ToolUp.Platform.JobSchedulers
-open ToolUp.Platform.JobSchedulers.QuartzScheduler
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Infra.Metrics
 open ToolUp.Platform.Config
@@ -63,6 +61,14 @@ open ToolUp.Platform.Jobs
 open ToolUp.Platform.Audit
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Testing
+
+/// The wording a read with no reader's locale is worded in: the SDK's seed in
+/// its default locale.
+let private defaultWording: NarrativeNoteWording = {
+    Translations = DeploymentTranslations.sdk.Translations
+    Locale = I18nDefaults.defaultFallback
+    Fallback = I18nDefaults.defaultFallback
+}
 
 // ── The subscription substrate, over the shipped scheduler ────────
 
@@ -176,6 +182,7 @@ type private World(producers: ReportProducerRegistry) =
         Disclosure = None
         PublicBaseUrl = None
         Audiences = None
+        NoteWording = defaultWording
     }
 
     let apiDeps: ReportSubscriptionApiHandler.ReportSubscriptionApiDeps = {
@@ -1003,8 +1010,8 @@ let groundedRestampTests =
 // `IJobScopeReissueContract` holds what any re-issuing scheduler must do
 // (re-stamp in place for the job's own shard; refuse a cross-shard or
 // anonymous scope and leave the job untouched; report an unknown job). It is
-// bound here three times: the in-process scheduler, the Quartz companion, and
-// the quota decorator over the in-process scheduler, which must forward it.
+// bound here twice: the in-process scheduler, and the quota decorator over it,
+// which must forward the verb. The Quartz companion binds it in its own pack.
 
 let private inProcessScheduler () =
     let blobs = InMemoryBlobStorage() :> IBlobStorage
@@ -1034,35 +1041,6 @@ let private inProcessSubject () : IJobScopeReissueContract.ReissueSubject =
         Dispose = ignore
     }
 
-let private quartzSubject () : IJobScopeReissueContract.ReissueSubject =
-    let blobs = InMemoryBlobStorage() :> IBlobStorage
-    let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
-
-    let quartzConfig = {
-        QuartzConfig.defaults with
-            SchedulerName = "toolup-reissue-" + Guid.NewGuid().ToString "N"
-            StartScheduler = false
-    }
-
-    let companion =
-        QuartzJobScheduler.create
-            (JobStore.create blobs events)
-            silentChannel
-            ServerConfig.defaults
-            quartzConfig
-            Logger.silent
-        |> Async.RunSynchronously
-
-    {
-        Scheduler = companion :> IJobScheduler
-        Bind = bindInto companion
-        Dispose =
-            fun () ->
-                (companion.QuartzScheduler.Shutdown false).AsTask()
-                |> Async.AwaitTask
-                |> Async.RunSynchronously
-    }
-
 let private quotaGatedSubject () : IJobScopeReissueContract.ReissueSubject =
     let inner = inProcessScheduler () :> IJobScheduler
 
@@ -1077,7 +1055,6 @@ let private quotaGatedSubject () : IJobScopeReissueContract.ReissueSubject =
 let reissueTests =
     testList "Phase 991.B — re-issuing a job's carried scope" [
         IJobScopeReissueContract.tests "InProcessJobScheduler" inProcessSubject
-        IJobScopeReissueContract.tests "QuartzJobScheduler" quartzSubject
         IJobScopeReissueContract.tests "QuotaGatedJobScheduler over InProcessJobScheduler" quotaGatedSubject
 
         test "a scheduler that does not re-issue answers Unsupported, never a silent success" {

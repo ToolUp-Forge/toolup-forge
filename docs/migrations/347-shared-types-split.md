@@ -1,5 +1,7 @@
 # Migration — Phase 347: shared-types monolith split
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changed.** Two of `ToolUp.Platform.Core`'s largest compilation units were carved into
 cohesive files. **Nothing moved namespace, type name or module name** — only file boundaries.
 

@@ -1,5 +1,7 @@
 # Phase 742 — delivered-egress reconciliation (CDN log ingestion)
 
+> **Valid as of SDK 0.22.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you:** nothing, unless you opt in. This phase is additive and off by default.
 
 A deployment that does not ingest CDN access logs behaves byte-for-byte as it did before, and every

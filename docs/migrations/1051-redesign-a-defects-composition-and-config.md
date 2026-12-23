@@ -1,5 +1,7 @@
 # Phase 1051 — composition and configuration defects
 
+> **Valid as of SDK 0.33.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you: a mistyped protective union token refuses the boot, a storage fault in a boot-time
 bootstrap refuses the boot, and two sealed knobs render their case name.** No public member was removed or
 retyped; one helper was deprecated (`ComposeTeamRuntime.runBootstrapTeam`, replaced by

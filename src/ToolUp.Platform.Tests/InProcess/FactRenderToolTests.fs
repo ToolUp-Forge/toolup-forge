@@ -838,6 +838,7 @@ module private TopSite =
                     Name = "total"
                     Fn = Sum
                     Of = "revenue"
+                    Weight = None
                 }
             ]
         )

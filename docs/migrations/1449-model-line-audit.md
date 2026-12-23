@@ -1,5 +1,7 @@
 # A model line's changes reach the audit log
 
+> **Valid as of SDK 0.46.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core (`ModelLineChangedPayload`, `ModelLineAuditEvent`) and
 ToolUp.Platform.Server (`ModelLineAudit`, `ModelLines.promoteByPolicy`). Rides the next release.
 

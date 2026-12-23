@@ -167,14 +167,21 @@ let tests =
             // The exact match-arm shape — pinned so a future PR that
             // reshuffles the arms doesn't accidentally cost the
             // anonymous-only deployment its no-sign-in-mount guarantee.
+            // The pass-through rule lives in `gates`, which the shell's
+            // liveness decision reads too; `gate` leads with it.
             Expect.stringContains
                 contents
-                "match subjectKind, authUI with\n        | AnonymousKind, _ -> shell\n        | ClaimBearerKind, _ -> shell"
-                "AuthUIProvider.gate must leave AnonymousKind and ClaimBearerKind \
+                "match subjectKind, authUI with\n        | AnonymousKind, _\n        | ClaimBearerKind, _\n        | _, NoAuthUI -> false"
+                "AuthUIProvider.gates must leave AnonymousKind and ClaimBearerKind \
                  as the leading pass-through arms. The anonymous-only pathology \
                  (anonymous-only deployment forced to mount a sign-in flow) \
                  returns the moment either arm is removed or reordered after a \
                  catch-all."
+
+            Expect.stringContains
+                contents
+                "match authUI with\n        | _ when not (gates authUI subjectKind) -> shell"
+                "AuthUIProvider.gate must pass the shell through, first, wherever gates says it does not gate."
         }
 
         // ─── SDK.ClientTypes.fs (ClientConfig record + module) ──────

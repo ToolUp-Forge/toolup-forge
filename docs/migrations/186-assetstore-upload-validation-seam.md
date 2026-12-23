@@ -1,5 +1,7 @@
 # Phase 186 — `IAssetStore` upload-validation seam (consumer adoption)
 
+> **Valid as of SDK 0.15.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** The asset upload path gains a content-validation seam. Before this phase
 `UploadRequest.create` validated only what the *caller asserted* — the declared `Content-Type`
 against `AcceptedMimeTypes`, the filename, the alt text, the byte count. Nothing inspected the

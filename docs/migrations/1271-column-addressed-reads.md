@@ -1,5 +1,7 @@
 # Column-addressed reads: `IDatasetStore.ReadColumns`
 
+> **Valid as of SDK 0.46.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Server (`ToolUp.Platform.Server.Infra`): `IDatasetStore.ReadColumns`, the column read
 types, `DatasetColumnRead`, `IColumnarDatasetCodec`, and `VirtualDatasetReader.ReadColumns`.
 ToolUp.DataSources.Parquet: `ParquetDatasetCodec` implements `IColumnarDatasetCodec`. Rides the next release.

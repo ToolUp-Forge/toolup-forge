@@ -260,7 +260,7 @@ module CoverageNarrative =
 
     let private declarationFingerprint (d: MetricDefinition) : string =
         String.Join(
-            "",
+            "\u001F",
             [
                 d.Id
                 d.Name
@@ -1121,6 +1121,11 @@ module CoverageNarrative =
                 inner.QuerySupersessionChain(scope, factId)
 
             member _.QueryPopulation(scope: ResolvedScope, query: PopulationQuery) = inner.QueryPopulation(scope, query)
+
+        // A read, so it is the decorated store's, unchanged: its recorded
+        // coverage where it records one, and the population read otherwise.
+        interface IFactCoverageRead with
+            member _.Coverage(scope, query) = FactCoverageRead.over inner scope query
 
     /// Decorate a fact store with the coverage-narrative trigger.
     let decorate

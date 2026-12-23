@@ -1,6 +1,6 @@
 # forge composition profile
 
-This folder publishes **forge's composition profile**, `server-app-host` 8.13: the vocabulary a composition carries when
+This folder publishes **forge's composition profile**, `server-app-host` 8.25: the vocabulary a composition carries when
 forge is the evaluator it reduces to. It is a profile of the
 [App-composition wire specification](https://github.com/Fuaran-Build/fuaran-app-composition-specification), format
 version 1, which registers it in its §8.5 and names this folder as its home. forge is the evaluator Fuaran app
@@ -86,6 +86,49 @@ and the start refusal, as data. No composition changes.
 the narrative published under an address, and one narrative by its stored id. Every 8.11 composition is unchanged.
 8.13 lets a standing subscription name the page its report is read at (`page`): its narrative's latest page, or its
 permalink page, linked by the stored id of the narrative each delivery announces. Every 8.12 composition is unchanged.
+8.14 has the host's checks report what it does with a setting's value: `validate-config` reports a setting outside its
+rule as an error, `print-config` marks it and names the default that replaces a token the host does not recognise, and
+a refused start ends with code 78 on every operating system. No composition changes.
+8.15 has a JSON check print its document and nothing else at every log level, the start-up logging on the error
+stream, and adds the `health` check, which asks a running host whether it is ready. No composition changes.
+8.16 lets a composition select the signer of its grounding certificates (`artefactSigner`), over a fact tier and once.
+It carries no key: a local run signs with a development key and any other names its key in a setting, or does not
+start. Every 8.15 composition is unchanged.
+8.17 lets a composition declare a signed start (`signedStart`): its host refuses to start unless what runs is what was
+sealed, under a profile, at a lowest level, trusting one or two keys named by fingerprint. The deploy record, binding
+and keys are the deployment's, never the composition's. `TOOLUP_ACCEPT_UNSEALED_START` lets a local loopback run start
+with no record, and refuses any other start. Every 8.16 composition is unchanged.
+8.18 lets an `authenticated` knowledge collection name the publication readers who may see it cited (`citedTo`), each
+a reader role with the publishing scope it is read for. A narrative citing it may serve a `publication` page only when
+every reader of the page is named for the page's scope, and naming a reader admits it to no retrieval. Every 8.17
+composition is unchanged.
+8.19 lets a host start with an email sink its deployment has not set up: with none of the sink's settings set it
+starts, says mail is not configured, reports the sink degraded and refuses every email by naming the settings; a partly
+set sink is still refused at start, by name. The environment profile's data changes four settings' `whenUnset` and
+nothing else. Every 8.18 composition is unchanged.
+8.20 lets a narrative's latest page list the run's recent narratives (`recent` on a `latest` entry of `pages`), at most
+a bound from 1 to 50, newest first, each leading to its dated page or, failing one, its permalink page. The list is read
+through the gates that decide the narrative the page serves, at the bound's cost, and lists nothing a reader may not
+see. Every 8.19 composition is unchanged.
+8.21 lets a deployment sign the PostgreSQL fact stores in with a credential its host renews, with no password anywhere:
+`TOOLUP_FACT_STORE_SIGN_IN` selects `connection-string`, the default, or `renewed-credential`, and carries the relational
+store's demand. No composition changes.
+8.22 lets a deployment run the PostgreSQL fact stores with a database role that holds no schema rights:
+`TOOLUP_FACT_STORE_SCHEMA` selects `auto-migrate`, the default, or `verify-only`, under which neither store changes the
+schema, and carries the relational store's demand beside the sign-in. No composition changes.
+8.23 lets a composition declare a model its deployment hosts itself (`selfHostedModel`, on an `aiProvider` selection):
+the server's address or the setting that carries it, the model's name, the SHA-256 digest of its weights, and the
+secret its key is held under, named and never valued. Such a composition demands no inference service, composes no
+other model provider and carries no funding; its host calls the declared address only and refuses an answer from
+another model. Every 8.22 composition is unchanged.
+8.24 lets a deployment turn on live composition hot-swap with `TOOLUP_COMPOSITION_HOT_SWAP`, off by default. No
+composition changes.
+8.25 registers `ToolUp.KnowledgeStores.Postgres` in the composition and environment profile: the `knowledgeStore`
+companion slot (`IKnowledgeCatalogStore`), the `KnowledgeStoreBackend` knob (`Blob` or `Postgres`), the
+`TOOLUP_KNOWLEDGE_STORE_SCHEMA` and `TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE` settings, the PostgreSQL + `pgvector`
+`relationalStore` demand selected by `knob:KnowledgeStoreBackend=Postgres`, and the Redis-free multi-replica rule
+stating that `ToolUp.KnowledgeStores.Postgres` satisfies `ReplicaCount > 1` RAG and knowledge-base startup validators
+on PostgreSQL alone with zero Redis dependency. Every 8.24 composition is unchanged.
 
 ## Licence
 

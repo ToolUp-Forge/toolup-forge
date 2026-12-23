@@ -1,5 +1,7 @@
 # 878 — Typed identity: a team id cannot be passed where a user id is expected
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Breaking, 0.42.1.** `UserId` and `TeamId` are single-case types in `ToolUp.Platform.Core`
 (`Shared/Types/Identity.fs`). Every platform store and service seam that takes a user or a team id takes it
 typed, `ScopeKey.Team` / `ScopeKey.User` carry the typed id, and the Core records that hold one outside the

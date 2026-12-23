@@ -89,4 +89,28 @@ let tests =
 
             Expect.equal resp.StatusCode HttpStatusCode.InternalServerError "500 on handler Error"
         }
+
+        test "a body over the cap returns 413 before the signature is checked and never invokes the handler" {
+            let calls = ref 0
+            use server = makeServer (Routes.stripeWebhook config (okHandler calls))
+            // 2 MiB, validly signed: only the size, not the signature, can refuse it.
+            let body = String('x', 2 * 1024 * 1024)
+            let header = signHeader DateTimeOffset.UtcNow body
+
+            let resp = (post server header body).Result
+
+            Expect.equal resp.StatusCode HttpStatusCode.RequestEntityTooLarge "413 on an oversized body"
+            Expect.equal calls.Value 0 "handler not invoked"
+        }
+        test "a body just inside the cap is still verified, not refused for size" {
+            let calls = ref 0
+            use server = makeServer (Routes.stripeWebhook config (okHandler calls))
+            let body = String('x', 512 * 1024)
+            let header = signHeader DateTimeOffset.UtcNow body
+
+            let resp = (post server header body).Result
+
+            Expect.notEqual resp.StatusCode HttpStatusCode.RequestEntityTooLarge "under the cap is not a 413"
+            Expect.equal calls.Value 0 "an unparsable body never reaches the handler"
+        }
     ]

@@ -1,5 +1,7 @@
 # Phase 280 — introspectable composition manifest (`CompositionManifest`) (consumer migration)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A new read-only accessor `ServerApp.compositionManifest : ServerApp -> CompositionManifest`
 projects the live composition registry into a generic, machine-readable enumeration of *what an
 application composed* — every module, companion slot, datatype, and tool by its stable Phase 279

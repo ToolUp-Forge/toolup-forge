@@ -1,5 +1,7 @@
 # 659 — the dependency-closure upstream-provenance join
 
+> **Valid as of SDK 0.20.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes:** the build-transcript substrate (656) gains a structured answer to *"which upstream
 releases does this build stand on?"* All additive; every 656 type, the pipeline's constructors and
 `DeploySealingOptions` are **unchanged**. A deployment that captures no closure and registers no

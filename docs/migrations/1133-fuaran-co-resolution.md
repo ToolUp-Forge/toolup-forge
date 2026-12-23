@@ -1,5 +1,7 @@
 # The Fuaran floors are gated beside the published Fuaran.UI
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** 0.38.0. No public surface moves and no consumer code changes. This note is the release-notes carrier of
 the open lead the gate records, and of the guidance for a consumer that composes the ToolUp fact tier with Fuaran-UI
 pages.
@@ -32,8 +34,8 @@ were built on.
 ## Verify
 
 ```powershell
-dotnet run --project Build.fsproj -- VerifyFuaranCoResolution
-dotnet run --project Build.fsproj -- VerifyFuaranCoBuild
+dotnet run --project Build.fsproj -- VerifyFuaranOneVersionPerFamily
+dotnet run --project Build.fsproj -- VerifyFuaranPublishedConsumerBuild
 ```
 
 ## Rollback

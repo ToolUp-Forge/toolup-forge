@@ -126,6 +126,29 @@ let parseResponse (json: string) : Result<AIProviderResponse, AIProviderError> =
             Usage = parseUsage root
         }
 
+/// Parse one page of the Models API (`GET /v1/models`): the model ids it
+/// lists, in its order, and the cursor of the next page (`last_id`) when
+/// `has_more` is set. A body that is not JSON, or carries no `data` array,
+/// is a `MalformedResponse`.
+let parseModelPage (json: string) : Result<string list * string option, AIProviderError> =
+    match JsonHost.parse json with
+    | None -> Error(MalformedResponse "Claude models response was not valid JSON")
+    | Some root ->
+        match root |> JsonValue.tryMember "data" |> Option.bind JsonValue.asArray with
+        | None -> Error(MalformedResponse "Claude models response carried no data array")
+        | Some entries ->
+            let ids =
+                entries
+                |> Array.choose (JsonValue.tryMember "id" >> Option.bind JsonValue.asString)
+                |> List.ofArray
+
+            let next =
+                match root |> JsonValue.tryMember "has_more" |> Option.bind JsonValue.asBool with
+                | Some true -> root |> JsonValue.tryMember "last_id" |> Option.bind JsonValue.asString
+                | _ -> None
+
+            Ok(ids, next)
+
 // ─── Request building ────────────────────────────────────────────
 
 /// Anthropic prompt-caching marker. Attached as `cache_control`
@@ -178,14 +201,14 @@ let private embeddedJson (raw: string) : JsonValue =
 // add new vision-capable model ids here as they ship.
 let isVisionCapable (model: string) =
     let m = model.ToLowerInvariant()
-    // Sonnet / Opus / Fable families and Haiku 4.5+ support vision, as
-    // did the retired haiku-3.5. Only the original haiku-3 family does
-    // not. (Refreshed 2026-06-12 alongside KnownModels — haiku-4-5 is
-    // the provider default and was previously mis-rejected here.)
+    // Sonnet / Opus / Fable families and Haiku 4.5 and later support
+    // vision, as did the retired haiku-3.5. Only the original haiku-3
+    // family does not.
     (m.Contains "claude-sonnet" || m.Contains "sonnet")
     || m.Contains "claude-opus"
     || m.Contains "claude-fable"
     || m.Contains "haiku-4"
+    || m.Contains "haiku-5"
     || (m.Contains "haiku-3.5" || m.Contains "haiku-3-5")
 
 /// Serialise an `ImagePayload` into Anthropic's `image` content

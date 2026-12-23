@@ -1,5 +1,7 @@
 # Phase 260 — the SemVer bump, derived from the API diff
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Stability impact:** additive. **Consumer action required:** none.
 
 ## What changed

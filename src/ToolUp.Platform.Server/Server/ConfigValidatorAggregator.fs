@@ -78,13 +78,14 @@ type PreflightSnapshot() =
         member _.LastRun = outcomes
 
 /// Thrown by `validate` when one or more validators returned `Error`
-/// and `SkipPreflight = false`. Propagates through Kestrel
-/// construction and crashes the process with non-zero exit code.
+/// and `SkipPreflight = false`. A refused start: left unhandled, it ends
+/// the process with its summary on the error stream and
+/// `ConfigResolver.StartRefusalExitCode`.
 /// `Outcomes` holds every validator's outcome from the failing run, so
 /// a caller reporting the refusal as data need not parse the summary.
 [<Sealed>]
 type ConfigPreflightFailedException(summary: string, outcomes: ValidatorOutcome list) =
-    inherit System.Exception(summary)
+    inherit ConfigResolver.StartRefusedException(summary)
 
     /// A refusal carrying its summary alone: `Outcomes` is empty.
     new(summary: string) = ConfigPreflightFailedException(summary, [])

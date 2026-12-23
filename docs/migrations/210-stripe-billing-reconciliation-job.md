@@ -1,5 +1,7 @@
 # Phase 210 — Stripe billing reconciliation job
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `ToolUp.Stripe.Server` gains an opt-in periodic reconcile of a
 deployment's local entitlement view against the payment provider's authoritative
 subscription state: `Reconciliation.fs`, carrying `IBillingReconciler`,

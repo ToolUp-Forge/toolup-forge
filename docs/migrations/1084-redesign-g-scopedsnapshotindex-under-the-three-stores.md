@@ -1,5 +1,7 @@
 # Phase 1084 — one `ScopedSnapshotIndex` under the three in-memory stores
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you.** Nothing you persisted moves: the three stores' blob names (`_rag/{scope}/index.json`,
 `_rag/{scope}/bm25.json`, `_rag/{scope}/hnsw-index.json`) and their JSON shapes are unchanged. Two things a
 deployment can observe change, and one exception type moves.

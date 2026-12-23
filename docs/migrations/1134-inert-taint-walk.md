@@ -1,5 +1,7 @@
 # The disclosure gate skips an inert taint walk
 
+> **Valid as of SDK 0.36.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Core 0.36.0 (`DisclosureTaintConfig.isTaintInert`) and ToolUp.Facts.Server 0.36.0
 (`FactDisclosureGate`, `BlobFactStore`). Rides the 0.36.0 draft (untagged, publicly unpinned): one function is
 added, and no record field, union case or interface member changes.

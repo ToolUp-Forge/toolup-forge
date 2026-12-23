@@ -1,5 +1,7 @@
 # Migration — Phase 503: human-in-the-loop tool approval
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Stability impact:** additive. **Consumer action required:** none.
 
 **What changes:** a deployment can now declare that particular tool invocations need a *person* to

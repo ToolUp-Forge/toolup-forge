@@ -1,5 +1,7 @@
 # Phase 302 — per-tenant composition presets (consumer migration)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A `TenantCompositionPreset` seam lets each tenant resolve to a **partially-applied
 composition** — a base preset `CompositionDescriptor` ([Phase 295](295-descriptor-completeness-presets.md))
 whose declared holes are filled *per tenant*, plus per-tenant component config

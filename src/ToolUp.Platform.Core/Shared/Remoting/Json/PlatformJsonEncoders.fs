@@ -224,6 +224,7 @@ module PlatformJsonEncoders =
                 "Managed", (JsonEncode.list JsonEncode.string) value.Managed
                 "Accessible", (JsonEncode.list JsonEncode.string) value.Accessible
                 "VisibilityProfile", (JsonEncode.option encodeModuleVisibilityResolution) value.VisibilityProfile
+                "ServedApis", (JsonEncode.option (JsonEncode.list JsonEncode.string)) value.ServedApis
             ]
 
     /// Generated JSON encoder for `DataManagementTypes.ColumnType` — members by name, cases by case name, as the writer emits them.
@@ -2111,6 +2112,8 @@ module PlatformJsonEncoders =
             JsonEncode.record [
                 "RequiresAuth", JsonEncode.bool value.RequiresAuth
                 "FileManagementMounted", JsonEncode.bool value.FileManagementMounted
+                "NotificationsMounted", JsonEncode.bool value.NotificationsMounted
+                "PresenceServed", (JsonEncode.option JsonEncode.bool) value.PresenceServed
             ]
 
     /// Generated JSON encoder for `TeamMembership` — members by name, cases by case name, as the writer emits them.

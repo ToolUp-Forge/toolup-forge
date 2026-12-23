@@ -41,7 +41,7 @@ let private failing name err =
 let private throwing name =
     StubHook(name, async { return failwith "boom" }, async { return failwith "boom" }) :> ITenantLifecycle
 
-/// Phase 54c — a hook that ALSO implements `ITenantLifecyclePreview`. Its
+/// A hook that ALSO implements `ITenantLifecyclePreview`. Its
 /// `OnDeprovisioned` flips `mutated` so a preview-mutates-nothing canary
 /// can assert the destructive path was never taken.
 type private PreviewStub(name: string, wouldAffect: int, mutated: bool ref) =
@@ -59,7 +59,7 @@ type private PreviewStub(name: string, wouldAffect: int, mutated: bool ref) =
             return LifecyclePreviewItem.affecting name wouldAffect (sprintf "%d would be affected" wouldAffect)
         }
 
-/// Phase 305 — a hook that ALSO implements
+/// A hook that ALSO implements
 /// `ITenantLifecycleProvisionContext`. It records the context of every
 /// provisioning invocation, so a threading test can assert the aggregator
 /// forwarded the `ProvisioningRequest` to `OnProvisionedWith` (and passed
@@ -109,7 +109,16 @@ type private AuditCollector() =
     member _.TypeNames =
         events |> Seq.map (fun (_, e) -> AuditEvent.eventTypeName e) |> List.ofSeq
 
+/// The per-hook timeout for the one case that is about the timeout: its hook
+/// sleeps far past this, so a loaded machine only makes it fire sooner.
 let private shortTimeout = TimeSpan.FromMilliseconds 50.0
+
+/// The per-hook timeout for every case that is NOT about the timeout. The
+/// aggregator's timeout starts before a hook is invoked, so a trivial hook can
+/// still lose a tight race when the test thread is descheduled; a hook that
+/// loses it is counted Failed and the case asserts on the wrong outcome.
+/// Ample headroom keeps those cases off the wall clock.
+let private ampleTimeout = TimeSpan.FromSeconds 30.0
 
 // ─── Building runs ───────────────────────────────────────────────────
 //
@@ -155,7 +164,7 @@ let tests =
         testCaseAsync "empty hook list — empty summary + a single phase marker audit"
         <| async {
             let audit = AuditCollector()
-            let! summary = sweep (runOf audit.Emit shortTimeout [] Deprovisioning "team-x" "admin")
+            let! summary = sweep (runOf audit.Emit ampleTimeout [] Deprovisioning "team-x" "admin")
 
             Expect.equal summary.Outcomes [] "no outcomes"
             Expect.equal summary.ScopeId "team-x" "scope preserved"
@@ -167,7 +176,7 @@ let tests =
         <| async {
             let audit = AuditCollector()
             let hooks = [ completed "a"; completed "b"; completed "c" ]
-            let! summary = sweep (runOf audit.Emit shortTimeout hooks Provisioning "team-y" "admin")
+            let! summary = sweep (runOf audit.Emit ampleTimeout hooks Provisioning "team-y" "admin")
 
             Expect.equal summary.Outcomes.Length 3 "every hook produced an outcome"
 
@@ -183,7 +192,7 @@ let tests =
 
             let hooks = [ completed "ok"; skipped "off" "substrate inactive"; failing "bad" "kaboom" ]
 
-            let! summary = sweep (runOf audit.Emit shortTimeout hooks Deprovisioning "team-z" "admin")
+            let! summary = sweep (runOf audit.Emit ampleTimeout hooks Deprovisioning "team-z" "admin")
 
             Expect.equal (LifecycleSummary.completedCount summary) 1 "one completed"
             Expect.equal (LifecycleSummary.skippedCount summary) 1 "one skipped"
@@ -197,7 +206,7 @@ let tests =
 
             let hooks = [ completed "first"; failing "middle" "deliberate"; completed "last" ]
 
-            let! summary = sweep (runOf audit.Emit shortTimeout hooks Deprovisioning "team-iso" "admin")
+            let! summary = sweep (runOf audit.Emit ampleTimeout hooks Deprovisioning "team-iso" "admin")
 
             Expect.equal summary.Outcomes.Length 3 "all three hooks ran despite the middle failure"
             Expect.equal (LifecycleSummary.completedCount summary) 2 "both completers ran"
@@ -208,7 +217,7 @@ let tests =
             let audit = AuditCollector()
             let hooks = [ completed "safe"; throwing "explodes" ]
 
-            let! summary = sweep (runOf audit.Emit shortTimeout hooks Deprovisioning "team-throw" "admin")
+            let! summary = sweep (runOf audit.Emit ampleTimeout hooks Deprovisioning "team-throw" "admin")
 
             Expect.equal summary.Outcomes.Length 2 "both hooks resolved"
             Expect.equal (LifecycleSummary.completedCount summary) 1 "the safe hook completed"
@@ -247,7 +256,7 @@ let tests =
 
             let hooks = [ completed "ok"; failing "f1" "e1"; failing "f2" "e2" ]
 
-            let! _ = sweep (runOf audit.Emit shortTimeout hooks Deprovisioning "team-audit" "admin")
+            let! _ = sweep (runOf audit.Emit ampleTimeout hooks Deprovisioning "team-audit" "admin")
 
             let failedRows =
                 audit.TypeNames |> List.filter (fun n -> n = "TenantLifecycleHookFailed")
@@ -263,7 +272,7 @@ let tests =
 
             let hooks = [ completed "a"; completed "b"; skipped "c" "off"; failing "d" "x" ]
 
-            let! _ = sweep (runOf audit.Emit shortTimeout hooks Deprovisioning "team-counts" "operator-1")
+            let! _ = sweep (runOf audit.Emit ampleTimeout hooks Deprovisioning "team-counts" "operator-1")
 
             let marker =
                 audit.Events
@@ -405,7 +414,7 @@ let tests =
                         OnProgress = onProgress
                         RetryPolicy = LifecycleRetryPolicy.noRetry
                     }
-                    (runOf audit.Emit shortTimeout hooks Deprovisioning "team-fresh" "admin")
+                    (runOf audit.Emit ampleTimeout hooks Deprovisioning "team-fresh" "admin")
 
             Expect.equal summary.Outcomes.Length 3 "every hook produced an outcome"
             Expect.equal (LifecycleSummary.completedCount summary) 3 "all completed"
@@ -436,7 +445,7 @@ let tests =
                         OnProgress = onProgress
                         RetryPolicy = LifecycleRetryPolicy.noRetry
                     }
-                    (runOf audit.Emit shortTimeout hooks Deprovisioning "team-progress" "admin")
+                    (runOf audit.Emit ampleTimeout hooks Deprovisioning "team-progress" "admin")
 
             Expect.equal (List.ofSeq progressSizes) [ 1; 2; 3 ] "progress streamed N-of-M after each hook"
         }
@@ -498,7 +507,7 @@ let tests =
                         OnProgress = onProgress
                         RetryPolicy = LifecycleRetryPolicy.noRetry
                     }
-                    (runOf audit.Emit shortTimeout hooks Deprovisioning "team-resume" "admin")
+                    (runOf audit.Emit ampleTimeout hooks Deprovisioning "team-resume" "admin")
 
             Expect.equal (LifecycleSummary.failedCount pass1) 1 "b failed on the first pass"
             Expect.equal (Set.ofSeq store) (Set.ofList [ "a"; "c" ]) "only the completed hooks recorded"
@@ -518,7 +527,7 @@ let tests =
                         OnProgress = onProgress
                         RetryPolicy = LifecycleRetryPolicy.noRetry
                     }
-                    (runOf audit.Emit shortTimeout hooks Deprovisioning "team-resume" "admin")
+                    (runOf audit.Emit ampleTimeout hooks Deprovisioning "team-resume" "admin")
 
             Expect.equal counts["a"] 1 "a NOT re-invoked on resume"
             Expect.equal counts["c"] 1 "c NOT re-invoked on resume"
@@ -605,7 +614,7 @@ let tests =
                         OnProgress = onProgress
                         RetryPolicy = policy
                     }
-                    (runOf audit.Emit shortTimeout [ flaky ] Deprovisioning "team-retry" "admin")
+                    (runOf audit.Emit ampleTimeout [ flaky ] Deprovisioning "team-retry" "admin")
 
             Expect.equal attempts.Value 3 "invoked 3 times (2 fails + 1 success)"
             Expect.equal (LifecycleSummary.completedCount summary) 1 "terminal outcome is Completed"
@@ -651,7 +660,7 @@ let tests =
                         OnProgress = onProgress
                         RetryPolicy = policy
                     }
-                    (runOf audit.Emit shortTimeout [ broken ] Deprovisioning "team-giveup" "admin")
+                    (runOf audit.Emit ampleTimeout [ broken ] Deprovisioning "team-giveup" "admin")
 
             Expect.equal attempts.Value 2 "invoked MaxAttempts times"
             Expect.equal (LifecycleSummary.failedCount summary) 1 "terminal Failed"
@@ -847,6 +856,13 @@ let tests =
             let maxConcurrent = ref 0
             let sync = obj ()
 
+            // Each hook waits at a rendezvous until both are inside, rather
+            // than sleeping and hoping the other starts in time. If the guard
+            // serialised the scopes, the first hook gives up after the bound,
+            // the second enters alone, and the assertion fails.
+            let bothEntered =
+                Threading.Tasks.TaskCompletionSource(Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously)
+
             let trackingHook () =
                 StubHook(
                     "tracker",
@@ -854,9 +870,14 @@ let tests =
                     async {
                         lock sync (fun () ->
                             active.Value <- active.Value + 1
-                            maxConcurrent.Value <- max maxConcurrent.Value active.Value)
+                            maxConcurrent.Value <- max maxConcurrent.Value active.Value
 
-                        do! Async.Sleep 100
+                            if active.Value = 2 then
+                                bothEntered.TrySetResult() |> ignore)
+
+                        let! _ =
+                            Threading.Tasks.Task.WhenAny(bothEntered.Task, Threading.Tasks.Task.Delay 10000)
+                            |> Async.AwaitTask
 
                         lock sync (fun () -> active.Value <- active.Value - 1)
                         return LifecycleHookResult.Completed
@@ -864,26 +885,17 @@ let tests =
                 )
                 :> ITenantLifecycle
 
-            let! _ =
-                [
-                    TenantLifecycleAggregator.run (
-                        TenantLifecycleAggregator.LifecycleRun.create
-                            audit.Emit
-                            [ trackingHook () ]
-                            Deprovisioning
-                            "team-a"
-                            "admin"
-                    )
-                    TenantLifecycleAggregator.run (
-                        TenantLifecycleAggregator.LifecycleRun.create
-                            audit.Emit
-                            [ trackingHook () ]
-                            Deprovisioning
-                            "team-b"
-                            "admin"
-                    )
-                ]
-                |> Async.Parallel
+            let runFor scope =
+                TenantLifecycleAggregator.run (
+                    TenantLifecycleAggregator.LifecycleRun.create
+                        audit.Emit
+                        [ trackingHook () ]
+                        Deprovisioning
+                        scope
+                        "admin"
+                )
+
+            let! _ = [ runFor "team-a"; runFor "team-b" ] |> Async.Parallel
 
             Expect.equal maxConcurrent.Value 2 "distinct scopes ran concurrently"
         }
@@ -897,7 +909,7 @@ let tests =
 
             let! summary =
                 sweep {
-                    runOf audit.Emit shortTimeout [ hook :> ITenantLifecycle ] Provisioning "team-req" "admin" with
+                    runOf audit.Emit ampleTimeout [ hook :> ITenantLifecycle ] Provisioning "team-req" "admin" with
                         Request = Some sampleRequest
                 }
 
@@ -917,7 +929,7 @@ let tests =
             // OnProvisionedWith, but with `None` — byte-identical semantics
             // to the base OnProvisioned.
             let! _ =
-                sweep (runOf audit.Emit shortTimeout [ hook :> ITenantLifecycle ] Provisioning "team-noreq" "admin")
+                sweep (runOf audit.Emit ampleTimeout [ hook :> ITenantLifecycle ] Provisioning "team-noreq" "admin")
 
             Expect.equal hook.Received.Length 1 "the hook was invoked once"
             Expect.equal hook.Received.Head.Request None "no request rides the request-free path"
@@ -929,7 +941,7 @@ let tests =
             let hook = RecordingProvisionHook("rec")
 
             let! summary =
-                sweep (runOf audit.Emit shortTimeout [ hook :> ITenantLifecycle ] Deprovisioning "team-off" "admin")
+                sweep (runOf audit.Emit ampleTimeout [ hook :> ITenantLifecycle ] Deprovisioning "team-off" "admin")
 
             // OnDeprovisioned Skips (provision-only recording hook), so no
             // provisioning context is recorded at all.

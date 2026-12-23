@@ -23,6 +23,7 @@ module ToolUp.AI.Client.Tests.NotificationClientTests
 
 open Fable.Core
 open Fable.Core.JsInterop
+open Fable.SimpleJson
 open ToolUp.Platform
 open ToolUp.AI.Client.Tests.NodeTest
 
@@ -92,6 +93,15 @@ let private tokenKey = "toolup-auth-token"
 
 [<Literal>]
 let private tokenUserIdKey = "toolup-token-user-id"
+
+/// A custom notice's payload, decoded by a listener under Fable.
+type ProbePayload = { Name: string; Count: int }
+
+let private publish (notification: Notification) =
+    NotificationClient.publishLocal (NotificationEnvelope.create "notification-client-tests" notification)
+
+let private probe (key: string) (payload: ProbePayload) =
+    publish (Notification.CustomNotification(key, Json.serialize payload))
 
 let tests =
     installBrowserStubs ()
@@ -167,4 +177,114 @@ let tests =
                 dispose ()
                 disposeSubscription <- None
             | None -> ())
+
+        testCase
+            "a listener turns a matching notice into its message, any other into nothing, and stops when disposed"
+            (fun () ->
+                let got = ResizeArray<string>()
+
+                let listener =
+                    NotificationClient.listen "notification-client-tests.refreshed" (fun envelope ->
+                        match envelope.Notification with
+                        | Notification.DataRefreshed("Things", scope) -> Some scope
+                        | _ -> None)
+
+                Expect.equal listener.Site "notification-client-tests.refreshed" "the label is the author's"
+
+                let running = listener.Start got.Add
+                publish (Notification.DataRefreshed("Things", "first"))
+                publish (Notification.DataRefreshed("Other", "unrelated"))
+                publish (Notification.CustomNotification("Things", "{}"))
+                publish (Notification.DataRefreshed("Things", "second"))
+                running.Dispose()
+                publish (Notification.DataRefreshed("Things", "after"))
+
+                Expect.equal (List.ofSeq got) [ "first"; "second" ] "the matching notices, until disposed")
+
+        testCase
+            "a custom-notice listener decodes its payload, drops a malformed one, hears the next and ignores another key"
+            (fun () ->
+                let got = ResizeArray<ProbePayload>()
+
+                let listener =
+                    NotificationClient.listenCustom "notification-client-tests.probe" "Tests.Probe" id
+
+                Expect.equal listener.Site "notification-client-tests.probe" "the label is the author's"
+
+                let running = listener.Start got.Add
+                probe "Tests.Probe" { Name = "one"; Count = 1 }
+                publish (Notification.CustomNotification("Tests.Probe", "{not json"))
+                probe "Other.Key" { Name = "other"; Count = 9 }
+                probe "Tests.Probe" { Name = "two"; Count = 2 }
+                running.Dispose()
+                probe "Tests.Probe" { Name = "late"; Count = 3 }
+
+                Expect.equal
+                    (List.ofSeq got)
+                    [ { Name = "one"; Count = 1 }; { Name = "two"; Count = 2 } ]
+                    "each well-formed notice under its key, decoded as its record, until disposed"
+
+                Expect.equal (got |> Seq.sumBy _.Count) 3 "the decoded payload is the record, not a bare object"
+
+                // Leave the singleton quiescent for any later test module.
+                NotificationClient.reset ())
+
+        // Phase 1442 — the stream follows the server's answer. Each case
+        // counts from the instances already made, and the last leaves the
+        // answer at `Served`, which opens exactly as a fresh tab does.
+        testCase
+            "while the shell waits for the server's answer, a subscriber opens nothing and still hears local notices"
+            (fun () ->
+                let before = instanceCount ()
+                let heard = ResizeArray<NotificationEnvelope>()
+                NotificationClient.setServerStream NotificationClient.ServerStream.Awaited
+                let dispose = NotificationClient.subscribe heard.Add
+
+                Expect.equal (instanceCount ()) before "nothing is requested while the answer is not in"
+                publish (Notification.DataRefreshed("Things", "local"))
+                Expect.equal heard.Count 1 "a local notice still reaches the subscriber"
+
+                NotificationClient.setServerStream NotificationClient.ServerStream.Assumed
+
+                Expect.equal
+                    (instanceCount ())
+                    (before + 1)
+                    "an answer that could not be read opens the stream as today"
+
+                dispose ()
+                NotificationClient.reset ())
+
+        testCase "the answer 'served' opens the stream for a subscriber that waited" (fun () ->
+            let before = instanceCount ()
+            NotificationClient.setServerStream NotificationClient.ServerStream.Awaited
+            let dispose = NotificationClient.subscribe ignore
+
+            Expect.equal (instanceCount ()) before "waiting"
+            NotificationClient.setServerStream NotificationClient.ServerStream.Served
+            Expect.equal (instanceCount ()) (before + 1) "served: opened once"
+
+            dispose ()
+            NotificationClient.reset ())
+
+        testCase "the answer 'not served' never opens it, on a reconnect, a new subscriber or a later wait" (fun () ->
+            let before = instanceCount ()
+            let heard = ResizeArray<NotificationEnvelope>()
+            NotificationClient.setServerStream NotificationClient.ServerStream.NotServed
+            let dispose = NotificationClient.subscribe heard.Add
+
+            NotificationClient.reconnect ()
+            let second = NotificationClient.subscribe ignore
+            NotificationClient.setServerStream NotificationClient.ServerStream.Awaited
+            NotificationClient.setServerStream NotificationClient.ServerStream.Assumed
+
+            Expect.equal (instanceCount ()) before "no request to a server that serves no stream"
+            publish (Notification.DataRefreshed("Things", "local"))
+            Expect.equal heard.Count 1 "a local notice still reaches the subscriber"
+
+            NotificationClient.setServerStream NotificationClient.ServerStream.Served
+            Expect.equal (instanceCount ()) (before + 1) "a later answer that it is served opens it"
+
+            second ()
+            dispose ()
+            NotificationClient.reset ())
     ]

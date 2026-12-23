@@ -1,5 +1,7 @@
 # Migration — Phase 312: peer transport timeout + cancellation propagation
 
+> **Valid as of SDK 0.15.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive for *callers* (every existing call site compiles and behaves identically). **One consumer action is required, and only for a consumer that IMPLEMENTS `IPeerClient`** — the two interface members gained an optional `CancellationToken`, which is source-compatible on the calling side and a signature change on the implementing side.
 
 No `PeerError` case was added, so no exhaustive match over `PeerError` breaks.

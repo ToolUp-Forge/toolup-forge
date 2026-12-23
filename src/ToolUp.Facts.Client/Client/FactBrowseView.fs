@@ -36,8 +36,8 @@ module ToolUp.Facts.Client.FactBrowseView
 // client nor the conversation panel imports this package.
 
 open System
+open Fuaran.MVU
 open Feliz
-open Fable.SimpleJson
 open ToolUp.Platform
 open ToolUp.Platform.VectorKnowledgeTypes
 open ToolUp.Facts
@@ -342,7 +342,6 @@ module internal Trees =
     let private note (id: string) (title: string) (detail: string) : Node<Msg> =
         Fuaran.callout id {
             Defaults.callout with
-                Tone = ToneVariant.Default
                 Heading = Some(literal title)
                 Body = literal detail
         }
@@ -350,9 +349,9 @@ module internal Trees =
     let private failure (id: string) (message: string) : Node<Msg> =
         Fuaran.callout id {
             Defaults.callout with
-                Tone = ToneVariant.Critical
                 Body = literal message
         }
+        |> Node.withTone ToneVariant.Critical
 
     let private loading (id: string) : Node<Msg> = Nodes.text id "Loading…"
 
@@ -544,7 +543,7 @@ module internal Trees =
         page "fact-tables" "Fact tables" [
             Nodes.Layout.row "fact-tables-header" [
                 Nodes.heading "fact-tables-heading" 2 "Fact tables"
-                Nodes.Actions.button "refresh-tables" ButtonVariant.Secondary "Refresh" false RefreshTables
+                Nodes.Actions.button "refresh-tables" Fuaran.secondaryButton "Refresh" false RefreshTables
             ]
             match model.MetricFilter with
             | Some metric ->
@@ -552,7 +551,7 @@ module internal Trees =
                     Nodes.text "metric-filter-note" (sprintf "Showing the tables that carry metric '%s'." metric)
                     Nodes.Actions.button
                         "show-all-tables"
-                        ButtonVariant.Tertiary
+                        Fuaran.tertiaryButton
                         "Show all tables"
                         false
                         ClearMetricFilter
@@ -582,16 +581,13 @@ module internal Trees =
     let private standing (listing: FactTableListing) : Node<Msg> =
         let variant =
             match listing.Freshness with
-            | "fresh" -> BadgeVariant.Success
-            | "stale" -> BadgeVariant.Warning
-            | "unavailable" -> BadgeVariant.Critical
-            | _ -> BadgeVariant.Neutral
+            | "fresh" -> ToneVariant.Success
+            | "stale" -> ToneVariant.Warning
+            | "unavailable" -> ToneVariant.Critical
+            | _ -> ToneVariant.Subdued
 
         Nodes.Layout.row "table-standing" [
-            Fuaran.badge "table-freshness" {
-                Label = literal (freshnessText listing.Freshness listing.OverdueBySeconds)
-                Variant = variant
-            }
+            Nodes.badge "table-freshness" variant (freshnessText listing.Freshness listing.OverdueBySeconds)
             Nodes.text
                 "table-rows"
                 (match listing.RowCount with
@@ -736,8 +732,8 @@ let private showingTable (dispatch: Msg -> unit) (msg: Msg) =
     | _ -> ()
 
 /// The Tables page's tree, lowered: one row per declared table and its
-/// standing, and the table select. `TablesPage` adds the per-run
-/// notification subscription.
+/// standing, and the table select. `TablesPage` adds the output-visibility
+/// notice.
 let tablesView (model: Model) (dispatch: Msg -> unit) =
     Html.div [
         prop.className "p-6"
@@ -749,26 +745,9 @@ let tablesView (model: Model) (dispatch: Msg -> unit) =
         ]
     ]
 
-/// The Tables page: `tablesView`, refreshed by the per-run notification.
-[<ReactComponent>]
+/// The Tables page: `tablesView` under the team's output-visibility notice.
+/// The module's run-committed listener (`resources`) refreshes it.
 let TablesPage (model: Model) (dispatch: Msg -> unit) =
-    // The per-run notification: refresh standing when a run commits.
-    // Nothing subscribes per fact — there is no per-fact signal.
-    React.useEffectOnce (fun () ->
-        let dispose =
-            NotificationClient.subscribe (fun envelope ->
-                match envelope.Notification with
-                | Notification.CustomNotification(key, payloadJson) when
-                    key = FactBrowseLinks.RunCommittedNotificationKey
-                    ->
-                    try
-                        dispatch (RunCommitted(Json.parseAs<FactTableRunNotice> payloadJson))
-                    with _ ->
-                        ()
-                | _ -> ())
-
-        FsReact.createDisposable (fun () -> dispose ()))
-
     Html.div [
         prop.children [
             // Who in the team sees restricted output, for every member who
@@ -831,6 +810,12 @@ let private factPanel (fact: Load<FactDetailView>) (dispatch: Msg -> unit) =
                         linkButton "Close" (fun () -> dispatch CloseFact)
                     ]
                 ]
+                if f.Superseded then
+                    Html.p [
+                        prop.className "text-xs text-amber-800 bg-amber-50 border border-amber-100 rounded p-2"
+                        prop.text
+                            "Superseded: a later value was asserted for this subject, metric and period. This value is kept for its provenance, and the current one is in the chain below."
+                    ]
                 line "Subject" f.Row.Subject
                 line "Metric" f.Metric
                 line "Value" f.Row.Rendering
@@ -849,6 +834,12 @@ let private factPanel (fact: Load<FactDetailView>) (dispatch: Msg -> unit) =
                 line "Input hashes" (String.concat ", " f.InputHashes)
                 line "Fact id" f.Row.FactId
                 sectionHeading "Supersession chain"
+                if f.Superseded then
+                    Html.p [
+                        prop.className "text-sm text-gray-500"
+                        prop.text
+                            "The other values asserted for this subject, metric and period, newest first: those asserted after this one supersede it."
+                    ]
                 if List.isEmpty f.Chain && f.ChainWithheldCount = 0 then
                     Html.p [
                         prop.className "text-sm text-gray-500 italic"
@@ -868,7 +859,13 @@ let private factPanel (fact: Load<FactDetailView>) (dispatch: Msg -> unit) =
                                      monoCell step.FactId
                                  ]
                              ]))
-                withheldNote f.ChainWithheldCount [] "earlier values are"
+                withheldNote
+                    f.ChainWithheldCount
+                    []
+                    (if f.Superseded then
+                         "other values in its chain are"
+                     else
+                         "earlier values are")
             ]
         ]
 
@@ -1036,6 +1033,16 @@ let RowsPage (model: Model) (dispatch: Msg -> unit) =
         ]
     ]
 
+/// The per-run notice: refresh standing when a run commits. Nothing
+/// listens per fact; there is no per-fact signal. A notice whose payload
+/// does not parse is dropped.
+let private runCommitted: Subscription<Msg> =
+    NotificationClient.listenCustom "fact-browse.run-committed" FactBrowseLinks.RunCommittedNotificationKey RunCommitted
+
+/// What the module listens to, whatever page is open: the per-run notice.
+let internal resources (_: Model) : Map<ResourceKey, Subscription<Msg>> =
+    Map.ofList [ ResourceKey.constant "run-committed", runCommitted ]
+
 // ─── Module ──────────────────────────────────────────────────────────
 
 let private page (route: string) (title: string) (icon: ReactElement) (body: Model -> (Msg -> unit) -> ReactElement) =
@@ -1069,6 +1076,7 @@ let create (label: ModuleLabel option) : ErasedModule =
         page FactBrowseLinks.TableRoute "Table" ToolUp.Platform.Icons.interconnected TablePage
         page FactBrowseLinks.RowsRoute "Rows" ToolUp.Platform.Icons.target RowsPage
     ]
+    |> ClientModule.withResources resources
     |> ClientModule.withEventSubscription FactBrowseLinks.OpenTableTopic OpenTable
     |> ClientModule.withEventSubscription FactBrowseLinks.OpenMetricTopic FilterByMetric
     |> ClientModule.withEventSubscription FactBrowseLinks.OpenFactTopic OpenFact

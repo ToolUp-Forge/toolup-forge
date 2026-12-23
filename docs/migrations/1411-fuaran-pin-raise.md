@@ -1,5 +1,7 @@
 # Migration — Phase 1411: the Fuaran pins move to Core 0.45.0, Compute 0.46.0, UI 0.106.0 and DB 0.5.0
 
+> **Valid as of SDK 0.43.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking for a consumer, through the dependency floors. Forge's own public surface only grows (three
 members on `PipelineProfile`), but its packages now floor four Fuaran families at a new `0.x` minor, and those
 minors break.
@@ -49,7 +51,7 @@ more groups than 0.3.0 did.
 ## Verification
 
 - `dotnet build` of the consumer's solution, with warnings as errors, shows no incomplete match.
-- `dotnet run --project Build.fsproj -- VerifyFuaranCoResolution` passes: every floor is aligned with the
+- `dotnet run --project Build.fsproj -- VerifyFuaranOneVersionPerFamily` passes: every floor is aligned with the
   published `Fuaran.UI` 0.106.0 (`fuaran-ui-floors.json`).
 - The consumer's restore graph lists each `Fuaran.Core.*` package at one version. It did not, at this phase's pins,
   hold every Core package at the same version (see the correction above).

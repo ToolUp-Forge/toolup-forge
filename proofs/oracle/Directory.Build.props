@@ -37,13 +37,18 @@
 
     WHAT IS LOST by not importing the root, so nobody has to re-derive it:
     the package metadata and version guarded on `IsPackable != false`, and
-    `GenerateDocumentationFile`. Every project here is `IsPackable=false`
-    and sets its own doc-file property. A project added under
+    `GenerateDocumentationFile`. Every project here is non-packable, and
+    this file says so once, below: Custard writes `Custard.fsproj` itself,
+    so a flag set in that project would not survive the next extraction,
+    and a project the SDK default left packable is counted as a published
+    package by anything that expands the package set from `IsPackable`.
+    Each project sets its own doc-file property. A project added under
     `proofs/oracle/` in future inherits this file rather than the root one
     — which is why nothing but the generated oracle should live here.
 -->
 <Project>
     <PropertyGroup>
         <WarningsAsErrors>$(WarningsAsErrors);FS0025</WarningsAsErrors>
+        <IsPackable>false</IsPackable>
     </PropertyGroup>
 </Project>

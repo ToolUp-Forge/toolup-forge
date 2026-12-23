@@ -37,7 +37,8 @@ module ToolUp.Platform.Tests.InProcess.OpenCoreVocabularyNeutralityTests
 //     packs into its nupkg (this is what covers the companion READMEs);
 //   * `docs/**/*.md`;
 //   * `README.md`, `CONTRIBUTING.md`, `SECURITY.md` at the repo root;
-//   * `samples/**` — `.fs` and `.md` alike.
+//   * `samples/**` — `.fs` and `.md` alike;
+//   * `dev-scripts/**` — every file, since each is tracked and public.
 //
 // A new packable project is therefore covered on the commit that adds
 // it, with no edit here — the same property the publish workflow has.
@@ -165,7 +166,10 @@ let publishableFilesUnder (root: string) : string list =
     let samplesDir = Path.Combine(root, "samples")
     let samples = enumerate samplesDir "*.fs" @ enumerate samplesDir "*.md"
 
-    packableSource @ packableReadmes @ docs @ rootDocs @ samples
+    // Tracked and public like everything above, whatever the file type.
+    let devScripts = enumerate (Path.Combine(root, "dev-scripts")) "*"
+
+    packableSource @ packableReadmes @ docs @ rootDocs @ samples @ devScripts
     |> List.map Path.GetFullPath
     |> List.distinctBy _.ToLowerInvariant()
     |> List.sort
@@ -190,6 +194,7 @@ let private surfaceTests =
             has (fun f -> f.StartsWith "docs/") "docs/**"
             has (fun f -> f = "README.md") "the root README"
             has (fun f -> f.StartsWith "samples/") "samples/**"
+            has (fun f -> f.StartsWith "dev-scripts/") "dev-scripts/**"
             has (fun f -> f.StartsWith "src/" && f.EndsWith "/README.md") "packable-project READMEs"
 
             // The guard's own pack opts out of packing, so it is out of

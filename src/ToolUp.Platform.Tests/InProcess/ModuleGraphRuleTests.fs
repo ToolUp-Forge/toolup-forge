@@ -91,15 +91,11 @@ let private erased (id: string) : ErasedModule = {
         Icon = Unchecked.defaultof<ReactElement>
         Pages = []
     }
-    Init = fun _ -> box (), []
-    Update = fun _ state -> state, []
-    View = None
-    PageViews = None
+    Child = Unchecked.defaultof<_>
+    PageRoutes = None
     NeedsData = None
     NeedsDataKeys = None
     DataTypes = []
-    ProvidesProcessedData = None
-    ProvidesNarrative = None
     Config = None
     FeatureFlags = []
     Availability = Always
@@ -114,7 +110,6 @@ let private erased (id: string) : ErasedModule = {
     ActionKeys = None
     Visibility = Visibility.visibleToAll
     EventSubscriptions = Map.empty
-    InspectState = None
 }
 
 let tests =

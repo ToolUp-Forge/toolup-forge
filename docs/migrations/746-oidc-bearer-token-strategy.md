@@ -1,5 +1,7 @@
 # Migration — OIDC bearer-token strategy (Phase 746)
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A deployment can now declare **which token the OIDC session sends as its HTTP bearer** — the `access_token` (the OAuth-conventional choice, and the default) or the `id_token`. The declaration is a new `BearerToken: BearerTokenKind option` field on both `OidcAppConfig` (the one-declaration consumer surface) and `OidcUIConfig` (the client-tier projection).
 
 This exists for identity providers whose access tokens are **opaque** — random strings carrying no claims. Such a provider signs a user in successfully and then 401s every subsequent API call, because `OidcAuthProvider`'s bearer path validates a JWT against the issuer's JWKS and an opaque string has nothing to validate. Google is the canonical case: its access tokens are always opaque, and unlike Auth0 there is no dashboard audience knob that makes them decodable.

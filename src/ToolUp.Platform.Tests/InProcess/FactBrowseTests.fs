@@ -711,6 +711,27 @@ let private tableTests =
                 "the trigger the writer stamps is the one the browse surface reads"
         }
 
+        test "a fact opened below its lineage's head reads superseded, and stale under UntilSuperseded" {
+            let w = world ()
+            run w [ row "acme" "a1" 10m ] |> ignore
+            run w [ row "acme" "a1" 15m ] |> ignore
+
+            let current =
+                revenueFacts w |> List.find (fun f -> f.Value = KernelFixtures.scalar 15m)
+
+            let head = ok "head" (FactBrowseHandler.getFact w.Deps w.Scope "u" current.FactId)
+            Expect.isFalse head.Superseded "the head is not superseded"
+            Expect.equal head.Row.Freshness "fresh" "the head of an UntilSuperseded metric is fresh"
+
+            let earlier =
+                ok "earlier" (FactBrowseHandler.getFact w.Deps w.Scope "u" head.Chain.Head.FactId)
+
+            Expect.equal earlier.Row.Rendering "10" "the value the head superseded"
+            Expect.isTrue earlier.Superseded "a later fact supersedes it"
+            Expect.equal earlier.Row.Freshness "stale" "a superseded fact never reads fresh"
+            Expect.equal (earlier.Chain |> List.map _.Rendering) [ "15" ] "its chain names the value that superseded it"
+        }
+
         test "one fact names the input its run was computed from (Phase 994)" {
             let w = world ()
             let input = "sha256:" + String('c', 64)
@@ -3047,17 +3068,19 @@ module private ViewSeries =
                 let path =
                     match path with
                     | Str p -> p.Split '>' |> List.ofArray
-                    | _ -> []
+                    | Null -> []
+                    | other -> failtestf "a path cell %A" other
 
                 let from =
                     match from with
                     | Timestamp t -> FactBrowseSlice.parseTimestamp t
-                    | _ -> DateTime.MinValue
+                    | other -> failtestf "a period cell %A" other
 
                 let value =
                     match value with
                     | Decimal d -> Some(FactBrowseSlice.parseDecimal d)
-                    | _ -> None
+                    | Null -> None
+                    | other -> failtestf "a value cell %A" other
 
                 path, from, value)
             |> List.sortBy (fun (p, f, _) -> p, f)
@@ -3732,6 +3755,7 @@ module private ViewInputs =
                         Name = "units"
                         Fn = Sum
                         Of = "units"
+                        Weight = None
                     }
                 ]
             )
@@ -3793,7 +3817,12 @@ module private ViewInputs =
                 [ "brand"; FactBrowseSlice.FromColumn; FactBrowseSlice.ToColumn ],
                 [
                     for m in cubeMetrics do
-                        { Name = m; Fn = Sum; Of = m }
+                        {
+                            Name = m
+                            Fn = Sum
+                            Of = m
+                            Weight = None
+                        }
                 ]
             )
             unitRevenue
@@ -4423,6 +4452,7 @@ let private viewInputParityTests =
                     }
                     Ranked = []
                     Grain = FactPeriodGrain.Native
+                    RowsOnly = false
                 }
                 |> Async.RunSynchronously
             with
@@ -4459,6 +4489,7 @@ let private viewInputParityTests =
                         }
                         Ranked = []
                         Grain = FactPeriodGrain.Native
+                        RowsOnly = false
                     })
 
             let view =
@@ -4618,6 +4649,7 @@ let private viewInputParityTests =
                         Slice = query
                         Ranked = []
                         Grain = FactPeriodGrain.Native
+                        RowsOnly = false
                     })
 
             let ranked =
@@ -4627,6 +4659,7 @@ let private viewInputParityTests =
                         Slice = query
                         Ranked = [ "units" ]
                         Grain = FactPeriodGrain.Native
+                        RowsOnly = false
                     })
 
             let rankings = [
@@ -4696,6 +4729,7 @@ let private viewInputParityTests =
                     }
                     Ranked = []
                     Grain = FactPeriodGrain.Native
+                    RowsOnly = false
                 }
                 |> Async.RunSynchronously
 
@@ -4786,6 +4820,10 @@ module private Grain =
                             RollUp = Some NonAdditive
                     }
                     { additive "visits" with RollUp = None }
+                    {
+                        additive "shoppers" with
+                            RollUp = Some NonAdditive
+                    }
                 ] do
                 {
                     MetricRegistration.Module = "shop"
@@ -4826,6 +4864,10 @@ module private Grain =
     /// Weekly revenue per site, in weeks running Wednesday to Wednesday.
     let weekly = tableOf "weekly-orders" FactTablePeriodGrain.Week [ "revenue" ]
 
+    /// Distinct shoppers per site and day: a count that does not add up over
+    /// days, since one shopper may come on several.
+    let shoppers = tableOf "daily-shoppers" FactTablePeriodGrain.Day [ "shoppers" ]
+
     /// Monday 5 October 2026, the first day of ISO week 41.
     let monday = DateTime(2026, 10, 5, 0, 0, 0, DateTimeKind.Utc)
 
@@ -4844,6 +4886,10 @@ module private Grain =
     let priceOn (i: int) : decimal = decimal (10 + i % 7)
 
     let revenueOn (i: int) (site: string) : decimal = ordersOn i site * priceOn i
+
+    /// Distinct shoppers on day `i` at `site`.
+    let shoppersOn (i: int) (site: string) : decimal =
+        decimal (20 + i + (if site = "s1" then 0 else 5))
 
     let private dayExtent (i: int) : TemporalExtent =
         KernelFixtures.period (monday.AddDays(float i)) (monday.AddDays(float (i + 1))) None
@@ -4873,6 +4919,16 @@ module private Grain =
                 Period = KernelFixtures.period (monday.AddDays -5.0) (monday.AddDays 2.0) None
                 Values = Map.ofList [ "revenue", KernelFixtures.scalar 700m ]
             }
+    ]
+
+    let private shopperRows: FactTableRow list = [
+        for i in 0 .. 7 * Weeks - 1 do
+            for site in sites ->
+                {
+                    Subject = [ "north"; site ]
+                    Period = dayExtent i
+                    Values = Map.ofList [ "shoppers", KernelFixtures.scalar (shoppersOn i site) ]
+                }
     ]
 
     let private viewOf (id: string) (columns: string list) (pipeline: Transform list) : FactViewDefinition = {
@@ -4908,9 +4964,26 @@ module private Grain =
     let siteFigures =
         viewOf "site_figures" [ "revenue"; "orders"; "stock" ] [ project [ "revenue"; "orders"; "stock" ] ]
 
+    /// Revenue beside the day's distinct shoppers: a table of measures that
+    /// add up, joined to one whose measure does not.
+    let siteShoppers =
+        viewOf "site_shoppers" [ "revenue"; "shoppers" ] [
+            Join(Ref shoppers.Id, Dm.keys, Left)
+            project [ "revenue"; "shoppers" ]
+        ]
+
+    /// The same two figures over the shoppers' own table, the orders joined.
+    let shopperRevenue = {
+        viewOf "shopper_revenue" [ "shoppers"; "revenue" ] [
+            Join(Ref daily.Id, Dm.keys, Left)
+            project [ "shoppers"; "revenue" ]
+        ] with
+            Table = shoppers.Id
+    }
+
     let private composition: FactTableComposition = {
         Tables = [
-            for t in [ daily; weekly ] do
+            for t in [ daily; weekly; shoppers ] do
                 {
                     FactTableRegistration.Module = "shop"
                     Definition = t
@@ -4935,19 +5008,34 @@ module private Grain =
                         |> List.map (fun m -> m, sprintf "The %s of a site on a day." m)
                 }
             }
+            {
+                Module = "shop"
+                Description = {
+                    TableId = shoppers.Id
+                    Description = "Who came to a site each day."
+                    Columns = [ "shoppers", "The distinct shoppers of a site on a day." ]
+                }
+            }
         ]
         DatasetModels = [
             {
                 Module = "shop"
                 Model = {
-                    Tables = [ daily.Id ]
-                    Relations = []
+                    Tables = [ daily.Id; shoppers.Id ]
+                    Relations = [
+                        {
+                            Name = "orders-shoppers"
+                            Left = daily.Id
+                            Right = shoppers.Id
+                            On = Dm.keys
+                        }
+                    ]
                     Measures = []
                 }
             }
         ]
         Views =
-            [ unitValue; stockLevel; siteFigures ]
+            [ unitValue; stockLevel; siteFigures; siteShoppers; shopperRevenue ]
             |> List.map (fun v -> {
                 FactViewRegistration.Module = "shop"
                 View = v
@@ -5010,6 +5098,7 @@ module private Grain =
 
         write writer w.Scope daily.Id dailyRows
         write writer w.Scope weekly.Id weeklyRows
+        write writer w.Scope shoppers.Id shopperRows
         w
 
     /// The view a request reads, with no arguments.
@@ -5166,6 +5255,209 @@ let private grainTests =
             let stock = Grain.refusal w (viewed "stock")
             Expect.stringContains stock "'stock'" "drawn as the stock level, it is refused naming it"
             Expect.stringContains stock "nonAdditive" "with the declaration that refuses it"
+        }
+
+        test "a view joining a table that does not add up is drawn weekly as a column that reads none of it" {
+            let w = Grain.world ()
+
+            let points (s: FactSeries) =
+                s.Points
+                |> List.map (fun p -> p.SubjectPath, p.PeriodFrom, p.PeriodTo, p.Value, p.Withheld)
+
+            let table = Grain.served w (Grain.query "revenue" Grain.weeks None)
+
+            Expect.equal table.Points.Length (2 * Grain.Weeks) "the table's weekly revenue, one point per site and week"
+
+            for view, tableId in [ "site_shoppers", Grain.daily.Id; "shopper_revenue", Grain.shoppers.Id ] do
+                let s =
+                    Grain.served w {
+                        Grain.query "revenue" Grain.weeks (Grain.source view) with
+                            TableId = tableId
+                    }
+
+                Expect.equal s.Grain FactPeriodGrain.IsoWeek (sprintf "%s is read at the week" view)
+
+                Expect.equal
+                    (points s)
+                    (points table)
+                    (sprintf "%s's weekly revenue is the table's summed buckets" view)
+
+                for p in s.Points do
+                    let site = List.last p.SubjectPath
+                    let week = int ((p.PeriodFrom - Grain.monday).TotalDays) / 7
+
+                    Expect.equal
+                        p.Value
+                        (Some(Grain.daysOf week |> List.sumBy (fun i -> Grain.revenueOn i site)))
+                        (sprintf "%s: the week's revenue is the sum of its days" view)
+        }
+
+        test "the column of that view that does not add up is refused weekly, in the words a table read is" {
+            let w = Grain.world ()
+
+            let words =
+                "Metric 'shoppers' of table 'daily-shoppers' cannot be read at the period grain 'isoWeek': its registry declaration does not say it adds up (nonAdditive), so its periods are never summed into a coarser one. Read it at the table's own periods."
+
+            Expect.stringContains
+                (Grain.refusal w {
+                    Grain.query "shoppers" Grain.weeks None with
+                        TableId = Grain.shoppers.Id
+                })
+                words
+                "the table read's refusal"
+
+            for view, tableId in [ "site_shoppers", Grain.daily.Id; "shopper_revenue", Grain.shoppers.Id ] do
+                Expect.stringContains
+                    (Grain.refusal w {
+                        Grain.query "shoppers" Grain.weeks (Grain.source view) with
+                            TableId = tableId
+                    })
+                    words
+                    (sprintf "%s drawn as its shoppers is refused in the same words" view)
+        }
+
+        test "both columns of that view read at the tables' own days as the whole read reads them" {
+            let w = Grain.world ()
+
+            // A view's points carry the instant its slices were read, which the
+            // clock moves between two reads; every other byte is compared.
+            let bytes (s: FactSeries) =
+                JsonSerializer.Serialize(
+                    {
+                        s with
+                            Points = s.Points |> List.map (fun p -> { p with AsOf = DateTime.MinValue })
+                    },
+                    jsonOptions
+                )
+
+            for view, tableId in [ "site_shoppers", Grain.daily.Id; "shopper_revenue", Grain.shoppers.Id ] do
+                for column, valueOn in [ "revenue", Grain.revenueOn; "shoppers", Grain.shoppersOn ] do
+                    let q = {
+                        Grain.query column None (Grain.source view) with
+                            TableId = tableId
+                    }
+
+                    let served = Grain.served w q
+
+                    let whole =
+                        match
+                            ViewRegistry.series
+                                (Grain.views ())
+                                (FactBrowseHandler.querySlice w.Deps w.Scope "u")
+                                (w.Deps.Clock())
+                                q
+                                (Option.get q.View)
+                            |> Async.RunSynchronously
+                        with
+                        | Ok s -> s
+                        | Error e -> failtestf "%s %s, read whole: %s" view column e
+
+                    Expect.equal
+                        (bytes served)
+                        (bytes whole)
+                        (sprintf "%s %s: the read every table whole reads" view column)
+
+                    Expect.equal
+                        (served.Points
+                         |> List.map (fun p -> List.last p.SubjectPath, p.PeriodFrom, p.Value))
+                        [
+                            for site in Grain.sites do
+                                for i in 0 .. 7 * Grain.Weeks - 1 ->
+                                    site, Grain.monday.AddDays(float i), Some(valueOn i site)
+                        ]
+                        (sprintf "%s %s: one point per site and day, holding the day's figure" view column)
+        }
+
+        test "a view: reference to that view reads again exactly as the whole read reads it" {
+            let w = Grain.world ()
+            let views = Grain.views ()
+            let mutable checkedCount = 0
+
+            for view, tableId in [ "site_shoppers", Grain.daily.Id; "shopper_revenue", Grain.shoppers.Id ] do
+                for column in [ "revenue"; "shoppers" ] do
+                    let source = (Grain.source view).Value
+
+                    let series =
+                        Grain.served w {
+                            Grain.query column None (Some source) with
+                                TableId = tableId
+                                PeriodTo = Grain.monday.AddDays 3.0
+                        }
+
+                    for p in series.Points do
+                        match ViewRegistry.citationOf series source p with
+                        | Error e -> failtestf "%s %s: a native point was not citable: %s" view column e
+                        | Ok reference ->
+                            let id = ViewInputs.referenceIdOf reference
+
+                            let now =
+                                (ViewRegistry.citations views w.Deps).Recheck(w.Scope, "u", FactBrowse, id)
+                                |> Async.RunSynchronously
+
+                            let gated = {
+                                w.Deps with
+                                    Gate = FactBrowseHandler.atSurface FactBrowse w.Deps.Gate
+                            }
+
+                            let whole =
+                                ViewRegistry.recheck
+                                    views
+                                    (FactBrowseHandler.querySlice gated w.Scope "u")
+                                    (w.Deps.Clock())
+                                    id
+                                |> Async.RunSynchronously
+
+                            match now with
+                            | ViewCitationHolds record ->
+                                Expect.equal (Some record.Value) p.Value (sprintf "%s holds its value" reference)
+                            | other -> failtestf "%s does not hold: %A" reference other
+
+                            Expect.equal now whole (sprintf "%s: the same check as the whole read" reference)
+                            checkedCount <- checkedCount + 1
+
+            Expect.equal checkedCount (2 * 2 * 2 * 3) "every point of both views and both columns, three days each"
+        }
+
+        test "a table read for its rows only at the week keeps its buckets and sums only what adds up" {
+            let w = Grain.world ()
+            let inputs = FactBrowseHandler.viewInputs w.Deps w.Scope "u"
+
+            let readOf (table: string) (metric: string) (rowsOnly: bool) : FactViewTableRead = {
+                Slice = {
+                    TableId = table
+                    PeriodFrom = Grain.monday
+                    PeriodTo = Grain.monday.AddDays(7.0 * float Grain.Weeks)
+                    SubjectPrefix = []
+                    Metrics = [ metric ]
+                }
+                Ranked = []
+                Grain = FactPeriodGrain.IsoWeek
+                RowsOnly = rowsOnly
+            }
+
+            match inputs.Read(readOf Grain.shoppers.Id "shoppers" false) |> Async.RunSynchronously with
+            | Ok _ -> failtest "a read of the shoppers' values at the week was served"
+            | Error e -> Expect.stringContains e "Metric 'shoppers'" "a read of its values is refused, as before"
+
+            let shoppers =
+                ViewInputs.sliceOk "rows only" (inputs.Read(readOf Grain.shoppers.Id "shoppers" true))
+
+            let cells = ViewInputs.columnOf shoppers "shoppers"
+            Expect.equal cells.Length (2 * Grain.Weeks) "one row per site and week"
+
+            Expect.isTrue
+                (cells |> List.forall (fun c -> c = Fuaran.Core.Cell.Null))
+                "and no sum of the shoppers in any"
+
+            let revenue (rowsOnly: bool) =
+                ViewInputs.columnOf
+                    (ViewInputs.sliceOk "revenue" (inputs.Read(readOf Grain.daily.Id "revenue" rowsOnly)))
+                    "revenue"
+
+            Expect.equal
+                (revenue true)
+                (revenue false)
+                "a metric that adds up is summed whether or not its value is read"
         }
 
         test "a bucket holding one withheld day is withheld under that day's policy" {
@@ -5342,7 +5634,13 @@ module private LeadingRollUp =
         let metrics = [ "units"; "revenue" ]
         let period = [ FactBrowseSlice.FromColumn; FactBrowseSlice.ToColumn ]
 
-        let sumOf (metric: string) : Agg = { Name = metric; Fn = Sum; Of = metric }
+        let sumOf (metric: string) : Agg = {
+            Name = metric
+            Fn = Sum
+            Of = metric
+            Weight = None
+        }
+
         let byBrand = GroupBy("brand" :: period, [ sumOf "units" ])
 
         let planned grain pipeline =
@@ -5427,6 +5725,7 @@ module private LeadingRollUp =
                                 Name = "units"
                                 Fn = Mean
                                 Of = "units"
+                                Weight = None
                             }
                         ]
                     )
@@ -5448,6 +5747,986 @@ module private LeadingRollUp =
                 Expect.equal (planned FactPeriodGrain.IsoWeek [ byBrand ]) (Ok 1) "and without the label"
         ]
 
+
+// ─── The gate judges a class read ────────────────────────────────────
+//
+// The class form of the platform gate, held to its contract pack in each
+// configuration the browse composes, and the verdict the store path is taken
+// on: admitted where nothing it sums is withheld and no head's verdict or
+// audit could differ from its class's, otherwise sent to the heads with the
+// reason a refusal names.
+
+module private ClassGate =
+
+    /// A team's scope, so the viewer-aware facet reads its team.
+    let resolvedAt (scopeId: string) : ResolvedScope =
+        ScopeResolution.ofStorageScope {
+            ScopeId = scopeId
+            Container = "team-" + scopeId
+            Persist = true
+        }
+
+    /// A taint-propagating source the browse may not show, and a figure
+    /// derived from it.
+    let licensed: DisclosurePolicy = {
+        PolicyRef = "licensed"
+        Mode = TaintPropagating
+        PermitSurfaces = [ FactRetrieval ]
+        ContributorScope = None
+    }
+
+    /// A policy the browse shows, by the viewer's role where the viewer-aware
+    /// facet is composed.
+    let sales: DisclosurePolicy = {
+        PolicyRef = "sales"
+        Mode = Plain
+        PermitSurfaces = [ FactRetrieval; FactBrowse ]
+        ContributorScope = None
+    }
+
+    /// A policy whose contributing party's data a disclosed figure carries.
+    let partner: DisclosurePolicy = {
+        PolicyRef = "partner"
+        Mode = Plain
+        PermitSurfaces = [ FactBrowse ]
+        ContributorScope = Some "partner-co"
+    }
+
+    let purposes: DisclosurePurposeConfig = {
+        Taxonomy = {
+            Version = "v1"
+            Purposes = [
+                {
+                    PurposeId = "analytics"
+                    Description = "Internal analytical reporting"
+                }
+                {
+                    PurposeId = "billing"
+                    Description = "Invoice preparation"
+                }
+            ]
+        }
+        AllowedBySurface = Map.ofList [ FactBrowse, [ "analytics" ] ]
+    }
+
+    let draftOf =
+        ToolUp.Platform.Tests.Contracts.IFactClassDisclosureGateContract.draftOf
+
+    /// A figure derived from a licensed source, summed beside an open figure
+    /// of the same metric and classification.
+    let taintedBesideOpen: FactDraft list = [
+        {
+            draftOf "raw" "uk" (Restricted licensed.PolicyRef) with
+                Value = Series(HostKey "dov-raw", None)
+        }
+        draftOf "revenue" "fr" Surfaceable
+        {
+            draftOf "revenue" "uk" Surfaceable with
+                Evidence = {
+                    ResultRef = None
+                    InputHashes = [ "dov-raw" ]
+                    TriggerRef = None
+                }
+        }
+    ]
+
+    let restrictedForViewer: FactDraft list = [
+        draftOf "revenue" "uk" Surfaceable
+        draftOf "margin" "uk" (Restricted sales.PolicyRef)
+    ]
+
+    let carryingPartner: FactDraft list = [
+        draftOf "revenue" "uk" Surfaceable
+        draftOf "revenue" "fr" (Restricted partner.PolicyRef)
+    ]
+
+    let viewing (user: string) (scopeId: string) (body: Async<unit>) = async {
+        use _ =
+            ToolUp.Platform.Scope.RequestViewerContext.establish (fun () ->
+                Some {
+                    UserId = UserId user
+                    ActiveTeamId = Some(TeamId scopeId)
+                    IsPlatformAdmin = false
+                })
+
+        do! body
+    }
+
+    let claiming (purpose: string) (body: Async<unit>) = async {
+        FactPurposeContext.claim purpose
+
+        try
+            do! body
+        finally
+            FactPurposeContext.clear ()
+    }
+
+    /// A harness over a fresh blob store and the platform gate `make` builds
+    /// over it, read in `within` (given the scope id).
+    let harness
+        (make: IFactStore -> IEventStore -> string -> FactDisclosureGate)
+        (within: string -> Async<unit> -> Async<unit>)
+        ()
+        : ToolUp.Platform.Tests.Contracts.IFactClassDisclosureGateContract.ClassGateHarness =
+        let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+        let store = BlobFactStore.create (InMemoryBlobStorage()) events
+        let scopeId = "t" + Guid.NewGuid().ToString("N")
+        let gate = make store events scopeId
+
+        {
+            Store = store
+            Events = events
+            Classes = gate :> IFactClassDisclosureGate
+            Rows = gate :> IHeldFactRowDisclosureGate
+            ScopeId = scopeId
+            Scope = resolvedAt scopeId
+            Surface = FactBrowse
+            Within = within scopeId
+            Reservations = None
+        }
+
+    let platform (taint: DisclosureTaintConfig option) (purpose: DisclosurePurposeConfig option) store events _ =
+        FactDisclosureGate(store, events, ?taint = taint, ?purpose = purpose)
+
+    let viewerAware store events (scopeId: string) =
+        FactDisclosureGate(store, events, taint = DisclosureTaintConfig.ofLists [ sales ] [])
+            .WithViewerAwareness(
+                {
+                    Resolver = None
+                    Sources = {
+                        OutputVisibility = fun _ -> async.Return(Ok TeamAdmins)
+                        TeamRole =
+                            fun _ userId ->
+                                async.Return(Some(if userId = "ada" then TeamRole.Admin else TeamRole.Member))
+                        IsTeam = fun s -> async.Return(String.Equals(s, scopeId))
+                    }
+                }
+            )
+        :?> FactDisclosureGate
+
+    let anywhere (_: string) (body: Async<unit>) = body
+
+    /// The platform gate's verdict over `drafts` written to a fresh harness.
+    let verdictOver
+        (h: ToolUp.Platform.Tests.Contracts.IFactClassDisclosureGateContract.ClassGateHarness)
+        (drafts: FactDraft list)
+        =
+        async {
+            let! heads =
+                drafts
+                |> List.map (fun d -> async {
+                    match! h.Store.Assert(h.Scope, d) with
+                    | Ok fact -> return HeldFactRow.ofFact fact
+                    | Error e -> return failtestf "assert failed: %s" (FactStoreError.describe e)
+                })
+                |> Async.Sequential
+
+            let mutable verdict = FactClassVerdict.Admitted
+
+            do!
+                h.Within(
+                    async {
+                        let! v =
+                            h.Classes.JudgeClasses(
+                                h.Scope,
+                                "u",
+                                h.Surface,
+                                ToolUp.Platform.Tests.Contracts.IFactClassDisclosureGateContract.classesOf (
+                                    List.ofArray heads
+                                )
+                            )
+
+                        verdict <- v
+                    }
+                )
+
+            let! audit = h.Events.ReadBySource(h.ScopeId, FactEvents.SourceModule)
+
+            return
+                verdict,
+                audit
+                |> List.filter (fun e ->
+                    List.contains e.EventType [
+                        DisclosureEvents.DeniedType
+                        DisclosureEvents.DeclassifiedType
+                        DisclosureEvents.AccessedType
+                    ])
+                |> List.length
+        }
+
+let private classGateTests =
+    let open' =
+        snd ToolUp.Platform.Tests.Contracts.IFactClassDisclosureGateContract.corpora.Head
+
+    testList "the disclosure gate judges a class read" [
+        ToolUp.Platform.Tests.Contracts.IFactClassDisclosureGateContract.tests
+            "FactDisclosureGate"
+            []
+            (ClassGate.harness (ClassGate.platform None None) ClassGate.anywhere)
+        ToolUp.Platform.Tests.Contracts.IFactClassDisclosureGateContract.tests
+            "FactDisclosureGate under a taint configuration"
+            [ "a tainted figure beside an open one", ClassGate.taintedBesideOpen ]
+            (ClassGate.harness
+                (ClassGate.platform (Some(DisclosureTaintConfig.ofLists [ ClassGate.licensed ] [])) None)
+                ClassGate.anywhere)
+        ToolUp.Platform.Tests.Contracts.IFactClassDisclosureGateContract.tests
+            "FactDisclosureGate under an inert taint configuration with a contributing party"
+            [ "a figure carrying a contributing party's data", ClassGate.carryingPartner ]
+            (ClassGate.harness
+                (ClassGate.platform (Some(DisclosureTaintConfig.ofLists [ ClassGate.partner ] [])) None)
+                ClassGate.anywhere)
+        for purpose in [ "analytics"; "billing" ] do
+            ToolUp.Platform.Tests.Contracts.IFactClassDisclosureGateContract.tests
+                (sprintf "FactDisclosureGate under a purpose taxonomy, claiming %s" purpose)
+                []
+                (ClassGate.harness (ClassGate.platform None (Some ClassGate.purposes)) (fun _ ->
+                    ClassGate.claiming purpose))
+        for user in [ "mia"; "ada" ] do
+            ToolUp.Platform.Tests.Contracts.IFactClassDisclosureGateContract.tests
+                (sprintf "FactDisclosureGate viewer-aware, for %s" user)
+                [ "a class restricted by role", ClassGate.restrictedForViewer ]
+                (ClassGate.harness ClassGate.viewerAware (ClassGate.viewing user))
+
+        testCaseAsync "the platform gate admits a read whose heads are all open, and audits nothing"
+        <| async {
+            let! verdict, rows =
+                ClassGate.verdictOver (ClassGate.harness (ClassGate.platform None None) ClassGate.anywhere ()) open'
+
+            Expect.equal verdict FactClassVerdict.Admitted "admitted"
+            Expect.equal rows 0 "no audit row"
+        }
+
+        testCaseAsync "each reason the platform gate sends a class read to the heads is named, and nothing is audited"
+        <| async {
+            let cases = [
+                "a withheld class",
+                ClassGate.harness (ClassGate.platform None None) ClassGate.anywhere,
+                snd ToolUp.Platform.Tests.Contracts.IFactClassDisclosureGateContract.corpora[1],
+                "a figure of metric 'revenue' it sums is withheld under 'Internal'"
+                "a taint configuration that can taint",
+                ClassGate.harness
+                    (ClassGate.platform (Some(DisclosureTaintConfig.ofLists [ ClassGate.licensed ] [])) None)
+                    ClassGate.anywhere,
+                open',
+                "the disclosure gate's taint configuration can taint a figure, which it decides by the figure's id"
+                "an owed access row",
+                ClassGate.harness
+                    (ClassGate.platform (Some(DisclosureTaintConfig.ofLists [ ClassGate.partner ] [])) None)
+                    ClassGate.anywhere,
+                ClassGate.carryingPartner,
+                "a figure it sums carries a contributing party's data, whose access is audited per figure"
+                "a purpose the surface refuses",
+                ClassGate.harness (ClassGate.platform None (Some ClassGate.purposes)) (fun _ ->
+                    ClassGate.claiming "billing"),
+                open',
+                "withheld under 'purpose-denied:billing (allowed: analytics)'"
+                "a class the viewer may not read",
+                ClassGate.harness ClassGate.viewerAware (ClassGate.viewing "mia"),
+                ClassGate.restrictedForViewer,
+                "a figure of metric 'margin' it sums is withheld under '"
+            ]
+
+            for name, harness, drafts, reason in cases do
+                let! verdict, rows = ClassGate.verdictOver (harness ()) drafts
+
+                match verdict with
+                | FactClassVerdict.RowsNeeded named -> Expect.stringContains named reason name
+                | FactClassVerdict.Admitted -> failtestf "%s: admitted" name
+
+                Expect.equal rows 0 (sprintf "%s: no audit row" name)
+
+            let! verdict, _ =
+                ClassGate.verdictOver
+                    (ClassGate.harness ClassGate.viewerAware (ClassGate.viewing "ada") ())
+                    ClassGate.restrictedForViewer
+
+            Expect.equal verdict FactClassVerdict.Admitted "the class the admin may read is admitted for the admin"
+        }
+    ]
+
+// ─── The latest covered day of a delegated table ─────────────────────
+
+/// A delegated day-grain table delivered one day at a time. A report first
+/// asks which day is the latest its table covers: the coverage read answers
+/// it from the table's head at a cost its history does not move, exactly as
+/// the ranking page with no day named reports it, and refused where the page
+/// is. The page itself reads every delivered day's values, and asks a run
+/// what it mints with only when a row it wrote can be on the page.
+module private CoveredDay =
+
+    /// Storage counting every operation by kind and by the layout segment its
+    /// blob sits under (`chunks`, `runs`, `provenance`, ... for the delegate
+    /// layout; `tier` for everything else), failing the downloads `Failing`
+    /// names.
+    type Counting(inner: IBlobStorage) =
+        let gate = obj ()
+        let counts = Collections.Generic.Dictionary<string, int>()
+        let mutable failing: string -> bool = fun _ -> false
+
+        let segmentOf (name: string) =
+            let root = "_delegate-tables/"
+
+            if name.StartsWith(root, StringComparison.Ordinal) then
+                let rest = name.Substring root.Length
+
+                match rest.IndexOf '/' with
+                | -1 -> rest
+                | i -> rest.Substring(0, i)
+            else
+                "tier"
+
+        let bump (kind: string) (name: string) =
+            lock gate (fun () ->
+                let key = kind + ":" + segmentOf name
+
+                counts[key] <-
+                    (match counts.TryGetValue key with
+                     | true, n -> n
+                     | _ -> 0)
+                    + 1)
+
+        member _.Reset() = lock gate (fun () -> counts.Clear())
+
+        member _.Failing
+            with set (f: string -> bool) = failing <- f
+
+        /// Every count since the last reset, by `kind:segment`.
+        member _.Counts =
+            lock gate (fun () -> counts |> Seq.map (fun kv -> kv.Key, kv.Value) |> List.ofSeq |> List.sort)
+
+        /// One `kind:segment` count.
+        member this.Of(key: string) =
+            this.Counts
+            |> List.tryFind (fst >> (=) key)
+            |> Option.map snd
+            |> Option.defaultValue 0
+
+        member this.Total = this.Counts |> List.sumBy snd
+
+        interface IBlobStorage with
+            member _.CanComposeFrom = false
+
+            member _.ComposeFrom(_, _, _) =
+                ToolUp.Platform.BlobStorage.composeNotSupported "test double"
+
+            member _.Upload(container, blobName, content) =
+                bump "put" blobName
+                inner.Upload(container, blobName, content)
+
+            member _.Download(container, blobName) =
+                bump "get" blobName
+
+                if failing blobName then
+                    async.Return(Error "injected fault")
+                else
+                    inner.Download(container, blobName)
+
+            member _.Delete(container, blobName) =
+                bump "delete" blobName
+                inner.Delete(container, blobName)
+
+            member _.List(container, prefix) =
+                bump "list" prefix
+                inner.List(container, prefix)
+
+            member _.Exists(container, blobName) =
+                bump "exists" blobName
+                inner.Exists(container, blobName)
+
+            member _.GetMetadata(container, blobName) =
+                bump "meta" blobName
+                inner.GetMetadata(container, blobName)
+
+            member _.DownloadRange(container, blobName, offset, length) =
+                bump "range" blobName
+                inner.DownloadRange(container, blobName, offset, length)
+
+            member _.Erase(container, prefix, policy, dryRun) =
+                bump "erase" prefix
+                inner.Erase(container, prefix, policy, dryRun)
+
+    [<Literal>]
+    let TableId = "sku-days"
+
+    let tableOf (history: FactTableHistoryMode) : FactTableDefinition = {
+        skuTable with
+            Id = TableId
+            PeriodGrain = FactTablePeriodGrain.Day
+            HistoryMode = history
+    }
+
+    let registryOf (history: FactTableHistoryMode) (destination: string) : IFactTableRegistry =
+        FactTableRegistry.build [
+            {
+                FactTableRegistration.Module = "sales"
+                Definition = tableOf history
+            }
+        ] [ BindFactTable(TableId, destination) ]
+
+    let dayStart (n: int) =
+        DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddDays(float (n - 1))
+
+    let day (n: int) : TemporalExtent =
+        KernelFixtures.period (dayStart n) (dayStart (n + 1)) (Some((dayStart n).ToString "yyyy-MM-dd"))
+
+    let skus = [ "acme", "a1"; "acme", "a2"; "zeta", "z1" ]
+
+    /// Day `n`'s rows: every value distinct, so a page's rows are its own and
+    /// no tie reaches past it.
+    let rowsOf (n: int) : FactTableRow list = [
+        for i, (brand, sku) in List.indexed skus ->
+            {
+                Subject = [ brand; sku ]
+                Period = day n
+                Values =
+                    Map.ofList [
+                        "revenue", KernelFixtures.scalar (decimal (1000 * (i + 1) + n))
+                        "segment", Categorical "core"
+                    ]
+            }
+    ]
+
+    /// Day `n`'s rows with every value equal: the ranking is decided by ids.
+    let tiedRowsOf (n: int) : FactTableRow list =
+        rowsOf n
+        |> List.map (fun r -> {
+            r with
+                Values = r.Values |> Map.add "revenue" (KernelFixtures.scalar 7m)
+        })
+
+    type Table = {
+        Storage: Counting
+        Events: IEventStore
+        History: FactTableHistoryMode
+        Delegated: bool
+        Scope: ResolvedScope
+        Clock: unit -> DateTime
+    }
+
+    let destinationOf (t: Table) =
+        if t.Delegated then
+            DelegateFact.Destination
+        else
+            DefaultFactTableWriter.Destination
+
+    let delegatesOf (t: Table) =
+        match DelegateFacts.resolve (registryOf t.History DelegateFact.Destination) (Some registry) [ TableId ] with
+        | Ok ds -> ds
+        | Error e -> failtestf "resolve: %s" e
+
+    /// A store over the table's storage with nothing cached: the inner store
+    /// and the decorator both new.
+    let coldStore (t: Table) : IFactStore =
+        let inner =
+            BlobFactStore.createWithRegistryAndClock t.Storage t.Events (Some registry) t.Clock
+
+        if t.Delegated then
+            DelegatedFactStore.create inner t.Storage (delegatesOf t) (Some registry) t.Clock :> IFactStore
+        else
+            inner
+
+    let writerOf (t: Table) (store: IFactStore) : IFactTableWriter =
+        if t.Delegated then
+            DelegatedFactStore.writer
+                None
+                t.Storage
+                t.Events
+                (registryOf t.History DelegateFact.Destination)
+                (Some registry)
+                (delegatesOf t)
+                (fun () -> Some store)
+                t.Clock
+        else
+            DefaultFactTableWriter.createWithClock
+                store
+                t.Storage
+                t.Events
+                (registryOf t.History DefaultFactTableWriter.Destination)
+                (Some registry)
+                t.Clock
+
+    let tableWith (delegated: bool) (history: FactTableHistoryMode) : Table * IFactTableWriter =
+        let ticks = ref 0
+
+        let clock () =
+            ticks.Value <- ticks.Value + 1
+            DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(float ticks.Value)
+
+        let t = {
+            Storage = Counting(InMemoryBlobStorage())
+            Events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+            History = history
+            Delegated = delegated
+            Scope = TestScope.resolved (newScope ())
+            Clock = clock
+        }
+
+        t, writerOf t (coldStore t)
+
+    /// Open a run of `options`, stage `rows`, and commit it when `commit`.
+    let runOf (t: Table) (writer: IFactTableWriter) (provenance: FactTableRunProvenance) options rows commit =
+        let opened =
+            match writer.OpenRun(t.Scope, TableId, provenance, options) |> Async.RunSynchronously with
+            | Ok r -> r
+            | Error e -> failtestf "open: %s" (FactTableWriteError.describe e)
+
+        match writer.WriteRows(t.Scope, opened.RunId, rows) |> Async.RunSynchronously with
+        | Ok _ -> ()
+        | Error e -> failtestf "write: %s" (FactTableWriteError.describe e)
+
+        if commit then
+            match writer.Commit(t.Scope, opened.RunId) |> Async.RunSynchronously with
+            | Ok _ -> ()
+            | Error e -> failtestf "commit: %s" (FactTableWriteError.describe e)
+
+    let sliceOf (n: int) =
+        FactTableRunOptions.none |> FactTableRunOptions.forSlice (day n)
+
+    /// Deliver day `n` as a run of its own slice.
+    let deliver (t: Table) (writer: IFactTableWriter) (n: int) (rows: FactTableRow list) =
+        runOf t writer ComputedRun (sliceOf n) rows true
+
+    /// A delegated table delivered for `days` days.
+    let delivered (history: FactTableHistoryMode) (days: int) (rowsOf: int -> FactTableRow list) : Table =
+        let t, writer = tableWith true history
+
+        for n in 1..days do
+            deliver t writer n (rowsOf n)
+
+        t
+
+    let depsOver (t: Table) (store: IFactStore) (denied: Set<string>) : FactBrowseHandler.FactBrowseDeps = {
+        Tables = registryOf t.History (destinationOf t)
+        Writer = None
+        Store = store
+        Gate = RecordingGate(FactDisclosureGate(store, t.Events), denied)
+        Registry = Some registry
+        Clock = t.Clock
+        Views = None
+    }
+
+    let latest: FactRowQuery = {
+        query "revenue" TopOfRanking 0 10 with
+            TableId = TableId
+    }
+
+    /// The coverage read, cold, in `scope`, and what it cost.
+    let coverageIn (t: Table) (scope: ResolvedScope) (denied: Set<string>) (request: FactRowQuery) =
+        let deps = depsOver t (coldStore t) denied
+        t.Storage.Reset()
+
+        let answer =
+            FactBrowseHandler.queryCoverage deps scope "reader" request
+            |> Async.RunSynchronously
+
+        answer, t.Storage.Total
+
+    /// The ranking page, cold, in `scope`.
+    let pageIn (t: Table) (scope: ResolvedScope) (denied: Set<string>) (request: FactRowQuery) =
+        let deps = depsOver t (coldStore t) denied
+        t.Storage.Reset()
+
+        FactBrowseHandler.queryRows deps scope "reader" request
+        |> Async.RunSynchronously
+
+    /// The coverage read answers exactly what the page reports, and is
+    /// refused exactly where the page is.
+    let agrees (label: string) (t: Table) (scope: ResolvedScope) (denied: Set<string>) (request: FactRowQuery) =
+        let covered, _ = coverageIn t scope denied request
+        let page = pageIn t scope denied request
+
+        match covered, page with
+        | Ok c, Ok p ->
+            Expect.equal
+                (c.PeriodFrom, c.PeriodTo)
+                (p.Population.PeriodFrom, p.Population.PeriodTo)
+                (sprintf "%s: the page's coverage" label)
+
+            Expect.equal (c.TableId, c.Metric, c.SubjectPrefix) (p.TableId, p.Metric, p.SubjectPrefix) label
+            c
+        | Error c, Error p ->
+            Expect.equal c p (sprintf "%s: the page's refusal" label)
+
+            {
+                TableId = request.TableId
+                Metric = request.Metric
+                SubjectPrefix = request.SubjectPrefix
+                PeriodFrom = None
+                PeriodTo = None
+            }
+        | c, p -> failtestf "%s: the coverage read answered %A where the page answered %A" label c p
+
+    let modes = [ FactTableHistoryMode.AppendByRun; FactTableHistoryMode.Replace ]
+
+    let costTests =
+        testList "what it costs" [
+            for history in modes do
+                test (sprintf "the latest covered day costs the same at 14 days and at 365 (%A)" history) {
+                    let costAt (days: int) =
+                        let t = delivered history days rowsOf
+                        let covered, cost = coverageIn t t.Scope Set.empty latest
+
+                        match covered with
+                        | Ok c -> Expect.equal c.PeriodTo (Some(dayStart (days + 1))) "the day after the last delivered"
+                        | Error e -> failtestf "coverage at %d days: %s" days e
+
+                        Expect.equal t.Storage.Counts [ "get:heads", 1; "get:index", 1 ] "the head and its index root"
+                        cost
+
+                    Expect.equal (costAt 14) (costAt 365) "flat"
+                }
+
+                test (sprintf "the ranking page reads every day's values and only its own rows' runs (%A)" history) {
+                    // Beyond one read (3 rows a day for 365 days): the page
+                    // judges the rows it ranks, so only their runs are asked.
+                    let long = delivered history 365 rowsOf
+                    let page = pageIn long long.Scope Set.empty latest
+                    Expect.isOk page "the page"
+                    Expect.equal (long.Storage.Of "get:chunks") 365 "every delivered day's values"
+
+                    Expect.isLessThanOrEqual
+                        (long.Storage.Of "get:runs")
+                        latest.PageSize
+                        "the run records of the rows on the page, no more"
+
+                    Expect.equal (long.Storage.Of "get:provenance") 0 "no computed run's provenance is opened"
+                    Expect.equal (long.Storage.Of "list:provenance") 1 "one listing names the imported runs"
+
+                    // Within one read (14 days): the page judges every member,
+                    // so every member's run is asked, once a read.
+                    let short = delivered history 14 rowsOf
+                    Expect.isOk (pageIn short short.Scope Set.empty latest) "the page"
+                    Expect.equal (short.Storage.Of "get:chunks") 14 "every delivered day's values"
+
+                    Expect.isLessThanOrEqual
+                        (short.Storage.Of "get:runs")
+                        (latest.PageSize + 14)
+                        "the page's runs, then every member's for the whole judgement"
+
+                    Expect.equal (short.Storage.Of "get:provenance") 0 "no computed run's provenance is opened"
+                }
+        ]
+
+    let rankingTests =
+        testList "the ranking is the whole ranking's head" [
+            test "every depth of a ranking decided by ids is the deepest ranking cut there" {
+                // 3 x 60 rows, every value equal: each depth's rows are
+                // chosen from the ties at its last value by id alone.
+                let t = delivered FactTableHistoryMode.AppendByRun 60 tiedRowsOf
+                let store = coldStore t
+
+                let top (k: int) =
+                    match
+                        store.QueryPopulation(
+                            t.Scope,
+                            {
+                                PopulationQuery.create (MetricRef "revenue") "products" with
+                                    TopK = k
+                                    Ordering = Descending
+                            }
+                        )
+                        |> Async.RunSynchronously
+                    with
+                    | Ok r -> r.Ranked |> List.map _.FactId, r.Stats
+                    | Error e -> failtestf "top %d: %s" k (FactStoreError.describe e)
+
+                let whole, wholeStats = top PopulationQuery.MaxTopK
+                Expect.hasLength whole 180 "every row ranked"
+
+                for k in [ 1; 2; 7; 10; 50; 179; 180 ] do
+                    let ranked, stats = top k
+                    Expect.equal ranked (List.truncate k whole) (sprintf "the top %d" k)
+                    Expect.equal stats wholeStats (sprintf "the summary at %d" k)
+            }
+        ]
+
+    let disclosureTests =
+        testList "disclosure" [
+            test "a withheld metric's coverage is the page's" {
+                let t = delivered FactTableHistoryMode.AppendByRun 5 rowsOf
+
+                agrees "the internal column" t t.Scope Set.empty { latest with Metric = "segment" }
+                |> ignore
+            }
+
+            test "a caller of another scope sees no coverage, as the page shows no population" {
+                let t = delivered FactTableHistoryMode.AppendByRun 5 rowsOf
+                let other = TestScope.resolved (newScope ())
+                let c = agrees "another scope" t other Set.empty latest
+                Expect.isNone c.PeriodTo "nothing covered"
+            }
+
+            test "a history partly withheld from the caller is covered as the page covers it" {
+                let t = delivered FactTableHistoryMode.AppendByRun 5 rowsOf
+
+                let ids =
+                    match pageIn t t.Scope Set.empty latest with
+                    | Ok p -> p.Rows |> List.map _.FactId
+                    | Error e -> failtestf "page: %s" e
+
+                // The latest day's rows, the page's top, are withheld.
+                let denied = ids |> List.truncate 3 |> Set.ofList
+
+                match pageIn t t.Scope denied latest with
+                | Ok p -> Expect.equal p.WithheldCount 3 "the page withholds them"
+                | Error e -> failtestf "page: %s" e
+
+                let c = agrees "the latest day withheld" t t.Scope denied latest
+                Expect.equal c.PeriodTo (Some(dayStart 6)) "coverage is existence-level, on the page as here"
+            }
+
+            test "a population whose magnitudes are withheld is covered as the page covers it" {
+                let t = delivered FactTableHistoryMode.AppendByRun 400 rowsOf
+
+                match pageIn t t.Scope Set.empty latest with
+                | Ok p -> Expect.isTrue p.Population.ValueStatisticsWithheld "beyond one judgement"
+                | Error e -> failtestf "page: %s" e
+
+                agrees "magnitudes withheld" t t.Scope Set.empty latest |> ignore
+            }
+
+            test "the page's refusals are the coverage read's" {
+                let t = delivered FactTableHistoryMode.AppendByRun 3 rowsOf
+
+                for label, request in
+                    [
+                        "an undeclared table", { latest with TableId = "nowhere" }
+                        "a metric the table has no column for", { latest with Metric = "units" }
+                        "a day with no run",
+                        {
+                            latest with
+                                AsOfDay = Some(dayStart 400)
+                        }
+                    ] do
+                    let covered, _ = coverageIn t t.Scope Set.empty request
+                    Expect.isError covered label
+                    agrees label t t.Scope Set.empty request |> ignore
+            }
+        ]
+
+    let correctnessTests =
+        testList "the coverage is the page's" [
+            for history in modes do
+                test (sprintf "after an out-of-order delivery, a re-sent day and a removed day (%A)" history) {
+                    let t, writer = tableWith true history
+
+                    for n in [ 1; 2; 3; 9; 5 ] do
+                        deliver t writer n (rowsOf n)
+
+                    Expect.equal (agrees "out of order" t t.Scope Set.empty latest).PeriodTo (Some(dayStart 10)) "day 9"
+
+                    deliver t writer 5 (tiedRowsOf 5)
+                    agrees "a re-sent day" t t.Scope Set.empty latest |> ignore
+
+                    deliver t writer 9 []
+                    Expect.equal (agrees "a removed day" t t.Scope Set.empty latest).PeriodTo (Some(dayStart 6)) "day 5"
+
+                    deliver t writer 1 []
+
+                    Expect.equal
+                        (agrees "the first removed" t t.Scope Set.empty latest).PeriodFrom
+                        (Some(dayStart 2))
+                        "day 2"
+                }
+
+                test (sprintf "a run open and not committed moves nothing (%A)" history) {
+                    let t, writer = tableWith true history
+
+                    for n in 1..4 do
+                        deliver t writer n (rowsOf n)
+
+                    runOf t writer ComputedRun (sliceOf 20) (rowsOf 20) false
+                    Expect.equal (agrees "an open run" t t.Scope Set.empty latest).PeriodTo (Some(dayStart 5)) "day 4"
+                }
+
+                test (sprintf "an imported run, a prefix, a past day and a table never committed (%A)" history) {
+                    let t, writer = tableWith true history
+                    agrees "never committed" t t.Scope Set.empty latest |> ignore
+
+                    for n in 1..3 do
+                        deliver t writer n (rowsOf n)
+
+                    let imported = {
+                        RootMember = "zeta"
+                        CertificateRef = "cert:zeta"
+                        TriggerRef = "import:zeta"
+                        Withdrawal = None
+                        Cells = []
+                    }
+
+                    runOf t writer (ImportedRun [ imported ]) (sliceOf 4) (rowsOf 4) true
+                    agrees "an imported run" t t.Scope Set.empty latest |> ignore
+
+                    agrees "a prefix" t t.Scope Set.empty {
+                        latest with
+                            SubjectPrefix = [ "zeta" ]
+                    }
+                    |> ignore
+
+                    agrees "the bottom of the ranking" t t.Scope Set.empty {
+                        latest with
+                            Direction = BottomOfRanking
+                    }
+                    |> ignore
+                }
+        ]
+
+    let layoutTests =
+        testList "a table no head answers for" [
+            test "a table the default writer holds is read as the page reads it" {
+                let t, writer = tableWith false FactTableHistoryMode.AppendByRun
+
+                for n in 1..3 do
+                    deliver t writer n (rowsOf n)
+
+                agrees "the default writer" t t.Scope Set.empty latest |> ignore
+            }
+        ]
+
+    let faultTests =
+        testList "faults" [
+            test "a fault in a run record or a provenance the page still reads refuses it, as before" {
+                let t, writer = tableWith true FactTableHistoryMode.AppendByRun
+
+                let imported = {
+                    RootMember = "zeta"
+                    CertificateRef = "cert:zeta"
+                    TriggerRef = "import:zeta"
+                    Withdrawal = None
+                    Cells = []
+                }
+
+                for n in 1..3 do
+                    deliver t writer n (rowsOf n)
+
+                // The top of the ranking is day 4's, written by an imported run.
+                runOf t writer (ImportedRun [ imported ]) (sliceOf 4) (rowsOf 4) true
+
+                for label, segment in [ "the run record", "/runs/"; "the provenance", "/provenance/" ] do
+                    t.Storage.Failing <- fun name -> name.Contains segment
+                    Expect.isError (pageIn t t.Scope Set.empty latest) (sprintf "%s of a page writer" label)
+
+                // The coverage read opens neither: it answers from the head.
+                let covered, _ = coverageIn t t.Scope Set.empty latest
+                Expect.isOk covered "the coverage read"
+                t.Storage.Failing <- fun name -> name.Contains "/heads/"
+
+                Expect.isError
+                    (fst (coverageIn t t.Scope Set.empty latest))
+                    "a fault in the head refuses it, as the page"
+
+                t.Storage.Failing <- fun _ -> false
+            }
+        ]
+
+    /// The fact tier as a host composes it over `t`'s storage: the default
+    /// store, the delegated tables, and the coverage-narrative decorator
+    /// above them when `narrated`. Each call is a new container, so nothing
+    /// a previous one read is cached.
+    let composedOver (t: Table) (narrated: bool) : ServiceProvider =
+        let app =
+            {
+                ServerApp.empty with
+                    Config = {
+                        ServerConfig.defaults with
+                            Stores = {
+                                ServerConfig.defaults.Stores with
+                                    FactStore = FeatureMode.Enabled
+                            }
+                    }
+            }
+            |> FactsCompose.withOptions {
+                FactsComposeOptions.defaults with
+                    FactTableWriter = true
+                    DelegateFacts = [ TableId ]
+                    CoverageNarratives =
+                        if narrated then
+                            Some(CoverageNarrative.CoverageNarrativeOptions.everyScope "reader")
+                        else
+                            None
+            }
+            |> FactBrowseHandler.withFactBrowse
+
+        let services = ServiceCollection() :> IServiceCollection
+        services.AddSingleton<IBlobStorage>(t.Storage) |> ignore
+        services.AddSingleton<IEventStore>(t.Events) |> ignore
+        services.AddSingleton<IMetricRegistry>(registry) |> ignore
+
+        services.AddSingleton<IFactTableRegistry>(registryOf t.History DelegateFact.Destination)
+        |> ignore
+
+        services.AddSingleton<ILogger>(
+            { new ILogger with
+                member _.Debug _ = ()
+                member _.Info _ = ()
+                member _.Warn _ = ()
+                member _.Error(_, _) = ()
+            }
+        )
+        |> ignore
+
+        match ServerApp.serviceConfig app with
+        | Some configure -> configure services |> ignore
+        | None -> failtest "the composed fact tier registers its services"
+
+        services.BuildServiceProvider()
+
+    /// A delegated table delivered for `days` days through the composed writer.
+    let deliveredComposed (narrated: bool) (days: int) : Table =
+        let t, _ = tableWith true FactTableHistoryMode.AppendByRun
+        use provider = composedOver t narrated
+        let writer = provider.GetRequiredService<IFactTableWriter>()
+
+        for n in 1..days do
+            deliver t writer n (rowsOf n)
+
+        t
+
+    let composedTests =
+        testList "through the composition a host builds" [
+            for narrated in [ false; true ] do
+                test (
+                    sprintf
+                        "the latest covered day costs the same at 14 days and at 365 (%s)"
+                        (if narrated then
+                             "with coverage narratives"
+                         else
+                             "delegated tables alone")
+                ) {
+                    let costAt (days: int) =
+                        let t = deliveredComposed narrated days
+                        use provider = composedOver t narrated
+
+                        let deps =
+                            FactBrowseHandler.factBrowseDeps (DefaultHttpContext(RequestServices = provider))
+                            |> Option.defaultWith (fun () -> failtest "the composition holds the browse dependencies")
+
+                        t.Storage.Reset()
+
+                        match
+                            FactBrowseHandler.queryCoverage deps t.Scope "reader" latest
+                            |> Async.RunSynchronously
+                        with
+                        | Ok c -> Expect.equal c.PeriodTo (Some(dayStart (days + 1))) "the day after the last delivered"
+                        | Error e -> failtestf "coverage at %d days: %s" days e
+
+                        Expect.equal t.Storage.Counts [ "get:heads", 1; "get:index", 1 ] "the head and its index root"
+                        t.Storage.Total
+
+                    Expect.equal (costAt 14) (costAt 365) "flat"
+                }
+        ]
+
+    let tests =
+        testList "the latest covered day of a delegated table" [
+            costTests
+            composedTests
+            rankingTests
+            disclosureTests
+            correctnessTests
+            layoutTests
+            faultTests
+        ]
 
 let tests =
     testList "Phase 895 — fact browse surface" [
@@ -5474,4 +6753,6 @@ let tests =
         viewInputParityTests
         grainTests
         LeadingRollUp.tests
+        classGateTests
+        CoveredDay.tests
     ]

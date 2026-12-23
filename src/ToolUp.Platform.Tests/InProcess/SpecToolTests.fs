@@ -92,6 +92,7 @@ let private perSubject (metric: string) : Transform list = [
                 Name = "total"
                 Fn = Sum
                 Of = metric
+                Weight = None
             }
         ]
     )

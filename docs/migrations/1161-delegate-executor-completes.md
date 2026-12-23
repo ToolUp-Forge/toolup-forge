@@ -1,5 +1,7 @@
 # 1161 — The delegate executor completes: attributed rows, period slices, one run envelope
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Breaking, 0.38.0.** A delegated table now takes a period slice, a delegated read that cannot reach
 its storage answers `StorageFault`, and every kind of run is read as one `RunRecord` over a
 `ResolvedScope`. Two operator tasks repair what a deployment persisted before.

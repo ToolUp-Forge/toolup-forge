@@ -1085,12 +1085,28 @@ it was read at (`FactSeries.Grain`).
 - **Only what adds up.** A metric is summed only when its registry declaration says it adds up
   (`RollUp = Some(Additive _)`, served as `FactSeries.RollUp = "additive"`). A non-additive metric,
   an undeclared one and an unregistered one are refused by name, for a table series and for every
-  view that reads it; nothing is averaged or taken as an extreme in their place.
+  view column that reads it; nothing is averaged or taken as an extreme in their place. A table
+  whose values the drawn column does not read (one a view joins only to decide its rows, or the
+  view's own table when the column reads only a joined one) is still read, because its rows decide
+  which rows the join keeps, but for its rows alone: no metric of it is refused for not adding up,
+  and its buckets of one that does not add up hold no number. So a view joining a table of
+  revenue to one of distinct shoppers is drawn weekly as its revenue, and refused drawn weekly as
+  its shoppers, in the words a table series is refused.
 - **Whole buckets.** A range off the bucket boundaries is refused naming the aligned range; a head
   straddling a boundary, and two overlapping heads of one bucket, are refused.
-- **Withheld, derived, uncited.** A bucket holding a withheld head is withheld whole under its
-  policy. A bucket carries no fact id, its `AsOf` is its oldest head's, and a point of a bucketed
-  series is not citable (`ViewRegistry.citationOf` refuses it).
+- **Withheld, derived.** A bucket holding a withheld head is withheld whole under its policy. A
+  bucket carries no fact id, and its `AsOf` is its oldest head's.
+- **Cited by a reading mint.** A bucket point of a view-sourced series does not carry the periods
+  it summed, so `ViewRegistry.citationOf`, which is pure over the series, refuses it and names
+  `ViewRegistry.bucketCitation`. That mint takes the series request, the subject and the bucket's
+  start. Under the reader's gate it reads the bucket at its grain and the bucket's periods at the
+  table's own grain, and returns a `view:` reference naming the grain and those periods
+  (`/@isoWeek/2026-10-05..2026-10-06,…`). The periods are those the view's own table holds a row
+  for: a day with no row is left out, so a reader can see it is absent. A metric that does not add
+  up, a bucket holding a withheld day and a point at the table's own periods are refused by name.
+  The grounding gate reads both again and refuses a reference whose periods differ, naming each
+  one (see `grounded-narratives.md`). A table series' bucket stays uncited: cite its days by id. See
+  `docs/migrations/1768-bucket-citation.md`.
 - **Server only.** `FactBrowseSlice.coversSeries` is false and `FactBrowseSlice.series` refuses a
   coarser grain, as `ViewRegistry.series` does; what the server holds for one table's read is
   bounded by `FactBrowseHandler.MaxViewInputCells`: the heads it sums, or the buckets a store that
@@ -1107,22 +1123,26 @@ row per classification of the heads it summed, carrying the classification, its 
 and its count. What the server holds is those groups and those classes, not a row or an id per
 head, so a read past `MaxViewInputCells` in heads and under it in groups is served.
 
-The browse asks the gate about one fact per classification, the representative, at the browse
-surface (`FactDisclosureGate.Read`), and serves the store's groups only when every class is
-admitted, the gate's taint configuration cannot taint a figure, and no admitted class owes an
-access row for a contributing party. A classification decides a verdict the same for every head
-that carries it only under those conditions, so the answer is then the one the heads would
-give. The groups go through the view's pipeline unchanged, each as one cell under its group's
-least subject, so the pipeline's own `groupBy` sums the same partial sums in the same order.
-Otherwise, and where the store declines (a head with no classification column, a sum a
-`decimal` would round, a subject the store and .NET order differently), the view reads its heads
-as before, and a refusal of that read past the ceiling says why the store's result was not used:
-the view's pipeline, a withheld classification, the taint configuration (which a composed
-declassification budget acts through), an owed access row, a ranking the view reads, or the
-store. A representative the gate denied is audited once and is not judged again on the row
-path. The plain table series, a coarse-grain read that is not a view's leading roll-up, a
+Whether the store's groups are served is the disclosure gate's verdict on the classes
+(`IFactClassDisclosureGate.JudgeClasses`, which the platform gate offers), not the browse's: the
+browse takes the store's groups only when the store offers the grouped read, the gate offers the
+class verdict, and the gate admits. The platform gate admits a class read only where judging every
+head it counts would disclose each and write no audit row, so the answer is the one the heads would
+give: no declassification budget is composed (it charges each figure's own crossings), no class is
+withheld for the purpose claim or the viewer, no class carries a contributing party's data (whose
+access row names the figure), and the taint configuration cannot taint a figure (a walk reaches a
+figure by its id). A class verdict writes no audit row and charges no budget either way; the heads
+are audited and charged where they are judged. A gate that does not offer the class verdict (a
+deployment's decorator) is judged head by head. The groups go through the view's pipeline
+unchanged, each as one cell under its group's least subject, so the pipeline's own `groupBy` sums
+the same partial sums in the same order. Otherwise, and where the store declines (a head with no
+classification column, a sum a `decimal` would round, a subject the store and .NET order
+differently), the view reads its heads as before, and a refusal of that read past the ceiling says
+why the store's result was not used: the view's pipeline, the gate's reason (a composed budget, a
+withheld classification, an owed access row, the taint configuration), a ranking the view reads, or
+the store. The plain table series, a coarse-grain read that is not a view's leading roll-up, a
 `view:` citation re-check and the `view_<id>` tools read as before. See
-`docs/migrations/1649-bucketed-row-read.md`.
+`docs/migrations/1649-bucketed-row-read.md` and `docs/migrations/1712-the-gate-judges-class-reads.md`.
 
 ### A presentation request names a view: a stored page draws a view's series (Phase 1353)
 
@@ -1243,8 +1263,8 @@ package among the assemblies the minimal deployment must not contain.
 ```fsharp skip=fragment
 ServerApp.empty
 |> ServerApp.withStorage blob
-|> FactsCompose.withOptions FactsComposeOptions.defaults
 |> PostgresFactStoreCompose.withPostgresFactStore connectionString PostgresFactStoreOptions.defaults
+|> FactsCompose.withOptions FactsComposeOptions.defaults
 |> ServerApp.run
 ```
 
@@ -1429,8 +1449,8 @@ application, runs the task and exits without binding a listener. The task is con
 ```fsharp skip=fragment
 ServerApp.empty
 |> ServerApp.withStorage blob
-|> FactsCompose.withOptions FactsComposeOptions.defaults
 |> PostgresFactStoreCompose.withPostgresFactStore connectionString PostgresFactStoreOptions.defaults
+|> FactsCompose.withOptions FactsComposeOptions.defaults
 |> FactStoreMigrationCompose.withFactsMigrateTask
 ```
 
@@ -1490,6 +1510,37 @@ The numeric answer gate reads a quoted `£21,240` as 21240 and matches it agains
 at the precision the rendering states, so a `C0` money metric verifies exactly as an `N0` one does. A
 custom format such as `"£#,##0"` is no longer needed to show the symbol; `C0` / `C2` say the same and
 name the currency in the unit, where every door can read it.
+
+### A view's figure renders as its metric's Facts do
+
+A view's drawn column (a series read through `FactSeriesQuery.View`, the table or chart a render tool
+projects from it, and the re-check a `view:` citation is held to) renders by the same routine: when the
+metric registry holds a metric of the column's name, a point renders as a Fact of that metric renders
+(`FactRendering.renderFor`), so a `GBP` revenue column under `C0` reads `£71,760` through a view as it
+does through its Facts. The series' `DisplayFormat` is that metric's format.
+
+- **A column the view computes** (an average ticket, a share) is declared by registering a metric of
+  its name, with its unit and format, beside the deployment's other metrics: `ticket` registered as
+  `GBP` under `C2` reads `£250.06`. The view's column list carries only a name and a description, and
+  the dataset model's walk knows a computed column's unit but no format, so the registration is the
+  place that already declares both. A computed column nothing registers reads exactly as before, the
+  value verbatim; its currency is never inferred from the columns it is computed from.
+- **With no registry to read** (`ViewRegistry.series`, `ViewRegistry.recheck` and `seriesOf`, called
+  with a slice reader alone) the column renders under its table metric's format with no unit:
+  `FactBrowseSlice.renderDerived`, where a `C` format shows the number and no symbol (`71,760`), never
+  the invariant culture's `¤`. The browse and the `view:` kind read the registry, so they show the
+  currency.
+- **Server and browser agree.** A view's figure reaches the browser as the server's text. A figure the
+  browser derives itself (a slice's population mean) renders with `renderDerived`, which renders a `C`
+  format as `N` on .NET and under Fable alike: the slice names a metric's format, not its unit.
+- **Citations hold.** A narrative issued while a view figure read `¤71,760` still grounds: the gate
+  compares a stated figure with the point's value (`£`, `¤` or a code before the digits all read as
+  a currency), the doors past publication admit it, and its certificate, which sealed the old text,
+  still verifies. No value, reference or verdict changes.
+
+A host that worked round the `¤` (a custom `"£#,##0"` format on the table metric, or a text
+replacement on the series' renderings) removes it: declare the metric's unit as the currency code and
+its format as `C0` / `C2`, and register a metric for each computed column that is money.
 
 ## Fact vs result vs model artifact
 
@@ -1700,7 +1751,7 @@ predicate:
 | `FactRetrieval` | fact resolution into retrieval results / prompt context — default-deny, so the model never *sees* a denied fact ("see but don't say" is not a mode) | Phase 525 |
 | `FactToolResult` | a fact-reading AI tool returning facts to the model as a tool result | Phase 525 |
 | `FactNarrativePublication` | committing / publishing a fact-referencing narrative to a surfaceable store (KB commit, public-page publication) | Phase 525 |
-| `FactExport` | a rendered export leaving the deployment as a document (the Reporting render path); denied values are redacted to the policy-naming marker before rendering, and the output notes withheld refs — id + policy, never the value | Phase 564.B |
+| `FactExport` | a rendered export leaving the deployment as a document (the Reporting render path); a narrative's citations are withheld as [the one withholding rule](grounded-narratives.md#one-withholding-rule-at-every-door) says | Phase 564.B |
 | `FactWebhook` | an outbound fact-event webhook payload — contract-first, so the surface and gate contract landed *before* the emitter and the emitter is born consulting the gate | Phase 564.C |
 | `FactPeerEgress` | an answer leaving the deployment across a federation seam to a remote peer — its own door rather than the webhook's, so narrowing what may cross a federation edge does not narrow what may reach a webhook, and an audit row says which one it was | Phase 642 |
 | `FactBrowse` | a fact row served to a person browsing the fact tables; a row the viewer may not see is absent from the page, which reports a withheld count and no value | Phase 895 |
@@ -1712,22 +1763,14 @@ without its egress doors armed. Remaining doors (external write-back,
 certificates) extend the DU additively, the same way exports and webhooks
 did.
 
-**A narrative's door judges every citation, not only its Facts (Phases 1643 and 1644).**
-The doors a narrative leaves by (the report API, the scheduled report with its file
-and e-mail digest, the chart export bundle, the reporting AI tool, the publication
-page read and the assistant's narrative tools) do not ask `IFactDisclosureGate` about
-a narrative's references. Each judges every citation it carries through
-`ICitationDisclosureGate` (`CitationDisclosure.withheldIn`), which the fact tier
-registers beside this gate. A Fact is routed to this gate at the door's surface and
-judged exactly as above. A calculation, a forecast, a modelled fact, a view point, a
-knowledge passage or a session commitment is judged by the resolver composed for its
-kind, and withheld when none is. A door reads its gate with
-`CitationDisclosure.composedIn`: with only an `IFactDisclosureGate` composed it wraps
-it (`CitationDisclosure.ofFactGate`), so Facts are judged and every other kind is
-withheld; with no gate every citation is withheld under `no-disclosure-gate`.
-Migration notes:
-[`1643-report-doors-judge-every-citation-kind.md`](../migrations/1643-report-doors-judge-every-citation-kind.md),
-[`1644-published-pages-judge-every-citation-kind.md`](../migrations/1644-published-pages-judge-every-citation-kind.md).
+**A narrative's door judges every citation, not only its Facts.**
+The doors a narrative is served through do not ask `IFactDisclosureGate` about a
+narrative's references. Each judges every citation it carries through
+`ICitationDisclosureGate`, which the fact tier registers beside this gate. A Fact is
+routed to this gate at the door's surface and judged exactly as above; every other kind
+is judged by the resolver composed for it. Which doors there are, the surface each
+judges at, and what each serves when a citation is not cleared is
+[the one withholding rule](grounded-narratives.md#one-withholding-rule-at-every-door).
 
 ### Four stages, one read, and an index the writes keep (Phase 1093)
 
@@ -2210,8 +2253,11 @@ from composing it once:
   deployment without the fact store composes nothing and refuses nothing.
 - **The store composes once.** A later `withOptions` composes only its own fields over the store an earlier one
   composed, and reads what that one composed (a writer it bound admits a later trigger). That is how a companion
-  builder adds to a root's options: `PostgresFactStoreCompose.withPostgresFactStore` sets `StoreImplementation`, and
-  `PresentationCompose` names its `WithholdingSurfaces`.
+  builder adds to a root's options: `PresentationCompose` names its `WithholdingSurfaces`. A store replacement is the
+  exception and goes first: `PostgresFactStoreCompose.withPostgresFactStore` sets `StoreImplementation`, which composed
+  after a call that declared `DelegateFacts` or `CoverageNarratives` is refused, because it would discard the store
+  they decorate; compose it before the root's options. `DelegateFacts` is declared once: a second call that declares
+  it is refused; put every delegated table in one list.
 
 The `FactsCompose.with*` functions each set one field and are obsolete;
 [`docs/migrations/1159-factscompose-options.md`](../migrations/1159-factscompose-options.md) has the map and the codemod

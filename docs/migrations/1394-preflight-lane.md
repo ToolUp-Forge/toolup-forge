@@ -1,5 +1,7 @@
 # The gate has a pre-flight lane: `TOOLUP_TEST_LANE=preflight`
 
+> **Valid as of SDK 0.43.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** the repository's own gate (`TestLane.fs`, `GateManifest.fs`, `Build.fs`, the lane arms of
 `TestLaneFilter.fs` and `PackEntry.fs`). No package surface moves and no consumer action is needed.
 

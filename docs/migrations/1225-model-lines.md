@@ -1,5 +1,7 @@
 # Phase 1225 — a model line names the current promoted artifact
 
+> **Valid as of SDK 0.44.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** Every refit is a new artifact, because its composite key carries the vintage it read, so anything
 that named an artifact had to be edited on every refit. A **model line** is a stable name in a scope that resolves
 to the artifact currently promoted onto it, with the append-only history of every promotion. `ToolUp.Platform.Server`

@@ -1,5 +1,7 @@
 # Phase 10a — `DataType` gains `SchemaVersion` + `Migrations` (consumer migration)
 
+> **Valid as of SDK 0.21.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `ToolUp.Platform.FileProcessor.DataType` gains two fields: `SchemaVersion: int` (the schema version the module currently reads and writes for this data type) and `Migrations: IDataMigrator list` (the forward migrators the module ships for it). Together with the new opt-in `ServerConfig.DataMigrations` substrate, an object stored under an older schema version is upgraded forward on startup or on an operator's trigger, rather than being handled by ever-growing backward-compatibility branches in every read path.
 
 **BREAKING for anyone constructing a `DataType` record literal.** F# records have no field defaults, so every construction site must add the two fields. Nothing else about the type changed, and a module that has never evolved its persisted shape has nothing further to do.

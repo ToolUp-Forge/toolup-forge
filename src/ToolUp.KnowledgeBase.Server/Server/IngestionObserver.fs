@@ -4,6 +4,7 @@ open System
 open ToolUp.Platform
 open ToolUp.Platform.BlobStorage
 open SharedTypes
+open KnowledgeBase.ServerKnowledgeCatalogStore
 open KnowledgeBase.ServerIndexStorage
 open KnowledgeBase.ServerJsonHelpers
 open ToolUp.Platform.Infra
@@ -84,13 +85,19 @@ let forgetIngestionAttempt (storage: IBlobStorage) (container: string) (docId: s
     (attemptRecords storage).Delete(container, ingestionAttemptBlobName docId)
 
 /// The knowledge base's `IIngestionAttemptStore`: attempt records beside
-/// each document, its index entry written on a change of class. `Settle`
+/// each document, its catalog head written on a change of class. `Settle`
 /// sets a terminal status no chunk callback will reach (the upload path's
 /// direct sets) and announces it through `notifications`.
-type KnowledgeAttemptStore(storage: IBlobStorage, notifications: INotificationChannel option, logger: ILogger) =
+type KnowledgeAttemptStore
+    (storage: IBlobStorage, catalog: IKnowledgeCatalogStore, notifications: INotificationChannel option, logger: ILogger)
+    =
     let records = attemptRecords storage
 
-    /// Begin an attempt: its record, then ONE index write seeding
+    /// Construct over the default blob-backed `IKnowledgeCatalogStore`.
+    new(storage: IBlobStorage, notifications: INotificationChannel option, logger: ILogger) =
+        KnowledgeAttemptStore(storage, BlobKnowledgeCatalogStore.forStorage storage, notifications, logger)
+
+    /// Begin an attempt: its record, then ONE catalog write seeding
     /// `Embedding(0, enqueuedChunks)` and, when given, the document's full
     /// chunk count (the figure `Complete` reports).
     member _.Begin
@@ -111,37 +118,27 @@ type KnowledgeAttemptStore(storage: IBlobStorage, notifications: INotificationCh
                     }
                 )
 
-            let! _ =
-                updateIndexEntry storage container docId (fun d -> {
-                    d with
-                        Status = status
-                        ChunkCount = defaultArg chunkCount d.ChunkCount
-                })
-
+            let! _ = catalog.TransitionStatus(container, docId, status, chunkCount, None)
             IngestionStatusFeed.publish docId status
         }
 
     /// Settle `docId` at `status` directly — a terminal no chunk callback
     /// will reach. Its attempt is forgotten (a late callback is then
-    /// dropped), the index entry takes the status (and, for `Complete n`,
+    /// dropped), the catalog head takes the status (and, for `Complete n`,
     /// the chunk count `n`), and the status is announced to `recipient`.
     member _.Settle(container: string, docId: string, recipient: string, status: IngestionStatus) : Async<unit> = async {
         do! records.Delete(container, ingestionAttemptBlobName docId)
 
-        let! settled =
-            updateIndexEntry storage container docId (fun d -> {
-                d with
-                    Status = status
-                    ChunkCount =
-                        match status with
-                        | Complete n -> n
-                        | _ -> d.ChunkCount
-            })
+        let settledChunkCount =
+            match status with
+            | Complete n -> Some n
+            | _ -> None
 
+        let! settled = catalog.TransitionStatus(container, docId, status, settledChunkCount, None)
         IngestionStatusFeed.publish docId status
 
         match settled, notifications with
-        | Some doc, Some channel ->
+        | Applied doc, Some channel ->
             match terminalAnnouncement doc.Id doc.FileName recipient status with
             | Some announcement -> do! AttemptAnnouncement.publish channel logger announcement
             | None -> ()
@@ -171,28 +168,45 @@ type KnowledgeAttemptStore(storage: IBlobStorage, notifications: INotificationCh
                 // `Complete` reports the document's FULL chunk count — the
                 // display figure — even when the attempt re-embedded only the
                 // changed subset.
-                let! settled =
-                    updateIndexEntry storage report.Scope report.DocumentId (fun d -> {
-                        d with
-                            Status =
-                                match record.Status with
-                                | Complete _ -> Complete d.ChunkCount
-                                | other -> other
-                    })
+                let! nextStatus = async {
+                    match record.Status with
+                    | Complete _ ->
+                        match! catalog.TryGetDocument(report.Scope, report.DocumentId) with
+                        | Ok(Some existing) -> return Complete existing.ChunkCount
+                        | _ -> return record.Status
+                    | other -> return other
+                }
+
+                let! settled = catalog.TransitionStatus(report.Scope, report.DocumentId, nextStatus, None, None)
 
                 match settled with
-                | None ->
-                    clearStatus report.DocumentId
-                    return AttemptTransition.Terminal None
-                | Some doc ->
+                | Applied doc ->
                     IngestionStatusFeed.publish doc.Id doc.Status
 
                     return
                         AttemptTransition.Terminal(terminalAnnouncement doc.Id doc.FileName doc.UploadedBy doc.Status)
+                | NotFound
+                | Conflict _ ->
+                    clearStatus report.DocumentId
+                    return AttemptTransition.Terminal None
         }
 
         member _.Forget(container, docId) =
             forgetIngestionAttempt storage container docId
+
+/// The knowledge base's ingestion-status observer over an explicit
+/// `IKnowledgeCatalogStore`, announcing each terminal transition through
+/// `notificationChannel` to the document's uploader.
+let makeIngestionStatusObserverWithCatalog
+    (storage: IBlobStorage)
+    (catalog: IKnowledgeCatalogStore)
+    (notificationChannel: INotificationChannel option)
+    (logger: ILogger)
+    : ToolUp.RAG.IngestionTypes.IIngestionStatusObserver =
+    ToolUp.RAG.IngestionObserver.create
+        (KnowledgeAttemptStore(storage, catalog, notificationChannel, logger))
+        notificationChannel
+        logger
 
 /// The knowledge base's ingestion-status observer: the one RAG observer over
 /// a `KnowledgeAttemptStore`, announcing each terminal transition through
@@ -204,7 +218,8 @@ let makeIngestionStatusObserver
     (notificationChannel: INotificationChannel option)
     (logger: ILogger)
     : ToolUp.RAG.IngestionTypes.IIngestionStatusObserver =
-    ToolUp.RAG.IngestionObserver.create
-        (KnowledgeAttemptStore(storage, notificationChannel, logger))
+    makeIngestionStatusObserverWithCatalog
+        storage
+        (BlobKnowledgeCatalogStore.forStorage storage)
         notificationChannel
         logger

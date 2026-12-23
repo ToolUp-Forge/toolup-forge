@@ -7,7 +7,6 @@ open System
 open Expecto
 open ToolUp.Platform
 open ToolUp.Platform.Infra
-open ToolUp.ModelProviders.Reference
 
 // ─── IModelScoreProvider contract pack ──────────────────────────────────
 //
@@ -22,69 +21,6 @@ type Subject = {
     Context: ScoreContext
     Schema: DatasetSchema
     Rows: DatasetRow list
-}
-
-let private t0 = DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)
-
-/// The reference provider's subject: any artifact of its kind, a small panel.
-let referenceSubject () : Async<Subject> = async {
-    let key =
-        FitCompositeKey.compute "spec-hash-x" "team-1/input@v1" 42L ReferenceModelScoreProvider.Kind "1.0.0"
-
-    let schema = {
-        Columns = [
-            {
-                Name = "region"
-                DType = DatasetDType.Categorical
-                Nullable = false
-                Role = DatasetColumnRole.PanelUnit
-            }
-            {
-                Name = "week"
-                DType = DatasetDType.Timestamp
-                Nullable = false
-                Role = DatasetColumnRole.PanelPeriod
-            }
-            {
-                Name = "spend"
-                DType = DatasetDType.Float
-                Nullable = false
-                Role = DatasetColumnRole.Plain
-            }
-        ]
-    }
-
-    return {
-        Provider = ReferenceModelScoreProvider.createRequiring [ "spend" ]
-        Context = {
-            ScopeId = "team-1"
-            CompositeKey = key
-            Artifact = {
-                ArtifactId = key.Hash
-                ContentHash = "content-hash-abc"
-                ByteLength = 16L
-            }
-            Status = ModelArtifactStatus.Approved
-            Spec = None
-            Annotations = Map.empty
-            Input = {
-                ScopeId = "team-1"
-                DatasetId = "input"
-                Version = 1
-            }
-        }
-        Schema = schema
-        Rows = [
-            for i in 0..2 ->
-                {
-                    Cells = [
-                        DatasetValue.Categorical "north"
-                        DatasetValue.Timestamp(t0.AddDays(7.0 * float i))
-                        DatasetValue.Float(100.0 + float i)
-                    ]
-                }
-        ]
-    }
 }
 
 let private predictions (subject: Subject) =

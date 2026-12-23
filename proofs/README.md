@@ -5,8 +5,8 @@ Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
 
 # `proofs/` — the machine-checked theorems
 
-This directory holds five theorems and the machinery that keeps them honest. Each has its own
-claims ladder below, because the five say different things and a reader should not have to work
+This directory holds six theorems and the machinery that keeps them honest. Each has its own
+claims ladder below, because the six say different things and a reader should not have to work
 out which rung a sentence about one belongs to by reading the others.
 
 **The decoder totality theorem (Phase 787).** Given a parsed `Value`, no combinator in
@@ -30,27 +30,25 @@ policy's ceiling, lists exactly the tools it admits, never admits at dispatch a 
 have refused, and never lets a tool declaring `Egress` through a ceiling that does not name it. Its
 ladder is [at the end](#the-claims-ladder--the-tool-gate-phase-793).
 
-**The model-input admissibility theorem (Phase 792).** Everything a language model is shown is one
-closed value, and what a machine has checked about it is this: every fact that value holds carries
-an affirmative disclosure verdict resolved for the caller's own scope — a verdict for somebody
-else's scope is not permission, and the constructor refuses both, so a store offering material the
-caller may not see cannot place any of it in the value however the caller folds over it; rendering
-that value to what a provider accepts introduces nothing the value does not already carry, because
-the renderer reads only the assembled text blocks and the conversation turns and cannot see the
-fact list at all; and two stores that agree on the facts disclosable for that scope produce the
-same value and byte-for-byte the same rendering, whatever the facts they withhold differ in —
-identities, contents, counts, policies. **Two things it does not claim**, each because nothing
-here can see them — and one it no longer needs to assume: since Phase 797 the scope a door
-compares against is a `ResolvedScope` only the platform's scope resolution can mint, so "which
-string is right" is settled by the type at every door rather than taken on trust, and since
-Phase 821 at the one shipped site that assembles a disclosed fact as well (what remains, the scopes
-the platform carries rather than resolves, is stated on the ladder); anything on the *outbound* side — the transport, what a model answers,
-and what a tool it calls may fetch, the last of which is load-bearing for the plain-English
-sentence and so is carried as a stated assumption rather than quietly dropped; and, within the
-value, that retrieved passages
-passed their content gate — the shipped constructor accepts a passage whatever its gate said, so
-that half is a check a caller must run rather than an invariant the type enforces, and the theorem
-proves exactly the decision procedure and the premise, not the guarantee. Its ladder is
+**The model-input admissibility and joint Fact+Chunk noninterference theorems (Phase 792).**
+Everything a language model is shown is one closed value, and what a machine has checked about it
+is this: every fact that value holds carries an affirmative disclosure verdict resolved for the
+caller's own scope (`admissible_by_construction`), and every retrieved passage admitted through
+`ModelInput.tryAddChunk` carries an affirmative `PassageAdmitted` witness resolved for that same
+scope, a non-empty auditable chunk identity, deterministic `PassageFraming` (with inner
+`⟦`/`⟧` marker brackets neutralised on untrusted documents so no passage can close or forge its
+frame), and `GatePassed` — never `GateFailed` and never `NotGated`
+(`chunk_admissible_by_construction`); rendering that value to what a provider accepts introduces
+nothing the value does not already carry (`render_faithful`, `render_blind_to_facts`,
+`joint_leaked_items_faithful`), because the renderer reads only the assembled text blocks and the
+conversation turns and cannot see the fact or chunk lists at all; and any two `(fact_pool,
+chunk_pool)` populations that agree on the items admissible for that scope assemble to the exact
+same value and byte-for-byte the same rendering, regardless of the count, text, framing, source,
+citations, scores, or refusal reasons of inadmissible items (`input_noninterference` and
+`joint_input_noninterference`). **What it does not claim**, each stated explicitly on its ladder:
+the outbound tool-effect side (carried as a stated assumption until its own theorem lands), and the
+explicit `"not covered"` exclusions — store SQL execution, approximate nearest-neighbour (ANN)
+search geometry, transport, and post-disclosure provider handling. Its ladder is
 [further down](#the-claims-ladder--the-model-input-phase-792).
 
 **The taint-flow noninterference theorem (Phase 795).** One contributor's data does not reach
@@ -62,6 +60,18 @@ covered rather than one output at a time. The exception is stated as the excepti
 contributor only through a declassification routine that contributor's own scope accepted, and
 nothing else lowers a label at all. Its ladder is
 [further down still](#the-claims-ladder--the-taint-flow-phase-795).
+
+**The retrieval algebra theorems.** Over exact rational scores, the pure ranking, RRF fusion,
+slice/derived-disclosure/audience pre-filter, widening, min-max normalisation, boost, `MinScore`,
+adaptive-K, truncation, and merge kernel (`RetrievalPipeline.RetrievalAlgebraKernel`) satisfies
+three formally verified properties: `rrf_total_order_invariant` (permutation invariance across
+enumeration order with `(Scope, ChunkId)` tie-breaking), `prefilter_pushdown_sound_and_complete`
+(doubling widening equals unbounded pre-filter top-K and filtering commutes with sorting, while
+post-top-K filtering is constructively incomplete), and `score_normalisation_noninterference`
+(inserting, deleting, or score-independently rescoring inadmissible chunks leaves the returned
+`ScoredPool` identical when admission precedes normalisation, whereas post-normalisation admission
+constructively drops admitted chunks below `MinScore`). Its ladder is
+[below](#the-claims-ladder--the-retrieval-algebra).
 
 **The MVU runtime's evidence lives with the runtime.** The client tier's MVU runtime was forge's own
 until it moved to the published `Fuaran.MVU` package. The models of its ring buffer, subscription
@@ -76,11 +86,12 @@ own repository, and no claim in [`../proofs.json`](../proofs.json) names it.
 | `RemotingDecode.fst` | the decoder model — `Decode.fs` clause for clause, each definition naming its F# counterpart, every refusal message reproduced verbatim |
 | `DisclosureFold.fst` | the disclosure model — `DisclosureEgress.evaluate` and `PopulationDisclosure.fold` / `valuesWithheld` / `disclosedStats` clause for clause, each definition naming its F# counterpart |
 | `ToolGate.fst` | the tool gate model — `ToolGate.decideDeclared`, `AIToolRegistry.ListAccessible`, `FindByName` and the dispatch re-check clause for clause, each definition naming its F# counterpart; RBAC and grant liveness taken from the host as predicates |
-| `ModelInput.fst` | the model-input model — the closed value, its smart constructor, the assembly a caller folds over it, and `render` clause for clause, each definition naming its F# counterpart |
+| `ModelInput.fst` | the model-input model — the closed value, `tryAddFact`, `PassageFraming`, `AdmittedPassage`, `PassageVerdict`, `disclosePassage`, `passageText`, `tryAddChunk`, joint Fact+Chunk and fail-closed turn assembly, and `render` clause for clause, each definition naming its F# counterpart |
 | `TaintFlow.fst` | the taint-flow model — the label lattice, `AssemblyLabelling.contributedBy` / `label`, `DisclosureTaintConfig.routineClears` and the derivation walk clause for clause, each definition naming its F# counterpart |
+| `RetrievalAlgebra.fst` | the retrieval algebra model — exact rational scoring, `RetrievalFilter.admits`, `derivedChunkDisclosed`, doubling widening, `fuseRRF`, `normaliseWithinPool`, `boostUnitOf`, boosts, `MinScore`, `adaptiveCount`, and `mergeMatches` |
 | `fstar-pin.json` | the pinned prover (an F\* release, which bundles Z3), with its hash, and three flag sets: the check, the one extraction route (Custard's F# backend, one whole-program run split per module — since **Phase 957** the only route the release has), and `--quake` |
-| `check.ps1` | the whole proof leg, over a module list: resolve the pin; check each module; extract all five in ONE run of Custard's F# backend (`--codegen FSharp --custard_split`, every module a root); drop FS0025 from the `#nowarn` line Custard heads each module with and cut the Fable host's support stand-in out of the generated library; byte-diff every generated file and the stand-in against the committed copies; build Custard's project as generated, the .NET oracle and the Fable-host oracle; run each module's differential host (**Phase 957** — until it the eight first-order models went through the legacy printer and a layout normaliser, both retired) |
-| `oracle/custard/` | **generated, Phase 957** — the whole program Custard's F# backend writes for the five models in one run: one F# module per model under the model's own name (`RemotingDecode.fs` … `ElmishRingArray.fs`), the support library `FStarCustard.fs` every module opens, and `Custard.fsproj` listing them in compile order. Every file is byte-held by the leg and the project is built as generated; committed so the repository never needs a prover to build. The one edit the leg makes to Custard's output (**Phase 1037**) is to drop FS0025 from the `#nowarn` line Custard heads each module with, so every extraction is under the incomplete-match rule; the other ids on that line are Custard's and stay. Until Phase 957 the eight first-order models were committed one level up, as the legacy printer's output re-laid by the normaliser, and the array ring alone lived here with a project of its own |
+| `check.ps1` | the whole proof leg, over a module list: resolve the pin; check each module; extract all six in ONE run of Custard's F# backend (`--codegen FSharp --custard_split`, every module a root); drop FS0025 from the `#nowarn` line Custard heads each module with; byte-diff every generated file against the committed copies; build Custard's project as generated and the .NET oracle; run each module's differential host (**Phase 957** — until it the first-order models went through the legacy printer and a layout normaliser, both retired) |
+| `oracle/custard/` | **generated, Phase 957** — the whole program Custard's F# backend writes for the six models in one run: one F# module per model under the model's own name (`RemotingDecode.fs` … `RetrievalAlgebra.fs`), the support library `FStarCustard.fs` every module opens, and `Custard.fsproj` listing them in compile order. Every file is byte-held by the leg and the project is built as generated; committed so the repository never needs a prover to build. The one edit the leg makes to Custard's output (**Phase 1037**) is to drop FS0025 from the `#nowarn` line Custard heads each module with, so every extraction is under the incomplete-match rule; the other ids on that line are Custard's and stay. Until Phase 957 the first-order models were committed one level up, as the legacy printer's output re-laid by the normaliser, and the array ring alone lived here with a project of its own |
 | `oracle/ToolUp.Remoting.Proofs.Oracle.fsproj` | the .NET oracle the hosts reference: the same committed files Custard's project lists, in Custard's order (the leg asserts the two lists agree), compiled under `oracle/Directory.Build.props`, which states FS0025 as an error |
 | [`../proofs.json`](../proofs.json) | both ladders below, declared as **data** — hand-authored, never generated, so a registry can read what a human decided rather than parse this prose |
 
@@ -470,180 +481,184 @@ Not proved. *Measured*, on every run of the gate.
 
 The same four rungs, for `ModelInput.fst`. The subject is the value every provider call is given —
 the facts, the retrieved passages, the assembled prompt blocks, the post-budget tool results and
-the conversation turns — together with the smart constructor that populates it, the assembly a
-caller folds over that constructor, and the pure `render` that turns the value into the two
-arguments the provider interface takes.
+the conversation turns — together with the smart constructors that populate it (`tryAddFact`,
+`disclosePassage`, `passageText`, and `tryAddChunk`), the joint `(Fact + Chunk)` and fail-closed
+turn assemblies a caller folds over those constructors, and the pure `render` that turns the value
+into the two arguments the provider interface takes.
 
 ### Rung 1 — Proved
 
-**Formally verified, on the pinned prover, with `--report_assumes error`, and spent on these three
-lemmas and their companions alone:**
+**The words "formally verified" apply here solely to the five named theorems below (`admissible_by_construction`, `chunk_admissible_by_construction`, `render_faithful`, `input_noninterference`, and `joint_input_noninterference`), checked on the pinned prover (`v2026.10.11`, Z3 `4.13.3`) with `--report_assumes error`, `--z3rlimit 60`, `--quake 3`, and zero `admit`:**
 
 * **`admissible_by_construction`.** For *any* candidate store — whatever verdicts it carries,
   whatever scopes those verdicts were resolved for, in any mixture — the assembled value holds only
   facts whose verdict is affirmative **and** whose scope is the caller's resolved one. Nothing about
   the store has to be checked in advance, which is what "by construction" means: the arm that would
-  break the invariant is the arm that refuses. Its supporting lemmas say where the guarantee comes
-  from and where it stops — `add_fact_preserves_admissible` needs no premise on the fact's verdict,
-  `blocks_and_turns_preserve_admissible` covers the three constructors that touch neither facts nor
-  passages, and `add_chunk_preserves_admissible` is the one that *does* carry a premise (Rung 3).
-* **`render_faithful`**, with its relational companion **`render_blind_to_facts`**. Four clauses:
-  the turns pass through untouched; the system prompt is exactly the blocks' text joined on the
-  separator the prompt composer uses, and absent when there are no blocks, which is how a call that
-  sent no system prompt stays byte for byte unchanged; every id the leak differential *reports* is
-  genuinely present in the rendering and genuinely undeclared in the value; and every candidate id
-  that is present and undeclared *is* reported — so an empty report means what a reader takes it to
-  mean rather than merely that a filter found nothing. `render_blind_to_facts` is the stronger half
-  and the reason the others matter: two values agreeing on their blocks and turns render
-  identically whatever their facts, passages and tool results are, so the renderer cannot read the
-  fact list at all and no rendering can depend on one.
-* **`input_noninterference`.** Two stores that agree on every fact disclosable for the resolved
-  scope assemble to the *same* value, and therefore to the same rendering and the same bytes. The
-  withheld facts are quantified away entirely: the two stores may differ in how many they hold, in
-  their identities, in their contents and in their policies, and no observation of what the
-  provider is shown distinguishes one from the other. The renderer that turns admitted facts into
-  the block a reader sees is *universally quantified*, so this holds for every one a caller might
-  write — including one that prints each admitted fact's content verbatim. What it could not
-  survive is a renderer handed the whole store, which is exactly why the shipped shape hands it
-  what was admitted, and why the theorem is stated over the assembly rather than over `render`
-  alone.
+  break the invariant is the arm that refuses (`add_fact_preserves_admissible`,
+  `blocks_and_turns_preserve_admissible`).
+* **`chunk_admissible_by_construction`** (with `turn_chunk_admissible_by_construction`,
+  `try_add_chunk_characterised`, `try_add_chunk_preserves_strict_admissible`,
+  `disclose_passage_characterised`, `neutralise_strips_markers`, and
+  `legacy_add_chunk_admits_not_gated_witness`). For *any* candidate `(fact_pool, chunk_pool)`
+  populations — whatever `PassageRefused` verdicts, empty chunk identities, or other scopes'
+  `PassageAdmitted` witnesses they contain — every chunk held in the assembled `model_input`
+  (`build_joint`) carries `GatePassed` (strictly excluding both `GateFailed` and `NotGated`), a
+  non-empty `chunk_id`, and framed text (`UntrustedDocument` with inner `⟦`/`⟧` neutralised to
+  `[`/`]` per `neutralise_strips_markers`, or `PlatformAuthored`) witnessed by an affirmative
+  `PassageAdmitted` resolved for `scope`, matching the independent specification
+  `expected_chunks scope chunk_pool` (`==`). On the fail-closed live chat RAG turn path
+  (`try_assemble_turn`, modelling `PromptGrounding.modelInput`), `turn_chunk_admissible_by_construction`
+  proves the turn returns `Admitted` iff *every* fact is disclosable and *every* passage satisfies
+  `passage_admissible_for scope`, yielding the identical `strict_admissible` and `expected_chunks`
+  guarantees, while `legacy_add_chunk_admits_not_gated_witness` exhibits constructively why
+  `NotGated` pass-through via low-level `add_chunk` satisfies weak `has_failed_gates == false` yet
+  violates `strict_admissible`.
+* **`render_faithful`**, with its relational companion **`render_blind_to_facts`** and joint
+  corollary **`joint_leaked_items_faithful`**. Four clauses: the turns pass through untouched; the
+  system prompt is exactly the blocks' text joined on the separator the prompt composer uses, and
+  absent when there are no blocks, which is how a call that sent no system prompt stays byte for
+  byte unchanged; every id the leak differential *reports* (`leaked_fact_ids` and joint
+  `leaked_item_ids` over both declared facts and admitted chunks) is genuinely present in the
+  rendering and genuinely undeclared in the value; and every candidate id that is present and
+  undeclared *is* reported. `render_blind_to_facts` is the stronger half: two values agreeing on
+  their blocks and turns render identically whatever their facts, passages and tool results are, so
+  the renderer cannot read the fact or chunk lists directly.
+* **`input_noninterference`.** Two fact stores that agree on every fact disclosable for the resolved
+  scope assemble to the *same* value, and therefore to the same rendering and the same bytes,
+  universally quantified over every fact block renderer.
+* **`joint_input_noninterference`** (with `joint_attributed_pool_noninterference`,
+  `admit_all_chunks_is_visible_only`, `visible_passages_skips_inadmissible`,
+  `insert_inadmissible_fact_invisible`, and `insert_inadmissible_passage_invisible`). Any two
+  `(fact_pool, chunk_pool)` populations that agree on items admissible for `scope`
+  (`visible scope s1 == visible scope s2 /\ visible_passages scope c1 == visible_passages scope c2`)
+  assemble via `build_joint` to the *identical* `model_input` value, the *identical*
+  `provider_messages` (`render`), and the *identical* `rendered_text` bytes — regardless of the
+  count, text, framing, source, citations, scores (`#meta: Type0` in
+  `joint_attributed_pool_noninterference`), refusal reasons, or other-scope admissions of
+  inadmissible facts and passages, universally quantified over every joint grounding renderer
+  `render_grounding: list disclosed_fact -> list chunk -> string`.
+* **The scope and passage witness are the resolver's — by type and source-scan choke point
+  (Phase 797).** Every fact door takes a `ResolvedScope` whose representation is private and whose
+  constructor is internal to the platform's server tier (`ScopeChokePointTests`), `ModelInput.disclose`
+  is the sole non-test writer of `DisclosedFact.Scope` (`AnswerPlannerTests`), and on chat RAG turns
+  `ModelInputEntryTests` scan-pins that `AIAssistantHandler` builds its input exclusively through
+  `PromptGrounding.modelInput`, that `PromptGrounding.modelInput` admits passages exclusively
+  through `ModelInput.tryAddChunk`, and that no shipped source outside `ModelInput.fs` constructs
+  `PassageAdmitted` (every admitted witness is minted by `ModelInput.disclosePassage` from a
+  `ResolvedScope`).
 
-* **The scope is the resolver's — by type, not by lemma (Phase 797).** The model compares
-  `fact_scope` against the caller's scope and never derives either; what used to sit on Rung 3
-  was *which string the caller passes*. Since Phase 797 every fact door — the store's members, the
-  gate's `Check`, the three tools' executors — takes a `ResolvedScope` whose representation is
-  private and whose constructor is internal to the platform's server tier, minted at the one
-  point the scope-resolution middleware resolves the request. A door therefore cannot be handed
-  a scope the principal did not resolve to: the compiler refuses the construction. The prover
-  here is the F# type system, not F\*, so this bullet is on Rung 1 by a different instrument;
-  what keeps it honest is pinned in the test pack (`ScopeChokePointTests`): no public
-  constructor and no public union case on the type, the mint internal, a `StorageScope` planted
-  in the request items *not* reaching a door, and a source guard over the three doors that
-  refuses the pre-797 spellings, go-red pinned. Phase 821 carries the same instrument to the
-  assembly side. The answer planner — the shipped caller that resolves and gates facts for the
-  model outside the three tools — and its clause-planner twin take the `ResolvedScope` and reach
-  the store and the gate only through their `ResolvedScope` members (a recording store and gate
-  pin it, and pin that the string form kept for one release takes the string members, so the
-  probe distinguishes the two). The one shipped construction of a `DisclosedFact`,
-  `ModelInput.disclose`, writes `Scope` from `ResolvedScope.scopeId`, and a source scan over every
-  non-test source refuses any other expression in that field — a literal, a derived identity, a
-  copy-and-update — go-red pinned on a planted copy-and-update, and asserting it sees the
-  sanctioned site so it cannot pass on a tree it no longer understands. `DisclosedFact.Scope`
-  stays a string, because the model compares strings; what changed is that no shipped code
-  writes any other string there. What it does NOT cover is stated on Rung 3.
+**Solver headroom (`--query_stats`, `--z3rlimit 60`, `--quake 3`, tightened to `--fuel 1 --ifuel 1`
+and `--fuel 0 --ifuel 0` on equational corollaries).** Across all 1,257 goal checks in
+`ModelInput.fst`, the slowest query by rlimit is `neutralise_chars_strips_markers` goal 5 at
+`0.100 / 60` (`0.17%`, **600× headroom**, `0.06 s`), followed by
+`try_admit_chunks_turn_characterised` goal 15 at `0.065 / 60` (`0.11%`, **923× headroom**,
+`0.02 s`). Total cold check time under `--quake 3`: `14.2 s`.
 
-Three things the model leaves *opaque*, each because a second implementation here would be free to
-disagree with the host's: substring containment (the leak differential asks the host `Contains`;
-every lemma holds for any containment test at all), scope resolution (compared, never derived — and
-since Phase 797 the string compared is the resolver's by type; see the last bullet of this rung and
-Rung 3), and the fact renderer just described. The turn type is *narrowed* rather than opaque — the
-model carries the three fields rendering reads and the host's bridge passes the production record
-through unchanged — which is stated here rather than left to be discovered.
+**Model parameters (explicit assumptions when instantiating the theorems):** `contains: string ->
+string -> bool` (host substring test for `leaked_fact_ids` / `leaked_item_ids`),
+`render_facts: list disclosed_fact -> string` and
+`render_grounding: list disclosed_fact -> list chunk -> string` (universally quantified prompt-block
+renderers), and `scope: string` (`ResolvedScope.scopeId`). Untrusted-document marker neutralisation
+(`neutralise`) and framing (`apply_framing`) are modelled concretely with zero parameters. The turn
+type is *narrowed* to the three fields rendering reads, with the host bridge carrying the production
+record unchanged.
 
 ### Rung 2 — Differentially tested
 
 Not proved. *Measured*, on every run of the gate.
 
-* **The model agrees with production.** `ModelInputProofOracleTests` runs the extracted value,
-  constructor, assembly and renderer beside the shipped ones over a pinned corpus and 150 generated
-  cases, and requires them to agree on the **assembled value, the constructor's refusal wording,
-  the mirrored tool-result record, the rendering, every byte of the rendered text, and the leak
-  differential over it — at once**. The migration seam is compared on its own first, over the
-  prompt shapes every provider entry lifts through, because a value assembled some other way would
-  not exercise it. Agreement on the value alone would miss a renderer that showed the model
-  something the value never admitted, which is the whole failure this phase exists to exclude.
-* **The non-entry probe, re-run over both halves.** A 250-subject population is offered to the
-  assembly as a *store*: three facts carry an affirmative verdict for the caller's scope, and the
-  other 247 are denied one of three ways — an internal classification, a named policy, or an
-  affirmative verdict resolved for somebody else's scope, which only the scope half of the
-  invariant excludes. Exactly three enter the value, exactly three reach the rendering, and not one
-  of the other 247 appears in the bytes a provider would be handed. The end-to-end probe in
-  `PopulationQueryToolTests` asserts the transcript half of the same claim against a live agent
-  loop and now asserts the rendering half beside it; a subject absent from a transcript because a
-  tool happened not to return it is otherwise indistinguishable, there, from one the value refused.
-* **Noninterference, run rather than only proved.** Every case with something withheld is replayed
-  against a store that keeps the disclosable facts and replaces the rest wholesale — different
-  identities, different contents, different policies, a different count — and nothing a provider
-  boundary can observe is allowed to move.
+* **The model agrees with production across facts, passages, framing, and fail-closed turns.**
+  `ModelInputProofOracleTests` runs the extracted value, constructors (`tryAddFact`,
+  `disclosePassage`, `passageText`, `tryAddChunk`), candidate-pool and fail-closed turn assemblies
+  (`build_joint`, `try_assemble_turn` vs `PromptGrounding.modelInput`), and renderer beside the
+  shipped ones over the pinned corpus, 150 fact-store generated cases, and 150 mixed `(Fact +
+  Chunk)` generated cases — including hostile `⟦/untrusted-document⟧` marker-injection text — and
+  requires agreement on the **assembled facts and chunks, exact refusal wording on both doors,
+  framing output, mirrored tool results, `ProviderMessages`, every byte of `renderedText`, gate
+  flags (`hasFailedGates` and zero `NotGated` chunks), and the joint leak differential — at once**.
+* **The mixed 250-item `(Fact + Chunk)` non-entry probe.** Alongside the original 250-subject fact
+  probe, a mixed 250-item `(125 Fact + 125 Chunk)` population offers 3 admissible facts, 4
+  admitted passages (spanning `UntrustedDocument` with embedded marker-escape text and
+  `PlatformAuthored`), and 243 inadmissible items across internal/policy fact denials, cross-scope
+  affirmative fact and passage verdicts, audience/citation `PassageRefused` verdicts, and empty
+  chunk ids at both `disclosePassage` and `tryAddChunk`. Exactly 3 facts and 4 `GatePassed` chunks
+  enter the value and rendering, zero `NotGated` chunks appear, every embedded `⟦`/`⟧` inside
+  untrusted passages is neutralised, and none of the 243 withheld ids reaches the rendered bytes.
+* **Joint Fact+Chunk noninterference, run as well as proved.** Across the mixed 250-item population
+  and all 150 mixed generated cases, wholesale replacement and padding of inadmissible facts and
+  inadmissible passages (different counts, ids, text, framing, refusal reasons, and intruder
+  scopes) leaves every provider-observable field identical in both production and the Custard
+  oracle.
 * **The committed extraction is what the prover produced.** `check.ps1` re-extracts and byte-diffs
-  against `oracle/ModelInput.fs`.
-* **The differential is known to be able to fail.** A committed go-red oracle renders one fact the
-  constructor refused — the mistake a plausible reimplementation reaches by rendering from the
-  store rather than from what was admitted — and the comparison is asserted to catch it **on every
-  case that has a withheld fact to leak**, not merely on one. The mechanism is pinned separately on
-  a three-fact case: the value is *identical* under both oracles and only the rendering differs,
-  which is precisely the failure a value-only comparison would have passed.
+  against `oracle/custard/ModelInput.fs` across three cold `--quake 3` runs.
+* **The differential is known to fail on both withheld-fact leaks and `NotGated` chunk
+  pass-through.** In addition to the leaky fact-block mutant, a committed go-red mutant reproduces
+  pre-witness `NotGated` chunk pass-through (appending candidate passages via `ModelInput.addChunk`
+  with `GateResult = NotGated` instead of `ModelInput.tryAddChunk`). The Custard oracle catches it
+  on **every** chunk-bearing case — including an admissible-only passage pool where weak
+  `hasFailedGates` stays `false` — pinning `chunk_admissible_by_construction` operationally.
 
 ### Rung 3 — Assumed, and stated
 
-* **Scope resolution — retired to Rung 1 by Phases 797 and 821, with this residual.** Until
-  Phase 797 this bullet read: the scope is a caller-supplied string, compared and never derived,
-  so everything above was conditional on that string being the one the caller is entitled to. At
-  every fact door that is now settled by the type (Rung 1, last bullet). Phase 797 left one
-  residual of the assembly's shape — a caller assembling a `ModelInput` *outside* the doors
-  writes the `DisclosedFact.Scope` string itself — and Phase 821 discharged it: the one shipped
-  construction writes the resolver's scope and a source scan refuses any other (Rung 1, last
-  bullet). A test fixture may still write any string, by design: the differential feeds the
-  model's own. What remains is the platform's *carrying*. Behind the doors, the scopes the platform
-  *carries* rather than resolves are still strings unless they ride the platform's carrier, and
-  Phase 818 names them: a job scheduled with a resolver-minted scope now runs under it. Since Phase
-  935 the scope is written down as a token the platform's `ScopeCarrier` issued from a
-  `ResolvedScope` and bound to the work it was issued for, and re-minted through the internal
-  carried mint, whose one caller (the carrier) is pinned. So both shipped schedulers, the in-process
-  default and a companion outside the server tier, run such a job under its scope across a restart,
-  and a publication grant's target consent is restored into the scope it was given in. Since Phase
-  930 the job-admin API schedules under the request's resolved scope, and the reactive recompute
-  path runs under the scope a data write was made under whenever that write was made on a request
-  that resolved its shard (the resolver's own value rides the change; nothing is built from the
-  write's string). Still carried as a string: the
-  reactive recompute of a write made off the request path or into another shard, imports, coherence
-  sweeps and knowledge-base dependency records.
+* **Scope resolution — retired to Rung 1 by Phases 797 and 821, with this residual.** At every fact
+  door, at `ModelInput.disclose`, and at `ModelInput.disclosePassage` / `ModelInput.tryAddChunk`,
+  the scope string comes from a `ResolvedScope` minted by the platform's scope resolution (Rung 1,
+  last bullet). A test fixture may still construct cross-scope `DisclosedFact` or `PassageAdmitted`
+  records directly to exercise the scope-mismatch refusal arms. Behind the doors, scopes the
+  platform *carries* rather than resolves on a live request ride `ScopeCarrier` (`ofCarried` for
+  scheduled jobs and restored target consents, `DeclaredPrincipalResolver` for declared report
+  subscriptions and data-source deliveries), leaving off-request cross-shard reactive recomputes,
+  imports, coherence sweeps, and knowledge-base dependency records carried as strings.
+* **Passage admissibility — retired to Rung 1 on the witness path, with the low-level `addChunk`
+  residual stated.** Previously this rung carried `model-input-chunk-gate-checked-not-enforced`
+  because `ModelInput.addChunk` accepted any `ChunkGateResult`. With `PassageVerdict`,
+  `ModelInput.disclosePassage`, and `ModelInput.tryAddChunk` live on chat RAG turns (and scan-pinned
+  by `ModelInputEntryTests` so `AIAssistantHandler` and `PromptGrounding.modelInput` never call
+  `ModelInput.addChunk` or spell `NotGated`, and no shipped source outside `ModelInput.fs`
+  constructs `PassageAdmitted`), passage admissibility is now proved at Rung 1
+  (`chunk_admissible_by_construction` and `joint_input_noninterference`, joined upstream to
+  `RetrievalAlgebra.fst`'s pre-filter pushdown and score-normalisation noninterference). What
+  remains conditional (`add_chunk_preserves_admissible` + `has_failed_gates_decides`) is only direct
+  use of the low-level `ModelInput.addChunk` helper retained on the public `ModelInput` module for
+  API compatibility, or direct record literal construction outside the chat RAG turn path.
 * **The tool-effect side is assumed, not checked here.** This theorem is about what goes *in*. The
   sentence a reader wants — that a model is isolated from knowledge except what is explicitly
   permitted — additionally needs that the tools a model may call cannot fetch what the input side
   refused, and nothing in this module can see that. It sits on this rung rather than the next one
-  because it is load-bearing for the claim rather than merely outside it: a tool that reads freely
-  would defeat everything above without contradicting any lemma in it. It is the subject of its own
-  theorem, and this rung is where it stays until that lands.
-* **The passage gate is CHECKED, not enforced.** The shipped constructor accepts a retrieved
-  passage whatever its gate result, and offers a predicate for a caller to ask instead. So the
-  passage clause of admissibility is proved as a *premise* on the add
-  (`add_chunk_preserves_admissible`) and as a total *decision procedure*
-  (`has_failed_gates_decides`), never as the unconditional invariant the fact clause is. A caller
-  that never asks can hold a value carrying a failed passage, and nothing in the type stops it.
-  "Ungated" is likewise recorded honestly: it says the gate did not run, never that it passed.
-* **The model is the assembly's counterpart, and the assembly is a caller's code.** The shipped
-  module ships the constructors; the fold over a candidate set is what each caller writes around
-  them. The model states the theorem over that fold because a statement about one constructor call
-  says nothing about a store — but a caller free to write a different fold is free to write one
-  these lemmas do not describe. What keeps that honest is the differential, which runs production's
-  constructors in the same sequence. Since Phase 821 the assumption is narrower: the fold's
-  *shape* is the caller's, but the scope string each folded fact carries is not — the one shipped
-  construction writes it from a `ResolvedScope`, scan-pinned.
-* **The bridge is hand-written.** A defect in it would make the comparison compare the wrong thing.
-  It is case-for-case on purpose, and the block renderer is *shared* between the two sides — the
-  model's facts are mapped back to production records and handed to production's own renderer —
-  precisely so no second implementation can quietly disagree.
-* The extractor, the F# compiler, the `Prims` shim, and reproducibility resting on the pin plus
-  `--quake` — exactly as for the two models above.
+  because it is load-bearing for the claim rather than merely outside it.
+* **The model is the assembly's counterpart, and the assembly fold is a caller's code.** On chat
+  RAG turns `PromptGrounding.modelInput` is modelled 1-to-1 by `try_assemble_turn` and scan-pinned;
+  a caller outside chat RAG turns writing a custom fold around `addFact` / `tryAddChunk` is governed
+  by `build_joint` when its fold matches that shape.
+* **The bridge is hand-written.** Short and case-for-case on purpose, with both `renderFacts` and
+  `renderGrounding` shared between production and the oracle adapter so no second block formatter
+  can quietly disagree, and paired with committed go-red mutants on both the fact and chunk halves.
+* The Custard extractor, the F# compiler, the generated `FStarCustard.fs` support library, and
+  reproducibility resting on the pin plus `--quake 3` — exactly as for the models above.
 
-### Rung 4 — Not claimed
+### Rung 4 — Not claimed (`"not covered"` policy exclusions)
 
-* **The transport.** That the rendered bytes reach a provider unaltered, and that the provider
-  sends what it was given. `render` is where this theorem stops.
-* **The model itself.** Nothing here says anything whatever about what a language model does with
-  the bytes, what it answers, or what it may have learned elsewhere. A theorem that implied any of
-  that would be claiming something it cannot see; the value of keeping the model *outside* the
-  trusted set is the entire point of stating the input side this precisely.
-* **The builders' IO.** A block's text is data by the time the value holds it. How a builder
-  obtained it — which store it read, which gate it ran, whether it was entitled to — is its own
-  obligation and is not visible here.
-* **That every caller runs the assembly this way.** The theorem describes a fold over the shipped
-  constructors; a caller that hand-assembles the record type directly is outside it. The type is
-  the seam, and what makes the seam worth having is that the constructor is the only way to add a
-  fact — but nothing here forces a caller through it.
-* **What can be inferred from what was disclosed.** Nothing above says what a reader could deduce
-  from the facts that *were* admitted, from their count, or from their absence.
+* **Store SQL execution — not covered.** Relational `WHERE` predicate execution, parameter binding,
+  transaction isolation, and storage-engine internals behind fact, catalogue, and vector stores sit
+  upstream of `ModelInput` and are not covered by `ModelInput.fst`.
+* **ANN search geometry — not covered.** Approximate nearest-neighbour index traversal (HNSW graph
+  navigation, `ef_search`, iterative-scan heuristics, embedding model weights, and floating-point
+  vector distance geometry) precedes `PassageVerdict` minting and is not covered here (exact
+  candidate-list pre-filtering, RRF fusion, and rational score normalisation are covered separately
+  in `RetrievalAlgebra.fst`).
+* **Post-disclosure provider handling — not covered.** Everything downstream of `ModelInput.render`
+  — HTTP/wire transport to an inference endpoint, remote or self-hosted provider logging, caching,
+  tokenisation, and what the language model generates or infers from admitted content — is outside
+  the trusted set and not covered at any rung.
+* **The builders' IO.** A block's text is data by the time the value holds it; how a custom prompt
+  builder obtained ungrounded prose outside `Facts` and `Passages` is its own obligation.
+* **That every external caller uses the witness constructors.** While live chat RAG turns are
+  scan-pinned in-tree to `PromptGrounding.modelInput` and `ModelInput.disclosePassage`, downstream
+  consumers holding the public `ModelInput` record type can still construct records or call
+  `ModelInput.addChunk` directly.
+* **Statistical or semantic inference from admitted items.** Nothing above bounds what a reader
+  could deduce from the facts and passages that *were* admitted for their scope, from their count,
+  or from their absence.
 
 ---
 
@@ -941,6 +956,83 @@ layout parser and two hand-written runtimes.
 a tampered derived stand-in fails it; a module file added under `oracle/custard/` that Custard did not
 write fails the listing check; and each host's committed go-red case still catches the bridge or
 model it was written to catch.
+
+## The claims ladder — the retrieval algebra
+
+The same four rungs are declared as data in [`../proofs.json`](../proofs.json) under the
+`retrieval-algebra-` prefix.
+
+### Rung 1 — Proved
+
+The words **formally verified** apply here solely to the three named theorems below, checked on
+the pinned prover (`v2026.10.11`, Z3 `4.13.3`) with `--report_assumes error`, `--z3rlimit 60`,
+`--quake 3`, and zero `admit`:
+
+* **`rrf_total_order_invariant`** (with `rrf_sort_permutation_invariant`, `sum_rrf_perm`,
+  `best_hit_perm`, `sorted_unique`). Conditional on `is_str_total_order cmp_str` and
+  `distinct_hit_positions h1` (and `no_dup_keys xs` for `rrf_sort_permutation_invariant`), fusing
+  any permutation of rank-tagged candidate hits yields the exact same sequence of
+  `(Scope, ChunkId, payload)` with rationally-equal RRF scores matching the independent
+  specifications `sum_rrf_for_key` and `best_hit_for_key`; `sort_rrf` is structurally identical
+  (`==`) under permutation of distinct-key entries.
+* **`prefilter_pushdown_sound_and_complete`** (with `widen_from_eq_prefilter`,
+  `filter_commutes_with_sort`, `prefilter_eligible_sound`, `post_filter_sound`,
+  `post_filter_incomplete_witness`). Conditional on `is_str_total_order cmp_str`, doubling widening
+  (`widened_prefilter`) returns only admitted candidates and equals filtering the unbounded corpus
+  and taking top-K (`==`); filtering commutes with strict total score sorting; every returned
+  candidate satisfies scope, required metadata, origin filter, derived-citation disclosure
+  (fail-closed on unknown or malformed citations), and audience admission; and post-top-K
+  filtering is sound yet constructively incomplete.
+* **`score_normalisation_noninterference`** (with `insert_inadmissible_invisible`,
+  `delete_inadmissible_invisible`, `rescore_inadmissible_invisible`, `min_max_in_unit_interval`,
+  `post_normalise_interferes_witness`). Conditional on equal admitted dense and sparse
+  subsequences (and score-independent inadmissibility for `rescore_inadmissible_invisible`),
+  inserting, deleting, or rescoring any inadmissible chunk leaves the returned `scored_pool`
+  (space, unit, IDs, order, normalised/boosted scores, and dense similarity) identical when
+  admission precedes widening, RRF fusion, min-max normalisation, boost, `MinScore`, and `TopK`.
+  Post-normalisation admission is constructively refuted via `post_normalise_interferes_witness`.
+
+**Solver headroom (`--query_stats`, `--z3rlimit 60`, `--quake 3`).** Slowest query by rlimit:
+`min_max_in_unit_interval` goal 7 used `1.992 / 60` (`3.3%`, **30.1× headroom**, `0.73 s`);
+`sum_rrf_perm` goal 10 used `1.494 / 60` (`2.5%`, **40.2× headroom**, `0.78 s`);
+`not_before_trans` goal 2 used `1.494 / 60` (`2.5%`, **40.2× headroom**, `0.62 s`). Total check
+time: `36.9 s`.
+
+**Model parameters (explicit assumptions when instantiating the theorems):** `cmp_str` (ordinal
+string comparator constrained by `is_str_total_order`), `rrf_k: pos`, `admit` (per-candidate
+admission predicate matching `IRetrievalAdmission.Admit`), `verdict_for: string -> bool`, and
+`boost_fn: rat -> candidate p -> rat`.
+
+### Rung 2 — Differentially tested
+
+`src/ToolUp.Platform.Tests/InProcess/RetrievalAlgebraDifferentialTests.fs` runs production
+`RetrievalPipeline` and `RetrievalAlgebraKernel` beside the committed Custard extraction over
+linked `ToolUp.RAG.Evaluation` fixtures (`eval-filtered.json`, `platform-readme.json`) and
+adversarial multi-scope pools (`Platform`, `Deployment`, `Team`, `User`), checking permuted RRF
+fusion/sort, slice and derived-citation disclosure, widening vs `IFilteredRetrievalStore`
+pushdown, exact normalisation, boosts, `adaptiveCount`, `MinScore`, merge strategies, and
+`DenseSimilarity`. Its committed go-red mutant wraps `RetrievalPipeline` in
+`RetrievalAdmission.admitting` and asserts failure on both recall starvation and `MinScore`
+perturbation, and separately verifies that the differential comparator catches a
+post-normalisation mutant oracle.
+
+### Rung 3 — Assumed and stated
+
+* `String.CompareOrdinal` satisfies `is_str_total_order`.
+* Caller-supplied `IRetrievalAdmission.Admit` implementations are pure per-candidate predicates
+  independent of batch membership (stated in the XML contract on `IRetrievalAdmission.Admit`).
+
+### Rung 4 — Not covered (policy exclusions)
+
+* **HNSW approximate graph traversal** — not covered. The model reasons over exact candidate lists
+  returned by retrieval legs, not approximate graph navigation, `ef_search`, or iterative-scan
+  heuristics.
+* **Neural reranker weights** — not covered. `IReranker` promises an ordering on an uncalibrated
+  scale; the model covers pre-rerank admission, RRF fusion, exact fused-pool normalisation, boost
+  unit calculation, `MinScore`, and truncation.
+* **Runtime `Int32.MaxValue / 2` widening cap and IEEE-754 projection** — not covered. Exact
+  rationals flow through fused-pool normalisation and are projected to `float` on output; page
+  doubling stops below `Int32.MaxValue / 2` to prevent signed integer overflow.
 
 ## Method, and where it comes from
 

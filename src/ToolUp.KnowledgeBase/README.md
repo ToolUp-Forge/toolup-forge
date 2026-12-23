@@ -110,6 +110,18 @@ Client.run config modules
 
 (The pre-Phase-1e shape — `Client.run config [ ...; KnowledgeBaseView.register (); ... ]` with `Handlers.NarrativeCommitHandler = Some KnowledgeBaseView.narrativeCommitHandler` set by hand — still works and is unchanged.)
 
+**The platform library is mounted by the deployment, not by the companion.** The Platform Library page
+and the `_sdk.PlatformKnowledgeAdmin` module read `IPlatformKnowledgeApi`, which a deployment serves by
+recording it on a module: `|> ServerModule.withGuardedApi KnowledgeBase.Server.platformKnowledgeApi`.
+Since Phase 1442 the client asks only where the deployment serves it: a deployment composed through
+`ServerApp` names the module and tier APIs it serves to the signed-in user
+(`AccessibleModulesResponse.ServedApis`), and a module reads `ClientModuleContext.serves` before it
+reads or listens. The Knowledge Base's own tiers (RAG, AI, the usage endpoint) describe their routes, so
+composing them leaves the answer definite. Where the library is not served, neither module requests it
+and both say "No Platform Library is available here." Where the answer is not known (a module composes a
+raw `withHandlers` route, or the deployment appends a raw handler of its own, which could serve
+anything), the modules ask as before and read a 404 as "none here", never as an error.
+
 To remove the knowledge base from a deployment: strip the two props imports + the project reference + the four lines above. The build is clean without them. Removing `standingContextBuilder` from the prompt-builder list leaves AI behaviour unchanged — the builder is opt-in. To keep the imports but swap the module, use `ExternalKnowledgeBase` instead.
 
 ## `KnowledgeBaseMode` — swapping the KB module without removing imports

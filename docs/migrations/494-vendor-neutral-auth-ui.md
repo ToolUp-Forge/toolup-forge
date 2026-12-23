@@ -1,5 +1,7 @@
 # Migration: vendor-neutral `ClientConfig.AuthUI` (Phase 494)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changed.** `AuthUIMode` gains a vendor-neutral case, `ProviderAuthUI of tag: string *
 config: obj`, that selects a sign-in companion by the same tag the
 `ClientConfig.Handlers.AuthUIHandlers` registry dispatches on. The vendor-named `ClerkAuthUI of

@@ -77,9 +77,9 @@ daemon the operator runs, over a socket. Nothing ClamAV-licensed ships in this p
 
 ## Testing
 
-`ToolUp.Platform.Tests` carries two arms. The **structural** arm is always on and covers the
-reply grammar, the frame encoding, the seam's no-op default and the fail-open/closed policy
-split — no daemon, no Docker. The **live** arm is gated on `TOOLUP_CLAMAV_HOST` (optionally
+`ToolUp.ContentScanners.Tests` carries two arms. The **structural** arm is always on and covers the
+reply grammar, the frame encoding and the scanner's options — no daemon, no Docker. The seam's no-op
+default and the fail-open/closed policy split are the core's, and `ToolUp.Platform.Tests` holds them. The **live** arm is gated on `TOOLUP_CLAMAV_HOST` (optionally
 `TOOLUP_CLAMAV_PORT`) and scans the real EICAR test string through a real daemon; it reports
 `Pending` when the variable is unset, so a fresh checkout and CI are green without provisioning
 anything.

@@ -71,58 +71,10 @@ let config = {
 //
 // Unset ⇒ `full` ⇒ every `Local` row: the pre-phase gate, unchanged.
 
-/// The `affected` lane's lists file and the selection manifest it names,
-/// read once — `None` in every other lane. An `Error` (no lists file, a
-/// file naming nothing) fails `VerifyAll` before it builds anything.
-let private affectedPlan: Result<TestLane.AffectedPlan, string> option =
-    match TestLane.current with
-    | TestLane.Lane.Affected -> Some(TestLane.readAffectedPlan ())
-    | TestLane.Lane.Pure
-    | TestLane.Lane.Fast
-    | TestLane.Lane.Full
-    | TestLane.Lane.Preflight
-    | TestLane.Lane.Prose -> None
-
-/// The selection manifest the lists file names, when it names a readable one.
-let private affectedManifest =
-    match affectedPlan with
-    | Some(Ok { Manifest = Some(Ok m) }) -> Some m
-    | _ -> None
-
-/// The lane every pack and leg decision below runs on. It is the variable's
-/// lane, except that an `affected` selection a forcing path turned into the
-/// full lane (its lists file keeps `*`) runs every leg as `full` does — the
-/// Platform pack keeps every list from the same file, so the run is whole.
-let private verifyLane =
-    match TestLane.current, affectedPlan with
-    | TestLane.Lane.Affected, Some(Ok plan) when plan.Lists.Everything -> TestLane.Lane.Full
-    | lane, _ -> lane
-
-/// Did client-tier code move, as far as the `affected` lane knows? With no
-/// manifest to say (a lists file written by hand) the answer is yes: a leg
-/// skipped on a guess is the direction that ships a broken client tier.
-let private affectedClientTierMoved =
-    match affectedManifest with
-    | Some m -> m.ClientTierMoved
-    | None -> true
-
-/// How many pack rows this lane runs, for the announcement. `fast` runs
-/// every pack (the slow set it drops is inside the Platform pack and is
-/// that pack's own declaration), `affected` too; `pure` runs the rows
-/// that read nothing; `preflight` runs the one check pack it opts in.
-let private selectedPackCount =
-    manifestData
-    |> List.filter (fun r ->
-        Set.contains Site.Local r.Where
-        && Set.contains verifyLane r.Lanes
-        && (match r.Kind with
-            | LegKind.ExpectoPack _ -> true
-            | LegKind.Body _
-            | LegKind.Script _ -> false))
-    |> List.length
-
 [<EntryPoint>]
 let main args =
+    let callerDir = Directory.GetCurrentDirectory()
+
     // The command line, parsed once against every option a target here reads;
     // an option no target declares is refused by name rather than ignored.
     let flags =
@@ -132,16 +84,62 @@ let main args =
             eprintfn "Build.fs: %s" why
             exit 2
 
+    let isSelectedRun = flags.Target = "VerifySelected"
+    let isVerifyGateRun = flags.Target = "VerifyAll" || isSelectedRun
+
+    let selectedManifest: (string * TestLane.Selection.Manifest) option =
+        if not isSelectedRun then
+            None
+        else
+            match Flags.value "--manifest" flags with
+            | None ->
+                eprintfn "VerifySelected: --manifest <path> is required."
+                exit 2
+            | Some rawPath ->
+                let fullPath =
+                    if Path.IsPathRooted rawPath then
+                        Path.GetFullPath rawPath
+                    else
+                        Path.GetFullPath(Path.Combine(callerDir, rawPath))
+
+                if not (File.Exists fullPath) then
+                    eprintfn "VerifySelected: selection manifest %s does not exist." fullPath
+                    exit 2
+                else
+                    match TestLane.Selection.ofJson (File.ReadAllText fullPath) with
+                    | Ok manifest -> Some(fullPath, manifest)
+                    | Error why ->
+                        eprintfn "VerifySelected: %s: %s" fullPath why
+                        exit 2
+
+    // Every relative path a target reads or writes (`src/**/*.fsproj`, the
+    // feed at `../../local-nuget-feed`) is this repository's, so the working
+    // directory is anchored here: a run started from another directory never
+    // packs, reads or writes that directory's projects.
+    let root = Path.GetFullPath __SOURCE_DIRECTORY__
+
+    if
+        not (
+            System.String.Equals(
+                Path.GetFullPath(Directory.GetCurrentDirectory()).TrimEnd('\\', '/'),
+                root.TrimEnd('\\', '/'),
+                System.StringComparison.OrdinalIgnoreCase
+            )
+        )
+    then
+        eprintfn "Build.fs: started in %s; running in the repository root %s." (Directory.GetCurrentDirectory()) root
+        Directory.SetCurrentDirectory root
+
     init args
 
-    // A VerifyAll runs every pack and leg under a temp root of its own: the
-    // children inherit TEMP / TMP / TMPDIR, so a fixture directory a run
-    // leaves behind lands there, where the temp hygiene check below finds it
-    // by family, rather than accumulating in the machine's temp directory
+    // A VerifyAll / VerifySelected runs every pack and leg under a temp root of
+    // its own: the children inherit TEMP / TMP / TMPDIR, so a fixture directory
+    // a run leaves behind lands there, where the temp hygiene check below finds
+    // it by family, rather than accumulating in the machine's temp directory
     // (and a sibling session's directories in that shared root are never
     // mistaken for this run's). The root is deleted when the driver exits.
     let runTempRoot =
-        if flags.Target = "VerifyAll" then
+        if isVerifyGateRun then
             let root =
                 Path.Combine(
                     Path.GetTempPath(),
@@ -163,20 +161,160 @@ let main args =
         else
             None
 
+    match selectedManifest, runTempRoot with
+    | Some(manifestPath, m), _ when m.Forced ->
+        System.Environment.SetEnvironmentVariable(TestLane.VariableName, TestLane.name TestLane.Lane.Full)
+        System.Environment.SetEnvironmentVariable(TestLane.ListsVariableName, null)
+    | Some(manifestPath, m), Some tempRoot ->
+        let lists =
+            if List.isEmpty m.Lists then
+                [
+                    "Platform.PublicApi/ToolUp.Platform.Tests.InProcess.PublicApiApprovalTests.tests"
+                ]
+            else
+                m.Lists
+
+        let listsPath = Path.Combine(tempRoot, "selected.lists")
+
+        File.WriteAllText(
+            listsPath,
+            TestLane.Lists.render
+                (Some manifestPath)
+                (m.Map |> Option.map (fun _ -> TestLane.Selection.mapLine m))
+                false
+                lists
+        )
+
+        System.Environment.SetEnvironmentVariable(TestLane.VariableName, TestLane.name TestLane.Lane.Affected)
+        System.Environment.SetEnvironmentVariable(TestLane.ListsVariableName, listsPath)
+    | _ -> ()
+
+    /// The `affected` lane's lists file and the selection manifest it names,
+    /// read once — `None` in every other lane. An `Error` (no lists file, a
+    /// file naming nothing) fails `VerifyAll` before it builds anything.
+    let affectedPlan: Result<TestLane.AffectedPlan, string> option =
+        match selectedManifest with
+        | Some(_, m) when m.Forced -> None
+        | Some _ -> Some(TestLane.readAffectedPlan ())
+        | None ->
+            match TestLane.current with
+            | TestLane.Lane.Affected -> Some(TestLane.readAffectedPlan ())
+            | TestLane.Lane.Pure
+            | TestLane.Lane.Fast
+            | TestLane.Lane.Full
+            | TestLane.Lane.Preflight
+            | TestLane.Lane.Prose -> None
+
+    /// The selection manifest the lists file names, when it names a readable one.
+    let affectedManifest =
+        match selectedManifest, affectedPlan with
+        | Some(_, m), _ -> Some m
+        | None, Some(Ok { Manifest = Some(Ok m) }) -> Some m
+        | _ -> None
+
+    /// The lane every pack and leg decision below runs on. It is the variable's
+    /// lane, except that an `affected` selection a forcing path turned into the
+    /// full lane (its lists file keeps `*`) runs every leg as `full` does — the
+    /// Platform pack keeps every list from the same file, so the run is whole.
+    let verifyLane =
+        match selectedManifest with
+        | Some(_, m) ->
+            if m.Forced then
+                TestLane.Lane.Full
+            else
+                TestLane.Lane.Affected
+        | None ->
+            match TestLane.current, affectedPlan with
+            | TestLane.Lane.Affected, Some(Ok plan) when plan.Lists.Everything -> TestLane.Lane.Full
+            | lane, _ -> lane
+
+    /// Did client-tier code move, as far as the `affected` lane knows? With no
+    /// manifest to say (a lists file written by hand) the answer is yes: a leg
+    /// skipped on a guess is the direction that ships a broken client tier.
+    let affectedClientTierMoved =
+        match affectedManifest with
+        | Some m -> m.ClientTierMoved
+        | None -> true
+
+    let selectedUnitPacks: Set<string> option =
+        match selectedManifest with
+        | Some(_, m) when not m.Forced ->
+            [
+                for u in m.Units do
+                    if not (u.Unit.StartsWith("leg/", System.StringComparison.Ordinal)) then
+                        match u.Unit.IndexOf '/' with
+                        | i when i > 0 -> yield u.Unit.Substring(0, i)
+                        | _ -> yield TestLane.Selection.PlatformPack
+            ]
+            |> set
+            |> Some
+        | _ -> None
+
+    /// The lanes a row runs in once the `affected` lane's selection is read.
+    /// The graph source names the packs no changed path reaches, a selected
+    /// manifest names only the unit packs to run, and the client tier is
+    /// transpiled only when the diff reached it (with no manifest to say, it
+    /// runs: a leg skipped on a guess is the direction that ships a broken
+    /// client tier). A skipped row runs nothing under the lane that selected it.
+    let effectiveLanes (r: GateLeg<TestLane.Lane>) =
+        let graphSkipped =
+            match affectedManifest with
+            | Some m when not m.Forced ->
+                m.Graph
+                |> Option.exists (fun g -> g.Skipped |> List.exists (fun (pack, _) -> pack = r.Name))
+            | _ -> false
+
+        let unitExcluded =
+            match selectedUnitPacks, r.Kind with
+            | Some keepPacks, LegKind.ExpectoPack _ -> not (keepPacks.Contains r.Name)
+            | _ -> false
+
+        let fableSkipped = r.Name = "ClientTier" && not affectedClientTierMoved
+
+        if fableSkipped || graphSkipped || unitExcluded then
+            Set.remove TestLane.Lane.Affected r.Lanes
+        else
+            r.Lanes
+
+    let rowRunsInVerify (r: GateLeg<TestLane.Lane>) =
+        Set.contains verifyLane (effectiveLanes r)
+
+    /// How many pack rows this lane runs, for the announcement.
+    let selectedPackCount =
+        manifestData
+        |> List.filter (fun r ->
+            Set.contains Site.Local r.Where
+            && rowRunsInVerify r
+            && (match r.Kind with
+                | LegKind.ExpectoPack _ -> true
+                | LegKind.Body _
+                | LegKind.Script _ -> false))
+        |> List.length
+
     // Name the lane once, so a log cannot be mistaken for a
     // full run. Silent under `full`, so the shipping gate's output is
     // byte-for-byte what it was.
-    TestLane.announce (sprintf "VerifyAll will run %d of %d pack(s)" selectedPackCount (List.length config.TestPacks))
+    if isSelectedRun then
+        printfn
+            "VerifySelected (%s): will run %d of %d pack(s)"
+            (TestLane.name verifyLane)
+            selectedPackCount
+            (List.length config.TestPacks)
+    else
+        TestLane.announce (
+            sprintf "VerifyAll will run %d of %d pack(s)" selectedPackCount (List.length config.TestPacks)
+        )
 
     // The `affected` lane says what it did not run, in the gate output,
     // before anything runs — so a log cannot be mistaken for a full run.
-    match affectedPlan with
-    | _ when flags.Target <> "VerifyAll" -> ()
-    | None -> ()
-    | Some(Error why) ->
+    match selectedManifest, affectedPlan with
+    | _ when not isVerifyGateRun -> ()
+    | Some(_, m), _ -> TestLane.Selection.summaryLines m |> List.iter (printfn "%s")
+    | None, None -> ()
+    | None, Some(Error why) ->
         eprintfn "VerifyAll: %s" why
         exit 2
-    | Some(Ok plan) ->
+    | None, Some(Ok plan) ->
         printfn "%s=%s" TestLane.ListsVariableName plan.ListsPath
 
         match plan.Manifest with
@@ -321,22 +459,27 @@ let main args =
             None
 
     /// The fixture families a run is allowed to leave behind, each with the
-    /// reason; empty, and it only shrinks (a listed family a full run did NOT
-    /// leave behind is itself a finding). A fixture whose directory must
-    /// outlive its case (a contract factory, a scheduler fixture) takes
-    /// `TempDir.forRun`, which the test process deletes when it exits.
-    let tempLeakAllowance: Map<string, string> = Map.empty
+    /// reason: the `TempHygiene` section of `gate-exceptions.json`. Empty, and
+    /// it only shrinks (a listed family a full run did NOT leave behind is
+    /// itself a finding). A fixture whose directory must outlive its case (a
+    /// contract factory, a scheduler fixture) takes `TempDir.forRun`, which
+    /// the test process deletes when it exits.
+    let tempLeakAllowance: Result<GateExceptions.Row list, string> =
+        GateExceptions.load __SOURCE_DIRECTORY__
+        |> Result.map (GateExceptions.section GateExceptions.TempHygieneSection)
 
     /// A fixture that creates a directory owns its deletion. After the packs
     /// have run, every `TempDir`-shaped directory left in this run's temp root
     /// is a fixture that did not dispose its directory: it is named by family
     /// and removed, and a family outside `tempLeakAllowance` fails the check.
-    /// Under the full lane a listed family that left nothing fails it too.
+    /// Under the full lane a listed family that left nothing fails it too, and
+    /// an unreadable record fails it whatever was left.
     /// Outside a VerifyAll run (no run temp root) there is nothing to read.
     let runTempHygiene () : Verdict =
-        match runTempRoot with
-        | None -> Verdict.Pass None
-        | Some root ->
+        match runTempRoot, tempLeakAllowance with
+        | None, _ -> Verdict.Pass None
+        | Some _, Error reason -> Verdict.Fail("TempHygiene: " + reason)
+        | Some root, Ok allowance ->
             Trace.tracefn "▶ VerifyAll: TempHygiene (fixture directories the packs left in %s)" root
 
             let left =
@@ -382,21 +525,11 @@ let main args =
                 with ex ->
                     Trace.traceImportant (sprintf "TempHygiene: could not remove %s: %s" dir ex.Message)
 
-            let leaked =
-                byFamily
-                |> List.filter (fun (family, _) -> not (tempLeakAllowance.ContainsKey family))
+            let leaked, stale =
+                GateExceptions.tempHygiene allowance byFamily (verifyLane = TestLane.Lane.Full)
 
             let pathsOf family =
                 left |> List.filter (fst >> (=) family) |> List.map snd
-
-            let stale =
-                if verifyLane = TestLane.Lane.Full then
-                    tempLeakAllowance
-                    |> Map.toList
-                    |> List.filter (fun (family, _) -> not (byFamily |> List.exists (fst >> (=) family)))
-                    |> List.map fst
-                else
-                    []
 
             for family, count in leaked do
                 Trace.traceError (
@@ -411,7 +544,7 @@ let main args =
             for family in stale do
                 Trace.traceError (
                     sprintf
-                        "TempHygiene: family '%s' is allowed to leak but a full run left nothing behind: remove it from tempLeakAllowance."
+                        "TempHygiene: family '%s' is allowed to leak but a full run left nothing behind: delete its row from the TempHygiene section of gate-exceptions.json."
                         family
                 )
 
@@ -465,6 +598,7 @@ let main args =
 
         let readsFindings =
             GateManifest.gateReadsFindings (GateManifest.rows GateManifest.unbound) readsRecord
+            @ GateManifest.bodyRowFindings (GateManifest.rows GateManifest.unbound)
             @ timingsFindings
 
         match Gate.reconcile (Path.getFullName ".") config.TestPacks GateManifest.exclusions, readsFindings with
@@ -633,6 +767,7 @@ let main args =
                             Some(File.ReadAllText full)
                         else
                             None
+                Files = TestLane.Selection.filesUnder root
                 ListsFile = listsFile
                 Command =
                     "dotnet run --project Build.fsproj -- "
@@ -864,6 +999,14 @@ let main args =
             (CoverageMap.seen map).Count
             (clock.Elapsed.ToString @"hh\:mm\:ss"))
 
+    /// The variable that sends what a restore and a compile write beside the
+    /// projects they reach (`obj/`, `bin/`) to `obj/<name>` in this
+    /// repository instead, so a leg that compiles `src/` writes nothing another
+    /// build reads. It covers a Fable compile, which restores and reads the
+    /// projects through MSBuild.
+    let ownArtifacts (name: string) =
+        "ArtifactsPath", Path.Combine(__SOURCE_DIRECTORY__, "obj", name)
+
     // The Fable-tier test gate as ONE invocation.
     //
     // `VerifyAll` (in ToolUp.Platform.Build) covers the twelve .NET
@@ -874,53 +1017,70 @@ let main args =
     // target cannot, so CI and a developer necessarily run the same
     // thing.
     //
-    // Usage: `dotnet run --project Build.fsproj -- VerifyFable`
+    // Usage: `dotnet run --project Build.fsproj -- VerifyClientTier`
     //
     // The last step deliberately reads the TAP COUNTS, not just the exit
-    // code (`nodeTestVerdict` above), and the `Fable` row's floor is a
+    // code (`nodeTestVerdict` above), and the `ClientTier` row's floor is a
     // LOWER BOUND the fold applies: adding a case never needs a companion
     // edit, and it fires only when the harness has collapsed rather than
     // shrunk — the exact shape of the local `--filter` incident that
     // silently matched 0 Expecto tests.
     //
     // The body is a function rather than the target's lambda so it can be
-    // BOTH the standalone `VerifyFable` target and the `Fable` row
+    // BOTH the standalone `VerifyClientTier` target and the `ClientTier` row
     // `VerifyAll` folds: one recipe, two entry points, no drift.
-    let runVerifyFable () : Verdict =
+    let runVerifyClientTier () : Verdict =
         let testDir = Path.getFullName "src/ToolUp.AI.Client.Tests"
 
         let npm =
             Proc.onPath
                 (sprintf
-                    "VerifyFable: `%s` was not found on PATH. The Fable-tier harness needs the .NET SDK and Node.js (>= 20).")
+                    "VerifyClientTier: `%s` was not found on PATH. The Fable-tier harness needs the .NET SDK and Node.js (>= 20).")
                 "npm"
 
-        Trace.tracefn "▶ VerifyFable (1/4): dotnet tool restore"
+        Trace.tracefn "▶ VerifyClientTier (1/4): dotnet tool restore"
         Proc.exec "dotnet" [ "tool"; "restore" ] testDir |> Proc.ensure |> ignore
 
         // `ci`, not `install` — the lockfile is committed, so this is the
-        // reproducible form and it is the same one CI runs.
-        Trace.tracefn "▶ VerifyFable (2/4): npm ci"
+        // reproducible form and it is the same one CI runs. Skipped when the
+        // installed tree is the one this lockfile installed last time.
+        Trace.tracefn "▶ VerifyClientTier (2/4): npm ci"
+        ClientCache.npmCi npm testDir [ "--no-fund"; "--no-audit" ]
 
-        Proc.exec npm [ "ci"; "--no-fund"; "--no-audit" ] testDir
-        |> Proc.ensure
-        |> ignore
+        // The harness's own restore graph, which its stylesheet case reads and
+        // the compile below keys its cache on, is the solution build's. A run
+        // with no build before it, or one older than the pins, restores it.
+        let harness = Path.Combine(testDir, "ToolUp.AI.Client.Tests.fsproj")
+        let assets = Path.Combine(testDir, "obj", "project.assets.json")
 
-        Trace.tracefn "▶ VerifyFable (3/4): dotnet fable -o output --noCache"
+        if
+            not (File.Exists assets)
+            || [ harness; Path.getFullName "Directory.Packages.props" ]
+               |> List.exists (fun f -> File.GetLastWriteTimeUtc f > File.GetLastWriteTimeUtc assets)
+        then
+            Proc.exec "dotnet" [ "restore"; harness; "--nologo" ] testDir
+            |> Proc.ensure
+            |> ignore
 
-        Proc.exec "dotnet" [ "fable"; "-o"; "output"; "--noCache" ] testDir
-        |> Proc.ensure
-        |> ignore
+        // `--noCache` unless nothing under src/ (nor the build files, nor the
+        // harness's restore graph) has changed since the last compile.
+        Trace.tracefn "▶ VerifyClientTier (3/4): dotnet fable -o output"
 
-        Trace.tracefn "▶ VerifyFable (4/4): node --test output/Program.js"
+        match
+            ClientCache.fable (Path.getFullName ".") [ "src" ] testDir "output" [ ownArtifacts "gate-client-tier" ]
+        with
+        | 0 -> ()
+        | code -> failwithf "VerifyClientTier: dotnet fable exited %d in %s." code testDir
+
+        Trace.tracefn "▶ VerifyClientTier (4/4): node --test output/Program.js"
 
         // `--test-reporter=tap` is pinned rather than inherited: node
         // picks `spec` on a TTY and `tap` otherwise, and the summary
         // counts `nodeTestVerdict` reads only exist in the TAP form.
         nodeTest testDir [ "--import"; "./register-loader.mjs"; "output/Program.js" ]
-        |> nodeTestVerdict "VerifyFable"
+        |> nodeTestVerdict "VerifyClientTier"
 
-    Target.create "VerifyFable" (fun _ -> ensure "Fable" (runVerifyFable ()))
+    Target.create "VerifyClientTier" (fun _ -> ensure "ClientTier" (runVerifyClientTier ()))
 
     /// The wire layer's Fable twin under node:test, after a Fable compile
     /// in the harness directory (the `fable-wire-smoke` job's second row).
@@ -937,8 +1097,8 @@ let main args =
         Trace.tracefn "▶ %s (3/3): node --test %s" label entry
         nodeTest harness [ entry ] |> nodeTestVerdict label
 
-    // The same recipe is the `Fable` row of the gate manifest, folded by
-    // `VerifyAll` after the packs (outside the `pure` lane, and skipped
+    // The same recipe is the `ClientTier` row of the gate manifest, folded by
+    // `VerifyAll` beside the packs (outside the `pure` lane, and skipped
     // under `affected` when nothing in the client tier moved), so
     // `verify.ps1` cannot go green on a tree whose Fable tier does not
     // compile.
@@ -1014,6 +1174,9 @@ let main args =
                     Trace.tracefn "▶ VerifySamples: building %s" proj
                     built.Add proj
 
+                    // One node: only the sample itself is out of date on the
+                    // solution build's output, so more nodes start and find
+                    // nothing to do, and hold memory beside the packs.
                     let build =
                         (Proc.exec "dotnet" [ "build"; proj; "-m:1"; "--nologo"; "-v:q" ] root).ExitCode
 
@@ -1053,7 +1216,15 @@ let main args =
                             Shell.deleteDir outDir
 
                             try
-                                (Proc.exec "dotnet" [ "fable"; "-o"; "output"; "--noCache" ] projDir).ExitCode
+                                (Proc.execWith
+                                    {
+                                        Proc.options with
+                                            Environment = [ ownArtifacts "gate-samples" ]
+                                    }
+                                    "dotnet"
+                                    [ "fable"; "-o"; "output"; "--noCache" ]
+                                    projDir)
+                                    .ExitCode
                             finally
                                 Shell.deleteDir outDir
                     else
@@ -1121,7 +1292,7 @@ let main args =
     // no longer needs, a stale exclusion, a file that does not parse, a
     // hand-edited rule document.
     //
-    // It runs the RemotingAnalyzers pack's built dll in its `--scan-tree`
+    // It runs the Remoting.Analyzers pack's built dll in its `--scan-tree`
     // mode: that exe already loads the analyser and the compiler service,
     // so this file takes no compiler dependency, and the build the packs
     // ran has produced it. One more `PASS` line in the summary, which the
@@ -1139,10 +1310,26 @@ let main args =
         | Error message ->
             Trace.traceError (sprintf "VerifyAll: Analyzers — %s" message)
             1
-        | Ok dll -> (Proc.exec "dotnet" [ dll; "--scan-tree"; Path.getFullName "." ] ".").ExitCode
+        | Ok dll ->
+            let rendered =
+                if Flags.has "--render" flags then
+                    (Proc.exec
+                        "dotnet"
+                        [ dll; "--emit-rules-doc"; Path.getFullName "docs/platform/analyzer-rules.md" ]
+                        ".")
+                        .ExitCode
+                else
+                    0
 
-    // Usage: `dotnet run --project Build.fsproj -- VerifyAnalyzers`, after a
-    // build of the RemotingAnalyzers pack.
+            if rendered <> 0 then
+                rendered
+            else
+                (Proc.exec "dotnet" [ dll; "--scan-tree"; Path.getFullName "." ] ".").ExitCode
+
+    // Usage: `dotnet run --project Build.fsproj -- VerifyAnalyzers [--render]`,
+    // after a build of the Remoting.Analyzers pack. `--render` first rewrites
+    // `docs/platform/analyzer-rules.md` from the rule metadata; the inventory
+    // is reconciled by hand from the findings the scan prints, never written.
     Target.create "VerifyAnalyzers" (fun _ ->
         match runVerifyAnalyzers () with
         | 0 -> ()
@@ -1175,7 +1362,7 @@ let main args =
     // checkout and catastrophic for CI: a runner with no browser would
     // report every scenario skipped and the job green. So this body
     // reads the PASSED count out of the harness's JUnit summary and the
-    // `BrowserSmoke` row's floor holds it — the same guard the `Fable`
+    // `BrowserSmoke` row's floor holds it — the same guard the `ClientTier`
     // row puts on its TAP counts, and for the same reason. Unlike that
     // one the floor is the EXACT current count rather than a slack lower
     // bound: there are twelve scenarios and each is expensive, so losing
@@ -1202,7 +1389,7 @@ let main args =
         // in CI HERE AND NOWHERE ELSE. Exactly two projects in the tree
         // reference it — this fixture and `samples/MinimalClient` — and
         // no CI job compiles the sample. (`ToolUp.Platform.Client` is
-        // the better-covered case: `VerifyFable` already drives it
+        // the better-covered case: `VerifyClientTier` already drives it
         // transitively through `ToolUp.AI.Client`. It is asserted below
         // anyway, because the fixture link-compiles the sample sources
         // that need it and because a gate should not depend on another
@@ -1760,6 +1947,18 @@ let main args =
                 "VerifyTemplates: client-styling/check-drift.ps1 exited %d; a template client has drifted from the canonical styling block or its pins (the lines above name which)."
                 drift.ExitCode
 
+        let templateDirectories =
+            Directory.GetDirectories "templates"
+            |> Array.map Path.GetFileName
+            |> List.ofArray
+
+        match TemplateGatePackages.unaccounted templateDirectories with
+        | [] -> ()
+        | missing ->
+            failwithf
+                "VerifyTemplates: templates/%s is built by no template gate and not named in TemplateGatePackages.ungated; gate it, or name it there with the reason."
+                (String.concat ", templates/" missing)
+
         let mountId = shellMountId ()
         let clients = templateClientDirs ()
 
@@ -1797,7 +1996,8 @@ let main args =
     //
     //   dotnet run --project Build.fsproj -- VerifyDocSnippets [--update-baseline]
     //   dotnet run --project Build.fsproj -- VerifySourceCitations
-    //   dotnet run --project Build.fsproj -- VerifyUploadResults [--root <dir>]
+    //   dotnet run --project Build.fsproj -- VerifyBlobResultsChecked [--root <dir>]
+    //   dotnet run --project Build.fsproj -- VerifyRawControlBytes [--root <dir>]
     let docGateSink: DocGates.Sink = {
         Trace = Trace.trace
         Error = Trace.traceError
@@ -1818,8 +2018,12 @@ let main args =
         DocGates.sourceCitations docGateSink __SOURCE_DIRECTORY__
         |> docGateVerdict (fun _ -> None)
 
-    let runVerifyUploadResults () =
-        DocGates.uploadResults docGateSink __SOURCE_DIRECTORY__ flags
+    let runVerifyBlobResultsChecked () =
+        DocGates.blobResultsChecked docGateSink __SOURCE_DIRECTORY__ flags
+        |> docGateVerdict (fun _ -> None)
+
+    let runVerifyRawControlBytes () =
+        DocGates.rawControlBytes docGateSink __SOURCE_DIRECTORY__ flags
         |> docGateVerdict (fun _ -> None)
 
     /// A documentation gate's standalone target: a refusal fails it with the
@@ -1832,7 +2036,8 @@ let main args =
 
     Target.create "VerifyDocSnippets" (fun _ -> refuseUnlessPass (runVerifyDocSnippets ()))
     Target.create "VerifySourceCitations" (fun _ -> refuseUnlessPass (runVerifySourceCitations ()))
-    Target.create "VerifyUploadResults" (fun _ -> refuseUnlessPass (runVerifyUploadResults ()))
+    Target.create "VerifyBlobResultsChecked" (fun _ -> refuseUnlessPass (runVerifyBlobResultsChecked ()))
+    Target.create "VerifyRawControlBytes" (fun _ -> refuseUnlessPass (runVerifyRawControlBytes ()))
 
     // The registry of generated artefacts, `projections.json` (read by
     // `Projections` in Approval.fs, which ProjectionsTests holds to the tree),
@@ -2117,11 +2322,11 @@ let main args =
     // `IBlobStorage.Download` decides for itself what an absent blob, an
     // unreadable one and an undecodable one mean, which is the defect class the
     // document store exists to end (a fault read as "empty", then written back).
-    // Every such file is either a named home below, with its reason, or on the
-    // allow-list of files not yet moved onto the store. The lists only shrink:
-    // a file that calls `Download` and is on neither list is red, and so is a
-    // file on either list that no longer calls it, so moving a store means
-    // deleting its line in the same commit.
+    // Every such file is a row of the `VerifyBlobDownloads` section of
+    // `gate-exceptions.json`, with its reason: a named `home`, or `allowed`
+    // until it moves onto the store. The rows only shrink: a file that calls
+    // `Download` and has no row is red, and so is a row whose file no longer
+    // calls it, so moving a store means deleting its row in the same commit.
     //
     // The scan is textual (`.Download(` or `.Download (`), over the server
     // tier's own sources; companions are outside it. A member DEFINITION
@@ -2129,46 +2334,14 @@ let main args =
     // call and does not count.
     //
     // Usage: `dotnet run --project Build.fsproj -- VerifyBlobDownloads`
-    //        `… -- VerifyBlobDownloads --root <dir>` scans that tree instead.
-    //        Also run by the `ScopeLiterals` leg of `VerifyAll`, in every lane
-    //        that runs it.
-    let blobDownloadHomes = [
-        "BlobMapStore.fs",
-        "the document store itself: the one place absence, decode failure and the ETag probe are decided"
-        "DataObjectStore.fs",
-        "the append-only slot claim over versioned objects, kept by design beside the document store"
-        "EncryptedBlobStorage.fs", "an IBlobStorage decorator: it implements Download, it does not read documents"
-        "Infra/ResilientBlobStorage.fs", "an IBlobStorage decorator"
-        "BackupCoordinator.fs",
-        "the backup plane copies and hashes opaque bytes (and decorates IBlobStorage); its one document, the manifest, already answers absent, unreadable and undecodable with typed BackupError cases"
-        "RestoreDrillVerifier.fs",
-        "hashes restored opaque bytes against the manifest; an unreadable blob is a recorded mismatch, never absence"
-        "ConfigValidator.fs", "a backend round-trip probe: it reads back the sentinel it just wrote"
-        "DataProtectionBackendValidator.fs", "a backend round-trip probe: it reads back the sentinel it just wrote"
-        "SmokeTests.fs", "a backend round-trip probe: it reads back the sentinel it just wrote"
-        "MemoizedComputeDispatcher.fs",
-        "a memo cache: an unreadable entry is a miss, and a miss recomputes the deterministic result it would have served"
-        "SecondaryIndex.fs",
-        "index refs are hints whose canonical document lives elsewhere; a lost ref is drift that IndexConsistencyCheck reports, never authority"
-        "BlobXmlRepository.fs",
-        "the ASP.NET Core IXmlRepository adapter: it hands the framework's opaque key XML to the key manager, which owns the policy for an unreadable key"
-        "IdempotencySweepJob.fs",
-        "a maintenance sweep that deletes only what it read and proved expired; an unreadable entry is left for the next pass"
-        "ResultStore.fs",
-        "the lineage outbox is a queue, not a document store: a relay pass reads each staged intent once, leaves an unreadable one in place for the next pass, and MOVES a poison one out of the queue (lineage-outbox-poison/) so the relay drains; the document store's leave-in-place quarantine would wedge it"
-    ]
-
-    let blobDownloadAllowList = [
-        // Excluded from the move by the move's own rule until range predicates
-        // evaluate on the head's value and the outbox withdraw binds to the
-        // save it witnessed.
-        "EntityOutbox.fs"
-    ]
-
+    //        `… -- VerifyBlobDownloads --root <dir>` scans that tree, against
+    //        the record at its root. Also run by the `ScopeLiterals` leg of
+    //        `VerifyAll`, in every lane that runs it.
     let runVerifyBlobDownloads (root: string) : int =
         let serverDir = Path.Combine(root, "src", "ToolUp.Platform.Server", "Server")
 
-        if not (Directory.Exists serverDir) then
+        match Directory.Exists serverDir, GateExceptions.load root with
+        | false, _ ->
             Trace.traceError (
                 sprintf
                     "VerifyBlobDownloads: no `src/ToolUp.Platform.Server/Server` under %s — nothing to scan is not a pass."
@@ -2176,29 +2349,38 @@ let main args =
             )
 
             1
-        else
+        | true, Error reason ->
+            Trace.traceError (sprintf "VerifyBlobDownloads: %s — an unreadable record is not a pass." reason)
+            1
+        | true, Ok record ->
             let download =
                 System.Text.RegularExpressions.Regex(@"(?<!\bmember\s+\w+)\.Download\s*\(")
 
             let callers =
                 Directory.EnumerateFiles(serverDir, "*.fs", SearchOption.AllDirectories)
                 |> Seq.filter (fun file -> download.IsMatch(File.ReadAllText file))
-                |> Seq.map (fun file -> Path.GetRelativePath(serverDir, file).Replace('\\', '/'))
+                |> Seq.map (fun file -> Path.GetRelativePath(root, file).Replace('\\', '/'))
                 |> Set.ofSeq
 
-            let homes = blobDownloadHomes |> List.map fst |> Set.ofList
-            let allowed = Set.ofList blobDownloadAllowList
-            let unlisted = Set.difference callers (Set.union homes allowed)
-            let stale = Set.difference (Set.union homes allowed) callers
-            let listedTwice = Set.intersect homes allowed
+            let rows = GateExceptions.section GateExceptions.BlobDownloadsSection record
+            let unlisted, stale = GateExceptions.blobDownloadFindings rows callers
+
+            let allowed =
+                rows
+                |> List.filter (fun r -> r.Role = GateExceptions.BlobAllowed)
+                |> List.map _.Path
 
             Trace.tracefn ""
             Trace.tracefn "VerifyBlobDownloads summary:"
             Trace.tracefn "  files calling IBlobStorage.Download : %d" callers.Count
-            Trace.tracefn "  named homes                         : %d" homes.Count
-            Trace.tracefn "  still to move onto the store        : %d" (Set.intersect allowed callers).Count
 
-            if unlisted.IsEmpty && stale.IsEmpty && listedTwice.IsEmpty then
+            Trace.tracefn
+                "  named homes                         : %d"
+                (rows |> List.filter (fun r -> r.Role = GateExceptions.BlobHome)).Length
+
+            Trace.tracefn "  still to move onto the store        : %d" (allowed |> List.filter callers.Contains).Length
+
+            if unlisted.IsEmpty && stale.IsEmpty then
                 Trace.tracefn ""
 
                 Trace.tracefn
@@ -2218,12 +2400,11 @@ let main args =
                 for file in stale do
                     Trace.traceError (
                         sprintf
-                            "  %s is listed but no longer calls Download: delete its line from blobDownloadAllowList or blobDownloadHomes."
+                            "  %s is listed but no longer calls Download: delete its row from the %s section of %s."
                             file
+                            GateExceptions.BlobDownloadsSection
+                            GateExceptions.FileName
                     )
-
-                for file in listedTwice do
-                    Trace.traceError (sprintf "  %s is both a named home and on the allow-list." file)
 
                 1
 
@@ -2278,36 +2459,36 @@ let main args =
     // The Fuaran co-resolution rule and the co-build probe.
     //
     // This repository's Fuaran substrate floors (`FuaranCoreVersion`,
-    // `FuaranComputeVersion`) against the newest PUBLISHED Fuaran.UI release's:
+    // `FuaranCoreComputeVersion`), one per producing repository, against the
+    // newest PUBLISHED Fuaran.UI release's:
     // a floor ahead of the UI tier's across a breaking boundary lifts every
     // consumer composing both onto a substrate its UI tier was not compiled for,
     // and nothing in this repository's own build can see it. The rule lives in
-    // FuaranCoResolution.fs (pure, proved offline in ToolUp.Platform.Build.Tests);
-    // its three inputs are committed files, so the gate never fetches:
+    // FuaranOneVersionPerFamily.fs (pure, proved offline in ToolUp.Platform.Build.Tests);
+    // this half's three inputs are committed files, so the gate never fetches:
     //
     // - `Directory.Packages.props` — the pins;
     // - `fuaran-ui-floors.json` — the snapshot of the newest published Fuaran.UI
     //   release's floors, written only by `RefreshFuaranUiFloors`;
     // - `docs/platform/open-core-boundary.md` — the declared leads.
     //
-    // Usage: `dotnet run --project Build.fsproj -- VerifyFuaranCoResolution`
+    // Usage: `dotnet run --project Build.fsproj -- VerifyFuaranOneVersionPerFamily`
     //        `… [--props <file>] [--snapshot <file>] [--boundary <file>]` reads
     //        the named file instead (how the rule is shown red on a planted
-    //        drift without touching the tree). A leg of `VerifyAll` in the fast
-    //        and full lanes.
+    //        drift without touching the tree).
     let fuaranFloorsFile = Path.Combine(__SOURCE_DIRECTORY__, "fuaran-ui-floors.json")
 
     let readFuaranSnapshot (path: string) =
-        match FuaranCoResolution.snapshotOfJson (File.ReadAllText path) with
+        match FuaranOneVersionPerFamily.snapshotOfJson (File.ReadAllText path) with
         | Ok s -> s
         | Error e -> failwithf "%s: %s" path e
 
-    let runVerifyFuaranCoResolution (propsPath: string) (snapshotPath: string) (boundaryPath: string) : int =
+    let runVerifyFuaranFloors (propsPath: string) (snapshotPath: string) (boundaryPath: string) : int =
         let inputs =
             match
-                FuaranCoResolution.pinsOfPackagesProps (File.ReadAllText propsPath),
-                FuaranCoResolution.snapshotOfJson (File.ReadAllText snapshotPath),
-                FuaranCoResolution.leadsOfMarkdown (File.ReadAllText boundaryPath)
+                FuaranOneVersionPerFamily.pinsOfPackagesProps (File.ReadAllText propsPath),
+                FuaranOneVersionPerFamily.snapshotOfJson (File.ReadAllText snapshotPath),
+                FuaranOneVersionPerFamily.leadsOfMarkdown (File.ReadAllText boundaryPath)
             with
             | Ok pins, Ok snapshot, Ok leads -> Ok(pins, snapshot, leads)
             | pins, snapshot, leads ->
@@ -2326,33 +2507,38 @@ let main args =
         match inputs with
         | Error errors ->
             for e in errors do
-                Trace.traceError ("VerifyFuaranCoResolution: " + e)
+                Trace.traceError ("VerifyFuaranOneVersionPerFamily: " + e)
 
             1
         | Ok(pins, snapshot, leads) ->
-            let verdicts = FuaranCoResolution.evaluate pins snapshot leads
+            let verdicts = FuaranOneVersionPerFamily.evaluate pins snapshot leads
             Trace.tracefn ""
-            Trace.tracefn "VerifyFuaranCoResolution: against the published Fuaran.UI %s" snapshot.Release
+            Trace.tracefn "VerifyFuaranOneVersionPerFamily: against the published Fuaran.UI %s" snapshot.Release
 
             for v in verdicts do
-                match FuaranCoResolution.severity v with
-                | FuaranCoResolution.Pass -> Trace.tracefn "  ok      %s" (FuaranCoResolution.describe v)
-                | FuaranCoResolution.Warning -> Trace.traceImportant ("  warning " + FuaranCoResolution.describe v)
-                | FuaranCoResolution.Refusal -> Trace.traceError ("  REFUSED " + FuaranCoResolution.describe v)
+                match FuaranOneVersionPerFamily.severity v with
+                | FuaranOneVersionPerFamily.Pass -> Trace.tracefn "  ok      %s" (FuaranOneVersionPerFamily.describe v)
+                | FuaranOneVersionPerFamily.Warning ->
+                    Trace.traceImportant ("  warning " + FuaranOneVersionPerFamily.describe v)
+                | FuaranOneVersionPerFamily.Refusal ->
+                    Trace.traceError ("  REFUSED " + FuaranOneVersionPerFamily.describe v)
 
-            match FuaranCoResolution.refusals verdicts with
+            match FuaranOneVersionPerFamily.refusals verdicts with
             | [] ->
-                Trace.tracefn "VerifyFuaranCoResolution: OK — every Fuaran floor resolves beside the published UI tier."
+                Trace.tracefn
+                    "VerifyFuaranOneVersionPerFamily: OK — every Fuaran floor resolves beside the published UI tier."
+
                 0
             | refused ->
-                Trace.traceError (sprintf "VerifyFuaranCoResolution: %d refusal(s), named above." refused.Length)
+                Trace.traceError (sprintf "VerifyFuaranOneVersionPerFamily: %d refusal(s), named above." refused.Length)
                 1
 
     // The second rule: every restore graph of every solution project holds each
-    // substrate family at one version, read from the `obj/project.assets.json`
-    // the solution build's restore wrote (verify.ps1 builds before any leg). A
-    // project with no assets file is a refusal, never a skip: the rule cannot
-    // decide a graph it cannot read.
+    // substrate family (a producing repository) at one version, read from the
+    // `obj/project.assets.json` the solution build's restore wrote (verify.ps1
+    // builds before any leg). A project with no assets file, and a Fuaran package
+    // whose producing repository the rule does not record, is a refusal, never a
+    // skip: the rule cannot decide a graph it cannot read or place.
     let runVerifyOneSubstrateVersion (root: string) : int =
         let projects =
             Gate.solutionProjects (File.ReadAllText(Path.Combine(root, "ToolUp.Forge.sln")))
@@ -2367,7 +2553,7 @@ let main args =
                 if not (File.Exists assets) then
                     Error(sprintf "%s: %s does not exist; restore the solution first" name assets)
                 else
-                    match FuaranCoResolution.graphsOfAssets (File.ReadAllText assets) with
+                    match FuaranOneVersionPerFamily.graphsOfAssets (File.ReadAllText assets) with
                     | Error e -> Error(sprintf "%s: %s" assets e)
                     | Ok graphs ->
                         for framework, graph in graphs do
@@ -2377,47 +2563,61 @@ let main args =
                                 else
                                     name
 
-                            for mixed in FuaranCoResolution.mixedFamilies label graph do
+                            for mixed in FuaranOneVersionPerFamily.mixedFamilies label graph do
                                 Ok mixed
+
+                            for line in FuaranOneVersionPerFamily.unplacedInGraph label graph do
+                                Error line
         ]
 
         match findings with
         | [] ->
             Trace.tracefn
-                "VerifyFuaranCoResolution: OK — every restore graph of the %d solution projects holds one version of each of %s."
+                "VerifyFuaranOneVersionPerFamily: OK — every restore graph of the %d solution projects holds one version of each of %s."
                 projects.Length
-                (String.concat " and " FuaranCoResolution.substrateFamilies)
+                (String.concat " and " FuaranOneVersionPerFamily.substrateFamilies)
 
             0
         | found ->
             for f in found do
                 match f with
-                | Ok mixed -> Trace.traceError ("  REFUSED " + FuaranCoResolution.describeMixed mixed)
+                | Ok mixed -> Trace.traceError ("  REFUSED " + FuaranOneVersionPerFamily.describeMixed mixed)
                 | Error e -> Trace.traceError ("  REFUSED " + e)
 
             Trace.traceError (
-                sprintf "VerifyFuaranCoResolution: %d restore graph refusal(s), named above." found.Length
+                sprintf "VerifyFuaranOneVersionPerFamily: %d restore graph refusal(s), named above." found.Length
             )
 
             1
 
-    Target.create "VerifyFuaranCoResolution" (fun _ ->
+    // The one body of the rule, which the `VerifyFuaranOneVersionPerFamily`
+    // target and the gate leg of the same name both run: the floors beside the
+    // published Fuaran.UI, then every restore graph, both halves always, so a
+    // red floor never hides a red graph.
+    let runVerifyFuaranOneVersionPerFamily (propsPath: string) (snapshotPath: string) (boundaryPath: string) : int =
+        let floors = runVerifyFuaranFloors propsPath snapshotPath boundaryPath
+        let graphs = runVerifyOneSubstrateVersion __SOURCE_DIRECTORY__
+        max floors graphs
+
+    let fuaranBoundaryFile =
+        Path.Combine(__SOURCE_DIRECTORY__, "docs", "platform", "open-core-boundary.md")
+
+    let fuaranPropsFile = Path.Combine(__SOURCE_DIRECTORY__, "Directory.Packages.props")
+
+    Target.create "VerifyFuaranOneVersionPerFamily" (fun _ ->
         let file name fallback =
             Flags.value name flags
             |> Option.map Path.GetFullPath
             |> Option.defaultValue fallback
 
-        let floors =
-            runVerifyFuaranCoResolution
-                (file "--props" (Path.Combine(__SOURCE_DIRECTORY__, "Directory.Packages.props")))
+        match
+            runVerifyFuaranOneVersionPerFamily
+                (file "--props" fuaranPropsFile)
                 (file "--snapshot" fuaranFloorsFile)
-                (file "--boundary" (Path.Combine(__SOURCE_DIRECTORY__, "docs", "platform", "open-core-boundary.md")))
-
-        let graphs = runVerifyOneSubstrateVersion __SOURCE_DIRECTORY__
-
-        match max floors graphs with
+                (file "--boundary" fuaranBoundaryFile)
+        with
         | 0 -> ()
-        | code -> failwithf "VerifyFuaranCoResolution: exited %d; the verdicts are printed above." code)
+        | code -> failwithf "VerifyFuaranOneVersionPerFamily: exited %d; the verdicts are printed above." code)
 
     // The snapshot's ONE writer. Reads nuget.org's flat container: the newest
     // released Fuaran.UI, or `--release <v>`, refused when nuget.org does not
@@ -2453,17 +2653,17 @@ let main args =
             | None -> failwithf "RefreshFuaranUiFloors: nuget.org does not list %s." id
 
         let release =
-            match FuaranCoResolution.chooseRelease (Flags.value "--release" flags) (index "Fuaran.UI") with
+            match FuaranOneVersionPerFamily.chooseRelease (Flags.value "--release" flags) (index "Fuaran.UI") with
             | Ok r -> r
             | Error e -> failwith ("RefreshFuaranUiFloors: " + e)
 
         let packages =
-            FuaranCoResolution.uiTierPackages
+            FuaranOneVersionPerFamily.uiTierPackages
             |> List.map (fun id ->
                 let lower = id.ToLowerInvariant()
 
                 match get (sprintf "%s%s/%s/%s.nuspec" registry lower release lower) with
-                | Some nuspec -> id, FuaranCoResolution.floorsOfNuspec nuspec
+                | Some nuspec -> id, FuaranOneVersionPerFamily.floorsOfNuspec nuspec
                 | None ->
                     failwithf
                         "RefreshFuaranUiFloors: %s %s is not published; the tier releases together, so the snapshot is not written."
@@ -2471,12 +2671,12 @@ let main args =
                         release)
             |> Map.ofList
 
-        let snapshot: FuaranCoResolution.UiSnapshot = {
+        let snapshot: FuaranOneVersionPerFamily.UiSnapshot = {
             Release = release
             Packages = packages
         }
 
-        let json = FuaranCoResolution.snapshotToJson snapshot registry
+        let json = FuaranOneVersionPerFamily.snapshotToJson snapshot registry
 
         let previous =
             if File.Exists fuaranFloorsFile then
@@ -2510,12 +2710,12 @@ let main args =
     // landing is. Not in `fast`: it packs sixteen projects and runs a Fable
     // compile, minutes the fast lane exists to save.
     //
-    // Usage: `dotnet run --project Build.fsproj -- VerifyFuaranCoBuild`
+    // Usage: `dotnet run --project Build.fsproj -- VerifyFuaranPublishedConsumerBuild`
     //        `… --ui-version <v>` probes another published Fuaran.UI (default:
     //        the snapshot's release); `… --toolup-version <v>` restores a
     //        PUBLISHED ToolUp release from nuget.org instead of packing the tree
     //        (how a past release is shown red or green).
-    let fuaranCoBuildVersion = "0.0.0-fuarancobuild"
+    let publishedConsumerBuildVersion = "0.0.0-publishedconsumerbuild"
 
     /// Twelve hex digits of this checkout's path: a gate's scratch directory
     /// outside the repository carries it, so two worktrees never share one.
@@ -2526,21 +2726,21 @@ let main args =
         |> System.Convert.ToHexString
         |> _.Substring(0, 12).ToLowerInvariant()
 
-    let fuaranCoBuildRoots = [
+    let publishedConsumerBuildRoots = [
         "src/ToolUp.Facts.Server/ToolUp.Facts.Server.fsproj"
         "src/ToolUp.Facts.Client/ToolUp.Facts.Client.fsproj"
     ]
 
-    let runVerifyFuaranCoBuild (uiVersion: string option) (toolUpVersion: string option) =
+    let runVerifyFuaranPublishedConsumerBuild (uiVersion: string option) (toolUpVersion: string option) =
         let root = __SOURCE_DIRECTORY__
 
         let ui =
             uiVersion |> Option.defaultValue (readFuaranSnapshot fuaranFloorsFile).Release
 
-        let feedDir = Path.Combine(root, "obj", "fuaran-cobuild-feed")
-        let packages = Path.Combine(root, "obj", "fuaran-cobuild-packages")
+        let feedDir = Path.Combine(root, "obj", "fuaran-publishedconsumerbuild-feed")
+        let packages = Path.Combine(root, "obj", "fuaran-publishedconsumerbuild-packages")
 
-        let scratch = Scratch.root ("toolup-fuaran-cobuild-" + checkoutKey)
+        let scratch = Scratch.root ("toolup-fuaran-publishedconsumerbuild-" + checkoutKey)
 
         // The tool resolver cache is machine-wide (`~/.dotnet/toolResolverCache`)
         // and records the path a local tool was restored to. Restored under this
@@ -2574,10 +2774,13 @@ let main args =
             let output = result.StdOut + result.StdErr
             printfn "%s" output
 
-            if result.ExitCode <> 0 && FuaranCoResolution.CoBuild.isSubstrateMismatch output then
+            if
+                result.ExitCode <> 0
+                && FuaranOneVersionPerFamily.PublishedConsumerBuild.isSubstrateMismatch output
+            then
                 Trace.traceError (
                     sprintf
-                        "VerifyFuaranCoBuild: the FS0193 class — the fact tier at %s beside the published Fuaran.UI %s resolves a Fuaran substrate one side was not compiled against."
+                        "VerifyFuaranPublishedConsumerBuild: the FS0193 class — the fact tier at %s beside the published Fuaran.UI %s resolves a Fuaran substrate one side was not compiled against."
                         (toolUpVersion |> Option.defaultValue "this tree")
                         ui
                 )
@@ -2611,7 +2814,7 @@ let main args =
                                         let rel = inc.Value.Replace('\\', Path.DirectorySeparatorChar)
                                         walk (Path.GetFullPath(Path.Combine(Path.GetDirectoryName proj, rel)))
 
-                    for r in fuaranCoBuildRoots do
+                    for r in publishedConsumerBuildRoots do
                         walk (Path.GetFullPath(Path.Combine(root, r)))
 
                     List.ofSeq seen
@@ -2619,27 +2822,42 @@ let main args =
                 Shell.deleteDir feedDir
                 Directory.ensure feedDir
 
-                for proj in closure do
-                    Trace.tracefn
-                        "▶ VerifyFuaranCoBuild: packing %s @ %s"
-                        (Path.GetRelativePath(root, proj))
-                        fuaranCoBuildVersion
+                // The closure is built ONCE, from its two roots, as `dotnet pack`
+                // would build it (Release, the throwaway version, the source
+                // revision a pack stamps); each pack then packages that build
+                // (`--no-build`) instead of re-walking the closure per project.
+                // Its output is a directory of this leg's own, so the version
+                // it stamps never reaches the build the other legs read.
+                let stamped = [
+                    "-c"
+                    "Release"
+                    sprintf "-p:Version=%s" publishedConsumerBuildVersion
+                    "--artifacts-path"
+                    Path.Combine(root, "obj", "fuaran-publishedconsumerbuild-build")
+                    "--nologo"
+                ]
 
-                    Proc.exec
-                        "dotnet"
-                        [
-                            "pack"
-                            proj
-                            sprintf "-p:Version=%s" fuaranCoBuildVersion
-                            "-o"
-                            feedDir
-                            "--nologo"
-                        ]
-                        root
+                for proj in publishedConsumerBuildRoots do
+                    Trace.tracefn
+                        "▶ VerifyFuaranPublishedConsumerBuild: building %s @ %s (Release)"
+                        proj
+                        publishedConsumerBuildVersion
+
+                    Proc.exec "dotnet" ([ "build"; proj; "-p:StampSourceRevision=true" ] @ stamped) root
                     |> Proc.ensure
                     |> ignore
 
-                fuaranCoBuildVersion
+                for proj in closure do
+                    Trace.tracefn
+                        "▶ VerifyFuaranPublishedConsumerBuild: packing %s @ %s"
+                        (Path.GetRelativePath(root, proj))
+                        publishedConsumerBuildVersion
+
+                    Proc.exec "dotnet" ([ "pack"; proj; "--no-build"; "-o"; feedDir ] @ stamped) root
+                    |> Proc.ensure
+                    |> ignore
+
+                publishedConsumerBuildVersion
 
         // Evict the throwaway version only; the folder is this checkout's own.
         Directory.ensure packages
@@ -2666,41 +2884,50 @@ let main args =
             use doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText manifest)
             doc.RootElement.GetProperty("tools").GetProperty("fable").GetProperty("version").GetString()
 
-        File.WriteAllText(Path.Combine(scratch, "nuget.config"), FuaranCoResolution.CoBuild.nugetConfig ownFeed)
-
         File.WriteAllText(
-            Path.Combine(serverDir, "CoBuild.Server.fsproj"),
-            FuaranCoResolution.CoBuild.serverProject toolUp ui
+            Path.Combine(scratch, "nuget.config"),
+            FuaranOneVersionPerFamily.PublishedConsumerBuild.nugetConfig ownFeed
         )
 
-        File.WriteAllText(Path.Combine(serverDir, "Program.fs"), FuaranCoResolution.CoBuild.serverSource)
-
         File.WriteAllText(
-            Path.Combine(clientDir, "CoBuild.Client.fsproj"),
-            FuaranCoResolution.CoBuild.clientProject toolUp ui
+            Path.Combine(serverDir, "PublishedConsumerBuild.Server.fsproj"),
+            FuaranOneVersionPerFamily.PublishedConsumerBuild.serverProject toolUp ui
         )
 
-        File.WriteAllText(Path.Combine(clientDir, "App.fs"), FuaranCoResolution.CoBuild.clientSource)
+        File.WriteAllText(
+            Path.Combine(serverDir, "Program.fs"),
+            FuaranOneVersionPerFamily.PublishedConsumerBuild.serverSource
+        )
+
+        File.WriteAllText(
+            Path.Combine(clientDir, "PublishedConsumerBuild.Client.fsproj"),
+            FuaranOneVersionPerFamily.PublishedConsumerBuild.clientProject toolUp ui
+        )
+
+        File.WriteAllText(
+            Path.Combine(clientDir, "App.fs"),
+            FuaranOneVersionPerFamily.PublishedConsumerBuild.clientSource
+        )
 
         File.WriteAllText(
             Path.Combine(clientDir, ".config", "dotnet-tools.json"),
-            FuaranCoResolution.CoBuild.toolManifest fableVersion
+            FuaranOneVersionPerFamily.PublishedConsumerBuild.toolManifest fableVersion
         )
 
         Trace.tracefn
-            "▶ VerifyFuaranCoBuild: the fact tier at %s beside the published Fuaran.UI %s, in %s"
+            "▶ VerifyFuaranPublishedConsumerBuild: the fact tier at %s beside the published Fuaran.UI %s, in %s"
             toolUp
             ui
             scratch
 
         try
-            Aggregate.runAll "VerifyFuaranCoBuild" "co-build leg" [
+            Aggregate.runAll "VerifyFuaranPublishedConsumerBuild" "co-build leg" [
                 Aggregate.leg "server: restore and build on .NET" (fun () ->
                     match run serverDir "dotnet" [ "restore"; "--nologo" ] with
                     | 0 -> run serverDir "dotnet" [ "build"; "--no-restore"; "--nologo"; "-v:q" ]
                     | code -> code)
                 Aggregate.leg "server: render and encode a page" (fun () ->
-                    run serverDir "dotnet" [ FuaranCoResolution.CoBuild.serverAssembly ])
+                    run serverDir "dotnet" [ FuaranOneVersionPerFamily.PublishedConsumerBuild.serverAssembly ])
                 Aggregate.leg "client: restore and build on .NET" (fun () ->
                     match run clientDir "dotnet" [ "restore"; "--nologo" ] with
                     | 0 -> run clientDir "dotnet" [ "build"; "--no-restore"; "--nologo"; "-v:q" ]
@@ -2727,15 +2954,15 @@ let main args =
         finally
             Shell.deleteDir scratch
 
-    Target.create "VerifyFuaranCoBuild" (fun _ ->
-        runVerifyFuaranCoBuild (Flags.value "--ui-version" flags) (Flags.value "--toolup-version" flags))
+    Target.create "VerifyFuaranPublishedConsumerBuild" (fun _ ->
+        runVerifyFuaranPublishedConsumerBuild (Flags.value "--ui-version" flags) (Flags.value "--toolup-version" flags))
 
     // The Fuaran reference scan: every Fuaran package the pins resolve, each
     // type and member reference its assemblies make into a Fuaran assembly
     // resolved against the Fuaran assemblies the graph resolves. A pinned
     // package built on an older substrate compiles beside a newer one and
     // fails only when it runs; this refuses it at the gate, naming the
-    // reference. The rule is FuaranReferenceScan.fs (pure, proved offline in
+    // reference. The rule is FuaranRuntimeBinding.fs (pure, proved offline in
     // ToolUp.Platform.Build.Tests); this target restores and reads.
     //
     // A scratch project outside the repository references every Fuaran pin of
@@ -2744,12 +2971,12 @@ let main args =
     // the graph a consumer composing the pins resolves. Every Fuaran package in
     // that graph is scanned, pinned or transitive, and gets one verdict line.
     //
-    // Usage: `dotnet run --project Build.fsproj -- VerifyFuaranReferences`
+    // Usage: `dotnet run --project Build.fsproj -- VerifyFuaranRuntimeBinding`
     //        `… Fuaran.DB=0.2.0 Fuaran.Core.*=0.45.0` scans the named packages
     //        instead of the pins, with every package of a `Family.*` the first
     //        restore resolves re-pinned at that version (how a break is shown
     //        red without moving a pin). A leg of `VerifyAll` in the full lane.
-    let runVerifyFuaranReferences (args: string list) : int =
+    let runVerifyFuaranRuntimeBinding (args: string list) : int =
         let root = __SOURCE_DIRECTORY__
         let packages = Path.Combine(root, "obj", "fuaran-references-packages")
         let scratch = Scratch.root ("toolup-fuaran-references-" + checkoutKey)
@@ -2757,20 +2984,25 @@ let main args =
         let request =
             match args with
             | [] ->
-                FuaranCoResolution.pinsOfPackagesProps (
+                FuaranOneVersionPerFamily.pinsOfPackagesProps (
                     File.ReadAllText(Path.Combine(root, "Directory.Packages.props"))
                 )
                 |> Result.map (fun pins -> {
-                    FuaranReferenceScan.Packages = pins
-                    FuaranReferenceScan.Lifts = []
+                    FuaranRuntimeBinding.Packages = pins
+                    FuaranRuntimeBinding.Lifts = []
                 })
-            | args -> FuaranReferenceScan.requestOf args
+            | args -> FuaranRuntimeBinding.requestOf args
 
-        let restore (refs: FuaranCoResolution.Pin list) =
+        let restore (refs: FuaranOneVersionPerFamily.Pin list) =
             Shell.deleteDir scratch
             Directory.ensure scratch
-            File.WriteAllText(Path.Combine(scratch, "nuget.config"), FuaranCoResolution.CoBuild.nugetConfig None)
-            File.WriteAllText(Path.Combine(scratch, "Scan.fsproj"), FuaranReferenceScan.restoreProject refs)
+
+            File.WriteAllText(
+                Path.Combine(scratch, "nuget.config"),
+                FuaranOneVersionPerFamily.PublishedConsumerBuild.nugetConfig None
+            )
+
+            File.WriteAllText(Path.Combine(scratch, "Scan.fsproj"), FuaranRuntimeBinding.restoreProject refs)
 
             let result =
                 Proc.execWith
@@ -2790,7 +3022,7 @@ let main args =
                     sprintf "the restore of %d package(s) failed (exit %d), printed above" refs.Length result.ExitCode
                 )
             else
-                FuaranReferenceScan.packagesOfAssets
+                FuaranRuntimeBinding.packagesOfAssets
                     "net10.0"
                     (File.ReadAllText(Path.Combine(scratch, "obj", "project.assets.json")))
 
@@ -2803,20 +3035,20 @@ let main args =
                     if List.isEmpty request.Lifts then
                         Ok(folder, first)
                     else
-                        restore (FuaranReferenceScan.lifted request first)))
+                        restore (FuaranRuntimeBinding.lifted request first)))
 
         try
             match resolved with
             | Error why ->
-                Trace.traceError ("VerifyFuaranReferences: " + why)
+                Trace.traceError ("VerifyFuaranRuntimeBinding: " + why)
                 1
             | Ok(folder, resolved) ->
                 let fuaran =
                     resolved
-                    |> List.filter (fun p -> (FuaranCoResolution.familyOf p.Id).IsSome)
+                    |> List.filter (fun p -> FuaranOneVersionPerFamily.isFuaranId p.Id)
                     |> List.sortBy _.Id
 
-                let dir (p: FuaranReferenceScan.ResolvedPackage) = Path.Combine(folder, p.Path)
+                let dir (p: FuaranRuntimeBinding.ResolvedPackage) = Path.Combine(folder, p.Path)
 
                 let images = [
                     for p in fuaran do
@@ -2826,26 +3058,26 @@ let main args =
 
                 let owners =
                     images
-                    |> List.map (fun (p, bytes) -> FuaranReferenceScan.assemblyNameOf bytes, p)
+                    |> List.map (fun (p, bytes) -> FuaranRuntimeBinding.assemblyNameOf bytes, p)
                     |> Map.ofList
 
-                let ix = FuaranReferenceScan.index (images |> List.map snd)
+                let ix = FuaranRuntimeBinding.index (images |> List.map snd)
 
                 let verdicts = [
                     for p in fuaran do
                         let nuspec = Path.Combine(dir p, p.Id.ToLowerInvariant() + ".nuspec")
 
-                        let verdict: FuaranReferenceScan.PackageVerdict = {
+                        let verdict: FuaranRuntimeBinding.PackageVerdict = {
                             Package = p
                             BuiltOn =
                                 if File.Exists nuspec then
-                                    FuaranCoResolution.floorsOfNuspec (File.ReadAllText nuspec)
+                                    FuaranOneVersionPerFamily.floorsOfNuspec (File.ReadAllText nuspec)
                                 else
                                     Map.empty
                             Reports = [
                                 for owner, bytes in images do
                                     if owner = p then
-                                        FuaranReferenceScan.scan ix FuaranReferenceScan.isFuaranAssembly bytes
+                                        FuaranRuntimeBinding.scan ix FuaranRuntimeBinding.isFuaranAssembly bytes
                             ]
                         }
 
@@ -2855,34 +3087,36 @@ let main args =
                 Trace.tracefn ""
 
                 Trace.tracefn
-                    "VerifyFuaranReferences: %d Fuaran package(s) resolved, %d assembly(ies) indexed"
+                    "VerifyFuaranRuntimeBinding: %d Fuaran package(s) resolved, %d assembly(ies) indexed"
                     fuaran.Length
                     images.Length
 
                 for v in verdicts do
-                    if FuaranReferenceScan.isRefused v then
-                        Trace.traceError ("  REFUSED " + FuaranReferenceScan.describeVerdict v)
+                    if FuaranRuntimeBinding.isRefused v then
+                        Trace.traceError ("  REFUSED " + FuaranRuntimeBinding.describeVerdict v)
 
                         for r in v.Reports do
                             for f in r.Findings do
-                                Trace.traceError ("          " + FuaranReferenceScan.describeFinding owners.TryFind v f)
+                                Trace.traceError (
+                                    "          " + FuaranRuntimeBinding.describeFinding owners.TryFind v f
+                                )
                     else
-                        Trace.tracefn "  ok      %s" (FuaranReferenceScan.describeVerdict v)
+                        Trace.tracefn "  ok      %s" (FuaranRuntimeBinding.describeVerdict v)
 
                     for r in v.Reports do
                         for u in r.Unverified do
                             Trace.tracefn "          unverified: %s: %s" r.Assembly u
 
-                match verdicts |> List.filter FuaranReferenceScan.isRefused with
+                match verdicts |> List.filter FuaranRuntimeBinding.isRefused with
                 | [] ->
                     Trace.tracefn
-                        "VerifyFuaranReferences: OK — every Fuaran reference of every resolved Fuaran package binds."
+                        "VerifyFuaranRuntimeBinding: OK — every Fuaran reference of every resolved Fuaran package binds."
 
                     0
                 | refused ->
                     Trace.traceError (
                         sprintf
-                            "VerifyFuaranReferences: %d package(s) refused, named above: each would fail at run time on the reference shown."
+                            "VerifyFuaranRuntimeBinding: %d package(s) refused, named above: each would fail at run time on the reference shown."
                             refused.Length
                     )
 
@@ -2890,10 +3124,10 @@ let main args =
         finally
             Shell.deleteDir scratch
 
-    Target.create "VerifyFuaranReferences" (fun _ ->
-        match runVerifyFuaranReferences flags.Positionals with
+    Target.create "VerifyFuaranRuntimeBinding" (fun _ ->
+        match runVerifyFuaranRuntimeBinding flags.Positionals with
         | 0 -> ()
-        | code -> failwithf "VerifyFuaranReferences: exited %d; the verdicts are printed above." code)
+        | code -> failwithf "VerifyFuaranRuntimeBinding: exited %d; the verdicts are printed above." code)
 
     // The ToolUp.Sdk meta-manifest, emitted from the tree.
     //
@@ -3155,7 +3389,7 @@ let main args =
     //
     // ── Why the target owns the mechanism ────────────────────────────
     //
-    // The `VerifyFable` precedent, stated twice in `checks.yml`: the
+    // The `VerifyClientTier` precedent, stated twice in `checks.yml`: the
     // workflow job is a thin `dotnet run`, so CI and a developer
     // necessarily run the same thing. Here it also protects the gate's
     // one load-bearing property — that the probe is scaffolded OUTSIDE
@@ -3398,7 +3632,7 @@ let main args =
         runCheckedIn "transpile the packed fable/ sources" "dotnet" [ "fable"; "-o"; "output"; "--noCache" ] fableDir
 
         // Fable exits 0 having written nothing if it matched no sources,
-        // the same vacuous-green shape `VerifyFable` guards with its TAP
+        // the same vacuous-green shape `VerifyClientTier` guards with its TAP
         // counts and `VerifyDocSnippets` with its extraction floor.
         let emitted =
             let outputDir = Path.Combine(fableDir, "output")
@@ -3718,7 +3952,6 @@ let main args =
     let mergeDrivers = [
         "toolup-members", "members", "ToolUp members-baseline three-way merge"
         "toolup-coverage", "coverage", "ToolUp coverage-baseline three-way merge"
-        "toolup-draftnote", "draftnote", "ToolUp append-only draft-note merge"
     ]
 
     /// The two absolute paths a registered command names: the quoted shell
@@ -3841,7 +4074,7 @@ let main args =
                 Trace.tracefn "  merge.%s.driver = %s" name command
 
             Trace.tracefn
-                "▶ Setup: the merge drivers are registered in this clone, to the primary checkout's script. Two branches that each ADD disjoint public members, or each append a draft-note line, now merge without a hand resolution; a disagreement no three-way rule can decide is still left as a conflict for a human.")
+                "▶ Setup: the merge drivers are registered in this clone, to the primary checkout's script. Two branches that each ADD disjoint public members now merge without a hand resolution; a disagreement no three-way rule can decide is still left as a conflict for a human.")
 
     // Warn-only: an unregistered driver is a clone's choice (git falls back
     // to its text merge), but one registered to a missing path turns every
@@ -4228,6 +4461,13 @@ let main args =
     // scorecard's stability row and the bump check read. It is for
     // reading ahead of a release; nothing commits it.
     //
+    // Each change writes its release note as a file of its own under
+    // `release-notes/`. A section lists the notes its interval added, read at
+    // the tag, so the render does not depend on the files still being in the
+    // working tree. The default therefore also removes the notes the newest
+    // tag carried, now folded into its section, and `--check` is red while
+    // one of them is still there; `--draft` lists the rest.
+    //
     // The diff per interval is the one VerifySemVerBump takes at a
     // release, read the same way: `git diff --name-only` between the two
     // tags names the baselines that MOVED, and only those are read on
@@ -4254,11 +4494,14 @@ let main args =
         // Release candidates are not releases here: each
         // parses to the version it is a candidate for, so it would render
         // a second `## [1.0.0]` claiming a release that has not happened.
-        // The stable section covers the whole interval they soaked in.
+        // The stable section covers the whole interval they soaked in. A
+        // withdrawn tag (`Changelog.withdrawnTags`) is not a release either:
+        // its interval is the next tag's.
         let tags =
             ReleaseChannel.Tags.released root
             |> List.filter (SemVerBump.isPrerelease >> not)
             |> SemVerBump.releaseTags
+            |> Changelog.publishedTags Changelog.withdrawnTags
             |> List.sortWith (fun (_, a) (_, b) -> SemVerBump.Version.compare a b)
 
         let dateOf (tag: string) =
@@ -4277,6 +4520,38 @@ let main args =
             |> Lines.ofOutput
             |> List.filter (fun p -> p.EndsWith ".md")
             |> Set.ofList
+
+        // The release notes among `paths`, each read by `readNote`. A file that
+        // is not a note stops the target: a section must not lose one silently.
+        let notesAmong (paths: string list) (readNote: string -> string) =
+            let notes =
+                paths
+                |> List.filter Changelog.isReleaseNote
+                |> List.map (fun p -> Changelog.parseReleaseNote p (readNote p))
+
+            match
+                notes
+                |> List.choose (function
+                    | Error e -> Some e
+                    | Ok _ -> None)
+            with
+            | [] -> notes |> List.choose Result.toOption
+            | malformed -> failwithf "Changelog: %s" (String.concat "; " malformed)
+
+        let notesAt (rev: string) =
+            notesAmong
+                (Git.read root [ "ls-tree"; "-r"; "--name-only"; rev; "--"; Changelog.ReleaseNotesFolder ]
+                 |> Lines.ofOutput)
+                (fun p -> Git.read root [ "show"; sprintf "%s:%s" rev p ])
+
+        let workingNotes () =
+            let folder = Path.Combine(root, Changelog.ReleaseNotesFolder)
+
+            notesAmong
+                (Directory.GetFiles folder
+                 |> Array.map (fun p -> Changelog.ReleaseNotesFolder + "/" + Path.GetFileName p)
+                 |> List.ofArray)
+                (fun p -> File.ReadAllText(Path.Combine(root, p)))
 
         // The migration docs a section may LINK are the ones in the
         // working tree — a doc a tag carried and a later commit deleted
@@ -4371,13 +4646,17 @@ let main args =
                     Changelog.Since = since
                     Changelog.Surface = surface
                     Changelog.MigrationDocs = docs
+                    Changelog.Notes =
+                        Changelog.releaseNotesAdded
+                            (since |> Option.map notesAt |> Option.defaultValue [])
+                            (notesAt tag)
                     Changelog.Groups = groupLinesAt tag
                 })
 
         // ── the draft: the declared version since the newest tag ──
         //
-        // `None` when there is no tag yet, or nothing moved since the
-        // newest one. Read only by `--draft`: the tracked file never
+        // `None` when there is no tag yet, or nothing moved and no note was
+        // written since the newest one. Read only by `--draft`: the tracked file never
         // carries it.
         let draft () =
             match List.tryLast tags with
@@ -4404,7 +4683,9 @@ let main args =
                         workingDocs
                         docsIntroduced
 
-                if List.isEmpty changed && Set.isEmpty docsIntroduced then
+                let notes = Changelog.releaseNotesAdded (notesAt newest) (workingNotes ())
+
+                if List.isEmpty changed && Set.isEmpty docsIntroduced && List.isEmpty notes then
                     None
                 else
                     let surface =
@@ -4428,6 +4709,7 @@ let main args =
                         Changelog.Since = Some newest
                         Changelog.Surface = surface
                         Changelog.MigrationDocs = docs
+                        Changelog.Notes = notes
                         Changelog.Groups =
                             match SdkManifest.loadVersionGroups root with
                             | Ok groups ->
@@ -4463,7 +4745,21 @@ let main args =
             let render =
                 "it is rendered on the release tag (the publish run's `changelog` artefact), or locally with `git fetch --tags` then `dotnet run --project Build.fsproj -- Changelog`; commit CHANGELOG.md"
 
+            // The working tree's notes a released section already holds.
+            let folded =
+                match List.tryLast tags with
+                | None -> []
+                | Some(newest, _) ->
+                    let released = notesAt newest
+                    workingNotes () |> List.filter (fun n -> List.contains n released)
+
             match checkOnly, existing with
+            | true, Some current when current = document && not (List.isEmpty folded) ->
+                failwithf
+                    "Changelog --check: CHANGELOG.md is current, and %d release note(s) it already holds are still in `%s/` (%s) — `dotnet run --project Build.fsproj -- Changelog` removes them; commit the removal with it."
+                    folded.Length
+                    Changelog.ReleaseNotesFolder
+                    (folded |> List.map _.Path |> String.concat ", ")
             | true, Some current when current = document ->
                 Trace.tracefn "▶ Changelog --check: CHANGELOG.md is current (%d release(s))." releases.Length
             | true, Some _ ->
@@ -4471,14 +4767,19 @@ let main args =
                     "Changelog --check: CHANGELOG.md is not the released render of this tree — %s. A section headed `unreleased` in it is the pre-release-render form; the render drops it."
                     render
             | true, None -> failwithf "Changelog --check: CHANGELOG.md is absent — %s." render
-            | false, Some current when current = document ->
-                Trace.tracefn "▶ Changelog: CHANGELOG.md unchanged (%d release(s))." releases.Length
             | false, _ ->
-                File.WriteAllText(outPath, document)
+                if existing <> Some document then
+                    File.WriteAllText(outPath, document)
+
+                for n in folded do
+                    File.Delete(Path.Combine(root, n.Path))
 
                 Trace.tracefn
-                    "▶ Changelog: CHANGELOG.md rendered (%d release(s)). Commit it with the release; `-- Changelog --draft` prints the unreleased section."
-                    releases.Length)
+                    "▶ Changelog: CHANGELOG.md %s (%d release(s)), and %d folded release note(s) removed from `%s/`. Commit both with the release; `-- Changelog --draft` prints the unreleased section."
+                    (if existing = Some document then "unchanged" else "rendered")
+                    releases.Length
+                    folded.Length
+                    Changelog.ReleaseNotesFolder)
 
     // ── The release-candidate channel and its soak gate ──
     //
@@ -4858,13 +5159,30 @@ let main args =
 
             let costs = Census.readSummary (File.ReadAllText log)
 
+            // `projectGraph` counts the sources a project names; a project that
+            // finds its sources by glob is counted over the ones it reaches.
+            let withGlobs (project: string, references: string list, lines: int) =
+                let read (relative: string) =
+                    Some(File.ReadAllText(Path.Combine(root, relative)))
+
+                match TestLane.Selection.projectFile read project with
+                | Some p when not p.CompileGlobs.IsEmpty ->
+                    project,
+                    references,
+                    TestLane.Selection.sourcesOf (TestLane.Selection.filesUnder root) p
+                    |> List.sumBy (fun f -> Seq.length (File.ReadLines(Path.Combine(root, f))))
+                | _ -> project, references, lines
+
             let census = {
                 TreeSha = (Git.read root [ "rev-parse"; "HEAD" ]).Trim()
                 Machine = Census.machine ()
                 MeasuredAt = System.DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
                 WallSeconds = result.Elapsed.TotalSeconds
                 Command = "dotnet " + String.concat " " (Census.buildArgs solution "<log>")
-                Projects = Census.assemble root costs (Census.projectGraph root (Gate.solutionProjects solutionText))
+                Projects =
+                    Census.projectGraph root (Gate.solutionProjects solutionText)
+                    |> List.map withGlobs
+                    |> Census.assemble root costs
             }
 
             File.WriteAllText(censusPath, Census.render census)
@@ -4882,10 +5200,10 @@ let main args =
     // `VerifyAll` folds the selected `Local` rows and names the rest in its
     // trailer. A new gate is a row in GateManifest.fs and one binding here.
     let bodies: GateManifest.Bodies = {
-        // The temp hygiene check rides the GateReconcile leg: the first leg
-        // after the packs, in every lane, and the gate's other "the run
-        // reconciles with the tree" check. Each check's verdict leads with
-        // its own name, so the row's failure says which of the two failed.
+        // The temp hygiene check rides the GateReconcile leg, which runs after
+        // every leg that ran beside another, in every lane, and is the gate's
+        // other "the run reconciles with the tree" check. Each check's verdict
+        // leads with its own name, so the row's failure says which failed.
         GateReconcile =
             fun () ->
                 match runGateReconcile (), runTempHygiene () with
@@ -4893,17 +5211,17 @@ let main args =
                 | Verdict.Fail a, _
                 | _, Verdict.Fail a -> Verdict.Fail a
                 | reconciled, _ -> reconciled
-        Fable =
+        ClientTier =
             fun () ->
-                Trace.tracefn "▶ VerifyAll: Fable (src/ToolUp.AI.Client.Tests, via the VerifyFable recipe)"
-                runVerifyFable ()
+                Trace.tracefn "▶ VerifyAll: ClientTier (src/ToolUp.AI.Client.Tests, via the VerifyClientTier recipe)"
+                runVerifyClientTier ()
         Samples =
             fun () ->
                 Trace.tracefn "▶ VerifyAll: Samples (samples/, via the VerifySamples recipe)"
                 Gate.verdictOf runVerifySamples
         Analyzers =
             fun () ->
-                Trace.tracefn "▶ VerifyAll: Analyzers (TUA rules over src/, via the RemotingAnalyzers pack)"
+                Trace.tracefn "▶ VerifyAll: Analyzers (TUA rules over src/, via the Remoting.Analyzers pack)"
                 Gate.verdictOfExit (runVerifyAnalyzers ())
         ScopeLiterals =
             fun () ->
@@ -4920,40 +5238,39 @@ let main args =
                     "▶ VerifyAll: ServiceConfigFold (the closure-fold's one home, via VerifyServiceConfigFold)"
 
                 Gate.verdictOfExit (runVerifyServiceConfigFold __SOURCE_DIRECTORY__)
-        NavRoleFinding =
+        DeprecatedNavGroupFallback =
             fun () ->
-                Trace.tracefn "▶ VerifyAll: NavRoleFinding (modules gated by the group-name fallback)"
-                NavRoleFinding.leg (Trace.tracefn "%s") __SOURCE_DIRECTORY__
-        FuaranCoResolution =
+                Trace.tracefn "▶ VerifyAll: DeprecatedNavGroupFallback (modules gated by the group-name fallback)"
+                DeprecatedNavGroupFallback.leg (Trace.tracefn "%s") __SOURCE_DIRECTORY__
+        FuaranOneVersionPerFamily =
             fun () ->
-                Trace.tracefn "▶ VerifyAll: FuaranCoResolution (Fuaran floors beside the published Fuaran.UI)"
+                Trace.tracefn
+                    "▶ VerifyAll: FuaranOneVersionPerFamily (Fuaran floors beside the published Fuaran.UI, and one substrate version per restore graph, via VerifyFuaranOneVersionPerFamily)"
 
                 Gate.verdictOfExit (
-                    runVerifyFuaranCoResolution
-                        (Path.Combine(__SOURCE_DIRECTORY__, "Directory.Packages.props"))
-                        fuaranFloorsFile
-                        (Path.Combine(__SOURCE_DIRECTORY__, "docs", "platform", "open-core-boundary.md"))
+                    runVerifyFuaranOneVersionPerFamily fuaranPropsFile fuaranFloorsFile fuaranBoundaryFile
                 )
-        FuaranCoBuild =
+        FuaranPublishedConsumerBuild =
             fun () ->
                 Trace.tracefn
-                    "▶ VerifyAll: FuaranCoBuild (the fact tier beside the published Fuaran.UI, via VerifyFuaranCoBuild)"
+                    "▶ VerifyAll: FuaranPublishedConsumerBuild (the fact tier beside the published Fuaran.UI, via VerifyFuaranPublishedConsumerBuild)"
 
-                Gate.verdictOf (fun () -> runVerifyFuaranCoBuild None None)
-        FuaranReferences =
+                Gate.verdictOf (fun () -> runVerifyFuaranPublishedConsumerBuild None None)
+        FuaranRuntimeBinding =
             fun () ->
                 Trace.tracefn
-                    "▶ VerifyAll: FuaranReferences (every resolved Fuaran package's references, via VerifyFuaranReferences)"
+                    "▶ VerifyAll: FuaranRuntimeBinding (every resolved Fuaran package's references, via VerifyFuaranRuntimeBinding)"
 
-                Gate.verdictOfExit (runVerifyFuaranReferences [])
+                Gate.verdictOfExit (runVerifyFuaranRuntimeBinding [])
         MergeDrivers = runMergeDrivers
-        WireFable = fun () -> runWireFable "src/ToolUp.AI.Wire.Fable.Tests" "output/Program.js" "WireFable"
-        WireConformanceFable =
+        AIWireFable = fun () -> runWireFable "src/ToolUp.AI.Wire.Fable.Tests" "output/Program.js" "AI.Wire.Fable"
+        AIWireConformanceFable =
             fun () ->
-                runWireFable "src/ToolUp.AI.Wire.Conformance/Fable" "output/ProgramFable.js" "WireConformanceFable"
+                runWireFable "src/ToolUp.AI.Wire.Conformance/Fable" "output/ProgramFable.js" "AI.Wire.Conformance.Fable"
         DocSnippets = runVerifyDocSnippets
         SourceCitations = runVerifySourceCitations
-        UploadResults = runVerifyUploadResults
+        BlobResultsChecked = runVerifyBlobResultsChecked
+        RawControlBytes = runVerifyRawControlBytes
         Templates = fun () -> Gate.verdictOf runVerifyTemplates
         PackagedModuleTemplate =
             fun () -> Gate.verdictOf (fun () -> TemplateGate.run TemplateGatePackages.verifyPackagedModuleTemplate)
@@ -4968,34 +5285,29 @@ let main args =
     let manifest = GateManifest.rows bodies
 
     for row in manifest do
-        // The `affected` lane transpiles the client tier only when the diff
-        // reached it: a leg skipped on a guess is the direction that ships
-        // a broken client tier, so with no manifest to say, it runs.
-        let row =
-            let graphSkipped =
-                match affectedManifest with
-                | Some m when not m.Forced ->
-                    m.Graph
-                    |> Option.exists (fun g -> g.Skipped |> List.exists (fun (pack, _) -> pack = row.Name))
-                | _ -> false
+        Gate.register verifyLane { row with Lanes = effectiveLanes row }
 
-            // The graph source names the packs no changed path reaches: they
-            // run nothing under the lane that selected them.
-            if (row.Name = "Fable" && not affectedClientTierMoved) || graphSkipped then
-                {
-                    row with
-                        Lanes = Set.remove TestLane.Lane.Affected row.Lanes
-                }
-            else
-                row
+    for subset, rowNames in GateManifest.verifyAllSubsets manifest do
+        Gate.registerSubset subset rowNames
 
-        Gate.register verifyLane row
+    for declared in GateManifest.shardedRows do
+        Gate.registerShards declared.Row (GateManifest.shardingIn verifyLane declared)
+
+    // A body row that runs beside others is this driver again, running the one
+    // row: `Gate --run` below, which writes the verdict where it is asked to.
+    let driver = System.Reflection.Assembly.GetExecutingAssembly().Location
+
+    for declared in GateManifest.bodyRows do
+        Gate.registerBody declared ("dotnet", [ driver; "Gate"; "--run"; declared.Row ])
+
+    for row, trees in GateManifest.treeWalkers do
+        Gate.registerWalks row trees
 
     // The manifest's renders, checked or written, and one row run alone.
     //
     //   dotnet run -- Gate                refuse a render that drifted
-    //   dotnet run -- Gate --render       write EXPECTED_PACKS into checks.yml,
-    //                                     the CI table into CLAUDE.md and the
+    //   dotnet run -- Gate --render       write EXPECTED_PACKS and the shard
+    //                                     matrices into checks.yml, the CI table into CLAUDE.md and the
     //                                     record of what the gate reads into
     //                                     gate-reads.json
     //   dotnet run -- Gate --run <row>    run one row (build what it names,
@@ -5040,20 +5352,39 @@ let main args =
                     |> ignore
 
                     TestPackHost.runPack [] [] (TestPack.create row.Name project)
-                | LegKind.Body run -> run ()
+                | LegKind.Body run ->
+                    try
+                        run ()
+                    with ex ->
+                        Verdict.Fail("raised: " + ex.Message)
                 | LegKind.Script path ->
                     Gate.verdictOfExit (Proc.exec "pwsh" [ "-NoProfile"; "-File"; path ] root).ExitCode
+
+            match System.Environment.GetEnvironmentVariable Gate.VerdictVariableName with
+            | null
+            | "" -> ()
+            | answer -> File.WriteAllText(answer, Gate.renderVerdict verdict)
 
             Trace.tracefn "Gate --run %s: %s" row.Name (Gate.statusToken (judged row.Name verdict))
             ensure row.Name verdict
         | None ->
-            let floor = Gate.ciFloor GateManifest.VerifyAllJob manifest
+            let floors = GateManifest.verifyAllJobFloors manifest
+            let totalFloor = floors |> List.sumBy snd
+
+            let floorSummary =
+                floors |> List.map (fun (job, n) -> sprintf "%s=%d" job n) |> String.concat ", "
+
             let checksText = File.ReadAllText checksPath
             let claudeText = File.ReadAllText claudePath
             let table = GateManifest.ciTable (GateManifest.jobIds checksText) manifest
 
             if Flags.has "--render" flags then
-                File.WriteAllText(checksPath, GateManifest.renderExpectedPacks floor checksText)
+                File.WriteAllText(
+                    checksPath,
+                    checksText
+                    |> GateManifest.renderJobExpectedPacks floors
+                    |> GateManifest.renderJobShards (GateManifest.shardedJobs manifest)
+                )
 
                 match GateManifest.spliceRegion GateManifest.CiTableBegin GateManifest.CiTableEnd table claudeText with
                 | Some text -> File.WriteAllText(claudePath, text)
@@ -5063,21 +5394,33 @@ let main args =
                 File.WriteAllText(readsPath, GateManifest.renderGateReads ())
 
                 Trace.tracefn
-                    "▶ Gate --render: EXPECTED_PACKS: %d written to checks.yml; the CI table (%d job(s)) written to CLAUDE.md; %s written (%d read(s))."
-                    floor
+                    "▶ Gate --render: EXPECTED_PACKS (%s; total %d) written to checks.yml; the CI table (%d job(s)) written to CLAUDE.md; %s written (%d read(s))."
+                    floorSummary
+                    totalFloor
                     (table.Length - 2)
                     GateManifest.GateReadsFile
                     (GateManifest.gateReads ()).Length
             else
                 let findings = [
-                    match GateManifest.readExpectedPacks checksText with
-                    | Some n when n = floor -> ()
-                    | Some n ->
-                        sprintf
-                            "checks.yml declares EXPECTED_PACKS: %d; the manifest's `verify-all` rows count %d"
-                            n
-                            floor
-                    | None -> "checks.yml declares no EXPECTED_PACKS"
+                    yield!
+                        Gate.partitionFindings
+                            (GateManifest.localRows manifest |> List.map _.Name)
+                            (GateManifest.verifyAllSubsets manifest)
+
+                    for job, floor in floors do
+                        match GateManifest.readJobExpectedPacks job checksText with
+                        | Some n when n = floor -> ()
+                        | Some n ->
+                            sprintf
+                                "checks.yml job `%s` declares EXPECTED_PACKS: %d; the manifest's `%s` rows count %d"
+                                job
+                                n
+                                job
+                                floor
+                        | None -> sprintf "checks.yml job `%s` declares no EXPECTED_PACKS" job
+
+                    yield! GateManifest.shardJobFindings (GateManifest.shardedJobs manifest) checksText
+                    yield! GateManifest.bodyRowFindings manifest
 
                     match GateManifest.regionLines GateManifest.CiTableBegin GateManifest.CiTableEnd claudeText with
                     | Some lines when lines = table -> ()
@@ -5113,8 +5456,9 @@ let main args =
                 match findings with
                 | [] ->
                     Trace.tracefn
-                        "▶ Gate: OK — EXPECTED_PACKS: %d, the CI table and gate-reads.json are the manifest's renders, and gate-timings.json measures its rows (%d row(s))."
-                        floor
+                        "▶ Gate: OK — EXPECTED_PACKS (%s; total %d), the CI table and gate-reads.json are the manifest's renders, and gate-timings.json measures its rows (%d row(s))."
+                        floorSummary
+                        totalFloor
                         manifest.Length
                 | drifted ->
                     failwithf
@@ -5231,6 +5575,22 @@ let main args =
                                 (String.concat "; " errors))
 
 
+    ClientCache.cleanRequested <-
+        match System.Environment.GetEnvironmentVariable "TOOLUP_GATE_CLEAN_CACHE" with
+        | null
+        | ""
+        | "0" -> false
+        | value -> not (System.String.Equals(value, "false", System.StringComparison.OrdinalIgnoreCase))
+
+    TestPackHost.configuredPackDegree <-
+        match System.Environment.GetEnvironmentVariable "TOOLUP_GATE_JOBS" with
+        | null
+        | "" -> None
+        | value ->
+            match System.Int32.TryParse value with
+            | true, n when n > 0 -> Some n
+            | _ -> failwithf "VerifyAll: TOOLUP_GATE_JOBS takes a positive whole number; got '%s'." value
+
     // `VerifyAll` serialises itself machine-wide, per repository:
     // a named OS mutex keyed on `git rev-parse --git-common-dir`, so every
     // worktree of this clone contends for ONE gate and a second run waits
@@ -5240,4 +5600,5 @@ let main args =
     // around the whole run, so the build-once step is inside it too. Every
     // other target passes straight through; `TOOLUP_VERIFY_NO_GATE_MUTEX=1`
     // opts out. See `VerifyGate.fs` for the design and its bounds.
-    VerifyGate.around (Directory.GetCurrentDirectory()) args (fun () -> execute args)
+    VerifyGate.around (Directory.GetCurrentDirectory()) args (fun () ->
+        execute (if isSelectedRun then [| "VerifyAll" |] else args))

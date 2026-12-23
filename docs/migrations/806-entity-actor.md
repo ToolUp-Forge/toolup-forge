@@ -1,5 +1,7 @@
 # Migration — `EntityPrincipal` on `IEntityStore`, and a conditional delete on the data-object seam
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 > **Naming note.** The principal record is spelled `EntityPrincipal` throughout this document: Phase 814 renamed it (from the working name 806 landed it under) before the 0.23.0 draft was released, so no released consumer ever names the earlier spelling and this document reads under the released name. The rename and the four seam retypes that followed it are in [`814-seam-principals.md`](814-seam-principals.md).
 
 Every mutating member of `IEntityStore` — `Save`, `SaveIfVersion`, `Delete`, `DeleteIfVersion` — now takes an `EntityPrincipal`: the principal performing the write, an optional on-behalf-of subject, and the optional offline-replay provenance. Both shipped stores stamp the lifecycle audit row (`EntityCreated` / `EntityUpdated` / `EntityDeleted`) and the stored version's `CreatedBy` from it, and neither writes a placeholder actor any more: before this phase every row said `UserId = "system"` because the seam carried no caller, and the offline replay path worked around that with an ambient `AsyncLocal` scope that a new implementation had to remember to read and that went silently missing across any async boundary that did not flow the execution context.

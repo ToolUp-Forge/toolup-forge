@@ -1,5 +1,7 @@
 # Phase 1307: a booking is changed only by its owner or an admin
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Who this is for:** a client of `ISchedulingApi`, and a direct caller of `IBookingScheduler.FindAvailableSlots`.
 **Breaking:** the gated writes and the slot search answer new error types.
 

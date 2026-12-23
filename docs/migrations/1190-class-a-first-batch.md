@@ -1,5 +1,7 @@
 # Moving a pure view to a tree: the first batch
 
+> **Valid as of SDK 0.43.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 The team manager, the module-visibility editor and Platform Management render as Fuaran-UI trees. No public signature
 moves: each module's `View` still returns `PageContent`, and Platform Management's two public confirmation views
 (`PlatformAdminUI.AssignConfirm.view`, `PlatformAdminUI.ConfirmDeleteTeam.view`) keep their signatures and return a

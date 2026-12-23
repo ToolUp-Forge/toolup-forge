@@ -1,5 +1,7 @@
 # Migration — Phase 1536: a fit's support over a withheld input states no value
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking for a consumer that matches `FitSupportBreach` exhaustively (it gains a case) or calls
 `FitSupport.statement` (it takes the declassified inputs first). Behaviour changes only for a model-backed forecast
 over an input its surface withholds and a declassification routine admitted.

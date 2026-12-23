@@ -289,6 +289,15 @@ without the HTTPS requirement and say nothing; a mistyped
 is the safe failure. A new flag takes the strict parser when `true` turns
 something on, and the lenient one when `true` switches a check off.
 
+One escape hatch lowers its refusal in one place only. `TOOLUP_ACCEPT_UNSEALED_START`
+lets a host whose composition declares a signed start start with no sealed deploy
+record, and only in a local loopback run: set to `true` in a container, a Kubernetes
+pod, with more than one replica, with any listen address off loopback (however it is
+set: `SERVER_BIND_ADDRESS`, `ASPNETCORE_URLS` / `DOTNET_URLS` / `urls`, or
+`Kestrel:Endpoints`) or with a public base URL, it **stops startup** (`unsealed-start`, an error, never a warning), whether or
+not the composition declares a signed start. It never relaxes a deploy record that
+is supplied, and an allowed start is still recorded as `unsealed`.
+
 Upgrading a deployment whose environment may hold a malformed strict value:
 [`docs/migrations/868-hardening-flags-fail-loud.md`](docs/migrations/868-hardening-flags-fail-loud.md).
 
@@ -367,6 +376,7 @@ records them.
 | `TOOLUP_ACCEPT_STICKY_ROUTED_AI_MULTI_INSTANCE` | reads as `false` (permissive) | `false` |
 | `TOOLUP_ACCEPT_UNBOUND_AUDIENCE_IN_AUTH_MODE` | reads as `false` (permissive) | `false` |
 | `TOOLUP_ACCEPT_UNLIMITED_EVENT_RETENTION` | reads as `false` (permissive) | `false` |
+| `TOOLUP_ACCEPT_UNSEALED_START` | reads as `false` (permissive) | `false` |
 | `TOOLUP_ACCEPT_UNSIGNED_PUBLISHABLE` | reads as `false` (permissive) | `false` |
 | `TOOLUP_AI_PROBE_ON_STARTUP` | reads as `false` (permissive) | `false` |
 | `TOOLUP_ALLOW_DEV_ADMIN_BOOTSTRAP` | reads as `false` (permissive) | `false` |
@@ -406,6 +416,7 @@ records them.
 | `TOOLUP_AUTH_MODE` | protective — **stops startup** | oidc | — |
 | `TOOLUP_BLOB_STORAGE` | permissive — keeps the default | local, azure, s3, gcs | `local` |
 | `TOOLUP_COLUMN_MAPPING` | protective — **stops startup** | enabled, on, yes, disabled, no, off | `disabled` |
+| `TOOLUP_COMPOSITION_HOT_SWAP` | protective — **stops startup** | enabled, on, yes, disabled, no, off | `disabled` |
 | `TOOLUP_COMPUTE_BUDGET` | protective — **stops startup** | enabled, on, yes, disabled, no, off | `disabled` |
 | `TOOLUP_CONFIG_DRIFT_DETECTION` | protective — **stops startup** | enabled, on, yes, disabled, no, off | `disabled` |
 | `TOOLUP_CONSENT_AUDIT` | protective — **stops startup** | enabled, on, yes, disabled, no, off | `disabled` |
@@ -420,7 +431,11 @@ records them.
 | `TOOLUP_ENTITY_STORE` | protective — **stops startup** | enabled, on, yes, disabled, no, off | `disabled` |
 | `TOOLUP_EVENT_STORE` | protective — **stops startup** | inmemory, in-memory, persistent | `inmemory` |
 | `TOOLUP_EXTERNAL_CONTACT_STORE` | protective — **stops startup** | enabled, on, yes, disabled, no, off | `disabled` |
+| `TOOLUP_FACT_STORE_SCHEMA` | protective — **stops startup** | auto-migrate, verify-only | `auto-migrate` |
+| `TOOLUP_FACT_STORE_SIGN_IN` | protective — **stops startup** | connection-string, renewed-credential | `connection-string` |
 | `TOOLUP_JOB_SCHEDULER` | protective — **stops startup** | enabled, on, yes, disabled, no, off | `disabled` |
+| `TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE` | protective — **stops startup** | halfvec, vector | `halfvec` |
+| `TOOLUP_KNOWLEDGE_STORE_SCHEMA` | protective — **stops startup** | auto-migrate, verify-only | `auto-migrate` |
 | `TOOLUP_LINEAGE` | protective — **stops startup** | enabled, on, yes, disabled, no, off | `disabled` |
 | `TOOLUP_LINEAGE_DURABILITY` | protective — **stops startup** | enabled, on, yes, disabled, no, off | `disabled` |
 | `TOOLUP_LOG_FORMAT` | permissive — keeps the default | text, json | `text` |
@@ -449,7 +464,7 @@ records them.
 
 ### Boot seal coverage
 
-193 keys are sealed by value. 8 secrets are sealed by presence only (set or unset), so the credential is never written into the seal: `TOOLUP_ADMIN_TOKEN`, `TOOLUP_AZURE_STORAGE_CONNECTION_STRING`, `TOOLUP_GCS_CREDENTIALS_JSON`, `TOOLUP_MODULE_BINDING_ANCHORS`, `TOOLUP_REDIS_CONNECTION`, `TOOLUP_SECRETS_MASTER_KEY`, `TOOLUP_SMOKE_TOKEN`, `TOOLUP_SMTP_PASSWORD`.
+199 keys are sealed by value. 8 secrets are sealed by presence only (set or unset), so the credential is never written into the seal: `TOOLUP_ADMIN_TOKEN`, `TOOLUP_AZURE_STORAGE_CONNECTION_STRING`, `TOOLUP_GCS_CREDENTIALS_JSON`, `TOOLUP_MODULE_BINDING_ANCHORS`, `TOOLUP_REDIS_CONNECTION`, `TOOLUP_SECRETS_MASTER_KEY`, `TOOLUP_SMOKE_TOKEN`, `TOOLUP_SMTP_PASSWORD`.
 
 The 24 keys in the reference's Build & tooling section are not sealed: they are read by build, test and analyzer tooling, never by a running server. Nor are these, so changing one is not drift:
 

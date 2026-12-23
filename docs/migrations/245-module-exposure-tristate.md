@@ -1,5 +1,7 @@
 # Phase 245 (follow-up) — Module exposure becomes a tri-state (`Available | Hidden | Unavailable`)
 
+> **Valid as of SDK 0.9.3.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** `ToolUp.Platform.Core` (`ModuleExposure`, `TeamPermissions`, `AccessContext`,
 `PermissionApi`), `ToolUp.Platform.Server` (`IPermissionStore`, `PermissionStore`,
 `computeAccessibleModules`, `HomeOverviewApiHandler`, `dataCatalogApiHandler`, `FileManagement`),

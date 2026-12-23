@@ -2720,6 +2720,9 @@ type KnowledgePlatformLibraryMessages = {
     Loading: string
     ReloadTooltip: string
     EmptyState: string
+    /// Shown in place of the library where the deployment
+    /// serves no platform library (on this page and the admin module's).
+    NotServed: string
 }
 
 /// `PlatformKnowledgeAdminUI` — the Platform Admin's upload + manage

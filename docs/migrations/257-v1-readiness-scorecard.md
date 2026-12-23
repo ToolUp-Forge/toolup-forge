@@ -1,5 +1,7 @@
 # Phase 257 — the v1.0 readiness scorecard (graduation gate)
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Stability impact:** additive. **Consumer action required:** none.
 
 ## What changed

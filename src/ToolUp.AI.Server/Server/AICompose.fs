@@ -372,28 +372,33 @@ let composeAI (options: AIOptions) (app: ServerApp) : ServerApp =
         else
             []
 
-    let aiHandlers =
+    // The tier's typed APIs, each named by the record its factory builds.
+    let aiApis = [
+        DescribedHandler.makeApi (fun ctx ->
+            aiAssistantApi aiConfig moduleAIContextMap (resolveManager ctx) taskStatusRegistry ctx
+            |> fst)
+        // The typed streaming companion (StreamChatV2).
+        // Same per-request closure; the dispatcher auto-frames its
+        // IAsyncEnumerable<AIStreamEvent> method as SSE. Legacy
+        // SubmitMessage + /api/ai/events (below) stay mounted unchanged.
+        DescribedHandler.makeApi (fun ctx ->
+            aiAssistantApi aiConfig moduleAIContextMap (resolveManager ctx) taskStatusRegistry ctx
+            |> snd)
+        DescribedHandler.makeApi (aiSettingsApi aiProviderFactory providerProfile)
+        // The active team's conversation visibility level.
+        DescribedHandler.makeApi TeamConversationPolicyStore.teamConversationVisibilityApi
+        // The output-visibility API is mounted by the platform
+        // itself, in every deployment.
+        // Platform Admin AI keys API. Every method
+        // is gated server-side on canModifyPlatformConfig; the
+        // client-side module is hidden from non-admin sidebars by
+        // ClientModule.Visibility.platformAdminOnly.
+        DescribedHandler.makeApi (PlatformAIKeysHandler.platformAIKeysApi aiProviderFactory)
+    ]
+
+    // The tier's other routes: streams, beacons and decision posts.
+    let aiRoutes =
         [
-            makeApi (fun ctx ->
-                aiAssistantApi aiConfig moduleAIContextMap (resolveManager ctx) taskStatusRegistry ctx
-                |> fst)
-            // The typed streaming companion (StreamChatV2).
-            // Same per-request closure; the dispatcher auto-frames its
-            // IAsyncEnumerable<AIStreamEvent> method as SSE. Legacy
-            // SubmitMessage + /api/ai/events (below) stay mounted unchanged.
-            makeApi (fun ctx ->
-                aiAssistantApi aiConfig moduleAIContextMap (resolveManager ctx) taskStatusRegistry ctx
-                |> snd)
-            makeApi (aiSettingsApi aiProviderFactory providerProfile)
-            // The active team's conversation visibility level.
-            makeApi TeamConversationPolicyStore.teamConversationVisibilityApi
-            // The output-visibility API is mounted by the platform
-            // itself, in every deployment.
-            // Platform Admin AI keys API. Every method
-            // is gated server-side on canModifyPlatformConfig; the
-            // client-side module is hidden from non-admin sidebars by
-            // ClientModule.Visibility.platformAdminOnly.
-            makeApi (PlatformAIKeysHandler.platformAIKeysApi aiProviderFactory)
             route "/api/ai/events"
             >=> fun next ctx -> sseHandler (resolveManager ctx) config.SecurityPosture.SseAuthMode next ctx
             // Client-resident tool result POST endpoint.
@@ -430,6 +435,9 @@ let composeAI (options: AIOptions) (app: ServerApp) : ServerApp =
             >=> UIDecodeErrorHandler.uiDecodeErrorHandler
         ]
         @ fastPathDevHandlers
+
+    // In the order the router has always tried them: the APIs, then the routes.
+    let aiHandlers = aiApis @ (aiRoutes |> List.map DescribedHandler.route)
 
     let aiServiceConfig (s: IServiceCollection) =
         // The per-user token budget. Registered ONLY on a
@@ -676,18 +684,17 @@ let composeAI (options: AIOptions) (app: ServerApp) : ServerApp =
     // thunks the consumer registered via `ServerApp.withPreMiddleware` /
     // `withPostMiddleware` flow through unchanged; AI's handlers / DI /
     // notification consumers append.
-    let extensions: ComposeExtensions = {
-        Handlers = baseExtensions.Handlers @ aiHandlers
-        ServiceConfig = baseExtensions.ServiceConfig
-        // AI tool completions and SSE-driven chat publish
-        // through `INotificationChannel`; declaring the dependency
-        // here flips `compose`'s `NotificationsAuto` resolution to
-        // `InMemoryNotifications` so the SSE endpoint mounts and
-        // `InMemoryNotificationChannel` registers automatically.
-        NotificationConsumers = baseExtensions.NotificationConsumers @ [ "AI" ]
-        PreMiddleware = baseExtensions.PreMiddleware
-        PostMiddleware = baseExtensions.PostMiddleware
-    }
+    let extensions =
+        {
+            baseExtensions with
+                // AI tool completions and SSE-driven chat publish
+                // through `INotificationChannel`; declaring the dependency
+                // here flips `compose`'s `NotificationsAuto` resolution to
+                // `InMemoryNotifications` so the SSE endpoint mounts and
+                // `InMemoryNotificationChannel` registers automatically.
+                NotificationConsumers = baseExtensions.NotificationConsumers @ [ "AI" ]
+        }
+        |> ComposeExtensions.addHandlers aiHandlers
 
     // Surface the per-user token-budget cap in the per-team
     // config panel. Merged here rather than in `BuildRouteHandlers`

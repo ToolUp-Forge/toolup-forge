@@ -108,18 +108,18 @@ let tests =
                 ])
                 "the team-scoped loads")
 
-        testCase "the first init waits for the configs and the flags" (fun () ->
+        testCase "the first init waits for the access response, the configs and the flags" (fun () ->
             Expect.equal
                 (Set.toList Client.firstInitGates)
-                (List.sort [ BootSources.Key.Configs; BootSources.Key.Flags ])
-                "the two sources a module's context is built from")
+                (List.sort [ BootSources.Key.Permissions; BootSources.Key.Configs; BootSources.Key.Flags ])
+                "the three sources a module's context is built from (Phase 1442: the served APIs ride the access response)")
 
         testCase "a failed first-init source still releases the first init" (fun () ->
             for gate in Client.firstInitGates do
                 let model: Client.Model = {
                     ActiveModuleId = "m1"
                     ActivePageRoute = None
-                    Hosts = Map.empty
+                    Children = Fuaran.MVU.ChildrenState.empty
                     AccessibleModules = None
                     ShowAllModules = false
                     ModuleConfigs = Map.empty

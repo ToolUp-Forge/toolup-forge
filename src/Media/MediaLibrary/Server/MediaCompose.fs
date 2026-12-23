@@ -348,9 +348,11 @@ let private composeMediaLibrary (companion: MediaLibraryCompanionOptions) (app: 
         let withExtensions =
             app
             |> ServerApp.addContribution (
-                Contribution.routes
+                Contribution.describedRoutes
                     mediaLibraryCompanion
-                    (RangeHandler.handlers @ [ PlaybackTelemetry.beaconHandler; mediaApiHandler ])
+                    ((RangeHandler.handlers @ [ PlaybackTelemetry.beaconHandler ]
+                      |> List.map DescribedHandler.route)
+                     @ [ DescribedHandler.api<IMediaApi> mediaApiHandler ])
             )
             |> ServerApp.addContribution (Contribution.service mediaLibraryCompanion mediaServiceConfig)
 

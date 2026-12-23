@@ -289,12 +289,14 @@ let withKnowledgeUsageEndpoint (app: ServerApp) : ServerApp =
     if app.Config.EnableDevEndpoints then
         {
             app with
-                Extensions = {
-                    app.Extensions with
-                        Handlers =
-                            app.Extensions.Handlers
-                            @ [ Giraffe.Routing.route "/dev/knowledge-base/usage" >=> devUsageHandler ]
-                }
+                Extensions =
+                    ComposeExtensions.addHandlers
+                        [
+                            DescribedHandler.route (
+                                Giraffe.Routing.route "/dev/knowledge-base/usage" >=> devUsageHandler
+                            )
+                        ]
+                        app.Extensions
         }
     else
         app

@@ -1,5 +1,7 @@
 # A published page serves a publication audience
 
+> **Valid as of SDK 0.25.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core (`PrincipalAdmission`, `AuthenticatedUser.Admission`,
 `AccessContext.Admission`, `ClaimMapping.PublicationReaders`), ToolUp.AuthProviders.Oidc (`applyAdmission`),
 ToolUp.Platform.Server (`SurfaceEnforcement.evaluateAdmitted`), ToolUp.PublicRendering (`PageAudience.Publication`,

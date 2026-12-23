@@ -81,6 +81,10 @@ let view (model: Model) (ctx: RenderContext<Msg>) : PageContent =
                 match model.LastResponse with
                 | Some text -> Html.p [ prop.text text ]
                 | None -> Html.p [ prop.text "No echo yet — type in the input on the left." ]
+                Html.p [
+                    dataProp.testid "hello-world-clock"
+                    prop.text (sprintf "Open for %d s" model.SecondsOpen)
+                ]
             ]
         ]
 
@@ -92,8 +96,9 @@ let view (model: Model) (ctx: RenderContext<Msg>) : PageContent =
 // the four required spec fields (Init, Update, Name, Icon); `withView`
 // supplies the single-page view function; `register` erases the
 // typed module into an `ErasedModule` for the heterogeneous module
-// list. Add `withDataTypes`, `withConfig`, `withNeedsData`, etc. for
-// richer modules — see `docs/platform/modules.md` for the full
+// list. `withResources` lists what the module listens to (its clock)
+// from its model. Add `withDataTypes`, `withConfig`, `withNeedsData`,
+// etc. for richer modules — see `docs/platform/modules.md` for the full
 // module-spec surface.
 
 let register () : ErasedModule =
@@ -104,6 +109,7 @@ let register () : ErasedModule =
         Icon = HelloWorld.Module.Icons.chart
     }
     |> ClientModule.withView view
+    |> ClientModule.withResources resources
     |> ClientModule.withAvailability DebugOnly
     |> ClientModule.withGroup "Debug"
     |> ClientModule.register

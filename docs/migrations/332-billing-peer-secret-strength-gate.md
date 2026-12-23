@@ -1,5 +1,7 @@
 # Migration — Phase 332: reject empty / weak HMAC secrets (billing + peer)
 
+> **Valid as of SDK 0.10.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive (GP 11). A deployment with well-formed secrets is byte-for-byte unchanged.
 **Packages touched:** `ToolUp.Stripe.Webhook`, `ToolUp.Stripe.Server`, `ToolUp.Stripe.TierToken`,
 `ToolUp.InterPlatform`.

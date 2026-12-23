@@ -1,5 +1,7 @@
 # Phase 1460 — forecast_with_model declares its spend
 
+> **Valid as of SDK 0.46.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `forecast_with_model` charges each scoring call to the compute budget where a guard is composed
 (`ModelForecastDeps.Budget`, at the surface `ModelForecasts.BudgetSurface`). Its declaration now says so: beside
 `ReadFacts` and `ComputeFacts` it declares `Spend ComputeBudget.Domain`, the compute budget's own label

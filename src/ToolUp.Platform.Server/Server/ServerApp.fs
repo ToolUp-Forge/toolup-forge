@@ -1758,6 +1758,7 @@ module ServerApp =
                 | Staged register ->
                     ServiceConfig.append (fun services -> register (Substrate.find services) services) acc
                 | Routes _
+                | DescribedRoutes _
                 | Validator _
                 | Middleware _ -> acc)
             app.Extensions.ServiceConfig
@@ -1793,6 +1794,54 @@ module ServerApp =
                         (ClassifiedRoutes.unkeptClaims policy declared app.ModuleClassifiedRoutes))
                     registered
 
+    /// The typed APIs `app` serves, from each module's recorded routes and
+    /// the described entries of `extensions` (`composedExtensions app`), and
+    /// whether a route handler it cannot read is mounted: a module's
+    /// `withHandlers` (`UnreadHandlers`), an extension handler or `Routes`
+    /// contribution appended without a description, or a handler appended to
+    /// `ServerApp.Handlers` itself. `run` registers it for the
+    /// accessible-modules answer, so what that answer names is what the
+    /// composition mounted.
+    let internal servedModuleApis
+        (app: ServerApp)
+        (extensions: ComposeExtensions)
+        : PlatformApiHandler.ServedModuleApis =
+        let routes = app.ModuleClassifiedRoutes
+
+        // `addModule` appends each module's handlers one for one, so an entry
+        // beyond the modules' own, other than forge's build-identity route, is
+        // one the deployment appended to the record's field.
+        let appendedDirectly =
+            let fromModules =
+                routes |> List.sumBy (fun r -> r.Routes.Apis.Length + r.UnreadHandlers)
+
+            let mountedOnApp =
+                app.Handlers
+                |> List.filter (fun h -> not (obj.ReferenceEquals(h, DevDiagnosticsHandler.buildIdentityRoute)))
+
+            mountedOnApp.Length > fromModules
+
+        let isDescribed (handler: HttpHandler) =
+            extensions.Described
+            |> List.exists (fun described -> obj.ReferenceEquals(described.Handler, handler))
+
+        let mounted (described: DescribedHandler) =
+            extensions.Handlers
+            |> List.exists (fun handler -> obj.ReferenceEquals(described.Handler, handler))
+
+        {
+            ByModule = routes |> List.map (fun r -> r.Module, r.Routes.Apis |> List.map _.Name)
+            AppApis =
+                extensions.Described
+                |> List.filter mounted
+                |> List.collect (fun described -> described.Apis |> List.map _.Name)
+                |> List.distinct
+            Opaque =
+                appendedDirectly
+                || not (List.forall isDescribed extensions.Handlers)
+                || routes |> List.exists (fun r -> r.UnreadHandlers > 0)
+        }
+
     /// The `ComposeExtensions` `run` hands `compose`: the
     /// consumer's record with the plan's DI registrations (`serviceConfig`),
     /// routes and middleware appended after the consumer's own, in plan
@@ -1812,6 +1861,12 @@ module ServerApp =
                     app.Extensions.Handlers
                     @ pick (function
                         | Routes handlers -> handlers
+                        | DescribedRoutes described -> described |> List.map _.Handler
+                        | _ -> [])
+                Described =
+                    app.Extensions.Described
+                    @ pick (function
+                        | DescribedRoutes described -> described
                         | _ -> [])
                 PreMiddleware =
                     app.Extensions.PreMiddleware
@@ -2422,7 +2477,7 @@ module ServerApp =
     /// Set the HTTP-surface hardening mode. Shorthand for
     /// `{ app with Config.SecurityHardening = mode }`. `NoSecurityHardening`
     /// (the default) leaves `CspMiddleware` / `CsrfMiddleware` inert and
-    /// unmounts `/api/csrf-token`; `DefaultSecurityHardening` /
+    /// `/api/csrf-token` answers 204 (tokens not in use); `DefaultSecurityHardening` /
     /// `StrictSecurityHardening` opt the deployment in. The aggregated
     /// CSP reflects whatever `ICspContributor`s are registered, so a
     /// deployment that adds an AI / OIDC companion gets the right
@@ -4417,9 +4472,16 @@ module ServerApp =
                     (CompositionManifest.liveInterfaceTools inspectedManifest)
                     services)
 
+        // The APIs the composition serves, for the accessible-modules
+        // answer: the modules' and the described app-level handlers' (the
+        // provider-profile routes added below them are the platform's own).
+        let served = servedModuleApis app contributed
+
         let extensions = {
             withProviderProfileService with
-                ServiceConfig = registrations
+                ServiceConfig =
+                    registrations
+                    |> ServiceConfig.append (fun s -> s.AddSingleton<PlatformApiHandler.ServedModuleApis>(served))
         }
 
         // Mount the composition-inspector route.

@@ -1,5 +1,7 @@
 # Migration — Phase 16b: Docker host companion (`ToolUp.Hosts.Docker`)
 
+> **Valid as of SDK 0.4.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 Adds a maintained Dockerfile + .dockerignore + healthcheck script + sample compose.yml so deployments do not have to hand-roll Docker artefacts.
 
 ## What changes

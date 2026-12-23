@@ -2,7 +2,7 @@
 // Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
 
 /// The three documentation gates: `VerifyDocSnippets`, `VerifySourceCitations`
-/// and `VerifyUploadResults`.
+/// and `VerifyBlobResultsChecked`.
 ///
 /// Each gate reads the tree and returns its census and, when it refuses, the
 /// findings and the verdict; its lines go to a `Sink`. The driver
@@ -2041,8 +2041,9 @@ let docSnippets
                 []
 
         let corpusMark = markOf floorLines
+        let move = markMove checkedCount corpusMark
 
-        match markMove checkedCount corpusMark with
+        match move with
         | MarkMove.Below ->
             refuse
                 sink
@@ -2051,15 +2052,9 @@ let docSnippets
                     "VerifyDocSnippets: only %d block(s) compile, below the recorded high-water mark of %d (docs-snippets/corpus-floor.txt). Blocks that used to be checked no longer are — skip-marked, deleted, or moved into an excluded tree. Restore them, or, if the loss is deliberate and argued, lower the mark BY HAND in the same commit so the decision is in the diff."
                     checkedCount
                     corpusMark)
-        | MarkMove.Raise ->
-            File.WriteAllText(floorPath, rewriteMark floorLines checkedCount)
-
-            sink.Trace(
-                sprintf
-                    "VerifyDocSnippets: corpus grew %d -> %d; advanced the high-water mark in docs-snippets/corpus-floor.txt. Include that one-line change in your commit."
-                    corpusMark
-                    checkedCount
-            )
+        // A raise is written only once the snippets compile: a red run
+        // leaves the floor where it found it.
+        | MarkMove.Raise
         | MarkMove.Hold -> ()
 
         sink.Trace "▶ VerifyDocSnippets (2/2): compiling against the real SDK"
@@ -2282,6 +2277,16 @@ let docSnippets
                     (sprintf
                         "VerifyDocSnippets: the snippet project failed to build for a reason not attributable to any block (exit %d)."
                         result.ExitCode)
+
+            if move = MarkMove.Raise then
+                File.WriteAllText(floorPath, rewriteMark floorLines checkedCount)
+
+                sink.Trace(
+                    sprintf
+                        "VerifyDocSnippets: corpus grew %d -> %d; advanced the high-water mark in docs-snippets/corpus-floor.txt. Include that one-line change in your commit."
+                        corpusMark
+                        checkedCount
+                )
 
             sink.Trace ""
 
@@ -2919,7 +2924,7 @@ let sourceCitations (sink: Sink) (root: string) : Result<SourceCitationsCensus, 
 
         census)
 
-// ---- VerifyUploadResults: a discarded write result is a build failure ----
+// ---- VerifyBlobResultsChecked: a discarded write result is a build failure ----
 //
 // `IBlobStorage.Upload` returns `Async<Result<string, string>>` and every
 // shipped blob store reports a failed write as `Error`, never as an
@@ -2985,8 +2990,8 @@ let sourceCitations (sink: Sink) (root: string) : Result<SourceCitationsCensus, 
 // and its failure fails the test that reads it. Comment lines are
 // skipped, so prose quoting the pattern is not a finding.
 //
-// Usage: `dotnet run --project Build.fsproj -- VerifyUploadResults`
-//        `… -- VerifyUploadResults --root <dir>` scans `<dir>/src` instead
+// Usage: `dotnet run --project Build.fsproj -- VerifyBlobResultsChecked`
+//        `… -- VerifyBlobResultsChecked --root <dir>` scans `<dir>/src` instead
 //        of this repository's (how the check is shown red on a planted
 //        discard without touching the tree).
 // The result-bearing writes. An upload was the first shape to ship
@@ -3196,17 +3201,17 @@ let uploadSites (files: (string * string array) list) : UploadSite list =
                         site text (UploadShapes.marker.IsMatch line || markedOnCall)
     ])
 
-type UploadResultsCensus = {
+type BlobResultsCheckedCensus = {
     Files: int
     Sites: int
     Marked: int
     Unmarked: int
 }
 
-/// `VerifyUploadResults`, over `<root>/src/**/*.fs` with test projects
+/// `VerifyBlobResultsChecked`, over `<root>/src/**/*.fs` with test projects
 /// excluded; `--root <dir>` scans `<dir>/src` instead (how the check is shown
 /// red on a planted discard without touching the tree).
-let uploadResults (sink: Sink) (root: string) (flags: Flags) : Result<UploadResultsCensus, Refusal> =
+let blobResultsChecked (sink: Sink) (root: string) (flags: Flags) : Result<BlobResultsCheckedCensus, Refusal> =
     settle (fun () ->
         let root =
             match flags.Values.TryFind "--root" with
@@ -3219,7 +3224,7 @@ let uploadResults (sink: Sink) (root: string) (flags: Flags) : Result<UploadResu
             refuse
                 sink
                 []
-                (sprintf "VerifyUploadResults: no `src` directory under %s — nothing to scan is not a pass." root)
+                (sprintf "VerifyBlobResultsChecked: no `src` directory under %s — nothing to scan is not a pass." root)
 
         let files =
             sourceFiles true srcDir
@@ -3236,7 +3241,7 @@ let uploadResults (sink: Sink) (root: string) (flags: Flags) : Result<UploadResu
         }
 
         sink.Trace ""
-        sink.Trace "VerifyUploadResults summary:"
+        sink.Trace "VerifyBlobResultsChecked summary:"
         sink.Trace(sprintf "  source files    : %d (src/**/*.fs, test projects excluded)" census.Files)
 
         sink.Trace(
@@ -3254,15 +3259,123 @@ let uploadResults (sink: Sink) (root: string) (flags: Flags) : Result<UploadResu
                 sink
                 [ for s in unmarked -> sprintf "    %s:%d: %s" s.Rel s.Line s.Text ]
                 (sprintf
-                    "VerifyUploadResults: %d site(s) discard the Result of a result-bearing write — `Upload` / `UploadWithETag` / `Remove` / `SetSecret` / `SetActiveTeam` / `DeleteTeam` / `TriggerOnce`, or a `Delete` (single call or fan-out). A failed write or delete must reach its caller: propagate it (match on the Result; raise where the enclosing signature carries no failure), or — where best-effort is the DESIGN — match the Error and log it at Warn. A discard that must stay a discard says why with `// best-effort-write: <why>` on the line. See docs/platform/storage-write-results.md."
+                    "VerifyBlobResultsChecked: %d site(s) discard the Result of a result-bearing write — `Upload` / `UploadWithETag` / `Remove` / `SetSecret` / `SetActiveTeam` / `DeleteTeam` / `TriggerOnce`, or a `Delete` (single call or fan-out). A failed write or delete must reach its caller: propagate it (match on the Result; raise where the enclosing signature carries no failure), or — where best-effort is the DESIGN — match the Error and log it at Warn. A discard that must stay a discard says why with `// best-effort-write: <why>` on the line. See docs/platform/storage-write-results.md."
                     unmarked.Length)
 
         sink.Trace ""
 
         sink.Trace(
             sprintf
-                "VerifyUploadResults: OK — no unmarked discarded write or delete result (%d marked best-effort)."
+                "VerifyBlobResultsChecked: OK — no unmarked discarded write or delete result (%d marked best-effort)."
                 census.Marked
         )
+
+        census)
+// ---- VerifyRawControlBytes: no raw control byte in a tracked source file ----
+//
+// A control byte typed into a source file (an ASCII Unit Separator inside a
+// string literal, say) compiles, and then every tool that reads the file as
+// text treats it differently: a diff shows nothing, an editor drops or
+// renders it, and a line-ending normaliser can rewrite the file around it.
+// The escape (`"\u001F"`) compiles to the same string and says what it is.
+//
+// The check reads every tracked `.fs`, `.fsx`, `.fsproj`, `.props`, `.md` and
+// `.json` file and refuses any byte below 0x20 other than tab, line feed and
+// carriage return, naming the file, the offset and the line.
+//
+// Usage: `dotnet run --project Build.fsproj -- VerifyRawControlBytes`
+//        `… -- VerifyRawControlBytes --root <dir>` scans `<dir>` instead of
+//        this repository (how the check is shown red on a planted byte).
+
+/// The extensions the check reads.
+let private controlByteExtensions = [ ".fs"; ".fsx"; ".fsproj"; ".props"; ".md"; ".json" ]
+
+/// One raw control byte: where it is.
+type ControlByteSite = {
+    Rel: string
+    Offset: int
+    Line: int
+    Byte: byte
+}
+
+/// Every raw control byte in `files` (repository-relative name and bytes):
+/// anything below 0x20 other than tab, line feed and carriage return.
+let controlByteSites (files: (string * byte[]) list) : ControlByteSite list = [
+    for rel, bytes in files do
+        let mutable line = 1
+
+        for i in 0 .. bytes.Length - 1 do
+            let b = bytes[i]
+
+            if b = 10uy then
+                line <- line + 1
+            elif b < 0x20uy && b <> 9uy && b <> 13uy then
+                yield {
+                    Rel = rel
+                    Offset = i
+                    Line = line
+                    Byte = b
+                }
+]
+
+type RawControlBytesCensus = { Files: int; Sites: int }
+
+/// `VerifyRawControlBytes`, over the tracked files under `root`; `--root
+/// <dir>` scans `<dir>` instead.
+let rawControlBytes (sink: Sink) (root: string) (flags: Flags) : Result<RawControlBytesCensus, Refusal> =
+    settle (fun () ->
+        let root =
+            match flags.Values.TryFind "--root" with
+            | Some r -> Path.GetFullPath r
+            | None -> root
+
+        let tracked =
+            ToolUp.Platform.Build.Git.read root [
+                "-c"
+                "core.quotepath=off"
+                "ls-files"
+                "--"
+                yield! controlByteExtensions |> List.map (fun e -> "*" + e)
+            ]
+            |> ToolUp.Platform.Build.Lines.ofOutput
+            |> List.filter (fun rel -> File.Exists(Path.Combine(root, rel)))
+
+        if tracked.IsEmpty then
+            refuse
+                sink
+                []
+                (sprintf "VerifyRawControlBytes: no tracked source file under %s — nothing to scan is not a pass." root)
+
+        let sites =
+            tracked
+            |> List.map (fun rel -> rel, File.ReadAllBytes(Path.Combine(root, rel)))
+            |> controlByteSites
+
+        let census = {
+            Files = tracked.Length
+            Sites = sites.Length
+        }
+
+        sink.Trace ""
+        sink.Trace "VerifyRawControlBytes summary:"
+
+        sink.Trace(sprintf "  tracked files   : %d (%s)" census.Files (controlByteExtensions |> String.concat ", "))
+
+        sink.Trace(sprintf "  raw control bytes: %d" census.Sites)
+
+        if not sites.IsEmpty then
+            sink.Trace ""
+
+            refuse
+                sink
+                [
+                    for s in sites -> sprintf "    %s: offset %d (line %d): byte 0x%02X" s.Rel s.Offset s.Line s.Byte
+                ]
+                (sprintf
+                    "VerifyRawControlBytes: %d raw control byte(s) in tracked source files. Replace each with its escape in a string literal (\"\\u001F\", \"\\u0001\"): the compiled string is identical and the file stays readable by every tool. Only tab, line feed and carriage return are admitted below 0x20."
+                    sites.Length)
+
+        sink.Trace ""
+        sink.Trace "VerifyRawControlBytes: OK — no raw control byte in a tracked source file."
 
         census)

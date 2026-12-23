@@ -1,5 +1,7 @@
 # Migration — Phase 40: `ToolUp.ArtefactSigning` companion
 
+> **Valid as of SDK 0.5.19.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** new opt-in server-only companion. No consumer is *required*
 to adopt — nothing changes for a deployment that doesn't sign artefacts
 (GP 13, zero-cost when unused). This doc is the "how to switch it on"

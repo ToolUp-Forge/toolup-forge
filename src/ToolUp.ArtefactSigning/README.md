@@ -45,6 +45,30 @@ let app = choose [ SigningKeyHandler.routes; ...existing routes... ]
 // GET /_platform/signing-key/{keyId}  ->  { keyId, alg, algorithm, pem, jwk }
 ```
 
+### Verifying another party's signature
+
+`DefaultArtefactVerifier` checks signatures made under keys in this
+deployment's own store. A signature another party made is checked against
+that party's public key, pinned as an anchor:
+
+```fsharp skip=fragment
+let anchor =
+    PublicKeyAnchor.ofPem peerKey.KeyId peerKey.Pem   // or PublicKeyAnchor.ofJwk
+    |> Result.defaultWith (PublicKeyAnchorError.describe >> failwith)
+
+let verifier =
+    ArtefactVerifier.firstOf [
+        DefaultArtefactVerifier.create secrets
+        PublicKeyArtefactVerifier.create [ anchor ]
+    ]
+```
+
+The anchor's key fixes the algorithm, so the JWS header cannot choose it, and
+an unknown key id is `UnknownKey`, the only answer `firstOf` passes on to the
+next verifier. A key id is a label: pin the key by
+`PublicKeyAnchor.fingerprint`. See
+[`docs/security/signing-key-story.md`](../../docs/security/signing-key-story.md#verifying-a-peers-signature).
+
 ### Helpers
 
 - `ArtefactSigning.signAndEmbed` — sign + produce a sidecar `.sig` file.

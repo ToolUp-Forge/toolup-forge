@@ -108,7 +108,9 @@ module ComputeFitRefusal =
         | ComputeFitRefusal.ColumnUnsupported(column, dtype) ->
             sprintf "column '%s' is of type %s, which the Compute kernel does not carry" column dtype
         | ComputeFitRefusal.ValueOutOfRange column ->
-            sprintf "a value of column '%s' is out of the kernel's range" column
+            sprintf
+                "a value of column '%s' is out of the kernel's range: the kernel holds finite floats and the decimals it reads, and an integer column the model reads holds 32-bit integers, so declare it as a decimal to carry larger ones"
+                column
         | ComputeFitRefusal.DatasetUnavailable reason -> sprintf "the dataset vintage is unavailable: %s" reason
         | ComputeFitRefusal.NoTrainingValues input ->
             sprintf
@@ -543,23 +545,33 @@ module ComputeFitModelProvider =
         else
             whole + "." + fraction + "Z"
 
-    let private kernelType (column: DatasetColumn) : Result<ColumnType, ComputeFitRefusal> =
+    /// The kernel type of a dataset column. An integer column the pipeline
+    /// reads is the kernel's 32-bit integer, the one it computes with; one it
+    /// does not read is carried as its 64-bit integer, which holds every
+    /// dataset integer exactly.
+    let private kernelType (read: bool) (column: DatasetColumn) : ColumnType =
         match column.DType with
-        | DatasetDType.Float -> Ok FloatType
-        | DatasetDType.Int -> Ok IntType
-        | DatasetDType.Bool -> Ok BoolType
+        | DatasetDType.Float -> FloatType
+        | DatasetDType.Int when read -> IntType
+        | DatasetDType.Int -> Int64Type
+        | DatasetDType.Bool -> BoolType
         | DatasetDType.Text
-        | DatasetDType.Categorical -> Ok StringType
-        | DatasetDType.Decimal -> Ok DecimalType
-        | DatasetDType.Timestamp -> Ok(TimestampType TimeUnit.Nanoseconds)
+        | DatasetDType.Categorical -> StringType
+        | DatasetDType.Decimal -> DecimalType
+        | DatasetDType.Timestamp -> TimestampType TimeUnit.Nanoseconds
 
-    let private kernelCell (column: DatasetColumn) (value: DatasetValue) : Result<Cell, ComputeFitRefusal> =
+    let private kernelCell
+        (column: DatasetColumn)
+        (ty: ColumnType)
+        (value: DatasetValue)
+        : Result<Cell, ComputeFitRefusal> =
         let outOfRange = Error(ComputeFitRefusal.ValueOutOfRange column.Name)
 
         match value with
         | DatasetValue.Null -> Ok Null
         | DatasetValue.Float f when Double.IsFinite f -> Ok(Float f)
         | DatasetValue.Float _ -> outOfRange
+        | DatasetValue.Int i when ty = Int64Type -> Ok(Int64 i)
         | DatasetValue.Int i when i >= int64 Int32.MinValue && i <= int64 Int32.MaxValue -> Ok(Int(int i))
         | DatasetValue.Int _ -> outOfRange
         | DatasetValue.Bool b -> Ok(Bool b)
@@ -583,16 +595,21 @@ module ComputeFitModelProvider =
             Columns = pairs |> List.map snd
         })
 
-    /// A dataset frame as a kernel table, column for column.
-    let private kernelTable (schema: DatasetSchema) (rows: DatasetRow list) : Result<Table, ComputeFitRefusal> =
+    /// A dataset frame as a kernel table, column for column, each column
+    /// typed by whether `read` says the pipeline reads it.
+    let private kernelTable
+        (read: string -> bool)
+        (schema: DatasetSchema)
+        (rows: DatasetRow list)
+        : Result<Table, ComputeFitRefusal> =
         schema.Columns
         |> List.mapi (fun i column ->
-            kernelType column
-            |> Result.bind (fun ty ->
-                rows
-                |> List.map (fun row -> kernelCell column (List.item i row.Cells))
-                |> sequence
-                |> Result.map (fun cells -> column.Name, ty, cells)))
+            let ty = kernelType (read column.Name) column
+
+            rows
+            |> List.map (fun row -> kernelCell column ty (List.item i row.Cells))
+            |> sequence
+            |> Result.map (fun cells -> column.Name, ty, cells))
         |> sequence
         |> Result.bind tableOf
 
@@ -616,20 +633,67 @@ module ComputeFitModelProvider =
             Interval = None
         }
 
+    /// The score's step as a walk reads it: the prediction of `fit`, over no
+    /// coefficients.
+    let private scoreStep (fit: FitSpec) : Transform =
+        predictStep fit { Schema = []; Columns = [] }
+
+    /// `steps` with every function call expanded, or `None` where the
+    /// pipeline's functions do not expand.
+    let private expanded (steps: Transform list) : Transform list option =
+        match FnDef.expand steps with
+        | Ok steps -> Some steps
+        | Error _ -> None
+
+    /// `true` where `step` may tell a column's type or values without naming
+    /// it: a step that compares whole rows, and a sort whose key is a
+    /// parameter, which names its column only once it is bound.
+    let private readsEveryColumn (step: Transform) : bool =
+        match step with
+        | Distinct
+        | Union _
+        | Intersect _
+        | Except _ -> true
+        | Sort by -> by |> List.exists (fst >> Slot.tryLit >> Option.isNone)
+        | Filter _
+        | Project _
+        | Derive _
+        | GroupBy _
+        | Join _
+        | Window _
+        | Pivot _
+        | Unpivot _
+        | Limit _
+        | Define _
+        | Fit _
+        | Predict _
+        | KMeans _
+        | Bootstrap _ -> false
+
+    /// Whether the fit or the score of `prefix` and `fit` reads the dataset
+    /// column of a name: some step names it, or every column counts as read,
+    /// where a step may see a column without naming it or the pipeline's
+    /// functions do not expand. It is read from the pipeline alone, never
+    /// from a vintage, so the fit and the score of one artifact give a column
+    /// the same kernel type.
+    let private readBy (prefix: Transform list) (fit: FitSpec) : string -> bool =
+        match expanded (prefix @ [ Fit fit; scoreStep fit ]) with
+        | Some steps when not (List.exists readsEveryColumn steps) ->
+            let named = steps |> List.collect SchemaWalk.readsOf |> set
+            named.Contains
+        | Some _
+        | None -> fun _ -> true
+
     /// The columns of `schema` the score of `prefix` and `fit` reads, in the
     /// order the steps read them: a column a step reads before any earlier
     /// step made a column of that name.
     let private scoredInputs (schema: Schema) (prefix: Transform list) (fit: FitSpec) : string list =
         let given = schema |> List.map _.Name |> set
-        let steps = prefix @ [ predictStep fit { Schema = []; Columns = [] } ]
-
-        let expanded =
-            match FnDef.expand steps with
-            | Ok expanded -> expanded
-            | Error _ -> steps
+        let steps = prefix @ [ scoreStep fit ]
 
         let _, _, read =
-            expanded
+            expanded steps
+            |> Option.defaultValue steps
             |> List.fold
                 (fun (knowledge, made: Set<string>, read: string list) step ->
                     let fresh =
@@ -863,6 +927,9 @@ module ComputeFitModelProvider =
             | _ -> unavailable (sprintf "it is not a %s or %s artifact" ArtifactFormat EarlierArtifactFormat)
         | Ok _ -> unavailable "it is not an object"
 
+    /// A figure of a kernel table the provider declares as a float: a
+    /// statistic, or a 32-bit count. A 64-bit integer is not one, because a
+    /// float does not hold every value of it, so it is never converted.
     let private number (cell: Cell) : float option =
         match cell with
         | Float f -> Some f
@@ -872,7 +939,11 @@ module ComputeFitModelProvider =
             match Double.TryParse(digits, NumberStyles.Float, CultureInfo.InvariantCulture) with
             | true, f -> Some f
             | _ -> None
-        | _ -> None
+        | Int64 _
+        | Null
+        | Str _
+        | Date _
+        | Cell.Timestamp _ -> None
 
     /// The summary's figures, where the fit is ungrouped, and the group count.
     let private diagnosticsOf (summary: Table) : Map<string, float> =
@@ -915,9 +986,7 @@ module ComputeFitModelProvider =
         |> Result.bind (fun coefficients ->
             let aliased =
                 List.zip (cells "term" coefficients) (cells "estimate" coefficients)
-                |> List.choose (function
-                    | Str term, Null -> Some term
-                    | _ -> None)
+                |> List.choose CellRead.textWhereNull
 
             if not (List.isEmpty aliased) then
                 Error(ComputeFitRefusal.RankDeficient aliased)
@@ -965,7 +1034,7 @@ module ComputeFitModelProvider =
                         | Error e -> return Error(ComputeFitRefusal.DatasetUnavailable(DatasetError.describe e))
                         | Ok(schema, rows) ->
                             let fitted =
-                                kernelTable schema rows
+                                kernelTable (readBy prefix fit) schema rows
                                 |> Result.bind (fun table ->
                                     match inexact table.Schema prefix fit with
                                     | Some column -> Error(ComputeFitRefusal.NotExact column)
@@ -1004,13 +1073,14 @@ module ComputeFitModelProvider =
 
         match ty, declared with
         | FloatType, _ -> Ok DatasetDType.Float
-        | IntType, _ -> Ok DatasetDType.Int
+        | IntType, _
+        | Int64Type, _ -> Ok DatasetDType.Int
         | BoolType, _ -> Ok DatasetDType.Bool
         | DecimalType, _ -> Ok DatasetDType.Decimal
         | TimestampType _, _ -> Ok DatasetDType.Timestamp
         | StringType, Some c when c.DType = DatasetDType.Categorical -> Ok DatasetDType.Categorical
         | StringType, _ -> Ok DatasetDType.Text
-        | other, _ -> Error(ComputeFitRefusal.ColumnUnsupported(name, ColumnType.tag other))
+        | DateType, _ -> Error(ComputeFitRefusal.ColumnUnsupported(name, ColumnType.tag ty))
 
     let private datasetValue (cell: Cell) (dtype: DatasetDType) : DatasetValue =
         match cell, dtype with
@@ -1018,6 +1088,7 @@ module ComputeFitModelProvider =
         | Float f, _ -> DatasetValue.Float f
         | Int i, DatasetDType.Float -> DatasetValue.Float(float i)
         | Int i, _ -> DatasetValue.Int(int64 i)
+        | Int64 i, _ -> DatasetValue.Int i
         | Bool b, _ -> DatasetValue.Bool b
         | Str s, DatasetDType.Categorical -> DatasetValue.Categorical s
         | Str s, _ -> DatasetValue.Text s
@@ -1101,7 +1172,7 @@ module ComputeFitModelProvider =
                         readSpec context.CompositeKey.SpecHash pipelineText
                         |> Result.map (fun (_, prefix, fit) -> prefix, fit, coefficients))
                     |> Result.bind (fun (prefix, fit, coefficients) ->
-                        kernelTable schema rows
+                        kernelTable (readBy prefix fit) schema rows
                         |> Result.bind (fun table ->
                             match inexact table.Schema prefix fit with
                             | Some column -> Error(ComputeFitRefusal.NotExact column)
@@ -1150,23 +1221,26 @@ module ComputeFitModelProvider =
                                 Name = "mae"
                                 Fn = Mean
                                 Of = "__absolute"
+                                Weight = None
                             }
                             {
                                 Name = "mse"
                                 Fn = Mean
                                 Of = "__squared"
+                                Weight = None
                             }
                             {
                                 Name = "n"
                                 Fn = Count
                                 Of = "__error"
+                                Weight = None
                             }
                         ]
                     )
                     Derive("rmse", ApplyFn(Sqrt, [ Col "mse" ]))
                 ]
 
-                kernelTable frame frameRows
+                kernelTable (fun _ -> true) frame frameRows
                 |> Result.bind (eval steps)
                 |> Result.mapError ComputeFitRefusal.describe
                 |> Result.bind (fun result ->

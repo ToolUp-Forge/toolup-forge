@@ -1,5 +1,7 @@
 # Phase 295 — descriptor completeness round-trip + partial/preset binding (consumer migration)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** Two additions to [Phase 284](284-composition-descriptor.md)'s `CompositionDescriptor`:
 
 1. **Completeness round-trip.** `CompositionDescriptor.toDescriptor : ServerApp -> CompositionDescriptor`

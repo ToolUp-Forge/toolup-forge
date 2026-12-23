@@ -1,5 +1,7 @@
 # The gate's cost is a committed record: `gate-timings.json`
 
+> **Valid as of SDK 0.39.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** the repository's own gate (`VerifyGate.fs`, `GateManifest.fs`, `Build.fs`'s `GateTimings` target and
 `GateReconcile` row, the `ToolUp.Platform.Build.Tests` pack). No package surface moves and no consumer action is needed.
 

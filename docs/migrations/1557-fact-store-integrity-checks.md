@@ -1,5 +1,7 @@
 # Migration — Phase 1557: the fact store makes the integrity checks it names
 
+> **Valid as of SDK 0.49.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking in behaviour, additive in surface. No type changes shape: every check below reports the
 existing `FactStoreError.IntegrityFault of factId * found: Refusal`
 ([Phase 1554](1554-a-typed-integrity-fault.md)). What changes is what a store reports it for. A stored record

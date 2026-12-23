@@ -1,5 +1,7 @@
 # Phase 1308 — offline replay writes only the entity it names
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Offline.Server and ToolUp.Platform.Server, the next release. **Breaking** on the public
 surface of ToolUp.Offline.Server: `OfflineEntityReplay` gains a required `Authorize` field, `OfflineEntityReplay.ofJson`
 takes the authorizer as a second argument, and `offlineSyncApi` validates its options once at composition and returns

@@ -70,7 +70,7 @@ let propsFindings (propsText: string) : string list =
                 migrationDoc
           ]
 
-    let parallel =
+    let parallelFindings =
         doc.Descendants()
         |> Seq.filter (fun p -> localName p = parallelCompilation)
         |> Seq.map (fun p ->
@@ -82,7 +82,7 @@ let propsFindings (propsText: string) : string list =
                 migrationDoc)
         |> List.ofSeq
 
-    reference @ parallel
+    reference @ parallelFindings
 
 /// Findings for one project file: it turns reference assemblies off, or
 /// declares parallel compilation at all.
@@ -107,6 +107,37 @@ let projectFindings (relPath: string) (projText: string) : string list =
         else
             None)
     |> List.ofSeq
+
+let private sourceStamping = [
+    "IncludeSourceRevisionInInformationalVersion"
+    "EnableSourceLink"
+    "EnableSourceControlManagerQueries"
+]
+
+/// Findings for the source-stamping switches: `Directory.Build.props` turns
+/// each off, and never sets one to anything else. The SDK's default is not a
+/// plain `true` (SourceLink stays off in a design-time build), and Fable reads
+/// its compiler arguments from a design-time build: a switch forced on hands
+/// it `--embed:` arguments it takes for source files. Only a stamped build
+/// meets that, so the local lanes cannot see it and this reads the text.
+let stampingFindings (propsText: string) : string list =
+    let declared =
+        (XDocument.Parse propsText).Descendants()
+        |> Seq.filter (fun p -> List.contains (localName p) sourceStamping)
+        |> List.ofSeq
+
+    [
+        for name in sourceStamping do
+            if declared |> List.forall (fun p -> localName p <> name) then
+                sprintf "Directory.Build.props no longer turns <%s> off for a local build" name
+
+        for p in declared do
+            if p.Value.Trim() <> "false" then
+                sprintf
+                    "Directory.Build.props sets <%s> to '%s'; it may only be set to `false`, and a stamped build leaves it unset"
+                    (localName p)
+                    (p.Value.Trim())
+    ]
 
 let private repoProjects (root: string) =
     [ "src"; "samples"; "tests"; "tools"; "templates"; "docs-snippets" ]
@@ -155,6 +186,22 @@ let tests =
             let findings = propsFindings text
 
             Expect.isEmpty findings (String.concat " | " findings)
+
+        testCase "the source-stamping switches are only ever turned off"
+        <| fun () ->
+            let text =
+                File.ReadAllText(Path.Combine(GateReconcileTests.repoRoot, "Directory.Build.props"))
+
+            let findings = stampingFindings text
+            Expect.isEmpty findings (String.concat " | " findings)
+
+            for forced in [ "true"; "$(_ToolUpStampSourceRevision)" ] do
+                let perturbed =
+                    text.Replace(">false</EnableSourceLink>", sprintf ">%s</EnableSourceLink>" forced)
+
+                Expect.hasLength (stampingFindings perturbed) 1 (sprintf "EnableSourceLink set to '%s' is red" forced)
+
+            Expect.hasLength (stampingFindings "<Project />") 3 "each switch no longer turned off is red"
 
         testCase "no project in the tree overrides a lever"
         <| fun () ->

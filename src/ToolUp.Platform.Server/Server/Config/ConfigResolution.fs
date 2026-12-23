@@ -229,6 +229,20 @@ let installProfile (selected: ProfileSnapshot) : unit = installedProfile <- Some
 /// manifest alone. Test seam.
 let clearProfile () : unit = installedProfile <- None
 
+// The settings withheld from every reader. A check (`--validate-config`,
+// `--print-config`) withholds each setting whose value is outside its
+// rule, so the composition root reads it as unset and reaches the check,
+// which reports the value; a start that is not a check refuses it instead.
+let mutable private withheldNames: Set<string> = Set.empty
+
+/// Withhold `names` from every reader: each resolves as unset, whatever
+/// a layer supplies, until `clear` or another `withhold`. `trySupplied`
+/// still answers what the layers hold, for a report of it.
+let withhold (names: Set<string>) : unit = withheldNames <- names
+
+/// The settings currently withheld from every reader.
+let withheld () : Set<string> = withheldNames
+
 /// Return the process to the pre-boot state: no manifest and no profile.
 /// Test seam — a suite that installs either must be able to restore
 /// byte-for-byte prior behaviour for every case that follows it, and a
@@ -237,6 +251,7 @@ let clearProfile () : unit = installedProfile <- None
 let clear () : unit =
     installedManifest <- None
     installedProfile <- None
+    withheldNames <- Set.empty
 
 /// Read the raw environment variable, treating null / empty as unset —
 /// the long-standing convention every `*FromEnv` reader already applies.
@@ -281,7 +296,10 @@ let tryProfileValue (name: string) : string option =
 /// With neither a manifest nor a profile installed this is precisely the
 /// old env-only read, so an existing deployment resolves byte-for-byte
 /// as before (GP 11).
-let tryResolve (name: string) : (string * ConfigSource) option =
+///
+/// This is what the layers SUPPLY, withheld or not: a report reads it to
+/// show what a deployment set. Every reader of a value reads `tryResolve`.
+let trySupplied (name: string) : (string * ConfigSource) option =
     match readEnv name with
     | Some v -> Some(v, EnvConfigSource)
     | None ->
@@ -291,6 +309,14 @@ let tryResolve (name: string) : (string * ConfigSource) option =
             match tryProfileValue name with
             | Some v -> Some(v, ProfileConfigSource installedProfile.Value.Name)
             | None -> None
+
+/// Resolve one key through the seam as its readers see it: what the layers
+/// supply (`trySupplied`), or `None` while the key is withheld.
+let tryResolve (name: string) : (string * ConfigSource) option =
+    if withheldNames.Contains name then
+        None
+    else
+        trySupplied name
 
 /// The effective value for `name`, discarding provenance. The drop-in
 /// shape for a reader that previously called `Environment.GetEnvironment

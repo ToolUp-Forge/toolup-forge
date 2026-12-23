@@ -1,5 +1,7 @@
 # Phase 855 — a fetch transport, and same-tick calls as one request
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you: the transport, invisibly; batching only when you compose it.** Every proxy
 request now goes out through `fetch` instead of `XMLHttpRequest`. It sends the same URL, method,
 headers, body and cookies, and a caller sees the same results and the same failures (a network
@@ -48,7 +50,7 @@ own traffic.
 
 ## Verification
 
-- `dotnet run --project Build.fsproj -- VerifyFable` — the `Phase 855` list in
+- `dotnet run --project Build.fsproj -- VerifyClientTier` — the `Phase 855` list in
   `ToolUp.AI.Client.Tests` drives the real proxy against a scripted `fetch`.
 - The `Phase 855 — the remoting batch route` list in `ToolUp.Platform.Tests` runs the real dispatcher
   behind the real middleware on a TestServer: three audited calls audit three entries; three calls of

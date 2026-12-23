@@ -1,5 +1,7 @@
 # Phase 69i — long-running operations via typed `JobHandle<'T>`
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 > **Substrate status: shipped.** `JobHandle<'T>` / `JobStatus<'T>` and the `IJobDispatcher` seam with its in-memory default are live (`Server/Remoting/Jobs.fs` + `Types.fs`), and since 69i.B–G the dispatcher **recognises** the `Async<JobHandle<'T>>` return shape at startup and **serves the poll / progress / cancel companions itself** when the dispatcher instance is composed (`Remoting.withJobDispatcher`). The consumer authors the start method and nothing else. Without the composition, v0's hand-wired shape still works unchanged (GP 11).
 
 ## When to opt in

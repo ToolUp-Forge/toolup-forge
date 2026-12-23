@@ -191,4 +191,25 @@ let tests =
 
             Expect.equal handler.Bodies.Length 1 "one request, no retry"
         }
+
+        test "a call's reply-length budget is the connector's reply cap" {
+            Expect.equal
+                (ClaudeAIProvider.resolveCallMaxTokens
+                    ClaudeAIProvider.DefaultMaxTokens
+                    (AIProviderCallOptions.withMaxTokens 16_384 AIProviderCallOptions.none))
+                16_384
+                "the connector sends the budget as the call's reply cap"
+
+            Expect.equal
+                (ClaudeAIProvider.resolveCallMaxTokens ClaudeAIProvider.DefaultMaxTokens AIProviderCallOptions.none)
+                ClaudeAIProvider.DefaultMaxTokens
+                "a call naming no budget keeps the connector's own cap"
+
+            Expect.equal
+                (ClaudeAIProvider.resolveCallMaxTokens
+                    ClaudeAIProvider.DefaultMaxTokens
+                    (AIProviderCallOptions.withMaxTokens 0 AIProviderCallOptions.none))
+                ClaudeAIProvider.DefaultMaxTokens
+                "a budget below 1 is ignored"
+        }
     ]

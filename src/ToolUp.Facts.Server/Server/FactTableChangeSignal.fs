@@ -866,7 +866,8 @@ module ToleranceTrigger =
     /// most once per unit, naming every subject its triggers found beyond tolerance.
     /// A move within tolerance enqueues nothing and says nothing. A table the unit
     /// moved only by runs opened as a history load is not asked about, and the log
-    /// says so as it says a refusal. Every refusal on
+    /// says so once at Warning when the load begins and at Information per unit
+    /// after it (`HistoryLoadLog`). Every refusal on
     /// the path is logged at Warning with the run key and the table, none of them
     /// reaches the commit, and a fault reading the facts is one of them: it is never
     /// read as nothing having moved.
@@ -886,6 +887,8 @@ module ToleranceTrigger =
 
         let triggersOf (table: string) =
             triggers |> List.filter (fun trigger -> trigger.Table = table)
+
+        let history = HistoryLoadLog(logger, "ToleranceTrigger")
 
         /// The moves one trigger finds, reading from `touched` on (in ticks; `None`
         /// reads every period). A refusal is logged here and finds none.
@@ -1027,12 +1030,19 @@ module ToleranceTrigger =
                 else
                     froms |> List.choose id |> List.min |> Some
 
-            for trigger in triggers do
-                if loadedTables.Contains trigger.Table && not (movedTables.Contains trigger.Table) then
-                    refused
-                        trigger.RunKey
-                        trigger.Table
-                        "the unit moved the table only by runs opened as a history load, so nothing was asked"
+            for table in movedTables do
+                history.Delivered(resolved.ScopeId, table)
+
+            for table in Set.difference loadedTables movedTables do
+                match triggersOf table with
+                | [] -> ()
+                | watching ->
+                    history.Loaded(
+                        resolved.ScopeId,
+                        table,
+                        watching |> List.map _.RunKey |> List.distinct,
+                        "the unit moved the table only by runs opened as a history load"
+                    )
 
             for runKey, asked in
                 triggers

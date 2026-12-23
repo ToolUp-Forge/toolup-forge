@@ -1,5 +1,7 @@
 # 657 — boot verification preflight + the verified composition profile
 
+> **Valid as of SDK 0.20.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes:** a deployment can now ask, at startup, whether the composition it is actually
 running is the one its sealed deploy record covers — and can opt into a profile under which a
 drifted or unsealed answer refuses the start and the composition capability gate stops being

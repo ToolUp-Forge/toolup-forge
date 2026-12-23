@@ -1,5 +1,7 @@
 # The assistant reads published model outputs through tools of their own
 
+> **Valid as of SDK 0.49.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Server (`ModelledFactQueryTool`, `FactsCompose.withModelledFactTools`,
 `ModelledFactDisclosure`); forge's composition profile `server-app-host` 8.7 (the `modelledFacts` node). Additive.
 

@@ -31,8 +31,7 @@ maintenance commitment, and how to sign your work.
    [`checks.yml`](.github/workflows/checks.yml) CI workflow, which scans every PR
    commit for a `Signed-off-by:` trailer matching the commit author.
 5. **Run `dotnet run --project Build.fsproj -- Setup` once per clone.** It registers the
-   three-way merge drivers for the generated `api-baselines/` projections and the append-only
-   draft notes in `DRAFT-NOTES.md` — see
+   three-way merge drivers for the generated `api-baselines/` projections — see
    [Generated baselines and their merge driver](#generated-baselines-and-their-merge-driver).
 6. **Run the gates** locally — the same commands CI runs, so a green run here
    predicts a green run there:
@@ -45,7 +44,7 @@ maintenance commitment, and how to sign your work.
    (`<OutputType>Exe</OutputType>` with their own `Program.fs`), so `dotnet test`
    discovers nothing, runs nothing, and exits 0 — a silent false green.
    `VerifyAll` is the aggregator that actually runs every pack. If your change
-   touches client-tier F#, add `dotnet run --project Build.fsproj -- VerifyFable`;
+   touches client-tier F#, add `dotnet run --project Build.fsproj -- VerifyClientTier`;
    see [What CI checks](#what-ci-checks) for the rest.
 7. **Open a pull request** against `main` with a clear description of the
    change and the rationale. Reference any related issues.
@@ -61,7 +60,7 @@ maintainer reads it.
 | Check | What it verifies | Run it locally |
 |---|---|---|
 | `verify-all` | `dotnet build ToolUp.Forge.sln`, then **every Expecto pack** via `VerifyAll` | `dotnet run --project Build.fsproj -- VerifyAll` |
-| `fable-tier` | the AI client tier transpiles under Fable and its `node:test` cases pass | `dotnet run --project Build.fsproj -- VerifyFable` |
+| `fable-tier` | the AI client tier transpiles under Fable and its `node:test` cases pass | `dotnet run --project Build.fsproj -- VerifyClientTier` |
 | `browser-smoke` | eight real-browser scenarios; the compile behind them is the only CI transpile of the Offline client tier | `dotnet run --project Build.fsproj -- VerifyBrowserSmoke` |
 | `fable-wire-smoke` | `ToolUp.AI.Wire` compiles and round-trips on both the .NET and Fable hosts | `dotnet run --project src/ToolUp.AI.Wire.Tests/ToolUp.AI.Wire.Tests.fsproj` |
 | `ai-wire-conformance` | the connector mappers produce identical output on both hosts, over one corpus | `dotnet run --project src/ToolUp.AI.Wire.Conformance/ToolUp.AI.Wire.Conformance.fsproj` |
@@ -268,6 +267,12 @@ Highlights:
 - **F# idioms:** Use `_.Property` shorthand instead of
   `(fun x -> x.Property)`; avoid the indexer-ambiguity pattern
   (`map[k] x y` — extract to a `let`-bound name first).
+- **A test name built with `sprintf` is bound to a `let` first:**
+  `let title = sprintf "replays %s" name` and then `test title { … }`,
+  never `test (sprintf "…" name) { … }`. The pinned Fantomas (7.0.5)
+  wraps a long parenthesised name into a shape the compiler rejects, so
+  a file that compiled before formatting fails after it. The pin stays
+  until a Fantomas release fixes the wrap.
 - **Elmish MVU purity:** `update` functions are pure; side-effects flow
   through `Cmd`; no module-level mutables.
 - **Module discipline:** No cross-module `open` statements; modules
@@ -341,10 +346,9 @@ $env:TOOLUP_APPROVE_API = $null
 dotnet run --project Build.fsproj -- Setup
 ```
 
-This registers a three-way **merge driver** for those two paths, and for the
-draft notes in `DRAFT-NOTES.md` (below), in your clone's `.git/config`. It
-is a one-time, per-clone step, and it is not optional if you work on more than
-one branch at a time.
+This registers a three-way **merge driver** for those two paths in your clone's
+`.git/config`. It is a one-time, per-clone step, and it is not optional if you
+work on more than one branch at a time.
 
 Why it cannot be automatic: `.gitattributes` (which this repo does commit) can
 name a driver per path, but git reads the driver's **command** from
@@ -399,22 +403,18 @@ It refuses, leaving ordinary conflict markers and a reason on stderr, when:
 - both sides rewrote the generated header differently;
 - a line in either file cannot be parsed at all.
 
-### The draft note is append-only, and the CHANGELOG is not yours to regenerate
+### The release note is a file of its own, and the CHANGELOG is not yours to regenerate
 
 A change that moves a public surface records it in two places, and neither is
 `CHANGELOG.md`:
 
 - its regenerated baselines, above;
-- **one line** appended at the end of
-  [`DRAFT-NOTES.md`](DRAFT-NOTES.md), below its marker line, in the form
+- **one new file**, `release-notes/<phase>.md`, holding one line in the form
   `- <phase> (<version>): <class> — <one sentence>`, where `<version>` is the
-  `<Version>` in `Directory.Build.props` the change rides. Never insert a
-  paragraph, and never edit or reorder a line already there. Two branches that
-  each append a line still collide under git's line merge (both insert at one
-  point), so `Setup` registers a third mode of the same driver for that file. It
-  runs an ordinary three-way merge and resolves only a conflict that is a pure
-  insertion on both sides inside the list, ours first; anything else in the
-  file is left with its markers.
+  `<Version>` in `Directory.Build.props` the change rides, or `next release`.
+  [`release-notes/README.md`](release-notes/README.md) states the format. Two
+  branches that each add a note add different files, so there is nothing to
+  merge. The older notes, in `DRAFT-NOTES.md`, are a closed list.
 
 Not in `Directory.Build.props`: every project imports it, so any edit to it runs
 the full test lane, and a note there sent almost every versioned change to it.

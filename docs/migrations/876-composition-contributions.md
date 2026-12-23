@@ -1,5 +1,7 @@
 # Composition as declared contributions — the builders' writes survive `withConfig`
 
+> **Valid as of SDK 0.39.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 Version: 0.39.0 (breaking, a 0.x minor).
 
 ## What changes

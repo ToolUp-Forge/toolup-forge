@@ -1,5 +1,7 @@
 # Migration — Phase 154: `hreflang` / `rel="alternate"` multi-locale head helpers
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** pure-additive, opt-in, multi-locale-only. A single-locale site (no `hreflang` frontmatter) is byte-for-byte pre-154 (GP 11). No consumer action required.
 
 ## What changes

@@ -797,29 +797,22 @@ let private metricChart
         ]
     ]
 
-[<Emit("setInterval($0, $1)")>]
-let private setInterval (callback: unit -> unit) (milliseconds: int) : int = jsNative
-
-[<Emit("clearInterval($0)")>]
-let private clearInterval (handle: int) : unit = jsNative
-
 [<Literal>]
 let private AutoRefreshMs = 60000
 
-/// Owns the chart re-read. Mounted only while the metrics tab is, so the
-/// timer's lifetime is the tab's — the Datadog readback module's shape.
-/// Once a minute: the default flush cadence, so a faster re-read would
-/// mostly fetch the same points again.
-[<ReactComponent>]
-let private MetricsAutoRefresh (dispatch: Msg -> unit) =
-    React.useEffectOnce (fun () ->
-        let handle = setInterval (fun () -> dispatch RefreshMetrics) AutoRefreshMs
+/// The chart re-read, listed only while the metrics tab is drawn, so the
+/// timer's lifetime is the tab's. Once a minute: the default flush cadence,
+/// so a faster re-read would mostly fetch the same points again.
+let private metricsRefresh: Subscription<Msg> =
+    Subscription(
+        sprintf "observability.metrics-refresh.%dms" AutoRefreshMs,
+        fun dispatch ->
+            let handle = JS.setInterval (fun () -> dispatch RefreshMetrics) AutoRefreshMs
 
-        { new IDisposable with
-            member _.Dispose() = clearInterval handle
-        })
-
-    Html.none
+            { new IDisposable with
+                member _.Dispose() = JS.clearInterval handle
+            }
+    )
 
 let private metricsTabView (msgs: ObservabilityMessages) (model: Model) (dispatch: Msg -> unit) =
     let anyLoading =
@@ -835,7 +828,6 @@ let private metricsTabView (msgs: ObservabilityMessages) (model: Model) (dispatc
     Html.div [
         prop.className "p-4 flex flex-col gap-3"
         prop.children [
-            MetricsAutoRefresh dispatch
             Html.div [
                 prop.className "flex items-center justify-end gap-2"
                 prop.children [
@@ -952,38 +944,59 @@ let private tabBar
         prop.children [ Tabs.bar tabs model.ActiveTab (SwitchTab >> dispatch) ]
     ]
 
+/// Whether the server enabled any source at all.
+let private anySource (sources: ObservabilitySources) =
+    sources.Logs || sources.Metrics || sources.Alerts
+
+/// The section the page draws: the active tab, once the sources are read
+/// and at least one is on; nothing while they load, when the read failed
+/// or when every source is off. The view and the listing both read it.
+let internal drawnTab (model: Model) : Tab option =
+    match model.Sources with
+    | Remote.Loaded sources when anySource sources -> Some model.ActiveTab
+    | _ -> None
+
 /// The module's page, over the catalog section the view hands it.
 let private body (msgs: ObservabilityMessages) (model: Model) (dispatch: Msg -> unit) : ReactElement =
     let content =
-        match model.Sources with
-        | Remote.NotAsked
-        | Remote.Loading
-        | Remote.Reloading _ -> Html.div [ prop.className "p-4"; prop.children [ loadingLine msgs ] ]
-        | Remote.Failed error ->
+        match model.Sources, drawnTab model with
+        | Remote.Loaded sources, Some tab ->
             Html.div [
-                prop.className "p-4"
-                prop.children [ StateViews.noticeStatic (Notice.Problem(describeError msgs error)) ]
+                prop.className "flex flex-col h-full"
+                prop.children [
+                    tabBar msgs sources model dispatch
+                    match tab with
+                    | LogsTab -> logsTabView msgs model dispatch
+                    | MetricsTab -> metricsTabView msgs model dispatch
+                    | AlertsTab -> alertsTabView msgs model dispatch
+                ]
             ]
-        | Remote.Loaded sources when not (sources.Logs || sources.Metrics || sources.Alerts) ->
+        | Remote.Loaded _, None ->
             Html.div [
                 prop.className "p-4"
                 prop.children [
                     Html.p [ prop.className ("text-sm " + Tokens.Text.muted); prop.text msgs.NoSources ]
                 ]
             ]
-        | Remote.Loaded sources ->
+        | Remote.Failed error, _ ->
             Html.div [
-                prop.className "flex flex-col h-full"
-                prop.children [
-                    tabBar msgs sources model dispatch
-                    match model.ActiveTab with
-                    | LogsTab -> logsTabView msgs model dispatch
-                    | MetricsTab -> metricsTabView msgs model dispatch
-                    | AlertsTab -> alertsTabView msgs model dispatch
-                ]
+                prop.className "p-4"
+                prop.children [ StateViews.noticeStatic (Notice.Problem(describeError msgs error)) ]
             ]
+        | Remote.NotAsked, _
+        | Remote.Loading, _
+        | Remote.Reloading _, _ -> Html.div [ prop.className "p-4"; prop.children [ loadingLine msgs ] ]
 
     Html.div [ prop.className "flex flex-col h-full"; prop.children [ content ] ]
+
+/// What the module listens to: the chart re-read while the metrics tab is
+/// drawn.
+let internal resources (model: Model) : Map<ResourceKey, Subscription<Msg>> =
+    match drawnTab model with
+    | Some MetricsTab -> Map.ofList [ ResourceKey.constant "metrics-refresh", metricsRefresh ]
+    | Some LogsTab
+    | Some AlertsTab
+    | None -> Map.empty
 
 let private view (model: Model) (ctx: RenderContext<Msg>) : PageContent =
     PageContent.FullWidth(body ctx.Messages.Observability model ctx.Dispatch)
@@ -1017,5 +1030,5 @@ let builtIn: BuiltIn<Model, Msg> = {
     Init = fun _ -> init ()
     Update = update
     View = BuiltInView.Page view
-    Extend = id
+    Extend = ClientModule.withResources resources
 }

@@ -1,5 +1,7 @@
 # Phase 184 — Fresh-machine published-package CI smoke gate
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Consumer action: none.** This is CI-only and additive. No SDK source, no published surface, no
 package layout changed. Read this if you maintain the release, add a package, or wonder why the
 release run has a job after `publish`.

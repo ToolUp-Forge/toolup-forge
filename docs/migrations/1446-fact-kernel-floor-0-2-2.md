@@ -1,5 +1,7 @@
 # The Fact kernel floor moves to 0.2.2
 
+> **Valid as of SDK 0.44.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 From forge 0.44.0 the `Fuaran.Facts` floor is 0.2.2 (Fact wire specification revision 1.3). A metric or subject id
 admits ASCII upper case, so a registry that declares camelCase ids (`minOrderValue`, `salesRegion`) builds at
 start-up. An id is case-sensitive and never folded. 0.2.2 is binary compatible with 0.2.1, and no fact id, lineage

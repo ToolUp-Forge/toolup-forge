@@ -428,6 +428,7 @@ let private tests2 =
                                 Name = "total"
                                 Fn = Sum
                                 Of = "revenue"
+                                Weight = None
                             }
                         ]
                         50
@@ -1156,6 +1157,7 @@ let private tests5 =
                             Name = "total"
                             Fn = Sum
                             Of = "revenue"
+                            Weight = None
                         }
                     ]
                 )
@@ -1285,6 +1287,7 @@ let private tests6 =
                     Name = "highs"
                     Fn = Sum
                     Of = "high"
+                    Weight = None
                 }
 
             match Fuaran.DB.Policy.admit model aggregateReader (Ref trade.Id) branching with
@@ -1303,6 +1306,7 @@ let private tests6 =
                     Name = "total"
                     Fn = Sum
                     Of = "revenue"
+                    Weight = None
                 }
 
             match Fuaran.DB.Policy.admit model aggregateReader (Ref trade.Id) summed with

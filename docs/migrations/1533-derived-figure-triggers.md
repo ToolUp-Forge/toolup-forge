@@ -1,5 +1,7 @@
 # 1533 — A tolerance trigger names a derived figure: a roll-up over declared levels, or a ratio of two measures
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## Decision
 
 **A trigger names the figure it compares with one new field, `ToleranceTrigger.Figure`, a closed union

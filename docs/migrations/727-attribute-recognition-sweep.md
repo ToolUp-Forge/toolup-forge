@@ -1,5 +1,7 @@
 # Phase 727 — Attribute recognition beyond the auth classifier (consumer migration)
 
+> **Valid as of SDK 0.21.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** [Phase 335](335-qualified-auth-attribute-matching.md) moved the dispatcher's
 *authorisation* classifier from bare simple-name matching to **CLR type identity**. Four other
 attribute families riding the same dispatch path still matched by simple name. Three of them now

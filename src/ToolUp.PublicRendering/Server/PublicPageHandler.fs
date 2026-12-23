@@ -282,6 +282,12 @@ module PublicPageHandler =
     [<Literal>]
     let private SharedPartition = "public"
 
+    /// The content version a render of a page that words notes is cached
+    /// under when its notes read in a locale other than the deployment's
+    /// default: this prefix and that locale.
+    [<Literal>]
+    let private NotesVersion = "notes:"
+
     /// The render-cache partition a request reads and writes. Anonymous
     /// requests share `SharedPartition`; a team member or a signed-in user
     /// caches under its resolved scope container (`team-…` / `user-…`), so
@@ -413,6 +419,10 @@ module PublicPageHandler =
     /// round the sign-in again. For the same reason a navigation that is
     /// `401` only because a signed-in principal fell back to anonymous is
     /// answered `403`, never redirected.
+    ///
+    /// A navigation refused `403` in either of those ways is answered with the
+    /// deployment's `InteractiveSignInRefusal` page when one is registered, so
+    /// the reader can choose another account. The status stays `403`.
     let private writeDenied
         (ctx: HttpContext)
         (code: int)
@@ -421,18 +431,21 @@ module PublicPageHandler =
         ctx.Response.Headers["X-Robots-Tag"] <- StringValues "noindex"
         markPrincipalResponse ctx
 
-        let signIn =
+        let signIn, refusal =
             match ctx.RequestServices with
-            | null -> None
+            | null -> None, None
             | services ->
                 // A refused credential is recorded with its class, whether the 401 is
                 // answered as a sign-in redirect or as a bare 401.
                 if code = 401 then
                     ToolUp.Platform.Scope.SurfaceEnforcement.recordRefusedCredential ctx
 
-                match services.GetService(typeof<InteractiveSignIn>) with
-                | :? InteractiveSignIn as s -> Some s
-                | _ -> None
+                (match services.GetService(typeof<InteractiveSignIn>) with
+                 | :? InteractiveSignIn as s -> Some s
+                 | _ -> None),
+                (match services.GetService(typeof<InteractiveSignInRefusal>) with
+                 | :? InteractiveSignInRefusal as r -> Some r
+                 | _ -> None)
 
         let isNavigation =
             (HttpMethods.IsGet ctx.Request.Method || HttpMethods.IsHead ctx.Request.Method)
@@ -447,16 +460,20 @@ module PublicPageHandler =
             | Some user -> not (ToolUp.Platform.Auth.AuthenticatedUser.isAnonymous user)
             | _ -> false
 
-        match signIn with
-        | Some _ when code = 401 && isNavigation && signedIn ->
+        let returnUrl =
+            string ctx.Request.PathBase
+            + string ctx.Request.Path
+            + string ctx.Request.QueryString
+
+        match signIn, refusal with
+        | _, Some page when isNavigation && (code = 403 || signedIn) ->
+            ctx.Response.StatusCode <- 403
+            ctx.Response.ContentType <- "text/html; charset=utf-8"
+            ctx.WriteStringAsync(InteractiveSignInRefusal.render page returnUrl)
+        | Some _, _ when code = 401 && isNavigation && signedIn ->
             ctx.Response.StatusCode <- 403
             ctx.WriteStringAsync "This account is signed in but has no access to this page."
-        | Some s when code = 401 && isNavigation ->
-            let returnUrl =
-                string ctx.Request.PathBase
-                + string ctx.Request.Path
-                + string ctx.Request.QueryString
-
+        | Some s, _ when code = 401 && isNavigation ->
             ctx.Response.StatusCode <- 302
             ctx.Response.Headers["Location"] <- StringValues(InteractiveSignIn.redirectFor s returnUrl)
             System.Threading.Tasks.Task.FromResult(Some ctx)
@@ -529,6 +546,17 @@ module PublicPageHandler =
     /// concurrent misses for one key collapse to a single render. Under the
     /// SDK-default `NoCache` default policy the miss path runs per request
     /// and the coalescer is never touched (GP 11 / GP 13).
+    ///
+    /// A `Publication` page words notes into the narrative it serves, in the
+    /// locale of the request (`RenderLanguage`), so its render is cached and
+    /// coalesced per locale its notes read in: under the partition's key when
+    /// that is the deployment's default locale, or one the deployment's
+    /// translations do not word, and otherwise under the locale the
+    /// translations word them in (`NarrativeNoteWording.wordedIn`) as the
+    /// key's content version. Every other page, and every page in the shared
+    /// partition (an anonymous request is admitted to no `Publication` page),
+    /// keeps the one key for every locale. Every render carries the request's
+    /// language as a value, the stale-while-revalidate refresh included.
     let private serveCached
         (api: IPublicContentApi)
         (layouts: Map<LayoutName, PublicPage -> XmlNode>)
@@ -551,7 +579,32 @@ module PublicPageHandler =
                 ContentVersion = ""
             }
 
-            let events = PublicationAudit.eventsIn ctx.RequestServices
+            let services = ctx.RequestServices
+            let events = PublicationAudit.eventsIn services
+            let acceptLanguage = NarrativeNoteWording.acceptLanguageOf ctx.Request
+
+            /// The key this request's render of a page that words notes is
+            /// cached and coalesced under; worked out only when it is asked
+            /// for, so a hit on a page that words none never reads the wording.
+            let notedKey =
+                lazy
+                    (if key.ScopeId = SharedPartition then
+                         key
+                     else
+                         match
+                             NarrativeNoteWording.forReader services accessContext acceptLanguage
+                             |> NarrativeNoteWording.wordedIn
+                         with
+                         | Some locale -> {
+                             key with
+                                 ContentVersion = NotesVersion + locale
+                           }
+                         | None -> key)
+
+            let keyFor (audience: PageAudience) : RenderKey =
+                match audience with
+                | PageAudience.Publication _ -> notedKey.Value
+                | _ -> key
 
             /// Store a fresh render under its policy, carrying the page's
             /// audience (so a cache hit can re-gate without re-resolving)
@@ -571,7 +624,7 @@ module PublicPageHandler =
                 // off path allocation-light.
                 match policy with
                 | CachePolicy.NoCache -> ()
-                | CachePolicy.Cache _ -> do! cache.Set key rendered policy
+                | CachePolicy.Cache _ -> do! cache.Set (keyFor page.Audience) rendered policy
 
                 return rendered, policy
             }
@@ -582,7 +635,9 @@ module PublicPageHandler =
             /// runs inside `resolveAndRender`, before the render and before
             /// the store.
             let renderForCaller (events: IEventStore option) : System.Threading.Tasks.Task<HttpContext option> = task {
-                let! outcome = resolveAndRender api layouts slug accessContext events
+                let! outcome =
+                    resolveAndRender api layouts slug accessContext events
+                    |> RenderLanguage.carrying acceptLanguage
 
                 match outcome with
                 | Rendered(html, page) ->
@@ -599,7 +654,14 @@ module PublicPageHandler =
                 | _ -> return! writeUnrendered ctx outcome
             }
 
-            let! cached = cache.TryGet key
+            // The partition's entry serves every locale unless it words
+            // notes; a page that does is read at this request's own key.
+            let! cached = async {
+                match! cache.TryGet key with
+                | Some entry when keyFor entry.Audience = key -> return Some entry
+                | _ when notedKey.Value = key -> return None
+                | _ -> return! cache.TryGet notedKey.Value
+            }
 
             match cached with
             | Some entry ->
@@ -619,15 +681,20 @@ module PublicPageHandler =
 
                     // Stale-while-revalidate: serve the stale render now and
                     // refresh the entry on a detached background task. The
-                    // refresh captures only values (api / layouts / key /
-                    // settings / accessContext) so it is safe after the
-                    // request's `HttpContext` is gone; it gates before it
-                    // renders, exactly as a request does.
+                    // refresh captures only values (api / layouts / keys /
+                    // settings / accessContext / the request's language) so it
+                    // is safe after the request's `HttpContext` is gone; it
+                    // gates before it renders, exactly as a request does.
                     if stale && entry.StaleWhileRevalidate then
+                        notedKey.Force() |> ignore
+
                         Async.Start(
                             async {
                                 try
-                                    match! resolveAndRender api layouts slug accessContext None with
+                                    match!
+                                        resolveAndRender api layouts slug accessContext None
+                                        |> RenderLanguage.carrying acceptLanguage
+                                    with
                                     | Rendered(html, page) -> do! storeRender html page |> Async.Ignore
                                     | _ -> ()
                                 with _ ->
@@ -680,7 +747,8 @@ module PublicPageHandler =
                                 return MissRendered(rendered, policy)
                     }
 
-                    let! produced = coalescer.Coalesce key produce
+                    let! produced =
+                        coalescer.Coalesce notedKey.Value (produce >> RenderLanguage.carrying acceptLanguage)
 
                     match produced with
                     | MissRendered(rendered, policy) ->

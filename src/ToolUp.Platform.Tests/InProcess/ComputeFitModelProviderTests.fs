@@ -117,6 +117,52 @@ let private seed (host: Host) (datasetId: string) (xs: int list) : Async<Dataset
 let private trainingXs = [ 1..8 ]
 let private holdoutXs = [ 9..12 ]
 
+/// The schema with a nullable integer column `name` after its columns.
+let private withInteger (name: string) : DatasetSchema = {
+    Columns =
+        schema.Columns
+        @ [
+            {
+                Name = name
+                DType = DatasetDType.Int
+                Nullable = true
+                Role = DatasetColumnRole.Plain
+            }
+        ]
+}
+
+/// The integer cell `value` names, or a null.
+let private integerCell (value: int64 option) : DatasetValue =
+    value |> Option.map DatasetValue.Int |> Option.defaultValue DatasetValue.Null
+
+/// `rowsFor xs` with `values`, in turn, in the integer column `withInteger` adds.
+let private rowsWith (values: int64 option list) (xs: int list) : DatasetRow list =
+    rowsFor xs
+    |> List.mapi (fun i r -> {
+        Cells = r.Cells @ [ integerCell (List.item (i % List.length values) values) ]
+    })
+
+/// A vintage of `xs` with the integer column `name` holding `values`, in turn.
+let private seedWith
+    (host: Host)
+    (datasetId: string)
+    (name: string)
+    (values: int64 option list)
+    (xs: int list)
+    : Async<DatasetVersionRef> =
+    async {
+        match!
+            host.Datasets.Create("team-1", datasetId, withInteger name, rowsWith values xs, "u1", Map.empty, Versioned)
+        with
+        | Ok v ->
+            return {
+                ScopeId = "team-1"
+                DatasetId = datasetId
+                Version = v.Version
+            }
+        | Error e -> return failtestf "seed failed: %s" (DatasetError.describe e)
+    }
+
 /// `y` on `x`: the model that fits the data.
 let private linear: Transform list = [ Fit(FitSpec.ols "y" [ "x", Col "x" ]) ]
 
@@ -189,7 +235,7 @@ let private evaluate (host: Host) (keyHash: string) (holdout: DatasetVersionRef)
     | Error e -> return failtestf "evaluation failed: %s" (EvaluationError.describe e)
 }
 
-/// The Compute pin this repository declares, read from the central package file.
+/// The compute-core pin this repository declares, read from the central package file.
 let private computePin () : string =
     let rec find (dir: DirectoryInfo) =
         match dir with
@@ -199,7 +245,7 @@ let private computePin () : string =
         | d -> find d.Parent
 
     let text = File.ReadAllText(find (DirectoryInfo AppContext.BaseDirectory))
-    Regex.Match(text, "<FuaranComputeVersion>([^<]+)</FuaranComputeVersion>").Groups[1].Value
+    Regex.Match(text, "<FuaranCoreComputeVersion>([^<]+)</FuaranCoreComputeVersion>").Groups[1].Value
 
 /// `outcome`'s artifact as the earlier provider stored it: the same tables in
 /// the earlier format, with no support, under the key the earlier provider
@@ -664,6 +710,226 @@ let tests =
             with
             | Ok promoted -> Expect.equal promoted.Status ModelArtifactStatus.Approved "the challenger is promoted"
             | Error e -> failtestf "promotion failed: %s" (PromotionError.describe e)
+        }
+
+        testCaseAsync "a 64-bit integer column the pipeline adds is scored as the integers it holds"
+        <| async {
+            for value in Int64CellTests.values do
+                let host = freshHost ()
+                let! training = seed host "training" trainingXs
+                let! holdout = seed host "holdout" holdoutXs
+
+                let literal =
+                    match value with
+                    | Some v -> Derive("big", Lit(Cell.Int64 v))
+                    | None ->
+                        Derive(
+                            "big",
+                            Case([ Binary(Gt, Col "x", Lit(Cell.Float 1000.0)), Lit(Cell.Int64 1L) ], Lit Null)
+                        )
+
+                let! _, artifact = fitAndRegister host training (literal :: linear)
+                let! approved = approve host artifact.CompositeKey.Hash
+                let! outputSchema, rows = scoreRows host approved holdout
+
+                let at = outputSchema.Columns |> List.findIndex (fun c -> c.Name = "big")
+                Expect.equal (List.item at outputSchema.Columns).DType DatasetDType.Int "a dataset integer"
+
+                let expected =
+                    value |> Option.map DatasetValue.Int |> Option.defaultValue DatasetValue.Null
+
+                for row in rows do
+                    Expect.equal (List.item at row.Cells) expected "the integer, to its last digit"
+        }
+
+        testCase "a dataset integer outside 32 bits is refused by its column's name, not narrowed"
+        <| fun () ->
+            let integers: DatasetSchema = {
+                Columns = [
+                    for name, role in [ "y", DatasetColumnRole.Target; "predicted", DatasetColumnRole.Plain ] ->
+                        {
+                            Name = name
+                            DType = DatasetDType.Int
+                            Nullable = true
+                            Role = role
+                        }
+                ]
+            }
+
+            for value in Int64CellTests.values |> List.choose id do
+                let rows: DatasetRow list = [
+                    {
+                        Cells = [ DatasetValue.Int value; DatasetValue.Int 1L ]
+                    }
+                ]
+
+                match ComputeFitModelProvider.evaluateMetricsOf integers rows integers with
+                | Ok metrics -> failtestf "evaluated %d as %A" value metrics
+                | Error reason -> Expect.stringContains reason "'y'" "names the column"
+
+        testCaseAsync "an integer column the model never reads is fitted and scored, every value to its last digit"
+        <| async {
+            let host = freshHost ()
+            let! training = seedWith host "training" "order" Int64CellTests.values trainingXs
+            let! holdout = seedWith host "holdout" "order" Int64CellTests.values holdoutXs
+            let! _, artifact = fitAndRegister host training linear
+            let! approved = approve host artifact.CompositeKey.Hash
+            let! outputSchema, rows = scoreRows host approved holdout
+
+            let at = outputSchema.Columns |> List.findIndex (fun c -> c.Name = "order")
+
+            Expect.equal
+                (List.item at outputSchema.Columns)
+                (List.last (withInteger "order").Columns)
+                "the column keeps its declaration"
+
+            Expect.equal
+                (rows |> List.map (fun row -> List.item at row.Cells))
+                (Int64CellTests.values |> List.map integerCell)
+                "2^53 + 1, both ends of the 64-bit range and a null, each exactly"
+        }
+
+        testCaseAsync "an integer outside 32 bits in a column the model reads is refused by name, with the remedy"
+        <| async {
+            let reads = [
+                "a term", [ Fit(FitSpec.ols "y" [ "x", Col "x"; "order", Col "order" ]) ]
+                "the weights",
+                [
+                    Fit {
+                        FitSpec.ols "y" [ "x", Col "x" ] with
+                            Weights = Some "order"
+                    }
+                ]
+                "the target", [ Fit(FitSpec.ols "order" [ "x", Col "x" ]) ]
+            ]
+
+            for label, pipeline in reads do
+                let host = freshHost ()
+                let! training = seedWith host "training" "order" Int64CellTests.values trainingXs
+
+                let! refused =
+                    ComputeFitModelProvider.fitWith host.Datasets host.Artifacts (requestFor training pipeline)
+
+                Expect.equal
+                    refused
+                    (Error(ComputeFitRefusal.ValueOutOfRange "order"))
+                    (label + ": the column is named")
+
+                let reason = ComputeFitRefusal.describe (ComputeFitRefusal.ValueOutOfRange "order")
+                Expect.stringContains reason "'order'" "the message names the column"
+                Expect.stringContains reason "declare it as a decimal" "the message says the remedy"
+
+            // The score reads the column the fit read, so it refuses the same values.
+            let host = freshHost ()
+            let reading = [ Fit(FitSpec.ols "y" [ "x", Col "x"; "order", Col "order" ]) ]
+            let! training = seedWith host "training" "order" [ for i in 1L .. 3L -> Some i ] trainingXs
+            let! holdout = seedWith host "holdout" "order" Int64CellTests.values holdoutXs
+            let! outcome, _ = fitAndRegister host training reading
+
+            match! DatasetStore.readAll host.Datasets holdout.ScopeId holdout.DatasetId holdout.Version with
+            | Error e -> failtestf "holdout unreadable: %s" (DatasetError.describe e)
+            | Ok(holdoutSchema, rows) ->
+                let context: ScoreContext = {
+                    ScopeId = "team-1"
+                    CompositeKey = outcome.CompositeKey
+                    Artifact = outcome.ArtifactRef
+                    Status = ModelArtifactStatus.Approved
+                    Spec = None
+                    Annotations = Map.empty
+                    Input = holdout
+                }
+
+                let! scored = ComputeFitModelProvider.predictWith host.Artifacts context holdoutSchema rows
+                Expect.equal scored (Error(ComputeFitRefusal.ValueOutOfRange "order")) "the score names the column"
+        }
+
+        testCaseAsync "a step that may see a column it does not name counts every column as read"
+        <| async {
+            let host = freshHost ()
+            let! training = seedWith host "training" "order" Int64CellTests.values trainingXs
+            let! carried = ComputeFitModelProvider.fitWith host.Datasets host.Artifacts (requestFor training linear)
+            Expect.isOk carried "the vintage fits where no step sees the column"
+
+            let seeing = [
+                "a step that removes duplicates", Distinct :: linear
+                "a sort by a key held in a parameter", Sort [ Slot.Param "key", Asc ] :: linear
+                "a rename", Project [ "x", "x"; "y", "y"; "order", "number" ] :: linear
+                "a function that does not expand",
+                [
+                    Derive("z", Call("undefined", [ Col "x" ]))
+                    Fit(FitSpec.ols "y" [ "x", Col "x"; "z", Col "z" ])
+                ]
+            ]
+
+            for label, pipeline in seeing do
+                let! refused =
+                    ComputeFitModelProvider.fitWith host.Datasets host.Artifacts (requestFor training pipeline)
+
+                Expect.equal refused (Error(ComputeFitRefusal.ValueOutOfRange "order")) label
+        }
+
+        testCaseAsync "a derive that only overwrites an integer column's name does not read it"
+        <| async {
+            let host = freshHost ()
+            let! training = seedWith host "training" "order" Int64CellTests.values trainingXs
+            let overwrite = Derive("order", Lit(Cell.Float 1.0)) :: linear
+            let! fitted = ComputeFitModelProvider.fitWith host.Datasets host.Artifacts (requestFor training overwrite)
+            Expect.isOk fitted "the derive replaces the column it never read"
+
+            // A window may not take an input column's name: the kernel's own
+            // refusal, over the column carried, not the column's range.
+            let window =
+                Window {
+                    PartitionBy = []
+                    OrderBy = [ "x", Asc ]
+                    Fn = RowNumber
+                    Of = "x"
+                    As = "order"
+                }
+                :: linear
+
+            match! ComputeFitModelProvider.fitWith host.Datasets host.Artifacts (requestFor training window) with
+            | Error(ComputeFitRefusal.EvaluationFailed reason) ->
+                Expect.stringContains reason "'order'" "the kernel names the column the window would take"
+            | other -> failtestf "expected the kernel's refusal; got %A" other
+        }
+
+        testCaseAsync
+            "a fit that succeeded before stores the same bytes under the same key beside a small integer column"
+        <| async {
+            let host = freshHost ()
+            let! training = seedWith host "training" "small" [ for i in 1L .. 8L -> Some i ] trainingXs
+            let! plain = seed host "plain" trainingXs
+            let! outcome, _ = fitAndRegister host training linear
+            let! without, _ = fitAndRegister host plain linear
+
+            // Recorded on the provider before integer columns it does not read
+            // were carried as 64 bits, under the Compute release named here. A
+            // Compute release re-keys every fit, so the key is held at the
+            // release it was recorded under.
+            let recordedRelease = "0.53.0"
+
+            let recordedContent =
+                "806ad362b5609a25433dde1060ed6455eaecf8984c9d7122cbb709d50942d974"
+
+            let recordedLength = 1827L
+            let recordedKey = "f648b4ebe89376520859a82d207205900384a8fa3dc7852295d9506b3a7d1d6c"
+
+            let k = outcome.CompositeKey
+
+            let underRecorded =
+                FitCompositeKey.compute
+                    k.SpecHash
+                    k.DatasetVersion
+                    k.Seed
+                    k.ProviderId
+                    (recordedRelease + "+" + ComputeFitModelProvider.ArtifactFormat)
+
+            Expect.equal outcome.ArtifactRef.ContentHash recordedContent "the stored bytes are the recorded bytes"
+            Expect.equal outcome.ArtifactRef.ByteLength recordedLength "of the recorded length"
+            Expect.equal underRecorded.Hash recordedKey "under the recorded key, at the recorded release"
+            Expect.equal k.ProviderVersion ComputeFitModelProvider.ProviderVersion "and at the loaded release"
+            Expect.equal outcome.ArtifactRef.ContentHash without.ArtifactRef.ContentHash "the column adds no byte"
         }
 
         IModelScoreProviderContract.tests ComputeFitModelProvider.Kind scoreSubject

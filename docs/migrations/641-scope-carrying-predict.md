@@ -1,5 +1,7 @@
 # Scope-carrying `Predict` — `IModelScoreProvider` receives a `ScoreContext`
 
+> **Valid as of SDK 0.17.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Server (`ToolUp.Platform.IModelScoreProvider`,
 `ToolUp.Platform.ScoreContext`, `ToolUp.Platform.IModelSpecStore`,
 `ToolUp.Platform.ModelScorer`).

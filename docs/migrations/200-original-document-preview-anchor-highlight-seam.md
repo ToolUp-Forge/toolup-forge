@@ -1,5 +1,7 @@
 # Anchor-highlighting original-document preview seam (Phase 200)
 
+> **Valid as of SDK 0.15.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** `ToolUp.KnowledgeBase.Core` (new shared types) + `ToolUp.KnowledgeBase.Server`
 (new `IOriginalPreviewSeam` + compose hook).
 

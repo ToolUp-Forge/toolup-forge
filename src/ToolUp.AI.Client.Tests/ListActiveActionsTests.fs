@@ -26,7 +26,7 @@ let private context (activeModule: string option) : ClientToolRuntime.ClientTool
 }
 
 let private publish (moduleId: string) (report: UiStateReport) =
-    ModuleStateObserver.publishState (Some(fun (_: obj) -> report)) moduleId (box ())
+    ModuleStateObserver.publishState (Some(fun () -> report)) moduleId (box ())
 
 let private respondLive = ListActiveActions.respond ModuleStateObserver.tryInspect
 

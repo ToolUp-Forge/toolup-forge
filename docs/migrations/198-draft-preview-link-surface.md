@@ -1,5 +1,7 @@
 # Migration — Phase 198: draft preview-link surface
 
+> **Valid as of SDK 0.22.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive. One new opt-in surface on `ToolUp.PublicRendering`, plus one bug fix on the existing `/preview` route. No consumer action is required to upgrade; a deployment that does not register an `IShareTokenStore` is unaffected.
 
 ## Why

@@ -1,5 +1,7 @@
 # Migration — Phase 155: handler-agnostic SSR caching + conditional-GET primitive
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** net-new opt-in surface + a pure internal extraction. A deployment that does nothing is byte-for-byte unchanged (GP 11). No consumer action required.
 
 ## What changes

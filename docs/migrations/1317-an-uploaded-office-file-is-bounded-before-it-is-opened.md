@@ -1,5 +1,7 @@
 # Phase 1317 — an uploaded Office file is bounded before it is opened
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Tabular, ToolUp.DataSources.Excel and ToolUp.KnowledgeBase.Server, the next release after
 0.48.0. Additive on the public surface: `ToolUp.Tabular.PackageBounds` and `Xlsx.readRowsWithin` are new, and no
 member is removed, renamed or retyped. No package gains a dependency.

@@ -23,12 +23,6 @@
         <!-- The template gate's stranger's-package guard,
              probed in both directions. -->
         <Compile Include="TemplateGateTests.fs" />
-        <!-- The samples gate's pure half (discovery, the Fable
-             classification, the count reconciliation), source-linked from
-             the repo root so the `VerifySamples` target and these go-red
-             proofs run one implementation. -->
-        <Compile Include="..\..\SampleGate.fs" Link="SampleGate.fs" />
-        <Compile Include="SampleGateTests.fs" />
         <!-- The ToolUp.Sdk meta-manifest drift guard. The
              reconciler is source-linked from the repo root rather than
              copied, so this test and the `GenerateSdkManifest` FAKE
@@ -66,12 +60,13 @@
              target and these go-red proofs run one implementation. Its tests
              compile after GateReadsCensusTests.fs, whose repoRoot they read. -->
         <Compile Include="..\..\GateExceptions.fs" Link="GateExceptions.fs" />
-        <!-- The conformance-pack coverage gate. Pure file
-             scanning over the checkout (api-baselines, the Contracts
-             directory, the `.fs` tree), so it belongs beside the other
-             build-time gates rather than in the runtime Platform pack. -->
-        <Compile Include="ConformanceCoverage.fs" />
-        <Compile Include="ConformanceCoverageTests.fs" />
+        <!-- The samples gate's pure half (discovery, the Fable
+             classification, the count reconciliation), source-linked from
+             the repo root so the `VerifySamples` target and these go-red
+             proofs run one implementation. Compiled after GateExceptions.fs,
+             whose reader loads its exclusions record. -->
+        <Compile Include="..\..\SampleGate.fs" Link="SampleGate.fs" />
+        <Compile Include="SampleGateTests.fs" />
         <!-- The unregistered-[<Tests>]-list guard, source-linked from
              ToolUp.Platform.Tests so there is one implementation. -->
         <Compile Include="..\ToolUp.Platform.Tests\Support\TestRegistrationGuard.fs" Link="Support\TestRegistrationGuard.fs" />
@@ -91,6 +86,13 @@
         <Compile Include="..\ToolUp.Platform.Tests\Support\CoverageMap.fs" Link="Support\CoverageMap.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Support\TestLane.fs" Link="Support\TestLane.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Support\TestLaneFilter.fs" Link="Support\TestLaneFilter.fs" />
+        <!-- The conformance-pack coverage gate. Pure file
+             scanning over the checkout (api-baselines, the Contracts
+             directory, the `.fs` tree), so it belongs beside the other
+             build-time gates rather than in the runtime Platform pack. After
+             TestLane.fs, which reads the lists a pack discovers. -->
+        <Compile Include="ConformanceCoverage.fs" />
+        <Compile Include="ConformanceCoverageTests.fs" />
         <Compile Include="..\..\GateManifest.fs" Link="GateManifest.fs" />
         <Compile Include="..\..\VerifyGate.fs" Link="VerifyGate.fs" />
         <Compile Include="VerifyGateTests.fs" />
@@ -130,10 +132,10 @@
              remainder report, driven by a fake runner (no network). -->
         <Compile Include="NugetPushTests.fs" />
         <Compile Include="StaleEsbuildTests.fs" />
-        <Compile Include="..\..\FuaranCoResolution.fs" Link="FuaranCoResolution.fs" />
-        <Compile Include="FuaranCoResolutionTests.fs" />
-        <Compile Include="..\..\FuaranReferenceScan.fs" Link="FuaranReferenceScan.fs" />
-        <Compile Include="FuaranReferenceScanTests.fs" />
+        <Compile Include="..\..\FuaranOneVersionPerFamily.fs" Link="FuaranOneVersionPerFamily.fs" />
+        <Compile Include="FuaranOneVersionPerFamilyTests.fs" />
+        <Compile Include="..\..\FuaranRuntimeBinding.fs" Link="FuaranRuntimeBinding.fs" />
+        <Compile Include="FuaranRuntimeBindingTests.fs" />
         <!-- The gate manifest's renders and parity, the GateReconcile row's
              go-red proof and the pure lane's membership audit, each reading
              the manifest's rows. The census of what the gate reads comes first:
@@ -151,6 +153,11 @@
         <Compile Include="SubsystemNamespacesTests.fs" />
         <!-- The Feliz ratchet: the census gate, its teeth and its writer. -->
         <Compile Include="FelizRatchetTests.fs" />
+        <Compile Include="PackTempRootTests.fs" />
+        <Compile Include="PackShardTests.fs" />
+        <Compile Include="BodyRowWritesTests.fs" />
+        <Compile Include="FableDateFormatTests.fs" />
+        <Compile Include="ConsoleLockTests.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
     <ItemGroup>

@@ -9,8 +9,6 @@ open ToolUp.Platform.BlobStorage
 open ToolUp.Platform.Config.TeamManagement
 open ToolUp.Platform.VectorKnowledgeTypes
 open ToolUp.RAG.IngestionTypes
-open ToolUp.Platform.ContentScanners.ClamAv
-open ToolUp.Platform.ContentScanners.ClamAv.ClamAvContentScanner
 open SharedTypes
 open KnowledgeBase.ServerIndexStorage
 open KnowledgeBase.ServerApiDeps
@@ -23,56 +21,22 @@ open ToolUp.Platform.Compose
 
 // ─── Phase 515 — upload-boundary content scanning ────────────────────
 //
-// Two arms, following the Pgvector / Redis / Tesseract companion
-// precedent:
-//
-//  • **Structural arm (always on).** Everything provable with no daemon
-//    anywhere near the machine — which is the load-bearing majority of
-//    the phase. The phase's real claims are not "ClamAV detects EICAR"
-//    (ClamAV's own suite covers that) but:
+// Everything here is provable with no daemon anywhere near the machine:
 //      – an upload the scanner rejects is REFUSED, before anything is
 //        persisted, with the reason in the audit trail;
 //      – a deployment that composed no scanner behaves exactly as it did
-//        before this phase existed (GP 11 / GP 13);
+//        before scanning existed;
 //      – a scanner that cannot answer resolves per the deployment's
 //        fail-open / fail-closed choice, not per the seam's guess.
-//    All three are about the KnowledgeBase upload path and the seam, and
-//    all three are provable offline with a fake scanner.
-//    The ClamAV companion's own reply grammar and frame encoding are
-//    likewise pure, so they are pinned here too.
-//
-//  • **Live arm (env-gated on `TOOLUP_CLAMAV_HOST`).** Real daemon, real
-//    signature database, the real EICAR string over a real socket.
-//    Reported **Pending** when the variable is unset, so a fresh
-//    checkout and CI are green without provisioning anything. No Docker,
-//    no Testcontainers.
+//    All three are about the KnowledgeBase upload path and the seam, over a
+//    fake scanner. The ClamAV companion's reply grammar, frame encoding and
+//    live arm run in its own family's pack.
 //
 // **On the EICAR string.** It is the industry-standard, deliberately
 // harmless antivirus test file — every scanner detects it by agreement,
 // and it is not malware. It is assembled here from fragments at run time
 // rather than written as a literal so that this repository does not
 // itself trip a naive scanner running over the source tree.
-
-[<Literal>]
-let private ClamAvHostEnvVar = "TOOLUP_CLAMAV_HOST"
-
-[<Literal>]
-let private ClamAvPortEnvVar = "TOOLUP_CLAMAV_PORT"
-
-let private clamAvHost =
-    match Environment.GetEnvironmentVariable ClamAvHostEnvVar with
-    | null
-    | "" -> None
-    | host -> Some host
-
-let private clamAvPort =
-    match Environment.GetEnvironmentVariable ClamAvPortEnvVar with
-    | null
-    | "" -> 3310
-    | raw ->
-        match Int32.TryParse raw with
-        | true, p -> p
-        | _ -> 3310
 
 /// The EICAR test string, assembled from fragments (see the header note).
 let private eicarBytes () : byte[] =
@@ -431,63 +395,4 @@ let tests =
                 "there is nothing to learn from streaming a payload to a scanner when the upload is already refused"
         }
 
-        // ── ClamAV companion: pure protocol surface ──────────────────
-
-        test "clamd reply grammar maps to verdicts conservatively" {
-            Expect.equal (parseReply "stream: OK\000") ScanClean "an explicit OK is the only clean verdict"
-
-            match parseReply "stream: Eicar-Test-Signature FOUND\000" with
-            | ScanRejected reason ->
-                Expect.stringContains reason "Eicar-Test-Signature" "the signature name is carried through"
-            | other -> failtestf "FOUND must map to ScanRejected, got %A" other
-
-            match parseReply "INSTREAM size limit exceeded. ERROR\000" with
-            | ScanUnavailable _ -> ()
-            | other -> failtestf "ERROR must map to ScanUnavailable — never to clean, got %A" other
-
-            match parseReply "" with
-            | ScanUnavailable _ -> ()
-            | other -> failtestf "an empty reply must map to ScanUnavailable, got %A" other
-
-            match parseReply "something entirely unexpected" with
-            | ScanUnavailable _ -> ()
-            | other -> failtestf "an unrecognised reply must map to ScanUnavailable, got %A" other
-        }
-
-        test "INSTREAM length prefixes are big-endian" {
-            // BitConverter is little-endian on every RID this ships on, so
-            // the reversal is load-bearing, not decorative.
-            Expect.equal (lengthPrefix 1) [| 0uy; 0uy; 0uy; 1uy |] "1 encodes as 00 00 00 01"
-            Expect.equal (lengthPrefix 0) [| 0uy; 0uy; 0uy; 0uy |] "the terminator is four zero bytes"
-            Expect.equal (lengthPrefix 65536) [| 0uy; 1uy; 0uy; 0uy |] "65536 encodes as 00 01 00 00"
-        }
-
-        test "the ClamAV scanner refuses to be constructed without an explicit host" {
-            Expect.throws
-                (fun () -> ClamAvContentScanner(ClamAvOptions.create "") |> ignore)
-                "an implicit localhost is how a deployment ends up scanning nothing while looking composed"
-        }
-
-        // ── Live arm (env-gated) ─────────────────────────────────────
-
-        testCaseAsync "LIVE: a real clamd rejects the EICAR test string and passes a benign one"
-        <| async {
-            match clamAvHost with
-            | None ->
-                skiptestf "set %s (and optionally %s) to run the live ClamAV arm" ClamAvHostEnvVar ClamAvPortEnvVar
-            | Some host ->
-                let scanner =
-                    ClamAvOptions.create host
-                    |> ClamAvOptions.withPort clamAvPort
-                    |> ClamAvContentScanner.createWith
-
-                let! infected = scanner.Scan(eicarBytes (), "eicar.txt")
-
-                match infected with
-                | ScanRejected reason -> Expect.stringContains (reason.ToLowerInvariant()) "eicar" "clamd named EICAR"
-                | other -> failtestf "a real clamd must reject the EICAR test string, got %A" other
-
-                let! clean = scanner.Scan(benignCsv, "ok.csv")
-                Expect.equal clean ScanClean "a benign CSV passes a real clamd"
-        }
     ]

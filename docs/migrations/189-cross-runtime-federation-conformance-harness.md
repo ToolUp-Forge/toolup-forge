@@ -1,5 +1,7 @@
 # Migration — cross-runtime federation conformance harness
 
+> **Valid as of SDK 0.15.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive. **Consumer action required:** none for an existing deployment. A consumer that
 has *checked in* a previously generated Python or TypeScript peer client should regenerate it —
 three defects in the generated output are fixed here, and one of them is a crash.

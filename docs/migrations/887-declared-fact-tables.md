@@ -1,5 +1,7 @@
 # Phase 887 — declared fact tables and the writer seam
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you: nothing, unless you want it to.** A composition that declares no fact table
 composes exactly as before. It registers no table registry and no preflight validator, and the
 composition rule manifest and composition baselines are unchanged. The new surface is opt-in.

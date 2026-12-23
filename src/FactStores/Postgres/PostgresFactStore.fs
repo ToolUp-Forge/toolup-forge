@@ -8,6 +8,8 @@ open System.Collections.Generic
 open System.Globalization
 open System.Text
 open System.Text.Json
+open System.Threading
+open System.Threading.Tasks
 open Microsoft.Extensions.DependencyInjection
 open Npgsql
 open NpgsqlTypes
@@ -16,6 +18,7 @@ open ToolUp.Platform
 open Fuaran.Facts
 open ToolUp.Facts
 open ToolUp.Platform.ProviderExceptions
+open ToolUp.Platform.Config
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
@@ -164,6 +167,48 @@ type PostgresFactSchemaMode =
     /// with no DDL grant, whose schema a migration tool provisions.
     | VerifyOnly
 
+/// The deployment's selection of a schema mode, which both stores' compose
+/// steps read into their options as a store is built.
+[<RequireQualifiedAccess>]
+module PostgresFactSchemaMode =
+
+    /// The setting a deployment selects the schema mode with.
+    [<Literal>]
+    let Setting = ConfigKeys.Names.factStoreSchema
+
+    /// The token selecting `AutoMigrate`.
+    [<Literal>]
+    let AutoMigrateToken = "auto-migrate"
+
+    /// The token selecting `VerifyOnly`.
+    [<Literal>]
+    let VerifyOnlyToken = "verify-only"
+
+    /// The mode `value` selects for a store whose options name `composed`:
+    /// unset or blank keeps `composed`. A token is read in any letter case;
+    /// any other value is an `Error` naming the setting and its tokens, and
+    /// is read as neither mode.
+    let select (value: string option) (composed: PostgresFactSchemaMode) : Result<PostgresFactSchemaMode, string> =
+        match value |> Option.map _.Trim() |> Option.filter (fun v -> v <> "") with
+        | None -> Ok composed
+        | Some v when v.Equals(AutoMigrateToken, StringComparison.OrdinalIgnoreCase) -> Ok AutoMigrate
+        | Some v when v.Equals(VerifyOnlyToken, StringComparison.OrdinalIgnoreCase) -> Ok VerifyOnly
+        | Some v ->
+            Error(
+                sprintf
+                    "%s=%s is not a schema mode: expected %s or %s (case-insensitive)."
+                    Setting
+                    v
+                    AutoMigrateToken
+                    VerifyOnlyToken
+            )
+
+    /// The mode the deployment's `TOOLUP_FACT_STORE_SCHEMA` selects, read
+    /// through the configuration seam, for a store whose options name
+    /// `composed`.
+    let fromSetting (composed: PostgresFactSchemaMode) : Result<PostgresFactSchemaMode, string> =
+        select (ConfigResolution.tryValue ConfigKeys.Names.factStoreSchema) composed
+
 /// Companion configuration.
 type PostgresFactStoreOptions = {
     /// Unqualified table name. Validated as a plain SQL identifier —
@@ -223,6 +268,213 @@ module PostgresFactStoreOptions =
             sprintf "MaxWriteAttempts is %d; it must be at least 1." options.MaxWriteAttempts
     ]
 
+// ─── Sign-in ─────────────────────────────────────────────────────────
+//
+// Both stores sign in to their database one of two ways: as the connection
+// string says, or with a credential the host obtains and renews, for a
+// database that admits a short-lived credential in place of a stored
+// password. This package obtains no credential itself: the host supplies the
+// function that does, so no identity provider reaches this dependency graph.
+//
+// The credential is handed to the driver on each new physical connection,
+// never through the driver's periodic provider, because that provider keeps
+// signing in with the last credential it obtained when a renewal fails. Here
+// a credential is used for its renewal interval and never after it: a renewal
+// that fails refuses every new connection, by one fixed description, until an
+// attempt after the failure interval succeeds. A connection already open is
+// not affected, since PostgreSQL authenticates a session only as it starts.
+// The description never carries the credential or what the host's function
+// raised, so no log, error, metric or audit record can repeat either.
+
+/// A credential the host obtains for its database and renews.
+[<NoEquality; NoComparison>]
+type PostgresRenewedCredential = {
+    /// Obtains a fresh credential: the password sent to PostgreSQL. Called
+    /// as a new connection opens when no credential is held or the one held
+    /// is due for renewal; a blank answer is a failure.
+    Obtain: CancellationToken -> Task<string>
+    /// How long a credential is used after it is obtained. Set it inside the
+    /// credential's life: a credential is never used after this interval.
+    RenewalInterval: TimeSpan
+    /// After a failed attempt, how long new connections are refused before
+    /// `Obtain` is asked again.
+    FailureInterval: TimeSpan
+}
+
+/// How a store signs in to its database.
+[<RequireQualifiedAccess; NoEquality; NoComparison>]
+type PostgresSignIn =
+    /// As the connection string says, with its password where it carries one.
+    | ConnectionString
+    /// With the credential the host renews. The connection string carries no
+    /// password: one beside the credential is refused.
+    | RenewedCredential of PostgresRenewedCredential
+
+/// The deployment's selection of a sign-in, and the data source a store opens.
+[<RequireQualifiedAccess>]
+module PostgresSignIn =
+
+    /// The one description of a credential that cannot be had.
+    [<Literal>]
+    let CredentialUnavailable =
+        "The host's credential for the database could not be obtained or renewed. No connection is opened with an earlier credential or with a password; the next attempt is made after the failure interval."
+
+    /// Raised where the host's credential cannot be had. Its message is
+    /// `CredentialUnavailable` and nothing else: it carries no inner exception.
+    exception internal PostgresCredentialUnavailable with
+        override _.Message = CredentialUnavailable
+
+    /// The setting a deployment selects its sign-in with.
+    [<Literal>]
+    let Setting = ConfigKeys.Names.factStoreSignIn
+
+    /// The token selecting `PostgresSignIn.ConnectionString`, the default.
+    [<Literal>]
+    let ConnectionStringToken = "connection-string"
+
+    /// The token selecting `PostgresSignIn.RenewedCredential`.
+    [<Literal>]
+    let RenewedCredentialToken = "renewed-credential"
+
+    /// The sign-in `value` selects, `credential` serving a renewed one: unset
+    /// or blank selects the connection string. A token is read in any letter
+    /// case; any other value is an `Error` naming the setting and its tokens.
+    let select (value: string option) (credential: PostgresRenewedCredential) : Result<PostgresSignIn, string> =
+        match value |> Option.map _.Trim() |> Option.filter (fun v -> v <> "") with
+        | None -> Ok PostgresSignIn.ConnectionString
+        | Some v when v.Equals(ConnectionStringToken, StringComparison.OrdinalIgnoreCase) ->
+            Ok PostgresSignIn.ConnectionString
+        | Some v when v.Equals(RenewedCredentialToken, StringComparison.OrdinalIgnoreCase) ->
+            Ok(PostgresSignIn.RenewedCredential credential)
+        | Some v ->
+            Error(
+                sprintf
+                    "%s=%s is not a sign-in: expected %s or %s (case-insensitive)."
+                    Setting
+                    v
+                    ConnectionStringToken
+                    RenewedCredentialToken
+            )
+
+    /// The sign-in the deployment's `TOOLUP_FACT_STORE_SIGN_IN` selects, read
+    /// through the configuration seam, `credential` serving a renewed one.
+    let fromSetting (credential: PostgresRenewedCredential) : Result<PostgresSignIn, string> =
+        select (ConfigResolution.tryValue Setting) credential
+
+    /// The credential the data source signs in with, renewed as `credential`
+    /// says. One obtain at a time: concurrent opens wait for it.
+    type private Held(credential: PostgresRenewedCredential) =
+        let gate = new SemaphoreSlim(1, 1)
+        let mutable held: (string * DateTimeOffset) option = None
+        let mutable failedAt: DateTimeOffset option = None
+
+        member _.Get(cancel: CancellationToken) : Task<string> = task {
+            do! gate.WaitAsync cancel
+
+            try
+                let now = DateTimeOffset.UtcNow
+
+                match held with
+                | Some(secret, at) when now - at < credential.RenewalInterval -> return secret
+                | _ ->
+                    held <- None
+
+                    match failedAt with
+                    | Some at when now - at < credential.FailureInterval -> return raise PostgresCredentialUnavailable
+                    | _ ->
+                        let! obtained = task {
+                            try
+                                let! secret = credential.Obtain cancel
+                                return Option.ofObj secret |> Option.filter (String.IsNullOrWhiteSpace >> not)
+                            with
+                            | :? OperationCanceledException when cancel.IsCancellationRequested ->
+                                return raise (OperationCanceledException cancel)
+                            | _ -> return None
+                        }
+
+                        match obtained with
+                        | Some secret ->
+                            held <- Some(secret, DateTimeOffset.UtcNow)
+                            failedAt <- None
+                            return secret
+                        | None ->
+                            failedAt <- Some DateTimeOffset.UtcNow
+                            return raise PostgresCredentialUnavailable
+            finally
+                gate.Release() |> ignore
+        }
+
+    /// Whether `ex` is, or wraps, a credential that could not be had.
+    let rec internal isUnavailable (ex: exn) : bool =
+        match ex with
+        | PostgresCredentialUnavailable -> true
+        | :? AggregateException as a -> a.InnerExceptions |> Seq.exists isUnavailable
+        | null -> false
+        | _ -> not (isNull ex.InnerException) && isUnavailable ex.InnerException
+
+    /// What a store reports of `ex`: the fixed description when the
+    /// credential could not be had, else the exception's own message.
+    let internal describe (ex: exn) : string =
+        if isUnavailable ex then
+            CredentialUnavailable
+        else
+            ex.Message
+
+    /// Open a connection, raising a credential that cannot be had as
+    /// `PostgresCredentialUnavailable` alone, out of the driver's wrapping.
+    let internal openConnection (dataSource: NpgsqlDataSource) : Async<NpgsqlConnection> = async {
+        try
+            return! dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+        with ex when isUnavailable ex ->
+            return raise PostgresCredentialUnavailable
+    }
+
+    /// The data source a store opens from `connectionString` under `signIn`,
+    /// or the problem, never repeating the connection string. Under a renewed
+    /// credential a password or password file in the connection string is
+    /// refused, and nothing is built.
+    let internal dataSource (connectionString: string) (signIn: PostgresSignIn) : Result<NpgsqlDataSource, string> =
+        if String.IsNullOrWhiteSpace connectionString then
+            Error "The connection string is empty. Supply it from ISecretStore / configuration at compose time."
+        else
+            match signIn with
+            | PostgresSignIn.ConnectionString ->
+                try
+                    Ok(NpgsqlDataSource.Create connectionString)
+                with ex ->
+                    Error(sprintf "The connection string could not be parsed: %s" ex.Message)
+            | PostgresSignIn.RenewedCredential credential ->
+                let parsed =
+                    try
+                        Ok(NpgsqlConnectionStringBuilder connectionString)
+                    with ex ->
+                        Error(sprintf "The connection string could not be parsed: %s" ex.Message)
+
+                match parsed with
+                | Error problem -> Error problem
+                | Ok parsed when not (String.IsNullOrEmpty parsed.Password && String.IsNullOrEmpty parsed.Passfile) ->
+                    Error(
+                        sprintf
+                            "The connection string carries a password or a password file beside a renewed credential, and the two are not combined. Remove it from the connection string, or set %s to %s."
+                            Setting
+                            ConnectionStringToken
+                    )
+                | Ok _ when credential.RenewalInterval <= TimeSpan.Zero ->
+                    Error(sprintf "RenewalInterval is %O; it must be positive." credential.RenewalInterval)
+                | Ok _ when credential.FailureInterval <= TimeSpan.Zero ->
+                    Error(sprintf "FailureInterval is %O; it must be positive." credential.FailureInterval)
+                | Ok _ ->
+                    let held = Held credential
+                    let builder = NpgsqlDataSourceBuilder connectionString
+
+                    builder.UsePasswordProvider(
+                        (fun _ -> held.Get(CancellationToken.None).GetAwaiter().GetResult()),
+                        (fun _ cancel -> ValueTask<string>(held.Get cancel))
+                    )
+                    |> ignore
+
+                    Ok(builder.Build())
+
 /// The column filter one read applies. Every clause is optional and
 /// AND-combined; `scope` is not here because it is never optional.
 type internal RowFilter = {
@@ -274,6 +526,13 @@ module Sql =
     /// reckons a row or so where it holds thousands. A probe by key binds the
     /// scope this way, so the index on (scope, key) answers it at one row and
     /// an index that leads with the scope alone costs it the scope's share.
+    ///
+    /// The average is wrong the other way for a scope that holds most of the
+    /// table, or for a small one in a table of few: a read of many rows bound
+    /// this way walks an index where a sequential scan is cheaper, or the
+    /// reverse. So only a probe that is bounded by its key or by a `LIMIT`
+    /// binds it (`probeEach`, `rowsOf`, `laterVersions`); a read whose length
+    /// is not bounded binds `@scope`.
     let internal scopeOnce = "(SELECT @scope)"
 
     /// The name of the index the period bound reads.
@@ -341,6 +600,18 @@ module Sql =
         $"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS disclosure text NULL"
         $"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS period_label text NULL"
     ]
+
+    /// The name of the index a citation join reads.
+    let citationIndexName (table: string) = table + "_cite_idx"
+
+    /// The index a citation join reads a cited fact through: keyed by the
+    /// fact's scope and id, carrying its classification and whether it is
+    /// still the head of its lineage, so the join reads no heap page. It
+    /// names the row read's `disclosure` column, so it is built after that
+    /// column exists, and concurrently, so a populated table keeps taking
+    /// writes while it builds.
+    let citationIndex (table: string) =
+        $"CREATE INDEX CONCURRENTLY IF NOT EXISTS {citationIndexName table} ON {table} (scope, fact_id) INCLUDE (disclosure, is_head)"
 
     /// How many of the row read's two columns the table `@table` has.
     let internal rowColumnCount =
@@ -458,6 +729,101 @@ module Sql =
 
         sb.ToString()
 
+    /// The most rows of a named subject that `rowsOf` answers from its
+    /// bounded probe. A subject that holds this many or more is read by the
+    /// plain statement.
+    [<Literal>]
+    let internal SubjectCap = 1000
+
+    /// The most successors written after `@t` that `laterVersions` answers
+    /// from its bounded probe. A replay with this many or more reads them by
+    /// the plain statement.
+    [<Literal>]
+    let internal LaterCap = 100
+
+    /// The rows of the scope, aliased `f`, that meet `condition` and pass
+    /// `filter`, projected to `columns`. The one place that decides how such
+    /// a read binds the scope.
+    ///
+    /// A filter that names no subject binds `@scope`: its answer is a share
+    /// of the scope, and the planner needs the statistics' own figure for
+    /// that scope to choose between an index and a sequential scan.
+    ///
+    /// A filter that names a subject is answered from the subject index,
+    /// whatever the statistics say of the scope, up to `SubjectCap` rows.
+    /// Bound as `@scope` alone, a scope written since the last `ANALYZE` is
+    /// costed at a row or so, so any index that leads with the scope looks as
+    /// good as any other and one subject is read by walking the scope. Bound
+    /// once (`scopeOnce`) alone, a subject that holds most of a large scope is
+    /// read through the index row by row. So `held` counts the subject's rows,
+    /// up to the cap, by index; fewer than the cap are the whole subject, and
+    /// the first arm reads them the same way. Otherwise the second arm reads
+    /// the subject with `@scope`. Exactly one arm runs: the other's condition
+    /// on `held` is false before it reads a row.
+    ///
+    /// The probe tests nothing but leading columns of the subject index: the
+    /// subject, the metric where the filter names one, and then the range of
+    /// period starts where it names a period as well. Those are one run of
+    /// that index's entries, so the `LIMIT` bounds the rows read; every other
+    /// clause is outside it. A period with no single metric is not one run,
+    /// so it stays outside. The `ORDER BY` is that index's own order and is
+    /// required: without it the planner may choose a sequential scan for the
+    /// `LIMIT`, and a subject the scope does not hold is then looked for in
+    /// the whole table.
+    ///
+    /// A window of one metric is read once and kept, so the read examines its
+    /// window and no more. Elsewhere the count reads the index alone, which
+    /// costs a subject over the cap less than keeping `SubjectCap` whole rows
+    /// it then discards.
+    let private rowsOf (table: string) (columns: string) (condition: string) (filter: RowFilter) : string =
+        let clauses = filterClauses table "f" filter
+
+        let plain (gate: string) =
+            $"SELECT {columns} FROM {table} f WHERE {gate}f.scope = @scope AND {condition}{clauses}"
+
+        match filter.Hierarchy, filter.Path with
+        | Some _, Some _ ->
+            let metric =
+                match filter.Metric with
+                | Some _ -> " AND r.metric = @metric"
+                | None -> ""
+
+            let probe (selected: string) (window: string) =
+                $"SELECT {selected} FROM {table} r WHERE r.scope = {scopeOnce} AND r.hierarchy = @hierarchy AND r.path = @path{metric}{window} ORDER BY r.metric, r.period_from_ticks LIMIT {SubjectCap}"
+
+            let held, source =
+                match filter.Metric, filter.Period with
+                | Some _, Some _ ->
+                    let starts =
+                        if filter.SpanBounded then
+                            $" AND r.period_from_ticks < @period_to AND r.period_from_ticks > @period_from - {longestPeriod table}"
+                        else
+                            " AND r.period_from_ticks < @period_to"
+
+                    $"""subject AS MATERIALIZED ({probe "*" starts}), held AS MATERIALIZED (SELECT count(*) AS n FROM subject)""",
+                    "subject"
+                | _ ->
+                    $"""held AS MATERIALIZED (SELECT count(*) AS n FROM ({probe "1" ""}) k)""", $"""({probe "*" ""})"""
+
+            let whole = plain $"(SELECT n FROM held) >= {SubjectCap} AND "
+
+            $"""(WITH {held}
+SELECT {columns} FROM {source} f WHERE (SELECT n FROM held) < {SubjectCap} AND {condition}{clauses}
+UNION ALL
+{whole})"""
+        | _ -> plain ""
+
+    /// The ids the scope's facts written after `@t` supersede, as an array
+    /// expression. The transaction-time index answers it up to `LaterCap`
+    /// rows whatever the statistics say, as `rowsOf` answers a subject, and
+    /// the `ORDER BY` is required for the same reason; a longer range is read
+    /// with `@scope`, and only then. The planner runs only the array the
+    /// `CASE` selects.
+    let private laterVersions (table: string) : string =
+        $"""(WITH later AS MATERIALIZED (SELECT l.supersedes FROM {table} l WHERE l.scope = {scopeOnce} AND l.as_of_ticks > @t ORDER BY l.as_of_ticks LIMIT {LaterCap})
+SELECT CASE WHEN (SELECT count(*) FROM later) < {LaterCap} THEN ARRAY(SELECT DISTINCT later.supersedes FROM later)
+  ELSE ARRAY(SELECT DISTINCT s.supersedes FROM {table} s WHERE s.scope = @scope AND s.as_of_ticks > @t) END)"""
+
     /// The facts visible at `@t` (law L4) that pass `filter`, projected to
     /// `columns`. Branch one is the current heads written by `@t`; branch
     /// two is the predecessors of successors written after `@t`, driven
@@ -479,19 +845,19 @@ module Sql =
     /// nested loop re-scanning every successor per superseded row (91 ms of
     /// a 94 ms summary at 12,000 facts; a 3.4 s population read at four
     /// callers), a walk of every successor, and a walk of every superseded
-    /// row of the metric. A fresh `ANALYZE` hid all three. The fetch by id
-    /// and the check for a successor by `@t` bind the scope once
-    /// (`scopeOnce`): bound as `@scope`, a scope written since the last
-    /// `ANALYZE` was costed at a row or so, and the check compared every
-    /// superseded row with every row of the scope (200M comparisons, 4.7 s,
-    /// at 10,000 supersessions in a scope of 30,000 rows).
+    /// row of the metric. A fresh `ANALYZE` hid all three. The heads are read
+    /// by `rowsOf` and the successors after `@t` by `laterVersions`, which say
+    /// how each binds the scope. The fetch by id and the check for a successor
+    /// by `@t` are probes by key and bind it once (`scopeOnce`): bound as
+    /// `@scope`, that check compared every superseded row with every row of a
+    /// scope written since the last `ANALYZE` (200M comparisons, 4.7 s, at
+    /// 10,000 supersessions in a scope of 30,000 rows).
     let internal visibleAt (table: string) (columns: string) (filter: RowFilter) : string =
         let clauses = filterClauses table "f" filter
 
-        $"""SELECT {columns} FROM {table} f
-WHERE f.scope = @scope AND f.is_head AND f.as_of_ticks <= @t{clauses}
+        $"""{rowsOf table columns "f.is_head AND f.as_of_ticks <= @t" filter}
 UNION ALL
-SELECT {columns} FROM unnest(array_remove(ARRAY(SELECT DISTINCT s.supersedes FROM {table} s WHERE s.scope = @scope AND s.as_of_ticks > @t), NULL)) AS p(id)
+SELECT {columns} FROM unnest(array_remove({laterVersions table}, NULL)) AS p(id)
 CROSS JOIN LATERAL (SELECT * FROM {table} x WHERE x.scope = {scopeOnce} AND x.fact_id = p.id OFFSET 0) f
 WHERE NOT f.is_head AND f.as_of_ticks <= @t{clauses}
   AND NOT EXISTS (SELECT 1 FROM {table} s2 WHERE s2.scope = {scopeOnce} AND s2.supersedes = f.fact_id AND s2.as_of_ticks <= @t)"""
@@ -681,10 +1047,9 @@ GROUP BY {grouping}"""
             $"GROUPING SETS (({bucketGroup}), (g.metric, g.disclosure))"
 
     /// Every fact written by `@t` that passes `filter` — the full-history
-    /// listing (`IncludeSuperseded`).
+    /// listing (`IncludeSuperseded`). `rowsOf` says how it binds the scope.
     let internal historyAt (table: string) (filter: RowFilter) : string =
-        let clauses = filterClauses table "f" filter
-        $"SELECT f.payload, f.fact_id FROM {table} f WHERE f.scope = @scope AND f.as_of_ticks <= @t{clauses}"
+        rowsOf table "f.payload, f.fact_id" "f.as_of_ticks <= @t" filter
 
     /// One fact by content address, from the primary key whatever the
     /// table's statistics say (`scopeOnce`).
@@ -789,8 +1154,29 @@ GROUP BY {grouping}"""
     /// binding check: each one names `@scope` (the COPY, and the taint-node
     /// insert, carry the scope in every row they write instead).
     let scopeBoundStatements (table: string) : string list = [
+        let subject = {
+            RowFilter.none with
+                Hierarchy = Some "h"
+                Path = Some [ "p" ]
+        }
+
+        let window = {
+            subject with
+                Metric = Some "m"
+                SpanBounded = true
+                Period =
+                    Some {
+                        From = Instant.ofTicks 0L
+                        To = Instant.ofTicks 1L
+                        Label = None
+                    }
+        }
+
         visibleAt table (memberColumns "f") RowFilter.none
+        visibleAt table (memberColumns "f") subject
         historyAt table RowFilter.none
+        historyAt table subject
+        historyAt table window
         getById table
         getByIds table
         existing table
@@ -1004,7 +1390,7 @@ type PostgresFactStore
 
     // One read-only round trip on a pooled connection.
     let withConnection (work: NpgsqlConnection -> Async<'T>) : Async<'T> = async {
-        use! conn = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+        use! conn = PostgresSignIn.openConnection dataSource
         return! work conn
     }
 
@@ -1929,7 +2315,7 @@ type PostgresFactStore
     let taintTableProbe =
         lazy
             (async {
-                use! conn = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+                use! conn = PostgresSignIn.openConnection dataSource
                 use cmd = command Sql.tableRegclass conn null
                 addText cmd "table" (table + "_taint")
                 let! result = cmd.ExecuteScalarAsync() |> Async.AwaitTask
@@ -1980,7 +2366,7 @@ type PostgresFactStore
             let! unindexed = queryPayloads (Sql.factsWithoutTaintNode table) (fun cmd -> addText cmd "scope" scopeId)
 
             if not (List.isEmpty unindexed) then
-                use! conn = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+                use! conn = PostgresSignIn.openConnection dataSource
                 use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
                 do! insertTaintNodes conn tx scopeId (DisclosureTaintIndex.deltaOfFacts unindexed)
                 do! tx.CommitAsync() |> Async.AwaitTask
@@ -2023,7 +2409,7 @@ type PostgresFactStore
     // facts and applies its head moves (`IndexDeltas`); the derivation is
     // the plan's alone, so a batch settles here exactly as there.
     let attemptWrite (scopeId: string) (request: WriteRequest) : Async<WritePlan> = async {
-        use! conn = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+        use! conn = PostgresSignIn.openConnection dataSource
         use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
 
         let addressed = request.Drafts
@@ -2474,7 +2860,7 @@ module PostgresFactStore =
             fail (
                 sprintf
                     "[PostgresFactStore] Cannot reach the configured PostgreSQL database: %s. The store is not composed — check the connection string, network reachability and credentials."
-                    ex.Message
+                    ((PostgresSignIn.describe ex).TrimEnd '.')
             )
 
         match options.SchemaMode with
@@ -2487,7 +2873,7 @@ module PostgresFactStore =
                 with ex ->
                     fail (
                         sprintf
-                            "[PostgresFactStore] Schema migration failed on `%s`: %s. Grant this role DDL rights on the target schema, or provision the table out of band (the DDL is in the companion README) and compose with SchemaMode = VerifyOnly."
+                            "[PostgresFactStore] Schema migration failed on `%s`: %s. Grant this role DDL rights on the target schema, or provision the table out of band (the DDL is in the companion README) and set TOOLUP_FACT_STORE_SCHEMA=verify-only (or compose with SchemaMode = VerifyOnly)."
                             (statement.Split '\n' |> Array.head)
                             ex.Message
                     )
@@ -2499,7 +2885,7 @@ module PostgresFactStore =
             if isNull result || result = box DBNull.Value then
                 fail (
                     sprintf
-                        "[PostgresFactStore] Table '%s' does not exist and SchemaMode = VerifyOnly. Provision it with the DDL in the companion README, or compose with SchemaMode = AutoMigrate."
+                        "[PostgresFactStore] Table '%s' does not exist and SchemaMode = VerifyOnly. Provision it with the DDL in the companion README, or set TOOLUP_FACT_STORE_SCHEMA=auto-migrate (or compose with SchemaMode = AutoMigrate) for a role that may change the schema."
                         options.Table
                 )
 
@@ -2537,7 +2923,7 @@ module PostgresFactStore =
                     with ex ->
                         fail (
                             sprintf
-                                "[PostgresFactStore] Schema migration failed on `%s`: %s. Grant this role DDL rights on the target schema, or add the columns out of band (the DDL is in the companion README) and compose with SchemaMode = VerifyOnly."
+                                "[PostgresFactStore] Schema migration failed on `%s`: %s. Grant this role DDL rights on the target schema, or add the columns out of band (the DDL is in the companion README) and set TOOLUP_FACT_STORE_SCHEMA=verify-only (or compose with SchemaMode = VerifyOnly)."
                                 statement
                                 ex.Message
                         )
@@ -2547,6 +2933,20 @@ module PostgresFactStore =
             | _ -> async.Return present
 
         let rowColumns = present = 2
+
+        if rowColumns && options.SchemaMode = AutoMigrate then
+            try
+                use cmd = Sql.schemaCommand dataSource (Sql.citationIndex options.Table)
+                let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+                ()
+            with ex ->
+                Diagnostics.Trace.TraceWarning(
+                    sprintf
+                        "[PostgresFactStore] Index '%s' on table '%s' could not be built (%s): a citation join reads each cited fact from the table's heap. Build it with the DDL in the companion README (drop an invalid one first) and restart."
+                        (Sql.citationIndexName options.Table)
+                        options.Table
+                        ex.Message
+                )
 
         if not rowColumns then
             Diagnostics.Trace.TraceWarning(
@@ -2581,10 +2981,13 @@ module PostgresFactStore =
 
         new PostgresFactStore(dataSource, options, events, registry, clock, false, spanBounded, rowColumns)
 
-    /// Build a store from a connection string. The store owns the pooled
-    /// `NpgsqlDataSource` it creates and disposes it with itself.
-    let create
+    /// Build a store from a connection string, signing in as `signIn` says.
+    /// The store owns the pooled `NpgsqlDataSource` it creates and disposes it
+    /// with itself. Under a renewed credential, a connection string carrying
+    /// a password is refused before anything is built.
+    let createWithSignIn
         (connectionString: string)
+        (signIn: PostgresSignIn)
         (options: PostgresFactStoreOptions)
         (events: IEventStore)
         (registry: Grounding.IMetricRegistry option)
@@ -2592,15 +2995,10 @@ module PostgresFactStore =
         : PostgresFactStore =
         validateOrFail options
 
-        if String.IsNullOrWhiteSpace connectionString then
-            fail
-                "[PostgresFactStore] The connection string is empty. Supply it from ISecretStore / configuration at compose time."
-
         let dataSource =
-            try
-                NpgsqlDataSource.Create connectionString
-            with ex ->
-                fail (sprintf "[PostgresFactStore] The connection string could not be parsed: %s" ex.Message)
+            match PostgresSignIn.dataSource connectionString signIn with
+            | Ok dataSource -> dataSource
+            | Error problem -> fail ("[PostgresFactStore] " + problem)
 
         let spanBounded, rowColumns =
             try
@@ -2610,6 +3008,35 @@ module PostgresFactStore =
                 reraise ()
 
         new PostgresFactStore(dataSource, options, events, registry, clock, true, spanBounded, rowColumns)
+
+    /// Build a store from a connection string, signing in as it says. The
+    /// store owns the pooled `NpgsqlDataSource` it creates and disposes it
+    /// with itself.
+    let create
+        (connectionString: string)
+        (options: PostgresFactStoreOptions)
+        (events: IEventStore)
+        (registry: Grounding.IMetricRegistry option)
+        (clock: unit -> DateTime)
+        : PostgresFactStore =
+        createWithSignIn connectionString PostgresSignIn.ConnectionString options events registry clock
+
+/// The `PostgresFactStore` a composition composed, built on first use, and
+/// whether the composed fact store serves facts from it, whatever decorates
+/// it. A composition holding this whose store was never served composed
+/// PostgreSQL and serves its facts from another store.
+type internal PostgresFactStoreServed(build: unit -> PostgresFactStore) =
+    let store = lazy (build ())
+    let mutable served = false
+
+    /// The store, recorded as the one the composed fact store serves from.
+    member _.Serve() =
+        served <- true
+        store.Value
+
+    /// The store facts are served from, when the composed fact store
+    /// resolved it.
+    member _.Store = if served then Some store.Value else None
 
 /// Composition for `PostgresFactStore`.
 module PostgresFactStoreCompose =
@@ -2625,34 +3052,85 @@ module PostgresFactStoreCompose =
     /// misconfigured database fails the first resolution loudly rather than
     /// a later request.
     ///
-    /// Requires the fact tier (`ServerConfig.Stores.FactStore = FeatureMode.Enabled`)
-    /// and goes after the root's `FactsCompose.withOptions`, which it adds the
-    /// replacement to; under `FeatureMode.Disabled` the app is returned unchanged.
+    /// Requires the fact tier (`ServerConfig.Stores.FactStore = FeatureMode.Enabled`);
+    /// under `FeatureMode.Disabled` the app is returned unchanged. Compose it
+    /// before the root's `FactsCompose.withOptions` when that declares
+    /// `DelegateFacts` or `CoverageNarratives`, which decorate the store this
+    /// replaces: composed after them it is refused (`CompositionRefused`, naming
+    /// them), because it would discard the store they decorate. A root that
+    /// declares neither may compose it before or after.
     ///
     /// ```fsharp
     /// ServerApp.empty
     /// |> ServerApp.withStorage blob
-    /// |> FactsCompose.withOptions FactsComposeOptions.defaults
     /// |> PostgresFactStoreCompose.withPostgresFactStore connectionString PostgresFactStoreOptions.defaults
+    /// |> FactsCompose.withOptions {
+    ///     FactsComposeOptions.defaults with
+    ///         DelegateFacts = [ "sku-sales" ]
+    /// }
     /// |> ServerApp.run
     /// ```
+    ///
+    /// The store signs in as `signIn` says: `PostgresSignIn.fromSetting`
+    /// reads the deployment's selection, so one composition signs in with a
+    /// password in one deployment and with a renewed credential in another.
+    /// Its schema mode is the one `TOOLUP_FACT_STORE_SCHEMA` selects where the
+    /// deployment sets it (`PostgresFactSchemaMode.fromSetting`), read as the
+    /// store is built, and otherwise the one `options` names; a value that
+    /// selects neither refuses the build before any statement is issued.
+    let withPostgresFactStoreSignIn
+        (connectionString: string)
+        (signIn: PostgresSignIn)
+        (options: PostgresFactStoreOptions)
+        (app: ServerApp)
+        : ServerApp =
+        let store (sp: IServiceProvider) =
+            sp.GetRequiredService<PostgresFactStoreServed>().Serve() :> IFactStore
+
+        // The store, and the record an operator task reads to reach it
+        // through any decorator composed over it (`FactsMigrateTask`).
+        let register (services: IServiceCollection) =
+            services.AddSingleton<PostgresFactStoreServed>(
+                Func<IServiceProvider, PostgresFactStoreServed>(fun sp ->
+                    PostgresFactStoreServed(fun () ->
+                        let options =
+                            match PostgresFactSchemaMode.fromSetting options.SchemaMode with
+                            | Ok mode -> { options with SchemaMode = mode }
+                            | Error problem -> raise (PostgresFactStoreException("[PostgresFactStore] " + problem))
+
+                        let registry =
+                            match sp.GetService(typeof<Grounding.IMetricRegistry>) with
+                            | :? Grounding.IMetricRegistry as r -> Some r
+                            | _ -> None
+
+                        PostgresFactStore.createWithSignIn
+                            connectionString
+                            signIn
+                            options
+                            (sp.GetRequiredService<IEventStore>())
+                            registry
+                            (fun () -> DateTime.UtcNow)))
+            )
+
+        let composed =
+            app
+            |> FactsCompose.withOptions {
+                FactsComposeOptions.defaults with
+                    StoreImplementation = Some(FactStoreReplacement.create "postgres" store)
+            }
+
+        match composed.Config.Stores.FactStore with
+        | FeatureMode.Disabled -> composed
+        | FeatureMode.Enabled ->
+            composed
+            |> ServerApp.addContribution (
+                Contribution.service (ComponentId.forCompanionSlot "ToolUp.FactStores.Postgres") register
+            )
+
+    /// `withPostgresFactStoreSignIn` signing in as the connection string says.
     let withPostgresFactStore
         (connectionString: string)
         (options: PostgresFactStoreOptions)
         (app: ServerApp)
         : ServerApp =
-        let store (sp: IServiceProvider) =
-            let registry =
-                match sp.GetService(typeof<Grounding.IMetricRegistry>) with
-                | :? Grounding.IMetricRegistry as r -> Some r
-                | _ -> None
-
-            PostgresFactStore.create connectionString options (sp.GetRequiredService<IEventStore>()) registry (fun () ->
-                DateTime.UtcNow)
-            :> IFactStore
-
-        app
-        |> FactsCompose.withOptions {
-            FactsComposeOptions.defaults with
-                StoreImplementation = Some(FactStoreReplacement.create "postgres" store)
-        }
+        withPostgresFactStoreSignIn connectionString PostgresSignIn.ConnectionString options app

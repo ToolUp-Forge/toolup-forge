@@ -1,5 +1,7 @@
 # Phase 131 — Identity sanitisation at the store seam (consumer migration)
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** The `IdentitySanitiser` guarantee is now enforced structurally at the `ITeamStore`, `IPermissionStore`, **and** `IShareTokenStore` parameter seams, not only on the caller's own principal id. Every caller-supplied id that becomes a blob-key segment — `teamId` / `userId` (team + permission stores) and `scopeId` / `tokenId` (share-token store) — is validated before any blob write or read. A traversal-shaped id (`../`, `\`, NUL / control chars, whitespace), the reserved `_platform` scope, or a Windows reserved device name is **rejected** instead of being interpolated into a chosen path.
 
 - Team / permission **write** seam shipped earlier (forge `7b1bc88`) via `SanitisingTeamStore` / `SanitisingPermissionStore`.

@@ -1,5 +1,7 @@
 # Grant-governance completeness (Phase 730) — consumer migration
 
+> **Valid as of SDK 0.21.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** Three completions to the module-declared grant policy
 (Phase 551) and the consented-grant registry (Phase 552):
 

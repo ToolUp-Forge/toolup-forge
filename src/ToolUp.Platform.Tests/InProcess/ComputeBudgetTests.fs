@@ -14,7 +14,7 @@ open ToolUp.Platform.Infra.DataObjectStore
 open ToolUp.Platform.Infra.Tracing
 open ToolUp.Platform.Usage
 open ToolUp.InterPlatform
-open ToolUp.ModelProviders.Reference
+open ToolUp.Platform.Tests.Support
 open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Config
@@ -1146,7 +1146,7 @@ let private newFitFixture (budget: ComputeBudget) (clock: TestClock) =
             JobScheduler.SchedulerOptions.defaults
         :> IJobScheduler
 
-    let providers = ModelFitProviderRegistry [ ReferenceModelFitProvider.create () ]
+    let providers = ModelFitProviderRegistry [ FakeFitProvider.create () ]
     let registry = BlobModelRegistry.create dataObjects (audit :> IAuditLog)
 
     scheduler.RegisterHandler(
@@ -1195,7 +1195,7 @@ let private peerSubmission (submitterClass: string) (seed: int64) : ModelExecuti
     }
     SpecPayload = """{"link":"log"}"""
     SpecHash = $"submitter-minted-{seed}"
-    ProviderKind = ReferenceModelFitProvider.Kind
+    ProviderKind = FakeFitProvider.Kind
     Seed = seed
     Gates = []
     SubmitterClass = submitterClass
@@ -1296,7 +1296,7 @@ let private fitEnqueueTests =
                         Version = 1
                     }
                     SpecRef = ModelSpecRef.ofPayload """{"opaque":"spec"}"""
-                    ProviderKind = ReferenceModelFitProvider.Kind
+                    ProviderKind = FakeFitProvider.Kind
                     Seed = seed
                     Gates = []
                     SubmitterClass = SubmitterClass.AgentInitiated
@@ -1353,7 +1353,7 @@ let private fitEnqueueTests =
                         Version = 1
                     }
                     SpecRef = ModelSpecRef.ofPayload """{"opaque":"spec"}"""
-                    ProviderKind = ReferenceModelFitProvider.Kind
+                    ProviderKind = FakeFitProvider.Kind
                     Seed = seed
                     Gates = []
                     SubmitterClass = SubmitterClass.AgentInitiated

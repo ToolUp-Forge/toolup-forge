@@ -259,12 +259,11 @@ type WebhookEndpoint = {
 
 Webhooks emit a `X-ToolUp-Signature` HMAC-SHA256 over the JSON body. Consumers verify signatures to defeat replay / forgery. Retry loop mirrors the audit replicator; dead-letter triggers a `SystemMessage`-Warning notification to the scope's admins.
 
-URL validation (`WebhookUrlValidator`) rejects:
-- Loopback / private IP ranges.
-- File / FTP / non-HTTP(S) schemes.
-- HTTP (non-TLS) in production mode.
+URL validation (`WebhookUrlValidator.check`, at registration and again before each delivery) rejects:
+- A URL that is not absolute, or whose scheme is not `http` / `https`.
+- A host any of whose addresses is not public: loopback, private, carrier-grade NAT, link-local, cloud instance-metadata, unique-local and site-local IPv6, multicast, broadcast, reserved and documentation ranges, and the IPv6 transition tunnels. An IPv4 address carried in IPv6 is judged as that IPv4 address. The classifier is `AddressClass` (`ToolUp.Platform.Infra`), shared with every other guard on a connection to a host someone else named.
 
-This prevents the most common SSRF-via-webhook pattern.
+Delivery runs on `WebhookUrlValidator.deliveryHandler`: it follows no redirect (a receiver's `3xx` is recorded as its answer), and its connect step resolves the host again and connects only to addresses it classified public, so a name repointed at an internal address after the check (DNS rebinding) is refused at the socket. A host named in `ServerConfig.SecurityPosture.WebhookUrlAllowedHosts` skips the address checks in both places. A refusal names the class of address, never the resolved address; the address is in the server log. A failed delivery's log entry keeps the first 256 characters of the response body, read from at most 1,028 bytes of it. A delivery sent through a configured forward proxy connects to the proxy, which resolves the receiver itself.
 
 Signing secrets live in `ISecretStore` and are resolved per delivery, so a rotation needs no redeploy. Across **several instances** it is eventually consistent rather than instant: a caching secret store would otherwise keep the superseded value on every instance that did not perform the rotation, so a successful rotation publishes a reference-only invalidation notification on the reserved platform topic and each instance drops its cached secret material for that scope. Convergence is bounded by the configured `INotificationChannel` companion's fanout latency — which means more than one instance needs a **distributed** channel, since the in-process default never leaves the publishing process. Full contract, including the unwired-rotation accounting: technical guide chapter 10, "Signing-secret rotation across instances".
 

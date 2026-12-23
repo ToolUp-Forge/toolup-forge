@@ -99,12 +99,6 @@ let usageQueryApi (ctx: HttpContext) : IUsageQueryApi =
         | Some PlatformManaged -> "PlatformManaged"
         | None -> ""
 
-    let escapeCsvField (raw: string) =
-        if raw.Contains '"' || raw.Contains ',' || raw.Contains '\n' then
-            "\"" + raw.Replace("\"", "\"\"") + "\""
-        else
-            raw
-
     let renderMetadata (m: Map<string, string>) =
         if Map.isEmpty m then
             ""
@@ -131,7 +125,7 @@ let usageQueryApi (ctx: HttpContext) : IUsageQueryApi =
                     formatDate r.Timestamp
                     renderMetadata r.Metadata
                 ]
-                |> List.map escapeCsvField
+                |> List.map ToolUp.Platform.CsvCell.escape
                 |> String.concat ",")
 
         let body = (header :: lines) |> String.concat "\r\n"

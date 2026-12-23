@@ -236,6 +236,22 @@ let private snippetGateTests =
                     "new failure")
         }
 
+        test "a red run leaves the mark where it found it" {
+            withTree [ "docs/page.md", page; "docs-snippets/corpus-floor.txt", "0\n" ] (fun root ->
+                let sink, _ = collecting ()
+
+                let error =
+                    Path.Combine(root, "docs", "page.md")
+                    + "(4,9): error FS0039: The value 'withPort' is not defined"
+
+                refusal (docSnippets sink root noFlags (compiled 1 error)) |> ignore
+
+                Expect.equal
+                    (File.ReadAllText(Path.Combine(root, "docs-snippets", "corpus-floor.txt")))
+                    "0\n"
+                    "a run that refused did not raise the mark")
+        }
+
         test "an error no block owns is a harness fault" {
             withTree [ "docs/page.md", page; "docs-snippets/corpus-floor.txt", "1\n" ] (fun root ->
                 let sink, _ = collecting ()
@@ -505,7 +521,7 @@ let private sitesOf (lines: string list) =
     uploadSites [ "src/S.fs", Array.ofList lines ]
 
 let private uploadTests =
-    testList "VerifyUploadResults" [
+    testList "VerifyBlobResultsChecked" [
         test "each result-bearing write discarded on one line is a site" {
             for call in
                 [
@@ -564,7 +580,11 @@ let private uploadTests =
 
             withTree [ "src/A/A.fs", "let! _ = s.Upload(x)\n" ] (fun root ->
                 let sink, _ = collecting ()
-                Expect.stringContains (refusal (uploadResults sink "unused" (flagsAt root))) "discard the Result" "red")
+
+                Expect.stringContains
+                    (refusal (blobResultsChecked sink "unused" (flagsAt root)))
+                    "discard the Result"
+                    "red")
 
             withTree
                 [
@@ -574,9 +594,34 @@ let private uploadTests =
                 (fun root ->
                     let sink, _ = collecting ()
 
-                    match uploadResults sink "unused" (flagsAt root) with
+                    match blobResultsChecked sink "unused" (flagsAt root) with
                     | Ok c -> Expect.equal (c.Files, c.Marked, c.Unmarked) (1, 1, 0) "test projects excluded"
                     | Error r -> failtestf "refused: %s" r.Message)
+        }
+    ]
+
+let private controlByteTests =
+    let sitesIn (text: string) =
+        controlByteSites [ "src/S.fs", Text.Encoding.UTF8.GetBytes text ]
+
+    testList "VerifyRawControlBytes" [
+        test "tab, line feed and carriage return are admitted" {
+            Expect.isEmpty (sitesIn "let a =\t1\r\nlet b = 2\n") "whitespace controls pass"
+        }
+
+        test "a raw control byte is a site naming its offset and line" {
+            let sites = sitesIn ("let a = 1\nlet s = \"" + string (char 0x1F) + "\"\n")
+
+            Expect.equal (sites |> List.map (fun s -> s.Offset, s.Line, s.Byte)) [ 19, 2, 0x1Fuy ] "offset, line, byte"
+        }
+
+        test "each byte below 0x20 other than the three is a site" {
+            for b in [ 0x00; 0x01; 0x07; 0x08; 0x0B; 0x0C; 0x0E; 0x1B; 0x1F ] do
+                Expect.equal (sitesIn ("x" + string (char b))).Length 1 (sprintf "0x%02X" b)
+        }
+
+        test "the escape that replaces a raw byte is not one" {
+            Expect.isEmpty (sitesIn "let separator = \"\\u001F\"") "the escape is printable text"
         }
     ]
 
@@ -590,4 +635,5 @@ let tests =
         fragmentTests
         citationTests
         uploadTests
+        controlByteTests
     ]

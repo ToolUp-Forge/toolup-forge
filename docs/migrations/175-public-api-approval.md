@@ -1,5 +1,7 @@
 # Migration — Phase 175: public-API approval baseline (SemVer guard)
 
+> **Valid as of SDK 0.6.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, test-tier only. **No consumer source change is required, and none is possible to "adopt".** This phase adds a snapshot test over the public surface of the packable `ToolUp.*` assemblies plus a directory of committed baselines. A consumer deployment is byte-for-byte unchanged — nothing ships in any `ToolUp.*` package (GP 13). All consumer columns in the adoption matrix are ⛔ N-A.
 
 ## Why
@@ -25,9 +27,9 @@ The comparer is direction-aware:
 Accepting either — a deliberate break, or the routine fold-forward of an addition — is a reviewed edit of the `.approved.txt` file in the same PR, regenerated in one step:
 
 ```powershell
-$env:TOOLUP_APPROVE_API = "1"
+$env:TOOLUP_APPROVE = "api"
 dotnet run --project src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj
-$env:TOOLUP_APPROVE_API = $null
+$env:TOOLUP_APPROVE = $null
 ```
 
 The regeneration is deterministic (sorted by type then member), so a re-run produces no spurious reordering diffs; the baseline edit is the human checkpoint for any removal.

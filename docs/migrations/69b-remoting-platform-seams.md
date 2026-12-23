@@ -1,5 +1,7 @@
 # Phase 69b.tail — `Api.make` auto-composes ToolUp.Remoting platform seams
 
+> **Valid as of SDK 0.4.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 Phase 69b shipped the dispatcher-level platform seams (body normalisation, per-method `IRemotingTelemetry`, per-request `IAuthContext`, correlation-id propagation, categorised error envelopes) as substrate. Phase 69b.tail (forge `0.4.4`) wires those seams through the public `Api.make` wrapper as default-on behaviour. Consumers upgrade by bumping the `ToolUp.Platform.Server` package version — no code change required for the common case.
 
 ## What changes

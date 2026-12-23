@@ -1,5 +1,7 @@
 # Phase 579 — compose-time duplicate query-handler rejection (consumer migration)
 
+> **Valid as of SDK 0.11.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** Both module query buses route `(TargetModule, QueryKey)` to **exactly one** handler. Until now, registering the same pair twice folded silently — the last registration won and the earlier handler was discarded with no diagnostic. From Phase 579 a duplicate pair is a **fatal compose-time defect** on both tiers: `ModuleQueryBus.buildRegistry` (server, reached from `ServerApp.run`) and `ModuleQueryClient.buildRegistry` (client, reached from `Client.run`'s `buildQueryBus`) both delegate to the tier-shared `ModuleQueryRegistry.build` in `ToolUp.Platform.Core`, which raises before anything binds. This mirrors the existing duplicate-`Kind` rejection on `INotificationSink` and the duplicate-`Name` rejection on `IAuditSink`.
 
 **Scope.** A composition with no duplicate pair is unaffected — the registry it produces is identical to the pre-579 fold (GP 11). The check is purely structural over the registration list; the SDK names no module (GP 9). Nothing to opt into and nothing to configure.

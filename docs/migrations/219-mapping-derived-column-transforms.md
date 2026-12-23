@@ -1,5 +1,7 @@
 # Phase 219 — Derived-column transforms in CSV mapping (consumer adoption)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Composes onto [Phase 218](218-mapping-per-row-validation-dry-run-preview.md) / the
 [Mapping-aware Data Manager](mapping-data-manager.md) (Phase 172).** Additive and opt-in to the
 already-optional mapping Data Manager; a deployment that doesn't compose it — and any saved mapping

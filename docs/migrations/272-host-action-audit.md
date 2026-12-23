@@ -1,5 +1,7 @@
 # Migration 272 — hosted-tree action audit emission (`IHostActionAuditHook`, GP 6)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, opt-in — **no runtime surface change unless composed; no consumer action required.**
 
 ## What changes

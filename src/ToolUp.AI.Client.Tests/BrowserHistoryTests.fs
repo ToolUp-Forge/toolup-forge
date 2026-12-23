@@ -212,16 +212,20 @@ let private activeView (shell: Running) =
     let model = shell.Model()
     BrowserHistory.viewId model.ActiveModuleId model.ActivePageRoute
 
-/// The configs and flags pair arriving, which promotes a shell waiting on them.
+/// The first-init gates arriving (the access response, then the configs and
+/// flags pair), which promotes a shell waiting on them.
 let private settle (config: ClientConfig) (modules: ErasedModule list) (model: Client.Model) =
     let waiting = {
         model with
             InitPhase = Client.Prefetching
-            Hosts = Map.empty
+            Children = ChildrenState.empty
     }
 
+    let access, _ =
+        Client.update config bus modules (Client.AccessibleModulesLoaded None) waiting
+
     let configs, _ =
-        Client.update config bus modules (Client.ConfigsLoaded Map.empty) waiting
+        Client.update config bus modules (Client.ConfigsLoaded Map.empty) access
 
     fst (Client.update config bus modules (Client.FlagsLoaded Map.empty) configs)
 
@@ -253,7 +257,7 @@ let tests =
                     Expect.equal next.ActivePageRoute (Some page.Route) $"{page.Title}: on the page clicked"
 
                     Expect.isTrue
-                        (inspector.PageViews.Value.ContainsKey page.Route)
+                        (inspector.PageRoutes.Value |> List.contains page.Route)
                         $"{page.Title}: and the route has a view")
 
             testCase "a route the sidebar could not address is refused at registration" (fun () ->
@@ -289,7 +293,7 @@ let tests =
                     |> ClientModule.withId "lone"
                     |> ClientModule.register
 
-                Expect.isTrue registered.PageViews.IsSome "registers as before")
+                Expect.isTrue registered.PageRoutes.IsSome "registers as before")
         ]
 
         testList "the URL" [
@@ -421,7 +425,7 @@ let tests =
                     let model = boot on modules
 
                     Expect.equal model.ActiveModuleId "reports" "the URL's module"
-                    Expect.isTrue (model.Hosts |> Map.containsKey "reports") "initialised"
+                    Expect.isTrue (Client.moduleState "reports" model).IsSome "initialised"
                     Expect.equal (List.ofSeq inits) [ "reports" ] "and only it")
 
             testCase "a URL restores a page, and the first mount keeps it"
@@ -459,7 +463,7 @@ let tests =
                     let model = boot on modules
 
                     Expect.equal model.ActiveModuleId "secret" "the selection moves, so the denial can name it"
-                    Expect.isEmpty (Map.toList model.Hosts) "the module holds no state"
+                    Expect.isEmpty (Map.toList model.Children.Slots) "the module holds no state"
                     Expect.isEmpty (List.ofSeq inits) "and its Init never ran")
 
             testCase "a Back onto such a view is refused the same way"
@@ -473,7 +477,7 @@ let tests =
                     forward browser
 
                     Expect.equal (activeView shell) "secret" "the selection moves"
-                    Expect.isFalse ((shell.Model()).Hosts |> Map.containsKey "secret") "no state"
+                    Expect.isFalse (Client.moduleState "secret" (shell.Model())).IsSome "no state"
                     Expect.isEmpty (List.ofSeq inits) "no Init"
                     shell.Stop())
         ]
@@ -499,29 +503,32 @@ let tests =
                 withBrowser "#/reports" (fun _ ->
                     let modules = gatedModules ()
 
-                    // The race the hold exists for: the configs and flags pair
-                    // promotes the shell before the active-team fetch answers.
+                    // The race the hold exists for: the first-init gates
+                    // promote the shell before the active-team fetch answers.
                     let waiting = {
                         boot gated modules with
                             InitPhase = Client.Prefetching
-                            Hosts = Map.empty
+                            Children = ChildrenState.empty
                     }
 
+                    let access, _ =
+                        Client.update gated bus modules (Client.AccessibleModulesLoaded None) waiting
+
                     let configs, _ =
-                        Client.update gated bus modules (Client.ConfigsLoaded Map.empty) waiting
+                        Client.update gated bus modules (Client.ConfigsLoaded Map.empty) access
 
                     let promoted, _ =
                         Client.update gated bus modules (Client.FlagsLoaded Map.empty) configs
 
                     Expect.equal promoted.InitPhase Client.Ready "promoted with the team still unknown"
                     Expect.equal promoted.ActiveModuleId "reports" "the view is held, not sent to the landing"
-                    Expect.isFalse (promoted.Hosts |> Map.containsKey "reports") "the guard holds its Init back"
+                    Expect.isFalse (Client.moduleState "reports" promoted).IsSome "the guard holds its Init back"
 
                     let withTeam, _ =
                         Client.update gated bus modules (Client.ActiveTeamLoaded(Some "team-1")) promoted
 
                     Expect.equal withTeam.ActiveModuleId "reports" "the URL's view stands"
-                    Expect.isTrue (withTeam.Hosts |> Map.containsKey "reports") "and is mounted now")
+                    Expect.isTrue (Client.moduleState "reports" withTeam).IsSome "and is mounted now")
 
             testCase "a redirect replaces the entry rather than adding one"
             <| fun () ->
@@ -711,7 +718,7 @@ let tests =
 
                     Expect.equal settled.InitPhase Client.Ready "promoted"
                     Expect.equal settled.ActiveModuleId "secret" "the selection moves, so the denial can name it"
-                    Expect.isFalse (settled.Hosts |> Map.containsKey "secret") "the module holds no state"
+                    Expect.isFalse (Client.moduleState "secret" settled).IsSome "the module holds no state"
                     Expect.isFalse (inits.Contains "secret") "and its Init never ran")
 
             for failure in [ "quota"; "denied" ] do
@@ -844,7 +851,10 @@ let tests =
             // Every composer lists the shell's resources and updates through
             // `Client.update`, so it takes both halves.
             let composed =
-                Client.resources on |> Component.prefixResources "shell" (Subscription.map Wrap)
+                let modules = [ singlePage "home" (ResizeArray()) ]
+
+                Client.resources on bus modules (boot ClientConfig.defaults modules)
+                |> Component.prefixResources "shell" (Subscription.map Wrap)
 
             Expect.isTrue
                 (composed |> Map.containsKey (ResourceKey [ "shell"; "browser-history" ]))

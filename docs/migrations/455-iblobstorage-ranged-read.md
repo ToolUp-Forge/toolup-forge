@@ -1,5 +1,7 @@
 # Phase 455 — `IBlobStorage` ranged read (`DownloadRange`)
 
+> **Valid as of SDK 0.10.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `IBlobStorage` gains one method — a bounded ranged read — so
 paged dataset reads and range-serving handlers can fetch slices of multi-GB
 blobs instead of materialising whole objects:

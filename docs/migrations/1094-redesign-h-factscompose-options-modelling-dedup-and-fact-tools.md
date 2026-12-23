@@ -1,5 +1,7 @@
 # A model or compute implementation declares what it can do, and a composition that cannot be built refuses as data
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core, ToolUp.Platform.Server, ToolUp.Facts.Server and ToolUp.Platform.Build 0.38.0,
 the next minor after the tagged 0.37.0. The change is breaking-class: an abstract `Capabilities` member on three
 seams, one interface removed, and one public helper removed.

@@ -83,9 +83,9 @@ type Model = {
     AIContextSaveError: string option
 
     // ── Platform Library (read-only view of the Platform Knowledge Base) ──
-    /// Cross-team documents the Platform Admin has curated. Loaded on
-    /// first visit to the Platform Library page; refreshed on subsequent
-    /// visits + on `DataRefreshed("PlatformKnowledgeBase", _)` notifications.
+    /// Cross-team documents the Platform Admin has curated. Read when the
+    /// module opens and on `DataRefreshed("PlatformKnowledgeBase", _)`
+    /// notifications.
     /// Writes happen exclusively through the separate `_sdk.PlatformKnowledgeAdmin`
     /// module (gated on `canModifyPlatformConfig`) — this list is read-only
     /// here so non-admin users get transparent visibility into the shared
@@ -94,6 +94,12 @@ type Model = {
     PlatformDocsLoaded: bool
     PlatformDocsLoading: bool
     PlatformDocsLoadError: string option
+    /// Whether the deployment serves the platform library
+    /// (`IPlatformKnowledgeApi`), from the module's context; a 404 to a read
+    /// made while it was not known makes it `NotServed`. Where it is
+    /// `NotServed` the module neither reads nor listens to the library, and
+    /// its page says plainly that this deployment has none.
+    PlatformLibrary: ApiServed
 
     // ── Bulk import ──
     /// True while an `ImportBatch` round-trip is in flight. Separate from
@@ -170,6 +176,9 @@ type Msg =
     // ── Platform Library ──
     | LoadPlatformDocuments of ApiCall<unit, KnowledgeDocument list>
     | PlatformDocumentsLoadFailed of string
+    /// The library read was answered 404: the deployment has
+    /// none. An answer, not a failure.
+    | PlatformLibraryNotServed
 
     // ── Bulk import ──
     /// Submit many sources — plain files, archives to expand, or URLs —
@@ -237,6 +246,7 @@ let init (ctx: ClientModuleContext) : Model * Step<Msg, RemoteEffect<Msg>> list 
         PlatformDocsLoaded = false
         PlatformDocsLoading = false
         PlatformDocsLoadError = None
+        PlatformLibrary = ClientModuleContext.serves (nameof IPlatformKnowledgeApi) ctx
 
         BulkImporting = false
         BulkReport = None
@@ -245,7 +255,7 @@ let init (ctx: ClientModuleContext) : Model * Step<Msg, RemoteEffect<Msg>> list 
         VersionHistory = None
         Messages = ctx.Messages.KnowledgeBase
      },
-     [ Then(LoadDocuments(Start())); Then(LoadAIContext(Start())) ])
+     [ Then(LoadAIContext(Start())) ])
 
 let private hasNonTerminal (docs: KnowledgeDocument list) =
     docs |> List.exists (fun d -> not (IngestionStatus.isTerminal d.Status))
@@ -258,6 +268,20 @@ let private orElse (ofAnswer: 'result -> Msg) (ofFailure: string -> Msg) (reply:
     match reply with
     | Ok answer -> ofAnswer answer
     | Error ex -> ofFailure ex.Message
+
+/// Whether a remote call's failure is the server saying it
+/// has no such route: a deployment that does not mount the API.
+let internal isNotServed (ex: exn) : bool =
+    match ex with
+    | :? ProxyRequestException as refused -> refused.StatusCode = 404
+    | _ -> false
+
+/// The library read's reply as a message: a 404 is the answer
+/// "this deployment has none", any other failure an error, as before.
+let internal platformDocumentsAnswer (reply: Result<KnowledgeDocument list, exn>) : Msg =
+    match reply with
+    | Error ex when isNotServed ex -> PlatformLibraryNotServed
+    | _ -> orElse (fun docs -> LoadPlatformDocuments(Finished docs)) PlatformDocumentsLoadFailed reply
 
 /// Schedule a delayed `PollStatuses` dispatch. Used to drive a 2s polling
 /// loop while at least one document is non-terminal — the loop self-terminates
@@ -924,6 +948,9 @@ let update (msg: Msg) (model: Model) : Model * Step<Msg, RemoteEffect<Msg>> list
 
     // ── Platform Library ──
 
+    // A deployment with no platform library is asked nothing.
+    | LoadPlatformDocuments(Start()) when model.PlatformLibrary = ApiServed.NotServed -> model, []
+
     | LoadPlatformDocuments(Start()) ->
         {
             model with
@@ -936,7 +963,7 @@ let update (msg: Msg) (model: Model) : Model * Step<Msg, RemoteEffect<Msg>> list
                     "IPlatformKnowledgeApi.ListPlatformDocuments"
                     platformKnowledgeApi.ListPlatformDocuments
                     ()
-                    (orElse (fun docs -> LoadPlatformDocuments(Finished docs)) PlatformDocumentsLoadFailed)
+                    platformDocumentsAnswer
             )
         ]
 
@@ -956,6 +983,16 @@ let update (msg: Msg) (model: Model) : Model * Step<Msg, RemoteEffect<Msg>> list
                 PlatformDocsLoaded = true
                 PlatformDocsLoading = false
                 PlatformDocsLoadError = Some reason
+        },
+        []
+
+    | PlatformLibraryNotServed ->
+        {
+            model with
+                PlatformLibrary = ApiServed.NotServed
+                PlatformDocsLoaded = true
+                PlatformDocsLoading = false
+                PlatformDocsLoadError = None
         },
         []
 

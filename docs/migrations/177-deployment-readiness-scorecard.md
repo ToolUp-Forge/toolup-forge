@@ -1,5 +1,7 @@
 # Phase 177 — Deployment-readiness scorecard
 
+> **Valid as of SDK 0.6.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes:** A new opt-in, read-only `IDeploymentReadinessApi` that consolidates the
 four already-shipped operability signals — `IConfigValidator` preflight (Phase 9m),
 `ISmokeTest` results (Phase 9o), the `ConfigDrift` finding (Phase 9q), and the `IHealthCheck`

@@ -1,5 +1,7 @@
 # Migration — Phase 199: Render-cache request coalescing (stampede protection)
 
+> **Valid as of SDK 0.10.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, opt-in, on-by-default *once a cacheable default policy is set*. A deployment that never composes a render cache — or composes one but leaves the SDK-default `NoCache` default policy — is **byte-for-byte identical** to the pre-199 pipeline: no coalescer resolved, no allocation, no behaviour change (GP 11 / GP 13).
 
 ## What changes

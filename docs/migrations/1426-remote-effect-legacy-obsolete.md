@@ -1,5 +1,7 @@
 # Migration — Phase 1426: `RemoteEffect.legacy` is obsolete
 
+> **Valid as of SDK 0.45.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive for the SDK, a build failure for a consumer that treats warnings as errors. Released in
 0.43.1, and in every release since (0.44.0 included). `RemoteEffect.legacy` still compiles and still runs, but it
 is marked:

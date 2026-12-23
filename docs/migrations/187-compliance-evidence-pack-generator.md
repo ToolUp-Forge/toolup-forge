@@ -1,5 +1,7 @@
 # Phase 187 — Compliance evidence-pack generator
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, opt-in. Zero action required for an existing
 deployment — the default is `NoEvidencePackGenerator` (registers nothing,
 mounts no route), so boot path and wire are byte-for-byte unchanged until a

@@ -26,8 +26,8 @@ open ToolUp.Platform.Testing
 //   5. `MissingApiKey` when all four miss.
 //
 // Plus the multi-provider read-side: `PlatformProviderOverride` picks
-// among `PlatformDescriptors`; `PlatformModelOverride` is validated
-// against the active provider's `SupportedModels`.
+// among `PlatformDescriptors`; a `PlatformModelOverride` another wired
+// provider lists is ignored, and one no provider lists is used.
 //
 // Plus the byte-identical-state regression bar: a single-provider
 // deployment with no `IPlatformAIKeyStore` writes (the v0.4 shape)
@@ -584,7 +584,7 @@ let tests =
             let bootstraps = Map.ofList [ anthropic.Id, Some "env-key" ]
 
             let factory, _, providerProfile, _ =
-                buildFactory recorder [ anthropic ] bootstraps PlatformOnly true
+                buildFactory recorder [ anthropic; openai ] bootstraps PlatformOnly true
 
             let userScope = {
                 ScopeId = "user-1"
@@ -592,7 +592,7 @@ let tests =
                 Persist = true
             }
 
-            // gpt-4o is not in anthropic's SupportedModels.
+            // gpt-4o is openai's (wired, not active), not anthropic's.
             let profile =
                 ProviderProfile.empty ()
                 |> ProviderProfile.withSurfaceModelOverride AIProviderSurface.platformModelKey (Some "gpt-4o")
@@ -651,5 +651,77 @@ let tests =
                         "byte-identical regression: subject %A should resolve via env bootstrap, got %A"
                         subject
                         err
+        }
+
+        // ─── A model no descriptor lists is kept, with a warning ──
+
+        testCaseAsync "AuthenticatedUser — PlatformModelOverride no wired provider lists flows through"
+        <| async {
+            let recorder = newRecorder ()
+            let bootstraps = Map.ofList [ anthropic.Id, Some "env-key" ]
+
+            let factory, _, providerProfile, _ =
+                buildFactory recorder [ anthropic; openai ] bootstraps PlatformOnly true
+
+            let userScope = {
+                ScopeId = "user-1"
+                Container = "user-user-1"
+                Persist = true
+            }
+
+            // Released after the build: on no descriptor's SupportedModels.
+            let profile =
+                ProviderProfile.empty ()
+                |> ProviderProfile.withSurfaceModelOverride AIProviderSurface.platformModelKey (Some "claude-opus-6")
+
+            providerProfile.Seed(userScope, profile)
+
+            let ctx = AccessContexts.forSubject authenticatedUser
+            let! result = factory.Resolve ctx
+
+            match result with
+            | Ok _ -> Expect.equal recorder.Model (Some "claude-opus-6") "an unlisted override is used as configured"
+            | Error err -> failtestf "expected Ok, got Error %A" err
+        }
+
+        testCaseAsync "SetPlatformModelOverride accepts a model no wired provider lists"
+        <| async {
+            let recorder = newRecorder ()
+            let bootstraps = Map.ofList [ anthropic.Id, Some "env-key" ]
+
+            let factory, secretStore, providerProfile, _ =
+                buildFactory recorder [ anthropic ] bootstraps PlatformOnly true
+
+            let services = Microsoft.Extensions.DependencyInjection.ServiceCollection()
+
+            Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<AccessContext>(
+                services,
+                AccessContexts.forSubject authenticatedUser
+            )
+            |> ignore
+
+            Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<ISecretStore>(
+                services,
+                secretStore :> ISecretStore
+            )
+            |> ignore
+
+            let http = Microsoft.AspNetCore.Http.DefaultHttpContext()
+
+            http.RequestServices <-
+                Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider
+                    services
+
+            let api =
+                AISettingsHandler.aiSettingsApi factory (providerProfile :> IProviderProfile) http
+
+            let! saved = api.SetPlatformModelOverride(Some "claude-opus-6")
+            Expect.equal saved (Ok()) "an unlisted model is saved, not refused"
+
+            let! result = factory.Resolve(AccessContexts.forSubject authenticatedUser)
+
+            match result with
+            | Ok _ -> Expect.equal recorder.Model (Some "claude-opus-6") "and the saved override takes effect"
+            | Error err -> failtestf "expected Ok, got Error %A" err
         }
     ]

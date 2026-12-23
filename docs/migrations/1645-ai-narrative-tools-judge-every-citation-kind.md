@@ -1,5 +1,7 @@
 # Migration — Phase 1645: the AI narrative tools judge every citation kind
 
+> **Valid as of SDK 0.51.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking in behaviour. No signature changes: the narrative tools' public entry point
 (`NarrativeTools.builtInTools`) is unchanged and `api-baselines/ToolUp.AI.Server.approved.txt` does not move. A
 deployment whose assistant reads narratives that cite anything, or that composes an `IFactDisclosureGate` without

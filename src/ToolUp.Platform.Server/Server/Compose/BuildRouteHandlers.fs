@@ -58,6 +58,27 @@ let inline private requireService<'t> (ctx: HttpContext) : 't =
 /// from its own data-manager slot.
 let fileManagementMounted (dataTypes: DataType list) : bool = not dataTypes.IsEmpty
 
+/// The ONE predicate for "this deployment mounts the
+/// notification stream": notifications are on. The route composition below
+/// mounts `/api/notifications` on it, and `PlatformInfoApi` advertises the
+/// same answer (`PlatformInfo.NotificationsMounted`), so a shell that holds
+/// its stream for the answer never opens one on a server that serves none.
+let notificationsMounted (effectiveNotifications: NotificationMode) : bool =
+    match effectiveNotifications with
+    | NoNotifications
+    | NoNotificationsExplicit -> false
+    | _ -> true
+
+/// The ONE predicate for "the platform mounts `IPresenceApi`":
+/// `ServerConfig.Presence` is on, the flag that also registers the presence
+/// substrate. The route composition below mounts the API on it, and
+/// `PlatformInfoApi` advertises it (`PlatformInfo.PresenceServed`), so a shell
+/// that holds its heartbeat for the answer sends none to a server without it.
+let presenceMounted (config: ServerConfig) : bool =
+    match config.Presence with
+    | FeatureMode.Enabled -> true
+    | FeatureMode.Disabled -> false
+
 let buildRouteHandlers
     (config: ServerConfig)
     (handlers: HttpHandler list)
@@ -71,6 +92,7 @@ let buildRouteHandlers
     : RouteHandlers =
 
     let fileApiMounted = fileManagementMounted dataTypes
+    let streamMounted = notificationsMounted effectiveNotifications
 
     let fileManagementHandler =
         if fileApiMounted then
@@ -188,18 +210,18 @@ let buildRouteHandlers
         | FeatureMode.Disabled -> []
         | FeatureMode.Enabled -> [ makeApi UserSchemaApiHandler.userSchemaApi ]
 
-    // Phase 622 — presence + soft-lock API over the Phase 442 substrate.
-    // Mounted only when `ServerConfig.Presence = FeatureMode.Enabled`, which
-    // is the SAME flag that registers `IPresenceTracker` /
-    // `IEntityLockStore` into DI — so the route can never resolve a null
-    // substrate, and the default `FeatureMode.Disabled` mounts nothing at all (the
-    // surface 404s; GP 13). Purely additive: a deployment that already
-    // hand-mounts its own module-owned presence API over the resolved
-    // services keeps working and simply never calls this one.
+    // Presence + soft-lock API over the presence substrate. Mounted only
+    // where `presenceMounted` holds, the flag that also registers
+    // `IPresenceTracker` / `IEntityLockStore` into DI, so the route can never
+    // resolve a null substrate, and the default `FeatureMode.Disabled` mounts
+    // nothing at all (the surface 404s; GP 13). A deployment that mounts its
+    // own presence API over the resolved services keeps working; what
+    // `PlatformInfo.PresenceServed` says of it is `ServedModuleApis.presence`.
     let presenceHandler: HttpHandler list =
-        match config.Presence with
-        | FeatureMode.Disabled -> []
-        | FeatureMode.Enabled -> [ makeApi PresenceApiHandler.presenceApi ]
+        if presenceMounted config then
+            [ makeApi PresenceApiHandler.presenceApi ]
+        else
+            []
 
     // Cross-module query bus API. Auto-injected so client-side modules
     // can reach the bus without extra wiring. The server resolves
@@ -229,30 +251,31 @@ let buildRouteHandlers
     // app-replaced `INotificationChannel` implementations (Redis, NATS,
     // future Orleans / Akka) plug in without touching the route.
     //
-    // Skipped entirely when `effectiveNotifications = NoNotifications`
-    // so the lightweight default mounts no SSE endpoint. The DI
+    // Skipped entirely when notifications are off (`notificationsMounted`)
+    // so the lightweight default mounts no SSE endpoint, and the client is
+    // told so on `PlatformInfo.NotificationsMounted`. The DI
     // registration falls through to the no-op channel (below) so
     // `TeamStore` / `JobScheduler` constructors still work even though
     // no client can subscribe.
     let notificationRoutes: HttpHandler list =
-        match effectiveNotifications with
-        | NoNotifications
-        | NoNotificationsExplicit -> []
-        | _ -> [
-            route "/api/notifications"
-            >=> fun next ctx ->
-                let channel =
-                    ctx.RequestServices.GetService(typeof<INotificationChannel>) :?> INotificationChannel
+        if not streamMounted then
+            []
+        else
+            [
+                route "/api/notifications"
+                >=> fun next ctx ->
+                    let channel =
+                        ctx.RequestServices.GetService(typeof<INotificationChannel>) :?> INotificationChannel
 
-                let manager =
-                    ctx.RequestServices.GetService(typeof<SSEConnectionManager>) :?> SSEConnectionManager
+                    let manager =
+                        ctx.RequestServices.GetService(typeof<SSEConnectionManager>) :?> SSEConnectionManager
 
-                // Phase 117 — SseAuthMode threads through so the handler's
-                // shared scope resolution can refuse unauthenticated
-                // connects under CookieRequired instead of trusting a
-                // client-supplied ?userId=.
-                NotificationHandler.notificationHandler channel manager config.SecurityPosture.SseAuthMode next ctx
-          ]
+                    // `SseAuthMode` threads through so the handler's
+                    // shared scope resolution can refuse unauthenticated
+                    // connects under CookieRequired instead of trusting a
+                    // client-supplied ?userId=.
+                    NotificationHandler.notificationHandler channel manager config.SecurityPosture.SseAuthMode next ctx
+            ]
 
     // Dev diagnostics endpoint (`/dev/inspect`). Runtime-gated via
     // `ServerConfig.EnableDevEndpoints` (default `false`); deployments
@@ -524,14 +547,20 @@ let buildRouteHandlers
         )
     ]
 
-    // Phase 9j — `GET /api/csrf-token`. Mounted only when hardening is
-    // opted in; `NoSecurityHardening` produces an empty list so the
-    // path 404s from the Giraffe terminal middleware (the client
-    // pre-fetch tolerates the absence — its cache stays empty and no
-    // header is attached, preserving today's behaviour).
+    // `GET /api/csrf-token`. Always mounted. With hardening
+    // opted in it mints a token; under `NoSecurityHardening` it answers
+    // `204 No Content` with no body, no cookie and no caching, which the
+    // client reads as "tokens are not in use here" — no header, no
+    // warning. It changes no check: `CsrfMiddleware` decides from the
+    // posture alone.
     let csrfTokenRoutes: HttpHandler list =
         match config.SecurityPosture.SecurityHardening with
-        | NoSecurityHardening -> []
+        | NoSecurityHardening -> [
+            GET
+            >=> route Csrf.TokenPath
+            >=> setHttpHeader "Cache-Control" "no-store"
+            >=> Successful.NO_CONTENT
+          ]
         | _ -> [ Csrf.tokenRoute ]
 
     // Phase 133 — BFF-style server-set auth-cookie reflection endpoint
@@ -846,7 +875,7 @@ let buildRouteHandlers
     let router (devRoutes: HttpHandler list) =
         choose (
             [
-                platformInfoApiHandler config fileApiMounted
+                platformInfoApiHandler config fileApiMounted streamMounted (presenceMounted config)
                 teamApiHandler config
                 permissionApiHandler config
                 accessibilityApiHandler config

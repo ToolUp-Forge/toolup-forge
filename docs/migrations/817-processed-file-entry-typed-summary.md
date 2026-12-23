@@ -1,5 +1,7 @@
 # Phase 817 — `ProcessedFileEntry`: the typed summary envelope
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Applies to:** every module that declares a `DataType` (fills a `ProcessedFileEntry` in
 `Process`) or a `DataTypeDisplay` (renders summaries in the Data Manager).
 **Breaking:** yes — `ProcessedFileEntry.Info: obj option` and the `obj list` form of

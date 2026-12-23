@@ -381,6 +381,60 @@ module ConfigKey =
         | Ok value -> value
         | Error why -> failwith why
 
+    /// The tokens a key's rule admits, compared case-insensitively: every
+    /// spelling of a `Protective` boolean, or a `Protective` token key's
+    /// choices. A host refuses to start on any other value of the key.
+    /// `None` for a key with no rule: a `Permissive` key accepts every
+    /// value (it warns, or reads it as off), and an integer's or a text's
+    /// grammar is judged by the host's validators, not by a token set.
+    let ruleTokens (key: ConfigKey) : string list option =
+        match key.Kind with
+        | ConfigKeyKind.BoolKey(Direction.Protective, _) -> Some(Set.toList trueTokens @ Set.toList falseTokens)
+        | ConfigKeyKind.EnumKey(choices, Direction.Protective, _) -> Some choices
+        | _ -> None
+
+    /// The text a layer supplied, trimmed, with blank read as unset, as
+    /// every reader of the registry reads it.
+    let private supplied (raw: string option) : string option =
+        raw |> Option.map _.Trim() |> Option.filter (fun v -> v <> "")
+
+    let private admits (tokens: string list) (text: string) =
+        List.contains (text.ToLowerInvariant()) tokens
+
+    /// Why the value a layer supplied for `key` is outside the key's rule
+    /// (`ruleTokens`), or `None` when the key has no rule, is unset, or
+    /// holds a token the rule admits. The reason names the setting and the
+    /// rule, and the value only when the key is not a secret.
+    let ruleViolation (key: ConfigKey) (raw: string option) : string option =
+        match ruleTokens key, supplied raw with
+        | Some tokens, Some text when not (admits tokens text) ->
+            let held =
+                if key.IsSecret then
+                    sprintf "%s (a secret, whose value is not shown)" key.EnvVar
+                else
+                    sprintf "%s=%s" key.EnvVar text
+
+            Some(
+                sprintf
+                    "%s is outside the setting's rule: expected one of %s (case-insensitive). Unset it to use its default."
+                    held
+                    (String.concat ", " tokens)
+            )
+        | _ -> None
+
+    /// The token a host reads in place of the value a layer supplied for
+    /// `key`, when it replaces that value: a `Permissive` token key holding
+    /// a value outside its choices is read as its declared default, with a
+    /// warning at start. `None` when the value is read as supplied, or the
+    /// key is unset or of another kind. A composition root that binds its
+    /// own value for the key in code is read as that value instead, which
+    /// is not visible from the registry.
+    let replacedBy (key: ConfigKey) (raw: string option) : string option =
+        match key.Kind, supplied raw with
+        | ConfigKeyKind.EnumKey(choices, Direction.Permissive, Some fallback), Some text when not (admits choices text) ->
+            Some fallback
+        | _ -> None
+
     /// The untyped projection.
     let descriptor (key: ConfigKey) : ConfigKeyDescriptor = {
         EnvVar = key.EnvVar
@@ -410,6 +464,9 @@ let ToolingCategory = "Build & tooling"
 
 /// The category naming the keys that each ACKNOWLEDGE a specific preflight
 /// refusal — the escape hatches an operator opens to say "I meant that".
+/// Every member but one lowers its refusal to a warning wherever it is set.
+/// `TOOLUP_ACCEPT_UNSEALED_START` lets an unsealed start serve in a local
+/// loopback run only, and is itself refused at start anywhere else.
 ///
 /// A `Category` for the same reason `ToolingCategory` is: the grouping
 /// already existed and already carried exactly this meaning, so a parallel
@@ -676,6 +733,8 @@ module Names =
     [<Literal>]
     let configDriftDetection = "TOOLUP_CONFIG_DRIFT_DETECTION"
 
+    let compositionHotSwap = "TOOLUP_COMPOSITION_HOT_SWAP"
+
     [<Literal>]
     let rateLimiter = "TOOLUP_RATE_LIMITER"
 
@@ -806,6 +865,13 @@ module Names =
     [<Literal>]
     let acceptUnlimitedEventRetention = "TOOLUP_ACCEPT_UNLIMITED_EVENT_RETENTION"
 
+    /// Lets a host whose composition declares a signed start start with no
+    /// sealed deploy record, in a local loopback run only. Unlike the other
+    /// acknowledgements it lowers no refusal anywhere else: true outside a
+    /// local loopback run, the host refuses to start.
+    [<Literal>]
+    let acceptUnsealedStart = "TOOLUP_ACCEPT_UNSEALED_START"
+
     [<Literal>]
     let acceptPlainDisclosure = "TOOLUP_ACCEPT_PLAIN_DISCLOSURE"
 
@@ -930,6 +996,26 @@ module Names =
     /// signer refuses to start without it.
     [<Literal>]
     let groundingCertificateSigningKey = "TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY"
+
+    /// How the PostgreSQL fact stores sign in to their database: as their
+    /// connection string says, or with a credential the host renews.
+    [<Literal>]
+    let factStoreSignIn = "TOOLUP_FACT_STORE_SIGN_IN"
+
+    /// How the PostgreSQL fact stores reconcile their schema as they start:
+    /// migrate it, or verify the tables a deployment provisioned.
+    [<Literal>]
+    let factStoreSchema = "TOOLUP_FACT_STORE_SCHEMA"
+
+    /// How the PostgreSQL knowledge stores reconcile their schema as they start:
+    /// migrate it, or verify the tables a deployment provisioned.
+    [<Literal>]
+    let knowledgeStoreSchema = "TOOLUP_KNOWLEDGE_STORE_SCHEMA"
+
+    /// How ToolUp.KnowledgeStores.Postgres stores chunk and embedding-cache
+    /// vectors in pgvector: half-precision halfvec or full-precision vector.
+    [<Literal>]
+    let knowledgeStoreEmbeddingStorage = "TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE"
 
     [<Literal>]
     let gcpProjectId = "TOOLUP_GCP_PROJECT_ID"
@@ -1857,6 +1943,15 @@ let keys: ConfigKey list = [
     {
         EnvVar = Names.configDriftDetection
         Description = "Enables startup detection of drift between persisted config and the composed defaults."
+        Kind = ConfigKeyKind.EnumKey(enabledDisabledChoices, Direction.Protective, Some "disabled")
+        IsSecret = false
+        Category = "Platform subsystems"
+        Seal = SealPosture.SealValue
+    }
+    {
+        EnvVar = Names.compositionHotSwap
+        Description =
+            "Lets a running composition replace a declared component without a redeploy; disabled refuses every swap."
         Kind = ConfigKeyKind.EnumKey(enabledDisabledChoices, Direction.Protective, Some "disabled")
         IsSecret = false
         Category = "Platform subsystems"
@@ -2952,6 +3047,15 @@ let keys: ConfigKey list = [
         Seal = SealPosture.SealValue
     }
     {
+        EnvVar = Names.acceptUnsealedStart
+        Description =
+            "Allows a host whose composition declares a signed start to start with no sealed deploy record, in a local loopback run only; its boot verdict stays unsealed. True outside a local loopback run (a container, a Kubernetes pod, more than one replica, a listener off loopback or a public base URL), the host refuses to start, whether or not its composition declares a signed start. It never relaxes a deploy record that is supplied."
+        Kind = ConfigKeyKind.BoolKey(Direction.Permissive, Some false)
+        IsSecret = false
+        Category = EscapeHatchCategory
+        Seal = SealPosture.SealValue
+    }
+    {
         EnvVar = Names.acceptPlainDisclosure
         Description =
             "Accepts a disclosure configuration that cannot withhold anything at the egress surfaces a deployment composes (every policy plain, unscoped and permitting them), where the withheld-point paths are unreachable. Silences a startup preflight finding."
@@ -3023,6 +3127,47 @@ let keys: ConfigKey list = [
         Description =
             "Key id of the IArtefactSigner that signs grounding certificates, as its KeyId reports it: an ISecretStore key id for the in-process signer, or the key name or id a key-management signer is built over. Unset, a local loopback run keeps the development signer its composition provides; outside one, a host with a fact tier and a composed signer refuses to start."
         Kind = ConfigKeyKind.StringKey None
+        IsSecret = false
+        Category = "Storage & secrets"
+        Seal = SealPosture.SealValue
+    }
+    {
+        EnvVar = Names.factStoreSignIn
+        Description =
+            "How the PostgreSQL fact stores sign in to their database. 'connection-string' signs in as the connection string says, with its password where it carries one; 'renewed-credential' signs in with a short-lived credential the host obtains and renews, and refuses a connection string that carries a password. Read by PostgresSignIn.fromSetting. An unrecognised value refuses startup."
+        Kind =
+            ConfigKeyKind.EnumKey(
+                [ "connection-string"; "renewed-credential" ],
+                Direction.Protective,
+                Some "connection-string"
+            )
+        IsSecret = false
+        Category = "Storage & secrets"
+        Seal = SealPosture.SealValue
+    }
+    {
+        EnvVar = Names.factStoreSchema
+        Description =
+            "How the PostgreSQL fact stores reconcile their schema as they start. 'auto-migrate' issues the idempotent migration, which needs a role with the right to change the schema; 'verify-only' checks that the provisioned tables are present and issues no statement that changes the schema, for a role that holds no schema rights. Unset, each store keeps the mode its options name, auto-migrate by default. Read by PostgresFactSchemaMode.fromSetting. An unrecognised value refuses startup."
+        Kind = ConfigKeyKind.EnumKey([ "auto-migrate"; "verify-only" ], Direction.Protective, Some "auto-migrate")
+        IsSecret = false
+        Category = "Storage & secrets"
+        Seal = SealPosture.SealValue
+    }
+    {
+        EnvVar = Names.knowledgeStoreSchema
+        Description =
+            "How the PostgreSQL knowledge stores reconcile their schema as they start. 'auto-migrate' issues the idempotent migration (including the pgvector extension), which needs a role with DDL rights; 'verify-only' checks that the provisioned tables, pgvector extension, and column types are present and issues no statement that changes the schema, for a role that holds no schema rights. Unset, each store keeps the mode its options name, auto-migrate by default. Read by KnowledgeSchemaMode.fromSetting. An unrecognised value refuses startup."
+        Kind = ConfigKeyKind.EnumKey([ "auto-migrate"; "verify-only" ], Direction.Protective, Some "auto-migrate")
+        IsSecret = false
+        Category = "Storage & secrets"
+        Seal = SealPosture.SealValue
+    }
+    {
+        EnvVar = Names.knowledgeStoreEmbeddingStorage
+        Description =
+            "How ToolUp.KnowledgeStores.Postgres stores chunk and embedding-cache vectors in pgvector. 'halfvec' (the default, requires pgvector >= 0.7.0) stores 2-byte IEEE-754 half-precision vectors up to 4000 HNSW dimensions; 'vector' stores 4-byte single-precision vectors up to 2000 HNSW dimensions. Unset, each store keeps the storage its options name, halfvec by default. Read by KnowledgeStoreSettings.embeddingStorageFromSetting. An unrecognised value refuses startup."
+        Kind = ConfigKeyKind.EnumKey([ "halfvec"; "vector" ], Direction.Protective, Some "halfvec")
         IsSecret = false
         Category = "Storage & secrets"
         Seal = SealPosture.SealValue
@@ -3277,7 +3422,7 @@ let keys: ConfigKey list = [
     {
         EnvVar = Names.pgvectorConnectionString
         Description =
-            "Test- and benchmark-only: PostgreSQL (pgvector) connection string; when set, arms the live pgvector legs of the vector-store pack and the RAG load benchmark."
+            "Test- and benchmark-only: PostgreSQL (pgvector) connection string; when set, arms the live pgvector legs of the vector-store and knowledge-store packs and the RAG load benchmark."
         Kind = ConfigKeyKind.StringKey None
         IsSecret = true
         Category = ToolingCategory
@@ -3490,6 +3635,10 @@ let key (envVar: string) : ConfigKey =
     | Some k -> k
     | None -> failwithf "%s is not a registered config key: add a ConfigKey to ConfigKeys.keys." envVar
 
+/// The registered key named `envVar`, or `None` when no key of that name is
+/// registered.
+let tryKey (envVar: string) : ConfigKey option = Map.tryFind envVar keysByName
+
 /// The keys a deployment configuration manifest may bind, declared.
 ///
 /// A key is manifest-bindable only once its reader resolves through the
@@ -3545,6 +3694,7 @@ let manifestBindable: Set<string> =
         Names.acceptStickyRoutedAiMultiInstance
         Names.acceptUnboundAudienceInAuthMode
         Names.acceptUnlimitedEventRetention
+        Names.acceptUnsealedStart
         Names.acceptUnsignedPublishable
         Names.adAnalytics
         Names.allowDevAdminBootstrap
@@ -3559,6 +3709,7 @@ let manifestBindable: Set<string> =
         Names.blobStorage
         Names.columnMapping
         Names.computeBudget
+        Names.compositionHotSwap
         Names.configDriftDetection
         Names.configPlaceholderMarkers
         Names.consentAudit
@@ -3581,6 +3732,8 @@ let manifestBindable: Set<string> =
         Names.eventStore
         Names.eventTriggerCatchUp
         Names.externalContactStore
+        Names.factStoreSchema
+        Names.factStoreSignIn
         Names.groundingCertificateSigningKey
         Names.healthStateTracking
         Names.includePlatformDefaults
@@ -3588,6 +3741,8 @@ let manifestBindable: Set<string> =
         Names.initialTeamId
         Names.initialTeamName
         Names.jobScheduler
+        Names.knowledgeStoreEmbeddingStorage
+        Names.knowledgeStoreSchema
         Names.lineage
         Names.lineageDurability
         Names.logFormat
@@ -3657,15 +3812,17 @@ let manifestBindable: Set<string> =
 /// registered-but-not-yet-bindable warning.
 let isManifestBindable (envVar: string) : bool = Set.contains envVar manifestBindable
 
-/// The keys whose requirement depends on where the host runs: optional in a
-/// local loopback run, required outside one when the composition needs them.
-/// No reader refuses them as it resolves the configuration; a configuration
-/// validator the composition registers judges each at start, so the boot
-/// preflight and `--validate-config` report it. The environment profile
-/// states each with a rule naming its `validate-config` check rather than as
-/// `required`, since whether it is required is not a fact of the key alone.
+/// The keys whose admissible values depend on where the host runs: the
+/// grounding-certificate signing key is optional in a local loopback run and
+/// required outside one when the composition needs it, and the unsealed-start
+/// acknowledgement may be true in a local loopback run only. No reader refuses
+/// them as it resolves the configuration; a configuration validator judges
+/// each at start, so the boot preflight and `--validate-config` report it.
+/// The environment profile states each with a rule naming its
+/// `validate-config` check, since what it admits is not a fact of the key
+/// alone.
 let judgedByPosture: Set<string> =
-    Set.ofList [ Names.groundingCertificateSigningKey ]
+    Set.ofList [ Names.groundingCertificateSigningKey; Names.acceptUnsealedStart ]
 
 /// The keys read by the build, test and analyzer tooling rather than by a
 /// running server — **derived** from `ToolingCategory`, never listed a
@@ -4121,8 +4278,15 @@ module ReferenceDoc =
 
         sb.AppendLine(
             sprintf
-                "Every `TOOLUP_*` environment variable the SDK reads, projected from the central config-key registry (%d keys). Most are read at startup by `ServerConfig.fromEnv` or a companion's `create`; the \"Build & tooling\" section covers the few read by the build and analyzer instead. Run `--print-config` to see the effective resolved value and source of each on a running deployment, `--print-config --diff` for the non-default values only, or `--validate-config` to run the startup preflight without booting.\n\nThe **Manifest** column says whether a deployment configuration manifest may supply the key: `yes` (its reader resolves through the config-resolution seam), `pending` (registered, but its reader has not migrated yet — the manifest would state it and nothing would read it, so the loader warns), `never` (a secret; the manifest is refused outright, set the environment variable instead), `n/a` (the key is outside the manifest's reach altogether — a build/test/analyzer variable no running server reads, or one of the two variables that name what to load, `TOOLUP_CONFIG_FILE` and `TOOLUP_PROFILE`). Precedence is consumer literal > environment variable > manifest > profile > override record > default."
+                "Every `TOOLUP_*` environment variable the SDK reads, projected from the central config-key registry (%d keys). Most are read at startup by `ServerConfig.fromEnv` or a companion's `create`; the \"Build & tooling\" section covers the few read by the build and analyzer instead. Run `--print-config` to see the effective resolved value and source of each on a running deployment, `--print-config --diff` for the non-default values only, `--validate-config` to run the startup preflight without booting, or `--health` to ask a running deployment, at the address these settings bind, whether it is ready. With `--json` each prints one JSON document as the whole of its standard output, at every log level; what the process logs as it starts goes to the error stream.\n\nThe **Manifest** column says whether a deployment configuration manifest may supply the key: `yes` (its reader resolves through the config-resolution seam), `pending` (registered, but its reader has not migrated yet — the manifest would state it and nothing would read it, so the loader warns), `never` (a secret; the manifest is refused outright, set the environment variable instead), `n/a` (the key is outside the manifest's reach altogether — a build/test/analyzer variable no running server reads, or one of the two variables that name what to load, `TOOLUP_CONFIG_FILE` and `TOOLUP_PROFILE`). Precedence is consumer literal > environment variable > manifest > profile > override record > default."
                 keys.Length
+        )
+        |> ignore
+
+        sb.AppendLine "" |> ignore
+
+        sb.AppendLine(
+            "**A value outside a setting's rule.** Where a setting's value is one of a closed set of tokens and the host refuses any other, a value outside that set is refused: a start ends with exit code 78 on every operating system and names the setting on its error stream (never a secret's value), `--validate-config` reports it as an error naming the setting and its rule and exits 1, and `--print-config` prints it marked `outside its rule` (`outsideRule` in its `--json` form). Where the host instead replaces an unrecognised token by the setting's default, it logs a warning, and `--print-config` names the default it uses (`replacedBy` in its `--json` form)."
         )
         |> ignore
 

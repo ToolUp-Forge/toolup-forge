@@ -1,5 +1,7 @@
 # VerifyAll machine-wide serialisation + corpus-anchor process-level cache
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive; **no consumer-facing surface**. Nothing in any published `ToolUp.*` package
 changes — the `VerifyAll` target's body (`ToolUp.Platform.Build`, frozen at 0.23.0) is untouched.
 What changes is how forge's OWN gate behaves when two of it run at once on one machine, and how the

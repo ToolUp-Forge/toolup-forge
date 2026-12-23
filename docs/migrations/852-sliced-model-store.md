@@ -1,5 +1,7 @@
 # Phase 852 — a sliced model store: the shell and the active module subscribe to what they read
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you: one rule to check in your module views, and nothing to change in your code.**
 No public API moved or changed type; four entry points were added. `Client.run` now mounts the shell
 on a model store, so a message re-renders only the part of the shell whose slice it changed. A
@@ -118,7 +120,7 @@ rather than a serialisation, with the same answers.
 
 ## Verification
 
-- `dotnet run --project Build.fsproj -- VerifyFable` — `SlicedStoreTests` (store binding, selector
+- `dotnet run --project Build.fsproj -- VerifyClientTier` — `SlicedStoreTests` (store binding, selector
   scope, shell render scope on both paths, the chrome comparison, the grid compare).
 - `cd src/ToolUp.AI.Client.Tests; NODE_ENV=production node --import ./register-loader.mjs output/Program.js ClientBench --seed 849001`
   — the `render scope` lines and the `renderScopeWholeTree` / `renderScopeSliced` levers.

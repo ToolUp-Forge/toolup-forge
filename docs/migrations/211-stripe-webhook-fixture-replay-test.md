@@ -1,5 +1,7 @@
 # Phase 211 — Stripe webhook-fixture replay test pack
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `ToolUp.Stripe.Tests` gains a curated corpus of real-shaped
 Stripe webhook event payloads under `src/ToolUp.Stripe.Tests/fixtures/` and a
 `WebhookFixtureReplayTests` pack that replays each one through the shipped

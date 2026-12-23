@@ -1,5 +1,7 @@
 # Migration — Phase 1459: the Fuaran pins move to UI 0.112.0, Core 0.46.0 and Compute 0.50.1
 
+> **Valid as of SDK 0.44.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking for a consumer, through the dependency floors. Forge's own public surface does not move: no
 `ToolUp.*` signature changes, and none names the renderer's element type. Its packages now floor three Fuaran families
 at a new `0.x` minor, and those minors break.
@@ -46,7 +48,7 @@ Read the producers' `STABILITY.md` entries for the full list: UI 0.108.0 to 0.11
 
 - `dotnet build` of the consumer's solution shows no incomplete match and no `RenderedElement` / `ReactElement`
   mismatch.
-- `dotnet run --project Build.fsproj -- VerifyFuaranCoResolution` reads both families aligned with the published
+- `dotnet run --project Build.fsproj -- VerifyFuaranOneVersionPerFamily` reads both families aligned with the published
   `Fuaran.UI` 0.112.0 (`fuaran-ui-floors.json`), with no lead.
 
 ## Rollback

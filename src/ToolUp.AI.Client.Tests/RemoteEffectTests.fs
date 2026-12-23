@@ -114,6 +114,7 @@ let private fakeApi: IFactBrowseApi = {
     GetFact = fun _ -> noCall ()
     QuerySeries = fun _ -> noCall ()
     QuerySlice = fun _ -> noCall ()
+    QueryCoverage = fun _ -> noCall ()
 }
 
 /// The expected value of a call: its proxy and reply take no part in
@@ -472,7 +473,7 @@ let tests =
                 same interrupted ClientModel.PollStatuses "and so does an interrupted wait")
 
             testCase "the platform knowledge admin: a delete names its document" (fun () ->
-                let m0, _ = PlatformKnowledgeAdminUI.init ()
+                let m0, _ = PlatformKnowledgeAdminUI.init ClientModuleContext.empty
 
                 let _, steps =
                     PlatformKnowledgeAdminUI.update (PlatformKnowledgeAdminUI.RequestDelete "doc-9") m0

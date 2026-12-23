@@ -1,5 +1,7 @@
 # Migration — `EntityPrincipal` (renamed), threaded through the four identity-less module seams
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 Phase 806 put the acting principal on every mutating member of `IEntityStore`, and every caller with a principal in reach passed it. Four module seams carried no caller at all, so the nine call sites behind them passed a comment-marked host principal: the lifecycle row for a form schema an admin deleted, a report template a team member saved, a booking resource an operator registered, or a page an author published all said `"system"`. This phase gives those seams a principal parameter and passes the caller from each handler. In the same change-set the principal record is **renamed**: `EntityActor` → `EntityPrincipal`, `EntityActor.system` → `EntityPrincipal.system`, and likewise `ofPrincipal` / `onBehalfOf` / `replaying` under the new module name.
 
 **This is BREAKING**, on the same terms as 806: an implementation of one of the four interfaces gets a compile error rather than a wrong audit row, and a caller that has no principal to pass has to say so by passing `EntityPrincipal.system` visibly.

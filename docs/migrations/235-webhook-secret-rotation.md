@@ -1,5 +1,7 @@
 # Phase 235 — Webhook signing-secret rotation
 
+> **Valid as of SDK 0.7.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, transparent. No consumer action required for the wire; the admin UI
 gains one button.
 

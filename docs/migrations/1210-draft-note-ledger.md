@@ -1,5 +1,7 @@
 # Phase 1210 — a draft note lives outside an MSBuild import
 
+> **Valid as of SDK 0.39.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for a contributor:** a change that rides or advances the core `<Version>` appends its one-line draft
 note to [`DRAFT-NOTES.md`](../../DRAFT-NOTES.md) at the repository root, not to `Directory.Build.props`. Same grammar,
 same append-only rule, same merge driver. No package surface, pin, wire format or version moves.

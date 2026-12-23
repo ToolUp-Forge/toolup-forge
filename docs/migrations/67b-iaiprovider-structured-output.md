@@ -1,5 +1,7 @@
 # Phase 67b — `IAIProvider.SendStructuredMessage` (consumer migration)
 
+> **Valid as of SDK 0.4.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `IAIProvider` gains a sibling abstract `SendStructuredMessage` for JSON-Schema-respecting structured output. Schema rides as a string parameter (same convention as `AIProviderToolDef.InputSchema`); providers translate to their native wire format (Gemini `responseSchema`, OpenAI `response_format: json_schema`, Claude tool-based workaround).
 
 **Scope.** Forge SDK ships the interface change, the `IAIProviderDefaults.sendStructuredViaFallback` module helper for non-native providers, native implementations for the three shipped providers (Claude, OpenAI, Gemini), forwarding members on the three SDK-internal `IAIProvider` decorators (quota gate, metering, quota-enforcing), and the updated `docs/ai/api-reference.md` + `docs/ai/extending.md`. Existing `SendMessage`-only consumers are byte-identical post-upgrade — no migration action required.

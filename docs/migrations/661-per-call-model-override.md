@@ -1,5 +1,7 @@
 # Migration — Phase 661: per-call model override on `IAIProvider`
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** **additive.** No existing `IAIProvider` member changes; no shipped record widens on the
 connector contract. Every existing connector, decorator and test double compiles byte-for-byte, and a
 deployment that never names a model per call emits exactly the request bytes it emitted before.

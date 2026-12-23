@@ -3,6 +3,7 @@
 
 module KnowledgeBaseView
 
+open Fuaran.MVU
 open Feliz
 open Toolup.UIToolkit
 open ToolUp.Platform
@@ -566,31 +567,11 @@ let private VersionHistoryDrawer (state: VersionHistoryState) (dispatch: Msg -> 
 
 // ─── Main view ────────────────────────────────────────────────────
 
-/// Hosts the KB main panel inside a React component so we can subscribe
-/// to the notification stream on mount. Server-side `IngestNarrative`
-/// publishes `DataRefreshed("KnowledgeBase", _)` after every commit; we
-/// react by re-fetching the document list so the new entry appears
-/// without requiring the user to click Refresh.
-///
-/// Re-fetch on every mount as well: a Save-to-KB click on another module
-/// fires the notification while this component is unmounted (subscription
-/// disposed). The Elmish model state survives in `ModuleStates`, so `init`
-/// doesn't re-run on navigation back — without a mount-time refresh the
-/// user would see a stale list.
+/// The Documents page. A component for the catalog hook; the list is
+/// re-read by the module's documents listener (`resources`).
 [<ReactComponent>]
 let private MainPanel (model: Model) (dispatch: Msg -> unit) =
     let msgs = (MessageCatalogProvider.useMessages ()).KnowledgeBase.Main
-
-    React.useEffectOnce (fun () ->
-        dispatch (LoadDocuments(Start()))
-
-        let dispose =
-            NotificationClient.subscribe (fun envelope ->
-                match envelope.Notification with
-                | Notification.DataRefreshed("KnowledgeBase", _) -> dispatch (LoadDocuments(Start()))
-                | _ -> ())
-
-        FsReact.createDisposable (fun () -> dispose ()))
 
     Html.div [
         prop.className "p-6 space-y-6"
@@ -663,31 +644,15 @@ let private MainPanel (model: Model) (dispatch: Msg -> unit) =
 // Base content from this page — transparency over what reference
 // material the AI assistant draws from. Writes (upload / delete /
 // promote) live exclusively in the separate Platform Admin module,
-// gated server-side on `canModifyPlatformConfig`. Mount-time refresh
-// keeps the list current; there is no server-side live-refresh
-// notification today (admin uploads are infrequent — a manual Reload
-// button covers the gap).
+// gated server-side on `canModifyPlatformConfig`. The module's
+// platform-library listener (`resources`) re-reads the list when the module
+// opens and on every platform library refresh; a Reload button covers a
+// failed read. A deployment that serves no platform library gets
+// the page's plain "none here" notice instead, never an error.
 
 [<ReactComponent>]
 let private PlatformLibraryPanel (model: Model) (dispatch: Msg -> unit) =
     let msgs = (MessageCatalogProvider.useMessages ()).KnowledgeBase.PlatformLibrary
-
-    React.useEffectOnce (fun () ->
-        dispatch (LoadPlatformDocuments(Start()))
-
-        // Subscribe to platform-wide refresh fan-out so any Platform Admin
-        // upload / delete / promote in another session refreshes this view
-        // without requiring a manual Reload. Server publishes
-        // `DataRefreshed("PlatformKnowledgeBase", _)` on the reserved
-        // `_platform` scope and `NotificationHandler.sendPlatformEnvelope`
-        // forwards the envelope to every connected SSE client.
-        let dispose =
-            NotificationClient.subscribe (fun envelope ->
-                match envelope.Notification with
-                | Notification.DataRefreshed("PlatformKnowledgeBase", _) -> dispatch (LoadPlatformDocuments(Start()))
-                | _ -> ())
-
-        FsReact.createDisposable (fun () -> dispose ()))
 
     let config: KnowledgeListView.KnowledgeListConfig = {
         EmptyStateText = msgs.EmptyState
@@ -695,38 +660,49 @@ let private PlatformLibraryPanel (model: Model) (dispatch: Msg -> unit) =
         InstanceKey = "platform-library"
     }
 
-    Html.div [
-        prop.className "p-6 space-y-6"
-        prop.children [
-            Html.div [
-                prop.className "flex items-center justify-between"
-                prop.children [
-                    Html.div [
-                        prop.children [
-                            Html.h1 [ prop.className "text-xl font-semibold text-gray-900"; prop.text msgs.Heading ]
-                            Html.p [ prop.className "text-sm text-gray-500 mt-1"; prop.text msgs.Subheading ]
+    let heading =
+        Html.div [
+            prop.children [
+                Html.h1 [ prop.className "text-xl font-semibold text-gray-900"; prop.text msgs.Heading ]
+                Html.p [ prop.className "text-sm text-gray-500 mt-1"; prop.text msgs.Subheading ]
+            ]
+        ]
+
+    match model.PlatformLibrary with
+    | ApiServed.NotServed ->
+        Html.div [
+            prop.className "p-6 space-y-6"
+            prop.children [ heading; StateViews.noData msgs.NotServed ]
+        ]
+    | ApiServed.Served
+    | ApiServed.NotKnown ->
+        Html.div [
+            prop.className "p-6 space-y-6"
+            prop.children [
+                Html.div [
+                    prop.className "flex items-center justify-between"
+                    prop.children [
+                        heading
+                        Html.button [
+                            prop.className "text-sm text-gray-500 hover:text-gray-700"
+                            prop.disabled model.PlatformDocsLoading
+                            prop.text (
+                                if model.PlatformDocsLoading then
+                                    msgs.Loading
+                                else
+                                    msgs.Reload
+                            )
+                            prop.title msgs.ReloadTooltip
+                            prop.onClick (fun _ -> dispatch (LoadPlatformDocuments(Start())))
                         ]
                     ]
-                    Html.button [
-                        prop.className "text-sm text-gray-500 hover:text-gray-700"
-                        prop.disabled model.PlatformDocsLoading
-                        prop.text (
-                            if model.PlatformDocsLoading then
-                                msgs.Loading
-                            else
-                                msgs.Reload
-                        )
-                        prop.title msgs.ReloadTooltip
-                        prop.onClick (fun _ -> dispatch (LoadPlatformDocuments(Start())))
-                    ]
                 ]
+                model.PlatformDocsLoadError
+                |> Option.map (Notice.Problem >> StateViews.noticeStatic)
+                |> Option.defaultValue Html.none
+                KnowledgeListView.KnowledgeListView config model.PlatformDocuments
             ]
-            model.PlatformDocsLoadError
-            |> Option.map (Notice.Problem >> StateViews.noticeStatic)
-            |> Option.defaultValue Html.none
-            KnowledgeListView.KnowledgeListView config model.PlatformDocuments
         ]
-    ]
 
 // ─── Notes page ───────────────────────────────────────────────────
 
@@ -890,17 +866,6 @@ let private noteRow
 let private NotesPanel (model: Model) (dispatch: Msg -> unit) =
     let msgs = (MessageCatalogProvider.useMessages ()).KnowledgeBase
     let notesMsgs = msgs.Notes
-
-    React.useEffectOnce (fun () ->
-        dispatch (LoadDocuments(Start()))
-
-        let dispose =
-            NotificationClient.subscribe (fun envelope ->
-                match envelope.Notification with
-                | Notification.DataRefreshed("KnowledgeBase", _) -> dispatch (LoadDocuments(Start()))
-                | _ -> ())
-
-        FsReact.createDisposable (fun () -> dispose ()))
 
     let notes =
         model.Documents
@@ -1115,6 +1080,52 @@ let private AIContextPanel (model: Model) (dispatch: Msg -> unit) =
         ]
     ]
 
+/// A listener that reads `reload` as it starts, and again on every notice
+/// `refreshes` names. The shell starts it each time the module becomes
+/// live, so starting covers an opening, a return and a reset alike: the
+/// re-read a page used to make when it was drawn.
+let private reloading (label: string) (reload: Msg) (refreshes: Notification -> bool) : Subscription<Msg> =
+    let listener =
+        NotificationClient.listen label (fun envelope ->
+            if refreshes envelope.Notification then
+                Some reload
+            else
+                None)
+
+    Subscription(
+        label,
+        fun dispatch ->
+            dispatch reload
+            listener.Start dispatch
+    )
+
+/// The team's documents: `IngestNarrative` and every other commit publish
+/// `DataRefreshed("KnowledgeBase", _)`.
+let private documentsListener =
+    reloading "knowledge-base.documents" (LoadDocuments(Start())) (function
+        | Notification.DataRefreshed("KnowledgeBase", _) -> true
+        | _ -> false)
+
+/// The platform library: an admin's upload, delete or promote publishes
+/// `DataRefreshed("PlatformKnowledgeBase", _)` on the reserved `_platform`
+/// scope, which every connected client receives.
+let private platformLibraryListener =
+    reloading "knowledge-base.platform-library" (LoadPlatformDocuments(Start())) (function
+        | Notification.DataRefreshed("PlatformKnowledgeBase", _) -> true
+        | _ -> false)
+
+/// What the module listens to, whatever page is open: its documents, and the
+/// platform library unless the deployment serves none (told by
+/// the module's context, or by a 404 to a read made while that was not
+/// known). A failed read stops neither, so the next opening or refresh notice
+/// reads again.
+let internal resources (model: Model) : Map<ResourceKey, Subscription<Msg>> =
+    Map.ofList [
+        ResourceKey.constant "documents", documentsListener
+        if model.PlatformLibrary <> ApiServed.NotServed then
+            ResourceKey.constant "platform-library", platformLibraryListener
+    ]
+
 // ─── Per-page views ───────────────────────────────────────────────
 
 let private documentsView (model: Model) (ctx: RenderContext<Msg>) : PageContent =
@@ -1206,6 +1217,7 @@ let create (config: ToolUp.KnowledgeBase.KnowledgeBaseConfig option) : ToolUp.Pl
         platformLibraryPage, platformLibraryView
         aiContextPage, aiContextView
     ]
+    |> ToolUp.Platform.ClientModule.withResources resources
     |> ToolUp.Platform.ClientModule.withGroup group
     |> ToolUp.Platform.ClientModule.withVisibility ToolUp.Platform.Visibility.visibleToAuthenticated
     |> ToolUp.Platform.ClientModule.register

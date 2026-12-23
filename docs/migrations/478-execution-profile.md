@@ -1,5 +1,7 @@
 # Migration — Phase 478: `ExecutionProfile` on `ExternalWorkSpec`
 
+> **Valid as of SDK 0.15.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Affects:** anything that constructs an `ExternalWorkSpec` **by record literal**, or that implements
 `IExternalComputeDispatcher` and wants to accept `Isolated` work.
 

@@ -78,8 +78,8 @@ forwarded: the Messages API has no field for either.
 
 A WhatsApp number resolves only through
 `INotificationAddressBook.ResolveWhatsApp`. For an external contact that
-means the contact's `OptionalWhatsAppNumber` under a live
-`SinkKind.WhatsApp` opt-in — an SMS opt-in does not unlock it, even for the
+means the contact's `OptionalWhatsAppNumber`, or its phone number when it
+has none, under a live `SinkKind.WhatsApp` opt-in — an SMS opt-in does not unlock it, even for the
 same number. A contact with no WhatsApp consent is refused and audited by
 the consent filter before the envelope reaches this sink; a platform user
 resolves no WhatsApp number in the default address book. A recipient that

@@ -1,5 +1,7 @@
 # Migration — an exact decimal in typed rows (`DatasetDType.Decimal`, `DatasetValue.Decimal`)
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `DatasetDType` gains `Decimal` and `DatasetValue` gains `Decimal of digits: string`.
 A database `DECIMAL` / `NUMERIC` column, and a Parquet column carrying the decimal logical type, now
 arrive in typed rows as an exact decimal. Before this change they arrived as a `Float`, which rounds

@@ -1,5 +1,7 @@
 # Durable lineage: a lineage link survives a lineage-store outage
 
+> **Valid as of SDK 0.28.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core (`LineageDurabilityMode`, `ServerConfig.LineageDurability`, the
 `TOOLUP_LINEAGE_DURABILITY` config key), ToolUp.Platform.Server (`ServerApp.withDurableLineage`,
 `ResultStore.LineageOutbox`, `ResultStore.LineageIntent`, `ResultStore.LineageDeadLetter`,

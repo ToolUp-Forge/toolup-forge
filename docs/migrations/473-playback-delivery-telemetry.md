@@ -1,5 +1,7 @@
 # Media playback + delivery telemetry (consumer migration)
 
+> **Valid as of SDK 0.22.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `ToolUp.MediaLibrary` gains two telemetry emissions and one
 new endpoint. Every media response now counts the bytes it actually wrote and
 attributes them to `(mediaId, scope)`; `POST /api/media/beacon` accepts typed

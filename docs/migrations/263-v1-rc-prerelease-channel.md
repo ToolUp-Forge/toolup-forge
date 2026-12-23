@@ -1,5 +1,7 @@
 # Phase 263 — the release-candidate channel and its soak gate
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Stability impact:** additive. **Consumer action required:** none on the stable line (⛔ N/A). A
 consumer that wants to validate the frozen surface before a stable major opts in by pinning a
 candidate — see [the release process](../platform/release-process.md#how-a-consumer-validates-a-candidate).

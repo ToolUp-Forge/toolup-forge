@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net10.0</TargetFramework>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+    <!-- The sparse index companions (Postgres full text, Snowball, CJK): the index,
+         batch, lifecycle and erasure contracts over the database index, Pending without
+         its database, and the analyzer contract. The hybrid case also opens the Pgvector
+         store, because both legs share one database. The contracts are source-linked
+         from ToolUp.Platform.Tests. -->
+    <ItemGroup>
+        <Compile Include="..\..\ToolUp.Platform.Testing\Testing\Recording.fs" Link="Testing\Recording.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Testing\Testing\TempDir.fs" Link="Testing\TempDir.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Testing\Testing\Loggers.fs" Link="Testing\Loggers.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\TestSupport\AccessContexts.fs" Link="TestSupport\AccessContexts.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IHealthCheckContract.fs" Link="Contracts\IHealthCheckContract.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\InMemoryBlobStorage.fs" Link="Contracts\InMemoryBlobStorage.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\ISparseIndexContract.fs" Link="Contracts\ISparseIndexContract.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\ISparseIndexBatchContract.fs" Link="Contracts\ISparseIndexBatchContract.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\ISparseIndexLifecycleContract.fs" Link="Contracts\ISparseIndexLifecycleContract.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\CrossIndexErasureContract.fs" Link="Contracts\CrossIndexErasureContract.fs" />
+        <Compile Include="SparseAnalyzerContract.fs" />
+        <Compile Include="PostgresFullTextIndexTests.fs" />
+        <Compile Include="PostgresErasureConformanceTests.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Support\TestRegistrationGuard.fs" Link="Support\TestRegistrationGuard.fs" />
+        <Compile Include="Program.fs" />
+    </ItemGroup>
+    <ItemGroup>
+        <ProjectReference Include="..\..\ToolUp.Platform.Core\ToolUp.Platform.Core.fsproj" />
+        <ProjectReference Include="..\..\ToolUp.Platform.Server\ToolUp.Platform.Server.fsproj" />
+        <ProjectReference Include="..\..\ToolUp.RAG.Core\ToolUp.RAG.Core.fsproj" />
+        <ProjectReference Include="..\..\ToolUp.RAG.Server\ToolUp.RAG.Server.fsproj" />
+        <ProjectReference Include="..\..\VectorStores\Pgvector\PgvectorVectorStore.fsproj" />
+        <ProjectReference Include="..\Cjk\ToolUp.SparseIndices.Cjk.fsproj" />
+        <ProjectReference Include="..\Postgres\PostgresFullTextIndex.fsproj" />
+        <ProjectReference Include="..\Snowball\ToolUp.SparseIndices.Snowball.fsproj" />
+    </ItemGroup>
+    <ItemGroup>
+        <PackageReference Include="FSharp.Core" />
+        <PackageReference Include="Expecto" />
+        <PackageReference Include="Npgsql" />
+    </ItemGroup>
+</Project>

@@ -1,5 +1,7 @@
 # Migration — Phase 1586: a publication's narrative read fails closed, and the id migration moves the taint index
 
+> **Valid as of SDK 0.51.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking in behaviour. One member is added to the public surface (`PublicationRead.NoDisclosureGateRef`);
 no signature changes. A deployment that composes no fact-disclosure gate and serves publication pages whose
 narratives cite facts must act.

@@ -14,18 +14,25 @@ open ToolUp.Platform.Infra.IRetrievalPipeline
 // component that knows the audiences, over the matches a retrieval
 // returned, before any reader sees them.
 //
-// Composed by registering an `IRetrievalAdmission` in the container: the
-// RAG composition then wraps the pipeline with `admitting`, so the prompt
-// builder, the retrieval tools and every container reader — whether the
-// pipeline is the default or supplied via `withRetrievalPipeline` — read
-// through it. A deployment that registers none retrieves exactly as before
-// (GP 11 / GP 13).
+// Composed by registering an `IRetrievalAdmission` in the container. The
+// RAG composition hands it to forge's own `RetrievalPipeline`, which
+// applies it to each candidate leg before anything ranks the pool, so a
+// match the caller may not read neither takes a result slot nor moves the
+// score of one it may. A pipeline supplied via `withRetrievalPipeline` is
+// wrapped with `admitting` instead, so the prompt builder, the retrieval
+// tools and every container reader read through it too; what such a
+// pipeline ranked before the admission removed anything is its own. A
+// deployment that registers none retrieves exactly as before (GP 11 /
+// GP 13).
 
 /// Decides which retrieved matches a caller may read.
 type IRetrievalAdmission =
     /// The subset of `matches` the caller `context` names is admitted to, in
     /// the order given. An admission only removes: a match it does not return
-    /// is not read, and it never adds or rescores one.
+    /// is not read, and it never adds or rescores one. The judgement is per
+    /// match: the pipeline asks about its candidates in batches, as its
+    /// rounds reach them, so whether a match is admitted must not depend on
+    /// which other matches share its batch.
     abstract Admit: context: AccessContext -> matches: VectorMatch list -> Async<VectorMatch list>
 
 /// The pool `pool` with only the matches `admitted` names. The unit is
@@ -46,9 +53,10 @@ let private narrowPool (pool: ScoredPool) (admitted: VectorMatch list) : ScoredP
                 DenseSimilarity = None
         }
 
-/// `pipeline`, returning only the matches `admission` admits. Indexing and
-/// deletion pass through unchanged. A pipeline that reports the space its
-/// scores are in keeps reporting it.
+/// `pipeline`, returning only the matches `admission` admits: the boundary
+/// guard for a pipeline that does not apply an admission itself. Indexing
+/// and deletion pass through unchanged. A pipeline that reports the space
+/// its scores are in keeps reporting it.
 let admitting (admission: IRetrievalAdmission) (pipeline: IRetrievalPipeline) : IRetrievalPipeline =
     let retrieve request context = async {
         let! matches = pipeline.Retrieve request context

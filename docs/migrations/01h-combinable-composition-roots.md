@@ -1,5 +1,7 @@
 # Phase 1h — Combinable companion composition roots + guard/action DI
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 This migration ships three consumer-visible changes:
 
 1. **`WorkflowGuard` / `WorkflowAction` signature change.** Both

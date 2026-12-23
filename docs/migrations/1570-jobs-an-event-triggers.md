@@ -1,5 +1,7 @@
 # Migration — Phase 1570: the jobs an event triggers
 
+> **Valid as of SDK 0.49.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking. `IJobStore` gains an abstract member, so an implementation outside this repository no longer
 compiles until it adds it. `IJobScheduler` is unchanged, and no caller changes: `SchedulerPolicy.eventTriggered`, which
 both shipped schedulers call on every event, now asks the store's new member instead of listing the scope's jobs.

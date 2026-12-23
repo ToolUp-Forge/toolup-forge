@@ -104,10 +104,10 @@ let private allLoopback127 (addresses: string list) =
 // ─── Compose: the preflight is registered and run ─────────────────────
 
 /// Compose the default anonymous app exactly as `ServerApp.run` does, in a
-/// scratch working directory, and return what the preflight said about the
-/// listen address. Compose builds the host and never starts it, so nothing
-/// binds a port.
-let private composedVerdict (config: ServerConfig) : string * string list =
+/// scratch working directory, and return what the preflight's `check` said,
+/// and every line it logged. Compose builds the host and never starts it, so
+/// nothing binds a port.
+let private composedVerdictOf (check: string) (config: ServerConfig) : string * string list =
     use dir = TempDir.create "1000"
     let saved = Directory.GetCurrentDirectory()
     let logger = Logger.recording ()
@@ -131,13 +131,17 @@ let private composedVerdict (config: ServerConfig) : string * string list =
     finally
         Directory.SetCurrentDirectory saved
 
-    let prefix = "[preflight] server-bind-address: "
+    let prefix = sprintf "[preflight] %s: " check
     let lines = logger.Lines |> List.map _.Message
 
     match lines |> List.filter (fun l -> l.StartsWith prefix) with
     | [ line ] -> line.Substring(prefix.Length).Split(' ').[0], lines
-    | [] -> failtest "the composed preflight never ran server-bind-address"
-    | many -> failtestf "the composed preflight ran server-bind-address %d times" many.Length
+    | [] -> failtestf "the composed preflight never ran %s" check
+    | many -> failtestf "the composed preflight ran %s %d times" check many.Length
+
+/// What the preflight said about the listen address.
+let private composedVerdict (config: ServerConfig) =
+    composedVerdictOf "server-bind-address" config
 
 [<Tests>]
 let tests =
@@ -374,5 +378,30 @@ let tests =
 
                 let local, _ = composedVerdict ServerConfig.defaults
                 Expect.equal local "Ok" "a local run is unaffected")
+        }
+
+        test
+            "compose judges TOOLUP_ACCEPT_UNSEALED_START on every listen address: the urls host setting off loopback refuses, on loopback passes" {
+            withCleanBindEnv (fun () ->
+                withEnv ConfigKeys.Names.acceptUnsealedStart (Some "true") (fun () ->
+                    let refused, lines =
+                        withEnv "ASPNETCORE_URLS" (Some "http://0.0.0.0:80") (fun () ->
+                            composedVerdictOf "unsealed-start" ServerConfig.defaults)
+
+                    Expect.equal
+                        refused
+                        "Error"
+                        "a host listening on every interface is not a developer's machine, whatever SERVER_BIND_ADDRESS says"
+
+                    Expect.exists
+                        lines
+                        (fun l -> l.Contains "http://0.0.0.0:80" && l.Contains "ASPNETCORE_URLS")
+                        "the refusal quotes the address and the setting that decided it"
+
+                    let local, _ =
+                        withEnv "ASPNETCORE_URLS" (Some "http://127.0.0.1:5000") (fun () ->
+                            composedVerdictOf "unsealed-start" ServerConfig.defaults)
+
+                    Expect.equal local "Ok" "a listener on loopback with no deployed signal may start unsealed"))
         }
     ]

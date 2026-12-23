@@ -1,6 +1,6 @@
 {
   "profile": "server-app-host",
-  "profileVersion": "8.13",
+  "profileVersion": "8.25",
   "note": "forge's binding of the profile's registered tokens to its own composable surface. Not part of the wire format and not normative for any other evaluator: a token is a wire spelling, and this file says which forge type, field or builder each one reduces to. It also names the parts of forge's reflected surface the profile deliberately does not register, each with its reason, so a forge release that grows its surface fails the surface check until the profile either registers the addition or says here why it does not.",
   "bases": {
     "serverApp": { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.ServerApp" },
@@ -27,7 +27,9 @@
     "metricsSink": "IMetricsSink",
     "jobScheduler": "IJobScheduler",
     "dataSource": "IDataSource",
-    "transactionalSink": "INotificationSink"
+    "transactionalSink": "INotificationSink",
+    "artefactSigner": "IArtefactSigner",
+    "knowledgeStore": "IKnowledgeCatalogStore"
   },
   "unregisteredSlots": {
     "IActivitySink": "Tracing span emission: an observability hook with no composition consequence a reader of the composition could act on.",
@@ -71,8 +73,15 @@
       "kind": "builder",
       "assembly": "ToolUp.FactStores.Postgres",
       "type": "ToolUp.FactStores.Postgres.PostgresFactStoreCompose",
-      "member": "withPostgresFactStore",
-      "reason": "No ServerConfig field: Blob is the fact tier's default store, and Postgres is selected by composing the Postgres fact-store companion."
+      "member": "withPostgresFactStoreSignIn",
+      "reason": "No ServerConfig field: Blob is the fact tier's default store, and Postgres is selected by composing the Postgres fact-store companion, given the connection string the composition root supplies and the sign-in PostgresSignIn.fromSetting reads from TOOLUP_FACT_STORE_SIGN_IN: the connection string as given, or a credential the composition root obtains and the store renews. The builder reads the schema mode TOOLUP_FACT_STORE_SCHEMA selects through PostgresFactSchemaMode.fromSetting as the store is built: auto-migrate, or verify-only, which changes no schema."
+    },
+    "KnowledgeStoreBackend": {
+      "kind": "builder",
+      "assembly": "ToolUp.KnowledgeStores.Postgres",
+      "type": "ToolUp.KnowledgeStores.Postgres.KnowledgeStoresCompose",
+      "member": "withPostgresKnowledgeStores",
+      "reason": "No ServerConfig field: Blob is the knowledge base's default store (BlobKnowledgeCatalogStore, PersistentNarrativeStore, and in-process RAG indexes), and Postgres is selected by composing ToolUp.KnowledgeStores.Postgres (KnowledgeStoresCompose.withPostgresKnowledgeStores, withPostgresKnowledgeCatalog, withPostgresNarrativeStore, and KnowledgeStoreMigrationCompose.withKbMigrateTask) over a PostgreSQL + pgvector database, satisfying multi-replica (ReplicaCount > 1) RAG and knowledge-base startup validators with zero Redis dependency. Schema reconciliation and embedding storage are read from TOOLUP_KNOWLEDGE_STORE_SCHEMA and TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE."
     },
     "AuditLog": { "kind": "cases", "field": "AuditLog" },
     "ShareTokenStore": { "kind": "cases", "field": "ShareTokenStore" },
@@ -163,7 +172,15 @@
         "dated": "ByAddress",
         "permalink": "ById"
       },
-      "capture": { "assembly": "ToolUp.PublicRendering", "type": "ToolUp.PublicRendering.NarrativeCapture" }
+      "capture": { "assembly": "ToolUp.PublicRendering", "type": "ToolUp.PublicRendering.NarrativeCapture" },
+      "recent": {
+        "reducesTo": "The Listing of the ServedNarrative the reduction declares on a latest entry's page: a NarrativeListing whose Bound is the count, its body given the run's newest narratives as ListedNarrative values, read through the page's audience and, for a publication page, its publishing scope, and refused at compose outside 1 to NarrativeListing.Ceiling. Absent, the Listing is None and the page serves as before.",
+        "assembly": "ToolUp.PublicRendering",
+        "type": "ToolUp.PublicRendering.ServedNarrative",
+        "member": "Listing",
+        "bound": { "assembly": "ToolUp.PublicRendering", "type": "ToolUp.PublicRendering.NarrativeListing", "member": "Bound" },
+        "ceiling": { "assembly": "ToolUp.PublicRendering", "type": "ToolUp.PublicRendering.NarrativeListingModule", "member": "Ceiling" }
+      }
     }
   },
   "pageRef": {
@@ -275,6 +292,12 @@
         "assembly": "ToolUp.KnowledgeBase.Server",
         "type": "ToolUp.KnowledgeBase.Server.KnowledgeCollections.KnowledgeCollectionAudience",
         "member": "NewPublication"
+      },
+      "citedTo": {
+        "reducesTo": "The publication readers a passage of the collection may be cited to, given to AICompose.withCitedTo as one PublicationReaderGrant per object, its scope the identifier the deployment binds the scope's name to. The knowledge citation kind withholds a passage of an authenticated collection from a reader admitted only by a publication unless one of them names the page's scope and a role the reader holds; it admits nobody to retrieval.",
+        "assembly": "ToolUp.KnowledgeBase.Server",
+        "type": "ToolUp.KnowledgeBase.Server.AICompose",
+        "member": "withCitedTo"
       }
     },
     "compose": [
@@ -594,11 +617,11 @@
     "note": "What each member of the node kind of profile section P3.27 reduces to in forge, and the compose step the kind reduces to. Neither member is a ServerConfig field, so each is bound here and not under settings. Each backend token reduces to the builder that composes its store, and assistantTools to the builder that declares the tools, so a composition carrying the node and an application root composing the same builders compose the same store and the same tools.",
     "members": {
       "backend": {
-        "reducesTo": "The builder that composes the store the token names. blob is FactsCompose.withModelledFactStore alone, the store over the composed IBlobStorage under each scope's _modelled_facts/. postgres is PostgresModelledFactStoreCompose.withPostgresModelledFactStore besides, given the connection string and options the deployment supplies, whose store replaces the blob one in either order. Absent, blob.",
+        "reducesTo": "The builder that composes the store the token names. blob is FactsCompose.withModelledFactStore alone, the store over the composed IBlobStorage under each scope's _modelled_facts/. postgres is PostgresModelledFactStoreCompose.withPostgresModelledFactStoreSignIn besides, given the connection string and options the deployment supplies and the sign-in PostgresSignIn.fromSetting reads from TOOLUP_FACT_STORE_SIGN_IN, whose store replaces the blob one in either order and runs in the schema mode PostgresFactSchemaMode.fromSetting reads from TOOLUP_FACT_STORE_SCHEMA. Absent, blob.",
         "absent": "blob",
         "tokens": {
           "blob": { "assembly": "ToolUp.Facts.Server", "type": "ToolUp.Facts.FactsCompose", "member": "withModelledFactStore" },
-          "postgres": { "assembly": "ToolUp.FactStores.Postgres", "type": "ToolUp.FactStores.Postgres.PostgresModelledFactStoreCompose", "member": "withPostgresModelledFactStore" }
+          "postgres": { "assembly": "ToolUp.FactStores.Postgres", "type": "ToolUp.FactStores.Postgres.PostgresModelledFactStoreCompose", "member": "withPostgresModelledFactStoreSignIn" }
         }
       },
       "assistantTools": {
@@ -618,7 +641,61 @@
         "reducesTo": "The modelled fact store beside the fact tier, registered only where no IModelledFactStore is registered yet, so a backend's companion store wins in either order. It needs nothing from the fact tier and composes whatever the FactStore setting says."
       }
     ]
-  },  "standingSubscription": {
+  },
+  "signedStart": {
+    "note": "What each member of the node kind of profile section P3.28 reduces to in forge, the policy a declared start runs under, how a run asks whether it may start unsealed, and the step the kind reduces to. No member is a ServerConfig field, so each is bound here and not under settings. The key member binds two names: the fingerprint each supplied key is admitted by, and the verifier built from the admitted keys only, which the reduction gives the sealer it verifies under. Each token reduces to a case of the union its option takes, and every case of each union is a token or the case an absent member means, so a case forge adds fails the surface check until the profile registers it.",
+    "members": {
+      "profile": {
+        "reducesTo": "The BootVerificationOptions.Profile case the reduction runs the check under: standard is Standard, under which the policy given is the one in force, and verified is Verified, under which the policy is refuse-on-drift whatever was given and the root composes the capability gate, the seam grants and the isolated-execution check. Absent, Standard.",
+        "assembly": "ToolUp.Platform.Server",
+        "type": "ToolUp.Platform.Compose.CompositionProfile",
+        "absent": "Standard",
+        "tokens": {
+          "standard": "Standard",
+          "verified": "Verified"
+        }
+      },
+      "lowestLevel": {
+        "reducesTo": "The BootVerificationOptions.MinimumLevel the reduction runs the check with, Some of the case the token names: a start credited below it is below-verification-floor, which the refusing policy refuses. Absent, Some Attributed, which refuses exactly what no floor refuses, since every verified seal meets it.",
+        "assembly": "ToolUp.Platform.Core",
+        "type": "ToolUp.Platform.VerificationLevel",
+        "absent": "Attributed",
+        "tokens": {
+          "attributed": "Attributed",
+          "isolated-signer": "IsolatedSigner",
+          "runtime-quoted": "RuntimeQuoted"
+        }
+      },
+      "trustedKeys": {
+        "reducesTo": "The verifying keys the BootVerificationOptions.Sealer verifies under (profile section P3.28): each public key the deployment supplies is read with PublicKeyAnchor.ofPem or PublicKeyAnchor.ofJwk, and is admitted only when PublicKeyAnchor.fingerprint (sha256 over its SubjectPublicKeyInfo DER, lowercase hex) is one the member names; a key it does not name is set aside and never used to verify. PublicKeyArtefactVerifier.create over the admitted keys is the verifier of the signing provider the sealer is built from (DeployRecordSealer.ofProvider), so every seal verifies under those keys only, never under a key a store resolves by key id. No admitted key refuses the start.",
+        "verifier": { "assembly": "ToolUp.ArtefactSigning", "type": "ToolUp.ArtefactSigning.PublicKeyArtefactVerifier", "member": "create" },
+        "fingerprint": { "assembly": "ToolUp.ArtefactSigning", "type": "ToolUp.ArtefactSigning.PublicKeyAnchorModule", "member": "fingerprint" }
+      }
+    },
+    "policy": {
+      "reducesTo": "The BootVerificationOptions.Policy every declared start runs under. A composition cannot declare another: a node carrying a policy would be one that could be written back to serving on drift.",
+      "assembly": "ToolUp.Platform.Server",
+      "type": "ToolUp.Platform.Compose.BootVerificationPolicy",
+      "case": "RefuseOnDrift"
+    },
+    "unsealedStart": {
+      "reducesTo": "Whether a run given no sealed deploy record may start unsealed: Ok only where TOOLUP_ACCEPT_UNSEALED_START is true and the run is a local loopback run, and the reason otherwise, naming the setting. Where it is Ok the reduction runs the check under Standard and log-and-serve, and the verdict stays unsealed; a run given a record runs the declared check whatever it answers. It reads the configuration only: the unsealed-start start-up check judges every address the listener binds, so the reduction serves only a host whose start-up check passed.",
+      "setting": "TOOLUP_ACCEPT_UNSEALED_START",
+      "assembly": "ToolUp.Platform.Server",
+      "type": "ToolUp.Platform.Compose.BootVerificationPreflight",
+      "member": "mayStartUnsealed"
+    },
+    "compose": [
+      {
+        "assembly": "ToolUp.Platform.Server",
+        "type": "ToolUp.Platform.Compose.BootVerificationPreflight",
+        "member": "runWithRetirement",
+        "since": "profile 8.17; first carried by the forge release after 0.52.0",
+        "reducesTo": "The check over ServerApp.compositionManifest of the finished application, run after every other composition step and before the application runs, with the supplied record, binding, transcript and retirement: Ok serves, and Error refuses the start, carrying the verdict and every difference it names."
+      }
+    ]
+  },
+  "standingSubscription": {
     "timeZone": {
       "reducesTo": "The TimeZone of the StandingReportSubscription the reduction declares: the subscription's job is registered on a ZonedCronTrigger, so its schedule is read on that zone's wall clock, and a zone the host cannot resolve as an IANA id refuses the start with UnknownTimeZone (profile section P4.103). Absent, it is None and the job is the UTC CronTrigger it always was. A subscription's zone is not a ServerConfig setting, so the member is bound here and not under settings.",
       "assembly": "ToolUp.Reporting.Core",
@@ -658,13 +735,107 @@
       "member": "timeZone"
     }
   },
+  "selfHostedModel": {
+    "note": "What each member of the node kind of profile section P3.29 reduces to in forge: a field of the SelfHostedSettings the reduction builds, or a case of its SelfHostedAbilities, and the steps the kind reduces to. No member is a ServerConfig field, so each is bound here and not under settings. Each ability token reduces to a boolean field of SelfHostedAbilities, and every such field is a token, so an ability forge adds fails the surface check until the profile registers it. The settings are held to SelfHostedSettings.validate, whose refusals SelfHostedSettingError.describe names, and every refusal case is one a rule of the kind names.",
+    "members": {
+      "address": {
+        "reducesTo": "SelfHostedSettings.Address, the server's root URL, as written in the composition. SelfHostedSettings.validate refuses what profile section P4.131 refuses, as AddressMissing or AddressRefused.",
+        "assembly": "ToolUp.AIProviders.SelfHosted",
+        "type": "SelfHostedProvider.SelfHostedSettings",
+        "member": "Address"
+      },
+      "addressSetting": {
+        "reducesTo": "SelfHostedSettings.Address, read from the setting the member names once, as the host starts: unset or blank it is AddressMissing, and a value profile section P4.131 refuses is AddressRefused, either of which refuses the start (profile section P4.137).",
+        "assembly": "ToolUp.AIProviders.SelfHosted",
+        "type": "SelfHostedProvider.SelfHostedSettings",
+        "member": "Address"
+      },
+      "model": {
+        "reducesTo": "SelfHostedSettings.Model, the name the provider asks for, the one model its descriptor lists, and the name an answer must report or be refused. SelfHostedSettings.validate refuses what profile section P4.132 refuses, as ModelMissing or ModelRefused.",
+        "assembly": "ToolUp.AIProviders.SelfHosted",
+        "type": "SelfHostedProvider.SelfHostedSettings",
+        "member": "Model"
+      },
+      "weights": {
+        "reducesTo": "Nothing forge sets: the declared identity of the weights the deployment means its server to load (profile section P3.29).",
+        "unbound": "No option of the provider takes the weights' digest, and nothing on forge reads the weights or asks the server for their digest: the declaration states what the deployment means to run and proves nothing about what the server loads."
+      },
+      "keySecret": {
+        "reducesTo": "SelfHostedSettings.KeySecret, Some of the name, None when the member is absent: the secret-store key, in the platform scope, the provider reads the server's key from for each call and sends as a bearer token. SelfHostedSettings.validate refuses a blank name as KeySecretBlank.",
+        "assembly": "ToolUp.AIProviders.SelfHosted",
+        "type": "SelfHostedProvider.SelfHostedSettings",
+        "member": "KeySecret"
+      },
+      "abilities": {
+        "reducesTo": "SelfHostedSettings.Abilities: each named ability's field true and every other false; absent, SelfHostedAbilities.none. The provider's capabilities are exactly these.",
+        "assembly": "ToolUp.AIProviders.SelfHosted",
+        "type": "SelfHostedProvider.SelfHostedAbilities",
+        "absent": "none",
+        "tokens": {
+          "tools": "Tools",
+          "vision": "Vision",
+          "constrainedAnswers": "ConstrainedAnswers",
+          "streaming": "Streaming"
+        }
+      }
+    },
+    "validate": {
+      "reducesTo": "Every refusal the settings earn, or the settings as given, without building a provider: the rules of profile sections P4.131, P4.132 and P4.134 a host answers, over the same settings create builds from.",
+      "assembly": "ToolUp.AIProviders.SelfHosted",
+      "type": "SelfHostedProvider.SelfHostedSettingsModule",
+      "member": "validate"
+    },
+    "refusals": {
+      "reducesTo": "The refusals a start names: each case of SelfHostedSettingError, described in one sentence naming the setting by SelfHostedSettingError.describe.",
+      "assembly": "ToolUp.AIProviders.SelfHosted",
+      "type": "SelfHostedProvider.SelfHostedSettingError",
+      "describe": "SelfHostedProvider.SelfHostedSettingErrorModule",
+      "cases": {
+        "AddressMissing": "self-hosted-model-address-unresolved",
+        "AddressRefused": "self-hosted-model-address-invalid",
+        "ModelMissing": "self-hosted-model-name-invalid",
+        "ModelRefused": "self-hosted-model-name-invalid",
+        "KeySecretBlank": "self-hosted-model-malformed"
+      }
+    },
+    "compose": [
+      {
+        "assembly": "ToolUp.AIProviders.SelfHosted",
+        "type": "SelfHostedProvider",
+        "member": "create",
+        "since": "profile 8.23; first carried by the forge release after 0.53.0",
+        "reducesTo": "The one IAIProvider the host composes, over the composed secret store and the settings the declaration gives, its client following no redirect and using no proxy, through the egress policy on the AIProvider surface. An Error refuses the start, naming each refusal."
+      },
+      {
+        "assembly": "ToolUp.AIProviders.SelfHosted",
+        "type": "SelfHostedProvider",
+        "member": "descriptor",
+        "since": "profile 8.23; first carried by the forge release after 0.53.0",
+        "reducesTo": "The descriptor the factory reports: the provider's id, and the declared model as the one model it supports and its default."
+      },
+      {
+        "assembly": "ToolUp.AI.Server",
+        "type": "ToolUp.AI.DefaultAIProviderFactory",
+        "member": "singleProvider",
+        "since": "profile 8.23; first carried by the forge release after 0.53.0",
+        "reducesTo": "The AI tier's factory, over the descriptor and the provider create built: every request is served by that provider, and no caller's configuration and no host key is read, so no other model provider is composed."
+      },
+      {
+        "assembly": "ToolUp.AIProviders.SelfHosted",
+        "type": "SelfHostedProviderHealth",
+        "member": "create",
+        "since": "profile 8.23; first carried by the forge release after 0.53.0",
+        "reducesTo": "The readiness probe ai_provider:self-hosted over the same store and settings, registered as a health check: ready only when the server lists the declared model; not ready when the key secret the settings name is absent from the store."
+      }
+    ]
+  },
   "unregisteredSettings": {
     "reason": "The setting key space is open (§P2.5): forge composes these modes and the profile gives none of them a meaning, so a composition may carry any of them and is never refused for it. Registering one is a profile change (§P7).",
     "keys": [
-      "AdAnalytics", "AssetStore", "AuditFailurePolicy", "AuthCookieIssuance", "ColumnMapping", "ComputeBudget",
+      "AdAnalytics", "AssetStore", "AuditFailurePolicy", "AuthCookieIssuance", "ColumnMapping", "CompositionHotSwap", "ComputeBudget",
       "ConsentAudit", "ConsentStateStore", "DataMigrations", "Datasets", "DeployPlane", "DeploymentReadiness",
       "DeploymentVerification", "DirectAddIdentityProof", "EntityGraphProjection", "EntityOutbox", "EntityStore",
-      "ExternalCompute", "ExternalContactStore", "GrantConsent", "GraphStore", "I18nCoverageMode", "JobProgress",
+      "ExternalCompute", "ExternalContactStore", "GrantConsent", "GraphStore", "HealthStateTracking", "I18nCoverageMode", "JobProgress",
       "Lineage", "LineageDurability", "LogLevel", "MappingDryRun", "MediaLibrary", "MetricsEndpoint", "ModelExecution",
       "ModelFitting", "ModuleVisibility", "OAuth1a", "OAuthRefresher", "PlatformKnowledgeBase", "Presence",
       "RateLimitStore", "RateLimiter", "ResultStore", "SecurityHardening", "SeedData", "ServerlessHost",

@@ -1,5 +1,7 @@
 # An ingestion names its result by a caller label
 
+> **Valid as of SDK 0.30.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Server (`IngestionLabel`, `IngestionLabelError`, `ICallerLabelledIngestor`, the
 `IDataIngestor.RunIngestion(scopeId, sourceId, table, label)` overload, `DataIngestor.MaxResultNameLength`,
 `DataIngestionJobHandler.payloadForLabelled`), ToolUp.DataSources.Sql and ToolUp.DataSources.Synapse (`GetSchema` on a

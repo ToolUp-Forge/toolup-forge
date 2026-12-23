@@ -205,7 +205,7 @@ let private rollupTests =
 let private sanitisationTests =
     testList "denial-reason sanitisation" [
         test "control characters are stripped and whitespace collapsed" {
-            let raw = "denied:\r\n\tfield  'amount' not allowed"
+            let raw = "denied:\r\n\tfield  'amount'\u0007 not allowed"
             let cleaned = AIAllowlistDiagnosticsHandler.sanitiseReason raw
 
             Expect.isFalse (cleaned |> Seq.exists Char.IsControl) "no control character survives"

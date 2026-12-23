@@ -1,5 +1,7 @@
 # Peer host wire hardening — request-body ceiling + poll response id
 
+> **Valid as of SDK 0.15.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.InterPlatform (Phase 315).
 
 Two wire-level fixes on the JSON-RPC peer host. **The first can refuse a call

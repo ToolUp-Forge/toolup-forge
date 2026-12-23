@@ -1,5 +1,7 @@
 # 1056 — The request pipeline is a list of stages, with streaming inside it
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## What changes
 
 The remoting dispatcher's per-request body is one list of nine stages over one immutable `RequestContext`

@@ -603,22 +603,38 @@ let internal composerSidePanelInit () : SidePanelModel = sidePanelInit ()
 let internal streamSubscription (dispatch: OuterMsg -> unit) : IDisposable =
     ChatStream.AIStream.subscribe (SSEEvent >> SidePanelMsg >> dispatch)
 
-/// The composer's resources: the shell's own, lifted into `ShellMsg`, and the
-/// side panel's AI stream when the assistant is enabled. The shell's must
+/// The composer's resources, read from its model: the shell's (its own and
+/// its live module's), lifted into `ShellMsg` under the `shell` prefix, and
+/// the side panel's AI stream when the assistant is enabled. The shell's must
 /// ride this composer: without them every seam the shell's subscriptions
 /// carry is silently severed (the navigation bus has no subscriber, so an
-/// admin-landing tile click is a no-op with no error), and a module's
-/// `OnTeamSwitched` callback dispatches into nothing.
-let internal composerResources (fills: AISlotFills) (config: ClientConfig) : Map<ResourceKey, Subscription<OuterMsg>> =
-    let shell =
-        Client.resources config
-        |> Component.prefixResources "shell" (Subscription.map ShellMsg)
+/// admin-landing tile click is a no-op with no error), a module's
+/// `OnTeamSwitched` callback dispatches into nothing, and no module's
+/// subscription starts. The lifted listing is rebuilt only when the shell's
+/// listing is a new map.
+let internal composerResources
+    (fills: AISlotFills)
+    (config: ClientConfig)
+    (queryBus: IModuleQueryBus)
+    (allModules: ErasedModule list)
+    : OuterModel -> Map<ResourceKey, Subscription<OuterMsg>> =
+    let shell = Client.resources config queryBus allModules
 
-    if isAiEnabled fills then
-        shell
-        |> Map.add (ResourceKey.constant "ai-sse-events") (Subscription("ai-sse-events", streamSubscription))
-    else
-        shell
+    let lift =
+        Memo.oneEntryBy
+            (fun (a: Map<ResourceKey, Subscription<Client.Msg>>) b -> obj.ReferenceEquals(a, b))
+            (fun listed ->
+                let lifted = listed |> Component.prefixResources "shell" (Subscription.map ShellMsg)
+
+                if isAiEnabled fills then
+                    lifted
+                    |> Map.add
+                        (ResourceKey.constant "ai-sse-events")
+                        (Subscription("ai-sse-events", streamSubscription))
+                else
+                    lifted)
+
+    fun model -> lift (shell model.Shell)
 
 // The composer's program over a shell view (whole-tree or store-bound),
 // built from the shell's init, update, resources and views.
@@ -640,7 +656,7 @@ let private composerProgram
 
     let allModules = Client.prepareModules config modules
     let queryBus = Client.buildQueryBus allModules
-    let resources = composerResources fills config
+    let resources = composerResources fills config queryBus allModules
 
     let outerInit () : OuterModel * Step<OuterMsg, RemoteEffect<OuterMsg>> list =
         let shellModel, shellSteps = Client.init config queryBus allModules ()
@@ -674,7 +690,7 @@ let private composerProgram
     // The reporter, the trace and the stable dispatch are the shell's own
     // builder's (`Client.programOver`), so this composer and `Client.program`
     // route errors and trace updates alike.
-    Client.programOver config outerInit outerUpdate (fun _ -> resources) composerDispatchersFor outerView
+    Client.programOver config outerInit outerUpdate resources composerDispatchersFor outerView
 
 /// Wrap the shell program with side-panel state, the AI stream and AI
 /// chrome, over `modules` as given: it adds no AI page (`program` and

@@ -1,5 +1,7 @@
 # A cron schedule can name its time zone
 
+> **Valid as of SDK 0.45.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core, ToolUp.Platform.Server, ToolUp.JobSchedulers.Quartz, ToolUp.Reporting.Core,
 ToolUp.Reporting.Server and ToolUp.DataSources.Common, the next release. The class is **breaking**: a union gains a
 case, a union case gains a field, three records gain a field, and two functions take one more argument. A schedule that

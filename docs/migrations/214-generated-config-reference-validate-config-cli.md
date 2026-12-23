@@ -1,5 +1,7 @@
 # Phase 214 — Generated config reference + `--print-config` / `--validate-config` CLI (consumer migration)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A central config-key registry (`ConfigKeys.all` in `src/ToolUp.Platform.Server/Server/ConfigKeyDescriptor.fs`) now declares every environment variable the SDK reads at startup — its name, value type, default, one-line description, and whether the resolved value is a secret. From that one list the SDK:
 
 - projects the generated reference doc [`docs/reference/config-reference.md`](../reference/config-reference.md) (regenerable, never hand-maintained — a coverage test fails if it drifts or a dispatch reader consults an undocumented var); and

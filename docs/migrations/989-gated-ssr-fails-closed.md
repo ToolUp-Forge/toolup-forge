@@ -1,5 +1,7 @@
 # Gated SSR pages resolve the request principal and fail closed
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Server (`ScopeResolutionMiddleware`, the scoped `AccessContext` factory),
 ToolUp.PublicRendering (`AudienceGate`). No public signature changes. Behaviour-breaking for deployments that
 publish audience-gated pages (Phase 86), on the 0.24.1 draft.

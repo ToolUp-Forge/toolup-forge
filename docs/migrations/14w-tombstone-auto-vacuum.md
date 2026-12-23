@@ -1,5 +1,7 @@
 # Phase 14w — Tombstone auto-vacuum scheduler
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** `ToolUp.RAG.Server` (`RAGVacuumJobHandler`, `RAGCompose`/`RAGServerApp`,
 `RagConfigValidator`). **Additive / opt-in — no consumer change required to stay on the new SDK
 version.**

@@ -1,5 +1,7 @@
 # Phase 1218 — declared forecasts
 
+> **Valid as of SDK 0.44.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A grounded report could state a Fact or an authorised calculation, and nothing that
 looks ahead: a forecast is neither, so "Forecast for 2026-W32: 412 (backtest MAE 18)" was refused. A
 deployment may now declare the forecasts a report may state. The model requests one through a

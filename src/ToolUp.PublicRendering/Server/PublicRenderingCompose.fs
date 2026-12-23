@@ -1247,7 +1247,8 @@ let composePublicRendering (options: PublicRenderingOptions) (app: ServerApp) : 
                                 PublicContentApiImpl.create loader entityStore (contentSources @ taxonomySources)
 
                         // The declared pages in front of it, with
-                        // the narrative read over these services.
+                        // the narrative read and a latest page's list
+                        // read over these services.
                         let api =
                             let principals =
                                 match sp.GetService(typeof<ToolUp.Platform.Jobs.DeclaredPrincipalResolver>) with
@@ -1259,8 +1260,9 @@ let composePublicRendering (options: PublicRenderingOptions) (app: ServerApp) : 
                                 | :? INarrativeStore as store -> Some store
                                 | _ -> None
 
-                            DeclaredPages.over
+                            DeclaredPages.overListing
                                 (DeclaredPages.narrativeReadIn resolvedConfig prLogger principals narratives sp)
+                                (DeclaredPages.narrativeListIn resolvedConfig prLogger narratives sp)
                                 declaredPages
                                 api
 
@@ -1864,7 +1866,11 @@ let composePublicRendering (options: PublicRenderingOptions) (app: ServerApp) : 
             @ [ previewHandler; pageHandler ]
 
         appWithEntity
-        |> ServerApp.addContribution (Contribution.routes publicRenderingCompanion publicRenderingHandlers)
+        |> ServerApp.addContribution (
+            Contribution.describedRoutes
+                publicRenderingCompanion
+                (publicRenderingHandlers |> List.map DescribedHandler.route)
+        )
         |> ServerApp.addContribution (Contribution.service publicRenderingCompanion publicRenderingServiceConfig)
         |> ServerApp.withCompanionMarker "ToolUp.PublicRendering"
 

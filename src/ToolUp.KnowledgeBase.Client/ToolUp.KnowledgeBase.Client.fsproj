@@ -28,6 +28,10 @@
         <Compile Include="Client\PlatformKnowledgeAdminUI.fs" />
         <Compile Include="Client\KnowledgeBaseClientConfig.fs" />
     </ItemGroup>
+    <ItemGroup>
+        <!-- The Fable-tier harness pins each listing the module's model makes. -->
+        <InternalsVisibleTo Include="ToolUp.AI.Client.Tests" />
+    </ItemGroup>
     <!-- Fable.* / Feliz / FSharp.Core resolved transitively via
          ToolUp.Platform.Client + the .NET SDK. -->
 </Project>

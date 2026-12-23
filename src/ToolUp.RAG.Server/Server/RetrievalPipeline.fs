@@ -91,59 +91,312 @@ let private authorisedScopes (platformKnowledgeBase: FeatureMode) (ctx: AccessCo
             | None -> false
         | User userId -> ctx.UserId = userId)
 
-// ─── Reciprocal Rank Fusion ───────────────────────────────────────
+// ─── Reciprocal Rank Fusion & pure retrieval algebra kernel ────────
 
-/// RRF constant. 60 is the value originally proposed by Cormack et al. and
-/// the de-facto default across the Lucene / Elasticsearch / Vespa ecosystem.
-/// Larger `k` smooths the contribution of top-ranked documents (the head
-/// of each list contributes less); smaller `k` weights the very top of
-/// each list more heavily. Held configurable on the off-chance a deployment
-/// wants to tune, but exposed via a stage option rather than `RetrievalRequest`
-/// — RRF tuning is a backend concern, not a per-call parameter.
-let private rrfK = 60.0
+/// Pure retrieval algebra kernel: exact rational scoring, permutation-
+/// invariant RRF fusion, slice/disclosure eligibility, widening control,
+/// exact min-max normalisation, boost, adaptive-K, truncation, and merge.
+/// Free of ASP.NET, Npgsql, and I/O dependencies; mirrored by
+/// `proofs/RetrievalAlgebra.fst`.
+module internal RetrievalAlgebraKernel =
+    let rrfKInt = 60I
 
-/// Reciprocal Rank Fusion. Fuse two ranked lists by summing each candidate's
-/// `1 / (k + rank)` contribution from each list it appears in, where `rank`
-/// is 1-based. Score scales between dense (cosine) and sparse (BM25) are
-/// incomparable, so RRF treats them rank-wise — robust to either retriever
-/// dominating the absolute score range.
-///
-/// The raw fused score tops out at `2 / (k + 1)`; the pipeline normalises
-/// the pool onto `[0, 1]` before anything reads it
-/// (`RetrievalScoreSpace.Fused`).
-///
-/// Identity is `(scope, chunkId)`: the same chunk in different scopes is
-/// kept separate (they cannot be the same document by construction —
-/// per-scope namespaces in `IVectorStore` / `ISparseIndex`).
-let private fuseRRF (dense: VectorMatch list) (sparse: VectorMatch list) : VectorMatch list =
-    let scores = Dictionary<VectorScope * string, float * VectorMatch>()
+    /// Exact rational score with strictly positive denominator (`Den > 0I`).
+    type ExactRat = { Num: bigint; Den: bigint }
 
-    let contribute (results: VectorMatch list) =
-        results
-        |> List.iteri (fun i m ->
-            let key = (m.Scope, m.ChunkId)
-            let contribution = 1.0 / (rrfK + float (i + 1))
+    let private gcd (a: bigint) (b: bigint) : bigint =
+        let mutable x = if a < 0I then -a else a
+        let mutable y = if b < 0I then -b else b
+
+        while y <> 0I do
+            let t = x % y
+            x <- y
+            y <- t
+
+        if x = 0I then 1I else x
+
+    let ratReduce (r: ExactRat) : ExactRat =
+        if r.Den = 0I then
+            invalidArg (nameof r) "ExactRat denominator must be strictly positive."
+
+        let n, d = if r.Den < 0I then -r.Num, -r.Den else r.Num, r.Den
+        let g = gcd n d
+        { Num = n / g; Den = d / g }
+
+    let ratZero = { Num = 0I; Den = 1I }
+    let ratOne = { Num = 1I; Den = 1I }
+
+    let ratInvPos (d: bigint) : ExactRat =
+        if d <= 0I then
+            invalidArg (nameof d) "Expected strictly positive denominator."
+
+        { Num = 1I; Den = d }
+
+    let ratAdd (a: ExactRat) (b: ExactRat) : ExactRat =
+        ratReduce {
+            Num = a.Num * b.Den + b.Num * a.Den
+            Den = a.Den * b.Den
+        }
+
+    let ratSub (a: ExactRat) (b: ExactRat) : ExactRat =
+        ratReduce {
+            Num = a.Num * b.Den - b.Num * a.Den
+            Den = a.Den * b.Den
+        }
+
+    let ratCmp (a: ExactRat) (b: ExactRat) : int = compare (a.Num * b.Den) (b.Num * a.Den)
+
+    let ratEq (a: ExactRat) (b: ExactRat) : bool = a.Num * b.Den = b.Num * a.Den
+
+    let ratDiv (a: ExactRat) (b: ExactRat) : ExactRat =
+        let n = a.Num * b.Den
+        let d = a.Den * b.Num
+
+        if d > 0I then ratReduce { Num = n; Den = d }
+        elif d < 0I then ratReduce { Num = -n; Den = -d }
+        else ratZero
+
+    let ratToFloat (r: ExactRat) : float = float r.Num / float r.Den
+
+    let compareScope (a: VectorScope) (b: VectorScope) : int =
+        match a, b with
+        | Platform, Platform -> 0
+        | Platform, _ -> -1
+        | _, Platform -> 1
+        | Deployment, Deployment -> 0
+        | Deployment, _ -> -1
+        | _, Deployment -> 1
+        | Team ta, Team tb -> System.String.CompareOrdinal(ta, tb)
+        | Team _, User _ -> -1
+        | User _, Team _ -> 1
+        | User ua, User ub -> System.String.CompareOrdinal(ua, ub)
+
+    let compareKey (sa: VectorScope, ida: string) (sb: VectorScope, idb: string) : int =
+        let sc = compareScope sa sb
+
+        if sc <> 0 then
+            sc
+        else
+            System.String.CompareOrdinal(ida, idb)
+
+    let resort (matches: VectorMatch list) : VectorMatch list =
+        matches
+        |> List.sortWith (fun a b ->
+            let sc = compare b.Score a.Score
+
+            if sc <> 0 then
+                sc
+            else
+                compareKey (a.Scope, a.ChunkId) (b.Scope, b.ChunkId))
+
+    /// A rank-tagged candidate hit from one retrieval leg (`LegOrder = 0` for
+    /// dense, `1` for sparse; `Rank` is 1-based position within that leg).
+    type RankedHit = {
+        LegOrder: int
+        Rank: int
+        Match: VectorMatch
+    }
+
+    let private hitPreferred (a: RankedHit) (b: RankedHit) : bool =
+        if a.Match.Score > b.Match.Score then true
+        elif a.Match.Score < b.Match.Score then false
+        elif a.LegOrder < b.LegOrder then true
+        elif a.LegOrder > b.LegOrder then false
+        else a.Rank <= b.Rank
+
+    let tagLeg (legOrder: int) (matches: VectorMatch list) : RankedHit list =
+        matches
+        |> List.mapi (fun i m -> {
+            LegOrder = legOrder
+            Rank = i + 1
+            Match = m
+        })
+
+    /// Fuse rank-tagged hits in any enumeration order using exact rational RRF
+    /// contributions `1 / (rrfK + rank)`, deterministic payload selection
+    /// `(raw score desc, leg order asc, rank asc)`, and total-order sort
+    /// `(-rrf score, Scope, ChunkId)`.
+    let fuseRankedHitsExact (rrfK: bigint) (hits: RankedHit list) : (VectorMatch * ExactRat) list =
+        let scores = Dictionary<VectorScope * string, ExactRat * RankedHit>()
+
+        for h in hits do
+            let key = (h.Match.Scope, h.Match.ChunkId)
+            let contribution = ratInvPos (rrfK + bigint h.Rank)
 
             match scores.TryGetValue key with
             | true, (existing, prev) ->
-                let preferred = if prev.Score >= m.Score then prev else m
-                scores[key] <- (existing + contribution, preferred)
-            | false, _ -> scores[key] <- (contribution, m))
+                let preferred = if hitPreferred h prev then h else prev
+                scores[key] <- (ratAdd existing contribution, preferred)
+            | false, _ -> scores[key] <- (contribution, h)
 
-    contribute dense
-    contribute sparse
+        [
+            for KeyValue(_, (rrf, best)) in scores do
+                {
+                    best.Match with
+                        Score = ratToFloat rrf
+                },
+                rrf
+        ]
+        |> List.sortWith (fun (ma, ra) (mb, rb) ->
+            let sc = ratCmp rb ra
 
-    // Total-order sort: `scores` is a Dictionary enumerated in unspecified
-    // order, and equal RRF scores are common (every chunk that appears at
-    // the same rank in both lists ties). A score-only `sortByDescending`
-    // is stable but inherits the non-deterministic enumeration order for
-    // ties — fatal for the deterministic eval gate. Tie-break on the unique
-    // `(Scope, ChunkId)` so the result is a pure function of the data.
-    [
-        for KeyValue(_, (rrf, match')) in scores do
-            { match' with Score = rrf }
-    ]
-    |> List.sortBy (fun m -> -m.Score, m.Scope, m.ChunkId)
+            if sc <> 0 then
+                sc
+            else
+                compareKey (ma.Scope, ma.ChunkId) (mb.Scope, mb.ChunkId))
+
+    /// Fuse dense and sparse ranked lists using exact rational RRF scores.
+    let fuseRRFExact
+        (rrfK: bigint)
+        (dense: VectorMatch list)
+        (sparse: VectorMatch list)
+        : (VectorMatch * ExactRat) list =
+        fuseRankedHitsExact rrfK (tagLeg 0 dense @ tagLeg 1 sparse)
+
+    let fuseRRF (dense: VectorMatch list) (sparse: VectorMatch list) : VectorMatch list =
+        fuseRRFExact rrfKInt dense sparse |> List.map fst
+
+    /// Min-max normalisation over exact rational scores: maps equal-score
+    /// pools to `1/1` and otherwise `(s - minS) / (maxS - minS)`.
+    let minMaxNormaliserExact (scores: ExactRat list) : ExactRat -> ExactRat =
+        match scores with
+        | [] -> id
+        | s0 :: rest ->
+            let minS = rest |> List.fold (fun cur x -> if ratCmp x cur < 0 then x else cur) s0
+            let maxS = rest |> List.fold (fun cur x -> if ratCmp cur x < 0 then x else cur) s0
+            let range = ratSub maxS minS
+
+            if ratCmp range ratZero = 0 then
+                (fun _ -> ratOne)
+            else
+                (fun s -> ratDiv (ratSub s minS) range)
+
+    let normaliseWithinPoolExact (pool: (VectorMatch * ExactRat) list) : (VectorMatch * ExactRat) list =
+        let normalise = minMaxNormaliserExact (pool |> List.map snd)
+
+        pool
+        |> List.map (fun (m, r) ->
+            let nr = normalise r
+
+            { m with Score = ratToFloat nr }, nr)
+
+    /// Min-max normalisation over float scores onto `[0, 1]`: best candidate
+    /// maps to `1.0`, weakest to `0.0`, equal-score pools map every score to
+    /// `1.0`. Shared by fallback normalisation and MMR's relevance term.
+    let minMaxNormaliser (scores: float list) : float -> float =
+        match scores with
+        | [] -> id
+        | _ ->
+            let minS = List.min scores
+            let range = List.max scores - minS
+
+            if range = 0.0 then
+                (fun _ -> 1.0)
+            else
+                (fun s -> (s - minS) / range)
+
+    let normaliseWithinPool (pool: VectorMatch list) : VectorMatch list =
+        let normalise = minMaxNormaliser (pool |> List.map _.Score)
+        pool |> List.map (fun m -> { m with Score = normalise m.Score })
+
+    /// Whether a leg asked for `asked` candidates should widen its page size.
+    let needsWidening (target: int) (asked: int) (returned: int) (eligible: int) : bool =
+        eligible < target && returned >= asked && asked < System.Int32.MaxValue / 2
+
+    /// Keep the first `poolSize` eligible candidates from `raw`, in leg order.
+    let eligibleOf (poolSize: int) (isEligible: VectorMatch -> bool) (raw: VectorMatch list) : VectorMatch list =
+        raw |> List.filter isEligible |> List.truncate poolSize
+
+    /// The citations a chunk carries in `_factRefs`.
+    let citationsOf (m: VectorMatch) : Result<NarrativeFacts.CitationRef, string> list =
+        match m.Metadata.TryFind ChunkMetadata.FactRefsKey with
+        | Some value -> NarrativeFacts.CitationRef.decodeMetadata value
+        | None -> []
+
+    /// Whether a chunk survives derived-citation disclosure (empty passes;
+    /// every decoded citation must be affirmatively `Disclosable`; malformed
+    /// entries fail closed).
+    let derivedChunkDisclosed (verdicts: Map<NarrativeFacts.CitationRef, CitationVerdict>) (m: VectorMatch) : bool =
+        citationsOf m
+        |> List.forall (function
+            | Ok citation -> CitationDisclosure.verdictFor verdicts citation = CitationVerdict.Disclosable
+            | Error _ -> false)
+
+    /// Combined pure pre-filter predicate: slice filter, derived-citation
+    /// disclosure, and per-candidate audience admission.
+    let candidateEligible
+        (filter: RetrievalFilter)
+        (verdicts: Map<NarrativeFacts.CitationRef, CitationVerdict>)
+        (isAdmitted: VectorMatch -> bool)
+        (m: VectorMatch)
+        : bool =
+        RetrievalFilter.admits filter m
+        && derivedChunkDisclosed verdicts m
+        && isAdmitted m
+
+    /// Pure additive boost step; returns `(anyLifted, updatedPool)`.
+    let boostMatches (delta: float) (lifts: VectorMatch -> bool) (matches: VectorMatch list) : bool * VectorMatch list =
+        let lifted =
+            matches
+            |> List.map (fun m ->
+                if lifts m then
+                    true, { m with Score = m.Score + delta }
+                else
+                    false, m)
+
+        List.exists fst lifted, lifted |> List.map snd |> resort
+
+    /// Adaptive-K cutoff over descending relevance scores, bounded to `[MinK, MaxK]`.
+    let adaptiveCount (hint: AdaptiveKHint) (relevance: VectorMatch list) : int =
+        let scores = relevance |> List.map _.Score |> List.toArray
+
+        let cliff =
+            [ 0 .. scores.Length - 2 ]
+            |> List.tryFind (fun i -> scores[i] - scores[i + 1] >= hint.ScoreFloor && i + 1 >= hint.MinK)
+            |> Option.map (fun i -> i + 1)
+
+        let cut =
+            match cliff with
+            | Some at -> min at hint.MaxK
+            | None -> min scores.Length hint.MaxK
+
+        max hint.MinK cut |> min scores.Length
+
+    /// Truncate `matches` via `AdaptiveK` (reading `relevance` when present) or fixed `TopK`.
+    let truncateMatches
+        (adaptiveK: AdaptiveKHint option)
+        (topK: int)
+        (relevance: VectorMatch list option)
+        (matches: VectorMatch list)
+        : VectorMatch list =
+        match adaptiveK with
+        | Some hint ->
+            let kept = adaptiveCount hint (relevance |> Option.defaultValue matches)
+            List.truncate kept matches
+        | None -> List.truncate topK matches
+
+    /// Group matches stably by the request's scope list order.
+    let groupByScope (scopes: VectorScope list) (matches: VectorMatch list) : VectorMatch list =
+        let rank (scope: VectorScope) =
+            scopes |> List.tryFindIndex ((=) scope) |> Option.defaultValue scopes.Length
+
+        matches |> List.sortBy (fun m -> rank m.Scope)
+
+    /// Pure merge step over `Interleaved` or `Separate` strategies.
+    let mergeMatches
+        (strategy: MergeStrategy)
+        (mmrEnabled: bool)
+        (scopes: VectorScope list)
+        (topK: int)
+        (matches: VectorMatch list)
+        : VectorMatch list * bool =
+        match strategy with
+        | Interleaved when not mmrEnabled -> resort matches |> List.truncate topK, true
+        | Interleaved -> List.truncate topK matches, false
+        | Separate ->
+            let grouped = groupByScope scopes (List.truncate topK matches)
+            let spansScopes = grouped |> List.map _.Scope |> List.distinct |> List.length > 1
+            grouped, spansScopes
 
 // ─── Score space ──────────────────────────────────────────────────
 
@@ -435,22 +688,11 @@ module internal Bounded =
 /// `1.0`. Affine and increasing, so it never changes the pool's order.
 /// Shared by the fused-pool normalisation and MMR's relevance term.
 let private minMaxNormaliser (scores: float list) : float -> float =
-    match scores with
-    | [] -> id
-    | _ ->
-        let minS = List.min scores
-        let range = List.max scores - minS
-
-        if range = 0.0 then
-            (fun _ -> 1.0)
-        else
-            (fun s -> (s - minS) / range)
+    RetrievalAlgebraKernel.minMaxNormaliser scores
 
 /// Normalise a fused pool onto `[0, 1]` (see `Fused`).
 let private normaliseWithinPool (pool: VectorMatch list) : VectorMatch list =
-    let normalise = minMaxNormaliser (pool |> List.map _.Score)
-
-    pool |> List.map (fun m -> { m with Score = normalise m.Score })
+    RetrievalAlgebraKernel.normaliseWithinPool pool
 
 // ─── Tokenisation for MMR similarity ──────────────────────────────
 
@@ -538,38 +780,8 @@ let private applyMmr (lambda: float) (candidates: VectorMatch list) : VectorMatc
 
         result |> List.ofSeq
 
-// ─── Adaptive top-K ───────────────────────────────────────────────
-
-/// How many candidates adaptive-K keeps. When the score gap between
-/// successive candidates of `relevance` reaches `ScoreFloor`, the long tail
-/// is no longer informative: the cut is there. Bounded to `[MinK, MaxK]`, so
-/// a list with no cliff still keeps a sensible number. `relevance` is the
-/// pool in descending score order: the cut is read on scores, so on the
-/// relevance order and never on an order MMR diversified.
-let private adaptiveCount (hint: AdaptiveKHint) (relevance: VectorMatch list) : int =
-    let scores = relevance |> List.map _.Score |> List.toArray
-
-    let cliff =
-        [ 0 .. scores.Length - 2 ]
-        |> List.tryFind (fun i -> scores[i] - scores[i + 1] >= hint.ScoreFloor && i + 1 >= hint.MinK)
-        |> Option.map (fun i -> i + 1)
-
-    let cut =
-        match cliff with
-        | Some at -> min at hint.MaxK
-        | None -> min scores.Length hint.MaxK
-
-    max hint.MinK cut |> min scores.Length
-
-// ─── Merge ────────────────────────────────────────────────────────
-
-/// `Separate`: the matches grouped by scope, in the order the request
-/// listed the scopes, each group in the order it arrived (a stable sort).
-let private groupByScope (scopes: VectorScope list) (matches: VectorMatch list) : VectorMatch list =
-    let rank (scope: VectorScope) =
-        scopes |> List.tryFindIndex ((=) scope) |> Option.defaultValue scopes.Length
-
-    matches |> List.sortBy (fun m -> rank m.Scope)
+// ─── Adaptive top-K & Merge ───────────────────────────────────────
+// Implemented in `RetrievalAlgebraKernel.adaptiveCount` and `groupByScope`.
 
 // ─── Pipeline options ─────────────────────────────────────────────
 
@@ -723,28 +935,19 @@ let private inflateForHybridOrRerank (topK: int) = max (topK * 4) 32
 let private activeFilters (filters: Map<string, string> option) : Map<string, string> option =
     filters |> Option.filter (Map.isEmpty >> not)
 
-/// Does a candidate match satisfy every requested metadata pair?
-///
-/// Strict equality on every key: a chunk missing the key does NOT pass.
-/// This is deliberately the opposite of `OriginFilter`'s absent-key
-/// leniency, and it is the semantic the static-corpus pipeline has always
-/// applied (`StaticCorpusRetrievalPipeline`, pinned by its contract pack).
-/// A filter is a narrowing / isolation intent (GP 4) — "only document X",
-/// "only tag=policy" — so a chunk that cannot prove it belongs to the
-/// requested slice must not reach the model. Leniency here would silently
-/// re-admit exactly the content the caller asked to exclude.
-let private matchesMetadataFilters (filters: Map<string, string>) (m: VectorMatch) : bool =
-    filters |> Map.forall (fun key value -> m.Metadata.TryFind key = Some value)
-
-/// Candidate-pool inflation for a metadata-filtered query. The filter is
-/// applied *after* the store returns its top-N, so without inflation a
-/// `TopK = 5` query against a store dominated by out-of-filter chunks
-/// would return far fewer than 5 in-filter results even when plenty
-/// exist — filtering would cost recall inside the very slice the caller
-/// scoped to. `IVectorStore` carries no filter-pushdown contract, so the
-/// pipeline compensates by over-fetching. Same shape (and the same
-/// bounded, best-effort promise) as the hybrid/rerank inflation above.
+/// Candidate-pool inflation for a metadata-filtered query. A store without
+/// `IFilteredRetrievalStore` ranks the whole scope, so a filtered pool is
+/// asked for this many at once rather than widened from `TopK` one
+/// doubling at a time. The metadata filter is strict equality on every
+/// pair (`RetrievalFilter.admits`): a chunk that cannot prove it belongs to
+/// the requested slice must not reach the model (GP 4).
 let private inflateForMetadataFilter (topK: int) = max (topK * 8) 64
+
+/// Whether a leg asked for `asked` candidates should be asked for more: it
+/// returned a full page, so the scope may hold more, and fewer than
+/// `target` of them are eligible.
+let private needsWidening (target: int) (asked: int) (returned: int) (eligible: int) =
+    RetrievalAlgebraKernel.needsWidening target asked returned eligible
 
 // ─── Fact-first stage ─────────────────────────────────
 
@@ -811,9 +1014,7 @@ let private factScopeFor (scopes: VectorScope list) : VectorScope =
 /// An entry that reads as no citation is an `Error`. Empty for a chunk with
 /// no refs.
 let private citationsOf (m: VectorMatch) : Result<NarrativeFacts.CitationRef, string> list =
-    match m.Metadata.TryFind ChunkMetadata.FactRefsKey with
-    | Some value -> NarrativeFacts.CitationRef.decodeMetadata value
-    | None -> []
+    RetrievalAlgebraKernel.citationsOf m
 
 /// The fact ids among a chunk's citations, read by the fact→narrative join
 /// boost (which prefers the chunks citing a fact resolved this turn).
@@ -829,10 +1030,7 @@ let private factRefsOf (m: VectorMatch) : string list =
 /// missing from the verdict map, or an entry that reads as no citation drops
 /// the chunk (default-deny).
 let private derivedChunkDisclosed (verdicts: Map<NarrativeFacts.CitationRef, CitationVerdict>) (m: VectorMatch) : bool =
-    citationsOf m
-    |> List.forall (function
-        | Ok citation -> CitationDisclosure.verdictFor verdicts citation = CitationVerdict.Disclosable
-        | Error _ -> false)
+    RetrievalAlgebraKernel.derivedChunkDisclosed verdicts m
 
 // ─── The stages' working value ────────────────────────────────────
 
@@ -848,6 +1046,10 @@ type private Turn = {
     /// The resolved facts, merged ahead of the chunks at the end.
     Facts: VectorMatch list
     Pool: ScoredPool
+    /// Exact rational fused RRF scores kept between `candidates` and `normalise`
+    /// so fused-pool min-max normalisation uses exact arithmetic without
+    /// intermediate float rounding.
+    FusedScores: Map<VectorScope * string, RetrievalAlgebraKernel.ExactRat> option
     PoolSize: int
     DenseUsed: bool
     SparseUsed: bool
@@ -867,6 +1069,7 @@ module private Turn =
         Query = request.Query
         Facts = []
         Pool = ScoredPool.ofMatches space []
+        FusedScores = None
         PoolSize = 0
         DenseUsed = true
         SparseUsed = false
@@ -897,6 +1100,12 @@ type RetrievalPipeline
     (
         store: IVectorStore,
         embedder: IEmbeddingProvider,
+        // The retrieval admission: which candidates the caller may read,
+        // decided before any stage ranks the pool, so a candidate the caller
+        // may not read neither takes a result slot nor moves the score of
+        // one it may. `None` admits every candidate; the constructor
+        // without this argument is this one with `None` (GP 11).
+        admission: RetrievalAdmission.IRetrievalAdmission option,
         ?sparseIndex: ISparseIndex,
         ?options: RetrievalPipelineOptions,
         ?tracer: IRetrievalTracer,
@@ -956,6 +1165,10 @@ type RetrievalPipeline
 
     let sparse = sparseIndex
     let opts = defaultArg options RetrievalPipelineOptions.defaults
+    let mutable expandParentSections = true
+
+    let fallbackParentContainers =
+        System.Collections.Concurrent.ConcurrentDictionary<VectorScope * string, TextChunk>()
 
     // The derived-corpus door: the citation gate composed, else the
     // disclosure gate judging Facts alone.
@@ -1031,9 +1244,32 @@ type RetrievalPipeline
                 |> Map.add EmbeddingVersion.MetadataDimensionsKey (string scopeEmbedder.Dimensions)
     }
 
-    /// Dense candidate retrieval. Single-vector when the embedder is not
-    /// scope-keyed; one embed + one search per authorised scope, merged,
-    /// when it is.
+    /// One search of `scopes` for `count` candidates by `vector`, inside
+    /// `filter`'s slice when the store evaluates filters itself.
+    let searchDense (filter: RetrievalFilter) (scopes: VectorScope list) (vector: float32 array) (count: int) =
+        match box store with
+        | :? IFilteredRetrievalStore as filtered -> async {
+            match! filtered.SearchFiltered { filter with SearchScopes = scopes } (FilteredQuery.Dense vector) count with
+            | Some matches -> return matches
+            | None -> return! store.Search scopes vector count
+          }
+        | _ -> store.Search scopes vector count
+
+    /// One keyword search for `count` candidates, inside `filter`'s slice
+    /// when the index evaluates filters itself.
+    let searchSparse (index: ISparseIndex) (filter: RetrievalFilter) (query: string) (count: int) =
+        match box index with
+        | :? IFilteredRetrievalStore as filtered -> async {
+            match! filtered.SearchFiltered filter (FilteredQuery.Keyword query) count with
+            | Some matches -> return matches
+            | None -> return! index.Search filter.SearchScopes query count
+          }
+        | _ -> index.Search filter.SearchScopes query count
+
+    /// Dense candidate retrieval over `filter`'s scopes: the query embedded,
+    /// and a search over a candidate count. Single-vector when the embedder
+    /// is not scope-keyed; one embed + one search per authorised scope,
+    /// merged, when it is.
     ///
     /// **Merge order, and the caveat it carries.** Per-scope results are
     /// merged by descending score with the pipeline's standard
@@ -1051,45 +1287,47 @@ type RetrievalPipeline
     /// *retrievers*; applying it here would flatten the score signal the
     /// boosts and MMR stages read.)
     ///
-    /// Returns the degradation alongside the matches: `Some`
+    /// Returns the degradation alongside the search: `Some`
     /// when a bounded query embed produced no vector (for any authorised
     /// scope, on the scope-keyed branch), in which case that scope
     /// contributes nothing. Always `None` when no budgets were supplied.
-    let denseSearch
+    let denseSearcher
         (query: string)
-        (permitted: VectorScope list)
-        (pool: int)
-        : Async<VectorMatch list * QueryEmbedOutcome option> =
+        (filter: RetrievalFilter)
+        : Async<(int -> Async<VectorMatch list>) * QueryEmbedOutcome option> =
         match scopedEmbedderFactory with
         | None -> async {
             match! embedQuery embedder query with
-            | Ok queryVector ->
-                let! results = store.Search permitted queryVector pool
-                return results, None
-            | Error degraded -> return [], Some degraded
+            | Ok queryVector -> return searchDense filter filter.SearchScopes queryVector, None
+            | Error degraded -> return (fun _ -> async.Return []), Some degraded
           }
         | Some factory -> async {
             let! perScope =
-                permitted
+                filter.SearchScopes
                 |> List.map (fun scope -> async {
-                    let scopedEmbedder = factory.For scope
-
-                    match! embedQuery scopedEmbedder query with
-                    | Ok queryVector ->
-                        let! results = store.Search [ scope ] queryVector pool
-                        return results, None
-                    | Error degraded -> return [], Some degraded
+                    match! embedQuery (factory.For scope) query with
+                    | Ok queryVector -> return Some(scope, queryVector), None
+                    | Error degraded -> return None, Some degraded
                 })
                 |> Async.Parallel
 
-            let merged =
-                perScope
-                |> Array.toList
-                |> List.collect fst
-                |> List.sortBy (fun m -> -m.Score, m.Scope, m.ChunkId)
-                |> List.truncate pool
+            let vectors = perScope |> Array.choose fst |> Array.toList
 
-            return merged, perScope |> Array.tryPick snd
+            let search (count: int) = async {
+                let! results =
+                    vectors
+                    |> List.map (fun (scope, vector) -> searchDense filter [ scope ] vector count)
+                    |> Async.Parallel
+
+                return
+                    results
+                    |> Array.toList
+                    |> List.concat
+                    |> List.sortBy (fun m -> -m.Score, m.Scope, m.ChunkId)
+                    |> List.truncate count
+            }
+
+            return search, perScope |> Array.tryPick snd
           }
 
     // Emit the `KnowledgeQueryRejected` audit for an over-length
@@ -1147,9 +1385,6 @@ type RetrievalPipeline
         sw.Stop()
         return value, (name, sw.Elapsed.TotalMilliseconds)
     }
-
-    let resort (matches: VectorMatch list) =
-        matches |> List.sortBy (fun m -> -m.Score, m.Scope, m.ChunkId)
 
     let withMatches (turn: Turn) (matches: VectorMatch list) = {
         turn with
@@ -1256,21 +1491,167 @@ type RetrievalPipeline
             | _ -> async.Return(turn, [])
 
     /// Candidate retrieval: dense, and with a keyword index sparse beside it
-    /// fused by RRF. The pool is inflated for a hybrid or reranked pool and
-    /// for a metadata filter (which narrows it after the store ranked it).
-    /// A bounded query embed that produced no vector leaves the dense branch
+    /// fused by RRF, each leg holding only the candidates the caller may
+    /// read before anything ranks the pool.
+    ///
+    /// A candidate is eligible when it is inside the request's slice (its
+    /// authorised scopes, metadata filter and origin filter:
+    /// `RetrievalFilter.admits`; the metadata filter is strict equality, the
+    /// origin filter keeps a chunk with no `_origin` stamp), when every
+    /// citation its `_factRefs` carry has an affirmative disclosure verdict
+    /// (one gate call per round for the distinct citations, each kind judged
+    /// by its own authority, bounded by the fact budget and fail-closed: an
+    /// overrun drops every chunk carrying refs), and when the composed
+    /// admission admits it.
+    ///
+    /// Each leg is asked for the pool size and keeps its first that-many
+    /// eligible candidates in the leg's own order. A leg that returned a full
+    /// page with fewer eligible is asked again for twice as many, until it
+    /// holds enough or the scope is exhausted. The pool is therefore the
+    /// same whatever ineligible chunks the scope holds: they take no slot,
+    /// and since fusion, normalisation, the reranker, the boosts, MMR and
+    /// the truncation see only eligible candidates, they move no score. A
+    /// store or index implementing `IFilteredRetrievalStore` evaluates the
+    /// slice itself, so the first page is usually enough; what it returns is
+    /// judged all the same.
+    ///
+    /// A bounded query embed that produced no vector leaves the dense leg
     /// empty and says so. Each candidate's dense similarity is kept beside
     /// the pool: it is the absolute reading a fused order no longer carries.
+    /// Facts merge separately and carry no chunk metadata, so none of this
+    /// reads them.
     let candidates: Stage =
         fun turn -> async {
             let request = turn.Request
+            let metadataFilter = activeFilters request.Filters
 
             let poolSize =
-                match needsHybridPool, activeFilters request.Filters with
+                match needsHybridPool, metadataFilter with
                 | false, None -> request.TopK
                 | true, None -> inflateForHybridOrRerank request.TopK
                 | false, Some _ -> inflateForMetadataFilter request.TopK
                 | true, Some _ -> max (inflateForHybridOrRerank request.TopK) (inflateForMetadataFilter request.TopK)
+
+            let filter = {
+                RetrievalFilter.ofScopes turn.Permitted with
+                    RequiredMetadata = defaultArg metadataFilter Map.empty
+                    AllowedOrigins = request.OriginFilter
+            }
+
+            // What the rounds decided, read once they are done. One round
+            // runs at a time, so nothing here is written from two threads.
+            let eligible = Dictionary<VectorScope * string, bool>()
+            let inSlice = HashSet<VectorScope * string>()
+            let withheld = ref 0
+            let disclosureFault = ref None
+            let disclosureMs = ref None
+
+            let key (m: VectorMatch) = m.Scope, m.ChunkId
+
+            /// The candidates of `batch` that carry no citation, or whose
+            /// every citation is disclosable.
+            let disclose (batch: VectorMatch list) = async {
+                let carrying = batch |> List.filter (citationsOf >> List.isEmpty >> not)
+
+                let cited =
+                    carrying
+                    |> List.collect (citationsOf >> List.choose Result.toOption)
+                    |> List.distinct
+
+                let judged verdicts =
+                    batch |> List.filter (derivedChunkDisclosed verdicts)
+
+                match carrying, citationGate with
+                | [], _ -> return batch
+                | _, None ->
+                    let! verdicts = CitationDisclosure.judge None turn.Access.UserId FactRetrieval cited
+                    return judged verdicts
+                | _, Some gate ->
+                    let check =
+                        CitationDisclosure.judge (Some(gate, request.FactScope)) turn.Access.UserId FactRetrieval cited
+
+                    let! verdicts, (_, ms) = timed "DerivedDisclosure" (Bounded.run factBudgetMs check)
+                    disclosureMs.Value <- Some(defaultArg disclosureMs.Value 0.0 + ms)
+
+                    match verdicts with
+                    | Ok v -> return judged v
+                    | Error fault ->
+                        // Nothing judged: every chunk carrying a citation
+                        // is dropped (default-deny).
+                        if disclosureFault.Value.IsNone then
+                            disclosureFault.Value <- Some fault
+
+                        return judged Map.empty
+            }
+
+            /// Judge every candidate of `batch` not judged before.
+            let judge (batch: VectorMatch list) = async {
+                let fresh =
+                    batch
+                    |> List.filter (fun m -> not (eligible.ContainsKey(key m)))
+                    |> List.distinctBy key
+
+                let inside, outside =
+                    fresh
+                    |> List.partition (fun m ->
+                        ToolUp.RAG.IngestionTypes.ChunkStructure.isSearchableMetadata m.Metadata
+                        && RetrievalFilter.admits filter m)
+
+                for m in outside do
+                    eligible[key m] <- false
+
+                let! disclosed = disclose inside
+
+                let! admitted =
+                    match admission, disclosed with
+                    | Some a, _ :: _ -> a.Admit turn.Access disclosed
+                    | _ -> async.Return disclosed
+
+                let admittedKeys = admitted |> List.map key |> HashSet
+
+                for m in inside do
+                    inSlice.Add(key m) |> ignore
+                    eligible[key m] <- admittedKeys.Contains(key m)
+
+                withheld.Value <- withheld.Value + inside.Length - disclosed.Length
+            }
+
+            let eligibleOf (raw: VectorMatch list) =
+                RetrievalAlgebraKernel.eligibleOf poolSize (fun m -> eligible[key m]) raw
+
+            /// Widen every leg that needs it, one round at a time. Each leg
+            /// is its search, the count it last asked for and what came back.
+            let rec widen (legs: ((int -> Async<VectorMatch list>) * int * VectorMatch list * float) list) = async {
+                let pending =
+                    legs
+                    |> List.exists (fun (_, asked, raw, _) ->
+                        needsWidening poolSize asked raw.Length (raw |> List.filter (fun m -> eligible[key m])).Length)
+
+                if not pending then
+                    return legs
+                else
+                    let! next =
+                        legs
+                        |> List.map (fun (search, asked, raw, ms) -> async {
+                            if
+                                needsWidening
+                                    poolSize
+                                    asked
+                                    raw.Length
+                                    (raw |> List.filter (fun m -> eligible[key m])).Length
+                            then
+                                let wider = asked * 2
+                                let! more, (_, spent) = timed "Widen" (search wider)
+                                return search, wider, more, ms + spent
+                            else
+                                return search, asked, raw, ms
+                        })
+                        |> Async.Parallel
+
+                    let next = List.ofArray next
+                    do! judge (next |> List.collect (fun (_, _, raw, _) -> raw))
+                    return! widen next
+            }
 
             let degradedMark (degraded: QueryEmbedOutcome option) =
                 degraded |> Option.map RetrievalStage.DenseDegraded |> Option.toList
@@ -1278,125 +1659,116 @@ type RetrievalPipeline
             let similarity (dense: VectorMatch list) =
                 dense |> List.map (fun m -> (m.Scope, m.ChunkId), m.Score) |> Map.ofList
 
-            match sparse with
-            | None ->
-                let! (dense, degraded), denseTiming = timed "Dense" (denseSearch turn.Query turn.Permitted poolSize)
+            let! searches, retrievalMarks, degraded =
+                match sparse with
+                | None -> async {
+                    let! (search, degraded), (_, embedMs) = timed "Dense" (denseSearcher turn.Query filter)
+                    let! raw, (_, searchMs) = timed "Dense" (search poolSize)
 
-                return
-                    {
-                        withMatches turn dense with
-                            PoolSize = poolSize
-                            DenseUsed = degraded.IsNone
-                            DenseSimilarity = similarity dense
-                            Timings = turn.Timings @ [ denseTiming ]
-                    },
-                    RetrievalStage.Dense :: degradedMark degraded
-            | Some sparseIdx ->
-                // The two branches run concurrently and each returns its own
-                // timing, so nothing they share is written from two threads.
-                let! denseChild = Async.StartChild(timed "Dense" (denseSearch turn.Query turn.Permitted poolSize))
-                let! sparseResults, sparseTiming = timed "Sparse" (sparseIdx.Search turn.Permitted turn.Query poolSize)
-                let! (dense, degraded), denseTiming = denseChild
-                let! fused, fuseTiming = timed "RRF" (async { return fuseRRF dense sparseResults })
+                    return
+                        [ "Dense", (search, poolSize, raw, embedMs + searchMs) ],
+                        RetrievalStage.Dense :: degradedMark degraded,
+                        degraded
+                  }
+                | Some sparseIdx -> async {
+                    // The two legs run concurrently and each returns its own
+                    // timing, so nothing they share is written from two threads.
+                    let denseLeg = async {
+                        let! (search, degraded), (_, embedMs) = timed "Dense" (denseSearcher turn.Query filter)
+                        let! raw, (_, searchMs) = timed "Dense" (search poolSize)
+                        return search, raw, embedMs + searchMs, degraded
+                    }
 
-                return
-                    {
-                        withMatches turn fused with
-                            PoolSize = poolSize
-                            DenseUsed = degraded.IsNone
-                            SparseUsed = true
-                            DenseSimilarity = similarity dense
-                            Timings = turn.Timings @ [ denseTiming; sparseTiming; fuseTiming ]
-                    },
-                    [ RetrievalStage.Dense; RetrievalStage.Sparse ]
-                    @ degradedMark degraded
-                    @ [ RetrievalStage.RRF ]
-        }
+                    let sparseSearch = searchSparse sparseIdx filter turn.Query
+                    let! denseChild = Async.StartChild denseLeg
+                    let! sparseRaw, (_, sparseMs) = timed "Sparse" (sparseSearch poolSize)
+                    let! denseSearch, denseRaw, denseMs, degraded = denseChild
 
-    /// The scoping filters, before any ranking stage sees the pool. The
-    /// metadata filter is strict equality on every requested pair (a chunk
-    /// missing a key does not pass — GP 4, and the static-corpus semantics);
-    /// the origin filter keeps a chunk with no `_origin` stamp. Then the
-    /// derived-corpus disclosure: a chunk whose `_factRefs` carry a citation
-    /// without an affirmative verdict is dropped, one gate call for every
-    /// distinct citation, each kind judged by its own authority, bounded by
-    /// the fact budget and fail-closed (an overrun drops every chunk carrying
-    /// refs). Facts merge separately and
-    /// carry no chunk metadata, so none of these reads them.
-    let filters: Stage =
-        fun turn -> async {
-            let request = turn.Request
-
-            let metadataFiltered, metadataMarks =
-                match activeFilters request.Filters with
-                | None -> turn.Pool.Matches, []
-                | Some pairs ->
-                    turn.Pool.Matches |> List.filter (matchesMetadataFilters pairs), [ RetrievalStage.MetadataFilter ]
-
-            let originFiltered, originMarks =
-                match request.OriginFilter with
-                | None -> metadataFiltered, []
-                | Some allowed ->
-                    metadataFiltered
-                    |> List.filter (fun m ->
-                        match m.Metadata.TryFind ChunkMetadata.OriginKey with
-                        | None -> true
-                        | Some value -> allowed.Contains(ChunkOrigin.fromMetadataValue value)),
-                    [ RetrievalStage.OriginFilter ]
-
-            let! admitted, disclosureMarks, timings =
-                let carrying = originFiltered |> List.filter (citationsOf >> List.isEmpty >> not)
-
-                let cited =
-                    carrying
-                    |> List.collect (citationsOf >> List.choose Result.toOption)
-                    |> List.distinct
-
-                let judged (verdicts: Map<NarrativeFacts.CitationRef, CitationVerdict>) =
-                    let admitted = originFiltered |> List.filter (derivedChunkDisclosed verdicts)
-
-                    admitted,
-                    if admitted.Length < originFiltered.Length then
+                    return
                         [
-                            RetrievalStage.DerivedDisclosure
-                            RetrievalStage.DerivedDisclosureDropped(
-                                originFiltered.Length - admitted.Length,
-                                originFiltered.Length
-                            )
-                        ]
-                    else
-                        []
-
-                match carrying, citationGate with
-                | [], _ -> async.Return(originFiltered, [], [])
-                | _, None -> async {
-                    let! verdicts = CitationDisclosure.judge None turn.Access.UserId FactRetrieval cited
-                    let admitted, dropped = judged verdicts
-                    return admitted, dropped, []
+                            "Dense", (denseSearch, poolSize, denseRaw, denseMs)
+                            "Sparse", (sparseSearch, poolSize, sparseRaw, sparseMs)
+                        ],
+                        [ RetrievalStage.Dense; RetrievalStage.Sparse ] @ degradedMark degraded,
+                        degraded
                   }
-                | _, Some gate -> async {
-                    let check =
-                        CitationDisclosure.judge (Some(gate, request.FactScope)) turn.Access.UserId FactRetrieval cited
 
-                    let! verdicts, timing = timed "DerivedDisclosure" (Bounded.run factBudgetMs check)
+            do! judge (searches |> List.collect (fun (_, (_, _, raw, _)) -> raw))
+            let! widened = widen (searches |> List.map snd)
+            let legs = List.zip (searches |> List.map fst) widened
 
-                    match verdicts with
-                    | Ok v ->
-                        let admitted, dropped = judged v
-                        return admitted, dropped, [ timing ]
-                    | Error fault ->
-                        // Nothing judged: every chunk carrying a citation
-                        // is dropped (default-deny).
-                        let admitted, dropped = judged Map.empty
-                        return admitted, RetrievalStage.DerivedDisclosureDegraded fault :: dropped, [ timing ]
+            let legTimings = legs |> List.map (fun (name, (_, _, _, ms)) -> name, ms)
+
+            let legOf name =
+                legs
+                |> List.tryFind (fst >> (=) name)
+                |> Option.map (fun (_, (_, _, raw, _)) -> eligibleOf raw)
+                |> Option.defaultValue []
+
+            let dense = legOf "Dense"
+
+            let! pool, fusedScores, fusion =
+                match sparse with
+                | None -> async.Return(dense, None, [])
+                | Some _ -> async {
+                    let! fusedExact, fuseTiming =
+                        timed
+                            "RRF"
+                            (async {
+                                return
+                                    RetrievalAlgebraKernel.fuseRRFExact
+                                        RetrievalAlgebraKernel.rrfKInt
+                                        dense
+                                        (legOf "Sparse")
+                            })
+
+                    let scoreMap =
+                        fusedExact |> List.map (fun (m, r) -> (m.Scope, m.ChunkId), r) |> Map.ofList
+
+                    return fusedExact |> List.map fst, Some scoreMap, [ fuseTiming ]
                   }
+
+            let filterMarks =
+                (if metadataFilter.IsSome then
+                     [ RetrievalStage.MetadataFilter ]
+                 else
+                     [])
+                @ (if request.OriginFilter.IsSome then
+                       [ RetrievalStage.OriginFilter ]
+                   else
+                       [])
+
+            let disclosureMarks =
+                (disclosureFault.Value
+                 |> Option.map RetrievalStage.DerivedDisclosureDegraded
+                 |> Option.toList)
+                @ (if withheld.Value > 0 then
+                       [
+                           RetrievalStage.DerivedDisclosure
+                           RetrievalStage.DerivedDisclosureDropped(withheld.Value, inSlice.Count)
+                       ]
+                   else
+                       [])
+
+            let disclosureTiming =
+                disclosureMs.Value
+                |> Option.map (fun ms -> "DerivedDisclosure", ms)
+                |> Option.toList
 
             return
                 {
-                    withMatches turn admitted with
-                        Timings = turn.Timings @ timings
+                    withMatches turn pool with
+                        FusedScores = fusedScores
+                        PoolSize = poolSize
+                        DenseUsed = degraded.IsNone
+                        SparseUsed = sparse.IsSome
+                        DenseSimilarity = similarity dense
+                        Timings = turn.Timings @ legTimings @ fusion @ disclosureTiming
                 },
-                metadataMarks @ originMarks @ disclosureMarks
+                retrievalMarks
+                @ (if sparse.IsSome then [ RetrievalStage.RRF ] else [])
+                @ filterMarks
+                @ disclosureMarks
         }
 
     /// A raw fused score tops out at 2/61, so the fused pool is min-max
@@ -1407,7 +1779,19 @@ type RetrievalPipeline
         fun turn ->
             match turn.Pool.Space, turn.Pool.Matches with
             | RetrievalScoreSpace.Fused, _ :: _ ->
-                async.Return(withMatches turn (normaliseWithinPool turn.Pool.Matches), [ RetrievalStage.Normalise ])
+                let normalised =
+                    match turn.FusedScores with
+                    | Some exactMap when
+                        turn.Pool.Matches
+                        |> List.forall (fun m -> exactMap.ContainsKey(m.Scope, m.ChunkId))
+                        ->
+                        turn.Pool.Matches
+                        |> List.map (fun m -> m, exactMap[m.Scope, m.ChunkId])
+                        |> RetrievalAlgebraKernel.normaliseWithinPoolExact
+                        |> List.map fst
+                    | _ -> normaliseWithinPool turn.Pool.Matches
+
+                async.Return(withMatches turn normalised, [ RetrievalStage.Normalise ])
             | _ -> async.Return(turn, [])
 
     /// The composed reranker scores the whole pool the pipeline goes on to
@@ -1463,20 +1847,11 @@ type RetrievalPipeline
         fun turn ->
             match trigger with
             | Some lifts when magnitude > 0.0 ->
-                let lifted =
-                    turn.Pool.Matches
-                    |> List.map (fun m ->
-                        if lifts m then
-                            true,
-                            {
-                                m with
-                                    Score = m.Score + magnitude * turn.Pool.Unit
-                            }
-                        else
-                            false, m)
+                let anyLifted, boosted =
+                    RetrievalAlgebraKernel.boostMatches (magnitude * turn.Pool.Unit) lifts turn.Pool.Matches
 
-                if kind = BoostKind.ActiveModule || List.exists fst lifted then
-                    async.Return(withMatches turn (lifted |> List.map snd |> resort), [ RetrievalStage.Boost kind ])
+                if kind = BoostKind.ActiveModule || anyLifted then
+                    async.Return(withMatches turn boosted, [ RetrievalStage.Boost kind ])
                 else
                     async.Return(turn, [])
             | _ -> async.Return(turn, [])
@@ -1540,12 +1915,20 @@ type RetrievalPipeline
         fun turn ->
             let pool = turn.Pool
 
-            match turn.Request.AdaptiveK with
-            | Some hint ->
-                let kept = adaptiveCount hint (pool.Relevance |> Option.defaultValue pool.Matches)
-                async.Return(withMatches turn (List.truncate kept pool.Matches), [ RetrievalStage.AdaptiveK ])
-            | None ->
-                async.Return(withMatches turn (List.truncate turn.Request.TopK pool.Matches), [ RetrievalStage.TopK ])
+            let kept =
+                RetrievalAlgebraKernel.truncateMatches
+                    turn.Request.AdaptiveK
+                    turn.Request.TopK
+                    pool.Relevance
+                    pool.Matches
+
+            let mark =
+                if turn.Request.AdaptiveK.IsSome then
+                    RetrievalStage.AdaptiveK
+                else
+                    RetrievalStage.TopK
+
+            async.Return(withMatches turn kept, [ mark ])
 
     /// The merge bounds the result to `TopK`. `Interleaved` re-sorts by score
     /// unless MMR ordered the pool (MMR's order is final); `Separate` groups
@@ -1560,17 +1943,21 @@ type RetrievalPipeline
                 timed
                     "Merge"
                     (async {
-                        return
-                            match request.Merge with
-                            | Interleaved when not opts.EnableMmr ->
-                                resort pool |> List.truncate request.TopK, Some OrderingStep.Interleaved
-                            | Interleaved -> List.truncate request.TopK pool, None
-                            | Separate ->
-                                let grouped = groupByScope request.Scopes (List.truncate request.TopK pool)
+                        let merged, reordered =
+                            RetrievalAlgebraKernel.mergeMatches
+                                request.Merge
+                                opts.EnableMmr
+                                request.Scopes
+                                request.TopK
+                                pool
 
-                                let spansScopes = grouped |> List.map _.Scope |> List.distinct |> List.length > 1
+                        let ordering =
+                            match request.Merge, reordered with
+                            | Interleaved, true -> Some OrderingStep.Interleaved
+                            | Separate, true -> Some OrderingStep.Separate
+                            | _ -> None
 
-                                grouped, (if spansScopes then Some OrderingStep.Separate else None)
+                        return merged, ordering
                     })
 
             return
@@ -1619,19 +2006,226 @@ type RetrievalPipeline
     /// Before the vector scopes are read: who may read what, and the facts.
     let front = Stage.compose [ authorise; facts ]
 
-    /// `Retrieve` over the readable scopes: eleven stages composed once.
+    let expandAndDeduplicateMatches (turn: Turn) (matches: VectorMatch list) : Async<VectorMatch list> = async {
+        if matches.IsEmpty then
+            return matches
+        elif not expandParentSections then
+            return
+                matches
+                |> List.map (fun m -> {
+                    m with
+                        Metadata =
+                            m.Metadata
+                            |> ToolUp.RAG.IngestionTypes.ChunkStructure.stripTransientJoinKeys
+                            |> Map.remove ToolUp.RAG.IngestionTypes.ChunkStructure.ParentChunkIdKey
+                })
+        else
+            let needsStoreLookup =
+                matches
+                |> List.choose (fun m ->
+                    if m.Metadata.ContainsKey ToolUp.RAG.IngestionTypes.ChunkStructure.JoinedParentContentKey then
+                        None
+                    else
+                        match
+                            ToolUp.RAG.IngestionTypes.ChunkStructure.tryParentOrdinal m.Metadata,
+                            ChunkId.tryParse m.ChunkId
+                        with
+                        | Some _, Some _ -> Some m.Scope
+                        | _ -> None)
+                |> List.distinct
+
+            let! scopeMaps =
+                needsStoreLookup
+                |> List.map (fun sc -> async {
+                    let! listed = store.ListChunks sc false
+                    return sc, Map.ofList listed
+                })
+                |> Async.Sequential
+
+            let storeLookup = Map.ofArray scopeMaps
+
+            let tryResolveParent (m: VectorMatch) : (string * string * string option * string list option) option =
+                match
+                    m.Metadata.TryFind ToolUp.RAG.IngestionTypes.ChunkStructure.ParentChunkIdKey,
+                    m.Metadata.TryFind ToolUp.RAG.IngestionTypes.ChunkStructure.JoinedParentContentKey
+                with
+                | Some pId, Some pContent ->
+                    let pRefs =
+                        m.Metadata.TryFind ToolUp.RAG.IngestionTypes.ChunkStructure.JoinedParentFactRefsKey
+
+                    let pHeadings = ToolUp.RAG.IngestionTypes.ChunkStructure.tryHeadingPath m.Metadata
+                    Some(pId, pContent, pRefs, pHeadings)
+                | _ ->
+                    match
+                        ToolUp.RAG.IngestionTypes.ChunkStructure.tryParentOrdinal m.Metadata, ChunkId.tryParse m.ChunkId
+                    with
+                    | Some pOrd, Some parsed ->
+                        let pId =
+                            ChunkId.render {
+                                DocumentId = parsed.DocumentId
+                                Ordinal = pOrd
+                            }
+
+                        let found =
+                            storeLookup.TryFind m.Scope
+                            |> Option.bind (Map.tryFind pId)
+                            |> Option.orElseWith (fun () ->
+                                match fallbackParentContainers.TryGetValue((m.Scope, pId)) with
+                                | true, c -> Some c
+                                | false, _ -> None)
+
+                        found
+                        |> Option.map (fun parentChunk ->
+                            pId,
+                            parentChunk.Content,
+                            parentChunk.Metadata.TryFind ChunkMetadata.FactRefsKey,
+                            ToolUp.RAG.IngestionTypes.ChunkStructure.tryHeadingPath parentChunk.Metadata)
+                    | _ -> None
+
+            let resolved = matches |> List.map (fun m -> m, tryResolveParent m)
+
+            let extraParentRefs =
+                resolved
+                |> List.choose (fun (m, pOpt) ->
+                    match pOpt with
+                    | Some(_, _, Some pRefs, _) when m.Metadata.TryFind ChunkMetadata.FactRefsKey <> Some pRefs ->
+                        Some pRefs
+                    | _ -> None)
+                |> List.collect (fun raw ->
+                    NarrativeFacts.CitationRef.decodeMetadata raw |> List.choose Result.toOption)
+                |> List.distinct
+
+            let! extraVerdicts =
+                match extraParentRefs, citationGate with
+                | [], _ -> async.Return Map.empty
+                | refs, None -> CitationDisclosure.judge None turn.Access.UserId FactRetrieval refs
+                | refs, Some gate -> async {
+                    let check =
+                        CitationDisclosure.judge
+                            (Some(gate, turn.Request.FactScope))
+                            turn.Access.UserId
+                            FactRetrieval
+                            refs
+
+                    let! res = Bounded.run factBudgetMs check
+
+                    return
+                        match res with
+                        | Ok v -> v
+                        | Error _ -> Map.empty
+                  }
+
+            let parentDisclosed (childMeta: Map<string, string>) (pRefsOpt: string option) : bool =
+                match pRefsOpt with
+                | None -> true
+                | Some pRefs when childMeta.TryFind ChunkMetadata.FactRefsKey = Some pRefs -> true
+                | Some pRefs ->
+                    let probe = {
+                        ChunkId = ""
+                        Content = ""
+                        Score = 0.0
+                        Scope = Deployment
+                        Metadata = Map.ofList [ ChunkMetadata.FactRefsKey, pRefs ]
+                    }
+
+                    derivedChunkDisclosed extraVerdicts probe
+
+            let grouped =
+                System.Collections.Generic.Dictionary<VectorScope * string, ResizeArray<VectorMatch>>()
+
+            let ordered =
+                ResizeArray<Choice<VectorMatch, VectorScope * string * string * string list option>>()
+
+            for (m, pOpt) in resolved do
+                let cleanedMeta =
+                    ToolUp.RAG.IngestionTypes.ChunkStructure.stripTransientJoinKeys m.Metadata
+
+                let cleaned = { m with Metadata = cleanedMeta }
+
+                match pOpt with
+                | Some(pId, pContent, pRefsOpt, pHeadings) when parentDisclosed cleanedMeta pRefsOpt ->
+                    let key = cleaned.Scope, pId
+
+                    match grouped.TryGetValue key with
+                    | true, list -> list.Add cleaned
+                    | false, _ ->
+                        let list = ResizeArray<VectorMatch>()
+                        list.Add cleaned
+                        grouped[key] <- list
+                        ordered.Add(Choice2Of2(cleaned.Scope, pId, pContent, pHeadings))
+                | _ ->
+                    ordered.Add(
+                        Choice1Of2 {
+                            cleaned with
+                                Metadata =
+                                    cleaned.Metadata
+                                    |> Map.remove ToolUp.RAG.IngestionTypes.ChunkStructure.ParentChunkIdKey
+                        }
+                    )
+
+            return [
+                for item in ordered do
+                    match item with
+                    | Choice1Of2 flat -> yield flat
+                    | Choice2Of2(sc, pId, pContent, pHeadings) ->
+                        let siblings = grouped[sc, pId] |> Seq.toList
+                        let primary = siblings.Head
+
+                        let allSpans =
+                            siblings
+                            |> List.collect (fun s -> ToolUp.RAG.IngestionTypes.ChunkStructure.childSpans s.Metadata)
+                            |> List.distinct
+
+                        let childIds = siblings |> List.map _.ChunkId
+
+                        let meta =
+                            primary.Metadata
+                            |> Map.add ToolUp.RAG.IngestionTypes.ChunkStructure.ParentChunkIdKey pId
+                            |> Map.add
+                                ToolUp.RAG.IngestionTypes.ChunkStructure.MatchedChildIdsKey
+                                (ToolUp.RAG.IngestionTypes.ChunkStructure.encodeStringList childIds)
+
+                        let meta =
+                            match pHeadings with
+                            | Some hp when
+                                not hp.IsEmpty
+                                && not (meta.ContainsKey ToolUp.RAG.IngestionTypes.ChunkStructure.HeadingPathKey)
+                                ->
+                                meta.Add(
+                                    ToolUp.RAG.IngestionTypes.ChunkStructure.HeadingPathKey,
+                                    ToolUp.RAG.IngestionTypes.ChunkStructure.encodeHeadingPath hp
+                                )
+                            | _ -> meta
+
+                        let meta =
+                            if allSpans.IsEmpty then
+                                meta
+                            else
+                                let withMulti =
+                                    meta.Add(
+                                        ToolUp.RAG.IngestionTypes.ChunkStructure.ChildSpansKey,
+                                        ToolUp.RAG.IngestionTypes.ChunkStructure.encodeChildSpans allSpans
+                                    )
+
+                                if withMulti.ContainsKey ChunkMetadata.SpanKey then
+                                    withMulti
+                                else
+                                    withMulti.Add(
+                                        ChunkMetadata.SpanKey,
+                                        ToolUp.RAG.IngestionTypes.ChunkStructure.encodeSpan allSpans.Head
+                                    )
+
+                        yield {
+                            primary with
+                                Content = pContent
+                                Metadata = meta
+                        }
+            ]
+    }
+
+    /// `Retrieve` over the readable scopes: the stages composed once.
     let ranked =
-        Stage.compose [
-            rewrite
-            candidates
-            filters
-            normalise
-            rerank
-            boosts
-            mmr
-            truncate
-            merge
-        ]
+        Stage.compose [ rewrite; candidates; normalise; rerank; boosts; mmr; truncate; merge ]
 
     let retrieveScored (request: RetrievalRequest) (ctx: AccessContext) : Async<ScoredPool> = async {
         // Query-size guard. Refuse an over-length query at the contract
@@ -1651,6 +2245,15 @@ type RetrievalPipeline
             Turn.start request ctx (RetrievalScoreSpace.ofComposition sparse.IsSome false)
 
         let! turn, frontMarks = front start
+
+        // Resolved facts are read through the same admission as the
+        // chunks, before any stage reads them.
+        let! admittedFacts =
+            match admission, turn.Facts with
+            | Some a, _ :: _ -> a.Admit ctx turn.Facts
+            | _ -> async.Return turn.Facts
+
+        let turn = { turn with Facts = admittedFacts }
 
         if turn.Permitted.IsEmpty then
             // No readable vector scope: resolved facts still surface (fact
@@ -1673,7 +2276,7 @@ type RetrievalPipeline
             | Some t -> t.RecordRetrievalStages turn.Timings
             | None -> ()
 
-            let final = turn.Pool.Matches
+            let! final = expandAndDeduplicateMatches turn turn.Pool.Matches
             do! emitTrace turn final marks (opts.Reranker |> Option.map _.Name)
 
             // Resolved facts merge AHEAD of the similarity chunks: they are
@@ -1692,6 +2295,56 @@ type RetrievalPipeline
             }
     }
 
+    /// The pipeline with no retrieval admission.
+    new
+        (
+            store: IVectorStore,
+            embedder: IEmbeddingProvider,
+            ?sparseIndex: ISparseIndex,
+            ?options: RetrievalPipelineOptions,
+            ?tracer: IRetrievalTracer,
+            ?platformKnowledgeBase: FeatureMode,
+            ?platformKnowledgeBaseSnapshot: unit -> FeatureMode,
+            ?telemetry: IRagTelemetry,
+            ?maxQueryChars: int,
+            ?eventStore: IEventStore,
+            ?factResolver: IFactResolver,
+            ?disclosureGate: IFactDisclosureGate,
+            ?queryRewriter: IQueryRewriter,
+            ?budgets: RetrievalBudgets,
+            ?citationDisclosure: ICitationDisclosureGate
+        ) =
+        RetrievalPipeline(
+            store,
+            embedder,
+            None,
+            ?sparseIndex = sparseIndex,
+            ?options = options,
+            ?tracer = tracer,
+            ?platformKnowledgeBase = platformKnowledgeBase,
+            ?platformKnowledgeBaseSnapshot = platformKnowledgeBaseSnapshot,
+            ?telemetry = telemetry,
+            ?maxQueryChars = maxQueryChars,
+            ?eventStore = eventStore,
+            ?factResolver = factResolver,
+            ?disclosureGate = disclosureGate,
+            ?queryRewriter = queryRewriter,
+            ?budgets = budgets,
+            ?citationDisclosure = citationDisclosure
+        )
+
+    /// Controls whether matched child leaf chunks carrying `_parentOrdinal`
+    /// expand to their enclosing parent section context and deduplicate
+    /// sibling hits at retrieval (`true` by default).
+    member _.ExpandParentSections
+        with get () = expandParentSections
+        and set value = expandParentSections <- value
+
+    /// Fluent opt-in / opt-out toggle for Small-to-Big parent section expansion.
+    member this.WithParentSectionExpansion(enabled: bool) : RetrievalPipeline =
+        expandParentSections <- enabled
+        this
+
     interface IScoredRetrievalPipeline with
         member _.RetrieveScored request ctx = retrieveScored request ctx
 
@@ -1703,27 +2356,39 @@ type RetrievalPipeline
         }
 
         member _.Index chunkId chunk scope = async {
-            // The write side of the same geometry. A chunk
-            // must be embedded under the vocabulary the queries for its
-            // scope will be embedded under; indexing everything through
-            // one global embedder while retrieval queried per scope would
-            // put the two in different sparse spaces and break retrieval
-            // outright. `ScopedEmbedding.forScope` is the identity
-            // function on every stateless provider, so the byte-identical
-            // path is preserved here too (GP 11).
-            let scopeEmbedder = ScopedEmbedding.forScope embedder scope
-            let! vector = scopeEmbedder.GenerateEmbedding chunk.Content
+            if not (ToolUp.RAG.IngestionTypes.ChunkStructure.isSearchable chunk) then
+                fallbackParentContainers[(scope, chunkId)] <- chunk
 
-            let stamped = stampFor scopeEmbedder chunk
+                try
+                    do! store.Upsert scope chunkId [||] chunk
+                with :? System.ArgumentException ->
+                    ()
+            else
+                // The write side of the same geometry. A chunk
+                // must be embedded under the vocabulary the queries for its
+                // scope will be embedded under; indexing everything through
+                // one global embedder while retrieval queried per scope would
+                // put the two in different sparse spaces and break retrieval
+                // outright. `ScopedEmbedding.forScope` is the identity
+                // function on every stateless provider, so the byte-identical
+                // path is preserved here too (GP 11).
+                let scopeEmbedder = ScopedEmbedding.forScope embedder scope
+                let! vector = scopeEmbedder.GenerateEmbedding chunk.Content
 
-            do! store.Upsert scope chunkId vector stamped
+                let stamped = stampFor scopeEmbedder chunk
 
-            match sparse with
-            | Some idx -> do! idx.Upsert scope chunkId stamped
-            | None -> ()
+                do! store.Upsert scope chunkId vector stamped
+
+                match sparse with
+                | Some idx -> do! idx.Upsert scope chunkId stamped
+                | None -> ()
         }
 
         member _.DeleteByScope scope = async {
+            for key in fallbackParentContainers.Keys do
+                if fst key = scope then
+                    fallbackParentContainers.TryRemove key |> ignore
+
             do! store.DeleteByScope scope
 
             match sparse with
@@ -1746,27 +2411,56 @@ type RetrievalPipeline
             match chunks with
             | [] -> ()
             | _ ->
-                let scopeEmbedder = ScopedEmbedding.forScope embedder scope
-                let! vectors = scopeEmbedder.GenerateEmbeddings(chunks |> List.map (fun (_, c) -> c.Content))
-
-                if vectors.Length <> chunks.Length then
-                    failwithf
-                        "Embedding provider '%s/%s' returned %d embeddings for %d chunks; refusing the batched write."
-                        scopeEmbedder.ProviderId
-                        scopeEmbedder.ModelId
-                        vectors.Length
-                        chunks.Length
-
-                let stamped =
+                let searchable, parentContainers =
                     chunks
-                    |> List.mapi (fun i (chunkId, chunk) -> chunkId, vectors[i], stampFor scopeEmbedder chunk)
+                    |> List.partition (fun (_, c) -> ToolUp.RAG.IngestionTypes.ChunkStructure.isSearchable c)
 
-                do! upsertBatch store scope stamped
+                for (pId, pChunk) in parentContainers do
+                    fallbackParentContainers[(scope, pId)] <- pChunk
+
+                let stampedParents =
+                    parentContainers |> List.map (fun (chunkId, chunk) -> chunkId, [||], chunk)
+
+                let! stampedSearchable =
+                    if searchable.IsEmpty then
+                        async.Return []
+                    else
+                        async {
+                            let scopeEmbedder = ScopedEmbedding.forScope embedder scope
+
+                            let! vectors =
+                                scopeEmbedder.GenerateEmbeddings(searchable |> List.map (fun (_, c) -> c.Content))
+
+                            if vectors.Length <> searchable.Length then
+                                failwithf
+                                    "Embedding provider '%s/%s' returned %d embeddings for %d chunks; refusing the batched write."
+                                    scopeEmbedder.ProviderId
+                                    scopeEmbedder.ModelId
+                                    vectors.Length
+                                    searchable.Length
+
+                            return
+                                searchable
+                                |> List.mapi (fun i (chunkId, chunk) ->
+                                    chunkId, vectors[i], stampFor scopeEmbedder chunk)
+                        }
+
+                if not stampedParents.IsEmpty then
+                    try
+                        do! upsertBatch store scope (stampedParents @ stampedSearchable)
+                    with :? System.ArgumentException ->
+                        if not stampedSearchable.IsEmpty then
+                            do! upsertBatch store scope stampedSearchable
+                elif not stampedSearchable.IsEmpty then
+                    do! upsertBatch store scope stampedSearchable
 
                 match sparse with
-                | Some idx ->
-                    let sparseChunks = stamped |> List.map (fun (chunkId, _, chunk) -> chunkId, chunk)
+                | Some idx when not stampedSearchable.IsEmpty ->
+                    // Skip redundant second SQL write when dense and sparse are the same unified store instance.
+                    if not (System.Object.ReferenceEquals(box store, box idx)) then
+                        let sparseChunks =
+                            stampedSearchable |> List.map (fun (chunkId, _, chunk) -> chunkId, chunk)
 
-                    do! SparseIndexBatch.upsertBatch idx scope sparseChunks
-                | None -> ()
+                        do! SparseIndexBatch.upsertBatch idx scope sparseChunks
+                | _ -> ()
         }

@@ -1,5 +1,7 @@
 # Directory roles on `AccessContext`, role-claim mapping and interactive SSR sign-in
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core (`AccessContext.TokenRoles`, `AuthenticatedUser.DirectoryRoles`, the
 `ClaimMapping` role, admission and API-grant fields, `InteractiveSignIn`, three config keys), ToolUp.Platform.Server (the scoped `AccessContext` factory),
 ToolUp.PublicRendering (`AudienceGate`, the page handler's sign-in redirect), ToolUp.AuthProviders.Oidc (role and group

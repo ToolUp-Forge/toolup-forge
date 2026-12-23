@@ -1,5 +1,7 @@
 # Phase 1083 — `VectorScope` projections, `ChunkId`, and the scored pool
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you.** Nothing you persisted moves: every store blob name (`_rag/{scope}/…`), every `scope`
 column value, every chunk id and every audit stream id is byte-identical before and after. The surface gains
 the functions that spell them, a scored sibling of `IRetrievalPipeline`, and one threshold rule. One type

@@ -1,5 +1,7 @@
 # Migration — Phase 1553: a forecast inherits the restriction of an input its surface permits
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking. `DeclassifiedInput` gains a field, so a record literal of it no longer compiles, and a
 forecast over an input a `TaintPropagating` policy permits at the surface, which used to be admitted with nothing
 recorded, is now refused unless a declassification routine for the forecast operation clears the policy.

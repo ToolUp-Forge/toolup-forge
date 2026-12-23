@@ -1,5 +1,7 @@
 # 1055 — `ApiContract`: one description of an API record
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## What changes
 
 An API record is now read once, by `Contract.read`, into an `ApiContract` value: one `MethodContract` per

@@ -77,6 +77,12 @@ let repoRoot () =
 [<Literal>]
 let SpecDirName = "fuaran-federation-spec"
 
+/// The specification the corpus manifest declares itself to be. A
+/// specification home is recognised by this field, not by its path, so a
+/// directory of the right name holding another corpus is not taken for it.
+[<Literal>]
+let Specification = "federation-seam-wire"
+
 /// Environment override naming the specification home directly. CI and any
 /// checkout that does not sit where the search below looks set this.
 [<Literal>]
@@ -98,11 +104,21 @@ let private envDir (name: string) =
     | "" -> None
     | v -> Some v
 
-/// Does `dir` look like the specification home? Keyed on the corpus's own
-/// enumeration, so a directory of the right NAME but the wrong contents is
-/// not mistaken for it.
-let private isSpecHome (dir: string) =
-    File.Exists(Path.Combine(dir, "wire-fixtures", "manifest.json"))
+/// Is `dir` the specification home? Its corpus manifest must declare
+/// `Specification`, so a directory of the right NAME holding some other
+/// corpus, or a manifest that does not parse, is not mistaken for it.
+let internal isSpecHome (dir: string) =
+    let manifest = Path.Combine(dir, "wire-fixtures", "manifest.json")
+
+    File.Exists manifest
+    && (try
+            use doc = Text.Json.JsonDocument.Parse(File.ReadAllText manifest)
+
+            match doc.RootElement.TryGetProperty "specification" with
+            | true, v -> v.ValueKind = Text.Json.JsonValueKind.String && v.GetString() = Specification
+            | _ -> false
+        with _ ->
+            false)
 
 /// Bounded search for the specification home: each ancestor of the
 /// anchor, then up to three levels beneath each. A SEARCH rather than a
@@ -215,7 +231,8 @@ let specHomeMissingMessage =
          1. clone it into this repository (what CI does; the path is gitignored):
               git clone https://github.com/fuaran-ui/{SpecDirName}.git {SpecDirName}
          2. set {SpecDirVariable} to an existing checkout of it — if it is already set, it does
-            not point at one (a spec home contains wire-fixtures/manifest.json), or
+            not point at one (a spec home holds a wire-fixtures/manifest.json declaring
+            specification '{Specification}'), or
          3. place a checkout named '{SpecDirName}' at or near this repository's parent — for a
             linked git worktree that means near the MAIN working tree, which is where the search
             runs from; a checkout under a different worktree of this repository is never accepted.
@@ -2853,7 +2870,7 @@ let renderManifest (vectors: WireVector list) : string =
     let line (text: string) = sb.Append(text).Append('\n') |> ignore
 
     line "{"
-    line "  \"specification\": \"federation-seam-wire\","
+    line $"  \"specification\": \"{Specification}\","
     line $"  \"formatVersion\": {corpusFormatVersion},"
     line "  \"families\": ["
 

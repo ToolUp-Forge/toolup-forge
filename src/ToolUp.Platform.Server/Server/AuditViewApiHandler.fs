@@ -220,12 +220,6 @@ let private matchesQuery (query: AuditTrailQuery) (view: AuditEventView) =
 
 // ─── CSV ──────────────────────────────────────────────────────────────
 
-let private escapeCsvField (raw: string) =
-    if raw.Contains '"' || raw.Contains ',' || raw.Contains '\n' || raw.Contains '\r' then
-        "\"" + raw.Replace("\"", "\"\"") + "\""
-    else
-        raw
-
 let private formatCsvDate (ts: DateTime) =
     ts.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture)
 
@@ -247,7 +241,7 @@ let internal renderCsv (views: AuditEventView list) : byte[] =
                 v.Summary
                 v.Payload
             ]
-            |> List.map escapeCsvField
+            |> List.map ToolUp.Platform.CsvCell.escape
             |> String.concat ",")
 
     let body = (header :: lines) |> String.concat "\r\n"

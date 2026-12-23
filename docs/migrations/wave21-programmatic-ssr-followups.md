@@ -1,5 +1,7 @@
 # Migration — Wave 21 programmatic-SSR consumer follow-ups
 
+> **Valid as of SDK 0.5.22.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** four net-new opt-in surfaces. Every default path is byte-for-byte unchanged except where noted (the JSON-LD escaping change below shifts *emitted bytes* — semantically equivalent, no API break). No consumer action required to upgrade.
 
 ## Why

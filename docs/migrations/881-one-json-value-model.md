@@ -1,5 +1,7 @@
 # 881 — One JSON value model: a number keeps the digits it was written with
 
+> **Valid as of SDK 0.41.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Class:** breaking (0.x minor). **Affects:** any code written against `ToolUp.AI.Wire.JsonValue` — provider
 wire mappers, connector mappers, tests that build or match AI wire JSON. Nothing that only uses the remoting
 `ToolUp.Remoting.Json` names changes.

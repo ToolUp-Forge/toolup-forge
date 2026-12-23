@@ -1,5 +1,7 @@
 # Phase 1069 — the client shell's measured defects
 
+> **Valid as of SDK 0.37.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Class:** additive for a deployment that composes the shell as documented; one member removal
 (`Toolup.UIToolkit.Layout.UserButton`, below). Nothing else changes for a consumer that does not author its own
 `MessageCatalog`.
@@ -82,7 +84,7 @@ ToolUp.AI's `AIClientConfig` does this.
 
 ## Verification
 
-- The Fable pack (`dotnet run --project Build.fsproj -- VerifyFable`) runs `ShellUpdateEffectsTests` and the
+- The Fable pack (`dotnet run --project Build.fsproj -- VerifyClientTier`) runs `ShellUpdateEffectsTests` and the
   boot-source table cases in `BootDegradationTests`.
 - The Platform pack's localisation gate and client-toolkit theming contract pin the composed-string sweep, the
   one fallback locale and the absence of `@clerk/` from `src/ToolUp.Platform.Client`.

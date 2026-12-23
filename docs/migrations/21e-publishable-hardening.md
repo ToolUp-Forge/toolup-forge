@@ -1,5 +1,7 @@
 # Phase 21e — Publishable Forms hardening (consumer migration)
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** Three defence-in-depth tightenings on the publishable-forms public surface shipped by [Phase 21b](21b-publishable-surveys-share-link-tokens-for-forms.md):
 
 1. **H2 — mode-aware validator severity.** `PublishableFormConfigValidator` now emits **`Error`** (boot fails) in persistent-data modes (`Individual` / `Team` / `MultiTeam`) when a `Publishable` schema is registered without `ShareTokenStore` / `PublicBaseUrl`. `Anonymous` / `AuthenticatedEphemeral` preserve the prior `Warning`. The new escape hatch `ServerConfig.AcceptUnsignedPublishable = true` (env `TOOLUP_ACCEPT_UNSIGNED_PUBLISHABLE=1`) downgrades persistent-mode `Error` back to `Warning` for staging-shape-in-production-mode.

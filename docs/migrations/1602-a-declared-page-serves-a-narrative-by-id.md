@@ -1,5 +1,7 @@
 # Migration — Phase 1602: a declared page serves a narrative by its stored id
 
+> **Valid as of SDK 0.51.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking in source. `ServedNarrative.Capture` changes type from `string option` to
 `NarrativeCapture option`, so a record literal that sets it no longer compiles. Added: the union
 `NarrativeCapture` (`ByAddress` / `ById`), `NarrativeCapture.name`, and the reads

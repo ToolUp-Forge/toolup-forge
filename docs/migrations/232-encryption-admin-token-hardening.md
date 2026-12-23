@@ -1,5 +1,7 @@
 # Migration — Phase 232: Encryption admin-token hardening
 
+> **Valid as of SDK 0.7.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changed** (the `POST /api/_platform/encryption/destroy-scope-key/{scopeId}` endpoint):
 
 1. **Uniform 403 on every non-admin failure.** Previously a missing

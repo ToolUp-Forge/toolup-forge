@@ -1,5 +1,7 @@
 # Migration — Phase 212 SEO / structured-data conformance lint (CI)
 
+> **Valid as of SDK 0.22.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** test-only. No shipping source, no package metadata, and no public API changed; every `ToolUp.PublicRendering` output is byte-for-byte what it was (GP 13). **No consumer action is required to upgrade** — the value here is a gate that now catches a class of regression the suite could not see before, plus a reusable rule set a consumer can point at its own rendered pages.
 
 ## Why

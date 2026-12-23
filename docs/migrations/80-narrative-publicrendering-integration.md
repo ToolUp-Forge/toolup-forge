@@ -1,5 +1,7 @@
 # Phase 80 — Narrative ⊕ PublicRendering integration
 
+> **Valid as of SDK 0.4.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** Shipped.
 **Scope:** Schema-breaking extension to the Narrative package; new `ContentBody.Narrative` variant in PublicRendering; new layout / prerender / structured-data / RSS helpers; new Atom renderer.
 

@@ -12,6 +12,7 @@ let private registeredTests =
         MediaLibraryTests.tests
         MediaLibraryTests.phase971Tests
         FFmpegRunTests.tests
+        MediaEdgeCacheTests.tests
     ]
 
 /// Phase 722 - the registered list plus the guard that makes an

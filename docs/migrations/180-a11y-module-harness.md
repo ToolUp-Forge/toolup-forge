@@ -1,5 +1,7 @@
 # Migration — Phase 180: accessibility assertions in the module testing harness
 
+> **Valid as of SDK 0.11.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, test-package-only. New surface in `ToolUp.Platform.Testing`; no shipped runtime
 code path, no change to any existing API. A deployment is byte-for-byte unchanged (GP 11 / GP 13).
 **No consumer action is required** — the assertions do nothing until a test calls them.

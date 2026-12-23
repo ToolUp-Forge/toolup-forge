@@ -1,5 +1,7 @@
 # Migration — Phase 1626: `Fuaran.DB` 0.7.0 and `Fuaran.Facts` 0.4.1
 
+> **Valid as of SDK 0.50.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking for a consumer, through the `Fuaran.DB` dependency floor crossing a `0.x` minor (`0.6.0` →
 `0.7.0`): the policy admits less, and two closed unions gain a case. Forge's own public `ToolUp.*` surface does not
 move, and no forge code path changes behaviour (see [What forge itself does](#what-forge-itself-does)).

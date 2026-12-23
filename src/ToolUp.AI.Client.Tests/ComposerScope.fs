@@ -109,15 +109,16 @@ let RunMs = 480
 let shellModel0 () : Client.Model = {
     ActiveModuleId = ModuleId
     ActivePageRoute = None
-    Hosts =
-        Map.ofList [
-            ModuleId,
-            ({
-                State = box { Count = 0 }
-                Generation = 0
-            }
-            : ModuleHost)
-        ]
+    Children = {
+        Slots =
+            Map.ofList [
+                ModuleId,
+                {
+                    Incarnation = 1
+                    Status = ChildStatus.Ready(box { Count = 0 })
+                }
+            ]
+    }
     AccessibleModules = None
     ShowAllModules = false
     ModuleConfigs = Map.empty
@@ -268,7 +269,7 @@ let run (route: Route) (report: Run -> unit) : unit =
         let store = ModelStore<Client.Model, ElementView<Client.Msg>>()
 
         let messages = [|
-            Client.ModuleMsg(ModuleId, box Increment)
+            Client.ModuleMsg(Composition.toIncarnation ModuleId 1 (box Increment))
             Client.CommandPaletteOpened
             Client.CommandPaletteDismissed
         |]
@@ -287,7 +288,7 @@ let run (route: Route) (report: Run -> unit) : unit =
     | Route.ComposerWholeTree
     | Route.ComposerStore ->
         let messages = [|
-            AIClientConfig.ShellMsg(Client.ModuleMsg(ModuleId, box Increment))
+            AIClientConfig.ShellMsg(Client.ModuleMsg(Composition.toIncarnation ModuleId 1 (box Increment)))
             AIClientConfig.ShellMsg Client.CommandPaletteOpened
             AIClientConfig.SidePanelMsg AIClientConfig.Toggle
         |]

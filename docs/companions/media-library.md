@@ -65,7 +65,7 @@ A browser `<video src="/api/media/stream/{id}">` seeks correctly because
 the server answers each scrub with a `206` for the requested byte window.
 The pure decision logic is `ByteRange.parse` (unit-tested across the full
 `206` / `416` matrix in
-[`MediaLibraryTests`](../../src/ToolUp.Platform.Tests/InProcess/MediaLibraryTests.fs)).
+[`MediaLibraryTests`](../../src/Media/ToolUp.Media.Tests/MediaLibraryTests.fs)).
 
 ### Scope-signed expiring URLs (GP 4)
 
@@ -672,4 +672,4 @@ emissions flow rather than being dropped as unregistered.
 - [`471-gated-hls.md`](../migrations/471-gated-hls.md) — AES-128 segments + the scope-gated key endpoint.
 - [`455-iblobstorage-ranged-read.md`](../migrations/455-iblobstorage-ranged-read.md) — the storage-seam member range serving is built on.
 - [`narrative-elements.md`](../platform/narrative-elements.md) — the `Video` / `Audio` blocks media serves into.
-- [`IMediaLibraryContract`](../../src/ToolUp.Platform.Tests/Contracts/IMediaLibraryContract.fs) — the conformance pack any implementation can validate against.
+- [`IMediaLibraryContract`](../../src/Media/ToolUp.Media.Tests/Contracts/IMediaLibraryContract.fs) — the conformance pack any implementation can validate against.

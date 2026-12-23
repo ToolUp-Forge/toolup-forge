@@ -1,5 +1,7 @@
 # 874 — Audit events are an open registry; Core stops naming its companions
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## What changes
 
 | Surface | Before | After |

@@ -1,5 +1,7 @@
 # Migration — Phase 112: scope-isolated server-driven live-session host
 
+> **Valid as of SDK 0.5.20.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, opt-in. A pipeline that never calls `LiveSessionsCompose.withLiveSessions` mounts no endpoint, registers no service, and allocates nothing (GP 11 / GP 13).
 
 ## What changes

@@ -1,5 +1,7 @@
 # Migration — Phase 70: Multi-platform AI provider + Platform-Admin-managed key store
 
+> **Valid as of SDK 0.4.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Shape:** Breaking SDK contract change to `IAIProviderFactory` + `AIPlatformProvider` + `AISettingsApi`. Additive new substrate `IPlatformAIKeyStore` + `PlatformAIKeysApi`. Single-platform-provider deployments preserve byte-identical runtime behaviour after the composition-root edit.
 
 ## What changes

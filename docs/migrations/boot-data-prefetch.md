@@ -1,5 +1,7 @@
 # Boot-time data prefetch
 
+> **Valid as of SDK 0.6.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Forge change:** `feat(client): prefetch the data snapshot at boot` (`6e167d7`).
 
 ## What changes

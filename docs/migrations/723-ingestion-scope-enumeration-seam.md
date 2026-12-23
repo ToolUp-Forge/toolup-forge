@@ -1,5 +1,7 @@
 # Migration — Phase 723: ingestion scope-enumeration seam + async enqueue adoption
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive. Two new opt-in surfaces plus one internal convergence. **No consumer action is required to upgrade** — a deployment that composes neither the enumerator nor a recovery sweep is byte-for-byte unchanged (GP 11 / GP 13).
 
 ## What changes

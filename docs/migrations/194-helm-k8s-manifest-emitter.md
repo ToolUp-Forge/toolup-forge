@@ -1,5 +1,7 @@
 # Phase 194 — `toolup k8s emit` (Helm / Kubernetes manifest emitter)
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Class: additive.** No existing type, member, default or emitted artefact changed. A deployment
 that never runs the new command is byte-for-byte unchanged (GP 13), and nothing this phase adds is
 loaded at runtime — the emitter is build-time only.

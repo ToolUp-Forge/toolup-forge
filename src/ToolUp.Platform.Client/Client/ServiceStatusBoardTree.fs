@@ -20,27 +20,22 @@ open ToolUp.Platform
 open ServiceStatusBoardUI
 open KeepScoped
 
-let private badge (id: string) (variant: BadgeVariant) (label: string) : Node<'Msg> =
-    Fuaran.badge id {
-        Label = Nodes.literal label
-        Variant = variant
-    }
-
 let private severityBadge (id: string) (msgs: ServiceStatusBoardMessages) (summary: SectionSummary) =
     if summary.Disabled then
-        badge id BadgeVariant.Neutral msgs.SeverityDisabled
+        Nodes.badge id ToneVariant.Subdued msgs.SeverityDisabled
     else
         match summary.Severity with
-        | StatusSeverity.Ok -> badge id BadgeVariant.Success msgs.SeverityOk
-        | StatusSeverity.Warn -> badge id BadgeVariant.Warning msgs.SeverityWarn
-        | StatusSeverity.Error -> badge id BadgeVariant.Critical msgs.SeverityError
+        | StatusSeverity.Ok -> Nodes.badge id ToneVariant.Success msgs.SeverityOk
+        | StatusSeverity.Warn -> Nodes.badge id ToneVariant.Warning msgs.SeverityWarn
+        | StatusSeverity.Error -> Nodes.badge id ToneVariant.Critical msgs.SeverityError
 
 let private overallBadge (msgs: ServiceStatusBoardMessages) (overall: OverallStatus) =
     match overall with
-    | AllOk -> badge "status-overall" BadgeVariant.Success msgs.AllSystemsOk
-    | DegradedBy sections -> badge "status-overall" BadgeVariant.Warning (msgs.DegradedBy(String.concat ", " sections))
+    | AllOk -> Nodes.badge "status-overall" ToneVariant.Success msgs.AllSystemsOk
+    | DegradedBy sections ->
+        Nodes.badge "status-overall" ToneVariant.Warning (msgs.DegradedBy(String.concat ", " sections))
     | UnhealthyBy sections ->
-        badge "status-overall" BadgeVariant.Critical (msgs.UnhealthyBy(String.concat ", " sections))
+        Nodes.badge "status-overall" ToneVariant.Critical (msgs.UnhealthyBy(String.concat ", " sections))
 
 /// Two children on one line: the first takes the width, the second sits at
 /// the right edge.
@@ -83,20 +78,20 @@ let private panel (context: PanelContext) : Node<Msg> =
 
     Fuaran.box id {
         Defaults.box with
-            Role = BoxRole.Card
+            Role = BoxRole.Section
             Children = [
                 split
                     (Nodes.Ids.child id "head")
                     (Nodes.Actions.button
                         (Nodes.Ids.child id "toggle")
-                        ButtonVariant.Tertiary
+                        Fuaran.tertiaryButton
                         context.Section
                         false
                         (ToggleCollapsed context.Section)
                      |> Node.withExtraAttribute "aria-expanded" (if context.Collapsed then "false" else "true"))
                     (Nodes.Actions.button
                         (Nodes.Ids.child id "refresh")
-                        ButtonVariant.Secondary
+                        Fuaran.secondaryButton
                         (if context.Refreshing then msgs.Refreshing else msgs.Refresh)
                         context.Refreshing
                         (RefreshSection context.Section))
@@ -121,6 +116,7 @@ let private panel (context: PanelContext) : Node<Msg> =
                     ]
             ]
     }
+    |> Nodes.Panel.asCard
 
 /// One kept panel per section, in the board's order.
 let private panels: (string * One<PanelContext, Msg>) list = [
@@ -145,7 +141,7 @@ let tree (msgs: ServiceStatusBoardMessages) (model: Model) : Node<Msg> =
             ])
             (Nodes.Actions.button
                 "status-refresh-all"
-                ButtonVariant.Secondary
+                Fuaran.secondaryButton
                 (if loading then msgs.Refreshing else msgs.RefreshAll)
                 loading
                 RefreshAll)
@@ -157,12 +153,12 @@ let tree (msgs: ServiceStatusBoardMessages) (model: Model) : Node<Msg> =
             Fuaran.callout "status-failed" {
                 Defaults.callout with
                     Body = Nodes.literal error
-                    Tone = ToneVariant.Critical
             }
+            |> Node.withTone ToneVariant.Critical
         | Remote.Loaded snap ->
             Fuaran.box "status-overall-line" {
                 Defaults.box with
-                    Role = BoxRole.Card
+                    Role = BoxRole.Section
                     Children = [
                         split
                             "status-overall-split"
@@ -170,6 +166,7 @@ let tree (msgs: ServiceStatusBoardMessages) (model: Model) : Node<Msg> =
                             (Nodes.text "status-generated" (msgs.GeneratedAt(universal snap.GeneratedAt)))
                     ]
             }
+            |> Nodes.Panel.asCard
 
             Nodes.Layout.column "status-sections" [
                 for section, kept in panels do

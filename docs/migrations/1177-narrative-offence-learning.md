@@ -1,5 +1,7 @@
 # Phase 1177 — a grounded run learns from refusals that recur
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A deployment can now compose a learning loop over its grounded narratives. After
 every run, each claim the grounding gate refused is recorded with its class. When a class recurs on
 3 of the last 5 runs under one wording version, the run's own provider drafts ONE sentence to add to

@@ -1,5 +1,7 @@
 # Phase 6j.B — Tier-3 fast-path triage (consumer migration)
 
+> **Valid as of SDK 0.20.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** Three things, and only the first is breaking.
 
 1. `AIProviderCapabilities` gains two fields — `SupportsTriage: bool` and `TriageModelId: string option`. **Every construction site of that record must add them.** In-tree providers and test doubles are updated by this phase; an out-of-tree `IAIProvider` implementation that builds a capabilities record will stop compiling until it does the same.

@@ -1,4 +1,4 @@
-# SendGrid transactional notification sink (Phase 6f)
+# SendGrid transactional notification sink
 
 Email backend over the [SendGrid v3 REST API](https://docs.sendgrid.com/api-reference/mail-send/mail-send).
 Implements `INotificationSink`. Pure HTTP — no SendGrid NuGet SDK
@@ -8,8 +8,10 @@ pattern).
 
 ## Activation
 
+`SendGridSettings.fromEnv ()` reads these; the composition root still
+chooses the sink with `ServerApp.withTransactionalSink`.
+
 ```bash
-TOOLUP_TRANSACTIONAL_EMAIL=sendgrid
 TOOLUP_SENDGRID_FROM=noreply@example.com
 TOOLUP_SENDGRID_FROM_NAME=ExampleCo  # optional
 ```
@@ -29,6 +31,28 @@ let sendGridSink =
 ServerApp.empty
 |> ServerApp.withStorage blobStorage
 |> ServerApp.withTransactionalSink sendGridSink
+|> ServerApp.run
+```
+
+## Starting before mail is set up
+
+`SendGridSettings.fromEnv ()` throws when `TOOLUP_SENDGRID_FROM` is
+unset. A host that may start before its deployment has set up mail
+reads `SendGridSetup.fromEnv ()` instead: with none of the
+`TOOLUP_SENDGRID_*` variables set it is `Unconfigured`, the host starts,
+the sink refuses every email as `PermanentFailure` naming
+`TOOLUP_SENDGRID_FROM` (recorded as `NotificationDeliveryFailed`, never
+as sent), the health probe reports `Degraded` and the start-up check is
+one warning line. Another of them set without the sender raises at
+start, naming it.
+
+```fsharp skip=fragment
+let setup = SendGridSetup.fromEnv ()
+
+ServerApp.empty
+|> ServerApp.withTransactionalSink (SendGridNotificationSink.ofSetup addressBook secretStore setup (Some logger))
+|> ServerApp.withHealthCheck (SendGridHealth.ofSetup secretStore setup)
+|> ServerApp.withConfigValidator (SendGridValidator.ofSetup setup)
 |> ServerApp.run
 ```
 

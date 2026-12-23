@@ -1,5 +1,7 @@
 # Migration — OIDC secondary-flow ("Sign up") affordance
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 `OidcAppConfig` and `OidcUIConfig` each gain `SecondaryFlow: OidcSecondaryFlow option` — an optional second button on the sign-in screen that starts the same OIDC sign-in with extra authorize-request parameters.
 
 **Default behaviour is unchanged (GP 11).** `SecondaryFlow = None` renders the single-button sign-in screen exactly as before: no element is hidden, none is emitted. Every `OidcPresets.*` constructor, `OidcAppConfig.create`, `OidcUIConfig.defaults` and every companion projection supplies `None`. An existing deployment that upgrades and changes nothing is byte-for-byte identical.

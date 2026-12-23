@@ -1,5 +1,7 @@
 # Phase 62 — Premium-claim recognition (consumer migration)
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** SDK ships the anonymous-first premium model: `IUserClaims` server-side seam (`GetPremiumStatus / ListPremiumUsers / GrantPremium / RevokePremium`) + `NoOpUserClaims` default + `PremiumGate` server-side guard helpers (`requirePremium` / `ifPremium`) + `usePremium` Feliz hook + `/api/_platform/users/{userId}/premium` operator grant/revoke endpoints + `/api/_platform/users/me/premium-status` open read endpoint + `PremiumGranted / PremiumRevoked` audit cases + `FeatureFlagSourceRegistry` with a `PremiumOnly` source consumed by `FlagEvaluator.createWithSources` + `IUserClaimsContract` portable test pack.
 
 Conceptual overview lives in [`docs/platform/premium.md`](../platform/premium.md); this file is the consumer-side migration checklist.

@@ -70,7 +70,7 @@ let private resolveTeamStore (ctx: HttpContext) =
     | :? ITeamStore as ts -> Some ts
     | _ -> None
 
-/// Phase 549 — the directory companion backing the opt-in existence
+/// The directory companion backing the opt-in existence
 /// proof on the direct-add membership paths. `None` for every
 /// deployment that composes no `IUserDirectory`, which is the default
 /// and costs nothing: the proof gate is only consulted under
@@ -94,11 +94,11 @@ let private resolvePrincipal (ctx: HttpContext) =
     AccessContext.ofItems ctx.Items
     |> Option.defaultWith (fun () -> AccessContext.unresolved "PlatformApiHandler")
 
-/// Fire-and-forget audit emission. Phase 9 — audit events for team
+/// Fire-and-forget audit emission. Audit events for team
 /// CRUD / permission changes are emitted from the handler (not from
 /// the store) because the actor's `userId` lives in the request
 /// context. Emission failures never cascade: the write is started
-/// through `Background.startAudit` (Phase 1026), so a failing sink is a
+/// through `Background.startAudit`, so a failing sink is a
 /// Warning naming the write and never fails a primary state change or
 /// the host. The warning is built from `ctx` while the request is live.
 let private recordAudit (ctx: HttpContext) (auditLog: IAuditLog) : string -> AuditEvent -> unit =
@@ -114,27 +114,108 @@ let private recordAudit (ctx: HttpContext) (auditLog: IAuditLog) : string -> Aud
         with ex ->
             warn what ex
 
+/// The typed APIs a composition serves, as the fluent root composed them:
+/// each module's `ServerModule.withGuardedApi` route types and the APIs its
+/// described application-level handlers serve (`DescribedHandler`), by route
+/// type name, and whether any route handler the composition cannot read is
+/// mounted (a module's `withHandlers`, or an extension handler or `Routes`
+/// contribution appended without a description), which could serve any
+/// route. Registered in DI by
+/// `ServerApp`; a composition built without it registers none, and the answer
+/// is then "not known".
+type internal ServedModuleApis = {
+    /// Each module's name, with the route type names its guarded APIs serve.
+    ByModule: (string * string list) list
+    /// The route type names of the APIs the composition's own described
+    /// application-level handlers serve (a tier's APIs), which no module
+    /// guard gates.
+    AppApis: string list
+    /// Whether a handler the composition cannot read is mounted.
+    Opaque: bool
+}
+
+module internal ServedModuleApis =
+    /// What the composition registered as served, from the request's
+    /// container, or `None` where nothing was registered.
+    let tryResolve (ctx: HttpContext) : ServedModuleApis option =
+        match ctx.RequestServices.GetService(typeof<ServedModuleApis>) with
+        | :? ServedModuleApis as served -> Some served
+        | _ -> None
+
+    /// What a caller learns: the APIs of the modules whose route guard admits
+    /// it (`admits`, the guard's own predicate) and the application-level
+    /// APIs, or `None` ("not known") where an opaque handler could serve a
+    /// route too.
+    let answerFor (admits: string -> bool) (served: ServedModuleApis) : string list option =
+        if served.Opaque then
+            None
+        else
+            (served.ByModule
+             |> List.filter (fun (moduleName, _) -> admits moduleName)
+             |> List.collect snd)
+            @ served.AppApis
+            |> List.distinct
+            |> Some
+
+    /// Whether the composition serves the API whose route type name is
+    /// `apiName` through a handler of its own, as any caller may learn it:
+    /// `Some true` where a described application-level handler serves it,
+    /// `Some false` where nothing the composition mounts does, and `None`
+    /// ("not known") where an opaque handler could serve it, or a module serves
+    /// it (which only a caller that module admits may learn).
+    let serves (apiName: string) (served: ServedModuleApis) : bool option =
+        if served.Opaque || served.ByModule |> List.exists (snd >> List.contains apiName) then
+            None
+        else
+            Some(List.contains apiName served.AppApis)
+
+    /// Whether the composition that registered `served` serves the presence
+    /// API (`IPresenceApi`): `Some true` where the platform mounts it
+    /// (`platformMounted`), otherwise `serves` over the composition's own
+    /// handlers, and `None` where no composition registered what it serves.
+    let presence (platformMounted: bool) (served: ServedModuleApis option) : bool option =
+        if platformMounted then
+            Some true
+        else
+            served |> Option.bind (serves typeof<IPresenceApi>.Name)
+
 // ─── PlatformInfoApi — mode + auth posture (1 method) ───────────────
 
-/// Build the `PlatformInfoApi` handler. Stateless; only reads
-/// `ServerConfig` and the composition's file-API mount decision.
+/// Build the `PlatformInfoApi` handler. Stateless; reads `ServerConfig`,
+/// the composition's mount decisions and what it registered that it serves
+/// (`ServedModuleApis`).
 /// Always-on; no auth gating because the client shell needs this before
-/// it can decide whether to render a login affordance.
+/// it can decide whether to render a login affordance. Nothing it answers
+/// depends on the caller.
 ///
 /// `fileManagementMounted` is the SAME answer the route composition used
-/// to decide whether to mount `FileManagementApi` (Phase 1046 —
-/// `BuildRouteHandlers.fileManagementMounted`), passed in rather than
+/// to decide whether to mount `FileManagementApi`
+/// (`BuildRouteHandlers.fileManagementMounted`), passed in rather than
 /// re-derived so the advertisement cannot disagree with the mount.
-let platformInfoApiHandler (config: ServerConfig) (fileManagementMounted: bool) =
-    makeApi (fun (_: HttpContext) -> {
-        GetPlatformInfo =
-            fun () -> async {
-                return {
-                    RequiresAuth = DeploymentConfig.requiresAnyAuth config
-                    FileManagementMounted = fileManagementMounted
+/// `notificationsMounted` is the stream's answer, and `presenceMounted` the
+/// presence API's, on the same terms (`BuildRouteHandlers.notificationsMounted`,
+/// `BuildRouteHandlers.presenceMounted`).
+let platformInfoApiHandler
+    (config: ServerConfig)
+    (fileManagementMounted: bool)
+    (notificationsMounted: bool)
+    (presenceMounted: bool)
+    =
+    makeApi (fun (ctx: HttpContext) ->
+        let presenceServed =
+            ServedModuleApis.presence presenceMounted (ServedModuleApis.tryResolve ctx)
+
+        {
+            GetPlatformInfo =
+                fun () -> async {
+                    return {
+                        RequiresAuth = DeploymentConfig.requiresAnyAuth config
+                        FileManagementMounted = fileManagementMounted
+                        NotificationsMounted = notificationsMounted
+                        PresenceServed = presenceServed
+                    }
                 }
-            }
-    })
+        })
 
 // ─── TeamApi — team CRUD + membership + admin lifecycle (14 methods) ─
 
@@ -144,7 +225,7 @@ let platformInfoApiHandler (config: ServerConfig) (fileManagementMounted: bool) 
 /// modes). Owner/Admin gating happens inside the methods that mutate
 /// membership.
 ///
-/// Phase 5f — `CreateTeam` consults `ServerConfig.TeamCreationPolicy`:
+/// `CreateTeam` consults `ServerConfig.TeamCreationPolicy`:
 /// under the secure-by-default `PlatformAdminOnly`, non-admin callers
 /// receive `Error "Team creation requires Platform Admin"` and the
 /// refusal is recorded as `TeamCreationDenied` under the `_platform`
@@ -172,10 +253,9 @@ let teamApi (config: ServerConfig) (ctx: HttpContext) : TeamApi =
         | AnyAuthenticatedUser -> true
         | PlatformAdminOnly -> AccessContext.canModifyPlatformConfig principal
 
-    // ── Phase 549 — directory existence proof for direct adds ───────
+    // ── Directory existence proof for direct adds ───────────────────
     //
-    // The check Phase 131's seam comment reserved a place for, now
-    // shipped as an opt-in. Under `RequireDirectoryProof` a supplied
+    // An opt-in. Under `RequireDirectoryProof` a supplied
     // principal id is resolved against the composed `IUserDirectory`
     // before any membership row is written; an id the directory does
     // not recognise is refused, naming the id and the requirement.
@@ -255,7 +335,7 @@ let teamApi (config: ServerConfig) (ctx: HttpContext) : TeamApi =
     // difference is whose user id ends up on the membership row +
     // the active-team pointer.
     //
-    // Phase 131 — **membership rows are admin-asserted, not identity
+    // **Membership rows are admin-asserted, not identity
     // proof.** `ownerUserId` (here) and `memberId` (in `AddTeamMember`
     // below) are caller-supplied principal ids. They are sanitised at
     // the `ITeamStore` seam (path-traversal / reserved-scope rejection
@@ -315,7 +395,7 @@ let teamApi (config: ServerConfig) (ctx: HttpContext) : TeamApi =
                     | _ -> return None
                 }
 
-                // Phase 549 — the named owner's existence proof. Gated on
+                // The named owner's existence proof. Gated on
                 // the two decisions above so a caller who was never
                 // permitted to name this owner reads "requires Platform
                 // Admin" rather than a directory refusal, and so a denied
@@ -400,7 +480,7 @@ let teamApi (config: ServerConfig) (ctx: HttpContext) : TeamApi =
                             // in the no-active-team personal scope on first
                             // sign-in.
                             if ownerUserId = userId then
-                                // Phase 1059 — best-effort like `ensureActiveTeam`
+                                // Best-effort like `ensureActiveTeam`
                                 // (the team and its Owner are already durable),
                                 // and reported through the same channel rather
                                 // than discarded.
@@ -458,7 +538,7 @@ let teamApi (config: ServerConfig) (ctx: HttpContext) : TeamApi =
 
                     match authorised with
                     | Ok() ->
-                        // Phase 549 — existence proof for the supplied
+                        // Existence proof for the supplied
                         // member id, after the role gate (an unauthorised
                         // caller learns nothing about the directory) and
                         // before the row is written.
@@ -887,7 +967,7 @@ let permissionApiHandler (_config: ServerConfig) =
                                         AffectedUserId = UserId memberId
                                         ModuleName = moduleName
                                         Permissions = permissionsToCsv permissions
-                                        // Phase 553 — the chain link is
+                                        // The chain link is
                                         // filled in by the audit log, which
                                         // is the only place that can read
                                         // the scope's current head.
@@ -984,7 +1064,7 @@ let permissionApiHandler (_config: ServerConfig) =
 
 // ─── AccessibilityApi — sidebar filter helper (1 method) ────────────
 
-/// Phase 55 pinning seam — the pure decision the `AccessibilityApi`
+/// The pinning seam — the pure decision the `AccessibilityApi`
 /// handler folds over. Extracted so the contract pack can pin the
 /// four intertwined branches (Anonymous short-circuit, platform-admin
 /// override, team-mode onboarding, default RBAC intersection) without
@@ -999,7 +1079,7 @@ let permissionApiHandler (_config: ServerConfig) =
 ///      deployment-wide mode, so a mixed-mode deployment serving both
 ///      anonymous and authenticated surfaces resolves each request on
 ///      its own subject.
-///   2. **`isPlatformAdmin` — respects team exposure (Phase 245).**
+///   2. **`isPlatformAdmin` — respects team exposure.**
 ///      Platform admins keep full *permission* visibility (the per-team
 ///      RBAC `ModulePermissions` intersection is still bypassed — an
 ///      admin sees every module they have rights to), but they now
@@ -1051,7 +1131,7 @@ let computeAccessibleModules
     {
         Managed = config.ModuleNames
         Accessible = accessible
-        // Phase 637 — resolving a profile is I/O, and this function is
+        // Resolving a profile is I/O, and this function is
         // pure by contract (it is the piece the contract pack drives
         // directly). The handler attaches the resolution with
         // `withVisibilityProfile` after awaiting it; `None` here is the
@@ -1059,10 +1139,14 @@ let computeAccessibleModules
         // final value on every deployment leaving
         // `ServerConfig.ModuleVisibility = NoModuleVisibility` (GP 11).
         VisibilityProfile = None
+        // What the composition serves is read from DI by the
+        // handler (`ServedModuleApis`); `None` is "not known", the honest
+        // value for a caller of this pure function.
+        ServedApis = None
     }
 
 /// Attach a resolved module-visibility profile to an accessible-modules
-/// response (Phase 637).
+/// response.
 ///
 /// A separate combinator rather than a parameter on
 /// `computeAccessibleModules` for two reasons: that function is pure and
@@ -1093,10 +1177,13 @@ let accessibilityApiHandler (config: ServerConfig) =
         {
             GetAccessibleModules =
                 fun () -> async {
-                    // Read the per-request AccessContext via DI — it's
-                    // already populated by ScopeResolutionMiddleware.
-                    // Fall back to an unrestricted context when DI is
-                    // bypassed (tests calling the handler directly).
+                    // Read the per-request AccessContext via DI, which
+                    // ScopeResolutionMiddleware populates. A request with no
+                    // principal (DI bypassed, or a resolution fault before
+                    // the first stamp) is answered under
+                    // `AccessContext.unresolved`, which grants no module, so
+                    // the navigation lists none, and `ServedApis` below names
+                    // none: the route guard refuses such a request.
                     let accessCtx =
                         AccessContext.tryResolve ctx.RequestServices
                         |> Option.defaultWith (fun () -> AccessContext.unresolved "PlatformApiHandler")
@@ -1119,14 +1206,13 @@ let accessibilityApiHandler (config: ServerConfig) =
                     // the platform role is the principal's.
                     let isPlatformAdmin = AccessContext.canModifyPlatformConfig accessCtx
 
-                    // Phase 637 — resolve the module-visibility profile
-                    // and carry it alongside the RBAC answer, so the
-                    // shell applies curation and accessibility from one
-                    // response (see `AccessibleModulesResponse`). Skipped
-                    // entirely on `NoModuleVisibility`, which is the
-                    // default: no store is registered, no blob is read,
-                    // and the field stays `None` — byte-for-byte the
-                    // pre-637 response (GP 11 + GP 13).
+                    // Resolve the module-visibility profile and carry it
+                    // alongside the RBAC answer, so the shell applies
+                    // curation and accessibility from one response (see
+                    // `AccessibleModulesResponse`). Skipped entirely on
+                    // `NoModuleVisibility`, which is the default: no store
+                    // is registered, no blob is read, and the field stays
+                    // `None` (GP 11 + GP 13).
                     let! visibility =
                         match config.ModuleVisibility with
                         | NoModuleVisibility -> async { return None }
@@ -1137,9 +1223,31 @@ let accessibilityApiHandler (config: ServerConfig) =
                                 ModuleVisibilityResolver.resolveFor store config.ModuleNames accessCtx
                             | _ -> async { return None }
 
-                    return
+                    let response =
                         computeAccessibleModules config accessCtx noActiveTeamInTeamMode isPlatformAdmin
                         |> withVisibilityProfile visibility
+
+                    // The module APIs this caller may use. A
+                    // signed-out caller of a deployment that requires sign-in
+                    // learns none; nor does any caller of a composition that
+                    // registered no answer.
+                    let servedApis =
+                        if DeploymentConfig.requiresAnyAuth config && AccessContext.isAnonymous accessCtx then
+                            None
+                        else
+                            // The route guard's own predicate, on the principal
+                            // the guard reads: navigation exposure is not an
+                            // authorization boundary, so it does not filter.
+                            let admits moduleName =
+                                AccessContext.canAccessModule moduleName accessCtx
+
+                            ServedModuleApis.tryResolve ctx
+                            |> Option.bind (ServedModuleApis.answerFor admits)
+
+                    return {
+                        response with
+                            ServedApis = servedApis
+                    }
                 }
         })
 
@@ -1152,13 +1260,13 @@ let dataCatalogApiHandler (_config: ServerConfig) =
     makeApi (fun (ctx: HttpContext) -> {
         GetDataCatalog =
             fun () -> async {
-                // Phase 7a. Resolves the catalog from DI per request
+                // Resolves the catalog from DI per request
                 // (rather than capturing it in a closure) so a
                 // `ComposeExtensions.ServiceConfig` could swap in a
                 // richer implementation without touching this handler.
                 let catalog = ctx.RequestServices.GetService(typeof<IDataCatalog>) :?> IDataCatalog
 
-                // Per-team availability gate (Phase 245 tri-state). A data
+                // Per-team availability gate (the tri-state exposure). A data
                 // type whose every producing module is `Unavailable` for the
                 // caller's team is dropped from the catalog, so the
                 // mapping-aware Data Manager never offers it as a target.

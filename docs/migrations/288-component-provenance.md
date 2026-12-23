@@ -1,5 +1,7 @@
 # Phase 288 — component provenance in the manifest (`ComponentProvenance`) (consumer migration)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A new read-only accessor `ComponentProvenance.forApp : ServerApp -> Map<ComponentId,
 ComponentProvenance>` records, per Phase 279 `ComponentId`, **which package / assembly + version** a
 composed companion came from. It reuses the assembly-metadata introspection the Phase 9q

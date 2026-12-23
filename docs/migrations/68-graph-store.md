@@ -1,5 +1,7 @@
 # Phase 68 — Graph store substrate (`IGraphStore`) (consumer migration)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A new graph-data substrate ships: the `IGraphStore`
 interface (`ToolUp.Graph.Core`) plus a zero-dependency in-memory default
 (`ToolUp.Graph.InMemory`). `ServerConfig` gains a `GraphStore:

@@ -1,5 +1,7 @@
 # Phase 188 — Field-classification egress / DLP gate
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive. Zero action required for an existing deployment — the
 default policy is permissive, so boot path and wire are byte-for-byte
 unchanged until a deployment opts in.

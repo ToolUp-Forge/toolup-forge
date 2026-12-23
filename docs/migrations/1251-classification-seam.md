@@ -1,5 +1,7 @@
 # Phase 1251 — field classification is a seam
 
+> **Valid as of SDK 0.41.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A module declares its classifications and forge gates them. Until now a `FieldClassification` list
 governed nothing unless a host built an egress gate by hand and called it, and no door in forge called one. Now the
 compose chain registers `IFieldClassifier`, `IEgressGate` and `ModuleClassificationRegistry`, and the doors to a model

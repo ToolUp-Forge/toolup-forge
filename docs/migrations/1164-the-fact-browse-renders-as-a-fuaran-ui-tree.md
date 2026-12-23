@@ -1,5 +1,7 @@
 # The fact browse renders as a Fuaran-UI tree
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** the 0.43.0 draft. `ToolUp.Facts.Client` only; no public signature changes.
 
 **Affected:** a deployment that composes the fact browse (`FactBrowseView.create` or `appendFactBrowseModule`). The

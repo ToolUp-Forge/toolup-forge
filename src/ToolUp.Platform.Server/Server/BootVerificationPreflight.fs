@@ -1460,6 +1460,12 @@ module BootVerificationPreflight =
     let verify (options: BootVerificationOptions) (observed: CompositionManifest) : Async<BootVerificationVerdict> =
         verifyWithRetirement options None observed
 
+    let private levelProvenanceLabel =
+        function
+        | VerificationLevelProvenance.DeclaredByRecord -> "declared"
+        | VerificationLevelProvenance.InferredFromSchema _ -> "inferred"
+        | VerificationLevelProvenance.ObservedByAttestor _ -> "observed"
+
     /// Record a verdict through the audit seam.
     ///
     /// Emitted as an ordinary `AuditEvent`, so whichever sinks the
@@ -1475,6 +1481,12 @@ module BootVerificationPreflight =
             RefusedStart = result.RefusedStart
             Findings = BootVerificationVerdict.findings result.Verdict
             Summary = BootVerificationVerdict.describe result.Verdict
+            Level =
+                result.Level
+                |> Option.map (fun reading -> VerificationLevel.label reading.Level)
+            LevelProvenance =
+                result.Level
+                |> Option.map (fun reading -> levelProvenanceLabel reading.Provenance)
             OccurredAt = DateTimeOffset.UtcNow
         }
 
@@ -1552,6 +1564,23 @@ module BootVerificationPreflight =
         (observed: CompositionManifest)
         : Async<Result<BootVerificationResult, BootVerificationResult>> =
         runWithRetirement options None observed
+
+    /// Whether a host whose composition declares a signed start
+    /// may start with no sealed deploy record. `Ok` only where
+    /// `TOOLUP_ACCEPT_UNSEALED_START` is true and the run is a local loopback
+    /// run (`ServerBinding.notLocalLoopback` is empty); otherwise the reason,
+    /// naming the setting. Where it is `Ok`, the evaluator runs the check
+    /// under the standard profile and log-and-serve, and the verdict stays
+    /// `unsealed` in the audit row and the verification report. It answers
+    /// only for a run given no record: a run given one runs the whole
+    /// declared check, whatever this says. It sees only `config`, never the
+    /// listener's resolved addresses (`ASPNETCORE_URLS`, `DOTNET_URLS`, a
+    /// `urls` setting, `Kestrel:Endpoints`): the `unsealed-start` start-up
+    /// check judges those, and refuses the start before anything serves. So
+    /// an evaluator never serves on this answer alone; it composes the host,
+    /// whose start-up check runs, and serves only a host that started.
+    let mayStartUnsealed (config: ServerConfig) : Result<unit, string> =
+        ServerBinding.unsealedStart (ServerBinding.unsealedStartSet ()) (ServerBinding.notLocalLoopback config)
 
 // ─── The verified composition profile ────────────────────────────────
 

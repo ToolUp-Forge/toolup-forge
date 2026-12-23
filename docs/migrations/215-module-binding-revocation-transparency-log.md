@@ -1,5 +1,7 @@
 # Phase 215 — module-binding revocation list + transparency log
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Forge commit:** _(this commit)_
 **Composes onto:** [Phase 165](165-module-binding-verifier.md) (the verifier) +
 [Phase 166](166-module-binding-manifest-deploy-time-stamp.md) (the stamp manifest) +

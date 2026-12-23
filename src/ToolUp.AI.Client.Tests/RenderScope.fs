@@ -40,6 +40,7 @@ module ToolUp.AI.Client.Tests.RenderScope
 open Fable.Core
 open Fable.Core.JsInterop
 open Feliz
+open Fuaran.MVU
 open Fuaran.MVU.React
 open ToolUp.Platform
 
@@ -211,15 +212,16 @@ let run (sliced: bool) (report: ScopeRun -> unit) : unit =
     let model0: Client.Model = {
         ActiveModuleId = ModuleId
         ActivePageRoute = None
-        Hosts =
-            Map.ofList [
-                ModuleId,
-                ({
-                    State = box { Count = 0 }
-                    Generation = 0
-                }
-                : ModuleHost)
-            ]
+        Children = {
+            Slots =
+                Map.ofList [
+                    ModuleId,
+                    {
+                        Incarnation = 1
+                        Status = ChildStatus.Ready(box { Count = 0 })
+                    }
+                ]
+        }
         AccessibleModules = None
         ShowAllModules = false
         ModuleConfigs = Map.empty
@@ -280,7 +282,7 @@ let run (sliced: bool) (report: ScopeRun -> unit) : unit =
     after
         (fun () ->
             let mounted = counts ()
-            dispatch.Value(Client.ModuleMsg(ModuleId, box Increment))
+            dispatch.Value(Client.ModuleMsg(Composition.toIncarnation ModuleId 1 (box Increment)))
 
             after
                 (fun () ->

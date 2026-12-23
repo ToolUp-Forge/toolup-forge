@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <PackageId>ToolUp.KnowledgeStores.Postgres</PackageId>
+    <AssemblyName>ToolUp.KnowledgeStores.Postgres</AssemblyName>
+    <Description>PostgreSQL knowledge chunk store for ToolUp.RAG. One table holds each chunk's text, its half-precision embedding and its full-text vector, so the dense leg, the keyword leg and the citation join against the fact table are answered from one pre-filtered snapshot. Server-only companion.</Description>
+    <PackageTags>fsharp;sdk;rag;vector-store;sparse-index;pgvector;halfvec;hybrid-search;postgresql;npgsql;provider</PackageTags>
+  </PropertyGroup>
+  <!-- GP 1: the Npgsql dependency is isolated to this companion, and it is
+       the only vendor package: the halfvec wire format is written by hand
+       (HalfvecBinaryCopy.fs), so no pgvector client package is referenced.
+       GP 2: PostgreSQL and pgvector are OSS and Npgsql is PostgreSQL-licensed,
+       so there is no paid default. -->
+  <ItemGroup>
+    <Compile Include="HalfvecBinaryCopy.fs" />
+    <Compile Include="KnowledgeStoreSchema.fs" />
+    <Compile Include="PostgresKnowledgeChunkStore.fs" />
+    <Compile Include="PostgresKnowledgeCatalogStore.fs" />
+    <Compile Include="PostgresNarrativeStore.fs" />
+    <Compile Include="PostgresIngestionQueueStore.fs" />
+    <Compile Include="PostgresEmbeddingCache.fs" />
+    <Compile Include="KnowledgeStoresCompose.fs" />
+    <Compile Include="KnowledgeStoreMigration.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\ToolUp.Platform.Core\ToolUp.Platform.Core.fsproj" />
+    <ProjectReference Include="..\..\ToolUp.Platform.Server\ToolUp.Platform.Server.fsproj" />
+    <ProjectReference Include="..\..\ToolUp.RAG.Core\ToolUp.RAG.Core.fsproj" />
+    <ProjectReference Include="..\..\ToolUp.RAG.Server\ToolUp.RAG.Server.fsproj" />
+    <ProjectReference Include="..\..\ToolUp.KnowledgeBase.Core\ToolUp.KnowledgeBase.Core.fsproj" />
+    <ProjectReference Include="..\..\ToolUp.KnowledgeBase.Server\ToolUp.KnowledgeBase.Server.fsproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="FSharp.Core" />
+    <PackageReference Include="Npgsql" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ToolUp.KnowledgeStores.Postgres.Tests" />
+  </ItemGroup>
+</Project>

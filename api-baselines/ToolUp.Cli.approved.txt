@@ -254,6 +254,19 @@ ToolUp.Cli.K8sEmitCommand+ValidationError+Tags.UnsupportedSchemaVersion : System
 ToolUp.Cli.K8sEmitCommand+ValidationError+UnsupportedSchemaVersion (class)
 ToolUp.Cli.K8sEmitCommand+ValidationError+UnsupportedSchemaVersion.seen : System.Int32 { get }
 ToolUp.Cli.K8sEmitCommand+ValidationError+UnsupportedSchemaVersion.supported : System.Int32 { get }
+ToolUp.Cli.KbMigrateCommand (class)
+ToolUp.Cli.KbMigrateCommand.TaskName : System.String (literal)
+ToolUp.Cli.KbMigrateCommand.command : ToolUp.Cli.Dispatch+Command { get }
+ToolUp.Cli.KbMigrateCommand.defaultOptions : ToolUp.Cli.KbMigrateCommand+Options { get }
+ToolUp.Cli.KbMigrateCommand.help : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Cli.KbMigrateCommand.invocation(ToolUp.Cli.KbMigrateCommand+Options, System.String) : System.Tuple`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]]
+ToolUp.Cli.KbMigrateCommand.parse(Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Cli.KbMigrateCommand+Options, System.String]
+ToolUp.Cli.KbMigrateCommand.run(Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpFunc`2[System.Int32, Microsoft.FSharp.Core.FSharpOption`1[System.Int32]]]], System.IO.TextWriter, ToolUp.Cli.KbMigrateCommand+Options) : System.Int32
+ToolUp.Cli.KbMigrateCommand+Options (class)
+ToolUp.Cli.KbMigrateCommand+Options..ctor(Microsoft.FSharp.Core.FSharpChoice`2[System.String, System.String], System.Int32, Microsoft.FSharp.Collections.FSharpList`1[System.String])
+ToolUp.Cli.KbMigrateCommand+Options.Root : Microsoft.FSharp.Core.FSharpChoice`2[System.String, System.String] { get }
+ToolUp.Cli.KbMigrateCommand+Options.TaskArgs : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Cli.KbMigrateCommand+Options.TimeoutSeconds : System.Int32 { get }
 ToolUp.Cli.MembershipsDoctorCommand (class)
 ToolUp.Cli.MembershipsDoctorCommand.KindDanglingActiveTeam : System.String (literal)
 ToolUp.Cli.MembershipsDoctorCommand.KindEmailKeyedRow : System.String (literal)

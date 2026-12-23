@@ -1,5 +1,7 @@
 # Phase 140 — `Routes.stripeWebhook` production handler (consumer wiring)
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `ToolUp.Stripe.Server` graduates from a skeleton (the
 `Routes.placeholderVersion` string) to a real Giraffe webhook handler.
 `Routes.stripeWebhook` reads the raw body + `Stripe-Signature` header,

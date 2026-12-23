@@ -13,6 +13,7 @@ open ToolUp.Platform
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Config
 open ToolUp.Platform.Compose
+open ToolUp.Platform.Tests.Support.CompositionProfileDocument
 
 // ─── forge's composition profile, held to its renderings and to forge ─
 //
@@ -55,89 +56,7 @@ open ToolUp.Platform.Compose
 //      start, its checks against the flags the host declares, and its
 //      selectors against the vectors that do and do not select them.
 
-let private specDir =
-    lazy
-        (let start = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location)
-
-         let rec up (dir: DirectoryInfo) =
-             if isNull dir then
-                 failwithf "no spec/registry.json above %s" start
-             elif File.Exists(Path.Combine(dir.FullName, "spec", "registry.json")) then
-                 Path.Combine(dir.FullName, "spec")
-             else
-                 up dir.Parent
-
-         up (DirectoryInfo start))
-
-let private readJson (path: string) =
-    JsonDocument.Parse(File.ReadAllText path).RootElement
-
-let private prop (name: string) (e: JsonElement) : JsonElement option =
-    match e.ValueKind with
-    | JsonValueKind.Object ->
-        match e.TryGetProperty name with
-        | true, v -> Some v
-        | _ -> None
-    | _ -> None
-
-let private str (name: string) (e: JsonElement) =
-    prop name e
-    |> Option.filter (fun v -> v.ValueKind = JsonValueKind.String)
-    |> Option.map _.GetString()
-
-let private strings (e: JsonElement option) : string list =
-    match e with
-    | Some v when v.ValueKind = JsonValueKind.Array -> [ for x in v.EnumerateArray() -> x.GetString() ]
-    | _ -> []
-
-let private members (e: JsonElement option) : (string * JsonElement) list =
-    match e with
-    | Some v when v.ValueKind = JsonValueKind.Object -> [ for p in v.EnumerateObject() -> p.Name, p.Value ]
-    | _ -> []
-
-let private sha256Hex (bytes: byte array) =
-    Convert.ToHexString(SHA256.HashData bytes).ToLowerInvariant()
-
-let private onlyIn (a: string seq) (b: string seq) =
-    Set.difference (Set.ofSeq a) (Set.ofSeq b) |> Set.toList
-
-let private both what (left: string, a: string seq) (right: string, b: string seq) = [
-    for x in onlyIn a b -> sprintf "%s: %s lists %s, %s does not" what left x right
-    for x in onlyIn b a -> sprintf "%s: %s lists %s, %s does not" what right x left
-]
-
-/// The artefacts the checks read, loaded once.
-type Profile = {
-    Document: string
-    Registry: JsonElement
-    Manifest: JsonElement
-    Binding: JsonElement
-    Dir: string
-}
-
-let private load () = {
-    Document = File.ReadAllText(Path.Combine(specDir.Value, "composition-profile.md")).Replace("\r\n", "\n")
-    Registry = readJson (Path.Combine(specDir.Value, "registry.json"))
-    Manifest = readJson (Path.Combine(specDir.Value, "fixtures", "manifest.json"))
-    Binding = readJson (Path.Combine(specDir.Value, "surface-binding.json"))
-    Dir = specDir.Value
-}
-
-let private tokensOf (p: Profile) (slot: string) =
-    p.Registry |> prop "tokens" |> Option.bind (prop slot)
-
 // ── markdown readers ──────────────────────────────────────────────────
-
-/// The text after `heading` up to the next heading of level 2 to 4.
-let private sectionOf (doc: string) (heading: string) : string option =
-    let start = doc.IndexOf(heading, StringComparison.Ordinal)
-
-    if start < 0 then
-        None
-    else
-        let rest = doc.Substring(start + heading.Length)
-        let next = Regex.Match(rest, @"\n#{2,4} ")
-        Some(if next.Success then rest.Substring(0, next.Index) else rest)
 
 let private firstColumnTokens (section: string) = [
     for m in Regex.Matches(section, @"(?m)^\|\s*`([^`]+)`\s*\|") -> m.Groups[1].Value
@@ -151,22 +70,7 @@ let private firstTableTokens (section: string) =
     |> String.concat "\n"
     |> firstColumnTokens
 
-/// The `name` of each object in a registry member list, in order.
-let private memberNames (e: JsonElement option) : string list =
-    match e with
-    | Some v when v.ValueKind = JsonValueKind.Array -> [
-        for x in v.EnumerateArray() -> str "name" x |> Option.defaultValue "?"
-      ]
-    | _ -> []
-
 // ── 1. fixtures, digests and versions ─────────────────────────────────
-
-let private vectorEntries (p: Profile) =
-    p.Manifest
-    |> prop "vectors"
-    |> Option.map _.EnumerateArray()
-    |> Option.map List.ofSeq
-    |> Option.defaultValue []
 
 let private coreEntries (p: Profile) =
     p.Manifest
@@ -310,6 +214,9 @@ let private tokenSections = [
     "§P2.32 `declassificationRoutine.budget.withholdCharge`", "declassificationRoutine.budget.withholdCharge"
     "§P2.33 `modelledFacts.backend`", "modelledFacts.backend"
     "§P2.34 `groundedNarrative.pages.form`", "groundedNarrative.pages.form"
+    "§P2.35 `signedStart.profile`", "signedStart.profile"
+    "§P2.36 `signedStart.lowestLevel`", "signedStart.lowestLevel"
+    "§P2.37 `selfHostedModel.abilities` element", "selfHostedModel.abilities"
 ]
 
 let documentFindings (p: Profile) : string list = [
@@ -691,62 +598,6 @@ let documentFindings (p: Profile) : string list = [
 
 // ── 3. the setting grammars against the vectors ──────────────────────
 
-let private positiveAtMost (digits: string) (max: int64) =
-    Regex.IsMatch(digits, "^[1-9][0-9]*$")
-    && digits.Length <= (string max).Length
-    && Decimal.Parse digits <= decimal max
-
-/// Whether `value` is admissible on a registered key held to `entry`'s grammar.
-let private admits (grammars: JsonElement option) (entry: JsonElement) (value: string) =
-    let g name = grammars |> Option.bind (prop name)
-
-    match str "grammar" entry with
-    | Some "enum" -> strings (prop "values" entry) |> List.contains value
-    | Some "retention" ->
-        let r = g "retention"
-
-        (r |> Option.bind (prop "literals") |> strings |> List.contains value)
-        || (match r |> Option.bind (prop "parameterised") with
-            | Some forms ->
-                forms.EnumerateArray()
-                |> Seq.exists (fun f ->
-                    let prefix = str "prefix" f |> Option.defaultValue ""
-                    let suffix = str "suffix" f |> Option.defaultValue ""
-
-                    value.Length > prefix.Length + suffix.Length
-                    && value.StartsWith(prefix, StringComparison.Ordinal)
-                    && value.EndsWith(suffix, StringComparison.Ordinal)
-                    && positiveAtMost
-                        (value.Substring(prefix.Length, value.Length - prefix.Length - suffix.Length))
-                        (f.GetProperty("max").GetInt64()))
-            | None -> false)
-    | Some "boolean" -> g "boolean" |> Option.bind (prop "literals") |> strings |> List.contains value
-    | Some "origin" ->
-        let o = g "origin"
-        let m = Regex.Match(value, @"^([a-z]+)://([a-z0-9.-]+)(?::([0-9]+))?$")
-        let schemes = o |> Option.bind (prop "schemes") |> strings
-
-        if not m.Success || not (List.contains m.Groups[1].Value schemes) then
-            false
-        else
-            let host = m.Groups[2].Value
-
-            let labelOk (l: string) =
-                Regex.IsMatch(l, "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
-
-            let defaultPort =
-                o
-                |> Option.bind (prop "defaultPorts")
-                |> Option.bind (prop m.Groups[1].Value)
-                |> Option.map _.GetInt32()
-
-            host.Length <= 253
-            && host.Split('.') |> Array.forall labelOk
-            && (not m.Groups[3].Success
-                || (positiveAtMost m.Groups[3].Value 65535L
-                    && Some(int m.Groups[3].Value) <> defaultPort))
-    | _ -> false
-
 /// Every registered setting in `doc` whose value its grammar does not admit, with the grammar.
 let private inadmissibleSettings (p: Profile) (doc: JsonElement) : (string * string) list =
     let knob = tokensOf p "configKnob.key"
@@ -912,20 +763,6 @@ let contentFindings (p: Profile) (read: string -> string -> byte array option) :
 
 // ── 3b. a principal's user, and the deployment a vector starts under ─
 
-let private nodesOfKind (kind: string) (doc: JsonElement) : JsonElement list =
-    let rec walk (n: JsonElement) = [
-        if str "kind" n = Some kind then
-            n
-
-        match prop "children" n with
-        | Some children when children.ValueKind = JsonValueKind.Array ->
-            for child in children.EnumerateArray() do
-                yield! walk child
-        | _ -> ()
-    ]
-
-    walk doc
-
 /// §P4.82, as (fault, principal id). The fault names which way the principal fails the rule.
 let private principalUserFaults (doc: JsonElement) : (string * string) list = [
     for n in nodesOfKind "subscriptionPrincipal" doc do
@@ -961,10 +798,6 @@ let private principalStartFaults (doc: JsonElement) (environment: Map<string, st
                 | Some _ -> ()
             | _ -> ()
     ]
-
-let private vectorEnvironment (entry: JsonElement) : Map<string, string> option =
-    prop "environment" entry
-    |> Option.map (fun e -> members (Some e) |> List.map (fun (k, v) -> k, v.GetString()) |> Map.ofList)
 
 /// The two rules forge's gate can answer from a vector alone, with `read` supplying each vector's
 /// composition. Each refused vector must fail its rule the way it is refused for, and every other
@@ -1040,11 +873,6 @@ let principalFindings (p: Profile) (read: string -> JsonElement) : string list =
 ]
 
 // ── 3c. a narrative's template ───────────────────────────────────────
-
-let private elements (name: string) (n: JsonElement) : JsonElement list =
-    match prop name n with
-    | Some a when a.ValueKind = JsonValueKind.Array -> List.ofSeq (a.EnumerateArray())
-    | _ -> []
 
 /// §P6: the template bodies a vector's manifest entry states its composed units publish, by reference.
 let private vectorTemplates (entry: JsonElement) : Map<string, JsonElement> option =
@@ -1638,6 +1466,31 @@ let private collectionShapeFaults (doc: JsonElement) : (string * string) list = 
                 match stringArray "readers" n with
                 | Some(_ :: _ as readers) when List.forall isName readers && List.distinct readers = readers -> ()
                 | _ -> "readers", id
+
+        match prop "citedTo" n with
+        | None -> ()
+        | Some cited ->
+            if str "audience" n <> Some "authenticated" then
+                "cited-to-audience", id
+
+            if elements "sources" n |> List.exists (fun s -> str "kind" s = Some "uploads") then
+                "cited-to-uploads", id
+
+            let named = elements "citedTo" n
+
+            if cited.ValueKind <> JsonValueKind.Array || named.IsEmpty then
+                "cited-to-empty", id
+
+            let pairs = named |> List.map (fun e -> str "publishingScope" e, str "reader" e)
+
+            if
+                pairs
+                |> List.exists (fun (s, r) -> not (Option.exists isName s && Option.exists isName r))
+            then
+                "cited-to-name", id
+
+            if List.distinct pairs <> pairs then
+                "cited-to-twice", id
 ]
 
 /// §P4.93, as the id of each collection a composition without the knowledge-base layer carries.
@@ -1673,6 +1526,7 @@ let knowledgeCollectionFindings (p: Profile) (read: string -> JsonElement) : str
     ]
 
     let mutable carried = false
+    let mutable cited = false
     let refused = Collections.Generic.HashSet<string>()
 
     for e in vectorEntries p do
@@ -1715,12 +1569,22 @@ let knowledgeCollectionFindings (p: Profile) (read: string -> JsonElement) : str
             if accepted && List.contains "files" kinds && List.contains "uploads" kinds then
                 carried <- true
 
+            if
+                accepted
+                && nodesOfKind "knowledgeCollection" doc
+                   |> List.exists (prop "citedTo" >> Option.isSome)
+            then
+                cited <- true
+
     for rule in rules do
         if not (refused.Contains rule) then
             sprintf "no vector is refused as %s, so that rule went untested" rule
 
     if not carried then
         "no accepted vector declares both a files and an upload collection, so §P3.21 went untested"
+
+    if not cited then
+        "no accepted vector carries a collection's citedTo, so §P3.21's publication readers went untested"
 ]
 
 // ── 3g. a narrative's knowledge ──────────────────────────────────────
@@ -1797,14 +1661,44 @@ let private servedPages (n: JsonElement) : (string * string * string option) lis
         | None -> ()
 ]
 
+/// The publication readers an `authenticated` collection with no `uploads` source names in its `citedTo`, as
+/// (publishing scope, reader) pairs; none for any other collection.
+let private citedTo (collection: JsonElement) : Set<string * string> =
+    if
+        str "audience" collection = Some "authenticated"
+        && not (
+            elements "sources" collection
+            |> List.exists (fun s -> str "kind" s = Some "uploads")
+        )
+    then
+        elements "citedTo" collection
+        |> List.choose (fun e -> Option.map2 (fun s r -> s, r) (str "publishingScope" e) (str "reader" e))
+        |> Set.ofList
+    else
+        Set.empty
+
+/// Whether a passage of `collection` may be cited on `page`: never on a `public` one, and on a `publication`
+/// one only when the collection names every reader of the page for the page's publishing scope, exactly as
+/// written. A page of any other audience keeps the passage among the deployment's identified users.
+let private citableOn (collection: JsonElement) (page: JsonElement) : bool =
+    match str "audience" page with
+    | Some "public" -> false
+    | Some "publication" ->
+        match str "publishingScope" page, stringArray "readers" page with
+        | Some scope, Some(_ :: _ as readers) ->
+            let named = citedTo collection
+            readers |> List.forall (fun reader -> named.Contains(scope, reader))
+        | _ -> false
+    | _ -> true
+
 /// §P4.99, as (narrative id, entry): each read §P4.98 admits whose collection's audience does not
 /// admit every reader the narrative reaches.
 let private knowledgeForbiddenFaults (doc: JsonElement) : (string * string) list = [
     let citable = citableCollections doc
 
-    let pageAudience =
+    let pages =
         nodesOfKind "pageRef" doc
-        |> List.choose (fun p -> Option.map2 (fun id a -> id, a) (str "id" p) (str "audience" p))
+        |> List.choose (fun p -> str "id" p |> Option.map (fun id -> id, p))
         |> Map.ofList
 
     let narrativeOf =
@@ -1837,34 +1731,37 @@ let private knowledgeForbiddenFaults (doc: JsonElement) : (string * string) list
     for n, reads in knowledgeReads doc do
         let id = str "id" n |> Option.defaultValue "?"
 
-        let identifiedOnly =
+        let identifiedOnly (collection: JsonElement) =
             str "surface" n |> Option.exists inside.Contains
             && (servedPages n
-                |> List.forall (fun (page, _, _) ->
-                    pageAudience.TryFind page
-                    |> Option.forall (fun a -> a <> "public" && a <> "publication")))
+                |> List.forall (fun (page, _, _) -> pages.TryFind page |> Option.forall (citableOn collection)))
             && not (emailed.Contains id)
 
         for entry in reads do
-            match citable.TryFind entry |> Option.bind (str "audience") with
-            | None
-            | Some "public" -> ()
-            | Some "authenticated" when identifiedOnly -> ()
-            | Some _ -> id, entry
+            match citable.TryFind entry with
+            | None -> ()
+            | Some collection ->
+                match str "audience" collection with
+                | None
+                | Some "public" -> ()
+                | Some "authenticated" when identifiedOnly collection -> ()
+                | Some _ -> id, entry
 ]
 
 /// The two knowledge rules and §P4.24's `knowledgeReads` clause, executed over every vector. A vector
 /// refused under a knowledge rule must fail that rule and only it, a `narrative-malformed` vector fails
 /// neither knowledge rule, every other vector passes all three, and the accepted vectors must carry a
 /// narrative reading an `authenticated` collection inside the deployment, one reading a `public`
-/// collection at a surface that leaves it, one reading none beside one that reads, and one reading an
-/// `uploads` collection, so a vector accepted or refused for the wrong reason goes red.
+/// collection at a surface that leaves it, one reading none beside one that reads, one reading an
+/// `uploads` collection, and one reading an `authenticated` collection on a `publication` page, so a vector
+/// accepted or refused for the wrong reason goes red.
 let narrativeKnowledgeFindings (p: Profile) (read: string -> JsonElement) : string list = [
     let rules = [ "narrative-knowledge-undeclared"; "narrative-knowledge-forbidden" ]
     let mutable inside = false
     let mutable outside = false
     let mutable none = false
     let mutable uploads = false
+    let mutable published = false
     let refused = Collections.Generic.HashSet<string>()
 
     for e in vectorEntries p do
@@ -1920,6 +1817,19 @@ let narrativeKnowledgeFindings (p: Profile) (read: string -> JsonElement) : stri
                     if reads |> List.exists (uploadCollections doc).Contains then
                         uploads <- true
 
+                    let publicationPages =
+                        nodesOfKind "pageRef" doc
+                        |> List.filter (fun page -> str "audience" page = Some "publication")
+                        |> List.choose (str "id")
+                        |> Set.ofList
+
+                    if
+                        List.contains "authenticated" (audiences reads)
+                        && servedPages n
+                           |> List.exists (fun (page, _, _) -> publicationPages.Contains page)
+                    then
+                        published <- true
+
                 if
                     not (knowledgeReads doc).IsEmpty
                     && nodesOfKind "groundedNarrative" doc
@@ -1945,6 +1855,9 @@ let narrativeKnowledgeFindings (p: Profile) (read: string -> JsonElement) : stri
 
     if not uploads then
         "no accepted narrative reads an uploads collection, so §P4.98 went untested"
+
+    if not published then
+        "no accepted narrative reads an authenticated collection on a publication page, so §P4.99's named readers went untested"
 ]
 
 // ── 3h. a narrative's address ────────────────────────────────────────
@@ -2360,6 +2273,213 @@ let modelledFactsFindings (p: Profile) (read: string -> JsonElement) : string li
 
     if giving = 0 then
         "no accepted vector carries a modelledFacts that gives its tools, so §P3.27 went untested"
+]
+
+// ── 3i''. the signer of grounding certificates ───────────────────────
+
+/// The `artefactSigner` selections a composition makes where §P4.1 admits a selection, under the root's
+/// `serverConfig`. A selection anywhere else is `containment-invalid`, and neither rule below judges it.
+let private signerSelections (doc: JsonElement) : JsonElement list = [
+    for config in elements "children" doc do
+        if str "kind" config = Some "serverConfig" then
+            for selection in elements "children" config do
+                if
+                    str "kind" selection = Some "companionSelection"
+                    && str "slot" selection = Some "artefactSigner"
+                then
+                    selection
+]
+
+/// §P4.124, as the id of each signer a composition with no fact tier selects.
+let private signerTierFaults (doc: JsonElement) : string list =
+    if factTierComposed doc then
+        []
+    else
+        signerSelections doc |> List.map (str "id" >> Option.defaultValue "?")
+
+/// §P4.125, as the id of each signer past the first that a composition over a fact tier selects. Signers §P4.124
+/// refuses are not judged here.
+let private signerDuplicateFaults (doc: JsonElement) : string list =
+    match signerSelections doc with
+    | _ :: rest when factTierComposed doc -> rest |> List.map (str "id" >> Option.defaultValue "?")
+    | _ -> []
+
+/// The signer's token and its two rules, executed over every vector with `read` supplying each composition. A vector
+/// refused under one rule must fail it and not the other, every other vector must pass both, an accepted vector must
+/// select one signer, and the registry must list the token and each class, so a vector accepted or refused for the
+/// wrong reason goes red.
+let artefactSignerFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let rules = [ "artefact-signer-without-tier"; "artefact-signer-duplicate" ]
+    let mutable signing = 0
+    let refused = Collections.Generic.HashSet<string>()
+
+    let slots =
+        tokensOf p "companionSelection.slot" |> Option.bind (prop "tokens") |> strings
+
+    if not (List.contains "artefactSigner" slots) then
+        "the registry does not register the artefactSigner slot, which §P4.124 and §P4.125 judge"
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+        let signers = signerSelections doc
+
+        let failed =
+            [
+                "artefact-signer-without-tier", signerTierFaults doc
+                "artefact-signer-duplicate", signerDuplicateFaults doc
+            ]
+            |> List.filter (snd >> List.isEmpty >> not)
+            |> List.map fst
+
+        match str "reject" e with
+        | Some rule when List.contains rule rules ->
+            refused.Add rule |> ignore
+
+            if signers.IsEmpty then
+                sprintf "%s: refused as %s, and it selects no signer" id rule
+            elif not (List.contains rule failed) then
+                sprintf "%s: refused as %s, and its signers meet that rule" id rule
+
+            for other in failed |> List.filter ((<>) rule) do
+                sprintf "%s: refused as %s, and its signers also fail %s" id rule other
+        | _ ->
+            for rule in failed do
+                sprintf "%s: its signers are refused as %s, and the vector does not say so" id rule
+
+            let accepted = str "kind" e = Some "round-trip" || str "kind" e = Some "accept"
+
+            if accepted && signers.Length = 1 then
+                signing <- signing + 1
+
+    let registered = strings (prop "refusalClasses" p.Registry)
+
+    for rule in rules do
+        if not (refused.Contains rule) then
+            sprintf "no signer vector is refused as %s, so that rule went untested" rule
+
+        if not (List.contains rule registered) then
+            sprintf "the registry does not list %s, which the document refuses a signer under" rule
+
+    if signing = 0 then
+        "no accepted vector selects a signer, so §P2.3's artefactSigner went untested"
+]
+
+// ── 3i'''. a signed start ─────────────────────────────────────────────
+
+/// §P4.126, as the id of each `signedStart` that carries no `trustedKeys`.
+let private startKeyAbsentFaults (doc: JsonElement) : string list = [
+    for n in nodesOfKind "signedStart" doc do
+        if (prop "trustedKeys" n).IsNone then
+            str "id" n |> Option.defaultValue "?"
+]
+
+/// §P4.127, as the id of each `signedStart` whose `trustedKeys` is carried and is not one or two distinct fingerprints.
+/// A node §P4.126 refuses is not judged here.
+let private startKeyMalformedFaults (doc: JsonElement) : string list = [
+    for n in nodesOfKind "signedStart" doc do
+        match prop "trustedKeys" n with
+        | None -> ()
+        | Some keys ->
+            let items = elements "trustedKeys" n
+
+            let prints =
+                items
+                |> List.filter (fun k -> k.ValueKind = JsonValueKind.String)
+                |> List.map _.GetString()
+
+            if
+                keys.ValueKind <> JsonValueKind.Array
+                || items.IsEmpty
+                || items.Length > 2
+                || prints.Length <> items.Length
+                || not (List.forall (fun (k: string) -> fingerprint.IsMatch k) prints)
+                || List.distinct prints <> prints
+            then
+                str "id" n |> Option.defaultValue "?"
+]
+
+/// §P2.35 and §P2.36, as the member of each `signedStart` that names a token outside its vocabulary.
+let private startTokenFaults (p: Profile) (doc: JsonElement) : string list = [
+    for n in nodesOfKind "signedStart" doc do
+        for name in [ "profile"; "lowestLevel" ] do
+            let registered =
+                tokensOf p ("signedStart." + name) |> Option.bind (prop "tokens") |> strings
+
+            match str name n with
+            | Some token when not (List.contains token registered) -> "signedStart." + name
+            | _ -> ()
+]
+
+/// §P4.1's at-most-one, as the id of each `signedStart` past the first a composition carries.
+let private startTwiceFaults (doc: JsonElement) : string list =
+    match nodesOfKind "signedStart" doc with
+    | _ :: rest -> rest |> List.map (str "id" >> Option.defaultValue "?")
+    | [] -> []
+
+/// A signed start's vocabularies, its two rules and its at-most-one, executed over every vector with `read` supplying
+/// each composition. A vector refused under one must fail it and no other, every other vector must pass all four, an
+/// accepted vector must declare a signed start stating every member and trusting two keys, every class must be refused
+/// by a vector, and the registry must list each class, so a vector accepted or refused for the wrong reason goes red.
+let signedStartFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let rules = [ "signed-start-key-absent"; "signed-start-key-malformed" ]
+    let judged = "token-unregistered" :: "containment-invalid" :: rules
+    let mutable declaring = 0
+    let refused = Collections.Generic.HashSet<string>()
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+        let nodes = nodesOfKind "signedStart" doc
+
+        let failed =
+            [
+                "token-unregistered", startTokenFaults p doc
+                "containment-invalid", startTwiceFaults doc
+                "signed-start-key-absent", startKeyAbsentFaults doc
+                "signed-start-key-malformed", startKeyMalformedFaults doc
+            ]
+            |> List.filter (snd >> List.isEmpty >> not)
+            |> List.map fst
+
+        match str "reject" e with
+        | Some rule when List.contains rule rules || List.contains rule judged && not nodes.IsEmpty ->
+            refused.Add rule |> ignore
+
+            if nodes.IsEmpty then
+                sprintf "%s: refused as %s, and it declares no signed start" id rule
+            elif not (List.contains rule failed) then
+                sprintf "%s: refused as %s, and its signed start meets that rule" id rule
+
+            for other in failed |> List.filter ((<>) rule) do
+                sprintf "%s: refused as %s, and its signed start also fails %s" id rule other
+        | _ ->
+            for rule in failed do
+                sprintf "%s: its signed start is refused as %s, and the vector does not say so" id rule
+
+            let accepted = str "kind" e = Some "round-trip" || str "kind" e = Some "accept"
+
+            if
+                accepted
+                && nodes
+                   |> List.exists (fun n ->
+                       [ "profile"; "lowestLevel" ] |> List.forall (fun m -> (str m n).IsSome)
+                       && (elements "trustedKeys" n).Length = 2)
+            then
+                declaring <- declaring + 1
+
+    let registered = strings (prop "refusalClasses" p.Registry)
+
+    for rule in judged do
+        if not (refused.Contains rule) then
+            sprintf "no signed-start vector is refused as %s, so that rule went untested" rule
+
+    for rule in rules do
+        if not (List.contains rule registered) then
+            sprintf "the registry does not list %s, which the document refuses a signed start under" rule
+
+    if declaring = 0 then
+        "no accepted vector declares a signed start stating every member over two keys, so §P3.28 went untested"
 ]
 
 // ── 3j. a schedule's time zone ───────────────────────────────────────
@@ -4223,9 +4343,6 @@ let memberGrammarFindings (p: Profile) (read: string -> JsonElement) : string li
             sprintf "no vector is refused for a %s fault, so that form of §P3.0 went untested" form
 ]
 
-let private readVector (p: Profile) (file: string) =
-    readJson (Path.Combine(p.Dir, "fixtures", file))
-
 // ── 3o. delegate facts ───────────────────────────────────────────────
 
 /// What a composition's `delegateFacts` node reduces to (§P3.25): the value of `FactsComposeOptions.DelegateFacts`,
@@ -4613,40 +4730,21 @@ let private casesOf (field: string) (t: Type) : string list =
     else
         FSharpType.GetUnionCases t |> Array.map _.Name |> List.ofArray
 
-let private clrName (t: Type) = t.FullName.Replace('+', '.')
-
-/// The type a binding names, or the module F# compiles beside it under the same name; the type itself
-/// wins, so a union with a companion module resolves to the union.
-let private resolveType (assembly: string) (typeName: string) : Result<Type, string> =
-    try
-        let types = Assembly.Load(AssemblyName assembly).GetTypes()
-
-        match
-            types
-            |> Array.tryFind (fun t -> clrName t = typeName)
-            |> Option.orElse (types |> Array.tryFind (fun t -> clrName t = typeName + "Module"))
-        with
-        | Some t -> Ok t
-        | None -> Error(sprintf "%s has no type %s" assembly typeName)
-    with ex ->
-        Error(sprintf "assembly %s does not load: %s" assembly ex.Message)
-
-let private resolveTarget (what: string) (e: JsonElement) = [
-    match str "assembly" e, str "type" e with
-    | Some asm, Some typeName ->
-        match resolveType asm typeName with
-        | Error msg -> sprintf "%s: %s" what msg
-        | Ok t ->
-            match str "member" e with
-            | Some m when
-                t.GetMembers(BindingFlags.Public ||| BindingFlags.Static ||| BindingFlags.Instance)
-                |> Array.exists (fun x -> x.Name = m)
-                |> not
-                ->
-                sprintf "%s: %s has no public member %s" what typeName m
-            | _ -> ()
-    | _ -> sprintf "%s: the binding names no assembly or type" what
+/// The companion interfaces a slot binds that forge declares outside the server tier, each admitted by the assembly
+/// that declares it and its own name, never by its assembly: the signer is a service the fact tier resolves, not a
+/// field of `ServerApp`, and no other interface of its assembly is a slot.
+let private admittedCompanionInterfaces = [
+    "ToolUp.ArtefactSigning", "IArtefactSigner"
+    "ToolUp.KnowledgeBase.Server", "IKnowledgeCatalogStore"
 ]
+
+/// Whether `assembly` declares a public interface named `name`.
+let private declaresInterface (assembly: string, name: string) : bool =
+    try
+        Assembly.Load(AssemblyName assembly).GetTypes()
+        |> Array.exists (fun t -> t.IsInterface && (t.IsPublic || t.IsNestedPublic) && t.Name = name)
+    with _ ->
+        false
 
 let private companionInterfaces =
     lazy
@@ -4658,11 +4756,56 @@ let private companionInterfaces =
                 |> Array.map Assembly.Load
                 |> List.ofArray)
 
+        let admitted =
+            admittedCompanionInterfaces |> List.filter declaresInterface |> List.map snd
+
         (typeof<ServerConfig>.Assembly :: serverTier
          |> List.collect (fun a -> a.GetTypes() |> List.ofArray)
          |> List.filter (fun t -> t.IsInterface && t.IsPublic || t.IsInterface && t.IsNestedPublic)
          |> List.map _.Name
+         |> List.append admitted
          |> Set.ofList)
+
+/// The public static method a role of a binding names, where its type resolves and declares one of that name.
+let private roleMethod (role: JsonElement) : MethodInfo option =
+    match resolveType (str "assembly" role |> Option.defaultValue "?") (str "type" role |> Option.defaultValue "?") with
+    | Ok owner ->
+        owner.GetMethods(BindingFlags.Public ||| BindingFlags.Static)
+        |> Array.tryFind (fun m -> Some m.Name = str "member" role)
+    | Error _ -> None
+
+/// A signed start's key member: forge binds it, to a fingerprint of one key that answers a string and a verifier
+/// built from a list of the keys that fingerprint reads, so the reduction can admit a key by its fingerprint and
+/// verify under the admitted keys only.
+let private trustedKeyFindings (path: string) (target: JsonElement) = [
+    if str "unbound" target |> Option.isSome then
+        sprintf "%s: named unbound, though forge binds it" path
+
+    match prop "verifier" target, prop "fingerprint" target with
+    | Some verifier, Some fingerprint ->
+        yield! resolveTarget (path + ".verifier") verifier
+        yield! resolveTarget (path + ".fingerprint") fingerprint
+
+        match roleMethod verifier, roleMethod fingerprint with
+        | Some create, Some fp ->
+            match fp.GetParameters() with
+            | [| key |] when fp.ReturnType = typeof<string> ->
+                let keys = typedefof<list<_>>.MakeGenericType key.ParameterType
+
+                match create.GetParameters() with
+                | [| anchors |] when anchors.ParameterType = keys && create.ReturnType.Name = "IArtefactVerifier" -> ()
+                | _ ->
+                    sprintf
+                        "%s.verifier: %s.%s does not build an IArtefactVerifier from a list of %s"
+                        path
+                        create.DeclaringType.Name
+                        create.Name
+                        key.ParameterType.Name
+            | _ ->
+                sprintf "%s.fingerprint: %s.%s does not answer a string for one key" path fp.DeclaringType.Name fp.Name
+        | _ -> ()
+    | _ -> sprintf "%s: the binding names no verifier and fingerprint the reduction admits keys by" path
+]
 
 /// Whether a step the binding names is a public static builder of its type whose first argument is `t`.
 let private stepTakesFirst (step: JsonElement) (t: Type) : bool =
@@ -4675,41 +4818,6 @@ let private stepTakesFirst (step: JsonElement) (t: Type) : bool =
                 | [||] -> false
                 | ps -> ps[0].ParameterType = t))
     | Error _ -> false
-
-/// Each compose step a node kind's binding names is one the kind's §P3 section (`### <section> `<kind>``)
-/// states it reduces to, and a step that says which profile version brought it names one no later than
-/// the registry's.
-let private composeStepFindings (p: Profile) (kind: string) (section: string) (steps: JsonElement option) = [
-    let text =
-        sectionOf p.Document (sprintf "### %s `%s`" section kind)
-        |> Option.defaultValue ""
-
-    let registryVersion =
-        str "profileVersion" p.Registry
-        |> Option.map System.Version.Parse
-        |> Option.defaultValue (System.Version())
-
-    match steps with
-    | Some steps when steps.ValueKind = JsonValueKind.Array ->
-        for step in steps.EnumerateArray() do
-            let typeName = str "type" step |> Option.defaultValue "?"
-            let shortName = typeName.Substring(typeName.LastIndexOf '.' + 1)
-            let name = sprintf "%s.%s" shortName (str "member" step |> Option.defaultValue "?")
-
-            if not (text.Contains(sprintf "`%s`" name, StringComparison.Ordinal)) then
-                sprintf "%s compose step %s: %s does not name it among what the kind reduces to" kind name section
-
-            match str "since" step with
-            | None -> ()
-            | Some since ->
-                let m = Regex.Match(since, @"^profile (\d+\.\d+);")
-
-                if not m.Success then
-                    sprintf "%s compose step %s: since names no profile version: %s" kind name since
-                elif System.Version.Parse m.Groups[1].Value > registryVersion then
-                    sprintf "%s compose step %s: since names a profile version past the registry's" kind name
-    | _ -> ()
-]
 
 let surfaceFindings (p: Profile) (surface: Surface) : string list = [
     let b = p.Binding
@@ -4737,6 +4845,13 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
     for token, iface in slots do
         if not (companionInterfaces.Value.Contains iface) then
             sprintf "companionSelection.slot %s binds %s, which is not a forge companion interface" token iface
+
+    for assembly, name in admittedCompanionInterfaces do
+        if not (declaresInterface (assembly, name)) then
+            sprintf
+                "%s declares no public interface %s, which the surface check admits as a companion interface"
+                assembly
+                name
 
     // Slots, forge -> registry: every reflected slot is registered or named as unregistered.
     let unregisteredSlots = members (prop "unregisteredSlots" b)
@@ -5116,6 +5231,130 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
             for step in gateStepList do
                 if not (stepTakesFirst step t) then
                     sprintf "answerGate compose step %A: it is not a builder taking %s first" (str "member" step) t.Name
+
+    // A signed start: every registered member is bound, each token member to a union whose every case is a token or
+    // the case its absence means, the key member to a fingerprint over a key and a verifier built from a list of those
+    // keys; the fixed policy and the unsealed-start question resolve to what they name; and the compose step resolves,
+    // is one §P3.28 names, and takes the options the token members set.
+    let start = prop "signedStart" b
+    let startMembers = start |> Option.bind (prop "members") |> members
+
+    yield!
+        both
+            "signedStart members"
+            ("the registry",
+             p.Registry
+             |> prop "nodeKinds"
+             |> Option.bind (prop "signedStart")
+             |> Option.bind (prop "members")
+             |> memberNames)
+            ("the surface binding", startMembers |> List.map fst)
+
+    let startDefaults =
+        p.Registry
+        |> prop "nodeKinds"
+        |> Option.bind (prop "signedStart")
+        |> Option.bind (prop "members")
+        |> Option.map (fun ms -> [
+            for m in ms.EnumerateArray() do
+                match
+                    str "name" m,
+                    prop "presence" m
+                    |> Option.bind (prop "optional")
+                    |> Option.bind (str "default")
+                with
+                | Some name, Some d -> name, d
+                | _ -> ()
+        ])
+        |> Option.defaultValue []
+
+    for name, target in startMembers do
+        let path = "signedStart." + name
+
+        if (str "reducesTo" target |> Option.defaultValue "").Trim() = "" then
+            sprintf "%s: the binding states nothing it reduces to" path
+
+        match str "unbound" target, prop "tokens" target with
+        | _ when name = "trustedKeys" -> yield! trustedKeyFindings path target
+        | Some reason, _ when reason.Trim() <> "" -> ()
+        | Some _, _ -> sprintf "%s: named unbound with no reason" path
+        | None, None -> yield! resolveTarget path target
+        | None, Some tokens ->
+            let bound = Some tokens |> members |> List.map (fun (k, v) -> k, v.GetString())
+
+            yield! both path ("the registry", registryTokens path) ("the surface binding", bound |> List.map fst)
+
+            let absent = str "absent" target
+
+            match List.tryFind (fst >> (=) name) startDefaults with
+            | Some(_, d) when absent <> (bound |> List.tryFind (fst >> (=) d) |> Option.map snd) ->
+                sprintf
+                    "%s: an absent member means %s, and the absent case %A is not the case %s reduces to"
+                    path
+                    d
+                    absent
+                    d
+            | None -> sprintf "%s: the registry states no default for an absent member" path
+            | _ -> ()
+
+            match
+                resolveType
+                    (str "assembly" target |> Option.defaultValue "?")
+                    (str "type" target |> Option.defaultValue "?")
+            with
+            | Error msg -> sprintf "%s: %s" path msg
+            | Ok t when not (FSharpType.IsUnion t) -> sprintf "%s: %s is not a union" path t.FullName
+            | Ok t ->
+                yield!
+                    both
+                        (path + " values")
+                        (t.Name, FSharpType.GetUnionCases t |> Array.map _.Name |> List.ofArray)
+                        ("the profile (bound or the absent member)", (bound |> List.map snd) @ Option.toList absent)
+
+    match start |> Option.bind (prop "policy") with
+    | None -> "signedStart.policy: the surface binding names no policy a declared start runs under"
+    | Some policy ->
+        match
+            resolveType
+                (str "assembly" policy |> Option.defaultValue "?")
+                (str "type" policy |> Option.defaultValue "?")
+        with
+        | Error msg -> sprintf "signedStart.policy: %s" msg
+        | Ok t when not (FSharpType.IsUnion t) -> sprintf "signedStart.policy: %s is not a union" t.FullName
+        | Ok t ->
+            let case = str "case" policy |> Option.defaultValue "?"
+
+            if not (FSharpType.GetUnionCases t |> Array.exists (fun c -> c.Name = case)) then
+                sprintf "signedStart.policy: %s has no case %s" t.Name case
+
+    match start |> Option.bind (prop "unsealedStart") with
+    | None -> "signedStart.unsealedStart: the surface binding names no question a run with no record asks"
+    | Some question ->
+        yield! resolveTarget "signedStart.unsealedStart" question
+
+        match str "setting" question with
+        | Some setting when ConfigKeys.keys |> List.exists (fun k -> k.EnvVar = setting) -> ()
+        | other -> sprintf "signedStart.unsealedStart: %A is not a setting forge's registry declares" other
+
+    let startSteps = start |> Option.bind (prop "compose")
+
+    let startStepList =
+        match startSteps with
+        | Some steps when steps.ValueKind = JsonValueKind.Array -> List.ofSeq (steps.EnumerateArray())
+        | _ -> []
+
+    if startStepList.IsEmpty then
+        "signedStart: the surface binding names no compose step"
+
+    for step in startStepList do
+        yield! resolveTarget "signedStart compose step" step
+
+        if not (stepTakesFirst step typeof<ToolUp.Platform.Compose.BootVerificationOptions>) then
+            sprintf
+                "signedStart compose step %A: it is not a check taking BootVerificationOptions first"
+                (str "member" step)
+
+    yield! composeStepFindings p "signedStart" "§P3.28" startSteps
 
     // Declared forecasts: every registered member, object member and calendar column is bound, every field of
     // the records they reduce to is bound, every token reduces to a case of its union and every case is a token
@@ -5572,7 +5811,7 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
         for token, builder in bound do
             yield! resolveTarget (sprintf "modelledFacts.backend %s" token) builder
 
-            if not (returnsApp builder) then
+            if not (heldByCompanion builder || returnsApp builder) then
                 sprintf
                     "modelledFacts.backend %s: %A is not a builder returning the application"
                     token
@@ -5857,15 +6096,6 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
 
 // ── 7. the environment profile (§P9) ─────────────────────────────────
 
-/// The environment profile's data, `spec/environment-profile.json`.
-let private environmentData (p: Profile) =
-    readJson (Path.Combine(p.Dir, "environment-profile.json"))
-
-let private entries (name: string) (data: JsonElement) =
-    prop name data
-    |> Option.map (_.EnumerateArray() >> List.ofSeq)
-    |> Option.defaultValue []
-
 /// The rows of the first table under `heading`, each split into its cells, the header and rule rows dropped.
 let private tableRowsUnder (doc: string) (heading: string) : string list list =
     match sectionOf doc heading with
@@ -5888,14 +6118,6 @@ let private ticked (cell: string) = [ for m in Regex.Matches(cell, "`([^`]+)`") 
 let private hostKeys () =
     ConfigKeys.keys
     |> List.filter (fun k -> k.Category <> ConfigKeys.ToolingCategory)
-
-/// The tokens a key's value is closed over when the host refuses every other value at start, or `None`.
-let private refusedOutside (k: ConfigKeys.ConfigKey) : string list option =
-    match k.Kind with
-    | ConfigKeys.ConfigKeyKind.BoolKey(ConfigKeys.Direction.Protective, _) ->
-        Some(Set.toList ConfigKeys.trueTokens @ Set.toList ConfigKeys.falseTokens)
-    | ConfigKeys.ConfigKeyKind.EnumKey(choices, ConfigKeys.Direction.Protective, _) -> Some choices
-    | _ -> None
 
 /// One token as a pattern admitting it in any letter case: the form §P9.2 states a rule in.
 let private anyCase (token: string) =
@@ -6096,8 +6318,11 @@ let environmentDocumentFindings (p: Profile) (data: JsonElement) : string list =
     let checksSection =
         sectionOf p.Document "### §P9.4 The host's checks" |> Option.defaultValue ""
 
-    if refusals.IsEmpty then
-        "the data states no start refusal, and a setting outside its rule ends the process before any check answers"
+    if refusals <> [ ConfigResolver.StartRefusalExitCode ] then
+        sprintf
+            "the data states the start refusals %A, and a refused start ends the process with %d"
+            refusals
+            ConfigResolver.StartRefusalExitCode
 
     for code in refusals do
         if not (checksSection.Contains(sprintf "`%d`" code)) then
@@ -6146,7 +6371,7 @@ let environmentSettingFindings (data: JsonElement) (keys: ConfigKeys.ConfigKey l
             if (secretSlot setting).IsSome <> k.IsSecret then
                 sprintf "%s: the data says secret %b, the registry %b" name (secretSlot setting).IsSome k.IsSecret
 
-            match refusedOutside k, rulePattern setting with
+            match ConfigKeys.ConfigKey.ruleTokens k, rulePattern setting with
             | Some _, None ->
                 sprintf "%s: the host refuses a value outside its tokens, and the data states no rule" name
             | None, Some _ -> sprintf "%s: the data states a rule for a value the host does not refuse" name
@@ -6170,7 +6395,7 @@ let environmentRuleFindings
         for setting in entries "settings" data do
             let name = str "name" setting |> Option.defaultValue "?"
 
-            match rulePattern setting, byName.TryFind name |> Option.bind refusedOutside with
+            match rulePattern setting, byName.TryFind name |> Option.bind ConfigKeys.ConfigKey.ruleTokens with
             | Some pattern, Some tokens ->
                 let admits (value: string) =
                     Regex.IsMatch(value, "^(?:" + pattern + ")$", RegexOptions.CultureInvariant)
@@ -6222,25 +6447,33 @@ let environmentCheckFindings (data: JsonElement) (flags: Set<string>) : string l
                 elif previous <> StartupModes.DescribeSectionFlag then
                     sprintf "%s: %s follows %s, which takes no value" id arg previous
 
+        // Where the document starts, and what the check needs, are what the host does with those arguments: a
+        // check whose answer the host prints as one document prints it whole, and only the health mode asks a
+        // running host.
+        let prints = prop "prints" c
+        let format = prints |> Option.bind (str "format")
+        let start = prints |> Option.bind (str "start") |> Option.defaultValue "whole"
+        let whole = ConfigResolver.DocumentOutput.documentRequested ("app" :: args)
+
+        match format with
+        | Some "json" when not whole -> sprintf "%s: prints json, but the host does not print it as the whole output" id
+        | Some "json" when start <> "whole" ->
+            sprintf "%s: the host prints its document whole, the data states %s" id start
+        | Some "text" when whole -> sprintf "%s: prints text, but the host prints one document for %A" id args
+        | _ -> ()
+
+        let running = StartupModes.detect ("app" :: args) = StartupModes.Health
+
+        match str "needs" c with
+        | Some "running" when not running -> sprintf "%s: needs a running host, but %A asks none" id args
+        | Some "settings" when running -> sprintf "%s: %A asks a running host, the data states settings" id args
+        | _ -> ()
+
         let codes = entries "exits" c |> List.map _.GetProperty("code").GetInt32()
 
         if not (List.contains 0 codes) then
             sprintf "%s: no exit code 0" id
 ]
-
-/// Whether a selector of §P9.1 is selected by a composition.
-let private selects (doc: JsonElement) (selector: string) =
-    match selector.Split(':', 2) with
-    | [| "slot"; token |] ->
-        nodesOfKind "companionSelection" doc
-        |> List.exists (fun n -> str "slot" n = Some token)
-    | [| "knob"; setting |] ->
-        match setting.Split('=', 2) with
-        | [| key; value |] ->
-            nodesOfKind "configKnob" doc
-            |> List.exists (fun n -> str "key" n = Some key && str "value" n = Some value)
-        | _ -> false
-    | _ -> false
 
 /// The selectors against the vectors: every selector is a form of §P9.1 naming a registered slot or setting, the
 /// every-demand vector selects each of them and the no-demand vector none.
@@ -6446,7 +6679,7 @@ let environmentConditionFindings (data: JsonElement) (keys: ConfigKeys.ConfigKey
 
     let found = [
         for k in keys do
-            match refusedOutside k with
+            match ConfigKeys.ConfigKey.ruleTokens k with
             | None -> ()
             | Some tokens ->
                 for token in tokens do
@@ -6670,10 +6903,23 @@ let private readCombinationValidators () =
     | ConfigValidation.ValidationResult.Error message -> Some message
     | _ -> None
 
-/// Whether the host refuses to start with `name` set to `value`. Two readers resolve the host's settings at start: the
-/// server configuration, read with every other variable as the process holds it, and the auth provider, read in an
-/// authenticated deployment (`TOOLUP_AUTH_MODE=oidc` with an issuer), where the OIDC settings are read. A refusal is
-/// one that names the setting.
+/// The settings a companion reads and the server configuration does not, which the host refuses through the start's
+/// rule admission alone.
+let private admittedOnly =
+    set [
+        ConfigKeys.Names.factStoreSignIn
+        ConfigKeys.Names.factStoreSchema
+        ConfigKeys.Names.knowledgeStoreSchema
+        ConfigKeys.Names.knowledgeStoreEmbeddingStorage
+    ]
+
+/// Whether the host refuses to start with `name` set to `value`. Three readers resolve the host's settings at start: the
+/// server configuration, read with every other variable as the process holds it; the auth provider, read in an
+/// authenticated deployment (`TOOLUP_AUTH_MODE=oidc` with an issuer), where the OIDC settings are read; and the start's
+/// admission of each setting against its rule (`ConfigResolver.admitRules`, which every start runs before a reader),
+/// read for `name` alone, which is how a host refuses a setting a companion reads and the server configuration does
+/// not. The admission is read only for those settings (`admittedOnly`), so every other setting's rule is held to the
+/// reader that consumes it. A refusal is one that names the setting.
 let private hostRefuses (name: string) (value: string) : bool =
     let authenticated = [
         ConfigKeys.Names.authMode, "oidc"
@@ -6682,8 +6928,14 @@ let private hostRefuses (name: string) (value: string) : bool =
 
     let names = Option.exists (fun (m: string) -> m.Contains name)
 
+    let readAdmission () =
+        ConfigResolver.ruleViolations ()
+        |> List.tryFind (fun (setting, _) -> setting = name)
+        |> Option.map snd
+
     names (refusalWith [ name, value ] readServerConfig)
     || names (refusalWith (authenticated @ [ name, value ]) readAuthProvider)
+    || (admittedOnly.Contains name && names (refusalWith [ name, value ] readAdmission))
 
 /// What a start answers with `pairs` set: the server configuration, the auth provider and the combination validators,
 /// each read with every other variable as the process holds it.
@@ -6692,9 +6944,189 @@ let private hostStartAnswers: StartAnswers =
         [ readServerConfig; readAuthProvider; readCombinationValidators ]
         |> List.choose (refusalWith pairs)
 
-let private expectNone (findings: string list) =
-    if not findings.IsEmpty then
-        failtestf "%d disagreement(s):\n  %s" findings.Length (String.concat "\n  " findings)
+// ── 3z. a latest page's list ─────────────────────────────────────────
+
+/// The classes §P4.128 refuses a `recent` under that the member's grammar does not judge.
+let private narrativeRecentRules = [ "narrative-page-recent-unlinked"; "narrative-page-recent-audience" ]
+
+/// The classes §P4.128 names for the faults the member's grammar judges: its fitness beside a form, and its value.
+let private narrativeRecentGrammarRules = [ "narrative-page-recent-unfit"; "narrative-page-recent-invalid" ]
+
+/// A page's audience as §P4.128 compares it: its `audience` and each member that qualifies it, as written.
+let private audienceAsWritten (page: JsonElement) : string list =
+    [ "audience"; "roles"; "relationship"; "readers"; "publishingScope" ]
+    |> List.map (fun name -> prop name page |> Option.map (fun v -> v.GetRawText()) |> Option.defaultValue "")
+
+/// The page a narrative's latest list leads to (§P4.128): its `dated` page where that page's route carries no capture
+/// but the entry's, else its `permalink` page where that one's does, else none.
+let private recentLead (pages: Map<string, JsonElement>) (n: JsonElement) : JsonElement option =
+    let qualifying form =
+        elements "pages" n
+        |> List.tryPick (fun e ->
+            match str "form" e, str "page" e |> Option.bind pages.TryFind, str "capture" e with
+            | Some f, Some page, Some capture when
+                f = form && (str "route" page |> Option.map routeCaptures) = Some [ capture ]
+                ->
+                Some page
+            | _ -> None)
+
+    qualifying "dated" |> Option.orElse (qualifying "permalink")
+
+/// §P4.128's two rules beyond the grammar, as (class, narrative id), over every `latest` entry carrying `recent`. A
+/// narrative §P4.23 refuses is not judged here.
+let private narrativeRecentFaults (doc: JsonElement) : (string * string) list = [
+    let pages =
+        nodesOfKind "pageRef" doc
+        |> List.choose (fun p -> str "id" p |> Option.map (fun id -> id, p))
+        |> Map.ofList
+
+    let refusedByPageRule =
+        narrativePageFaults doc |> List.map (fun (_, _, at) -> at) |> Set.ofList
+
+    for n in nodesOfKind "groundedNarrative" doc do
+        let id = str "id" n |> Option.defaultValue "?"
+
+        if not (refusedByPageRule.Contains id) then
+            for e in elements "pages" n do
+                if str "form" e = Some "latest" && (prop "recent" e).IsSome then
+                    match recentLead pages n, str "page" e |> Option.bind pages.TryFind with
+                    | None, _ -> "narrative-page-recent-unlinked", id
+                    | Some lead, Some page when audienceAsWritten lead <> audienceAsWritten page ->
+                        "narrative-page-recent-audience", id
+                    | _ -> ()
+]
+
+/// §P4.128 over every vector, beside §P3.0's grammar, which judges the member's fitness and value. The registry refuses
+/// the grammar's two faults under the rule's classes and bounds the count by forge's ceiling; a vector refused under one
+/// of the rule's two other classes fails it under that class only, and every other vector passes it; each class is
+/// exhibited by a vector refused under it, the grammar's by a vector the grammar refuses under it; and an accepted
+/// vector lists, so a vector accepted or refused for the wrong reason goes red.
+let narrativeRecentFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let registered = strings (prop "refusalClasses" p.Registry)
+
+    for rule in narrativeRecentRules @ narrativeRecentGrammarRules do
+        if not (List.contains rule registered) then
+            sprintf "the registry does not list %s, which the document refuses a latest page's list under" rule
+
+    let recent =
+        prop "shapes" p.Registry
+        |> Option.map (elements "groundedNarrative.pages")
+        |> Option.defaultValue []
+        |> List.tryFind (fun m -> str "name" m = Some "recent")
+
+    match recent |> Option.bind (prop "refusedAs") with
+    | Some refused when
+        str "unfit" refused = Some "narrative-page-recent-unfit"
+        && str "value" refused = Some "narrative-page-recent-invalid"
+        ->
+        ()
+    | other -> sprintf "the registry's recent does not refuse its unfit and value faults as §P4.128 does: %A" other
+
+    let ceiling = ToolUp.PublicRendering.NarrativeListing.Ceiling
+
+    match recent |> Option.bind (prop "type") |> Option.bind (prop "countString") with
+    | Some b when
+        (prop "min" b |> Option.map (fun v -> v.GetInt32())) = Some 1
+        && (prop "max" b |> Option.map (fun v -> v.GetInt32())) = Some ceiling
+        ->
+        ()
+    | other -> sprintf "the registry's recent is not a count from 1 to forge's ceiling of %d: %A" ceiling other
+
+    let exhibited = Collections.Generic.HashSet<string>()
+    let mutable listed = false
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+        let faults = narrativeRecentFaults doc
+
+        match str "reject" e with
+        | Some refusal when List.contains refusal narrativeRecentRules ->
+            if faults |> List.exists (fst >> (=) refusal) |> not then
+                sprintf "%s: refused as %s, and it meets that rule" id refusal
+
+            for c, at in faults do
+                if c = refusal then
+                    exhibited.Add c |> ignore
+                else
+                    sprintf "%s: refused as %s, and it also fails %s at %s" id refusal c at
+        | refusal ->
+            if not faults.IsEmpty then
+                sprintf "%s: §P4.128 refuses it, and the vector does not say so: %A" id faults
+
+            match refusal with
+            | Some r when List.contains r narrativeRecentGrammarRules ->
+                if memberFaults p doc |> List.exists (fun f -> f.Class = Some r) then
+                    exhibited.Add r |> ignore
+                else
+                    sprintf "%s: refused as %s, and the member grammar finds no fault of that class" id r
+            | None when str "kind" e = Some "round-trip" || str "kind" e = Some "accept" ->
+                for n in nodesOfKind "groundedNarrative" doc do
+                    if elements "pages" n |> List.exists (fun entry -> (prop "recent" entry).IsSome) then
+                        listed <- true
+            | _ -> ()
+
+    for rule in narrativeRecentRules @ narrativeRecentGrammarRules do
+        if not (exhibited.Contains rule) then
+            sprintf "no vector is refused as %s, so that clause of §P4.128 went untested" rule
+
+    if not listed then
+        "no accepted narrative lists its run's narratives, so §P3.4's recent went untested"
+]
+
+/// What a composition's latest lists reduce to on forge's declared pages (§P3.4), as (narrative id, page id, bound):
+/// one per page each narrative serves, with the `Bound` of the `NarrativeListing` its `ServedNarrative` carries, or
+/// `None` where the entry carries no `recent` and the page's `Listing` is `None`.
+let reduceNarrativeRecent (doc: JsonElement) : (string * string * int option) list = [
+    for n in nodesOfKind "groundedNarrative" doc do
+        for page, _, _ in servedPages n do
+            let bound =
+                elements "pages" n
+                |> List.tryFind (fun e -> str "page" e = Some page)
+                |> Option.bind (str "recent")
+                |> fun recent -> countString recent
+
+            str "id" n |> Option.defaultValue "?", page, bound
+]
+
+/// The surface binding of a latest page's list: `recent` reduces to a member of `ServedNarrative` that is an option of
+/// the listing its `bound` names, and its `bound` and `ceiling` resolve.
+let narrativeRecentBindingFindings (binding: JsonElement) : string list = [
+    let path = "groundedNarrative.pages.recent"
+
+    match
+        prop "groundedNarrative" binding
+        |> Option.bind (prop "pages")
+        |> Option.bind (prop "recent")
+    with
+    | None -> sprintf "%s: the surface binding names nothing it reduces to" path
+    | Some target ->
+        if (str "reducesTo" target |> Option.defaultValue "").Trim() = "" then
+            sprintf "%s: the binding states nothing it reduces to" path
+
+        yield! resolveTarget path target
+
+        for role in [ "bound"; "ceiling" ] do
+            match prop role target with
+            | Some r when (str "member" r).IsSome -> yield! resolveTarget (path + "." + role) r
+            | _ -> sprintf "%s: the binding names no %s" path role
+
+        let resolved (e: JsonElement) =
+            resolveType (str "assembly" e |> Option.defaultValue "?") (str "type" e |> Option.defaultValue "?")
+
+        match resolved target, prop "bound" target |> Option.map resolved, str "member" target with
+        | Ok served, Some(Ok listing), Some name ->
+            let field = served.GetProperty name
+
+            if
+                isNull field
+                || field.PropertyType <> typedefof<option<_>>.MakeGenericType listing
+            then
+                sprintf "%s: %s.%s is not an option of %s" path served.FullName name listing.FullName
+        | _ -> ()
+]
+
+// ── 3z'. a model the deployment hosts itself ─────────────────────────
 
 let tests =
     testList "Composition profile — spec/ against its renderings and forge's surface" [
@@ -6849,6 +7281,17 @@ let tests =
             expectNone (modelledFactsFindings p (readVector p))
         }
 
+        test "a signer of grounding certificates is selected over a fact tier, once" {
+            let p = load ()
+            expectNone (artefactSignerFindings p (readVector p))
+        }
+
+        test
+            "a signed start names its profile and level from their vocabularies, and trusts one or two keys by fingerprint" {
+            let p = load ()
+            expectNone (signedStartFindings p (readVector p))
+        }
+
         test "a schedule's zone is one the time-zone database names, standing beside a schedule" {
             let p = load ()
             expectNone (scheduleZoneFindings p (readVector p))
@@ -6999,6 +7442,8 @@ let tests =
             let addressWith = vectorWith narrativeAddressFindings
             let gateWith = edited answerGateFindings
             let modelledWith = edited modelledFactsFindings
+            let signerWith = edited artefactSignerFindings
+            let startWith = edited signedStartFindings
             let zoneWith = edited scheduleZoneFindings
             let addresseeWith = edited audienceFindings
             let subscriptionPageWith = edited subscriptionPageFindings
@@ -7200,8 +7645,8 @@ let tests =
                 surfaceFindings
                     (withBinding (fun t ->
                         t.Replace(
-                            "\"member\": \"withPostgresModelledFactStore\"",
-                            "\"member\": \"withPlantedModelledFactStore\""
+                            "\"type\": \"ToolUp.Facts.FactsCompose\", \"member\": \"withModelledFactStore\"",
+                            "\"type\": \"ToolUp.Facts.FactsCompose\", \"member\": \"withPlantedModelledFactStore\""
                         )))
                     surface
                 "a modelled-facts backend token the registry does not carry",
@@ -7444,6 +7889,151 @@ let tests =
                 modelledFactsFindings
                     (registryWith "\"modelled-fact-tools-without-tier\"" "\"planted-class\"")
                     (readVector p)
+                "the accepted signer without a fact tier",
+                signerWith "artefact-signer" "\"EnabledFactStore\"" "\"NoFactStore\""
+                "the accepted signer selected twice",
+                signerWith
+                    "artefact-signer"
+                    "\"id\":\"signer\",\"children\":[]}"
+                    "\"id\":\"signer\",\"children\":[]},{\"kind\":\"companionSelection\",\"slot\":\"artefactSigner\",\"impl\":\"InProcess\",\"id\":\"signer-second\",\"children\":[]}"
+                "the without-tier vector given a fact tier",
+                signerWith "reject-artefact-signer-without-tier" "\"NoFactStore\"" "\"EnabledFactStore\""
+                // a selection in a unit is containment's to refuse, and neither signer rule sees it.
+                "the without-tier vector's signer moved into a unit",
+                vectorWith artefactSignerFindings "reject-artefact-signer-without-tier" [
+                    "{\"kind\":\"companionSelection\",\"slot\":\"artefactSigner\",\"impl\":\"InProcess\",\"id\":\"signer\",\"children\":[]},",
+                    ""
+                    "\"id\":\"trade\",\"children\":[]",
+                    "\"id\":\"trade\",\"children\":[{\"kind\":\"companionSelection\",\"slot\":\"artefactSigner\",\"impl\":\"InProcess\",\"id\":\"signer\",\"children\":[]}]"
+                ]
+                "the duplicate vector's second signer dropped",
+                signerWith
+                    "reject-artefact-signer-duplicate"
+                    ",{\"kind\":\"companionSelection\",\"slot\":\"artefactSigner\",\"impl\":\"AwsKms\",\"id\":\"signer-kms\",\"children\":[]}"
+                    ""
+                "the duplicate vector also without a fact tier",
+                signerWith "reject-artefact-signer-duplicate" "\"EnabledFactStore\"" "\"NoFactStore\""
+                "a signer class dropped from the registry",
+                artefactSignerFindings (registryWith "\"artefact-signer-duplicate\"" "\"planted-class\"") (readVector p)
+                "the signer's token dropped from the registry",
+                artefactSignerFindings (registryWith "\"artefactSigner\"" "\"plantedSigner\"") (readVector p)
+                "the accepted signed start trusting a key written in uppercase",
+                startWith "signed-start" "\"sha256:2838" "\"SHA256:2838"
+                "the accepted signed start trusting one key twice",
+                startWith
+                    "signed-start"
+                    "\"sha256:03b2e4202ab91df80ef5024b99f9fc0fc6f0f1bf0afa32c4fab79dda90a94e4e\"]"
+                    "\"sha256:283896296abfee75d246c3f27b8628d5b48dda736b3b902efe49825d3de7f486\"]"
+                "the accepted signed start trusting a third key",
+                startWith
+                    "signed-start"
+                    "\"sha256:03b2e4202ab91df80ef5024b99f9fc0fc6f0f1bf0afa32c4fab79dda90a94e4e\"]"
+                    "\"sha256:03b2e4202ab91df80ef5024b99f9fc0fc6f0f1bf0afa32c4fab79dda90a94e4e\",\"sha256:0000000000000000000000000000000000000000000000000000000000000000\"]"
+                "the accepted signed start trusting no key",
+                startWith
+                    "signed-start"
+                    ",\"trustedKeys\":[\"sha256:283896296abfee75d246c3f27b8628d5b48dda736b3b902efe49825d3de7f486\",\"sha256:03b2e4202ab91df80ef5024b99f9fc0fc6f0f1bf0afa32c4fab79dda90a94e4e\"]"
+                    ""
+                "the accepted signed start under an unregistered profile",
+                startWith "signed-start" "\"profile\":\"verified\"" "\"profile\":\"audited\""
+                "the accepted signed start trusting one key, its two-key form untested",
+                startWith
+                    "signed-start"
+                    ",\"sha256:03b2e4202ab91df80ef5024b99f9fc0fc6f0f1bf0afa32c4fab79dda90a94e4e\"]"
+                    "]"
+                "the key-absent vector given a key",
+                startWith
+                    "reject-signed-start-key-absent"
+                    "\"profile\":\"verified\""
+                    "\"profile\":\"verified\",\"trustedKeys\":[\"sha256:283896296abfee75d246c3f27b8628d5b48dda736b3b902efe49825d3de7f486\"]"
+                "the key-malformed vector's key written in lowercase",
+                startWith
+                    "reject-signed-start-key-malformed"
+                    "\"sha256:283896296ABFEE75D246C3F27B8628D5B48DDA736B3B902EFE49825D3DE7F486\""
+                    "\"sha256:283896296abfee75d246c3f27b8628d5b48dda736b3b902efe49825d3de7f486\""
+                "the key-malformed vector also under an unregistered level",
+                startWith
+                    "reject-signed-start-key-malformed"
+                    "{\"kind\":\"signedStart\","
+                    "{\"kind\":\"signedStart\",\"lowestLevel\":\"planted\","
+                "the unknown-level vector given a registered level",
+                startWith "reject-signed-start-unknown-level" "\"hardware-quoted\"" "\"runtime-quoted\""
+                "the twice vector's second declaration dropped",
+                startWith
+                    "reject-signed-start-twice"
+                    ",{\"kind\":\"signedStart\",\"trustedKeys\":[\"sha256:03b2e4202ab91df80ef5024b99f9fc0fc6f0f1bf0afa32c4fab79dda90a94e4e\"],\"id\":\"signed-start-second\",\"children\":[]}"
+                    ""
+                "a signed-start class dropped from the registry",
+                signedStartFindings (registryWith "\"signed-start-key-malformed\"" "\"planted-class\"") (readVector p)
+                "a signed-start node the registry does not carry",
+                documentFindings {
+                    p with
+                        Document = p.Document.Replace("### §P3.28 `signedStart`", "### §P3.28 `plantedStart`")
+                }
+                "a signed-start member the binding does not bind",
+                surfaceFindings (withBinding (fun t -> t.Replace("\"lowestLevel\": {", "\"plantedLevel\": {"))) surface
+                "a signed-start level bound to a case forge renamed",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace("\"isolated-signer\": \"IsolatedSigner\"", "\"isolated-signer\": \"PlantedSigner\"")))
+                    surface
+                "a signed-start profile whose absence binds the wrong case",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"absent\": \"Standard\"", "\"absent\": \"Verified\"")))
+                    surface
+                "the trusted keys named unbound again",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"verifier\": {", "\"unbound\": \"planted\", \"verifier\": {")))
+                    surface
+                "the trusted keys bound to no verifier",
+                surfaceFindings (withBinding (fun t -> t.Replace("\"verifier\": {", "\"plantedVerifier\": {"))) surface
+                "the trusted keys' fingerprint renamed",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace("\"member\": \"fingerprint\"", "\"member\": \"plantedFingerprint\"")))
+                    surface
+                "the trusted keys' verifier one that resolves keys from a store",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace(
+                            "\"type\": \"ToolUp.ArtefactSigning.PublicKeyArtefactVerifier\"",
+                            "\"type\": \"ToolUp.ArtefactSigning.DefaultArtefactVerifierModule\""
+                        )))
+                    surface
+                "the trusted keys' fingerprint one that answers no string",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace(
+                            "\"type\": \"ToolUp.ArtefactSigning.PublicKeyAnchorModule\", \"member\": \"fingerprint\"",
+                            "\"type\": \"ToolUp.ArtefactSigning.PublicKeyAnchorModule\", \"member\": \"ofPem\""
+                        )))
+                    surface
+                "the signed start's policy bound to a case forge does not have",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"case\": \"RefuseOnDrift\"", "\"case\": \"PlantedDrift\"")))
+                    surface
+                "the unsealed-start question renamed",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace("\"member\": \"mayStartUnsealed\"", "\"member\": \"plantedUnsealed\"")))
+                    surface
+                "the unsealed-start setting renamed",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace(
+                            "\"setting\": \"TOOLUP_ACCEPT_UNSEALED_START\"",
+                            "\"setting\": \"TOOLUP_ACCEPT_PLANTED\""
+                        )))
+                    surface
+                "the signed start reduced to a step that takes no options",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace("\"member\": \"runWithRetirement\"", "\"member\": \"mayStartUnsealed\"")))
+                    surface
+                "the signed start's step brought by a future profile",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"since\": \"profile 8.17;", "\"since\": \"profile 99.0;")))
+                    surface
                 "a modelled-facts node the registry does not carry",
                 documentFindings {
                     p with
@@ -8320,6 +8910,19 @@ let tests =
                 // a registered slot binds an interface forge does not have.
                 "a slot bound to nothing",
                 surfaceFindings (withBinding (fun t -> t.Replace("\"IVectorStore\"", "\"IPlantedStore\""))) surface
+                // the signer's slot, which the check admits by its assembly and its name, never by its assembly.
+                "the signer's slot unbound",
+                surfaceFindings
+                    (withBinding (fun t -> Regex.Replace(t, @",\s*""artefactSigner"": ""IArtefactSigner""", "")))
+                    surface
+                "the signer's interface renamed",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"IArtefactSigner\"", "\"IArtefactSigners\"")))
+                    surface
+                "another public interface of the signer's assembly bound",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"IArtefactSigner\"", "\"IArtefactVerifier\"")))
+                    surface
                 // a registered layer reduces to no type.
                 "a layer reducing to no type",
                 surfaceFindings
@@ -8416,6 +9019,26 @@ let tests =
                 "a rule the host does not enforce", environmentRuleFindings environment (hostKeys ()) (fun _ _ -> false)
                 "a flag the host does not declare",
                 environmentCheckFindings environment (declaredFlags () |> Set.remove StartupModes.JsonFlag)
+                "a JSON document the data says starts after other lines",
+                environmentCheckFindings
+                    (JsonDocument
+                        .Parse(
+                            File
+                                .ReadAllText(Path.Combine(p.Dir, "environment-profile.json"))
+                                .Replace("\"start\":\"whole\"", "\"start\":\"fromOpeningLine\"")
+                        )
+                        .RootElement)
+                    (declaredFlags ())
+                "a health check the data says needs only the settings",
+                environmentCheckFindings
+                    (JsonDocument
+                        .Parse(
+                            File
+                                .ReadAllText(Path.Combine(p.Dir, "environment-profile.json"))
+                                .Replace("\"needs\":\"running\"", "\"needs\":\"settings\"")
+                        )
+                        .RootElement)
+                    (declaredFlags ())
                 "a key judged where the host runs that the data does not judge",
                 environmentPostureFindings environment (Set.add "TOOLUP_PLANTED_KEY" ConfigKeys.judgedByPosture)
                 "a signer guard that admits every host",
@@ -8477,5 +9100,354 @@ let tests =
 
             for what, findings in planted do
                 Expect.isNonEmpty findings (sprintf "planting %s must be reported" what)
+        }
+
+        // ── a collection names the publication readers who may see it cited ──
+        test "a collection's publication readers: each attack on the named readers goes red" {
+            let p = load ()
+
+            // The cited-to vectors, edited as text in each place `edits` names, through `check`; every edit
+            // must land or the plant proves nothing.
+            let citedWith (check: Profile -> (string -> JsonElement) -> string list) (vector: string) edits =
+                check p (fun file ->
+                    if file.EndsWith("/" + vector + ".json") then
+                        edits
+                        |> List.fold
+                            (fun (text: string) (from: string, into: string) ->
+                                Expect.stringContains text from (sprintf "the plant must land in %s" vector)
+                                text.Replace(from, into))
+                            ((readVector p file).GetRawText())
+                        |> fun text -> JsonDocument.Parse(text).RootElement
+                    else
+                        readVector p file)
+
+            let accepted = "grounded-narrative-knowledge-cited-to"
+
+            let both =
+                "[{\"publishingScope\":\"board-pack\",\"reader\":\"board\"},{\"publishingScope\":\"board-pack\",\"reader\":\"directors\"}]"
+
+            let narrative = "{\"kind\":\"groundedNarrative\",\"displayName\":\"Daily insights\""
+
+            let planted = [
+                "a reader named in another case",
+                citedWith narrativeKnowledgeFindings accepted [ "\"reader\":\"directors\"", "\"reader\":\"Directors\"" ]
+                "a scope named in another case",
+                citedWith narrativeKnowledgeFindings accepted [
+                    "{\"publishingScope\":\"board-pack\",\"reader\":\"board\"}",
+                    "{\"publishingScope\":\"Board-Pack\",\"reader\":\"board\"}"
+                ]
+                "a role named that no page uses, in place of one a page does",
+                citedWith narrativeKnowledgeFindings accepted [ "\"reader\":\"directors\"", "\"reader\":\"auditors\"" ]
+                "the dated page read by a superset of the named roles",
+                citedWith narrativeKnowledgeFindings accepted [
+                    "\"readers\":[\"board\",\"directors\"],\"publishingScope\":\"board-pack\",\"view\":\"custom\",\"captures\"",
+                    "\"readers\":[\"board\",\"directors\",\"observers\"],\"publishingScope\":\"board-pack\",\"view\":\"custom\",\"captures\""
+                ]
+                "the permalink page read over another publishing scope",
+                citedWith narrativeKnowledgeFindings accepted [
+                    "\"route\":\"board/by-id/{id}\",\"audience\":\"publication\",\"readers\":[\"board\",\"directors\"],\"publishingScope\":\"board-pack\"",
+                    "\"route\":\"board/by-id/{id}\",\"audience\":\"publication\",\"readers\":[\"board\",\"directors\"],\"publishingScope\":\"committee-pack\""
+                ]
+                "the narrative's digest of the same narrative, sent by email",
+                citedWith narrativeKnowledgeFindings accepted [
+                    narrative,
+                    "{\"kind\":\"reportProducer\",\"displayName\":\"Brief\",\"narrative\":\"daily-insights\",\"id\":\"brief\",\"children\":[]},{\"kind\":\"standingSubscription\",\"producer\":\"brief\",\"digest\":{\"sections\":[\"summary\"],\"maxCharacters\":\"2000\"},\"id\":\"daily-brief\",\"children\":[]},"
+                    + narrative
+                ]
+                "the narrative exported beside its pages",
+                citedWith narrativeKnowledgeFindings accepted [
+                    "\"surface\":\"narrativePublication\"", "\"surface\":\"export\""
+                ]
+                "the collection's audience later changed to scope",
+                citedWith narrativeKnowledgeFindings accepted [
+                    "\"audience\":\"authenticated\",\"citedTo\"",
+                    "\"audience\":\"scope\",\"roles\":[\"analyst\"],\"citedTo\""
+                ]
+                "the collection's audience later changed to scope, as a malformed collection",
+                citedWith knowledgeCollectionFindings accepted [
+                    "\"audience\":\"authenticated\",\"citedTo\"",
+                    "\"audience\":\"scope\",\"roles\":[\"analyst\"],\"citedTo\""
+                ]
+                "the collection's audience later changed to publication",
+                citedWith knowledgeCollectionFindings accepted [
+                    "\"audience\":\"authenticated\",\"citedTo\"",
+                    "\"audience\":\"publication\",\"readers\":[\"board\"],\"publishingScope\":\"board-pack\",\"citedTo\""
+                ]
+                "the named readers dropped from the accepted vector",
+                citedWith narrativeKnowledgeFindings accepted [ ",\"citedTo\":" + both, "" ]
+                "the named readers moved onto an uploads collection the narrative reads",
+                citedWith narrativeKnowledgeFindings accepted [
+                    "\"sources\":[{\"kind\":\"files\",\"files\":[{\"source\":\"knowledge/policies/trading.md\",\"contentHash\":\"sha256:c818837d2740cff0d58e691fcd84be8db83945d97c8e2d5ff2f7de902afec3ab\"}]}]",
+                    "\"sources\":[{\"kind\":\"uploads\",\"container\":\"team-documents\"}]"
+                ]
+                "the reader-unnamed vector with both readers named",
+                citedWith narrativeKnowledgeFindings "reject-narrative-knowledge-cited-to-reader-unnamed" [
+                    "\"citedTo\":[{\"publishingScope\":\"board-pack\",\"reader\":\"board\"}]", "\"citedTo\":" + both
+                ]
+                "the public-page vector with its page made a publication",
+                citedWith narrativeKnowledgeFindings "reject-narrative-knowledge-cited-to-public-page" [
+                    "\"route\":\"board/latest\",\"audience\":\"public\"",
+                    "\"route\":\"board/latest\",\"audience\":\"publication\",\"readers\":[\"board\",\"directors\"],\"publishingScope\":\"board-pack\""
+                ]
+                "the uploads vector with its named readers on a files collection",
+                citedWith knowledgeCollectionFindings "reject-knowledge-collection-cited-to-uploads" [
+                    "\"kind\":\"uploads\",\"container\":\"team-documents\"}],\"audience\":\"authenticated\",\"citedTo\"",
+                    "\"kind\":\"files\",\"files\":[{\"source\":\"knowledge/team.md\",\"contentHash\":\"sha256:c818837d2740cff0d58e691fcd84be8db83945d97c8e2d5ff2f7de902afec3ab\"}]}],\"audience\":\"authenticated\",\"citedTo\""
+                ]
+            ]
+
+            for what, findings in planted do
+                Expect.isNonEmpty findings (sprintf "planting %s must be reported" what)
+        }
+
+        test "a collection's publication readers: every 8.17 vector keeps its bytes and its verdict" {
+            // Every vector the manifest held at 8.17 is unchanged, byte for byte, and judged as before: the rules
+            // that read citedTo find nothing new in a composition that carries none.
+            let p = load ()
+
+            let added =
+                set [
+                    "grounded-narrative-knowledge-cited-to"
+                    "reject-narrative-knowledge-cited-to-reader-unnamed"
+                    "reject-narrative-knowledge-cited-to-none-named"
+                    "reject-narrative-knowledge-cited-to-other-scope"
+                    "reject-narrative-knowledge-cited-to-page-superset"
+                    "reject-narrative-knowledge-cited-to-public-page"
+                    "reject-knowledge-collection-cited-to-beside-scope"
+                    "reject-knowledge-collection-cited-to-uploads"
+                    "reject-knowledge-collection-cited-to-empty"
+                    "reject-knowledge-collection-cited-to-twice"
+                    "reject-knowledge-collection-cited-to-not-a-name"
+                ]
+
+            let earlier =
+                vectorEntries p
+                |> List.filter (fun e ->
+                    str "id" e
+                    |> Option.forall (fun id -> not (added.Contains(id.Substring(id.IndexOf '/' + 1)))))
+
+            Expect.isNonEmpty earlier "the 8.17 vectors are read"
+
+            for e in earlier do
+                let doc = readVector p (str "file" e |> Option.defaultValue "")
+                let id = str "id" e |> Option.defaultValue "?"
+
+                Expect.isEmpty
+                    [
+                        for n in nodesOfKind "knowledgeCollection" doc do
+                            if (prop "citedTo" n).IsSome then
+                                n
+                    ]
+                    (sprintf "%s carries no citedTo, so it is a composition 8.17 could write" id)
+        }
+
+        test "a latest page's list: §P4.128 over every vector, reduced to forge's listing and bound to it" {
+            let p = load ()
+            expectNone (narrativeRecentFindings p (readVector p))
+            expectNone (narrativeRecentBindingFindings p.Binding)
+
+            Expect.equal
+                (reduceNarrativeRecent (readVector p "profile-server-app-host/grounded-narrative-pages-recent.json"))
+                [
+                    "daily-insights", "insights-latest", Some 7
+                    "daily-insights", "insights-day", None
+                    "daily-insights", "insights-permalink", None
+                    "board-briefing", "board", None
+                ]
+                "the latest page lists the bound recent names, and no other page lists"
+        }
+
+        test
+            "a latest page's list: a vector accepted or refused for the wrong reason, or a binding gone wrong, is reported" {
+            let p = load ()
+
+            // A vector edited as text in each place `edits` names, through `check`; every edit must land or the plant
+            // proves nothing.
+            let recentWith (check: Profile -> (string -> JsonElement) -> string list) (vector: string) edits =
+                check p (fun file ->
+                    if file.EndsWith("/" + vector + ".json") then
+                        edits
+                        |> List.fold
+                            (fun (text: string) (from: string, into: string) ->
+                                Expect.stringContains text from (sprintf "the plant must land in %s" vector)
+                                text.Replace(from, into))
+                            ((readVector p file).GetRawText())
+                        |> fun text -> JsonDocument.Parse(text).RootElement
+                    else
+                        readVector p file)
+
+            let withBinding (edit: string -> string) =
+                let text = File.ReadAllText(Path.Combine(p.Dir, "surface-binding.json"))
+
+                let edited = edit text
+                Expect.notEqual edited text "the plant must land in the surface binding"
+                narrativeRecentBindingFindings (JsonDocument.Parse(edited).RootElement)
+
+            let accepted = "grounded-narrative-pages-recent"
+            let recent = "\"recent\":\"7\""
+
+            let datedRoles =
+                "\"route\":\"insights/{date}\",\"audience\":\"scope\",\"roles\":[\"insights-reader\"]"
+
+            let planted = [
+                "the accepted list's dated page read by another role",
+                recentWith narrativeRecentFindings accepted [
+                    datedRoles, "\"route\":\"insights/{date}\",\"audience\":\"scope\",\"roles\":[\"insights-editor\"]"
+                ]
+                "the accepted list's dated page made public",
+                recentWith narrativeRecentFindings accepted [
+                    datedRoles, "\"route\":\"insights/{date}\",\"audience\":\"public\""
+                ]
+                "the accepted list with neither its dated nor its permalink entry",
+                recentWith narrativeRecentFindings accepted [
+                    ",{\"page\":\"insights-day\",\"form\":\"dated\",\"capture\":\"date\"},{\"page\":\"insights-permalink\",\"form\":\"permalink\",\"capture\":\"id\"}",
+                    ""
+                ]
+                "the accepted list whose dated and permalink routes each carry a second capture",
+                recentWith narrativeRecentFindings accepted [
+                    "\"route\":\"insights/{date}\"", "\"route\":\"insights/{site}/{date}\""
+                    "\"route\":\"insights/by-id/{id}\"", "\"route\":\"insights/{site}/by-id/{id}\""
+                ]
+                "a list of none", recentWith memberGrammarFindings accepted [ recent, "\"recent\":\"0\"" ]
+                "a list written with a leading zero",
+                recentWith memberGrammarFindings accepted [ recent, "\"recent\":\"07\"" ]
+                "a list written as a number", recentWith memberGrammarFindings accepted [ recent, "\"recent\":7" ]
+                "a list on the permalink page",
+                recentWith memberGrammarFindings accepted [
+                    "\"form\":\"permalink\",\"capture\":\"id\"}",
+                    "\"form\":\"permalink\",\"capture\":\"id\",\"recent\":\"7\"}"
+                ]
+                "the audience vector with its dated page's role restored",
+                recentWith narrativeRecentFindings "reject-narrative-page-recent-audience" [
+                    "\"roles\":[\"insights-editor\"]", "\"roles\":[\"insights-reader\"]"
+                ]
+                "the unlinked vector given back its dated page",
+                recentWith narrativeRecentFindings "reject-narrative-page-recent-unlinked" [
+                    "\"pages\":[{\"page\":\"insights-latest\",\"form\":\"latest\",\"recent\":\"7\"}]",
+                    "\"pages\":[{\"page\":\"insights-latest\",\"form\":\"latest\",\"recent\":\"7\"},{\"page\":\"insights-day\",\"form\":\"dated\",\"capture\":\"date\"}]"
+                ]
+                "the above-ceiling vector at the ceiling",
+                recentWith narrativeRecentFindings "reject-narrative-page-recent-above-ceiling" [
+                    "\"recent\":\"51\"", "\"recent\":\"50\""
+                ]
+                "the unfit vector listing on its latest page only",
+                recentWith narrativeRecentFindings "reject-narrative-page-recent-unfit" [
+                    "\"capture\":\"date\",\"recent\":\"7\"", "\"capture\":\"date\""
+                ]
+                "the list bound to a member forge does not have",
+                withBinding (fun t -> t.Replace("\"member\": \"Listing\"", "\"member\": \"PlantedListing\""))
+                "the list bound to a member that is not an option of the listing",
+                withBinding (fun t -> t.Replace("\"member\": \"Listing\"", "\"member\": \"Capture\""))
+                "the list's ceiling bound to no member",
+                withBinding (fun t -> t.Replace("\"member\": \"Ceiling\"", "\"member\": \"PlantedCeiling\""))
+            ]
+
+            for what, findings in planted do
+                Expect.isNonEmpty findings (sprintf "planting %s must be reported" what)
+
+            // A dated page with a second capture is passed over for the permalink page, which the list then leads to.
+            expectNone (
+                recentWith narrativeRecentFindings accepted [
+                    "\"route\":\"insights/{date}\"", "\"route\":\"insights/{site}/{date}\""
+                ]
+            )
+        }
+
+        test "a latest page's list: every 8.19 vector keeps its bytes and its verdict" {
+            // Every vector the manifest held at 8.19 carries no recent and lists nothing on forge's pages, and the
+            // three-page vector a list is written beside encodes byte for byte as it did at 8.12.
+            let p = load ()
+
+            let added =
+                set [
+                    "grounded-narrative-pages-recent"
+                    "reject-narrative-page-recent-unfit"
+                    "reject-narrative-page-recent-above-ceiling"
+                    "reject-narrative-page-recent-unlinked"
+                    "reject-narrative-page-recent-audience"
+                ]
+
+            let earlier =
+                vectorEntries p
+                |> List.filter (fun e ->
+                    str "id" e
+                    |> Option.forall (fun id -> not (added.Contains(id.Substring(id.IndexOf '/' + 1)))))
+
+            Expect.isNonEmpty earlier "the 8.19 vectors are read"
+
+            for e in earlier do
+                let doc = readVector p (str "file" e |> Option.defaultValue "")
+                let id = str "id" e |> Option.defaultValue "?"
+
+                for n in nodesOfKind "groundedNarrative" doc do
+                    for entry in elements "pages" n do
+                        Expect.isNone (prop "recent" entry) (sprintf "%s carries no recent" id)
+
+                for narrative, page, bound in reduceNarrativeRecent doc do
+                    Expect.isNone bound (sprintf "%s: %s's page %s lists nothing" id narrative page)
+
+                Expect.isEmpty (narrativeRecentFaults doc) (sprintf "%s: §P4.128 finds nothing in it" id)
+
+            let file =
+                Path.Combine(p.Dir, "fixtures", "profile-server-app-host", "grounded-narrative-pages.json")
+
+            let bytes = File.ReadAllBytes file
+
+            Expect.equal
+                (sha256Hex bytes)
+                "bf4cc79d6e6166da32f831b510107b916ee55ebbba6d3a3987d12ae44ba0dcca"
+                "the three-page vector holds the digest it was recorded with at 8.12"
+
+            use written = new MemoryStream()
+
+            do
+                use writer =
+                    new Utf8JsonWriter(
+                        written,
+                        JsonWriterOptions(Encoder = Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping)
+                    )
+
+                JsonDocument.Parse(bytes).RootElement.WriteTo writer
+
+            Expect.sequenceEqual
+                (written.ToArray())
+                bytes
+                "the three-page vector, read and written again, is the same bytes: a page with no list adds nothing"
+        }
+
+        test
+            "ToolUp.KnowledgeStores.Postgres registration: slot, backend knob, pgvector relationalStore demand, and zero Redis demand" {
+            let p = load ()
+            let data = environmentData p
+            let kbVector = readVector p "profile-server-app-host/knowledge-store-postgres.json"
+
+            Expect.isTrue
+                (selects kbVector "knob:KnowledgeStoreBackend=Postgres")
+                "selects KnowledgeStoreBackend=Postgres"
+
+            let demands =
+                entries "demands" data
+                |> List.filter (fun d -> strings (prop "when" d) |> List.contains "knob:KnowledgeStoreBackend=Postgres")
+
+            Expect.equal demands.Length 1 "one relationalStore demand for KnowledgeStoreBackend=Postgres"
+            let d = demands.Head
+            Expect.equal (str "kind" d) (Some "relationalStore") "demand kind is relationalStore"
+            let purpose = str "purpose" d |> Option.defaultValue ""
+            Expect.stringContains purpose "pgvector" "purpose declares pgvector requirement"
+            Expect.stringContains purpose "zero Redis" "purpose states Redis-free multi-replica rule"
+
+            let carriedBy = strings (prop "carriedBy" d) |> Set.ofList
+
+            Expect.equal
+                carriedBy
+                (set [
+                    ConfigKeys.Names.knowledgeStoreSchema
+                    ConfigKeys.Names.knowledgeStoreEmbeddingStorage
+                ])
+                "carriedBy names both knowledge-store config keys"
+
+            let selectedKinds = selectedDemands data kbVector
+            Expect.isTrue (List.contains "relationalStore" selectedKinds) "demands relationalStore"
+            Expect.isFalse (List.contains "cache" selectedKinds) "does not demand Redis cache"
         }
     ]

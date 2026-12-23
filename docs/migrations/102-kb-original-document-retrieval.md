@@ -1,5 +1,7 @@
 # Phases 102 / 103 / 104 / 106 / 107 — KB original-document retrieval cluster
 
+> **Valid as of SDK 0.5.20.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 Forge commits `7943a70` (Platform.Core lineage types + audit substrate) + `aa1138e` (KnowledgeBase surface + resolver + audit emission). Fully **additive and opt-in** — existing consumers compile and run byte-for-byte unchanged until they build against the new surface.
 
 ## What changes

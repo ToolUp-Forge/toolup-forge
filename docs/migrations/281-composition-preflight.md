@@ -1,5 +1,7 @@
 # Phase 281 — Composition well-formedness preflight
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive. No consumer action required; a pre-281 well-formed app is byte-for-byte unchanged.
 
 ## What changes

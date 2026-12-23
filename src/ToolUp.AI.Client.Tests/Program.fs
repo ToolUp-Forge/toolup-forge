@@ -13,6 +13,7 @@ let allTests =
         NotificationClientTests.tests
         // Boot-degradation surface (Platform.Client tier).
         BootDegradationTests.tests
+        DateTextTests.tests
         // ConsentBanner MVU core (Platform.Client tier).
         ConsentBannerTests.tests
         // Home/Overview landing selection: prepareModules
@@ -78,6 +79,7 @@ let allTests =
         ShellUpdateEffectsTests.tests
         BootSourcesTests.tests
         ModuleHostTests.tests
+        ModuleCompositionTests.tests
         BrowserHistoryTests.tests
         // Shell slots: the prepared module list and the
         // built-ins' admin tiles over reference configurations, pinned by
@@ -181,6 +183,17 @@ let allTests =
         // A rendered link carries only a safe scheme: chat markdown and the
         // client narrative renderer render a refused URL as text.
         MarkdownLinkTests.tests
+        CsrfClientTests.tests
+        // The presence mount sends only where the server serves presence.
+        PresenceMountTests.tests
+        // What a module listens to, held as resources: started and stopped
+        // as its model lists them while it is live, in the plain shell and
+        // in the chat composer.
+        ModuleResourcesTests.tests
+        // Forge's own modules list their timers and listeners from their
+        // model; last, so the notification stream it joins disturbs no
+        // earlier case.
+        BuiltInResourcesTests.tests
     ]
 
 // `output/Program.js ClientBench` runs the browser-runtime

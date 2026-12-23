@@ -1571,6 +1571,142 @@ let private phase972Tests =
         }
     ]
 
+// ─── A view starts no timer, listener or subscription of its own ─────
+
+/// The seven module views that moved their sources to their models.
+let private listingModuleViews = [
+    "src/ToolUp.Platform.Client/Client/DatadogReadbackUI.fs"
+    "src/ToolUp.Platform.Client/Client/ObservabilityUI.fs"
+    "src/ToolUp.Platform.Client/Client/FileManagerUI.fs"
+    "src/ToolUp.Platform.Client/Client/MappingDataManagerUI.fs"
+    "src/ToolUp.KnowledgeBase.Client/Client/PlatformKnowledgeAdminUI.fs"
+    "src/ToolUp.KnowledgeBase.Client/Client/ClientView.fs"
+    "src/ToolUp.Facts.Client/Client/FactBrowseView.fs"
+]
+
+let private viewSourceTests =
+    testList "a view starts no timer, listener or subscription of its own" [
+
+        test "every client view lists its sources from its model, but the named exceptions" {
+            let files = viewSourceFiles ()
+
+            // Floor: a walk that found nothing would pass vacuously.
+            Expect.isGreaterThan files.Length 300 "the client sweep found almost nothing — the walk is broken"
+
+            for view in listingModuleViews do
+                Expect.contains files view (sprintf "%s is in the sweep" view)
+
+            let root = repoRoot ()
+
+            let sources =
+                files |> List.map (fun rel -> rel, File.ReadAllText(Path.Combine(root, rel)))
+
+            let findings = viewSourceFindings viewSourceExceptions sources
+
+            Expect.isEmpty findings (String.concat "\n" findings)
+        }
+
+        test "a hook that starts a notification subscription, a timer or a listener is found" {
+            let planted =
+                String.concat "\n" [
+                    "module M"
+                    "[<ReactComponent>]"
+                    "let private Panel (dispatch: Msg -> unit) ="
+                    "    React.useEffectOnce (fun () ->"
+                    "        let dispose ="
+                    "            NotificationClient.subscribe (fun envelope ->"
+                    "                dispatch Refresh)"
+                    "        FsReact.createDisposable dispose)"
+                    "    Html.none"
+                    ""
+                    "let private Ticker (dispatch: Msg -> unit) ="
+                    "    React.useEffect ("
+                    "        (fun () ->"
+                    "            let handle = setInterval (fun () -> dispatch Tick) 1000"
+                    "            FsReact.createDisposable (fun () -> clearInterval handle)),"
+                    "        [||]"
+                    "    )"
+                    ""
+                    "let private Closer () ="
+                    "    React.useEffectOnce (fun () -> Browser.Dom.document.addEventListener (\"keydown\", ignore))"
+                    ""
+                    "let private Watcher (dispatch: Msg -> unit) ="
+                    "    React.useEffectOnce (fun () -> (NotificationClient.listen \"m.w\" pick).Start dispatch)"
+                    "    React.useEffectOnce (fun () -> (NotificationClient.listenCustom \"m.c\" Key Got).Start dispatch)"
+                ]
+
+            Expect.equal (viewSourceSites planted) [ 4; 12; 20; 23; 24 ] "each hook that starts one"
+
+            Expect.equal
+                (viewSourceFindings [] [ "src/M.fs", planted ])
+                [
+                    for line in [ 4; 12; 20; 23; 24 ] ->
+                        sprintf
+                            "src/M.fs:%d — a view's effect hook starts a timer, a listener or a subscription of its own. List it from the module's model with ClientModule.withResources, or name the file as an exception with its reason."
+                            line
+                ]
+                "each is a finding"
+        }
+
+        test "a source listed as a Subscription, a hook that starts none and a commented one are not found" {
+            let clean =
+                String.concat "\n" [
+                    "module M"
+                    "let private clock: Subscription<Msg> ="
+                    "    Subscription("
+                    "        \"m.clock\","
+                    "        fun dispatch ->"
+                    "            let handle = Fable.Core.JS.setInterval (fun () -> dispatch Tick) 1000"
+                    "            { new System.IDisposable with member _.Dispose() = Fable.Core.JS.clearInterval handle })"
+                    "let private Field () ="
+                    "    React.useEffect ((fun () -> setDraft value), [| box value |])"
+                    "    // React.useEffectOnce (fun () -> NotificationClient.subscribe ignore)"
+                    "    Html.none"
+                    "let private Later () ="
+                    "    React.useEffectOnce (fun () -> focus ())"
+                    "let notifications = NotificationClient.subscribe ignore"
+                    "let private refreshed = NotificationClient.listen \"m.refreshed\" pick"
+                ]
+
+            Expect.equal (viewSourceSites clean) [] "nothing is started in a hook"
+        }
+
+        test "an exception that no longer holds a source, or names no file, is reported" {
+            let held =
+                "module M\nlet private P () =\n    React.useEffectOnce (fun () -> NotificationClient.subscribe ignore)\n"
+
+            let exceptions = [
+                {
+                    File = "src/Held.fs"
+                    Reason = "kept"
+                }
+                {
+                    File = "src/Stale.fs"
+                    Reason = "moved"
+                }
+                {
+                    File = "src/Gone.fs"
+                    Reason = "deleted"
+                }
+            ]
+
+            Expect.equal
+                (viewSourceFindings exceptions [ "src/Held.fs", held; "src/Stale.fs", "module M\n" ])
+                [
+                    "src/Stale.fs — an exception, but no view there starts a source any more. Delete it."
+                    "src/Gone.fs — an exception for a file the rule did not read. Delete it."
+                ]
+                "the stale and the missing exception, and not the held one"
+        }
+
+        test "no exception names one of the seven module views" {
+            for view in listingModuleViews do
+                Expect.isFalse
+                    (viewSourceExceptions |> List.exists (fun e -> e.File = view))
+                    (sprintf "%s lists its sources from its model" view)
+        }
+    ]
+
 [<Tests>]
 let tests =
     testList "Phase 174 — architecture-fitness gate" [
@@ -1583,4 +1719,5 @@ let tests =
         phase946Tests
         phase961Tests
         phase972Tests
+        viewSourceTests
     ]

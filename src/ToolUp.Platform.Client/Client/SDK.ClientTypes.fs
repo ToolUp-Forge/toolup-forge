@@ -307,23 +307,34 @@ module UiStateReport =
 
 // ─── Type erasure ─────────────────────────────────────────────────
 
-/// Type-erased module wrapper for heterogeneous list composition.
-/// All box/unbox is contained here — modules never see it.
+/// What a module shows, read from its model by the module's own typed
+/// view: the shell asks for a page, the processed data, the narrative and
+/// the inspectable state, and never sees the model.
+type ModuleView = {
+    /// The page for the active route (`None` for a single-page module),
+    /// or `None` when the module renders no page for that route.
+    Page: string option -> RenderContext<obj> -> PageContent option
+    /// The processed data the module exposes; empty when it declares none.
+    ProcessedData: unit -> ProcessedDataTypes.ProcessedFileEntry list
+    /// The narrative the module displays on a page, if any.
+    Narrative: string option -> Narrative.NarrativeDocument option
+    /// The module's inspect-state report, when it declares a projector.
+    InspectState: (unit -> UiStateReport) option
+}
+
+/// A module as the shell lists it: its program, erased through the
+/// runtime's composition, and what it declares about itself. Modules never
+/// see the erasure.
 type ErasedModule = {
     Definition: ModuleDefinition
-    Init: ClientModuleContext -> obj * Step<obj, RemoteEffect<obj>> list
-    Update: obj -> obj -> obj * Step<obj, RemoteEffect<obj>> list
-    /// Single-page view function. `Some` for single-page modules,
-    /// `None` for multi-page modules (which use `PageViews` instead).
-    /// At least one of `View` or `PageViews` must be set; `register`
-    /// throws at construction if both are `None`.
-    View: (obj -> RenderContext<obj> -> PageContent) option
-    /// Per-page views, keyed by `PageConfig.Route`. `None` → single-page;
-    /// the shell uses `View`. `Some map` → multi-page; the shell looks up
-    /// the active page's route and renders the mapped view. `Init` /
-    /// `Update` still fire once per module — all pages share the same
-    /// `Model`.
-    PageViews: Map<string, obj -> RenderContext<obj> -> PageContent> option
+    /// The module's program as a child of the shell's composition: its
+    /// `Init` over the shell's context, its `Update`, which refuses a
+    /// message of another module's type, and its view.
+    Child: ChildBody<ClientModuleContext, ModuleView>
+    /// The routes of the module's pages: `None` for a single-page module,
+    /// `Some routes` for one built with `ClientModule.withPages`, all its
+    /// pages sharing one model.
+    PageRoutes: string list option
     NeedsData: ((DataManagementTypes.DataTypeId -> bool) -> bool) option
     /// Phase 621 — the data-type ids this module's gate needs, declared as
     /// DATA beside the predicate above rather than instead of it.
@@ -352,16 +363,6 @@ type ErasedModule = {
     NeedsDataKeys: DataManagementTypes.DataTypeId list option
     /// Data types this module can display summaries for in the file manager.
     DataTypes: DataTypeDisplay list
-    /// Extract processed data from module state (aggregated by the shell into
-    /// `Model.ProcessedData` and published through `ProcessedDataContext`).
-    ProvidesProcessedData: (obj -> ProcessedDataTypes.ProcessedFileEntry list) option
-    /// Extract the structured narrative currently displayed for a given
-    /// page. Receives the module's state and the active page route; returns
-    /// `Some doc` when the page renders a `NarrativeDocument`, `None`
-    /// otherwise. Used by the AI side-panel to snapshot the current page's
-    /// narrative into `AIMessageRequest.ActivePageNarrative` so the agent
-    /// can interpret / summarise without a tool call.
-    ProvidesNarrative: (obj -> string option -> Narrative.NarrativeDocument option) option
     /// Optional team-editable config schema. When `Some`, the admin UI
     /// surfaces a form under this module's key and the shell hands the
     /// persisted values to `Init` via `ClientModuleContext.Config`.
@@ -454,8 +455,8 @@ type ErasedModule = {
     /// targeting this module. Receives `(actionKey, payloadJson)` and
     /// returns the module's `Msg` to dispatch, or `None` to reject the
     /// action (unknown key, bad payload). The shell looks the decoder up
-    /// by module Id, calls it, and runs the boxed result through that module's
-    /// `Update`, active or not — no module knows about any other
+    /// by module Id, calls it, and delivers the result to that module,
+    /// active or not — no module knows about any other
     /// module's decoder. Modules without a decoder silently ignore
     /// targeted actions.
     ActionDecoder: (string * string -> obj option) option
@@ -504,15 +505,6 @@ type ErasedModule = {
     /// sibling events declare nothing. Construct via
     /// `ClientModule.withEventSubscription`.
     EventSubscriptions: Map<string, string -> obj>
-    /// Phase 536 — the module's inspect-state projector, erased to
-    /// `obj -> UiStateReport`. The shell hands it to
-    /// `ModuleStateObserver.publishState` at every state-changing
-    /// publish point, which keeps the latest report per module for
-    /// `ModuleStateObserver.tryInspect`. Default `None` — the module
-    /// declares no inspectable state, is never projected, and reports
-    /// "no observable state" (GP 11 / GP 13). Construct via
-    /// `ClientModule.withInspectState`.
-    InspectState: (obj -> UiStateReport) option
 }
 
 /// Phase 1112 — the one edit a deployment makes to an ALREADY-ERASED
@@ -537,17 +529,6 @@ module ErasedModule =
     /// Assign the erased module to a sidebar group — the erased twin of
     /// `ClientModule.withGroup`, for a module the SDK constructed.
     let withGroup (group: string) (m: ErasedModule) : ErasedModule = { m with Group = Some group }
-
-/// One initialised module, as the shell hosts it (`Client.Model.Hosts`,
-/// keyed by module id). The state is the module's own `'Model`, erased at
-/// `ClientModule.register`.
-type ModuleHost = {
-    State: obj
-    /// How many times `ResetModule` has re-initialised the module since it
-    /// was first hosted. Part of the module boundary's React key, so a reset
-    /// remounts the boundary and clears its error state.
-    Generation: int
-}
 
 /// Phase 66 Stream B.3 — smart constructors for the per-module
 /// `Visibility: SubjectKind -> bool` predicate. The default
@@ -686,6 +667,11 @@ type ClientModule<'Model, 'Msg> = {
     /// result into `obj`. Construct via `withEventSubscription`.
     /// Default `Map.empty`.
     EventSubscriptions: Map<string, string -> 'Msg>
+    /// What the module listens to, as a function of its model: each
+    /// subscription under a key of the module's own. The shell starts and
+    /// stops them as the model lists them while the module is live. Set via
+    /// `ClientModule.withResources`. Default: none.
+    Resources: 'Model -> Map<ResourceKey, Subscription<'Msg>>
     /// Phase 536 — pure `'Model -> UiStateReport` projection declaring
     /// the module's live UI state. See `ErasedModule.InspectState`; set
     /// via `ClientModule.withInspectState`. Default `None`.
@@ -2202,15 +2188,24 @@ type ShellConfig = {
     /// AG Grid module configuration for the AgGridProvider. Default:
     /// Community modules (no license key required).
     GridModules: Feliz.AgGrid.AgGridModuleConfig
-    /// Phase 622 — shell auto-mount of the presence + soft-lock context.
+    /// Shell auto-mount of the presence + soft-lock context.
     /// `FeatureMode.Enabled` wraps the view tree in a live
     /// `PresenceContext` provider (a heartbeat announcing the active
     /// module, a roster off `_platform.presence`, a lease map folded from
     /// `_platform.lock`). Pair it with `ServerConfig.Presence =
     /// FeatureMode.Enabled`. **Default `FeatureMode.Disabled`** — no
     /// mount, no timer. Deliberately separate from the server's flag: a
-    /// deployment on the Phase 442 hand-mounted path must not acquire a
-    /// second heartbeat by upgrading the SDK.
+    /// deployment on the hand-mounted path must not acquire a second
+    /// heartbeat by upgrading the SDK.
+    ///
+    /// **When only one is on.** This on and the server's off: the shell
+    /// waits for the server's answer (`PlatformInfo.PresenceServed`), sends
+    /// no presence request, logs one console warning naming both settings,
+    /// and the hooks read an empty roster and no locks. A deployment that
+    /// serves the presence API itself with the server setting off is still
+    /// sent its heartbeat (the server answers "served", or "not known" for a
+    /// handler it cannot read). The server's on and this off: no mount, no
+    /// request, no message.
     Presence: FeatureMode
     /// Phase 24 — offline-first / PWA support. `NoOffline` (the default)
     /// costs nothing: no service worker, no IndexedDB, no manifest link,
@@ -2487,10 +2482,37 @@ module ClientConfig =
 // ─── Module registration helpers ──────────────────────────────────
 
 module ClientModule =
-    /// Erase the types for composition into a heterogeneous list.
-    /// One of the sanctioned type-erasure boundaries — see
-    /// CLAUDE.md "Type erasure boundaries" for the full list.
-    let register (m: ClientModule<'Model, 'Msg>) : ErasedModule =
+    /// The module as a runtime component: its `Init` over the shell's
+    /// context, its `Update`, the subscriptions its model lists, and a view
+    /// that is a `ModuleView` over its typed model.
+    let toComponent
+        (m: ClientModule<'Model, 'Msg>)
+        : Component<ClientModuleContext, 'Model, 'Msg, RemoteEffect<'Msg>, Subscription<'Msg>, ModuleView> =
+        let page (model: 'Model) (route: string option) (ctx: RenderContext<obj>) : PageContent option =
+            let ctx = RenderContext.map box ctx
+
+            match m.PageViews, route with
+            | Some views, Some route when views.ContainsKey route ->
+                let view = views[route]
+                Some(view model ctx)
+            | _ -> m.View |> Option.map (fun view -> view model ctx)
+
+        Component.plain m.Init m.Update m.Resources (fun model -> {
+            Page = page model
+            ProcessedData =
+                fun () ->
+                    match m.ProvidesProcessedData with
+                    | Some extract -> extract model
+                    | None -> []
+            Narrative = fun route -> m.ProvidesNarrative |> Option.bind (fun extract -> extract model route)
+            InspectState = m.InspectState |> Option.map (fun project -> fun () -> project model)
+        })
+
+    /// The module as the shell lists it, holding `child` as its program:
+    /// `register` passes the module's own component, erased. Checks that the
+    /// module renders something and that every page of a multi-page module
+    /// can be opened.
+    let describe (child: ChildBody<ClientModuleContext, ModuleView>) (m: ClientModule<'Model, 'Msg>) : ErasedModule =
         if m.View.IsNone && m.PageViews.IsNone then
             failwithf
                 "ClientModule.register: module '%s' has neither View nor PageViews. Single-page modules must set View; multi-page modules must call withPages."
@@ -2512,39 +2534,11 @@ module ClientModule =
 
         {
             Definition = m.Definition
-            Init =
-                fun ctx ->
-                    let model, steps = m.Init ctx
-                    box model, Step.mapAll box (RemoteEffect.map box) steps
-            Update =
-                fun msg state ->
-                    let typedMsg = unbox<'Msg> msg
-                    let typedModel = unbox<'Model> state
-                    let newModel, steps = m.Update typedMsg typedModel
-                    box newModel, Step.mapAll box (RemoteEffect.map box) steps
-            View =
-                m.View
-                |> Option.map (fun v ->
-                    fun (state: obj) (ctx: RenderContext<obj>) -> v (unbox<'Model> state) (RenderContext.map box ctx))
-            PageViews =
-                m.PageViews
-                |> Option.map (fun map ->
-                    map
-                    |> Map.map (fun _ view ->
-                        fun (state: obj) (ctx: RenderContext<obj>) ->
-                            view (unbox<'Model> state) (RenderContext.map box ctx)))
+            Child = child
+            PageRoutes = m.PageViews |> Option.map (Map.toList >> List.map fst)
             NeedsData = m.NeedsData
-            // Phase 621 — the three declared key sets are already
-            // tier-neutral data, so erasure passes them straight through;
-            // there is nothing generic in them to box.
             NeedsDataKeys = m.NeedsDataKeys
             DataTypes = m.DataTypes
-            ProvidesProcessedData =
-                m.ProvidesProcessedData
-                |> Option.map (fun f -> fun state -> f (unbox<'Model> state))
-            ProvidesNarrative =
-                m.ProvidesNarrative
-                |> Option.map (fun f -> fun state page -> f (unbox<'Model> state) page)
             Config = m.Config
             FeatureFlags = m.FeatureFlags
             Availability = m.Availability
@@ -2562,10 +2556,14 @@ module ClientModule =
             EventSubscriptions =
                 m.EventSubscriptions
                 |> Map.map (fun _ mapMsg -> fun payload -> box (mapMsg payload))
-            InspectState =
-                m.InspectState
-                |> Option.map (fun project -> fun state -> project (unbox<'Model> state))
         }
+
+    /// The module for the shell's list, its program erased through the
+    /// runtime's composition. Inlined, so the erasure's message test sees
+    /// the module's own message type on both hosts; a generic function
+    /// that calls it must be inlined too.
+    let inline register (m: ClientModule<'Model, 'Msg>) : ErasedModule =
+        describe (ChildBody.erase RemoteEffect.handle RemoteEffect.start (toComponent m)) m
 
     /// Adapter for modules that do not need a `ClientModuleContext`.
     /// Lets an existing `unit -> 'Model * Step<'Msg, RemoteEffect<'Msg>> list` init slot into the
@@ -2635,6 +2633,7 @@ module ClientModule =
         ActionKeys = None
         Visibility = Visibility.visibleToAll
         EventSubscriptions = Map.empty
+        Resources = fun _ -> Map.empty
         // Phase 536 — no projector: the module declares no inspectable
         // state and the shell never projects it (GP 13).
         InspectState = None
@@ -2726,6 +2725,26 @@ module ClientModule =
         (m: ClientModule<'Model, 'Msg>)
         : ClientModule<'Model, 'Msg> =
         { m with InspectState = Some project }
+
+    /// Declare what the module listens to (a timer, a browser listener, a
+    /// stream), as a function of its model: each `Subscription` under a key
+    /// of the module's own. The shell starts a subscription when the
+    /// module's model lists it, and stops it when the model no longer does,
+    /// when the module stops being live (another module is opened, the
+    /// caller may no longer reach it, or the sign-in screen or the app
+    /// refusal stands in front of the shell) or when its state is reset; it
+    /// starts again from the fresh model. A subscription whose label changes under
+    /// one key is restarted; one whose label is unchanged keeps running, so
+    /// the label must carry everything the subscription depends on. The keys
+    /// are the module's own: two modules that use one key hold two
+    /// subscriptions. Its events reach the module's `Update` as messages,
+    /// in order with every other message. **Sets** the listing: a later call
+    /// replaces it.
+    let withResources
+        (resources: 'Model -> Map<ResourceKey, Subscription<'Msg>>)
+        (m: ClientModule<'Model, 'Msg>)
+        : ClientModule<'Model, 'Msg> =
+        { m with Resources = resources }
 
     /// Attach client-side `ModuleQueryBus` handlers to a strongly-typed
     /// `ClientModule` before erasure. Each handler answers one

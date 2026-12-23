@@ -3,6 +3,7 @@ module ToolUp.Platform.Tests.Support.ProviderOAuthTestSupport
 open System.Collections.Concurrent
 open ToolUp.Platform
 open ToolUp.Platform.Providers
+open ToolUp.Platform.Infra
 
 // ─── Phase 43.B/43.C — fixtures for the provider-OAuth substrate ───
 //
@@ -49,3 +50,19 @@ let memoryProviderProfile () : IProviderProfile =
             | _ -> return Ok()
         }
     }
+
+/// A made-up vendor for `ProviderOAuthFlow.create`, so the substrate's own
+/// connect, refresh and audit cases need no shipped provider.
+let vendor: ProviderOAuthFlow.ProviderOAuthFlowConfig = {
+    FlowName = "vendor-oauth"
+    DisplayName = "Vendor"
+    ProviderId = "vendor"
+    DefaultEntryLabel = "Vendor"
+    DefaultModel = None
+    AuthorizeEndpoint = "https://vendor.example.test/oauth/authorize"
+    TokenEndpoint = "https://vendor.example.test/oauth/token"
+    RevokeEndpoint = Some "https://vendor.example.test/oauth/revoke"
+    Scopes = [ "inference" ]
+    HelpUrl = None
+    SupportsPkce = true
+}

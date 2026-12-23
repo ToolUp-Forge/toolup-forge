@@ -1,5 +1,7 @@
 # A publication reader's `/api` refusal row names the route class and its roles
 
+> **Valid as of SDK 0.28.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core (`SurfaceDeniedPayload.RouteClass`, `SurfaceDeniedPayload.ReaderRoles`),
 ToolUp.Platform.Server (`SurfaceEnforcement.ReaderRouteClass`, `SurfaceEnforcement.isPublicationReader`). Ships in
 0.28.0 (Phase 1006).

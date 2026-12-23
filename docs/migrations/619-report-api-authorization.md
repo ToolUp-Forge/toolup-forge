@@ -1,5 +1,7 @@
 # Phase 619 — Secure-by-default authorization for `IReportApi` (consumer migration)
 
+> **Valid as of SDK 0.14.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** Every method on `ToolUp.Reporting.IReportApi` moved from `[<AllowAnonymous>]` to `[<RequiresClaim "scope">]`. An **unauthenticated caller is now refused** on `ListTemplates`, `SaveTemplate`, `DeleteTemplate` and `Render`, by the dispatcher's Phase 69d classifier, before the handler runs. A new `ReportApiHandler.withManagementGate` decorator adds an optional in-handler second gate on the two mutating methods.
 
 **BREAKING, deliberately.** A deployment that today reaches this API anonymously — because it mounts the reporting API on a surface admitting `AnonymousKind`, or because it never wired an auth-context resolver at all — will start seeing `ErrorCategory.Auth` denials. That is the point. Reports became a **disclosure egress door** in Phase 564 (narrative placeholders carrying fact refs leave the deployment through `Render`), and an egress door whose default classification is "anyone" contradicts the default-deny posture the rest of the authorization surface is built on. The pre-619 doc comments already claimed Owner/Admin gating; nothing enforced it — the identical tell that was closed on the DSR export/erasure endpoints (`IDataSubjectRequestApi`), whose comment likewise asserted "Owner / Admin gated upstream" over code that gated nothing.

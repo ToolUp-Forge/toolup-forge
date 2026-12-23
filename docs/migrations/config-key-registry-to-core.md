@@ -1,5 +1,7 @@
 # Migration — the `ConfigKeys` registry moves to `ToolUp.Platform.Core`
 
+> **Valid as of SDK 0.20.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** The central config-key registry — `ConfigKeys.Names`, `ConfigKeys.all`,
 the `ConfigKeyDescriptor` / `ConfigKeyType` types, and `ConfigKeys.ReferenceDoc` — moves from
 `ToolUp.Platform.Server` (`Server/ConfigKeyDescriptor.fs`) to `ToolUp.Platform.Core`

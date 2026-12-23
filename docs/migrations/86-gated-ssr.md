@@ -1,5 +1,7 @@
 # Migration — Phase 86: Gated, tenant-scoped & audience-targeted SSR
 
+> **Valid as of SDK 0.5.19.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, opt-in. `PublicPage.Audience` defaults to `Public`, so a deployment serving only public pages is **byte-for-byte unchanged** (GP 11). Gating activates per-page via the `audience:` frontmatter key.
 
 ## What changes

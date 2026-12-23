@@ -21,6 +21,9 @@
         <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IJobSchedulerContract.fs" Link="Contracts\IJobSchedulerContract.fs" />
         <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IScopeCarrierBindingContract.fs" Link="Contracts\IScopeCarrierBindingContract.fs" />
         <Compile Include="QuartzJobSchedulerTests.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\InMemoryBlobStorage.fs" Link="Contracts\InMemoryBlobStorage.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IJobScopeReissueContract.fs" Link="Contracts\IJobScopeReissueContract.fs" />
+        <Compile Include="QuartzScopeReissueTests.fs" />
         <Compile Include="..\..\ToolUp.Platform.Tests\Support\TestRegistrationGuard.fs" Link="Support\TestRegistrationGuard.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>

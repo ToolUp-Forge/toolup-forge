@@ -1,5 +1,7 @@
 # Phase 16 — `IServerHost` host abstraction + `ServerlessHost` BackgroundService gating
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `SDK.Server.compose` (and the matching `composeWithAI` / `composeWithRAG` wrappers) now return `IServerHost` instead of `int`. Both the long-running Kestrel default and serverless host adapters drive the same configured request pipeline through this seam:
 
 - `ServerApp.run` / `AIServerApp.run` / `RAGServerApp.run` (and every per-companion `run` helper) chain `IServerHost.RunBlocking()` at the tail to preserve the prior `int` exit-code semantics. No application-side change needed for the Kestrel default.

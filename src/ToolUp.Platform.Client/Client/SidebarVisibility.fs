@@ -68,7 +68,7 @@ let private platformAdminSidebarGroups: Set<string> =
 
 /// Team-scoped admin sidebar group(s) — the management surfaces a
 /// team Owner/Admin legitimately uses (TeamManagerUI /
-/// PermissionsAdminUI / DataIngestionUI / TeamConfigUI /
+/// PermissionsAdminUI / TeamConfigUI /
 /// WebhookAdminUI / UsageDashboard → "Team Management"). NOT gated
 /// on `PlatformRole` — hiding these from non-platform-admins would
 /// strip team Owners of their own management tools.
@@ -280,7 +280,7 @@ let private rbacAdmits (inputs: SidebarVisibilityInputs) (f: SidebarModuleFacts)
 /// hide entries from Members that a consumer never asked to gate.
 ///
 /// Removal is at 1.0, on the evidence of the gate's `effectiveNavRole`
-/// finding (`NavRoleFinding.fs`), which names every module in the tree that
+/// finding (`DeprecatedNavGroupFallback.fs`), which names every module in the tree that
 /// still relies on it. Migration is one line per module:
 /// `|> ClientModule.withNavRole NavRole.PlatformAdminOnly`.
 let private effectiveNavRole (f: SidebarModuleFacts) : NavRole option =

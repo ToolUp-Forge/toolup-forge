@@ -1,5 +1,7 @@
 # Phase 30d — Schema-only RBAC role + synthetic-sample substrate
 
+> **Valid as of SDK 0.4.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## What changes
 
 Three new public-surface additions land in `ToolUp.Platform.{Core,Server}`:

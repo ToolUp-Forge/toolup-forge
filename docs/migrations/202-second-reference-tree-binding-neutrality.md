@@ -1,5 +1,7 @@
 # Migration — Phase 202: second in-tree reference tree-binding (neutrality proof)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, **no consumer action**. This phase ships a samples/tests-only artefact; it adds no public SDK surface, changes no shipped behaviour, and is byte-for-byte absent from any build that does not reference the toy sample (GP 11 / GP 13).
 
 ## What changes

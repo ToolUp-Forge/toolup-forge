@@ -1,5 +1,7 @@
 # Render tools draw a chart or table from gated facts
 
+> **Valid as of SDK 0.37.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Presentation.Server 0.38.0 (a new package), ToolUp.AI.Server and ToolUp.Facts.Server 0.38.0.
 For a deployment it is opt-in and additive. It is breaking only for code that builds an `AIServerApp` as a full record
 literal instead of calling `AIServerApp.create` or `AIServerApp.createFrom`.

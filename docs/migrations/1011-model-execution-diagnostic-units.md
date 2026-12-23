@@ -1,5 +1,7 @@
 # The model-execution face carries diagnostic units
 
+> **Valid as of SDK 0.27.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core (`ModelExecutionGate.Unit`, `ModelExecutionGateVerdict.Unit`,
 `ModelExecutionOutcome.DiagnosticUnits`, `ModelExecutionRefusal.GateUnitMismatch`, `ModelExecutionUnits`),
 ToolUp.Platform.Server (`GateSpec.Unit`, `GateVerdict.Unit`, `FitOutcome.DiagnosticUnits`,

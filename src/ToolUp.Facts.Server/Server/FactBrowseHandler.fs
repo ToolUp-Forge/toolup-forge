@@ -144,6 +144,11 @@ type internal FactViewTableRead = {
     /// The period grain the slice's rows sit at (`FactPeriodGrain`):
     /// `Native` reads the table's own periods.
     Grain: string
+    /// The read carries the table's rows and the view reads none of its
+    /// values: `Slice.Metrics` names one metric only so the slice has rows.
+    /// At a coarser grain that metric is not checked for adding up, and a
+    /// bucket of one that does not add up holds no number.
+    RowsOnly: bool
 }
 
 /// The reads a view's evaluation makes on the server, for one caller.
@@ -160,6 +165,9 @@ type internal FactViewInputs = {
     /// pipeline's leading roll-up or why it has none: the store's grouped
     /// result answers the roll-up where the browse takes it.
     ReadLeading: FactViewTableRead -> Result<int, string> -> Async<Result<FactSlice, string>>
+    /// The registry's definition of a metric id, or `None`: what a view's
+    /// drawn column renders by, its currency included.
+    Metric: string -> MetricDefinition option
 }
 
 /// A view series reader that reads its tables through `FactViewInputs`: the
@@ -454,16 +462,19 @@ module FactBrowseHandler =
         |> List.sortBy fst
         |> List.map (fun (policyRef, count) -> { PolicyRef = policyRef; Count = count })
 
-    let private freshnessOf (staleness: StalenessPolicy) (now: DateTime) (asOf: DateTime) : string =
-        match Freshness.deriveAt staleness (Instant.ofDateTime asOf) true (Instant.ofDateTime now) with
+    /// A fact's freshness under its metric's staleness policy; `isCurrent` is
+    /// whether it is its lineage's head, which an `UntilSuperseded` metric
+    /// reads as fresh and a superseded fact never is.
+    let private freshnessOf (staleness: StalenessPolicy) (now: DateTime) (asOf: DateTime) (isCurrent: bool) : string =
+        match Freshness.deriveAt staleness (Instant.ofDateTime asOf) isCurrent (Instant.ofDateTime now) with
         | FactFreshness.Fresh -> "fresh"
         | FactFreshness.Stale _ -> "stale"
 
-    let private rowOf (deps: FactBrowseDeps) (now: DateTime) (rank: int) (fact: Fact) : FactRowView =
+    let private rowOf (deps: FactBrowseDeps) (now: DateTime) (rank: int) (isCurrent: bool) (fact: Fact) : FactRowView =
         let metric = fact.Metric |> fun (MetricRef m) -> m
 
         let freshness =
-            freshnessOf (stalenessOf deps metric) now (Instant.toDateTime fact.AsOf)
+            freshnessOf (stalenessOf deps metric) now (Instant.toDateTime fact.AsOf) isCurrent
 
         {
             Rank = rank
@@ -908,6 +919,42 @@ module FactBrowseHandler =
                         | _ -> return Error(sprintf "Run '%s' did not commit, so it has no movers." runId)
         }
 
+    /// The population read a page of a drill-down of `table` makes, for a
+    /// ranking `topK` deep, read at `asOf` (`None`: the current heads).
+    let private pageQuery
+        (deps: FactBrowseDeps)
+        (table: FactTableDefinition)
+        (request: FactRowQuery)
+        (topK: int)
+        (asOf: DateTime option)
+        : PopulationQuery =
+        let level =
+            deps.Registry
+            |> Option.bind (fun r -> r.TryGetSubject table.Hierarchy)
+            |> Option.bind (fun subject -> FactTableDefinition.levelDepth subject table.Level)
+
+        {
+            Metric = MetricRef request.Metric
+            Hierarchy = table.Hierarchy
+            Level = level
+            PathPrefix =
+                if List.isEmpty request.SubjectPrefix then
+                    None
+                else
+                    Some request.SubjectPrefix
+            PathAnyOf = None
+            PathExclude = None
+            PeriodOverlaps = None
+            Threshold = None
+            Ordering =
+                match request.Direction with
+                | TopOfRanking -> Descending
+                | BottomOfRanking -> Ascending
+            TopK = topK
+            AsOf = asOf
+            Methods = OneMethod(tableMethod table)
+        }
+
     /// One page of a drill-down of `table`, read at `asOf` (`None`: the
     /// current heads).
     let private rankedPage
@@ -925,32 +972,7 @@ module FactBrowseHandler =
             let windowEnd = windowStart + size
             let ceiling = PopulationQuery.MaxTopK
 
-            let level =
-                deps.Registry
-                |> Option.bind (fun r -> r.TryGetSubject table.Hierarchy)
-                |> Option.bind (fun subject -> FactTableDefinition.levelDepth subject table.Level)
-
-            let query: PopulationQuery = {
-                Metric = MetricRef request.Metric
-                Hierarchy = table.Hierarchy
-                Level = level
-                PathPrefix =
-                    if List.isEmpty request.SubjectPrefix then
-                        None
-                    else
-                        Some request.SubjectPrefix
-                PathAnyOf = None
-                PathExclude = None
-                PeriodOverlaps = None
-                Threshold = None
-                Ordering =
-                    match request.Direction with
-                    | TopOfRanking -> Descending
-                    | BottomOfRanking -> Ascending
-                TopK = max 1 (min windowEnd ceiling)
-                AsOf = asOf
-                Methods = OneMethod(tableMethod table)
-            }
+            let query = pageQuery deps table request (max 1 (min windowEnd ceiling)) asOf
 
             // The page's own read for this top-k: one gate call over every
             // rankable member of the population, so the magnitude
@@ -972,7 +994,7 @@ module FactBrowseHandler =
                 let rows =
                     disclosure.Disclosable
                     |> List.filter (fst >> inWindow)
-                    |> List.map (fun (rank, fact) -> rowOf deps now rank fact)
+                    |> List.map (fun (rank, fact) -> rowOf deps now rank true fact)
 
                 let withheld =
                     result.Ranked
@@ -1049,6 +1071,44 @@ module FactBrowseHandler =
                             return! rankedPage deps scope principal table request (Some(FactBrowseApi.closeOfDay day))
         }
 
+    /// The periods the population of a drill-down covers: the page's own
+    /// `Population.PeriodFrom` and `PeriodTo`, refused where the page is
+    /// refused. A store that records the coverage of the current population
+    /// answers it without the ranking (`IFactCoverageRead`, through any
+    /// decorator above it); every other
+    /// question is answered by reading the page.
+    let queryCoverage
+        (deps: FactBrowseDeps)
+        (scope: ResolvedScope)
+        (principal: string)
+        (request: FactRowQuery)
+        : Async<Result<FactCoverage, string>> =
+        async {
+            let covered (from: DateTime option) (until: DateTime option) = {
+                TableId = request.TableId
+                Metric = request.Metric
+                SubjectPrefix = request.SubjectPrefix
+                PeriodFrom = from
+                PeriodTo = until
+            }
+
+            let! recorded = async {
+                match request.AsOfDay, declared deps request.TableId with
+                | None, Ok table when List.contains request.Metric (FactTableDefinition.metrics table) ->
+                    return! FactCoverageRead.over deps.Store scope (pageQuery deps table request 1 None)
+                | _ -> return None
+            }
+
+            match recorded with
+            | Some range -> return Ok(covered (Option.map fst range) (Option.map snd range))
+            | None ->
+                let! page = queryRows deps scope principal request
+
+                return
+                    page
+                    |> Result.map (fun page -> covered page.Population.PeriodFrom page.Population.PeriodTo)
+        }
+
     /// One fact by id and its supersession chain, each step gated. A fact
     /// the viewer may not see is refused naming the policy, never the value.
     let getFact
@@ -1082,6 +1142,11 @@ module FactBrowseHandler =
                         let visible, hidden =
                             steps |> List.partition (fun f -> verdictFor f.FactId = FactDisclosable)
 
+                        // Read over the whole chain, withheld steps included: a
+                        // fact a later one supersedes is not current, whether or
+                        // not the viewer may see the later one.
+                        let superseded = steps |> List.exists (fun f -> f.Supersedes = Some fact.FactId)
+
                         let run = tableRunOf fact.Evidence.TriggerRef
 
                         let tableId =
@@ -1094,7 +1159,7 @@ module FactBrowseHandler =
 
                         return
                             Ok {
-                                Row = rowOf deps now 0 fact
+                                Row = rowOf deps now 0 (not superseded) fact
                                 Metric = metric
                                 Disclosure = Disclosure.toString fact.Disclosure
                                 Method = Fact.methodIdentity fact.Method
@@ -1113,6 +1178,7 @@ module FactBrowseHandler =
                                         Supersedes = f.Supersedes
                                     })
                                 ChainWithheldCount = List.length hidden
+                                Superseded = superseded
                             }
         }
 
@@ -1321,6 +1387,11 @@ module FactBrowseHandler =
     /// The value of a bucket one of whose heads holds no number.
     let private noNumber = Absent "a period of the bucket holds no number"
 
+    /// The value of a bucket a read carries for its rows only, of a metric
+    /// that does not add up: never summed, so no number.
+    let private notSummed =
+        Absent "the metric does not add up, and the read carries the bucket for its rows only"
+
     /// `heads` grouped into the buckets of `grain` they fall in, ordered by
     /// subject path then bucket start, each summed; or the refusal naming the
     /// first head whose period straddles a bucket boundary, which no one bucket
@@ -1458,33 +1529,6 @@ module FactBrowseHandler =
                 },
                 b.FactIds |> List.choose (policyOf verdictFor) |> List.sort |> List.tryHead))
 
-    /// `verdictFor`, except for a head in `judged`, which keeps the verdict
-    /// it was given there.
-    let private reusing
-        (judged: Map<string, FactDisclosureVerdict>)
-        (verdictFor: string -> FactDisclosureVerdict)
-        : string -> FactDisclosureVerdict =
-        fun factId ->
-            match judged.TryFind factId with
-            | Some verdict -> verdict
-            | None -> verdictFor factId
-
-    /// `judgeHeads` over the heads not in `judged`, each of which keeps the
-    /// verdict it was given there.
-    let private judgeUnjudged
-        (deps: FactBrowseDeps)
-        (scope: ResolvedScope)
-        (principal: string)
-        (judged: Map<string, FactDisclosureVerdict>)
-        (heads: SeriesHead list)
-        : Async<string -> FactDisclosureVerdict> =
-        async {
-            let! verdictFor =
-                judgeHeads deps scope principal (heads |> List.filter (fun h -> not (judged.ContainsKey h.FactId)))
-
-            return reusing judged verdictFor
-        }
-
     /// A coarse-grain read before the gate: each metric's buckets, in the
     /// order named, and the one gate call over every head summed into them.
     type private CoarseRead = {
@@ -1501,15 +1545,12 @@ module FactBrowseHandler =
     /// the heads themselves. Otherwise `heads` reads every head and they are
     /// summed here (`bucketsOf`). `overCeiling` is asked, before the gate,
     /// about the count of what the server holds for the read, with what that
-    /// is: the buckets the store returned, or the heads read. A head in
-    /// `judged` was judged already, by the decision that kept the read on
-    /// this path, and keeps that verdict rather than being judged twice.
+    /// is: the buckets the store returned, or the heads read.
     let private coarseRead
         (deps: FactBrowseDeps)
         (scope: ResolvedScope)
         (principal: string)
         (grain: string)
-        (judged: Map<string, FactDisclosureVerdict>)
         (queryOf: string -> FactQuery)
         (metrics: string list)
         (heads: unit -> Async<(string * SeriesHead list) list>)
@@ -1556,9 +1597,6 @@ module FactBrowseHandler =
                             rows
                             |> List.collect (fun r -> r.Contributors |> List.map (fun c -> metric.Value, c)))
 
-                    let contributors =
-                        contributors |> List.filter (fun (_, c) -> not (judged.ContainsKey c.FactId))
-
                     let held =
                         contributors
                         |> List.choose (fun (metric, c) ->
@@ -1573,12 +1611,8 @@ module FactBrowseHandler =
                         Ok {
                             Buckets = buckets
                             Judge =
-                                fun () -> async {
-                                    let! verdictFor =
-                                        judgeRows gate scope principal (contributors |> List.map (snd >> _.FactId)) held
-
-                                    return reusing judged verdictFor
-                                }
+                                fun () ->
+                                    judgeRows gate scope principal (contributors |> List.map (snd >> _.FactId)) held
                         }
             | None ->
                 let! perMetric = heads ()
@@ -1593,96 +1627,20 @@ module FactBrowseHandler =
                         |> allOk (fun (metric, heads) -> bucketsOf grain heads |> Result.map (fun b -> metric, b))
                         |> Result.map (fun buckets -> {
                             Buckets = buckets
-                            Judge = fun () -> judgeUnjudged deps scope principal judged (perMetric |> List.collect snd)
+                            Judge = fun () -> judgeHeads deps scope principal (perMetric |> List.collect snd)
                         })
         }
 
     // ── The store's grouped result, or the row path ───────────────
 
-    /// Why a read takes the row path rather than the store's grouped result
-    /// (`None` where it never asked for one), and the verdicts the gate gave
-    /// on the way to that choice: the row path reuses them, so each head is
-    /// judged, and audited, once.
-    type private RowPath = {
-        Reason: string option
-        Judged: Map<string, FactDisclosureVerdict>
-    }
-
-    let private rowPath (reason: string) : RowPath = {
-        Reason = Some reason
-        Judged = Map.empty
-    }
-
     /// The store's grouped result for a read, before the gate: each metric's
     /// buckets in the order named, how many classes are held beside them, and
-    /// the gate's decision over one figure of each class.
+    /// the gate's verdict on the classes.
     type private StorePath = {
         Buckets: (string * Bucket list) list
         Classes: int
-        Decide: unit -> Async<Result<unit, RowPath>>
+        Decide: unit -> Async<FactClassVerdict>
     }
-
-    /// The decision over a grouped result's classes: the gate's grounded read
-    /// of each class's representative, audited as every check is. The result
-    /// may be served only when each is admitted, no taint walk ran (a walk
-    /// reaches a figure by its id) and none carries a contributing party's
-    /// data (whose access row names the figure). Under those conditions the
-    /// stages that decided were the figure's own classification for the
-    /// viewer and the purpose claim, and neither reads a figure's id, so every
-    /// head of a class gets its representative's verdict. A budget charges
-    /// only a crossing, which only a taint walk finds. Otherwise the reason,
-    /// with the verdicts given.
-    let private decide
-        (gate: FactDisclosureGate)
-        (scope: ResolvedScope)
-        (principal: string)
-        (groups: FactBucketClassGroup list)
-        : Async<Result<unit, RowPath>> =
-        async {
-            let classes =
-                groups
-                |> List.collect (fun g -> g.Classes |> List.map (fun c -> g.Metric.Value, c))
-
-            let! reads = gate.Read(scope, principal, FactBrowse, classes |> List.map (snd >> _.Representative))
-            let byId = reads |> List.map (fun r -> r.FactId, r) |> Map.ofList
-
-            let withheld =
-                classes
-                |> List.tryPick (fun (metric, c) ->
-                    match byId.TryFind c.Representative with
-                    | Some { Verdict = FactNotDisclosable policy } ->
-                        Some(sprintf "a figure of metric '%s' it sums is withheld under '%s'" metric policy)
-                    | Some _ -> None
-                    | None -> Some(sprintf "the gate gave no verdict on a figure of metric '%s' it sums" metric))
-
-            let reason =
-                withheld
-                |> Option.orElse (
-                    reads
-                    |> List.tryPick (fun r ->
-                        if List.isEmpty r.ContributorScopes then
-                            None
-                        else
-                            Some
-                                "a figure it sums carries a contributing party's data, whose access is audited per figure")
-                )
-                |> Option.orElse (
-                    reads
-                    |> List.tryPick (fun r ->
-                        r.Taint
-                        |> Option.map (fun _ ->
-                            "the disclosure gate's taint configuration can taint a figure, which it decides by the figure's id"))
-                )
-
-            return
-                match reason with
-                | None -> Ok()
-                | Some reason ->
-                    Error {
-                        Reason = Some reason
-                        Judged = GroundedRead.verdicts reads
-                    }
-        }
 
     /// A grouped result's buckets, as the row path would sum them: a bucket's
     /// subject is its first head's, so the slice orders its rows as the row
@@ -1725,11 +1683,11 @@ module FactBrowseHandler =
     /// The one place a read that sums chooses between the store's grouped
     /// result and the row path, and names why when it is the row path. Where
     /// the store offers no grouped read by classification
-    /// (`IFactBucketClassRead`) or the gate is not the platform's own, whose
-    /// grounded read says how it decided, the read is the row path it always
-    /// was, and no reason is named. Otherwise the grouped result is asked
-    /// when the read names a grouping (`Error` names why it does not), and
-    /// taken when the store answers it and `decide` admits it.
+    /// (`IFactBucketClassRead`) or the gate does not judge one
+    /// (`IFactClassDisclosureGate`), the read is the row path it always was,
+    /// and no reason is named. Otherwise the grouped result is asked when the
+    /// read names a grouping (`Error` names why it does not), and taken when
+    /// the store answers it and the gate admits its classes.
     let private storePath
         (deps: FactBrowseDeps)
         (scope: ResolvedScope)
@@ -1737,34 +1695,32 @@ module FactBrowseHandler =
         (grouping: Result<FactBucketGrouping, string option>)
         (queryOf: string -> FactQuery)
         (metrics: string list)
-        : Async<Result<StorePath, RowPath>> =
+        : Async<Result<StorePath, string option>> =
         async {
             let refs = metrics |> List.map MetricRef
 
             match deps.Store, deps.Gate, grouping, metrics with
-            | (:? IFactBucketClassRead as store), (:? FactDisclosureGate as gate), Ok grouping, first :: _ ->
+            | (:? IFactBucketClassRead as store), (:? IFactClassDisclosureGate as gate), Ok grouping, first :: _ ->
                 let! groups = store.QueryBucketClasses(scope, queryOf first, refs, grouping)
 
                 match groups with
                 | Some groups when groups |> List.map (fun (g: FactBucketClassGroup) -> g.Metric) = refs ->
-                    match storeBuckets grouping groups with
-                    | Error reason -> return Error(rowPath reason)
-                    | Ok buckets ->
-                        return
-                            Ok {
-                                Buckets = buckets
-                                Classes = groups |> List.sumBy _.Classes.Length
-                                Decide = fun () -> decide gate scope principal groups
-                            }
-                | _ -> return Error(rowPath "the store declined its grouped read")
-            | (:? IFactBucketClassRead), (:? FactDisclosureGate), Error reason, _ ->
-                return Error { Reason = reason; Judged = Map.empty }
-            | _ -> return Error { Reason = None; Judged = Map.empty }
+                    return
+                        storeBuckets grouping groups
+                        |> Result.map (fun buckets -> {
+                            Buckets = buckets
+                            Classes = groups |> List.sumBy _.Classes.Length
+                            Decide = fun () -> gate.JudgeClasses(scope, principal, FactBrowse, groups)
+                        })
+                        |> Result.mapError Some
+                | _ -> return Error(Some "the store declined its grouped read")
+            | (:? IFactBucketClassRead), (:? IFactClassDisclosureGate), Error reason, _ -> return Error reason
+            | _ -> return Error None
         }
 
     /// `refusal`, naming why the read took the row path where it did.
-    let private becauseRows (row: RowPath) (refusal: string) : string =
-        match row.Reason with
+    let private becauseRows (reason: string option) (refusal: string) : string =
+        match reason with
         | Some reason -> sprintf "%s It reads rows, not the store's grouped result, because %s." refusal reason
         | None -> refusal
 
@@ -1791,9 +1747,9 @@ module FactBrowseHandler =
             buckets
             |> allOk (fun (metric, buckets) -> summed grain verdictFor buckets |> Result.map (fun j -> metric, j))
 
-        let rows (row: RowPath) = async {
+        let rows (reason: string option) = async {
             let overCeiling held what =
-                overCeiling held what |> Option.map (becauseRows row)
+                overCeiling held what |> Option.map (becauseRows reason)
 
             if grain = FactPeriodGrain.Native then
                 let! perMetric = heads ()
@@ -1805,7 +1761,7 @@ module FactBrowseHandler =
                 with
                 | Some refusal -> return Error refusal
                 | None ->
-                    let! verdictFor = judgeUnjudged deps scope principal row.Judged (perMetric |> List.collect snd)
+                    let! verdictFor = judgeHeads deps scope principal (perMetric |> List.collect snd)
 
                     return
                         Ok(
@@ -1814,7 +1770,7 @@ module FactBrowseHandler =
                                 metric, heads |> List.map (fun h -> h, policyOf verdictFor h.FactId))
                         )
             else
-                match! coarseRead deps scope principal grain row.Judged queryOf metrics heads overCeiling with
+                match! coarseRead deps scope principal grain queryOf metrics heads overCeiling with
                 | Error e -> return Error e
                 | Ok read ->
                     match beforeGate (read.Buckets |> List.sumBy (snd >> List.length)) with
@@ -1826,7 +1782,7 @@ module FactBrowseHandler =
 
         async {
             match! storePath deps scope principal grouping queryOf metrics with
-            | Error row -> return! rows row
+            | Error reason -> return! rows reason
             | Ok path ->
                 let buckets = path.Buckets |> List.sumBy (snd >> List.length)
                 let held = buckets + path.Classes
@@ -1835,13 +1791,12 @@ module FactBrowseHandler =
                 // more, refuses it as it always did.
                 match overCeiling held (sprintf "hold %d groups" held), beforeGate buckets with
                 | Some _, _ ->
-                    return!
-                        rows (rowPath (sprintf "its %d groups and classifications are over the ceiling as well" held))
+                    return! rows (Some(sprintf "its %d groups and classifications are over the ceiling as well" held))
                 | None, Some refusal -> return Error refusal
                 | None, None ->
                     match! path.Decide() with
-                    | Ok() -> return summedAll (fun _ -> FactDisclosable) path.Buckets
-                    | Error row -> return! rows row
+                    | FactClassVerdict.Admitted -> return summedAll (fun _ -> FactDisclosable) path.Buckets
+                    | FactClassVerdict.RowsNeeded reason -> return! rows (Some reason)
         }
 
     /// One metric's series over a subject branch across a
@@ -2006,7 +1961,7 @@ module FactBrowseHandler =
                                 Rendering = if policy.IsSome then None else Some(render head.Value)
                                 FactId = head.FactId
                                 AsOf = head.AsOf
-                                Freshness = freshnessOf staleness now head.AsOf
+                                Freshness = freshnessOf staleness now head.AsOf true
                                 Withheld = policy.IsSome
                             }
 
@@ -2065,6 +2020,10 @@ module FactBrowseHandler =
     /// where the store's grouped result is taken at that depth, the slice
     /// holds one cell per metric and group, under the group's first subject,
     /// which the pipeline's roll-up combines into what it makes of the heads.
+    /// `rowsOnly` (`FactViewTableRead.RowsOnly`) reads the table for its rows
+    /// alone: at a coarser grain no metric is refused for not adding up, and
+    /// the buckets of one that does not are kept for their rows with no
+    /// number in them.
     let private readSlice
         (deps: FactBrowseDeps)
         (scope: ResolvedScope)
@@ -2073,6 +2032,7 @@ module FactBrowseHandler =
         (cap: int)
         (ranked: string -> bool)
         (grain: string)
+        (rowsOnly: bool)
         (leading: Result<int, string> option)
         (request: FactSliceQuery)
         : Async<Result<FactSlice, string>> =
@@ -2089,7 +2049,7 @@ module FactBrowseHandler =
                         tableMetrics |> List.filter (fun m -> List.contains m request.Metrics)
 
                 let unsummable =
-                    if grain = FactPeriodGrain.Native then
+                    if grain = FactPeriodGrain.Native || rowsOnly then
                         None
                     else
                         metrics
@@ -2148,6 +2108,18 @@ module FactBrowseHandler =
                     match judged with
                     | Error e -> return Error e
                     | Ok judged ->
+                        let judged =
+                            if rowsOnly && grain <> FactPeriodGrain.Native then
+                                judged
+                                |> List.map (fun (metric, heads) ->
+                                    match rollUpOf deps metric with
+                                    | FactRollUp.Additive -> metric, heads
+                                    | _ ->
+                                        metric,
+                                        heads |> List.map (fun (h, policy) -> { h with Value = notSummed }, policy))
+                            else
+                                judged
+
                         let now = deps.Clock().ToUniversalTime()
 
                         let cellsOf (metric: string, heads: (SeriesHead * string option) list) =
@@ -2191,7 +2163,7 @@ module FactBrowseHandler =
                                         | None -> Some(render h.Value)
                                         | Some _ -> None
                                     AsOf = h.AsOf
-                                    Freshness = freshnessOf staleness now h.AsOf
+                                    Freshness = freshnessOf staleness now h.AsOf true
                                     WithheldPolicy = policy
                                     RankDescending = descending.TryFind i
                                     RankAscending = ascending.TryFind i
@@ -2282,6 +2254,7 @@ module FactBrowseHandler =
             FactBrowseApi.MaxSliceCells
             (fun _ -> true)
             FactPeriodGrain.Native
+            false
             None
             request
 
@@ -2329,6 +2302,7 @@ module FactBrowseHandler =
                         ceiling
                         (fun metric -> List.contains metric read.Ranked)
                         read.Grain
+                        read.RowsOnly
                         None
                         read.Slice
             ReadLeading =
@@ -2341,8 +2315,10 @@ module FactBrowseHandler =
                         ceiling
                         (fun metric -> List.contains metric read.Ranked)
                         read.Grain
+                        read.RowsOnly
                         (Some leading)
                         read.Slice
+            Metric = fun metric -> deps.Registry |> Option.bind (fun r -> r.TryGetMetric metric)
         }
 
     /// `viewInputsWithin MaxViewInputCells`: the reads every view-sourced
@@ -2405,6 +2381,7 @@ module FactBrowseHandler =
         GetFact = getFact deps scope principal
         QuerySeries = querySeries deps scope principal
         QuerySlice = querySlice deps scope principal
+        QueryCoverage = queryCoverage deps scope principal
     }
 
     // ── HttpContext adapter ──────────────────────────────────────
@@ -2432,6 +2409,7 @@ module FactBrowseHandler =
             GetFact = fun _ -> refusal ()
             QuerySeries = fun _ -> refusal ()
             QuerySlice = fun _ -> refusal ()
+            QueryCoverage = fun _ -> refusal ()
         }
 
     /// The browse dependencies the request's composition holds, or `None`
@@ -2558,6 +2536,7 @@ module FactBrowseHandler =
         | FeatureMode.Enabled ->
             {
                 app with
-                    Extensions.Handlers = app.Extensions.Handlers @ [ handler ]
+                    Extensions =
+                        ComposeExtensions.addHandlers [ DescribedHandler.api<IFactBrowseApi> handler ] app.Extensions
             }
             |> ServerApp.addServiceConfig decorateWriter

@@ -1,5 +1,7 @@
 # Phase 5f — Team creation policy + bootstrap team (consumer migration)
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** SDK adds `ServerConfig.TeamCreationPolicy` (DU; default `PlatformAdminOnly`) and gates `TeamApi.CreateTeam` in `Team` / `MultiTeam` mode on `IPlatformAdminStore.IsAdmin`. The pre-5f shape (any authenticated user may create a team and auto-Owner it) is preserved as the explicit opt-out `TeamCreationPolicy = AnyAuthenticatedUser`. A new `BootstrapTeam` first-boot module + env-var pair (`TOOLUP_INITIAL_TEAM_NAME`, optional `TOOLUP_INITIAL_TEAM_ID`) seeds the initial team so a closed-roster deployment isn't wedged at first boot. Two preflight validators refuse to start a deployment whose env / config combination would produce no usable team-creation path.
 
 **Scope.** Affects only deployments running `Mode = Team` or `Mode = MultiTeam`. The Anonymous / AuthenticatedEphemeral / Individual modes don't register `ITeamStore`, so `CreateTeam` was already an `Error "Team management not available in this mode"` there; nothing changes for those modes.

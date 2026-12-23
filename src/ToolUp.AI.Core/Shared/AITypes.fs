@@ -120,6 +120,26 @@ type AdmissionClass =
     | StructuralCount
     /// A token that is not a quantity claim at all.
     | NotAQuantity of form: NonQuantityForm
+    /// A canonical numeral literally present in a `PassageVerdict`-admitted
+    /// `Document` or `Note` chunk cited by the sentence's canonical marker.
+    /// Never admitted for `Narrative` prose, and never entered into the
+    /// Fact provenance chain head.
+    | DocumentCitation of chunkId: string
+
+/// Provenance classification of a numeric token, separating grounded Facts
+/// and re-derived calculations from prose figures quoted out of uploaded
+/// document or note citations.
+[<RequireQualifiedAccess>]
+type NumberVerificationClass =
+    /// Admitted by a grounded Fact or a current registered citable reference.
+    | FactVerified
+    /// Admitted by an additive derived total or a re-derived comparison.
+    | CalculationVerified
+    /// Literally quoted from a `PassageVerdict`-admitted `Document` or
+    /// `Note` chunk cited by the sentence. Not a verified Fact.
+    | DocumentAttributed of chunkId: string
+    /// Admitted by no Fact, calculation, or document citation.
+    | Unverified
 
 /// Stable wire labels for an admission class, as the audit row records them.
 module AdmissionClass =
@@ -142,6 +162,7 @@ module AdmissionClass =
         | NotAQuantity NonQuantityForm.Ordinal -> "not-a-quantity:ordinal"
         | NotAQuantity NonQuantityForm.ListMarker -> "not-a-quantity:list-marker"
         | NotAQuantity NonQuantityForm.SectionNumber -> "not-a-quantity:section-number"
+        | DocumentCitation _ -> "document-attributed"
 
 /// One numeric token extracted from an assistant answer together with its
 /// verification verdict.
@@ -171,6 +192,36 @@ type VerifiedNumber = {
     AdmittedBy: AdmissionClass option
 }
 
+/// Helpers mapping admission classes and verified tokens onto their
+/// provenance classification.
+[<RequireQualifiedAccess>]
+module NumberVerificationClass =
+    /// Map a token's `AdmissionClass` onto its provenance class. Returns
+    /// `None` for non-quantity tokens and structural/echo counts, which are
+    /// neither verified Facts nor document prose attributions.
+    let tryOfAdmission (admission: AdmissionClass) : NumberVerificationClass option =
+        match admission with
+        | GroundedValue
+        | CitableReference _ -> Some NumberVerificationClass.FactVerified
+        | DerivedTotal
+        | DeclaredComparison _ -> Some NumberVerificationClass.CalculationVerified
+        | DocumentCitation chunkId -> Some(NumberVerificationClass.DocumentAttributed chunkId)
+        | NotAQuantity _
+        | InstructionEcho
+        | ToolResultCount
+        | StructuralCount -> None
+
+    /// Map a `VerifiedNumber` onto its provenance class when it is a Fact,
+    /// calculation, document citation, or unverified token; returns `None`
+    /// for non-quantity tokens, structural/echo counts, and legacy verified
+    /// tokens recorded without an `AdmittedBy` class.
+    let tryOfVerifiedNumber (number: VerifiedNumber) : NumberVerificationClass option =
+        match number.Verdict, number.AdmittedBy with
+        | NumberVerified, Some admission -> tryOfAdmission admission
+        | NumberVerified, None -> None
+        | NumberUnmatched, _
+        | NoFactsInScope, _ -> Some NumberVerificationClass.Unverified
+
 /// Per-message numeric-fidelity verdict summary. Rides the SSE stream and
 /// the persisted `ConversationMessage`. `Off`-mode turns never produce one
 /// (the field stays `None`).
@@ -184,10 +235,42 @@ type AnswerVerification = {
     Unverifiable: int
     /// Every extracted numeric token with its verdict, in answer order.
     Numbers: VerifiedNumber list
-    /// The gate mode that produced this verdict (`"Annotate"` / `"Strict"`).
-    /// `"Off"` never emits an `AnswerVerification` at all.
+    /// The gate mode that produced this verdict (`"Annotate"` / `"Strict"` /
+    /// `"StrictFactOnly"`). `"Off"` never emits an `AnswerVerification` at all.
     Mode: string
 }
+
+/// Queries over an `AnswerVerification` verdict.
+[<RequireQualifiedAccess>]
+module AnswerVerification =
+    /// Tokens in `verification` admitted through a `Document` or `Note`
+    /// citation rather than a grounded Fact or calculation.
+    let documentAttributed (verification: AnswerVerification) : VerifiedNumber list =
+        let numbers =
+            if isNull (box verification.Numbers) then
+                []
+            else
+                verification.Numbers
+
+        numbers
+        |> List.filter (fun n ->
+            match n.Verdict, n.AdmittedBy with
+            | NumberVerified, Some(DocumentCitation _) -> true
+            | _ -> false)
+
+    /// Whether `verification` contains at least one `DocumentAttributed` token.
+    let hasDocumentAttributed (verification: AnswerVerification) : bool =
+        not (List.isEmpty (documentAttributed verification))
+
+    /// Distinct chunk ids cited by `DocumentAttributed` tokens in
+    /// `verification`, in answer order.
+    let documentAttributedChunkIds (verification: AnswerVerification) : string list =
+        documentAttributed verification
+        |> List.choose (fun n ->
+            match n.AdmittedBy with
+            | Some(DocumentCitation chunkId) when not (String.IsNullOrEmpty chunkId) -> Some chunkId
+            | _ -> None)
+        |> List.distinct
 
 /// A single message in a conversation
 type ConversationMessage = {

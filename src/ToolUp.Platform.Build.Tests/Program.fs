@@ -88,9 +88,10 @@ let private registeredTests =
         // KillStaleProcesses stops only the esbuild under the
         // project's own node_modules; a decoy elsewhere survives. Real processes.
         StaleEsbuildTests.tests
-        FuaranCoResolutionTests.tests
-        FuaranReferenceScanTests.tests
+        FuaranOneVersionPerFamilyTests.tests
+        FuaranRuntimeBindingTests.tests
         GateManifestTests.tests
+        GateManifestTests.proseSelectionTests
         // Every test project in the solution or on disk is a
         // VerifyAll pack or a named exclusion (the GateReconcile leg's go-red proof).
         GateReconcileTests.tests
@@ -104,6 +105,17 @@ let private registeredTests =
         ServerPartsBaselineTests.tests
         SubsystemNamespacesTests.tests
         FelizRatchetTests.tests
+        // A pack run beside others: its own short temp root, and the
+        // surfacing of what it left there for the temp census. Real
+        // directories under a fixture root; no process.
+        PackTempRootTests.tests
+        PackShardTests.tests
+        // What each body row of the gate writes, and what the driver runs beside
+        // it. Two of its cases start a shell, for the row in a process of its own.
+        BodyRowWritesTests.tests
+        FableDateFormatTests.tests
+        // Runs this pack's own executable as a child, for the race it may not survive.
+        ConsoleLockTests.tests
     ]
 
 /// The registered list plus the guard that makes an
@@ -120,4 +132,6 @@ let allTests =
 // § "Every Expecto pack runs sequenced by default".
 [<EntryPoint>]
 let main argv =
-    runTestsWithCLIArgs [ CLIArguments.Sequenced ] argv allTests
+    match argv with
+    | [| ConsoleLockTests.ChildArgument |] -> ConsoleLockTests.runRace ()
+    | _ -> runTestsWithCLIArgs [ CLIArguments.Sequenced ] argv allTests

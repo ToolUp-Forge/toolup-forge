@@ -1,5 +1,7 @@
 # Phase 1492 — a tool can be held to the spend it declares, and both halves are optional
 
+> **Valid as of SDK 0.47.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core, ToolUp.Platform.Server, ToolUp.AI.Server and ToolUp.Facts.Server, the next
 release after 0.47.0. Additive on the public surface: no member is removed, renamed or retyped, no record gains a
 field and no union gains a case.

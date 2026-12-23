@@ -1,5 +1,7 @@
 # Upgrading from 0.x to 1.0
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Who this is for.** A consumer on any `0.x` release who wants to be on `1.0.0` and is not going to
 walk every per-release migration entry on the way. This page is the consolidated list of every
 **breaking rename** and every **internalization** the `0.x` line accumulated, in the order to apply

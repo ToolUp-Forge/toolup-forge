@@ -130,6 +130,10 @@ type ReportSubscriptionJobDeps = {
     /// subscription names recipients, and a stored one naming an audience
     /// fails each run for good, sending nothing.
     Audiences: SubscriptionAudiences option
+    /// What the notes the run writes into a narrative it delivers are worded
+    /// in. A run reads for no reader, so this is the deployment's default
+    /// locale over its translations (`NarrativeNoteWording.forDeployment`).
+    NoteWording: NarrativeNoteWording
 }
 
 /// The digest a subscription's email carries (`ReportSubscription.Digest`):
@@ -715,6 +719,7 @@ module ReportSubscriptionJobHandler =
                 | Result.Ok renderer ->
                     let! values =
                         ReportApiHandler.resolveValuesFor
+                            deps.NoteWording
                             (deps.Disclosure
                              |> Option.map (fun (gate, principal) ->
                                  // The scope the job runs under, as the runner

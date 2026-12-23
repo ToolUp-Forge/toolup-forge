@@ -1,5 +1,7 @@
 # Modelled facts have a store of their own
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Server (`IModelledFactStore`, `ModelledFactQuery`, `BlobModelledFactStore`,
 `FactsCompose.withModelledFactStore`), ToolUp.FactStores.Postgres (`PostgresModelledFactStore`,
 `PostgresModelledFactStoreCompose.withPostgresModelledFactStore`). Additive.

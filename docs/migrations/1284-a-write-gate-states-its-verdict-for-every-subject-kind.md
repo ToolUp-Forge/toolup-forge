@@ -1,5 +1,7 @@
 # Phase 1284: a write gate states its verdict for every subject kind
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Who this is for:** a deployment whose machine callers (service-account tokens) or share-link holders write
 through the platform's configuration-style APIs, and a consumer that hand-writes an Owner/Admin write gate of its
 own. **Behaviour change, additive surface:** the platform's write gates no longer admit a claim bearer by default.

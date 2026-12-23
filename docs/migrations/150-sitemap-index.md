@@ -1,5 +1,7 @@
 # Migration — Phase 150: sitemap-index sharding + universal `<lastmod>`
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** sharding auto-activates only past a configurable threshold (default 50,000 URLs); the universal-lastmod fallback is opt-in. A deployment whose sitemap is below the threshold and which doesn't compose `withSitemapDefaultLastmod` is byte-for-byte pre-150 (GP 11). No consumer action required.
 
 ## What changes

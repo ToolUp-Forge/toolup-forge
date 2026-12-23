@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net10.0</TargetFramework>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+    <!-- The identity companions (OIDC with its browser client, passkeys, GitHub, LDAP
+         and Active Directory, SCIM, and the Google and Entra directories): the
+         auth-provider and audience-directory contracts against each, and the platform's
+         own pages, sessions and audit rows with one of them signing the reader in. The
+         contracts and the hosts are source-linked from ToolUp.Platform.Tests. -->
+    <ItemGroup>
+        <Compile Include="..\..\ToolUp.Platform.Testing\Testing\Recording.fs" Link="Testing\Recording.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Testing\Testing\TempDir.fs" Link="Testing\TempDir.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Testing\Testing\Loggers.fs" Link="Testing\Loggers.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Testing\Testing\CoreFakes.fs" Link="Testing\CoreFakes.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Testing\Testing\Fakes.fs" Link="Testing\Fakes.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\TestSupport\AccessContexts.fs" Link="TestSupport\AccessContexts.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Support\TestScope.fs" Link="Support\TestScope.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Support\ProviderFaults.fs" Link="Support\ProviderFaults.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Support\AuditWireCorpus.fs" Link="Support\AuditWireCorpus.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\InMemoryBlobStorage.fs" Link="Contracts\InMemoryBlobStorage.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IConditionalDataObjectStoreContract.fs" Link="Contracts\IConditionalDataObjectStoreContract.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IAuthProviderContract.fs" Link="Contracts\IAuthProviderContract.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IAudienceDirectoryContract.fs" Link="Contracts\IAudienceDirectoryContract.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IContentSourceContract.fs" Link="Contracts\IContentSourceContract.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IPublicContentApiContract.fs" Link="Contracts\IPublicContentApiContract.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\InProcess\PublicRenderingHarness.fs" Link="InProcess\PublicRenderingHarness.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\InProcess\SessionRevocationHarness.fs" Link="InProcess\SessionRevocationHarness.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\InProcess\AuthProviderHarness.fs" Link="InProcess\AuthProviderHarness.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\InProcess\GatedSsrHarness.fs" Link="InProcess\GatedSsrHarness.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\InProcess\FederatedIdentityFixtures.fs" Link="InProcess\FederatedIdentityFixtures.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\InProcess\HttpBodyBindingHarness.fs" Link="InProcess\HttpBodyBindingHarness.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\InProcess\DirectoryRoleHarness.fs" Link="InProcess\DirectoryRoleHarness.fs" />
+        <Compile Include="MockOidcServer.fs" />
+        <Compile Include="OidcAuthProviderTests.fs" />
+        <Compile Include="OidcAdmissionTests.fs" />
+        <Compile Include="OidcAuthValidatorTimeoutTests.fs" />
+        <Compile Include="OidcBearerStrategyTests.fs" />
+        <Compile Include="OidcClassifyTokenTests.fs" />
+        <Compile Include="OidcCoherenceValidatorTests.fs" />
+        <Compile Include="OidcDiagnoseTests.fs" />
+        <Compile Include="OidcJwksTtlTests.fs" />
+        <Compile Include="OidcPresetsTests.fs" />
+        <Compile Include="OidcRefreshPlanTests.fs" />
+        <Compile Include="OidcSecondaryFlowTests.fs" />
+        <Compile Include="OidcSignInContractTests.fs" />
+        <Compile Include="OidcSignInSpaPrecedenceTests.fs" />
+        <Compile Include="OidcStateMachineTests.fs" />
+        <Compile Include="OidcTracerTests.fs" />
+        <Compile Include="OidcThreatLensTests.fs" />
+        <Compile Include="FederatedClaimMappingTests.fs" />
+        <Compile Include="DirectoryRoleMappingTests.fs" />
+        <Compile Include="GatedSsrSignInTests.fs" />
+        <Compile Include="PublicRenderingSignInTests.fs" />
+        <Compile Include="StreamAuthBothSignInsTests.fs" />
+        <Compile Include="GitHubAuthProviderTests.fs" />
+        <Compile Include="GitHubFaultTests.fs" />
+        <Compile Include="GoogleDirectoryTests.fs" />
+        <Compile Include="GoogleIdentityCompanionTests.fs" />
+        <Compile Include="EntraDirectoryAudienceTests.fs" />
+        <Compile Include="LdapAuthProviderTests.fs" />
+        <Compile Include="PasskeyAuthProviderTests.fs" />
+        <Compile Include="PasskeyRegistrationGateTests.fs" />
+        <Compile Include="PasskeyBodyBindingTests.fs" />
+        <Compile Include="PasskeyAuditKindTests.fs" />
+        <Compile Include="ScimProvisioningTests.fs" />
+        <Compile Include="SessionRevocationProviderTests.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Support\TestRegistrationGuard.fs" Link="Support\TestRegistrationGuard.fs" />
+        <Compile Include="Program.fs" />
+    </ItemGroup>
+    <ItemGroup>
+        <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    </ItemGroup>
+    <ItemGroup>
+        <ProjectReference Include="..\..\ToolUp.Platform.Core\ToolUp.Platform.Core.fsproj" />
+        <ProjectReference Include="..\..\ToolUp.Platform.Server\ToolUp.Platform.Server.fsproj" />
+        <ProjectReference Include="..\..\ToolUp.Platform.Client\ToolUp.Platform.Client.fsproj" />
+        <ProjectReference Include="..\..\ToolUp.PublicRendering\ToolUp.PublicRendering.fsproj" />
+        <ProjectReference Include="..\..\ToolUp.RAG.Server\ToolUp.RAG.Server.fsproj" />
+        <ProjectReference Include="..\..\InterPlatform\InterPlatform.fsproj" />
+        <ProjectReference Include="..\..\ToolUp.Facts.Server\ToolUp.Facts.Server.fsproj" />
+        <ProjectReference Include="..\Oidc\OidcAuthProvider.fsproj" />
+        <ProjectReference Include="..\OidcClient\OidcClient.fsproj" />
+        <ProjectReference Include="..\..\ToolUp.AuthProviders.Oidc.Shared\ToolUp.AuthProviders.Oidc.Shared.fsproj" />
+        <ProjectReference Include="..\Passkey\PasskeyAuthProvider.fsproj" />
+        <ProjectReference Include="..\GitHub\GitHubAuth.fsproj" />
+        <ProjectReference Include="..\GoogleIdentityClient\GoogleIdentityClient.fsproj" />
+        <ProjectReference Include="..\GoogleDirectory\GoogleDirectory.fsproj" />
+        <ProjectReference Include="..\EntraDirectory\EntraDirectory.fsproj" />
+        <ProjectReference Include="..\LdapActiveDirectory\LdapActiveDirectory.fsproj" />
+        <ProjectReference Include="..\Scim\Scim.fsproj" />
+    </ItemGroup>
+    <ItemGroup>
+        <PackageReference Include="FSharp.Core" />
+        <PackageReference Include="Expecto" />
+        <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+    </ItemGroup>
+</Project>

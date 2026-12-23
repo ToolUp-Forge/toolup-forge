@@ -1,5 +1,7 @@
 # 1168 — AG Grid and AG Charts load on demand; the first load has a budget
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Breaking for one narrow case, 0.38.0.** A production build of the SDK shell now writes several files.
 AG Grid and AG Charts each load the first time a grid or chart mounts, so a first load fetches about 39% of
 the shell's JavaScript. No composition root has to change to get this. The break is `PerfMetric` gaining a

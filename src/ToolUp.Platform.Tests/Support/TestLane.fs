@@ -56,7 +56,7 @@ type Lane =
     /// Each pack of the Platform family keeps only the lists named for it
     /// in the file `TOOLUP_TEST_LISTS` points at (written by `Select`); every
     /// other pack runs whole unless the graph source skipped it, and the
-    /// Fable and Samples legs follow the diff. A fail-fast lane, never a
+    /// ClientTier and Samples legs follow the diff. A fail-fast lane, never a
     /// citable one: a ship cites `full`.
     | Affected
     /// The whole suite. The default, and the only lane a ship may cite.
@@ -70,7 +70,7 @@ type Lane =
     | Preflight
     /// The rows that open forge's prose and nothing else: `verify.ps1`'s
     /// steps, the Platform family's lists that read a document
-    /// (`Lists.prose`), the Build pack and the `FuaranCoResolution` leg.
+    /// (`Lists.prose`), the Platform.Build pack and the `FuaranOneVersionPerFamily` leg.
     /// Minutes. It refuses to run for a change outside the paths it covers
     /// (`GateManifest.proseRefusals`), and it is not citable as the gate
     /// until the plane admits a selected lane under a declared policy.
@@ -297,7 +297,6 @@ module Lists =
     /// each of these opens.
     let proseNames = [
         "Platform/ToolUp.Platform.Tests.InProcess.AuditEventRegistryTests.tests"
-        "Platform/ToolUp.Platform.Tests.InProcess.BaselineMergeDriverTests.tests"
         "Platform/ToolUp.Platform.Tests.InProcess.ConfigReferenceTests.tests"
         "Platform/ToolUp.Platform.Tests.InProcess.CrossRuntimeFederationConformanceTests.tests"
         "Platform/ToolUp.Platform.Tests.InProcess.SparseIndexCompositionTests.tests"
@@ -328,6 +327,193 @@ module Lists =
         | Lane.Fast
         | Lane.Full
         | Lane.Preflight -> None
+
+/// One pack run as several processes side by side. The driver starts the
+/// pack once per shard and names the shard in `TOOLUP_TEST_SHARD`; the pack
+/// assigns every registered list to one shard (`assign`), runs its own, and
+/// writes an account of it for the driver, which holds the shards together to
+/// everything the pack registers (`accountFindings`). Cases still run one at a
+/// time in each process: only the number of processes changes.
+module Shards =
+
+    /// The variable naming the shard a process runs, `<index>/<count>`, the
+    /// first shard being 1. Unset, the pack runs whole.
+    [<Literal>]
+    let VariableName = "TOOLUP_TEST_SHARD"
+
+    /// The variable naming the file a shard writes its account to.
+    [<Literal>]
+    let AccountVariableName = "TOOLUP_TEST_SHARD_ACCOUNT"
+
+    /// Shard `Index` of `Count`, counted from 1.
+    type Shard = { Index: int; Count: int }
+
+    let render (shard: Shard) = sprintf "%d/%d" shard.Index shard.Count
+
+    /// `None` for an unset variable. A value that is not `<index>/<count>`
+    /// with the index inside the count is an `Error`, never the whole pack or
+    /// an empty one: either would be a green that says something else.
+    let parse (raw: string) : Result<Shard option, string> =
+        let refused () =
+            Error(sprintf "%s=%s is not `<index>/<count>` with the index from 1 to the count." VariableName raw)
+
+        if String.IsNullOrWhiteSpace raw then
+            Ok None
+        else
+            match raw.Trim().Split('/') with
+            | [| index; count |] ->
+                match Int32.TryParse index, Int32.TryParse count with
+                | (true, i), (true, n) when 1 <= i && i <= n -> Ok(Some { Index = i; Count = n })
+                | _ -> refused ()
+            | _ -> refused ()
+
+    /// What a pack's lists were measured to cost.
+    type Recorded = {
+        /// A list's key and its seconds.
+        Seconds: (string * float) list
+        /// What a list with no measurement is taken to cost, in seconds.
+        Unmeasured: float
+    }
+
+    /// One key per registered list, in order: its label, and for the second
+    /// and later lists carrying one label, the label and its position among them.
+    let keys (labels: string list) : string list =
+        let seen = Collections.Generic.Dictionary<string, int>()
+
+        labels
+        |> List.map (fun label ->
+            let nth =
+                match seen.TryGetValue label with
+                | true, n -> n + 1
+                | false, _ -> 1
+
+            seen[label] <- nth
+            if nth = 1 then label else sprintf "%s (%d)" label nth)
+
+    /// The keys each of `count` shards runs, first shard first. The dearest
+    /// list goes first, each to the shard with the least so far; equal costs
+    /// go by key and equal shards by index. The answer depends on the keys and
+    /// the record alone, never on the order the lists are registered in, so
+    /// every process of one run reaches the same one.
+    let assign (recorded: Recorded) (count: int) (keys: string list) : string list list =
+        let seconds = Map.ofList recorded.Seconds
+        let loads = Array.zeroCreate<float> count
+        let shards = Array.create count []
+
+        keys
+        |> List.map (fun key -> key, Map.tryFind key seconds |> Option.defaultValue recorded.Unmeasured)
+        |> List.sortWith (fun (a, costA) (b, costB) ->
+            match compare costB costA with
+            | 0 -> String.CompareOrdinal(a, b)
+            | c -> c)
+        |> List.iter (fun (key, cost) ->
+            let lightest = Seq.init count id |> Seq.minBy (fun i -> loads[i])
+            loads[lightest] <- loads[lightest] + cost
+            shards[lightest] <- key :: shards[lightest])
+
+        shards |> Array.map List.rev |> List.ofArray
+
+    /// What is wrong with `shards` as a division of `registered`: a list in no
+    /// shard, a list in two, a shard holding a list nothing registers. Empty
+    /// when every registered list is in exactly one.
+    let coverage (registered: string list) (shards: string list list) : string list =
+        let holders =
+            shards
+            |> List.mapi (fun i keys -> keys |> List.map (fun k -> k, i + 1))
+            |> List.concat
+            |> List.groupBy fst
+            |> List.map (fun (k, held) -> k, held |> List.map snd)
+            |> Map.ofList
+
+        let known = set registered
+
+        [
+            for key in registered do
+                match Map.tryFind key holders with
+                | None -> sprintf "`%s` is in no shard" key
+                | Some [ _ ] -> ()
+                | Some several -> sprintf "`%s` is in shards %s" key (several |> List.map string |> String.concat ", ")
+
+            for KeyValue(key, held) in holders do
+                if not (known.Contains key) then
+                    sprintf "shard %d ran `%s`, which the pack does not register" held.Head key
+        ]
+
+    /// What one shard says of its run.
+    type Account = {
+        Shard: Shard
+        /// Every list the pack registers, whichever shard runs it.
+        Registered: string list
+        /// The lists this shard was given.
+        Held: string list
+        /// The cases this shard ran.
+        Cases: int
+        /// The cases one unsharded process would have run in this lane.
+        Whole: int
+    }
+
+    let renderAccount (account: Account) : string =
+        Text.Json.JsonSerializer.Serialize(
+            dict [
+                "shard", [| render account.Shard |]
+                "registered", Array.ofList account.Registered
+                "held", Array.ofList account.Held
+                "cases", [| string account.Cases |]
+                "whole", [| string account.Whole |]
+            ]
+        )
+
+    let parseAccount (text: string) : Result<Account, string> =
+        try
+            let fields =
+                Text.Json.JsonSerializer.Deserialize<Collections.Generic.Dictionary<string, string[]>> text
+
+            let one (name: string) = Array.head fields[name]
+
+            match parse (one "shard") with
+            | Ok(Some shard) ->
+                Ok {
+                    Shard = shard
+                    Registered = List.ofArray fields["registered"]
+                    Held = List.ofArray fields["held"]
+                    Cases = int (one "cases")
+                    Whole = int (one "whole")
+                }
+            | Ok None -> Error "a shard's account names no shard"
+            | Error why -> Error why
+        with ex ->
+            Error(sprintf "a shard's account could not be read: %s" ex.Message)
+
+    /// What is wrong with the accounts of a pack run as `count` shards: a shard
+    /// missing or reported twice, shards that registered different lists, a
+    /// list in no shard or in two, and shards that together ran another number
+    /// of cases than the whole pack holds.
+    let accountFindings (count: int) (accounts: Account list) : string list =
+        let ordered = accounts |> List.sortBy _.Shard.Index
+        let wanted = [ for i in 1..count -> { Index = i; Count = count } ]
+
+        if (ordered |> List.map _.Shard) <> wanted then
+            [
+                sprintf
+                    "the shards that reported are %s; expected %s"
+                    (ordered |> List.map (_.Shard >> render) |> String.concat ", ")
+                    (wanted |> List.map render |> String.concat ", ")
+            ]
+        else
+            let first = ordered.Head
+
+            [
+                for a in ordered.Tail do
+                    if a.Registered <> first.Registered || a.Whole <> first.Whole then
+                        sprintf "shard %s registers other lists than shard %s" (render a.Shard) (render first.Shard)
+
+                yield! coverage first.Registered (ordered |> List.map _.Held)
+
+                let ran = ordered |> List.sumBy _.Cases
+
+                if ran <> first.Whole then
+                    sprintf "the shards ran %d case(s) and the whole pack holds %d" ran first.Whole
+            ]
 
 /// What `Select` computes: the affected lane's unit set over a
 /// diff, by source, with the forcing paths that turn it into the full lane
@@ -386,6 +572,57 @@ module Selection =
     /// The Platform lists every selection keeps, by registered binding.
     let alwaysOnLists = [ "ToolUp.Platform.Tests.InProcess.PublicApiApprovalTests.tests" ]
 
+    /// The rendered gate-reads record that declares narrower lanes, their
+    /// covered path globs, and the units each lane runs.
+    [<Literal>]
+    let GateReadsFile = "gate-reads.json"
+
+    /// One narrower lane entry from the rendered `gate-reads.json` record.
+    type NarrowerLane = {
+        Lane: string
+        Covers: string list
+        Units: string list
+    }
+
+    let private specCovers (spec: string) (path: string) : bool =
+        let s = spec.Trim().Replace('\\', '/').Trim('/')
+        let p = path.Trim().Replace('\\', '/').TrimStart('/')
+
+        if s = "" || p = "" then
+            false
+        elif not (s.Contains "*") then
+            p = s || p.StartsWith(s + "/", StringComparison.Ordinal)
+        else
+            let pattern =
+                Regex.Escape(s).Replace(@"\*\*", "\u0001").Replace(@"\*", "[^/]*").Replace("\u0001", ".*")
+
+            Regex.IsMatch(p, "^" + pattern + "$")
+
+    /// Parse the `lanes` array of a rendered `gate-reads.json` record.
+    let narrowerLanesOfGateReads (text: string) : NarrowerLane list =
+        use doc = Text.Json.JsonDocument.Parse text
+
+        match doc.RootElement.TryGetProperty "lanes" with
+        | true, arr when arr.ValueKind = Text.Json.JsonValueKind.Array -> [
+            for item in arr.EnumerateArray() ->
+                let strings (propName: string) =
+                    match item.TryGetProperty propName with
+                    | true, a when a.ValueKind = Text.Json.JsonValueKind.Array -> [
+                        for x in a.EnumerateArray() -> x.GetString()
+                      ]
+                    | _ -> []
+
+                {
+                    Lane =
+                        match item.TryGetProperty "lane" with
+                        | true, v when v.ValueKind = Text.Json.JsonValueKind.String -> v.GetString()
+                        | _ -> ""
+                    Covers = strings "covers"
+                    Units = strings "units"
+                }
+          ]
+        | _ -> []
+
     /// Which source admitted a unit, in the selected-lane record's vocabulary.
     [<RequireQualifiedAccess>]
     type Source =
@@ -396,6 +633,8 @@ module Selection =
         | Always
         /// A whole pack whose project closure meets the diff.
         | Graph
+        /// A unit of a narrower lane whose declared covers match a changed path.
+        | Lane
 
     let sourceName (source: Source) =
         match source with
@@ -404,6 +643,7 @@ module Selection =
         | Source.Derived -> "derived"
         | Source.Always -> "always"
         | Source.Graph -> "graph"
+        | Source.Lane -> "lane"
 
     let private sourceOfName (raw: string) =
         match raw with
@@ -412,6 +652,7 @@ module Selection =
         | "derived" -> Some Source.Derived
         | "always" -> Some Source.Always
         | "graph" -> Some Source.Graph
+        | "lane" -> Some Source.Lane
         | _ -> None
 
     type SelectedUnit = { Unit: string; Source: Source }
@@ -425,11 +666,13 @@ module Selection =
 
     type Firing = { Rule: string; Path: string }
 
-    /// One entry of the Platform pack's registered list, as `Program.fs`
-    /// spells it.
+    /// One list a Platform-family pack runs: an entry of its `Program.fs`, as
+    /// spelled there, or a list the pack discovers.
     type Registration = {
         /// The entry's head, e.g. `LocalFileStorageTests.tests`.
         Text: string
+        /// The module as `Program.fs` spells it, or fully qualified when the
+        /// list was discovered.
         ModuleRef: string
         Binding: string
         /// Called with arguments (a contract pack instantiated per
@@ -475,6 +718,7 @@ module Selection =
         Path: string
         Digest: string
         Tree: string
+        AgeHours: int
         AgeDays: float option
         MaxAgeDays: int
     }
@@ -499,6 +743,9 @@ module Selection =
         Map: MapInputs option
         /// A repository-relative path to its text, `None` when absent.
         Read: string -> string option
+        /// The files under a repository-relative directory, for a pack whose
+        /// project finds its sources by glob.
+        Files: string -> string list
         ListsFile: string
         Command: string
     }
@@ -540,6 +787,19 @@ module Selection =
             p.Substring 2
         else
             p
+
+    /// The files on disk under the repository-relative `dir` of the checkout at
+    /// `root`, build output aside: what `Inputs.Files` is for a real tree.
+    let filesUnder (root: string) (dir: string) : string list =
+        let full = IO.Path.Combine(root, dir)
+
+        if not (IO.Directory.Exists full) then
+            []
+        else
+            IO.Directory.EnumerateFiles(full, "*", IO.SearchOption.AllDirectories)
+            |> Seq.map (fun f -> IO.Path.GetRelativePath(root, f) |> normalise)
+            |> Seq.filter (fun f -> not (f.Contains "/bin/" || f.Contains "/obj/"))
+            |> Seq.toList
 
     let private under (prefix: string) (path: string) =
         path.StartsWith(prefix, StringComparison.Ordinal)
@@ -841,19 +1101,42 @@ module Selection =
     // ─── The graph source ───────────────────────────────────────────────
 
     /// A project file as the graph source reads it: the files its items
-    /// name, the directories its wildcard items cover, and the project
-    /// files it references. Repository-relative, forward slashes.
+    /// name, the sources its `Compile` globs reach, the directories its other
+    /// wildcard items cover, and the project files it references.
+    /// Repository-relative, forward slashes.
     type ProjectFile = {
         Path: string
         /// The project file's directory, with a trailing `/`.
         Dir: string
         Items: Set<string>
+        /// The `Compile` items that are globs.
+        CompileGlobs: string list
+        /// What the globs leave out: the `Exclude` and `Remove` patterns, and
+        /// the files named by a project whose text this one reads (the
+        /// Platform pack leaves out what a part pack names).
+        CompileLeftOut: string list
         ItemDirs: string list
         References: string list
     }
 
     let private itemPattern =
         Regex(@"<(Compile|None|Content|EmbeddedResource|ProjectReference)\b[^>]*?\bInclude=""([^""]+)""")
+
+    let private leftOutPattern =
+        Regex(@"<Compile\b[^>]*?\b(?:Exclude|Remove)=""([^""]+)""")
+
+    let private readProjectPattern =
+        Regex(@"ReadAllText\('\$\(MSBuildThisFileDirectory\)([^']+proj)'\)")
+
+    /// Does the MSBuild glob `pattern` match `path`?
+    let private globMatches (pattern: string) (path: string) =
+        if not (pattern.Contains '*') then
+            pattern = path
+        else
+            let body =
+                Regex.Escape(pattern).Replace(@"\*\*/", "\u0001").Replace(@"\*\*", ".*").Replace(@"\*", "[^/]*")
+
+            Regex.IsMatch(path, "^" + body.Replace("\u0001", "(?:.*/)?") + "$")
 
     /// `relative` resolved against the repository-relative directory `dir`
     /// (`..` and `.` segments folded).
@@ -874,7 +1157,7 @@ module Selection =
     /// The project file at `path`, `None` when it cannot be read. An item
     /// spelled with an MSBuild property is not followed: the forcing rules
     /// cover the imports that define one.
-    let projectFile (read: string -> string option) (path: string) : ProjectFile option =
+    let rec projectFile (read: string -> string option) (path: string) : ProjectFile option =
         read path
         |> Option.map (fun text ->
             let dir =
@@ -884,14 +1167,16 @@ module Selection =
 
             let items = [
                 for m in itemPattern.Matches text do
-                    let value = m.Groups[2].Value
-
-                    if not (value.Contains "$(") then
-                        yield m.Groups[1].Value, value
+                    for value in m.Groups[2].Value.Split(';') do
+                        if value <> "" && not (value.Contains "$(") then
+                            yield m.Groups[1].Value, value
             ]
 
             let isWild (s: string) = s.Contains "*" || s.Contains "%("
             let files = items |> List.filter (fun (kind, _) -> kind <> "ProjectReference")
+
+            let wildCompile, wildOther =
+                files |> List.filter (snd >> isWild) |> List.partition (fst >> (=) "Compile")
 
             {
                 Path = path
@@ -901,9 +1186,19 @@ module Selection =
                     |> List.filter (snd >> isWild >> not)
                     |> List.map (snd >> resolvePath dir)
                     |> set
+                CompileGlobs = wildCompile |> List.map (snd >> resolvePath dir)
+                CompileLeftOut = [
+                    for m in leftOutPattern.Matches text do
+                        for value in m.Groups[1].Value.Split(';') do
+                            if value <> "" && not (value.Contains "@(" || value.Contains "$(") then
+                                yield resolvePath dir value
+                    for m in readProjectPattern.Matches text do
+                        match projectFile read (resolvePath dir m.Groups[1].Value) with
+                        | Some other -> yield! other.Items
+                        | None -> ()
+                ]
                 ItemDirs =
-                    files
-                    |> List.filter (snd >> isWild)
+                    wildOther
                     |> List.map (fun (_, glob) ->
                         let g = glob.Replace('\\', '/')
                         let first = g.IndexOfAny [| '*'; '%' |]
@@ -915,6 +1210,186 @@ module Selection =
                     |> List.filter (fun (kind, _) -> kind = "ProjectReference")
                     |> List.map (snd >> resolvePath dir)
             })
+
+    /// Does `project` compile or hold `path`, by naming it or by a `Compile`
+    /// glob that reaches it?
+    let private holds (project: ProjectFile) (path: string) =
+        project.Items.Contains path
+        || (project.CompileGlobs |> List.exists (fun g -> globMatches g path)
+            && not (project.CompileLeftOut |> List.exists (fun g -> globMatches g path)))
+
+    /// The F# sources `project` compiles: those it names and those its globs
+    /// reach among `files` (the files under a repository-relative directory).
+    let sourcesOf (files: string -> string list) (project: ProjectFile) : string list =
+        let named = project.Items |> Set.toList
+
+        let globbed =
+            if project.CompileGlobs.IsEmpty then
+                []
+            else
+                files project.Dir |> List.filter (holds project)
+
+        named @ globbed |> List.filter (fun f -> ext f = ".fs") |> List.distinct
+
+    // ─── The lists a pack discovers ─────────────────────────────────────
+
+    /// The call that makes a pack find its own lists, in its `Program.fs`.
+    [<Literal>]
+    let DiscoveryCall = "PackEntry.withDiscovered"
+
+    let private elsewherePattern =
+        Regex(@"Module\s*=\s*""([^""]+)""\s*;?\s*Pack\s*=\s*""([^""]+)""")
+
+    /// The modules a discovering pack compiles whose lists another pack runs,
+    /// each with that pack's row, as its `Program.fs` declares them.
+    let listsRunElsewhere (programText: string) : (string * string) list = [
+        for m in elsewherePattern.Matches programText -> m.Groups[1].Value, m.Groups[2].Value
+    ]
+
+    let private topBinding =
+        Regex(@"^(?:\[<Tests>\]\s*)?let\s+([a-z]\w*)\s*(?::\s*([\w.]+)\s*)?=\s*(.*)$")
+
+    let private testExpression =
+        Regex(
+            @"^(?:Expecto\.(?:Tests\.)?)?(?:[pf]?testList|[pf]?testCase|testSequenced)\w*\b|^[A-Z][\w.]*\.\w*[tT]ests\b"
+        )
+
+    let private stringLiteral = Regex(@"""(?:[^""\\]|\\.)*""")
+
+    /// The source's lines with string contents and `//` comments removed.
+    let private codeLines (text: string) =
+        text.Split('\n')
+        |> Array.map (fun l -> (stringLiteral.Replace(l, "\"\"") |> stripComment).TrimEnd())
+
+    let private qualifiedName = Regex(@"\b([A-Z]\w*\.[a-z]\w*)\b")
+
+    /// The test lists a source binds at the top level of its module, as the
+    /// pack's discovery sees them: public, without parameters, and part of no
+    /// other list in the file. F# infers a binding's type and text does not
+    /// show it, so a binding is taken for a list by its annotation (`: Test`),
+    /// its `[<Tests>]` attribute, the expression it starts with, or a name
+    /// ending in `tests`. The pack itself is red when this reading and its
+    /// discovery differ, so a list this misses gets an annotation.
+    let testBindings (text: string) : string list =
+        let lines = codeLines text
+
+        let nextCode i =
+            lines
+            |> Array.skip (i + 1)
+            |> Array.tryFind (fun l -> l.Trim() <> "")
+            |> Option.map _.Trim()
+            |> Option.defaultValue ""
+
+        let attributed i =
+            startsWith "[<Tests>]" lines[i]
+            || (i > 0 && (lines[i - 1].Trim() = "[<Tests>]"))
+
+        let found = [
+            for i in 0 .. lines.Length - 1 do
+                let m = topBinding.Match lines[i]
+
+                if m.Success then
+                    let name, annotation = m.Groups[1].Value, m.Groups[2].Value
+
+                    let expression =
+                        if m.Groups[3].Value = "" then
+                            nextCode i
+                        else
+                            m.Groups[3].Value
+
+                    if
+                        annotation = "Test"
+                        || annotation = "Expecto.Test"
+                        || (annotation = ""
+                            && (attributed i
+                                || testExpression.IsMatch expression
+                                || name.EndsWith("tests", StringComparison.OrdinalIgnoreCase)))
+                    then
+                        yield i, name
+        ]
+
+        found
+        |> List.filter (fun (i, name) ->
+            let used = Regex(@"(?<![\w.])" + Regex.Escape name + @"\b(?!\s*[:=])")
+
+            not (lines |> Array.indexed |> Array.exists (fun (j, l) -> j <> i && used.IsMatch l)))
+        |> List.map snd
+
+    /// The lists the pack whose `Program.fs` is `program` finds for itself: those
+    /// of the sources its project compiles, less what `Program.fs` names or
+    /// leaves to another pack and what another source builds its own list from. Empty when the pack does not discover. `files`
+    /// lists the files under a repository-relative directory.
+    let discoveredRegistrations
+        (read: string -> string option)
+        (files: string -> string list)
+        (program: string)
+        : Registration list =
+        let text = read program |> Option.defaultValue ""
+
+        if not (text.Contains DiscoveryCall) then
+            []
+        else
+            let dir = program.Substring(0, program.LastIndexOf '/' + 1)
+            let project = dir + fileName (dir.TrimEnd '/') + ".fsproj"
+
+            let sources =
+                projectFile read project
+                |> Option.map (sourcesOf files)
+                |> Option.defaultValue []
+                |> List.filter ((<>) program)
+
+            let elsewhere = listsRunElsewhere text |> List.map fst |> set
+            let named = registrations text |> List.filter (_.Applied >> not)
+
+            let isNamed (qualified: string) =
+                named
+                |> List.exists (fun r ->
+                    qualified = r.Text || qualified.EndsWith("." + r.Text, StringComparison.Ordinal))
+
+            let texts = sources |> List.map (fun f -> f, read f |> Option.defaultValue "")
+
+            // `Module.binding` as code spells it, with the files that do.
+            let usedIn =
+                [
+                    for file, text in texts do
+                        for line in codeLines text do
+                            for m in qualifiedName.Matches line -> m.Groups[1].Value, file
+                ]
+                |> List.groupBy fst
+                |> List.map (fun (name, files) -> name, files |> List.map snd |> set)
+                |> Map.ofList
+
+            let usedElsewhere (file: string) (name: string) =
+                usedIn.TryFind name
+                |> Option.exists (fun files -> not (Set.isEmpty (Set.remove file files)))
+
+            [
+                for file, text in texts do
+                    match modulesDefinedIn text with
+                    | m :: _ when not (elsewhere.Contains m) ->
+                        for binding in testBindings text do
+                            let name = m.Substring(m.LastIndexOf '.' + 1) + "." + binding
+
+                            if not (isNamed (m + "." + binding) || usedElsewhere file name) then
+                                yield {
+                                    Text = name
+                                    ModuleRef = m
+                                    Binding = binding
+                                    Applied = false
+                                }
+                    | _ -> ()
+            ]
+            |> List.sortBy (fun r -> r.ModuleRef, r.Binding)
+
+    /// Every list the pack whose `Program.fs` is `program` runs: its entries,
+    /// then what it discovers.
+    let packRegistrations
+        (read: string -> string option)
+        (files: string -> string list)
+        (program: string)
+        : Registration list =
+        registrations (read program |> Option.defaultValue "")
+        @ discoveredRegistrations read files program
 
     /// Every project reachable from `roots` through project references.
     let projectGraph (read: string -> string option) (roots: string list) : Map<string, ProjectFile> =
@@ -945,8 +1420,8 @@ module Selection =
 
         walk Set.empty [ project ]
 
-    /// The projects a changed path belongs to: those whose items name it;
-    /// failing that, those whose wildcard items cover it; failing that, the
+    /// The projects a changed path belongs to: those that compile or name it;
+    /// failing that, those whose other wildcard items cover it; failing that, the
     /// project whose directory holds it most closely. A source compiled from
     /// another project's directory (a server part's file under the umbrella's
     /// folder, a test file a part's pack compiles from the residue's) is the
@@ -954,7 +1429,7 @@ module Selection =
     let ownersOf (graph: Map<string, ProjectFile>) (path: string) : Set<string> =
         let files = graph |> Map.toList |> List.map snd
 
-        match files |> List.filter (fun f -> f.Items.Contains path) with
+        match files |> List.filter (fun f -> holds f path) with
         | _ :: _ as named -> named |> List.map _.Path |> set
         | [] ->
             match
@@ -994,8 +1469,7 @@ module Selection =
         let regs =
             family
             |> List.collect (fun (row, program) ->
-                registrations (inputs.Read program |> Option.defaultValue "")
-                |> List.map (fun r -> row, r))
+                packRegistrations inputs.Read inputs.Files program |> List.map (fun r -> row, r))
 
         let unitOf (row: string) (name: string) = row + "/" + name
 
@@ -1008,10 +1482,15 @@ module Selection =
             q = r.ModuleRef || q.EndsWith("." + r.ModuleRef, StringComparison.Ordinal)
 
         // A name given as a registered binding: the full name, or the
-        // spelling `Program.fs` uses.
+        // spelling `Program.fs` uses; a discovered list by any qualification
+        // of its module.
         let matchesBinding (name: string) (r: Registration) =
+            let full = r.ModuleRef + "." + r.Binding
+
             not r.Applied
-            && (name = r.Text || name.EndsWith("." + r.Text, StringComparison.Ordinal))
+            && (name = full
+                || name.EndsWith("." + full, StringComparison.Ordinal)
+                || (name.Contains '.' && full.EndsWith("." + name, StringComparison.Ordinal)))
 
         let byBinding (name: string) =
             regs |> List.filter (snd >> matchesBinding name)
@@ -1200,6 +1679,52 @@ module Selection =
                 | row, name when familyRows.Contains row -> Some(row, name)
                 | _ -> None)
 
+        // Narrower lanes declared in the rendered gate-reads record: when any
+        // changed path matches a lane's covers, every unit that lane runs is
+        // added under `Source.Lane`, read from that one rendered list.
+        let narrowerLanes =
+            match inputs.Read GateReadsFile with
+            | Some text -> narrowerLanesOfGateReads text
+            | None -> []
+
+        let triggeredLaneUnits =
+            [
+                for lane in narrowerLanes do
+                    if
+                        paths
+                        |> List.exists (fun p -> lane.Covers |> List.exists (fun c -> specCovers c p))
+                    then
+                        yield! lane.Units
+            ]
+            |> List.distinct
+
+        let laneFamilyLists, laneWholeFamilyPacks, laneUnits, lanePacks =
+            let familyLists = ResizeArray<string * string>()
+            let wholeFamilyPacks = ResizeArray<string>()
+            let units = ResizeArray<string>()
+            let namedPacks = ResizeArray<string>()
+
+            for u in triggeredLaneUnits do
+                match u.IndexOf '/' with
+                | i when i > 0 ->
+                    let row = u.Substring(0, i)
+                    let name = u.Substring(i + 1)
+                    units.Add(unitOf row name)
+                    namedPacks.Add row
+
+                    if familyRows.Contains row then
+                        familyLists.Add(row, name)
+                | _ when familyRows.Contains u ->
+                    units.Add(u + "/*")
+                    wholeFamilyPacks.Add u
+                    namedPacks.Add u
+                | _ when packs.Contains u ->
+                    units.Add(u + "/*")
+                    namedPacks.Add u
+                | _ -> units.Add("leg/" + u)
+
+            List.ofSeq familyLists, List.ofSeq wholeFamilyPacks, List.ofSeq units, List.ofSeq namedPacks
+
         // The always-on lists, each in the member that registers it.
         let alwaysOn =
             alwaysOnLists
@@ -1213,6 +1738,9 @@ module Selection =
                 yield! familyDeclared |> List.collect (fun (row, name) -> byBindingIn row name)
                 yield! diffed |> List.map fst
                 yield! alwaysOn |> List.collect (fun (row, b) -> byBindingIn row b)
+                yield! laneFamilyLists |> List.collect (fun (row, name) -> byBindingIn row name)
+                for row in laneWholeFamilyPacks do
+                    yield! regs |> List.filter (fst >> (=) row)
                 for row, name, resolved in derivedNamed do
                     if name = Lists.Everything then
                         yield! regs |> List.filter (fst >> (=) row)
@@ -1241,7 +1769,11 @@ module Selection =
                 let touched = owned |> List.collect (snd >> Set.toList) |> set
 
                 let named =
-                    set [ yield! declared |> List.map (split >> fst); yield! alwaysOn |> List.map fst ]
+                    set [
+                        yield! declared |> List.map (split >> fst)
+                        yield! alwaysOn |> List.map fst
+                        yield! lanePacks
+                    ]
 
                 let cases (pack: string) = g.Cases.TryFind pack
 
@@ -1291,6 +1823,8 @@ module Selection =
                             Source = Source.Graph
                         }
                 | None -> ()
+                for u in laneUnits do
+                    yield { Unit = u; Source = Source.Lane }
                 for row, b in alwaysOn do
                     yield {
                         Unit = unitOf row b
@@ -1363,6 +1897,10 @@ module Selection =
                     Path = mi.Path
                     Digest = mi.Digest
                     Tree = mi.Map.Tree
+                    AgeHours =
+                        match mi.Age with
+                        | Some a -> max 0 (int (Math.Round a.TotalHours))
+                        | None -> mi.Map.MaxAgeDays * 24 + 1
                     AgeDays = mi.Age |> Option.map (fun a -> Math.Round(a.TotalDays, 1))
                     MaxAgeDays = mi.Map.MaxAgeDays
                 })
@@ -1376,11 +1914,21 @@ module Selection =
                        else
                            listOf row name))
                 @ graphLists
+                @ (laneFamilyLists |> List.map (fun (row, name) -> listOf row name))
+                @ (laneWholeFamilyPacks |> List.map (fun row -> row + "/" + Lists.Everything))
                 @ (alwaysOn |> List.map (fun (row, b) -> listOf row b))
                 |> List.distinct
             ListsFile = inputs.ListsFile
             Command = inputs.Command
         }
+
+    let private ruleCovers =
+        [
+            for r in forcingRules -> r.Name, r.Covers
+            yield UnpinnedRule, unpinnedCovers
+            yield! mapRules
+        ]
+        |> Map.ofList
 
     let toJson (m: Manifest) : string =
         use stream = new IO.MemoryStream()
@@ -1399,11 +1947,6 @@ module Selection =
                 values |> List.iter (fun (v: string) -> w.WriteStringValue v)
                 w.WriteEndArray()
 
-            let optional (name: string) (value: string option) =
-                match value with
-                | Some v -> w.WriteString(name, v)
-                | None -> w.WriteNull name
-
             let pairs (name: string) (a: string) (b: string) (values: (string * string) list) =
                 w.WriteStartArray name
 
@@ -1417,8 +1960,8 @@ module Selection =
 
             w.WriteStartObject()
             w.WriteString("kind", "selectionManifest")
-            optional "base" m.Base
-            optional "head" m.Head
+            w.WriteString("base", defaultArg m.Base "")
+            w.WriteString("head", defaultArg m.Head "paths")
             strings "paths" m.Paths
             w.WriteString("lane", (if m.Forced then "full" else "affected"))
             pairs "units" "unit" "source" [ for u in m.Units -> u.Unit, sourceName u.Source ]
@@ -1433,10 +1976,19 @@ module Selection =
             strings "unresolvedDerived" m.UnresolvedDerived
             strings "skipped" m.Skipped
             w.WriteBoolean("skippedExact", m.UnresolvedDeclared.IsEmpty && m.UnresolvedDerived.IsEmpty)
-            w.WriteStartObject "forcing"
-            pairs "checked" "rule" "covers" m.Checked
-            pairs "fired" "rule" "path" [ for f in m.Fired -> f.Rule, f.Path ]
-            w.WriteEndObject()
+            strings "forcingChecked" [ for rule, _ in m.Checked -> rule ]
+
+            match m.Fired with
+            | [] -> ()
+            | first :: rest ->
+                w.WriteStartObject "forced"
+                w.WriteString("rule", first.Rule)
+                w.WriteString("path", first.Path)
+                w.WriteEndObject()
+
+                if not rest.IsEmpty then
+                    pairs "forcingFired" "rule" "path" [ for f in m.Fired -> f.Rule, f.Path ]
+
             w.WriteStartObject "legs"
             w.WriteBoolean("fable", m.ClientTierMoved)
             w.WriteBoolean("samplesBuild", true)
@@ -1445,16 +1997,17 @@ module Selection =
             w.WriteEndObject()
 
             match m.Map with
-            | None -> w.WriteString("map", "none")
+            | None -> ()
             | Some s ->
                 w.WriteStartObject "map"
                 w.WriteString("path", s.Path)
                 w.WriteString("digest", s.Digest)
                 w.WriteString("tree", s.Tree)
+                w.WriteNumber("ageHours", s.AgeHours)
 
                 match s.AgeDays with
                 | Some d -> w.WriteNumber("ageDays", d)
-                | None -> w.WriteNull "ageDays"
+                | None -> ()
 
                 w.WriteNumber("maxAgeDays", s.MaxAgeDays)
                 w.WriteEndObject()
@@ -1462,7 +2015,7 @@ module Selection =
             w.WriteString("source", (if m.Graph.IsSome then "graph" else "declared"))
 
             match m.Graph with
-            | None -> w.WriteNull "graph"
+            | None -> ()
             | Some g ->
                 let packs (name: string) (values: (string * int option) list) =
                     w.WriteStartArray name
@@ -1473,7 +2026,7 @@ module Selection =
 
                         match cases with
                         | Some c -> w.WriteNumber("cases", c)
-                        | None -> w.WriteNull "cases"
+                        | None -> ()
 
                         w.WriteEndObject()
 
@@ -1497,24 +2050,39 @@ module Selection =
             use doc = Text.Json.JsonDocument.Parse text
             let root = doc.RootElement
             let prop (name: string) = root.GetProperty name
+
+            let tryProp (name: string) =
+                match root.TryGetProperty name with
+                | true, e -> Some e
+                | _ -> None
+
             let field (e: Text.Json.JsonElement) (name: string) = e.GetProperty(name).GetString()
 
             let optional (name: string) =
-                match prop name with
-                | e when e.ValueKind = Text.Json.JsonValueKind.Null -> None
-                | e -> Some(e.GetString())
+                match tryProp name with
+                | None -> None
+                | Some e when e.ValueKind = Text.Json.JsonValueKind.Null -> None
+                | Some e -> Some(e.GetString())
 
             let strings (e: Text.Json.JsonElement) = [ for x in e.EnumerateArray() -> x.GetString() ]
+
+            let optStrings (name: string) =
+                match tryProp name with
+                | Some e when e.ValueKind = Text.Json.JsonValueKind.Array -> strings e
+                | _ -> []
 
             let pairs (e: Text.Json.JsonElement) (a: string) (b: string) = [
                 for x in e.EnumerateArray() -> field x a, field x b
             ]
 
-            if field root "kind" <> "selectionManifest" then
+            let wrongKind =
+                match tryProp "kind" with
+                | Some k -> k.GetString() <> "selectionManifest"
+                | None -> false
+
+            if wrongKind then
                 Error "not a selection manifest (its kind is not `selectionManifest`)"
             else
-                let forcing = prop "forcing"
-
                 let units = [
                     for unitName, source in pairs (prop "units") "unit" "source" ->
                         match sourceOfName source with
@@ -1522,36 +2090,88 @@ module Selection =
                         | None -> failwithf "unit %s has an unknown source `%s`" unitName source
                 ]
 
+                let baseOpt, headOpt =
+                    match optional "base", optional "head" with
+                    | Some "", Some "paths" -> None, None
+                    | b, h -> b, h
+
+                let checkedRules =
+                    match tryProp "forcingChecked" with
+                    | Some arr when arr.ValueKind = Text.Json.JsonValueKind.Array -> [
+                        for rule in strings arr -> rule, Map.tryFind rule ruleCovers |> Option.defaultValue ""
+                      ]
+                    | _ ->
+                        match tryProp "forcing" with
+                        | Some f -> pairs (f.GetProperty "checked") "rule" "covers"
+                        | None -> []
+
+                let fired =
+                    match tryProp "forcingFired" with
+                    | Some arr when arr.ValueKind = Text.Json.JsonValueKind.Array -> [
+                        for rule, path in pairs arr "rule" "path" -> { Rule = rule; Path = path }
+                      ]
+                    | _ ->
+                        match tryProp "forced" with
+                        | Some e when e.ValueKind = Text.Json.JsonValueKind.Object -> [
+                            {
+                                Rule = field e "rule"
+                                Path = field e "path"
+                            }
+                          ]
+                        | _ ->
+                            match tryProp "forcing" with
+                            | Some f -> [
+                                for rule, path in pairs (f.GetProperty "fired") "rule" "path" ->
+                                    { Rule = rule; Path = path }
+                              ]
+                            | None -> []
+
+                let forced =
+                    match tryProp "lane" with
+                    | Some l -> l.GetString() = "full"
+                    | None -> not fired.IsEmpty
+
+                let lists =
+                    match tryProp "lists" with
+                    | Some arr when arr.ValueKind = Text.Json.JsonValueKind.Array -> strings arr
+                    | _ -> [
+                        for u in units do
+                            if
+                                not (u.Unit.StartsWith("leg/", StringComparison.Ordinal))
+                                && not (u.Unit.EndsWith("/" + RegistrationGuard, StringComparison.Ordinal))
+                                && not (u.Unit.EndsWith("/*", StringComparison.Ordinal))
+                            then
+                                yield u.Unit
+                      ]
+
                 Ok {
-                    Base = optional "base"
-                    Head = optional "head"
-                    Paths = strings (prop "paths")
-                    Forced = field root "lane" = "full"
+                    Base = baseOpt
+                    Head = headOpt
+                    Paths = optStrings "paths"
+                    Forced = forced
                     Units = units
-                    UnresolvedDeclared = strings (prop "unresolvedDeclared")
-                    UnresolvedDerived =
-                        match root.TryGetProperty "unresolvedDerived" with
-                        | true, e -> strings e
-                        | _ -> []
-                    Skipped = strings (prop "skipped")
-                    Checked = pairs (forcing.GetProperty "checked") "rule" "covers"
-                    Fired = [
-                        for rule, path in pairs (forcing.GetProperty "fired") "rule" "path" ->
-                            { Rule = rule; Path = path }
-                    ]
-                    ClientTierMoved = prop("legs").GetProperty("fable").GetBoolean()
+                    UnresolvedDeclared = optStrings "unresolvedDeclared"
+                    UnresolvedDerived = optStrings "unresolvedDerived"
+                    Skipped = optStrings "skipped"
+                    Checked = checkedRules
+                    Fired = fired
+                    ClientTierMoved =
+                        match tryProp "legs" with
+                        | Some l when l.ValueKind = Text.Json.JsonValueKind.Object ->
+                            l.GetProperty("fable").GetBoolean()
+                        | _ -> forced
                     Graph =
                         match root.TryGetProperty "graph" with
                         | true, g when g.ValueKind = Text.Json.JsonValueKind.Object ->
                             let packs (name: string) = [
                                 for x in g.GetProperty(name).EnumerateArray() ->
-                                    let cases = x.GetProperty "cases"
+                                    let caseCount =
+                                        match x.TryGetProperty "cases" with
+                                        | true, cases when cases.ValueKind = Text.Json.JsonValueKind.Number ->
+                                            Some(cases.GetInt32())
+                                        | _ -> None
 
-                                    field x "pack",
-                                    (if cases.ValueKind = Text.Json.JsonValueKind.Null then
-                                         None
-                                     else
-                                         Some(cases.GetInt32()))
+                                    field x "pack", caseCount
                             ]
 
                             Some {
@@ -1561,21 +2181,44 @@ module Selection =
                             }
                         | _ -> None
                     Map =
-                        match prop "map" with
-                        | e when e.ValueKind = Text.Json.JsonValueKind.Object ->
+                        match tryProp "map" with
+                        | Some e when e.ValueKind = Text.Json.JsonValueKind.Object ->
+                            let maxAgeDays =
+                                match e.TryGetProperty "maxAgeDays" with
+                                | true, v when v.ValueKind = Text.Json.JsonValueKind.Number -> v.GetInt32()
+                                | _ -> CoverageMap.MaxAgeDays
+
+                            let ageHours =
+                                match e.TryGetProperty "ageHours" with
+                                | true, v when v.ValueKind = Text.Json.JsonValueKind.Number -> v.GetInt32()
+                                | _ -> maxAgeDays * 24 + 1
+
+                            let path =
+                                match e.TryGetProperty "path" with
+                                | true, v when v.ValueKind = Text.Json.JsonValueKind.String -> v.GetString()
+                                | _ -> CoverageMap.FileName
+
+                            let tree =
+                                match e.TryGetProperty "tree" with
+                                | true, v when v.ValueKind = Text.Json.JsonValueKind.String -> v.GetString()
+                                | _ -> ""
+
+                            let ageDays =
+                                match e.TryGetProperty "ageDays" with
+                                | true, a when a.ValueKind = Text.Json.JsonValueKind.Number -> Some(a.GetDouble())
+                                | _ -> None
+
                             Some {
-                                Path = field e "path"
+                                Path = path
                                 Digest = field e "digest"
-                                Tree = field e "tree"
-                                AgeDays =
-                                    match e.GetProperty "ageDays" with
-                                    | a when a.ValueKind = Text.Json.JsonValueKind.Null -> None
-                                    | a -> Some(a.GetDouble())
-                                MaxAgeDays = e.GetProperty("maxAgeDays").GetInt32()
+                                Tree = tree
+                                AgeHours = ageHours
+                                AgeDays = ageDays
+                                MaxAgeDays = maxAgeDays
                             }
                         | _ -> None
-                    Lists = strings (prop "lists")
-                    ListsFile = field root "listsFile"
+                    Lists = lists
+                    ListsFile = optional "listsFile" |> Option.defaultValue ""
                     Command = field root "command"
                 }
         with ex ->
@@ -1606,9 +2249,9 @@ module Selection =
 
         let legNote =
             if m.ClientTierMoved then
-                "Fable leg runs; Samples builds every sample and transpiles the Fable ones"
+                "ClientTier leg runs; Samples builds every sample and transpiles the Fable ones"
             else
-                "Fable leg skipped and Samples builds every sample without transpiling (no client-tier path moved)"
+                "ClientTier leg skipped and Samples builds every sample without transpiling (no client-tier path moved)"
 
         [
             yield "Selection manifest — map: " + mapLine m
@@ -1624,13 +2267,22 @@ module Selection =
                 yield sprintf "  lane: affected — %d forcing rule(s) checked, none fired" m.Checked.Length
             yield
                 sprintf
-                    "  units: %d declared, %d diffed, %d derived, %d graph, %d always"
+                    "  units: %d declared, %d diffed, %d derived, %d graph, %d lane, %d always"
                     (bySource Source.Declared).Length
                     (bySource Source.Diffed).Length
                     (bySource Source.Derived).Length
                     (bySource Source.Graph).Length
+                    (bySource Source.Lane).Length
                     (bySource Source.Always).Length
-            for source in [ Source.Declared; Source.Diffed; Source.Derived; Source.Graph; Source.Always ] do
+            for source in
+                [
+                    Source.Declared
+                    Source.Diffed
+                    Source.Derived
+                    Source.Graph
+                    Source.Lane
+                    Source.Always
+                ] do
                 for u in bySource source do
                     yield sprintf "    %-8s %s" (sourceName source) u.Unit
             for d in m.UnresolvedDeclared do

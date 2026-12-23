@@ -728,7 +728,7 @@ let private gitMergeTest =
 // from then on every merge of its files, in every worktree, is reported as a
 // conflict. `Setup` therefore resolves the script through the clone's common
 // directory, whose parent is the primary checkout. These cases pin that rule
-// end to end, and the draft-note mode beside it.
+// end to end.
 
 /// A scratch directory under the system temp dir, deleted afterwards
 /// (read-only git objects included).
@@ -889,150 +889,6 @@ let private worktreeRegistrationTest =
         }
     ]
 
-// ─── The append-only draft note (draftnote mode) ─────────────────────
-
-/// The marker that opens the list. Spelled here, in the driver and in the
-/// root `DRAFT-NOTES.md`; the first case pins the three together.
-let private draftNoteMarker =
-    "==== draft notes: append ONE line per change below this marker, never edit one ===="
-
-/// The file the notes live in, at the repository root. Not
-/// `Directory.Build.props`: every project imports the props, so a note
-/// there sent its change to the full test lane.
-let private draftNotesFile = "DRAFT-NOTES.md"
-
-let private readRoot (name: string) =
-    File.ReadAllText(Path.Combine(root, name)).Replace("\r\n", "\n")
-
-let private rootNotes = lazy (readRoot draftNotesFile)
-
-/// `notes` with `note` appended at the end of the file, which is the end of
-/// the list the marker opens.
-let private appendNote (notes: string) (note: string) =
-    if not (notes.Split('\n') |> Array.exists (fun l -> l.Trim() = draftNoteMarker)) then
-        failtest "the notes file carries no draft-note marker"
-
-    notes.TrimEnd('\n') + "\n" + note + "\n"
-
-/// Two branches of a repo holding the root notes file: `ours` on main,
-/// `theirs` merged into it. Returns git's exit code and the merged file.
-let private mergeNotes (registerDriver: bool) (ours: string -> string) (theirs: string -> string) =
-    let shell = pwsh.Value |> Option.defaultWith (fun () -> failwith "pwsh not on PATH")
-    let result = ref (-1, "")
-
-    withScratch "1210-note" (fun dir ->
-        newRepo dir
-        let notes = Path.Combine(dir, draftNotesFile)
-        File.WriteAllText(Path.Combine(dir, ".gitattributes"), "/DRAFT-NOTES.md merge=toolup-draftnote\n")
-
-        if registerDriver then
-            gitIn dir [
-                "config"
-                "merge.toolup-draftnote.driver"
-                driverCommand shell driverPath "draftnote"
-            ]
-            |> ignore
-
-        File.WriteAllText(notes, rootNotes.Value)
-        gitIn dir [ "add"; "-A" ] |> ignore
-        gitIn dir [ "commit"; "-m"; "base" ] |> ignore
-        gitIn dir [ "checkout"; "-b"; "theirs" ] |> ignore
-        File.WriteAllText(notes, theirs rootNotes.Value)
-        gitIn dir [ "commit"; "-am"; "theirs" ] |> ignore
-        gitIn dir [ "checkout"; "main" ] |> ignore
-        File.WriteAllText(notes, ours rootNotes.Value)
-        gitIn dir [ "commit"; "-am"; "ours" ] |> ignore
-        let exit, _, _ = run "git" [ "merge"; "--no-edit"; "theirs" ] dir
-        result.Value <- (exit, File.ReadAllText(notes).Replace("\r\n", "\n")))
-
-    result.Value
-
-let private oursNote = "- 9001 (0.38.0): additive — the ours branch appends a line."
-
-let private theirsNote =
-    "- 9002 (0.38.0): breaking — the theirs branch appends a line."
-
-let private draftNoteTests =
-    testList "the append-only draft note merges without a hand resolution" [
-        test "the notes file, the driver and the attributes agree, and the props carry no list" {
-            Expect.isTrue
-                (rootNotes.Value.Split('\n')
-                 |> Array.exists (fun l -> l.Trim() = draftNoteMarker))
-                "DRAFT-NOTES.md carries the draft-note marker line"
-
-            Expect.stringContains
-                (File.ReadAllText driverPath)
-                draftNoteMarker
-                "the draftnote mode matches the same marker"
-
-            let binding = [| "/" + draftNotesFile; "merge=toolup-draftnote" |]
-
-            Expect.isTrue
-                ((readRoot ".gitattributes").Split('\n')
-                 |> Array.exists (fun l -> l.Split([| ' '; '\t' |], StringSplitOptions.RemoveEmptyEntries) = binding))
-                "the root .gitattributes binds the draftnote driver to DRAFT-NOTES.md"
-
-            let props = readRoot "Directory.Build.props"
-
-            Expect.isFalse
-                (props.Split('\n') |> Array.exists (fun l -> l.Trim() = draftNoteMarker))
-                "Directory.Build.props carries no draft-note list: a note there runs every project's tests"
-
-            Expect.isFalse
-                ((readRoot ".gitattributes").Contains "/Directory.Build.props")
-                "the props are bound to no merge driver: nothing in them is appended to"
-        }
-
-        test "two branches that each append a line merge clean, ours then theirs" {
-            let exit, merged =
-                mergeNotes true (fun n -> appendNote n oursNote) (fun n -> appendNote n theirsNote)
-
-            Expect.equal exit 0 "two appended notes merge with no conflict"
-            Expect.isFalse (merged.Contains "<<<<<<< ") "no conflict markers"
-
-            Expect.isTrue
-                (merged.EndsWith(oursNote + "\n" + theirsNote + "\n"))
-                "both lines survive, ours first, at the end of the list"
-        }
-
-        test "falsifier: without the driver the same two appends conflict" {
-            let exit, _ =
-                mergeNotes false (fun n -> appendNote n oursNote) (fun n -> appendNote n theirsNote)
-
-            Expect.notEqual exit 0 "git's line merge cannot order two insertions at one point"
-        }
-
-        test "two different edits above the marker stay a conflict, even with the notes resolved" {
-            let heading = rootNotes.Value.Split('\n') |> Array.head
-
-            Expect.isTrue (heading.StartsWith "# ") "precondition: the notes file opens with its heading"
-
-            let retitle (suffix: string) (n: string) =
-                (heading + suffix) + n.Substring heading.Length
-
-            let exit, merged =
-                mergeNotes true (fun n -> appendNote (retitle " (ours)" n) oursNote) (fun n ->
-                    appendNote (retitle " (theirs)" n) theirsNote)
-
-            Expect.notEqual exit 0 "a disagreement outside the list is not the driver's to decide"
-
-            Expect.stringContains merged (sprintf "<<<<<<< ours\n%s (ours)" heading) "the heading keeps its markers"
-
-            Expect.stringContains merged (oursNote + "\n" + theirsNote) "the notes are still joined"
-        }
-
-        test "an edit to a note already in the list stays a conflict" {
-            let existing =
-                rootNotes.Value.Split('\n')
-                |> Array.find (fun l -> l.TrimStart().StartsWith "- 1149 (")
-
-            let edit (suffix: string) (n: string) = n.Replace(existing, existing + suffix)
-
-            let exit, _ = mergeNotes true (edit " Ours.") (edit " Theirs.")
-            Expect.notEqual exit 0 "the list is append-only; an edit on both sides is a real disagreement"
-        }
-    ]
-
 // ─── This clone's own registration ───────────────────────────────────
 
 let private cloneRegistrationTest =
@@ -1083,7 +939,6 @@ let tests =
             retypeTests
             gitMergeTest
             worktreeRegistrationTest
-            draftNoteTests
         else
             testList "the merge driver" [ ptest "pwsh is not on PATH — the merge-driver cases cannot run here" { () } ]
     ]

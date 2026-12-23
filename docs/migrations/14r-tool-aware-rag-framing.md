@@ -1,5 +1,7 @@
 # Phase 14r — Tool-aware RAG framing
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** `ToolUp.RAG.Server` (`RAGCompose`, `RAGPromptBuilder`). **Additive / backward-compatible
 — no consumer change required, and the improvement auto-applies.**
 

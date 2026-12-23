@@ -80,6 +80,17 @@ let knowledgeApi (ctx: HttpContext) : KnowledgeApi =
 let makeIngestionStatusObserver =
     KnowledgeBase.ServerIngestionObserver.makeIngestionStatusObserver
 
+/// Builds an `IIngestionStatusObserver` backed by an explicit
+/// `IKnowledgeCatalogStore`.
+let makeIngestionStatusObserverWithCatalog =
+    KnowledgeBase.ServerIngestionObserver.makeIngestionStatusObserverWithCatalog
+
+/// Register an `IKnowledgeCatalogStore` singleton so Knowledge Base API
+/// handlers, retention sweeps, and status observers route catalog state
+/// through it while keeping raw binary originals in `IBlobStorage`.
+let withKnowledgeCatalogStore =
+    KnowledgeBase.ServerKnowledgeCatalogStore.withKnowledgeCatalogStore
+
 /// Standing AI context system-prompt builder — reads the team's
 /// `_ai-context.json` body for inclusion in the system prompt.
 /// Defined in `Server/AIContext.fs`; re-exported here so the public
@@ -229,12 +240,17 @@ let withKnowledgeQuotaAndUsageEndpoint =
 /// the sweep itself is `Server/RetentionSweep.fs`.
 let withKnowledgeRetention = KnowledgeBase.ServerUploadPolicy.withKnowledgeRetention
 
-/// Phase 512 — sweep ONE scope's expired documents immediately, outside
+/// Sweep ONE scope's expired documents immediately, outside
 /// the scheduler. The operator-callable form of the retention job (and
 /// what the contract tests drive): same fan-out, same audit row, `now`
 /// supplied by the caller so the selection is deterministic. Defined in
 /// `Server/RetentionSweep.fs`.
 let sweepExpiredDocuments = KnowledgeBase.ServerRetentionSweep.sweepScope
+
+/// Sweep ONE scope's expired documents immediately through an explicit
+/// `IKnowledgeCatalogStore`.
+let sweepExpiredDocumentsWithCatalog =
+    KnowledgeBase.ServerRetentionSweep.sweepScopeWithCatalog
 
 /// Phase 511 — override the bulk-import archive-expansion guards
 /// (entry count, per-entry bytes, total uncompressed bytes, compression

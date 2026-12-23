@@ -1,5 +1,7 @@
 # Phase 246 — Subject-resolution `Error`-downgrade observability + fail-closed storage-scope default
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** `ToolUp.Platform.Server` (`Middleware.fs` — `ScopeResolutionMiddleware`,
 `StorageScopeDerivation`). **SDK 0.9.4.** Additive observability + one secure-default flip.
 

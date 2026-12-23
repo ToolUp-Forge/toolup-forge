@@ -1,5 +1,7 @@
 # Phase 71 — Runtime-resolvable compile-time-config audit
 
+> **Valid as of SDK 0.4.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Phase:** 71 — Surfaces runtime-resolvable; compile-time-config audit (investigation-shape).
 **Output type:** Investigation deliverable. No code shipped in this phase.
 **Goal recap:** Walk every field of `ServerConfig` (`Shared/SDK.Shared.fs`) and `ClientConfig` (`Client/SDK.ClientTypes.fs`); classify each as **compile-time-justified**, **runtime-liftable**, or **hybrid**; draft a one-paragraph follow-on phase proposal per runtime-liftable field; resolve the documented "Surfaces silent-precedence trap" with a concrete recommendation.

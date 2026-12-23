@@ -86,17 +86,17 @@ module Client =
         ActiveModuleId: string
         /// Currently-active page route for the active module. `Some r`
         /// when the active module is multi-page (`ClientModule.withPages`);
-        /// `None` for legacy single-page modules. Drives `PageViews`
-        /// dispatch and the composite sidebar Id used for the active-
+        /// `None` for legacy single-page modules. Picks the page the module
+        /// renders and the composite sidebar Id used for the active-
         /// border highlight. Switching pages of the same module updates
         /// this field only — `Init` is not re-run, so per-page state is
         /// preserved across navigation.
         ActivePageRoute: string option
-        /// Every initialised module's host — its state and its reset
-        /// generation — keyed by module id. A module with no entry has not
-        /// been initialised (or a reset cleared it); `Client.moduleState`
-        /// reads one module's state.
-        Hosts: Map<string, ModuleHost>
+        /// The modules as children of the runtime's composition: each one's
+        /// state and incarnation, keyed by module id. A module that is not
+        /// ready has not been initialised, a reset dropped it, or its `Init`
+        /// threw; `Client.moduleState` reads one module's state.
+        Children: ChildrenState
         /// Server response describing which modules it RBAC-manages and
         /// which of those the caller can access. `None` = not yet loaded
         /// OR the fetch failed — the sidebar falls back to showing every
@@ -242,12 +242,12 @@ module Client =
     }
 
     type Msg =
-        /// A message for the named module, from its own view or from a
-        /// command its `Init` or `Update` returned. It goes to that module
-        /// whichever module is active. With no state for that module (a
-        /// team switch or a reset cleared it) there is nothing to land on,
-        /// and it is dropped.
-        | ModuleMsg of moduleId: string * message: obj
+        /// A message for one module, whichever module is active. From the
+        /// module's own view or a command its `Init` or `Update` returned,
+        /// it is pinned to the incarnation that sent it, and one that
+        /// arrives after a team switch or a reset is a late answer: it is
+        /// dropped. A message of another module's type is refused.
+        | ModuleMsg of ChildValue
         | ModuleSelected of string
         | AccessibleModulesLoaded of AccessibleModulesResponse option
         /// Phase 245 — re-fetch `AccessibleModules` after a module's
@@ -359,7 +359,7 @@ module Client =
         /// that formatted a string at `Init` — a column header, a status
         /// label it holds in its own model — is not re-rendered into the
         /// new language by a React re-render, because the string is in its
-        /// state rather than its view. Clearing the hosts and re-initialising
+        /// state rather than its view. Resetting the modules and re-initialising
         /// is the only reset that reaches those.
         | LocaleSwitched of locale: string
         /// Server-driven equivalent of `TeamSwitched None` — fired by
@@ -419,13 +419,12 @@ module Client =
         /// team-scoped modes so the header switcher can highlight the
         /// current selection without an extra round-trip.
         | ActiveTeamLoaded of string option
-        /// Phase 12c — fired by the "Reload module" button inside the
-        /// per-module error boundary (and available to any caller that
-        /// wants to reset a single module). Re-initialises the named
-        /// module and advances its host's generation, which remounts the
-        /// boundary. Other modules and per-team state untouched. If `Init`
-        /// throws, the module is left with no host, `OnError` reports it,
-        /// and the next `ModuleSelected` for this module retries.
+        /// Fired by the "Reload module" button inside the per-module error
+        /// boundary (and available to any caller that wants to reset a
+        /// single module). Re-initialises the named module as a new
+        /// incarnation, which remounts the boundary. Other modules and
+        /// per-team state untouched. If `Init` throws, the module is left
+        /// failed, `OnError` reports it, and the next use retries.
         | ResetModule of moduleId: string
         /// A boot loader threw (answered through `bootLoad`'s operation,
         /// or dispatched directly by a failing effect).
@@ -556,7 +555,8 @@ module Client =
     /// means the first mutating Remoting call carries the header. No
     /// added cost under `NoSecurityHardening` — the same fetch runs
     /// eagerly at startup regardless, and `ensure` short-circuits once
-    /// the token is cached.
+    /// the token is cached or the server has said (204) that tokens are
+    /// not in use.
     let private withCsrf (loader: Async<'T>) : Async<'T> = async {
         do! CsrfClient.ensure ()
         return! loader
@@ -869,24 +869,12 @@ module Client =
         modules
         |> List.tryFind (fun m -> m.Definition.Id = model.ActiveModuleId)
         |> Option.bind (fun m ->
-            m.ProvidesNarrative
-            |> Option.bind (fun extract ->
-                model.Hosts
-                |> Map.tryFind model.ActiveModuleId
-                |> Option.bind (fun host -> extract host.State model.ActivePageRoute)))
+            ChildrenState.model model.ActiveModuleId model.Children
+            |> Option.bind (fun state -> (m.Child.View state).Narrative model.ActivePageRoute))
 
-    /// The named module's state, when it has been initialised.
+    /// The named module's state, when it is initialised.
     let moduleState (moduleId: string) (model: Model) : obj option =
-        model.Hosts |> Map.tryFind moduleId |> Option.map _.State
-
-    /// The steps the named module's `Init` or `Update` returned, its messages
-    /// addressed back to that module.
-    let private moduleSteps
-        (moduleId: string)
-        (steps: Step<obj, RemoteEffect<obj>> list)
-        : Step<Msg, RemoteEffect<Msg>> list =
-        let address message = ModuleMsg(moduleId, message)
-        Step.mapAll address (RemoteEffect.map address) steps
+        ChildrenState.model moduleId model.Children
 
     let private tryFind (modules: ErasedModule list) id =
         modules |> List.tryFind (fun m -> m.Definition.Id = id)
@@ -897,7 +885,7 @@ module Client =
     /// composed as `"{moduleId}{pageRoute}"` — since `PageConfig.Route`
     /// conventionally starts with `/`, the form is e.g.
     /// `"SalesAnalysis/sku-analysis"`. The route is returned with its
-    /// leading `/` preserved so it matches `ClientModule.PageViews` keys
+    /// leading `/` preserved so it matches the module's page routes
     /// directly.
     let private parseSidebarId (id: string) =
         match id.IndexOf '/' with
@@ -908,7 +896,7 @@ module Client =
     /// default to their first declared page; single-page modules have
     /// `ActivePageRoute = None`.
     let private defaultPageRoute (moduleImpl: ErasedModule) =
-        match moduleImpl.PageViews with
+        match moduleImpl.PageRoutes with
         | Some _ -> moduleImpl.Definition.Pages |> List.tryHead |> Option.map _.Route
         | None -> None
 
@@ -968,6 +956,11 @@ module Client =
         else
             None
 
+    /// The module APIs the deployment serves to this user, as the shell's
+    /// accessible-modules answer names them.
+    let private servedApis (model: Model) : string list option =
+        model.AccessibleModules |> Option.bind _.ServedApis
+
     let private buildContext
         (config: ClientConfig)
         (queryBus: IModuleQueryBus)
@@ -988,6 +981,7 @@ module Client =
             // clears every module state, so each module is re-initialised
             // through here with the new language's catalog.
             Messages = resolveCatalog config model.LocaleOverride model.PlatformConfig
+            ServedApis = servedApis model
         }
 
     // ─── Phase 569 — the route guard's shared inputs ──────────────────
@@ -1025,7 +1019,7 @@ module Client =
                 CommandPaletteNav.PalettePageFacts.Route = page.Route
                 Title = page.Title
             })
-        HasPageViews = m.PageViews.IsSome
+        HasPageViews = m.PageRoutes.IsSome
     }
 
     /// The shell model + config projected into the decision's inputs. The
@@ -1135,13 +1129,101 @@ module Client =
                     landingId
         | _ -> model.ActiveModuleId
 
-    // ─── The module host ──────────────────────────────────────────────
+    // ─── The modules, as children of the runtime's composition ─────────
     //
-    // One function answers "may this module init now, and where does its
-    // command go": `initModule`. Every path that initialises a module — boot,
-    // the first-init gate, a re-init, a guard input arriving, navigation, an
-    // inbound action or event, a reset — calls it, so none can differ in its
-    // guard, its deferral or its routing.
+    // The shell holds its modules through `Fuaran.MVU`'s composition: one
+    // child per module, its state in `Model.Children`. The composition
+    // decides when a module initialises (`Admit`: never while prefetching,
+    // and only when the navigation decision permits it), what its context is
+    // (`Flags`, read from the model at that moment) and where its commands
+    // go (pinned to the incarnation that issued them). Every path that
+    // initialises a module or hands it a message goes through it.
+
+    let private elmishLog = Logger.forCategory "client.elmish"
+
+    /// Hand a runtime error to `ClientConfig.Composition.OnElmishError`,
+    /// else the `client.elmish` logger. A throwing sink is logged, never
+    /// raised.
+    let private reportRuntimeError (config: ClientConfig) (ctx: ErrorContext) : unit =
+        match config.Composition.OnElmishError with
+        | Some sink ->
+            try
+                sink ctx
+            with ex ->
+                elmishLog.Error("OnElmishError sink raised", Some ex)
+        | None -> elmishLog.Error(ctx.Message, Some ctx.Exception)
+
+    /// Whether the deployment wants a sign-in and this reader has not done one.
+    ///
+    /// A dev composition root that sets `DevDefaultUserId` ships a stable
+    /// header identity (X-User-Id) that the boot loaders attach via
+    /// `UserSession.withRequestHeaders`, so they succeed against a
+    /// header-auth-accepting server even with no JWT. That identity counts like
+    /// a token: without it a no-JWT dev build skips the team / role / config
+    /// loaders entirely, so the shell never learns the caller's active team —
+    /// and the no-team gate (`NoActiveTeamLandingFill.Module`) would then
+    /// mis-classify every dev user as teamless. Production (real OIDC) always
+    /// has a token, so this only changes the no-JWT dev path.
+    let private isSignedOut (config: ClientConfig) : bool =
+        ClientConfig.requiresAnyAuth config
+        && UserSession.getAuthToken () |> Option.isNone
+        && config.Auth.DevDefaultUserId |> Option.isNone
+
+    /// Whether the sign-in UI stands in front of the whole shell: the caller
+    /// has not signed in, and `AuthUIProvider.gate` puts a sign-in screen in
+    /// front of the shell for this deployment and subject kind. It reads the
+    /// held token, so a sign-out shows on the next model.
+    let private showsSignInSurface (config: ClientConfig) (model: Model) : bool =
+        isSignedOut config
+        && AuthUIProvider.gates config.Auth.AuthUI (ClientConfig.resolveSubjectKind model.ActiveTeamId config)
+
+    /// Whether the shell shows its built-in no-active-team surface in place
+    /// of the active module: a team-scoped deployment whose active-team
+    /// fetch has answered with no team, and no landing module configured.
+    let private showsNoActiveTeamSurface (config: ClientConfig) (model: Model) : bool =
+        ClientConfig.hasTeamScope config
+        && model.ActiveTeamLoadCompleted
+        && model.ActiveTeamId.IsNone
+        && (ClientConfig.ownNoActiveTeamLandingModuleId config).IsNone
+
+    /// Whether module `moduleId` is live: it is the module the shell shows.
+    /// That is the active module, past the prefetch, with the shell itself on
+    /// screen (neither the app refusal nor the sign-in UI in front of it), not
+    /// replaced by the no-active-team surface, and one the caller may reach.
+    /// The shell mounts no other module's view, so a live module's resources
+    /// run while its page is on screen (its error panel included, until Reload
+    /// resets it); the composition lists them once its state is ready. A module
+    /// that is left keeps its state and lists nothing.
+    let private moduleIsLive (config: ClientConfig) (modules: ErasedModule list) (model: Model) (moduleId: string) =
+        moduleId = model.ActiveModuleId
+        && model.InitPhase <> Prefetching
+        && not model.AppAccessRefused
+        && not (showsSignInSurface config model)
+        && not (showsNoActiveTeamSurface config model)
+        && (match tryFind modules moduleId with
+            | Some m -> canNavigateToModule config model m
+            | None -> false)
+
+    /// A module's own listing, a throw contained to it: it lists nothing,
+    /// so what it was running stops, and the throw is reported against the
+    /// module. The shell's own resources and every other module's are kept.
+    let private containedListing (config: ClientConfig) (m: ErasedModule) : ChildBody<ClientModuleContext, ModuleView> = {
+        m.Child with
+            Resources =
+                fun model ->
+                    try
+                        m.Child.Resources model
+                    with ex ->
+                        reportRuntimeError config {
+                            Phase = ErrorPhase.Subscription m.Definition.Id
+                            ModuleId = Some m.Definition.Id
+                            CorrelationId = None
+                            Message = "Error listing the module's resources: " + m.Definition.Id
+                            Exception = ex
+                        }
+
+                        Map.empty
+    }
 
     /// Report a module whose `Init` threw, as a command.
     let private reportInitFailure
@@ -1161,87 +1243,142 @@ module Client =
         |> Do
         |> List.singleton
 
-    /// Initialise `moduleId`: the one call site of a module's `Init`.
-    ///
-    /// Deferred while the shell is `Prefetching` (the first init waits for
-    /// the `GatesFirstInit` boot sources). Refused when the navigation
-    /// decision refuses the module, so none of its boot calls go out to come
-    /// back as 403s; a guard input still loading reads as refused, and the
-    /// arm that receives it initialises the module then. Its command is
-    /// addressed to it. An `Init` that throws leaves the module with no host
-    /// and is reported through `ClientConfig.Composition.OnError`.
-    let private initModule
-        (config: ClientConfig)
-        (queryBus: IModuleQueryBus)
-        (modules: ErasedModule list)
+    type private ShellComposition =
+        Composition<ClientModuleContext, Model, Msg, RemoteEffect<Msg>, Subscription<Msg>, ModuleView>
+
+    /// The composition over a module list: one child per module, each using
+    /// the shell's own effect kinds. A module's effect and a module's
+    /// subscription each carry the composition's interpretation of it, so
+    /// it reaches its performer however far the shell's effects are mapped
+    /// into a composer's, and a subscription starts through its module under
+    /// whatever key a composer lists the shell's resources.
+    let private composeModules (config: ClientConfig, queryBus: IModuleQueryBus, modules: ErasedModule list) =
+        let interpreted = ref (RemoteEffect.interpreter<Msg>)
+
+        let rec handle (child: ChildValue) : Handled<Msg> =
+            interpreted.Value.Effect(RemoteEffect.Child(ChildEffect(child, handle)))
+
+        // Started under the module's own id, the key the composition's
+        // interpreter routes a module's resource by.
+        let rec subscriptionOf (child: ChildValue) : Subscription<Msg> =
+            Subscription.ofChild child (fun emit ->
+                let started =
+                    interpreted.Value.Resource (ResourceKey.constant child.Id) (subscriptionOf child)
+
+                started.Start(fun _ msg -> emit msg))
+
+        let hostKinds = RemoteEffect.kinds |> List.map _.Id
+
+        let composition: ShellComposition =
+            Composition.create {
+                Cases = {
+                    Msg = ModuleMsg
+                    TryMsg =
+                        function
+                        | ModuleMsg child -> Some child
+                        | _ -> None
+                    Effect = fun child -> RemoteEffect.Child(ChildEffect(child, handle))
+                    TryEffect =
+                        function
+                        | RemoteEffect.Child effect -> Some effect.Child
+                        | _ -> None
+                    Resource = subscriptionOf
+                    TryResource = _.Child
+                }
+                Registrations =
+                    modules
+                    |> List.map (fun m ->
+                        ChildRegistration.ofBody
+                            (ChildManifest.usingHost m.Definition.Id hostKinds)
+                            (containedListing config m))
+                Get = _.Children
+                Set = fun children model -> { model with Children = children }
+                Flags = buildContext config queryBus
+                Admit =
+                    fun model moduleId ->
+                        model.InitPhase <> Prefetching
+                        && modules
+                           |> List.exists (fun m -> m.Definition.Id = moduleId && canNavigateToModule config model m)
+                OnUninitialised = InitialiseAndDeliver
+                OnInitFailed = reportInitFailure config
+            }
+
+        interpreted.Value <- Composition.interpreter composition RemoteEffect.interpreter<Msg>
+        composition
+
+    /// The composition for this shell's config, query bus and module list,
+    /// built once while the three are the same objects.
+    let private compositionOf: ClientConfig -> IModuleQueryBus -> ErasedModule list -> ShellComposition =
+        let memo =
+            Memo.oneEntryBy
+                (fun (c1: ClientConfig, q1: IModuleQueryBus, m1: ErasedModule list) (c2, q2, m2) ->
+                    obj.ReferenceEquals(c1, c2)
+                    && obj.ReferenceEquals(q1, q2)
+                    && obj.ReferenceEquals(m1, m2))
+                composeModules
+
+        fun config queryBus modules -> memo (config, queryBus, modules)
+
+    /// A module's update reads no stamp.
+    let private unstamped: Stamp = { At = 0L; Sequence = 0L; Seed = 0UL }
+
+    /// Open `moduleId`: initialise it unless it is ready, when the
+    /// composition admits it. A module whose `Init` threw is tried again.
+    let private openModule
+        (composition: ShellComposition)
         (moduleId: string)
         (model: Model)
         : Model * Step<Msg, RemoteEffect<Msg>> list =
-        match tryFind modules moduleId with
-        | Some moduleImpl when model.InitPhase <> Prefetching && canNavigateToModule config model moduleImpl ->
-            try
-                let context = buildContext config queryBus model moduleId
-                let state, steps = moduleImpl.Init context
+        if
+            composition.ById.ContainsKey moduleId
+            && not (ChildrenState.isReady moduleId model.Children)
+        then
+            Composition.initChild composition moduleId model
+        else
+            model, []
 
-                {
-                    model with
-                        Hosts = model.Hosts |> Map.add moduleId { State = state; Generation = 0 }
-                },
-                moduleSteps moduleId steps
-            with ex ->
-                {
-                    model with
-                        Hosts = model.Hosts |> Map.remove moduleId
-                },
-                reportInitFailure config moduleId ex
-        | _ -> model, []
+    /// A message pinned to an incarnation the module no longer has (a reset
+    /// or a team switch came between) is a late answer, not an error.
+    let private isLateAnswer (target: ChildValue) (children: ChildrenState) : bool =
+        target.Incarnation > 0
+        && not (
+            ChildrenState.isReady target.Id children
+            && ChildrenState.incarnation target.Id children = target.Incarnation
+        )
 
-    /// Initialise `moduleId` unless it already has a host.
-    let private ensureHost
-        config
-        queryBus
-        modules
-        (moduleId: string)
+    /// Hand a module a message. A late answer, or a message for a module
+    /// not in the list, is dropped. A message the module did not send
+    /// itself (a decoded action, a subscribed event) initialises it first,
+    /// trying again a module whose `Init` threw.
+    let private deliverToModule
+        (composition: ShellComposition)
+        (target: ChildValue)
         (model: Model)
         : Model * Step<Msg, RemoteEffect<Msg>> list =
-        if model.Hosts |> Map.containsKey moduleId then
+        if
+            not (composition.ById.ContainsKey target.Id)
+            || isLateAnswer target model.Children
+        then
             model, []
         else
-            initModule config queryBus modules moduleId model
+            let model =
+                match target.Incarnation, ChildrenState.status target.Id model.Children with
+                | 0, ChildStatus.Failed _ -> Composition.drop composition target.Id model
+                | _ -> model
 
-    /// Run one message through a hosted module's `Update`; its command comes
-    /// back to it. A module with no host (a reset or a team switch cleared
-    /// it) has nothing to land on, and the message is dropped.
-    let private applyToHost (modules: ErasedModule list) (moduleId: string) (message: obj) (model: Model) =
-        match tryFind modules moduleId, model.Hosts |> Map.tryFind moduleId with
-        | Some moduleImpl, Some host ->
-            let state, steps = moduleImpl.Update message host.State
+            Composition.deliver composition unstamped target model
 
-            {
-                model with
-                    Hosts = model.Hosts |> Map.add moduleId { host with State = state }
-            },
-            moduleSteps moduleId steps
-        | _ -> model, []
-
-    /// Deliver a message the module's own view did not send — a decoded
-    /// action or a subscribed event — initialising the module first if it
-    /// has no host, active or not. `None` when the navigation decision
-    /// refuses the module: an inbound message is admitted by that decision
-    /// and by nothing else.
+    /// Deliver a message the module's own view did not send, admitted by
+    /// the navigation decision and nothing else: `None` when it refuses.
     let private stepModule
         (config: ClientConfig)
-        (queryBus: IModuleQueryBus)
-        (modules: ErasedModule list)
+        (composition: ShellComposition)
         (moduleImpl: ErasedModule)
         (message: obj)
         (model: Model)
         : (Model * Step<Msg, RemoteEffect<Msg>> list) option =
         if canNavigateToModule config model moduleImpl then
-            let moduleId = moduleImpl.Definition.Id
-            let hosted, initSteps = ensureHost config queryBus modules moduleId model
-            let stepped, updateSteps = applyToHost modules moduleId message hosted
-            Some(stepped, initSteps @ updateSteps)
+            Some(deliverToModule composition (Composition.toChild moduleImpl.Definition.Id message) model)
         else
             None
 
@@ -1276,15 +1413,17 @@ module Client =
         let unchanged =
             model.InitPhase <> Prefetching
             && settled.ActiveModuleId = model.ActiveModuleId
-            && model.Hosts |> Map.containsKey model.ActiveModuleId
+            && ChildrenState.isReady model.ActiveModuleId model.Children
             && prior.ModuleConfigs = model.ModuleConfigs
             && prior.PlatformConfig = model.PlatformConfig
             && prior.ResolvedFlags = model.ResolvedFlags
+            && servedApis prior = servedApis model
 
         if unchanged then
             { model with InitPhase = Ready }, []
         else
-            initModule config queryBus modules settled.ActiveModuleId { settled with Hosts = Map.empty }
+            let composition = compositionOf config queryBus modules
+            openModule composition settled.ActiveModuleId (Composition.reset composition settled)
 
     /// A first-init boot source answered, or failed, which also counts. When
     /// it was the last such source outstanding, the active module is
@@ -1305,14 +1444,11 @@ module Client =
     /// Aggregate processed data from every module that exposes it.
     /// Pure — callers store the result in `Model.ProcessedData` and the
     /// shell's `view` then publishes it through `ProcessedDataContext`.
-    let private computeProcessedData (modules: ErasedModule list) (hosts: Map<string, ModuleHost>) =
+    let private computeProcessedData (modules: ErasedModule list) (children: ChildrenState) =
         modules
         |> List.collect (fun m ->
-            match m.ProvidesProcessedData with
-            | Some getter ->
-                match hosts |> Map.tryFind m.Definition.Id with
-                | Some host -> getter host.State
-                | None -> []
+            match ChildrenState.model m.Definition.Id children with
+            | Some state -> (m.Child.View state).ProcessedData()
             | None -> [])
 
     /// The id of the module filling the data-manager slot, if any — the
@@ -1332,39 +1468,33 @@ module Client =
     let internal loadsDataSnapshotOnBoot (dataManagerModuleId: string option) (info: PlatformInfo) : bool =
         dataManagerModuleId.IsSome && info.FileManagementMounted
 
+    /// What the server's platform info says of the presence API, as the
+    /// shell's presence mount reads it: served, not served, or not known
+    /// (the server cannot read what the deployment mounts, so the heartbeat
+    /// runs as it always did).
+    let internal presenceServed (info: PlatformInfo) : ApiServed =
+        match info.PresenceServed with
+        | Some true -> ApiServed.Served
+        | Some false -> ApiServed.NotServed
+        | None -> ApiServed.NotKnown
+
     /// Module-derived processed data, plus the boot-prefetched snapshot while
     /// the DataManager module hasn't been mounted yet — so data modules see
     /// uploaded data on load without first visiting the Data Manager page.
-    /// Once the DataManager has a host, its live state (which the
+    /// Once the DataManager is ready, its live state (which the
     /// `computeProcessedData` aggregation already includes) is authoritative
     /// and the prefetched fallback is dropped to avoid stale entries.
     let private resolveProcessedData
         (config: ClientConfig)
         (modules: ErasedModule list)
-        (hosts: Map<string, ModuleHost>)
+        (children: ChildrenState)
         (prefetched: ProcessedFileEntry list)
         : ProcessedFileEntry list =
-        let derived = computeProcessedData modules hosts
+        let derived = computeProcessedData modules children
 
         match dataManagerModuleId config with
-        | Some dmId when hosts |> Map.containsKey dmId -> derived
+        | Some dmId when ChildrenState.isReady dmId children -> derived
         | _ -> derived @ prefetched
-
-    /// Whether the deployment wants a sign-in and this reader has not done one.
-    ///
-    /// A dev composition root that sets `DevDefaultUserId` ships a stable
-    /// header identity (X-User-Id) that the boot loaders attach via
-    /// `UserSession.withRequestHeaders`, so they succeed against a
-    /// header-auth-accepting server even with no JWT. That identity counts like
-    /// a token: without it a no-JWT dev build skips the team / role / config
-    /// loaders entirely, so the shell never learns the caller's active team —
-    /// and the no-team gate (`NoActiveTeamLandingFill.Module`) would then
-    /// mis-classify every dev user as teamless. Production (real OIDC) always
-    /// has a token, so this only changes the no-JWT dev path.
-    let private isSignedOut (config: ClientConfig) : bool =
-        ClientConfig.requiresAnyAuth config
-        && UserSession.getAuthToken () |> Option.isNone
-        && config.Auth.DevDefaultUserId |> Option.isNone
 
     let init (_config: ClientConfig) (queryBus: IModuleQueryBus) (modules: ErasedModule list) () =
         // Phase 6g.C: publish the registered module list so companion
@@ -1431,7 +1561,7 @@ module Client =
                 match restoredView with
                 | Some(_, Some route) -> Some route
                 | _ -> defaultPageRoute moduleImpl
-            Hosts = Map.empty
+            Children = ChildrenState.empty
             AccessibleModules = None
             ShowAllModules = false
             ModuleConfigs = Map.empty
@@ -1458,11 +1588,11 @@ module Client =
         }
 
         let hosted, moduleInitSteps =
-            initModule _config queryBus modules moduleImpl.Definition.Id unhosted
+            openModule (compositionOf _config queryBus modules) moduleImpl.Definition.Id unhosted
 
         let model = {
             hosted with
-                ProcessedData = resolveProcessedData _config modules hosted.Hosts []
+                ProcessedData = resolveProcessedData _config modules hosted.Children []
         }
 
         let bootLoadSteps =
@@ -1513,7 +1643,7 @@ module Client =
         model, List.concat (initSteps @ firstEntry)
 
     /// The shell's one reset. A team switch and a locale switch wipe the
-    /// per-scope state (the hosts, the loaded configs, flags and access
+    /// per-scope state (the modules, the loaded configs, flags and access
     /// response, the degradations), return to `Prefetching` and re-issue the
     /// boot sources that reset clears, so the active module is re-initialised
     /// against the new scope once the first-init sources answer. A token
@@ -1562,7 +1692,7 @@ module Client =
                         PlatformConfig = Map.empty
                         ResolvedFlags = Map.empty
                         AccessibleModules = None
-                        Hosts = Map.empty
+                        Children = ChildrenState.reset rescoped.Children
                         AwaitingFirstInit = firstInitGates
                         InitPhase = Prefetching
                         Degradations = []
@@ -1599,9 +1729,11 @@ module Client =
             | BootSources.ResetKind.TokenAcquired -> next, reissued
 
     let private updateShell (_config: ClientConfig) (queryBus: IModuleQueryBus) (modules: ErasedModule list) msg model =
+        let composition = compositionOf _config queryBus modules
+
         let newModel, steps =
             match msg with
-            | ModuleMsg(moduleId, message) -> applyToHost modules moduleId message model
+            | ModuleMsg target -> deliverToModule composition target model
 
             | SessionStoreReset notice ->
                 // Drain the shell's half of the file-derived state. The
@@ -1683,7 +1815,29 @@ module Client =
                     else
                         []
 
-                model, List.concat fileLoads
+                // The stream follows the server's own mount
+                // decision, as the file API does; a signal, so `update`
+                // stays free of the client's ambient state.
+                let streamAnswer =
+                    if info.NotificationsMounted then
+                        NotificationClient.ServerStream.Served
+                    else
+                        NotificationClient.ServerStream.NotServed
+
+                let streamStep =
+                    RemoteEffect.signal ("NotificationClient.setServerStream " + string streamAnswer) (fun () ->
+                        NotificationClient.setServerStream streamAnswer)
+                    |> Do
+
+                // The presence mount follows the same answer for its API.
+                let presenceAnswer = presenceServed info
+
+                let presenceStep =
+                    RemoteEffect.signal ("PresenceMount.setServerPresence " + string presenceAnswer) (fun () ->
+                        PresenceMount.setServerPresence presenceAnswer)
+                    |> Do
+
+                model, List.concat fileLoads @ [ streamStep; presenceStep ]
 
             // Phase 567 — the two-surface area switcher fires through the
             // same onSelect as modules; its reserved ids flip the rendered
@@ -1747,7 +1901,7 @@ module Client =
                         | Some r -> Some r
                         | None -> defaultPageRoute moduleImpl
 
-                    // During `Prefetching` no module has a host: a click
+                    // During `Prefetching` no module is ready: a click
                     // only moves which module the first init will build.
                     if model.InitPhase = Prefetching then
                         {
@@ -1770,25 +1924,32 @@ module Client =
                         // rail no longer offers a denied module), so the
                         // shell reports the route the caller asked for and
                         // `view` names the module in the denial. What the
-                        // guard holds back is the `Init`, in `initModule`.
+                        // guard holds back is the `Init`, through the
+                        // composition's admission.
                         {
                             model with
                                 ActiveModuleId = moduleId
                                 ActivePageRoute = pageRoute
                                 CurrentArea = targetArea
                         }
-                        |> ensureHost _config queryBus modules moduleId
+                        |> openModule composition moduleId
                 | None -> model, []
 
             | AccessibleModulesLoaded accessible ->
-                // A route-guard input landed; mount the active module if it
-                // made it reachable.
-                {
+                let updated = {
                     model with
                         AccessibleModules = accessible
                         Degradations = BootDegradation.remove BootSources.Key.Permissions model.Degradations
                 }
-                |> fun m -> ensureHost _config queryBus modules m.ActiveModuleId m
+
+                // The first init waits for this answer, because a
+                // module's context carries the APIs it names. Once the module
+                // is up, a later answer is a route-guard input only: mount the
+                // active module if it made it reachable.
+                if model.AwaitingFirstInit.Contains BootSources.Key.Permissions then
+                    onSourceLoaded _config queryBus modules BootSources.Key.Permissions model updated
+                else
+                    openModule composition updated.ActiveModuleId updated
 
             | RefreshAccessibleModules -> model, bootLoads.Permissions
 
@@ -1885,7 +2046,7 @@ module Client =
                         PlatformRole = if isAdmin then Some PlatformRole.PlatformAdmin else None
                         Degradations = BootDegradation.remove BootSources.Key.PlatformRole model.Degradations
                 }
-                |> fun m -> ensureHost _config queryBus modules m.ActiveModuleId m
+                |> fun m -> openModule composition m.ActiveModuleId m
 
             | ActiveTeamRoleLoaded role ->
                 // The caller's own role on the active team: a route-guard
@@ -1895,7 +2056,7 @@ module Client =
                         ActiveTeamRole = role
                         Degradations = BootDegradation.remove BootSources.Key.TeamRole model.Degradations
                 }
-                |> fun m -> ensureHost _config queryBus modules m.ActiveModuleId m
+                |> fun m -> openModule composition m.ActiveModuleId m
 
             | ActiveTeamLoaded teamId ->
                 let updated = {
@@ -1935,12 +2096,34 @@ module Client =
                         Degradations = BootDegradation.add (degradationEntry source error) model.Degradations
                 }
 
+                // A platform info that could not be read must not
+                // silence notifications: the stream opens as it did before the
+                // shell waited for the answer (a later successful read applies).
+                // Nor hold presence for good: with no answer yet in, the
+                // heartbeat runs as before; an answer already read stands.
+                let streamSteps =
+                    if source = BootSources.Key.PlatformInfo then
+                        [
+                            RemoteEffect.signal "NotificationClient.setServerStream Assumed" (fun () ->
+                                NotificationClient.setServerStream NotificationClient.ServerStream.Assumed)
+                            |> Do
+                            RemoteEffect.signal
+                                "PresenceMount.serverPresenceUnreadable"
+                                PresenceMount.serverPresenceUnreadable
+                            |> Do
+                        ]
+                    else
+                        []
+
                 // A failure is an answer: a source the first init waits for
                 // must still release it, or the shell would hold the
                 // `Prefetching` skeleton for good.
-                match BootSources.tryFind source bootSources with
-                | Some row when row.GatesFirstInit -> onSourceLoaded _config queryBus modules source updated updated
-                | _ -> updated, []
+                let released, steps =
+                    match BootSources.tryFind source bootSources with
+                    | Some row when row.GatesFirstInit -> onSourceLoaded _config queryBus modules source updated updated
+                    | _ -> updated, []
+
+                released, steps @ streamSteps
 
             | RetryBootLoad source ->
                 // Optimistic clear — a re-failure re-adds via
@@ -2015,30 +2198,15 @@ module Client =
                 [ Then(ModuleSelected sidebarId) ]
 
             | ResetModule moduleId ->
-                // Re-initialise the module and advance its host's generation,
-                // which is part of the boundary's React key, so the boundary
-                // remounts and clears its error state. Other modules and the
-                // per-team state are untouched.
-                let generation =
-                    model.Hosts
-                    |> Map.tryFind moduleId
-                    |> Option.map (fun host -> host.Generation + 1)
-                    |> Option.defaultValue 0
-
-                let reinitialised, steps =
-                    initModule _config queryBus modules moduleId {
-                        model with
-                            Hosts = model.Hosts |> Map.remove moduleId
-                    }
-
-                match reinitialised.Hosts |> Map.tryFind moduleId with
-                | Some host ->
-                    {
-                        reinitialised with
-                            Hosts = reinitialised.Hosts |> Map.add moduleId { host with Generation = generation }
-                    },
-                    steps
-                | None -> reinitialised, steps
+                // Re-initialise the module as a new incarnation, which is
+                // part of the boundary's React key, so the boundary remounts
+                // and clears its error state, and an answer the old
+                // incarnation is still owed is dropped when it lands. Other
+                // modules and the per-team state are untouched.
+                if composition.ById.ContainsKey moduleId then
+                    openModule composition moduleId (Composition.drop composition moduleId model)
+                else
+                    model, []
 
             | SidebarGroupToggled groupKey ->
                 let prefs = SidebarPreferences.toggleExpanded groupKey model.SidebarPrefs
@@ -2078,7 +2246,7 @@ module Client =
                     |> Option.bind (fun moduleImpl ->
                         moduleImpl.ActionDecoder
                         |> Option.bind (fun decoder -> decoder (actionKey, payloadJson))
-                        |> Option.bind (fun decoded -> stepModule _config queryBus modules moduleImpl decoded model)
+                        |> Option.bind (fun decoded -> stepModule _config composition moduleImpl decoded model)
                         |> Option.map (fun stepped -> moduleImpl, stepped))
 
                 match delivered with
@@ -2118,8 +2286,7 @@ module Client =
                 let folder (accModel, accSteps) (moduleImpl: ErasedModule) =
                     moduleImpl.EventSubscriptions
                     |> Map.tryFind topic
-                    |> Option.bind (fun mapMsg ->
-                        stepModule _config queryBus modules moduleImpl (mapMsg payload) accModel)
+                    |> Option.bind (fun mapMsg -> stepModule _config composition moduleImpl (mapMsg payload) accModel)
                     |> Option.map (fun (next, steps) -> next, steps :: accSteps)
                     |> Option.defaultValue (accModel, accSteps)
 
@@ -2136,7 +2303,7 @@ module Client =
         // so the structural compare is cheap next to the render it saves.
         let finalModel =
             let processed =
-                resolveProcessedData _config modules newModel.Hosts newModel.PrefetchedProcessedData
+                resolveProcessedData _config modules newModel.Children newModel.PrefetchedProcessedData
 
             if processed = newModel.ProcessedData then
                 newModel
@@ -2161,7 +2328,7 @@ module Client =
         // (so SDK-built-ins like `FileManagerUI` / `TeamManagerUI` /
         // `HealthMonitorUI` / `TeamConfigUI` aren't touched — they
         // don't declare `NeedsData`). Modules that haven't been
-        // initialised yet (no host) are skipped — the
+        // initialised yet (not ready) are skipped — the
         // lazy init at `ModuleSelected` already starts from a clean
         // slate.
         let processedDataResets =
@@ -2178,7 +2345,7 @@ module Client =
                 modules
                 |> List.choose (fun m ->
                     match m.NeedsData with
-                    | Some _ when finalModel.Hosts |> Map.containsKey m.Definition.Id ->
+                    | Some _ when ChildrenState.isReady m.Definition.Id finalModel.Children ->
                         Some([ Then(ResetModule m.Definition.Id) ])
                     | _ -> None)
                 |> List.concat
@@ -2239,22 +2406,17 @@ module Client =
                 ]
 
     /// The module-state observer publish, kept out of `update` so `update`
-    /// performs no side effect. Called AFTER an update with the hosts the
-    /// model held before it: a module the message could have moved — the named module
+    /// performs no side effect. Called AFTER an update with the modules'
+    /// states the model held before it: a module the message could have moved — the named module
     /// on `ModuleMsg`, the target of `ModuleActionReceived`, each subscriber
     /// of a `ModuleEventPublished` topic — is published when its state
     /// object changed. A message whose gates dropped it (an unregistered or
     /// inaccessible target) leaves the state untouched and publishes
     /// nothing, exactly as the inline calls did.
-    let observeModuleStates
-        (modules: ErasedModule list)
-        (msg: Msg)
-        (priorHosts: Map<string, ModuleHost>)
-        (next: Model)
-        : unit =
+    let observeModuleStates (modules: ErasedModule list) (msg: Msg) (prior: ChildrenState) (next: Model) : unit =
         let candidates =
             match msg with
-            | ModuleMsg(moduleId, _) -> [ moduleId ]
+            | ModuleMsg target -> [ target.Id ]
             | ModuleActionReceived(moduleId, _, _) -> [ moduleId ]
             | ModuleEventPublished(topic, _) ->
                 modules
@@ -2263,19 +2425,19 @@ module Client =
             | _ -> []
 
         for moduleId in candidates do
-            match tryFind modules moduleId, next.Hosts |> Map.tryFind moduleId with
-            | Some moduleImpl, Some host ->
+            match tryFind modules moduleId, ChildrenState.model moduleId next.Children with
+            | Some moduleImpl, Some state ->
                 let changed =
-                    match priorHosts |> Map.tryFind moduleId with
-                    | Some prior -> not (obj.ReferenceEquals(prior.State, host.State))
+                    match ChildrenState.model moduleId prior with
+                    | Some before -> not (obj.ReferenceEquals(before, state))
                     | None -> true
 
                 if changed then
-                    ModuleStateObserver.publishState moduleImpl.InspectState moduleId host.State
+                    ModuleStateObserver.publishState (moduleImpl.Child.View state).InspectState moduleId state
             | _ -> ()
 
     /// Wrap `update` with `observeModuleStates`, run after each message with
-    /// the hosts the model held before it. `unwrap` recovers the shell
+    /// the modules' states the model held before it. `unwrap` recovers the shell
     /// message from the program's message type and `shellOf` the shell
     /// model, so a composer that embeds the shell (ToolUp.AI's
     /// `AIClientConfig`) observes as `Client.program` does.
@@ -2289,7 +2451,7 @@ module Client =
             let next, steps = update msg model
 
             match unwrap msg with
-            | Some shellMsg -> observeModuleStates modules shellMsg (shellOf model).Hosts (shellOf next)
+            | Some shellMsg -> observeModuleStates modules shellMsg (shellOf model).Children (shellOf next)
             | None -> ()
 
             next, steps
@@ -2513,8 +2675,8 @@ module Client =
 
     // ─── The shell's dispatch wrappers, built once per loop ─────────────
     //
-    // A module view receives `dispatch` wrapped in `ModuleMsg` with its own
-    // id, and the sidebar six callbacks over it. Built inline in `view`,
+    // A module view receives `dispatch` wrapped in `ModuleMsg`, pinned to
+    // its own id and incarnation, and the sidebar six callbacks over it. Built inline in `view`,
     // each wrapper is a FRESH closure on every render, so the props of the
     // module's memo boundary (`React.memo`, a `[<ReactComponent>]` keyed on
     // props) and of the sidebar's (`Layout.AppShell`) change identity on
@@ -2554,14 +2716,20 @@ module Client =
         /// The mount's dispatcher.
         member _.Dispatch: Msg -> unit = dispatch
 
-        /// The dispatcher one module's view receives: the same function on
-        /// every call for this set, bound to that module.
-        member _.ForModule(moduleId: string) : obj -> unit =
-            match byModule.TryGetValue moduleId with
+        /// The dispatcher one incarnation of a module's view receives: the
+        /// same function on every call for this set, bound to that module and
+        /// that incarnation, so a message its view sends after a reset is a
+        /// late answer.
+        member _.ForModule(moduleId: string, incarnation: int) : obj -> unit =
+            let key = $"{incarnation}:{moduleId}"
+
+            match byModule.TryGetValue key with
             | true, forModule -> forModule
             | _ ->
-                let forModule: obj -> unit = fun message -> dispatch (ModuleMsg(moduleId, message))
-                byModule[moduleId] <- forModule
+                let forModule: obj -> unit =
+                    fun message -> dispatch (ModuleMsg(Composition.toIncarnation moduleId incarnation message))
+
+                byModule[key] <- forModule
                 forModule
 
         /// The sidebar's callbacks.
@@ -2621,10 +2789,10 @@ module Client =
     let private visibleAdminTiles (visibleIds: string list) : AdminTile list =
         adminTilesFor (AdminTileRegistry.tiles (), visibleIds)
 
-    /// The module boundary's React key: the active team and the host's
-    /// generation, so a team switch or a `ResetModule` remounts the boundary
-    /// and clears its error state.
-    let private resetKeyOf (scopeKey: string) (host: ModuleHost) : string = $"{scopeKey}-{host.Generation}"
+    /// The module boundary's React key: the active team and the module's
+    /// incarnation, so a team switch, a `ResetModule` or a re-initialisation
+    /// remounts the boundary and clears its error state.
+    let private resetKeyOf (scopeKey: string) (incarnation: int) : string = $"{scopeKey}-{incarnation}"
 
     /// The active module's error boundary around its view — one
     /// construction site for both render paths (the whole-tree `view` and
@@ -2635,8 +2803,9 @@ module Client =
         (moduleImpl: ErasedModule)
         (moduleId: string)
         (pageRoute: string option)
-        (resetKey: string)
+        (scopeKey: string)
         (dispatchers: Dispatchers)
+        (incarnation: int)
         (currentState: obj)
         : ReactElement =
         let dispatch = dispatchers.Dispatch
@@ -2644,26 +2813,20 @@ module Client =
         // The view's context, built once per render from the memoised
         // catalog: the view reads its strings and locale from here rather
         // than from a hook site of its own.
-        let ctx = RenderContext.create catalog (dispatchers.ForModule moduleId)
+        let ctx =
+            RenderContext.create catalog (dispatchers.ForModule(moduleId, incarnation))
 
         let renderInner () : PageContent =
-            match moduleImpl.PageViews, pageRoute with
-            | Some map, Some route when map.ContainsKey route ->
-                let pageView = map[route]
-                pageView currentState ctx
-            | _ ->
-                match moduleImpl.View with
-                | Some v -> v currentState ctx
-                | None ->
-                    // `register` rejects modules with neither View nor PageViews,
-                    // so this branch only fires when a multi-page module's
-                    // ActivePageRoute doesn't match any registered PageViews entry.
-                    FullWidth(Html.div (catalog.Shell.NoViewForRoute(defaultArg pageRoute "")))
+            match (moduleImpl.Child.View currentState).Page pageRoute ctx with
+            | Some content -> content
+            // `register` rejects a module with no view at all, so this is a
+            // multi-page module's active route matching none of its pages.
+            | None -> FullWidth(Html.div (catalog.Shell.NoViewForRoute(defaultArg pageRoute "")))
 
         Components.ModuleBoundary.wrapWith
             catalog.ModuleBoundary
             moduleId
-            resetKey
+            (resetKeyOf scopeKey incarnation)
             config.Composition.OnError
             (fun () -> dispatch (ResetModule moduleId))
             config.Shell.InputsPaneWidth
@@ -2676,16 +2839,16 @@ module Client =
     // read their own slice of the model:
     //
     //   * the CHROME (`shellChrome`) is a memo boundary over the whole model
-    //     with `Hosts` masked out — it re-renders when any OTHER
+    //     with `Children` masked out — it re-renders when any OTHER
     //     field changes identity, and never on a message that changed only
     //     a module's state. Masking one named field (rather than listing the
     //     fields the chrome reads) is deliberate: a field added to `Model`
     //     later is read by the chrome's comparison automatically, so the
     //     failure mode of forgetting is an extra render, never a stale one.
     //   * the ACTIVE MODULE (`activeModuleHost`) is a memo boundary over its
-    //     identity props that reads `Hosts[moduleId]` through
+    //     identity props that reads its own slot of `Children` through
     //     `ModelStore.useSelector` by reference — so it re-renders when its
-    //     own state object changes, and on nothing else. The selector runs
+    //     own slot changes, and on nothing else. The selector runs
     //     on every publish; the view runs only when the state moved.
     //
     // Reference comparison is the whole mechanism, and it is sound because
@@ -2753,8 +2916,8 @@ module Client =
         Module: ErasedModule
         ModuleId: string
         PageRoute: string option
-        /// The scope half of the boundary's React key; the host's generation
-        /// is the other half, read from the store with the state.
+        /// The scope half of the boundary's React key; the module's
+        /// incarnation is the other half, read from the store with the state.
         ScopeKey: string
         /// The loop's wrapper set — the module's dispatcher comes from it.
         Dispatchers: Dispatchers
@@ -2763,31 +2926,24 @@ module Client =
     let private renderModuleHost (props: obj) : ReactElement =
         let p = unbox<ModuleHostProps> props
 
-        let host: obj =
+        let slot: obj =
             p.Store.UseSlice(fun (m: Model) ->
-                match m.Hosts |> Map.tryFind p.ModuleId with
-                | Some host -> box host
+                match ChildrenState.trySlot p.ModuleId m.Children with
+                | Some slot -> box slot
                 | None -> null)
 
-        // Permitted but with no host yet: the route guard refused this module
+        // Permitted but not ready yet: the route guard refused this module
         // while one of its inputs was still loading, and the arm receiving it
         // has not yet run the deferred `Init`. Decided HERE, not by the
-        // chrome, because the host's arrival is a `Hosts` change — which is
-        // exactly what the chrome's comparison does not see.
-        if isNull host then
-            Toolup.UIToolkit.Layout.loadingIndicator p.Config.Shell.LoadingIndicator
-        else
-            let host = unbox<ModuleHost> host
-
-            moduleBoundary
-                p.Config
-                p.Catalog
-                p.Module
-                p.ModuleId
-                p.PageRoute
-                (resetKeyOf p.ScopeKey host)
-                p.Dispatchers
-                host.State
+        // chrome, because the module's arrival is a `Children` change — which
+        // is exactly what the chrome's comparison does not see.
+        match if isNull slot then None else Some(unbox<ChildSlot> slot) with
+        | Some {
+                   Incarnation = incarnation
+                   Status = ChildStatus.Ready state
+               } ->
+            moduleBoundary p.Config p.Catalog p.Module p.ModuleId p.PageRoute p.ScopeKey p.Dispatchers incarnation state
+        | _ -> Toolup.UIToolkit.Layout.loadingIndicator p.Config.Shell.LoadingIndicator
 
     /// Equal when every prop is the same object, the store compared by the
     /// store it reads (see `ShellStore`).
@@ -2839,7 +2995,7 @@ module Client =
         let shellMsgs = resolvedCatalog.Shell
 
         // Select the page content for the active module. Multi-page
-        // modules (`PageViews = Some map`) dispatch on the active
+        // modules (`PageRoutes = Some routes`) dispatch on the active
         // `PageConfig.Route`; single-page modules render their `View`.
         // Both return `PageContent`.
         // Phase 12c — wrap the active module's view in a per-module React
@@ -2864,7 +3020,7 @@ module Client =
         // render a skeleton in the content area while keeping sidebar +
         // header chrome live. The active module is unmounted (its `Init`
         // has not run yet); we don't reach `tryFind` below because
-        // no module has a host under the `Prefetching` invariant and the
+        // no module is ready under the `Prefetching` invariant and the
         // existing `Map.find` would crash. `Reprefetching` falls through
         // to the steady-state render — the prior view stays mounted with
         // stale data while new prefetches refresh.
@@ -2872,12 +3028,7 @@ module Client =
             match model.InitPhase with
             | Prefetching -> Custom(Toolup.UIToolkit.Layout.loadingIndicator config.Shell.LoadingIndicator)
             | Ready
-            | Reprefetching when
-                ClientConfig.hasTeamScope config
-                && model.ActiveTeamLoadCompleted
-                && model.ActiveTeamId.IsNone
-                && (ClientConfig.ownNoActiveTeamLandingModuleId config).IsNone
-                ->
+            | Reprefetching when showsNoActiveTeamSurface config model ->
                 // No active team in a team-scoped deployment, the active-team
                 // fetch has resolved (no flash before teams load), and the
                 // consumer configured no landing module. Render the built-in
@@ -2910,7 +3061,7 @@ module Client =
                         }
                     )
                 | Some(moduleImpl, SidebarVisibility.NavigationDecision.Permitted) ->
-                    // Permitted but with no host yet: the guard refused
+                    // Permitted but not ready yet: the guard refused
                     // this module while one of its inputs was still
                     // loading, and the arm receiving it has not yet run the
                     // deferred `Init`. A one-render window —
@@ -2937,9 +3088,11 @@ module Client =
 
                         Custom(ReactLegacy.createElement (unbox<ReactElement> activeModuleHost, box props))
                     | ModuleSlot.Inline ->
-                        match model.Hosts |> Map.tryFind model.ActiveModuleId with
-                        | None -> Custom(Toolup.UIToolkit.Layout.loadingIndicator config.Shell.LoadingIndicator)
-                        | Some host ->
+                        match ChildrenState.trySlot model.ActiveModuleId model.Children with
+                        | Some {
+                                   Incarnation = incarnation
+                                   Status = ChildStatus.Ready state
+                               } ->
                             Custom(
                                 moduleBoundary
                                     config
@@ -2947,10 +3100,12 @@ module Client =
                                     moduleImpl
                                     model.ActiveModuleId
                                     model.ActivePageRoute
-                                    (resetKeyOf scopeKey host)
+                                    scopeKey
                                     dispatchers
-                                    host.State
+                                    incarnation
+                                    state
                             )
+                        | _ -> Custom(Toolup.UIToolkit.Layout.loadingIndicator config.Shell.LoadingIndicator)
                 | None -> FullWidth(Html.div shellMsgs.ModuleNotFound)
 
         // Composite sidebar Id for the active-border highlight so that
@@ -3011,7 +3166,7 @@ module Client =
             // One sidebar *view* per module. A single-page (or legacy)
             // module carries no `Pages` and renders as a leaf whose
             // sidebar Id is the bare module Id. A multi-page module
-            // (`PageViews = Some ...` with >1 page) carries one
+            // (`PageRoutes = Some ...` with >1 page) carries one
             // `SidebarPageView` per `PageConfig`, each with the composite
             // Id `"{moduleId}{pageRoute}"`, and renders as one collapsible
             // parent entry that expands to those pages. Route strings
@@ -3135,7 +3290,7 @@ module Client =
                         |> Option.defaultValue true
 
                     let pages: Toolup.Sidebar.SidebarPageView list =
-                        match moduleImpl.PageViews, moduleImpl.Definition.Pages with
+                        match moduleImpl.PageRoutes, moduleImpl.Definition.Pages with
                         | None, _
                         | Some _, ([] | [ _ ]) -> []
                         | Some _, modulePages ->
@@ -3378,7 +3533,7 @@ module Client =
                 let icons =
                     visibleModules
                     |> List.collect (fun m ->
-                        match m.PageViews, m.Definition.Pages with
+                        match m.PageRoutes, m.Definition.Pages with
                         | Some _, ((_ :: _ :: _) as pages) ->
                             pages |> List.map (fun page -> $"{m.Definition.Id}{page.Route}", page.Icon)
                         | _ -> [ m.Definition.Id, singlePageIcon m.Definition ])
@@ -3514,11 +3669,12 @@ module Client =
         // mounted shell and the prerender pass take; the write is idempotent.
         Feliz.AgGrid.configure config.Shell.GridModules
 
-        // Phase 622 — wrap in the presence + soft-lock provider so module
-        // views can read "who else is here" / "is this entity locked" via
-        // the Phase 442 hooks with no deployment wiring. The active module
-        // id is passed through as the peer's location descriptor, so the
-        // roster shows *where* each collaborator is.
+        // Wrap in the presence + soft-lock provider so module views can read
+        // "who else is here" / "is this entity locked" via the presence
+        // hooks with no deployment wiring. The active module id is passed
+        // through as the peer's location descriptor, so the roster shows
+        // *where* each collaborator is. The mount sends nothing until the
+        // server says it serves presence (`PlatformInfoLoaded`).
         //
         // Gated on `ClientConfig.Shell.Presence`, default `FeatureMode.Disabled`: an
         // unconfigured deployment evaluates one `match` and renders
@@ -3640,9 +3796,9 @@ module Client =
 
     /// The model field the chrome does not read — the active module reads
     /// it, through the store, below the chrome's boundary.
-    let private hostsField = nameof Unchecked.defaultof<Model>.Hosts
+    let private childrenField = nameof Unchecked.defaultof<Model>.Children
 
-    /// Equal when every model field except `Hosts` is the same
+    /// Equal when every model field except `Children` is the same
     /// object. Walks the record's own fields, so a field added to `Model`
     /// participates without an edit here.
     [<Fable.Core.Emit("(function (a, b, skip) { if (a === b) return true; var ka = Object.keys(a); if (ka.length !== Object.keys(b).length) return false; for (var i = 0; i < ka.length; i++) { var k = ka[i]; if (k !== skip && a[k] !== b[k]) return false; } return true; })($0, $1, $2)")>]
@@ -3650,7 +3806,7 @@ module Client =
 
     /// Internal so the Fable pack can pin the comparison the chrome's memo
     /// boundary runs.
-    let internal chromeSliceEqual (a: Model) (b: Model) : bool = sameFieldsExcept a b hostsField
+    let internal chromeSliceEqual (a: Model) (b: Model) : bool = sameFieldsExcept a b childrenField
 
     let private shellChromeEqual (prev: obj) (next: obj) : bool =
         let p = unbox<ShellChromeProps> prev
@@ -3681,7 +3837,7 @@ module Client =
 
     /// Phase 852 / 910 — the store-bound shell view: the same tree
     /// `viewWithSignIn` builds, behind two boundaries — the chrome, which
-    /// re-renders only when a shell-model field other than `Hosts`
+    /// re-renders only when a shell-model field other than `Children`
     /// (or the `chrome` record, or the `Dispatchers`) changes, and the active
     /// module, which reads its own state from the store `shell` names.
     /// Mount it on that same store (`mountAt`): the module host reads the
@@ -3723,17 +3879,14 @@ module Client =
         : ReactElement =
         viewSlicedOver (shellStore store id) config modules chrome model dispatchers
 
-    // ─── Phase 580 — client-shell module identity gate ────────────────
+    // ─── Client-shell module identity gate ─────────────────────────────
     //
-    // `Model.Hosts` is a `Map<string, ModuleHost>` keyed by
-    // `Definition.Id`, so two registered modules sharing an id collapse
-    // into one entry: the second `Init` overwrites the first and both
-    // modules' `update` calls thereafter run against whichever `Model`
-    // won. The server has refused that shape since Phase 279
-    // (`ComponentId.ensureUnique` in `ServerApp.run`); the client shell
-    // had no equivalent. The gate below runs over the *composed* list
+    // The shell's composition holds one child per `Definition.Id` and
+    // refuses a second registration under an id it already holds. The
+    // server refuses that shape too (`ComponentId.ensureUnique` in
+    // `ServerApp.run`). The gate below runs over the *composed* list
     // (`prepareModules`' output — consumer modules plus SDK built-ins,
-    // exactly the list that keys `Hosts`) before the shell's
+    // exactly the list the composition is built from) before the shell's
     // `Program` is constructed, so a collision is a compose-time failure
     // naming both display names rather than a silent state merge.
     //
@@ -4192,18 +4345,15 @@ module Client =
         // stamped response header (modulo proxy mangling).
         RemotingInterceptors.install correlationGetter
 
-        // Phase 9j — pre-fetch the per-session CSRF token so the
-        // request-guard can attach it to the first mutating call.
-        // Skipped in anonymous-only deployments (no sessions → no
-        // per-session CSRF token → the server doesn't mount
-        // `/api/csrf-token`, so the prefetch would surface as a
-        // benign-but-noisy 404 plus a request-guard warn-once on
-        // every boot). In every other shape the prefetch is a no-op
-        // against a `NoSecurityHardening` server (the route 404s,
-        // the cache stays empty). Phase 66 Stream B.8 — gate flipped
-        // from `config.Mode = Anonymous` to `not requiresAnyAuth`;
-        // mixed-mode deployments with any authenticated surface
-        // present prefetch (the authenticated path needs the token).
+        // Pre-fetch the CSRF token so the request-guard can attach it
+        // to the first mutating call. Skipped in anonymous-only
+        // deployments (no sessions, so no token is ever needed and
+        // anonymous-admitting routes are exempt from the server's
+        // check). Against a `NoSecurityHardening` server the endpoint
+        // answers 204: the guard then attaches nothing and logs
+        // nothing. Mixed-mode deployments with any authenticated
+        // surface present prefetch (the authenticated path needs the
+        // token).
         if ClientConfig.requiresAnyAuth config then
             CsrfClient.prefetch ()
 
@@ -4483,6 +4633,12 @@ module Client =
                     let hasTokenNow () =
                         UserSession.getAuthToken () |> Option.isSome
 
+                    // Hold the stream until the server says whether
+                    // it serves one (`PlatformInfoLoaded`), so a deployment
+                    // that serves none is never asked; a read that fails opens
+                    // it as before. Ahead of the sign-in gate, which stays.
+                    NotificationClient.setServerStream NotificationClient.ServerStream.Awaited
+
                     if not needsAuth || hasTokenNow () then
                         subscribeNow ()
 
@@ -4644,12 +4800,36 @@ module Client =
         ]
         @ browserHistory
 
-    /// The shell's resources: each of `subscriptions` under its site label.
-    /// They do not depend on the model, so the runtime starts each once.
-    let resources (config: ClientConfig) : Map<ResourceKey, Subscription<Msg>> =
-        subscriptions config
-        |> List.map (fun subscription -> ResourceKey.constant subscription.Site, subscription)
-        |> Map.ofList
+    /// The shell's resources, read from its model: each of `subscriptions`
+    /// under its site label, and the live module's own (`moduleIsLive`),
+    /// each under the module's id. The shell's own do not depend on the
+    /// model, so the runtime starts each once; a model whose live module
+    /// lists nothing is answered with the same map, so a listing with no
+    /// module resources costs a lookup. `modules` is the list `update` is
+    /// handed. Apply it to the configuration once and keep the function
+    /// (`let shell = Client.resources config queryBus modules`, then
+    /// `fun outer -> shell outer.Shell`): applied inside a per-model lambda it
+    /// builds the shell's own map again on every message.
+    let resources
+        (config: ClientConfig)
+        (queryBus: IModuleQueryBus)
+        (modules: ErasedModule list)
+        : Model -> Map<ResourceKey, Subscription<Msg>> =
+        let own =
+            subscriptions config
+            |> List.map (fun subscription -> ResourceKey.constant subscription.Site, subscription)
+            |> Map.ofList
+
+        let composition = compositionOf config queryBus modules
+        let live = moduleIsLive config modules
+
+        fun model ->
+            let listed = Composition.resources composition live model
+
+            if listed.IsEmpty then
+                own
+            else
+                Map.fold (fun all key subscription -> Map.add key subscription all) own listed
 
     /// A shell-hosting application ready to mount: the component, the
     /// interpreter its effects and subscriptions run through, and the
@@ -4737,17 +4917,7 @@ module Client =
         (build: Dispatch<'msg> -> 'stable)
         (view: 'model -> 'stable -> ReactElement)
         : ShellProgram<'model, 'msg> =
-        let elmishLog = Logger.forCategory "client.elmish"
-
-        let elmishReporter (ctx: ErrorContext) =
-            match config.Composition.OnElmishError with
-            | Some sink ->
-                try
-                    sink ctx
-                with ex ->
-                    // A throwing sink must not crash the reporter.
-                    elmishLog.Error("OnElmishError sink raised", Some ex)
-            | None -> elmishLog.Error(ctx.Message, Some ctx.Exception)
+        let elmishReporter = reportRuntimeError config
 
         let traceLog = Logger.forCategory "client.elmish.trace"
 
@@ -4824,7 +4994,6 @@ module Client =
 
         let allModules = prepareModules config modules
         let queryBus = buildQueryBus allModules
-        let shellResources = resources config
 
         // AuthUI gating is driven by ClientConfig.Auth.AuthUI — default
         // NoAuthUI is pass-through, so DEBUG and RELEASE behave the
@@ -4833,7 +5002,7 @@ module Client =
             config
             (init config queryBus allModules)
             (withModuleStateObserver allModules Some id (update config queryBus allModules))
-            (fun _ -> shellResources)
+            (resources config queryBus allModules)
             dispatchers
             (fun model stable -> shellView config allModules emptyChrome model stable)
 

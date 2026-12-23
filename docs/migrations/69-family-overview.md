@@ -1,5 +1,7 @@
 # Phase 69 family — `ToolUp.Remoting` platform seams: adoption overview
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 Start here. This page maps the whole Phase 69 family — the in-tree `ToolUp.Remoting` transport plus the declarative per-method platform seams layered onto its dispatcher — and tells a consumer what to adopt, in what order, and where each per-phase recipe lives.
 
 ## What the family is

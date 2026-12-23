@@ -1,5 +1,7 @@
 # Migration — Phase 109: IndexNow push-indexing for `ToolUp.PublicRendering`
 
+> **Valid as of SDK 0.5.20.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, opt-in. A deployment that never calls `withIndexNow` is **byte-for-byte identical** to the pre-109 pipeline — no `/{key}.txt` route, no hosted service, no publish ping, no allocation (GP 11 / GP 13).
 
 ## What changes

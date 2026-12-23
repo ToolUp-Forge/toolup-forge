@@ -1,5 +1,7 @@
 # Phase 65 — Client-side `ILogger` (consumer migration)
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** SDK ships a client-tier default `ILogger` implementation (`ConsoleLogger`) inside `ToolUp.Platform.Client` plus a `Logger` module exposing `defaultLogger` + `forCategory` helpers. The shared `ILogger` interface (in `ToolUp.Platform.Core/Shared/Interfaces/ILogger.fs`) is unchanged. The SDK's own client-tier call sites that previously routed through `Fable.Core.JS.console.{log,info,warn,error}` now go through the new seam.
 
 **Scope.** Additive opt-in convention — no forced migration. Downstream client-tier code calling `Fable.Core.JS.console.*` directly continues to work byte-for-byte. Consumers who choose to adopt the convention for consistency with their server-side `ILogger` usage do so call-site by call-site.

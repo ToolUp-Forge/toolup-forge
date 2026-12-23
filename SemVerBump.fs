@@ -274,6 +274,55 @@ let packageOfBaselinePath (path: string) =
     else
         file
 
+/// The union cases `added` gives a type that `released` already published,
+/// as `Type.Case`. A case added to a closed union removes no token (it adds
+/// a `Case` property or `NewCase` factory, an `IsCase` tester and a tag), so
+/// a removal-only reading calls it growth; but every exhaustive `match` a
+/// consumer wrote over the union stops being exhaustive, which is a break. A
+/// record that gains a field needs no rule here: its constructor token
+/// changes, which is a removal. A case on a type the released baseline does
+/// not carry is not counted, since nobody could have matched over it.
+let unionCasesAdded (released: string) (added: string list) : string list =
+    let publishedTypes =
+        released.Replace("\r\n", "\n").Split('\n')
+        |> Array.choose (fun line ->
+            let i = line.IndexOf " (class)"
+            if i > 0 then Some(line.Substring(0, i)) else None)
+        |> Set.ofArray
+
+    let addedSet = Set.ofList added
+
+    added
+    |> List.choose (fun token ->
+        let tester = " : System.Boolean { get }"
+
+        if not (token.EndsWith tester) then
+            None
+        else
+            let name = token.Substring(0, token.Length - tester.Length)
+            let dot = name.LastIndexOf '.'
+
+            if dot <= 0 || not (name.Substring(dot + 1).StartsWith "Is") then
+                None
+            else
+                let owner = name.Substring(0, dot)
+                let case = name.Substring(dot + 3)
+
+                let nullary = sprintf "%s.%s : %s { get }" owner case owner
+                let factory = sprintf "%s.New%s(" owner case
+                let factoryReturns = sprintf ") : %s" owner
+
+                let isCase =
+                    case.Length > 0
+                    && (addedSet.Contains nullary
+                        || added
+                           |> List.exists (fun t -> t.StartsWith factory && t.EndsWith factoryReturns))
+
+                if isCase && publishedTypes.Contains owner then
+                    Some(owner + "." + case)
+                else
+                    None)
+
 /// Classify one package from its baseline text at the release point and
 /// now. `None` on a side means the baseline did not exist there.
 ///
@@ -296,9 +345,14 @@ let classifyPackage (package: string) (released: string option) (current: string
     }
 
     let cls =
-        if not (List.isEmpty drift.Removed) then Breaking
-        elif not (List.isEmpty drift.Added) then Additive
-        else Unchanged
+        if not (List.isEmpty drift.Removed) then
+            Breaking
+        elif not (List.isEmpty (unionCasesAdded releasedText drift.Added)) then
+            Breaking
+        elif not (List.isEmpty drift.Added) then
+            Additive
+        else
+            Unchanged
 
     {
         Package = package
@@ -503,10 +557,20 @@ let private evidenceFor (a: Assessment) =
             breaking
             |> List.truncate 3
             |> List.map (fun c ->
-                let tokens = c.Removed |> List.truncate 3 |> List.map (sprintf "      - %s")
+                // A package that removed nothing is breaking because a union
+                // gained a case: its testers name the cases.
+                let shown =
+                    if List.isEmpty c.Removed then
+                        c.Added
+                        |> List.filter (fun t -> t.EndsWith " : System.Boolean { get }")
+                        |> List.map (sprintf "%s (a case added to a published union)")
+                    else
+                        c.Removed
+
+                let tokens = shown |> List.truncate 3 |> List.map (sprintf "      - %s")
 
                 let elided =
-                    match c.Removed.Length - List.length tokens with
+                    match shown.Length - List.length tokens with
                     | 0 -> ""
                     | n -> sprintf "\n      … and %d more" n
 

@@ -58,8 +58,9 @@ open ToolUp.Platform.Secrets
 
 /// Is the deployment's store a cloud KMS the SDK recognises by name?
 /// The `TOOLUP_SECRET_STORE` carve-out `EncryptedSecretStoreModeValidator`
-/// and `OAuthSecretEncryptionModeValidator` already apply, reused here so
-/// the three cannot drift on what counts as managed encryption.
+/// also applies; `OAuthSecretEncryptionModeValidator` reads its answer
+/// from `encryptsAtRest` below, so the validators cannot drift on what
+/// counts as managed encryption.
 let private cloudKmsSwitch () : string option =
     match ConfigResolution.tryValue ConfigKeys.Names.secretStore with
     | None -> None

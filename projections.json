@@ -179,17 +179,17 @@
     },
     {
       "path": "src/ToolUp.Remoting.Analyzers/analyzer-inventory.json",
-      "render": "the TUA rules' sites over every tracked src/**/*.fs",
+      "render": "the TUA rules' sites over every tracked src/**/*.fs, reconciled by hand from the findings VerifyAnalyzers prints",
       "stem": "analyzers",
       "heldBy": "src/ToolUp.Remoting.Analyzers.Tests/ToolUp.Remoting.Analyzers.Tests.fsproj",
-      "regen": { "target": "VerifyAnalyzers" }
+      "regen": { "target": "VerifyAnalyzers", "args": [ "--render" ] }
     },
     {
       "path": "docs/platform/analyzer-rules.md",
       "render": "the TUA rule catalogue",
       "stem": "analyzers",
       "heldBy": "src/ToolUp.Remoting.Analyzers.Tests/ToolUp.Remoting.Analyzers.Tests.fsproj",
-      "regen": { "target": "VerifyAnalyzers" }
+      "regen": { "target": "VerifyAnalyzers", "args": [ "--render" ] }
     },
     {
       "path": "gate-reads.json",

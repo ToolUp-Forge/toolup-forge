@@ -1,5 +1,7 @@
 # Migration: an inbound webhook is claimed only once it is handled
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking for an implementer of `IWebhookDedupStore`, for an exhaustive match on `WebhookError`, and for a deployment whose signing secret is under 32 bytes; additive for the Stripe webhook.
 
 **Consumer action:** a custom `IWebhookDedupStore` adds `Release`. A custom Stripe

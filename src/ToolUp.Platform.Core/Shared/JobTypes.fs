@@ -87,9 +87,10 @@ type IdempotencyKey = { Key: string; TtlSeconds: int }
 /// job naming no zone exactly the `CronTrigger` it always had.
 type Trigger =
     /// Standard 5-field cron expression. Supported syntax: `*` (any),
-    /// integer values, comma lists (`1,5,9`), and step values
-    /// (`*/5`). Ranges and named months / days are NOT supported in
-    /// the in-process default (planned follow-up). Validation is at
+    /// integer values, comma lists (`1,5,9`), ranges (`9-17`),
+    /// stepped ranges (`0-30/10`), step values (`*/5`), and month
+    /// / weekday names (`JAN`, `MON-FRI`) in the Month and
+    /// DayOfWeek fields. Validation is at
     /// `Schedule` time — invalid expressions are rejected, never
     /// silently deferred.
     | CronTrigger of expression: string

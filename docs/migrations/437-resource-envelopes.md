@@ -1,5 +1,7 @@
 # Migration — Phase 437 per-component resource envelopes (`ResourceEnvelope`)
 
+> **Valid as of SDK 0.11.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** opt-in and additive. The one shipped-surface change is a new `ServerConfig.ResourceEnvelopes` field, which defaults to `Map.empty`; every consumer builds its config with `{ ServerConfig.defaults with … }`, so **no consumer action is required to upgrade**. A deployment that declares no envelope composes byte-for-byte what it did before and pays nothing at runtime (GP 11 / GP 13).
 
 ## Why

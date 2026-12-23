@@ -1,5 +1,7 @@
 # Phase 127 — AssetStore derivative-pipeline generalisation (consumer migration)
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `ToolUp.AssetStore`'s derivative pipeline generalises on two axes,
 both additive: profiles can now declare **general (arbitrary-MIME) derivative
 entries** alongside the existing image specs (document → preview image, video →

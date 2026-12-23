@@ -225,6 +225,7 @@ ToolUp.Platform.ConfigValidation+IConfigValidator	Singleton
 ToolUp.Platform.ConfigValidation+IConfigValidator	Singleton
 ToolUp.Platform.ConfigValidation+IConfigValidator	Singleton
 ToolUp.Platform.ConfigValidation+IConfigValidator	Singleton
+ToolUp.Platform.ConfigValidation+IConfigValidator	Singleton
 ToolUp.Platform.Files.FileManagement+FileManagementRuntime	Singleton
 ToolUp.Platform.Files.FileManagement+ISessionFileStores	Singleton
 ToolUp.Platform.IPendingInviteStore	Singleton
@@ -251,6 +252,7 @@ ToolUp.Platform.ConfigValidation+IConfigValidator	Singleton
 ToolUp.Platform.Compose.CompositionInspectorHandler+CompositionInspectorSnapshot	Singleton
 ToolUp.Platform.Compose.StartupModes+DescribeRenderer	Singleton
 ToolUp.Platform.DeploymentReadiness+LiveInterfaceSummary	Singleton
+ToolUp.Platform.Compose.PlatformApiHandler+ServedModuleApis	Singleton
 Giraffe.Json+ISerializer	Singleton
 Microsoft.IO.RecyclableMemoryStreamManager	Singleton
 Giraffe.Xml+ISerializer	Singleton

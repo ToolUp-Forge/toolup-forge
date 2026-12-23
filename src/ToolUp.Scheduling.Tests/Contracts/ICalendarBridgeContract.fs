@@ -52,8 +52,18 @@ type BridgeHarness = {
 
 type BridgeFactory = unit -> BridgeHarness
 
-let private utc (y: int) (mo: int) (d: int) (h: int) : DateTimeOffset =
-    DateTimeOffset(y, mo, d, h, 0, 0, TimeSpan.Zero)
+/// The first of next month, UTC, read once per run. Every instant the pack
+/// uses is an offset from it, so the events it pushes stay inside a
+/// provider's pull window whenever the pack runs; dates pinned to one year
+/// would fall out of a window relative to the clock as that year recedes.
+let private anchor =
+    let now = DateTimeOffset.UtcNow
+    DateTimeOffset(now.Year, now.Month, 1, 0, 0, 0, TimeSpan.Zero).AddMonths 1
+
+/// Day `day` (from 1) of the month `monthOffset` months after the anchor's,
+/// at `hour` UTC.
+let private onDay (monthOffset: int) (day: int) (hour: int) : DateTimeOffset =
+    anchor.AddMonths(monthOffset).AddDays(float (day - 1)).AddHours(float hour)
 
 /// A booking carrying the metadata the seam promises to round-trip:
 /// the three reserved keys plus a non-reserved entry that has to ride
@@ -258,7 +268,7 @@ let tests (label: string) (factory: BridgeFactory) =
 
         testAsync "push then pull round-trips the booking, attendee metadata included" {
             let h = factory ()
-            let booking = makeBooking "bk-round-trip" h.Link.ResourceId (utc 2026 10 1 9)
+            let booking = makeBooking "bk-round-trip" h.Link.ResourceId (onDay 0 1 9)
             let! _ = h.Bridge.LinkResource h.Link
             let! pushed = h.Bridge.Push(h.Link, booking, None)
             let externalId = expectOk "push" pushed
@@ -292,7 +302,7 @@ let tests (label: string) (factory: BridgeFactory) =
 
         testAsync "push is idempotent — the same booking pushed twice is one external event" {
             let h = factory ()
-            let booking = makeBooking "bk-idempotent" h.Link.ResourceId (utc 2026 10 2 9)
+            let booking = makeBooking "bk-idempotent" h.Link.ResourceId (onDay 0 2 9)
             let! _ = h.Bridge.LinkResource h.Link
             let! first = h.Bridge.Push(h.Link, booking, None)
             let firstId = expectOk "first push" first
@@ -322,13 +332,13 @@ let tests (label: string) (factory: BridgeFactory) =
             if h.Bridge.Capabilities.SupportsIncrementalPull then
                 skiptest "bridge declares a modification cursor; see the incremental since law"
             else
-                let early = makeBooking "bk-early" h.Link.ResourceId (utc 2026 10 3 9)
-                let late = makeBooking "bk-late" h.Link.ResourceId (utc 2026 11 20 9)
+                let early = makeBooking "bk-early" h.Link.ResourceId (onDay 0 3 9)
+                let late = makeBooking "bk-late" h.Link.ResourceId (onDay 1 20 9)
                 let! _ = h.Bridge.LinkResource h.Link
                 let! _ = h.Bridge.Push(h.Link, early, None)
                 let! _ = h.Bridge.Push(h.Link, late, None)
 
-                let! pulled = h.Bridge.Pull(h.Link, Some(utc 2026 11 1 0), defaultsFor h.Link)
+                let! pulled = h.Bridge.Pull(h.Link, Some(onDay 1 1 0), defaultsFor h.Link)
                 let events = expectOk "bounded pull" pulled
                 let ids = events |> List.map _.Booking.Id |> Set.ofList
 
@@ -347,8 +357,8 @@ let tests (label: string) (factory: BridgeFactory) =
                 // to sit after any plausible push stamp and before the
                 // simulated edit, whenever the pack runs.
                 let cursor = DateTimeOffset.UtcNow.AddYears 50
-                let untouched = makeBooking "bk-untouched" h.Link.ResourceId (utc 2026 10 3 9)
-                let edited = makeBooking "bk-edited" h.Link.ResourceId (utc 2026 10 3 11)
+                let untouched = makeBooking "bk-untouched" h.Link.ResourceId (onDay 0 3 9)
+                let edited = makeBooking "bk-edited" h.Link.ResourceId (onDay 0 3 11)
                 let! _ = h.Bridge.LinkResource h.Link
                 let! _ = h.Bridge.Push(h.Link, untouched, None)
                 let! pushed = h.Bridge.Push(h.Link, edited, None)
@@ -372,7 +382,7 @@ let tests (label: string) (factory: BridgeFactory) =
 
         testAsync "cancelling a booking removes the external event" {
             let h = factory ()
-            let booking = makeBooking "bk-cancelled" h.Link.ResourceId (utc 2026 10 4 9)
+            let booking = makeBooking "bk-cancelled" h.Link.ResourceId (onDay 0 4 9)
             let! _ = h.Bridge.LinkResource h.Link
             let! pushed = h.Bridge.Push(h.Link, booking, None)
             let externalId = expectOk "push" pushed
@@ -415,9 +425,9 @@ let tests (label: string) (factory: BridgeFactory) =
 
         testAsync "ExternalWins applies the external edit to the local booking" {
             let h = factory ()
-            let pinned = utc 2026 10 5 12
+            let pinned = onDay 0 5 12
             let! fixture = buildSync h (fun () -> pinned)
-            let booking = makeBooking "bk-external-wins" h.Link.ResourceId (utc 2026 10 6 9)
+            let booking = makeBooking "bk-external-wins" h.Link.ResourceId (onDay 0 6 9)
             let! saved = linkAndPush fixture h booking
             do! relinkWithPolicy fixture h ExternalWins
 
@@ -444,9 +454,9 @@ let tests (label: string) (factory: BridgeFactory) =
 
         testAsync "LocalWins re-pushes the local booking over the external edit" {
             let h = factory ()
-            let pinned = utc 2026 10 7 12
+            let pinned = onDay 0 7 12
             let! fixture = buildSync h (fun () -> pinned)
-            let booking = makeBooking "bk-local-wins" h.Link.ResourceId (utc 2026 10 8 9)
+            let booking = makeBooking "bk-local-wins" h.Link.ResourceId (onDay 0 8 9)
             let! saved = linkAndPush fixture h booking
             do! relinkWithPolicy fixture h LocalWins
 
@@ -474,9 +484,9 @@ let tests (label: string) (factory: BridgeFactory) =
 
         testAsync "LatestModifiedWins prefers the side that changed last" {
             let h = factory ()
-            let pinned = utc 2026 10 9 12
+            let pinned = onDay 0 9 12
             let! fixture = buildSync h (fun () -> pinned)
-            let booking = makeBooking "bk-latest-wins" h.Link.ResourceId (utc 2026 10 10 9)
+            let booking = makeBooking "bk-latest-wins" h.Link.ResourceId (onDay 0 10 9)
             let! saved = linkAndPush fixture h booking
             let! externalId = externalEventIdOf h saved
 
@@ -502,9 +512,9 @@ let tests (label: string) (factory: BridgeFactory) =
 
         testAsync "unlink through the engine drops the link and its event links" {
             let h = factory ()
-            let pinned = utc 2026 10 11 12
+            let pinned = onDay 0 11 12
             let! fixture = buildSync h (fun () -> pinned)
-            let booking = makeBooking "bk-unlinked" h.Link.ResourceId (utc 2026 10 12 9)
+            let booking = makeBooking "bk-unlinked" h.Link.ResourceId (onDay 0 12 9)
             let! _ = linkAndPush fixture h booking
 
             match! fixture.Sync.UnlinkResource(fixture.ScopeId, h.Link.ResourceId, h.Bridge.Kind, fixture.Actor) with

@@ -1,5 +1,7 @@
 # A turn is one record in, one outcome out
 
+> **Valid as of SDK 0.36.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.AI.Server 0.37.0, the next minor after the tagged 0.36.0. The change is breaking-class: one
 removed function and one record field.
 

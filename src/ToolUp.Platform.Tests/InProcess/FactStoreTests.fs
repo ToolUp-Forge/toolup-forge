@@ -1859,6 +1859,20 @@ let metricSurfaceTests =
                     "the read rebuilt it in the current format"
         }
 
+        testCase "a snapshot's bytes do not depend on the order its rows were folded in"
+        <| fun () ->
+            let heads = [ for i in 0..9 -> headAt "elasticity" i ]
+
+            let encoded (facts: Fact list) =
+                FactSurfaceFold.applyFacts "elasticity" facts (emptySnapshot 8)
+                |> fst
+                |> FactSurfaceCodec.encode
+
+            Expect.equal
+                (encoded (List.rev heads))
+                (encoded heads)
+                "the same heads render the same bytes whatever order they arrive in"
+
         testCase "the parse cache is bounded in entries and bytes and evicts oldest first"
         <| fun () ->
             let snapshotOf (rows: int) =
@@ -3921,6 +3935,18 @@ let private migrationHarness (surfaces: FactSurfaceOptions) () : IFactStoreContr
         // The saved shape a migration starts from, keyed by the old ids, with
         // the index leaves the store that saved them wrote.
         SeedRaw = IFactStoreContract.AtRest.toBlob storage scope true
+        SeedSaved =
+            fun held -> async {
+                for f, text in held do
+                    let! written = storage.Upload(scope, sprintf "_facts/%s.json" f.FactId, Encoding.UTF8.GetBytes text)
+
+                    match written with
+                    | Ok _ -> ()
+                    | Error e -> failtestf "could not put %s at rest: %s" f.FactId e
+
+                    let! _ = storage.Upload(scope, FactIndexLayout.leafName f, Array.empty)
+                    ()
+            }
         Stored =
             fun () -> async {
                 let! export = store.ExportScope scope
@@ -3929,6 +3955,25 @@ let private migrationHarness (surfaces: FactSurfaceOptions) () : IFactStoreContr
             }
         Migrate = fun dryRun -> store.MigrateIds(scope, dryRun)
     }
+
+/// A legacy fact's value member, damaged as a saved fact can hold it.
+let private legacyValueDamages: (string * (Nodes.JsonObject -> unit)) list = [
+    "its value missing", (fun node -> node.Remove "Value" |> ignore)
+    "a null value", (fun node -> node["Value"] <- null)
+]
+
+/// What the store does today with either damage, step by step: pinned so a
+/// change to it is a decision, not a drift. The fact awaits migration (a
+/// storage fault, and the export reads it with its value null); the
+/// migration's write raises rather than answering, having written and
+/// deleted nothing, so the fact stays as saved under its legacy id.
+let private legacyValueOutcome (_: string) : string list = [
+    "read under the legacy id: StorageFault"
+    "export: 1 fact(s) [(true, true)], 0 unreadable"
+    "migrate: raises NullReferenceException"
+    "export after: 1 fact(s) [(true, true)], 0 unreadable"
+    "read under the legacy id after: StorageFault"
+]
 
 let factIdTests =
     testList "Phase 1089 — fact ids on the canonical frame" [
@@ -4021,6 +4066,77 @@ let factIdTests =
             Expect.isEmpty export.Unreadable "every blob reads as its own fact"
             Expect.equal (export.Facts |> List.map _.FactId) [ Fact.computeFor v1 ] "one blob, under the new id"
         }
+
+        testList "a legacy fact whose value is missing or null, through the id migration" [
+            for damage, edit in legacyValueDamages ->
+                testCaseAsync $"a legacy fact with {damage}: read, migrated, read again"
+                <| async {
+                    let h = migrationHarness FactSurfaceOptions.disabled ()
+                    let store = h.Store :?> BlobFactStore
+                    let v1 = storedFor (goldenDraft [ inputA ])
+
+                    let v1 = {
+                        v1 with
+                            FactId = IFactStoreContract.legacyFactId v1
+                    }
+
+                    let node =
+                        Nodes.JsonNode.Parse(JsonSerializer.Serialize(v1, FactStorageJson.options)).AsObject()
+
+                    edit node
+                    do! h.SeedSaved [ v1, node.ToJsonString() ]
+
+                    let trace = ResizeArray<string>()
+                    let note step (text: string) = trace.Add(step + ": " + text)
+
+                    let attempt step (work: Async<string>) = async {
+                        try
+                            let! text = work
+                            note step text
+                        with ex ->
+                            note step ("raises " + ex.GetType().Name)
+                    }
+
+                    let exported () = async {
+                        let! export = store.ExportScope h.Scope
+
+                        return
+                            sprintf
+                                "%d fact(s) %A, %d unreadable"
+                                export.Facts.Length
+                                (export.Facts |> List.map (fun f -> f.FactId = v1.FactId, isNull (box f.Value)))
+                                export.Unreadable.Length
+                    }
+
+                    let got (factId: string) = async {
+                        match! h.Store.Get(TestScope.resolved h.Scope, factId) with
+                        | Ok(Some f) -> return sprintf "a fact, value null %b" (isNull (box f.Value))
+                        | Ok None -> return "none"
+                        | Error e ->
+                            let case, _ =
+                                Microsoft.FSharp.Reflection.FSharpValue.GetUnionFields(e, typeof<FactStoreError>)
+
+                            return case.Name
+                    }
+
+                    do! attempt "read under the legacy id" (got v1.FactId)
+                    do! attempt "export" (exported ())
+
+                    do!
+                        attempt
+                            "migrate"
+                            (async {
+                                match! h.Migrate false with
+                                | Ok r -> return sprintf "Ok, read %d, rekeyed %d" r.FactsRead r.Rekeyed
+                                | Error e -> return "Error: " + e
+                            })
+
+                    do! attempt "export after" (exported ())
+                    do! attempt "read under the legacy id after" (got v1.FactId)
+
+                    Expect.sequenceEqual trace (legacyValueOutcome damage) "the behaviour on the tree, pinned"
+                }
+        ]
     ]
 
 // ─── Facts at rest that the kernel now refuses on write ──────────────

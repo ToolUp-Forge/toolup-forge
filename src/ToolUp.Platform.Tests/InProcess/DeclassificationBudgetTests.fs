@@ -656,6 +656,128 @@ let ledgerTests =
         }
     ]
 
+// ── A class read under a composed budget ──────────────────────────
+//
+// A view's leading roll-up is served from a store's grouped read only on the
+// gate's class verdict. Under a composed budget the gate declines it with
+// its reason, asks the ledger nothing, and the heads are judged and charged
+// one by one, as they are without the grouped read.
+
+/// A ledger that counts the reservations it is asked for.
+type private CountingLedger(inner: IPrivacyBudgetLedger) =
+    let mutable reservations = 0
+
+    member _.Reservations = reservations
+
+    interface IPrivacyBudgetLedger with
+        member _.ReserveBudget(spend, ceiling) =
+            reservations <- reservations + 1
+            inner.ReserveBudget(spend, ceiling)
+
+        member _.RecordSpend(spend, outcome) = inner.RecordSpend(spend, outcome)
+        member _.RemainingBudget(scope, ceiling) = inner.RemainingBudget(scope, ceiling)
+        member _.IsDurable = inner.IsDurable
+
+/// The single-party seed as drafts: a restricted contribution and the
+/// declassifying aggregate over it.
+let private singlePartyDrafts: FactDraft list = [
+    draftOf "raw-a" (Computed("load", "1", "p")) (Series(HostKey "dov-a", None)) (Restricted policyA) []
+    draftOf "agg" (Computed(aggregateOp, "1", "p")) (Scalar(DecimalText.ofDecimal 42m)) Surfaceable [ "dov-a" ]
+]
+
+/// A harness over a fresh store and the platform gate with `taint` and a
+/// budget on the aggregate's routine, its ledger counted.
+let private classHarness
+    (taint: DisclosureTaintConfig option)
+    ()
+    : ToolUp.Platform.Tests.Contracts.IFactClassDisclosureGateContract.ClassGateHarness =
+    let store, events = newStore ()
+    let ledger = CountingLedger(InMemoryPrivacyBudgetLedger(fun () -> frozenNow))
+
+    let budgets =
+        budgetConfig ledger [ DeclassificationBudget.countedCrossings aggregateOp 100 ]
+
+    let gate =
+        FactDisclosureGate.createConfiguredWithBudgets taint None (Some budgets) store events :?> FactDisclosureGate
+
+    let scope = "team-" + Guid.NewGuid().ToString("N")
+
+    {
+        Store = store
+        Events = events
+        Classes = gate :> IFactClassDisclosureGate
+        Rows = gate :> IHeldFactRowDisclosureGate
+        ScopeId = scope
+        Scope = TestScope.resolved scope
+        Surface = FactBrowse
+        Within = id
+        Reservations = Some(fun () -> ledger.Reservations)
+    }
+
+let classReadTests =
+    testList "a class read under a composed budget" [
+        ToolUp.Platform.Tests.Contracts.IFactClassDisclosureGateContract.tests
+            "FactDisclosureGate with a budget composed"
+            [ "a declassified aggregate", singlePartyDrafts ]
+            (classHarness (Some unscopedCfg))
+
+        testCaseAsync
+            "a view's leading roll-up over a declassified aggregate is declined with the budget's reason, and the heads are charged instead"
+        <| async {
+            for taint in [ Some unscopedCfg; None ] do
+                let h = classHarness taint ()
+
+                let! heads =
+                    singlePartyDrafts
+                    |> List.map (fun d -> async {
+                        match! h.Store.Assert(h.Scope, d) with
+                        | Ok fact -> return HeldFactRow.ofFact fact
+                        | Error e -> return failtestf "assert failed: %s" (FactStoreError.describe e)
+                    })
+                    |> Async.Sequential
+
+                let heads = List.ofArray heads
+                let aggregate = heads |> List.filter (fun r -> r.Metric = "agg")
+
+                // The roll-up sums the aggregate: one metric, one class.
+                let! verdict =
+                    h.Classes.JudgeClasses(
+                        h.Scope,
+                        "user-1",
+                        FactBrowse,
+                        ToolUp.Platform.Tests.Contracts.IFactClassDisclosureGateContract.classesOf aggregate
+                    )
+
+                let label =
+                    if taint.IsSome then
+                        "under the taint configuration"
+                    else
+                        "with no taint configuration"
+
+                Expect.equal
+                    verdict
+                    (FactClassVerdict.RowsNeeded
+                        "a declassification budget is composed, which the disclosure gate charges for each figure whose derivation crosses a routine")
+                    (sprintf "%s: declined, naming the budget" label)
+
+                Expect.equal (h.Reservations.Value()) 0 (sprintf "%s: the class verdict charged nothing" label)
+
+                let! rows = rowsOf h.Events h.ScopeId DisclosureEvents.DeclassifiedType
+                Expect.isEmpty rows (sprintf "%s: and audited nothing" label)
+
+                if taint.IsSome then
+                    let! verdicts =
+                        h.Rows.CheckHeldRows(h.Scope, "user-1", FactBrowse, aggregate |> List.map _.FactId, aggregate)
+
+                    Expect.equal
+                        (verdicts |> Map.toList |> List.map snd)
+                        [ FactDisclosable ]
+                        "the heads disclose the aggregate"
+
+                    Expect.equal (h.Reservations.Value()) 1 "and charge its crossing, once"
+        }
+    ]
+
 let tests =
     testList "Phase 675 declassification budgets" [
         registrationTests
@@ -663,4 +785,5 @@ let tests =
         bindingTests
         inertTests
         ledgerTests
+        classReadTests
     ]

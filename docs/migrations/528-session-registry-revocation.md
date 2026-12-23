@@ -1,5 +1,7 @@
 # Migration — Phase 528: session registry + revocation
 
+> **Valid as of SDK 0.20.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive and opt-in, plus one **source-breaking** record widening in each of two config records (`ServerConfig` gains `SessionRegistry`, `ClientConfig` gains `SessionSecurity`). A deployment that builds its config with `{ ServerConfig.defaults with … }` / `{ ClientConfig.defaults with … }` — the documented shape — is unaffected and behaves byte-for-byte as before.
 
 ## What changes

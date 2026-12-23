@@ -1,5 +1,7 @@
 # Phase 21d — Workflow action durability for Forms (consumer migration)
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `IWorkflowEngine.Apply` gains exactly-once side-effect semantics. Action exceptions no longer silently warn-log; a process restart between state-persist and action-completion no longer re-fires the action on recovery. Three new `FormError` variants surface the new failure modes (`GuardEvaluationFailed`, `ActionFailed`, `ActionPendingFromPriorAttempt`). A new substrate seam — `IActionLedger` — is required by the engine and auto-defaulted to an in-memory impl at compose time.
 
 **Scope.** Forge SDK ships the engine rewrite, the `IActionLedger` interface + in-memory default, the `withActionLedger` / `withActionPolicy` builders on `FormsServerApp`, a new `IActionLedgerContract` portability pack, and durability tests. Consumer adoption is opt-in per deployment.

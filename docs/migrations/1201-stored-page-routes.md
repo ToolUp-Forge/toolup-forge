@@ -1,5 +1,7 @@
 # Stored-page routes — a reader's page and a request set over HTTP
 
+> **Valid as of SDK 0.39.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Server, ToolUp.Facts.Presentation and ToolUp.Facts.Presentation.Server 0.39.0. Rides
 the 0.39.0 draft. The class here is additive: two routes, a request-set codec and the functions behind them. Nothing
 existing changes shape.

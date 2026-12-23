@@ -1678,6 +1678,7 @@ module MessageCatalog =
                 ReloadTooltip = "Re-fetch the Platform KB content from the server."
                 EmptyState =
                     "No Platform Knowledge Base content yet. Platform Admins can add cross-team reference material from the Platform Admin section."
+                NotServed = "No Platform Library is available here."
             }
             List = {
                 Status = {

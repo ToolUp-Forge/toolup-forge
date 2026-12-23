@@ -1,5 +1,7 @@
 # Phase 291 — component lifecycle ordering by id (`ComponentLifecycle`) (consumer migration)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A deployment can declare **init / dispose ordering** keyed by Phase 279
 `ComponentId`, so startup and shutdown run in a deterministic, dependency-respecting order (e.g. the
 secret store initialises before the audit sink that reads it; dispose runs in reverse) rather than

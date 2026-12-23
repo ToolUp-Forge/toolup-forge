@@ -1,5 +1,7 @@
 # Phase 1318 — a media derivation ends on time and reads only the file it was given
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Media.FFmpeg, the next release of its version group. Additive on the public surface: no member
 is removed, renamed or retyped, no record gains a field and no union gains a case.
 

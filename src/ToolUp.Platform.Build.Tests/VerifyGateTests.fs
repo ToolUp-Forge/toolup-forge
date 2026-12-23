@@ -98,10 +98,10 @@ let private withWaitBound (value: string) (body: unit -> unit) =
 /// naming no row of the manifest, and one run outside a three-hour window.
 let private journal =
     String.concat "\n" [
-        """{"at":"2026-10-20T12:00:00Z","target":"VerifyAll","lane":"full","admission":"acquired","waitedSeconds":0,"elapsedSeconds":1600,"exit":0,"legs":[{"name":"Platform","verdict":"pass","seconds":900},{"name":"Build","verdict":"pass","seconds":40},{"name":"Retired","verdict":"pass","seconds":5}]}"""
-        """{"at":"2026-10-27T09:00:00Z","target":"VerifyAll","lane":"fast","admission":"acquired","waitedSeconds":0,"elapsedSeconds":700,"exit":0,"legs":[{"name":"Build","verdict":"fail","seconds":30}]}"""
-        """{"at":"2026-10-27T10:00:00Z","target":"VerifyAll","lane":"fast","admission":"acquired","waitedSeconds":12,"elapsedSeconds":600.4,"exit":0,"machine":"BUILDER-2","legs":[{"name":"Build","verdict":"pass","seconds":35}]}"""
-        """{"at":"2026-10-27T11:00:00Z","target":"VerifyAll","lane":"full","admission":"acquired","waitedSeconds":0,"elapsedSeconds":1700.2,"exit":0,"machine":"BUILDER-1","legs":[{"name":"Platform","verdict":"pass","seconds":910},{"name":"Build","verdict":"pass","seconds":45}]}"""
+        """{"at":"2026-10-20T12:00:00Z","target":"VerifyAll","lane":"full","admission":"acquired","waitedSeconds":0,"elapsedSeconds":1600,"exit":0,"legs":[{"name":"Platform","verdict":"pass","seconds":900},{"name":"Platform.Build","verdict":"pass","seconds":40},{"name":"Retired","verdict":"pass","seconds":5}]}"""
+        """{"at":"2026-10-27T09:00:00Z","target":"VerifyAll","lane":"fast","admission":"acquired","waitedSeconds":0,"elapsedSeconds":700,"exit":0,"legs":[{"name":"Platform.Build","verdict":"fail","seconds":30}]}"""
+        """{"at":"2026-10-27T10:00:00Z","target":"VerifyAll","lane":"fast","admission":"acquired","waitedSeconds":12,"elapsedSeconds":600.4,"exit":0,"machine":"BUILDER-2","legs":[{"name":"Platform.Build","verdict":"pass","seconds":35}]}"""
+        """{"at":"2026-10-27T11:00:00Z","target":"VerifyAll","lane":"full","admission":"acquired","waitedSeconds":0,"elapsedSeconds":1700.2,"exit":0,"machine":"BUILDER-1","legs":[{"name":"Platform","verdict":"pass","seconds":910},{"name":"Platform.Build","verdict":"pass","seconds":45}]}"""
         ""
     ]
 
@@ -173,8 +173,8 @@ let private journalWindow = [
 ]
 
 let private journalRows = [
-    "\"Build\": { \"median\": 42.5, \"runs\": 2 }"
     "\"Platform\": { \"median\": 905.0, \"runs\": 2 }"
+    "\"Platform.Build\": { \"median\": 42.5, \"runs\": 2 }"
 ]
 
 /// The record `journal` folds to on BUILDER-1 (label ce057696) over seven
@@ -194,11 +194,11 @@ let private expectedRecord =
 /// records a wall clock is BUILDER-2's, left out.
 let private mixedJournal =
     String.concat "\n" [
-        """{"at":"2026-10-20T12:00:00Z","target":"VerifyAll","lane":"full","admission":"acquired","waitedSeconds":0,"elapsedSeconds":1600,"exit":0,"legs":[{"name":"Platform","verdict":"pass","seconds":900},{"name":"Build","verdict":"pass","seconds":40}]}"""
-        """{"at":"2026-10-27T09:00:00Z","target":"VerifyAll","lane":"fast","admission":"acquired","waitedSeconds":0,"elapsedSeconds":700,"exit":0,"legs":[{"name":"Build","verdict":"fail","seconds":30}]}"""
-        """{"at":"2026-10-27T10:00:00Z","startedAt":"2026-10-27T09:49:00Z","endedAt":"2026-10-27T10:00:00Z","target":"VerifyAll","lane":"fast","admission":"acquired","waitedSeconds":12,"elapsedSeconds":600.4,"wallSeconds":660,"exit":0,"machine":"BUILDER-2","legs":[{"name":"Build","verdict":"pass","seconds":35}]}"""
+        """{"at":"2026-10-20T12:00:00Z","target":"VerifyAll","lane":"full","admission":"acquired","waitedSeconds":0,"elapsedSeconds":1600,"exit":0,"legs":[{"name":"Platform","verdict":"pass","seconds":900},{"name":"Platform.Build","verdict":"pass","seconds":40}]}"""
+        """{"at":"2026-10-27T09:00:00Z","target":"VerifyAll","lane":"fast","admission":"acquired","waitedSeconds":0,"elapsedSeconds":700,"exit":0,"legs":[{"name":"Platform.Build","verdict":"fail","seconds":30}]}"""
+        """{"at":"2026-10-27T10:00:00Z","startedAt":"2026-10-27T09:49:00Z","endedAt":"2026-10-27T10:00:00Z","target":"VerifyAll","lane":"fast","admission":"acquired","waitedSeconds":12,"elapsedSeconds":600.4,"wallSeconds":660,"exit":0,"machine":"BUILDER-2","legs":[{"name":"Platform.Build","verdict":"pass","seconds":35}]}"""
         """{"at":"2026-10-27T10:30:00Z","target":"VerifyAll","lane":"pure","admission":"acquired","waitedSeconds":0,"elapsedSeconds":40,"exit":0,"machine":"BUILDER-1","legs":[]}"""
-        """{"at":"2026-10-27T11:00:00Z","startedAt":"2026-10-27T10:28:00Z","endedAt":"2026-10-27T11:00:00Z","target":"VerifyAll","lane":"full","admission":"acquired","waitedSeconds":0,"elapsedSeconds":1700.2,"wallSeconds":1920.5,"exit":0,"machine":"BUILDER-1","legs":[{"name":"Platform","verdict":"pass","seconds":910},{"name":"Build","verdict":"pass","seconds":45}]}"""
+        """{"at":"2026-10-27T11:00:00Z","startedAt":"2026-10-27T10:28:00Z","endedAt":"2026-10-27T11:00:00Z","target":"VerifyAll","lane":"full","admission":"acquired","waitedSeconds":0,"elapsedSeconds":1700.2,"wallSeconds":1920.5,"exit":0,"machine":"BUILDER-1","legs":[{"name":"Platform","verdict":"pass","seconds":910},{"name":"Platform.Build","verdict":"pass","seconds":45}]}"""
         ""
     ]
 
@@ -215,10 +215,10 @@ let private expectedMixedRecord =
     ]
 
 /// A one-run journal of `machine`: a green full-lane run ending at `at`,
-/// its body `seconds` long and its Build leg `build` seconds.
+/// its body `seconds` long and its Platform.Build leg `build` seconds.
 let private oneRun (machine: string) (at: string) (seconds: float) (build: float) =
     sprintf
-        """{"at":"%s","target":"VerifyAll","lane":"full","admission":"acquired","waitedSeconds":0,"elapsedSeconds":%g,"exit":0,"machine":"%s","legs":[{"name":"Build","verdict":"pass","seconds":%g}]}"""
+        """{"at":"%s","target":"VerifyAll","lane":"full","admission":"acquired","waitedSeconds":0,"elapsedSeconds":%g,"exit":0,"machine":"%s","legs":[{"name":"Platform.Build","verdict":"pass","seconds":%g}]}"""
         at
         seconds
         machine
@@ -233,7 +233,7 @@ let private foldOn (machine: string) (rowNames: string list) (journal: string) =
 /// `GateTimings --record` on `machine` over `journal`, onto `existing`,
 /// with the commit stubbed per machine so a test can compare bytes.
 let private recordOn (machine: string) (journal: string) (existing: string option) =
-    let f = foldOn machine [ "Build"; "Platform" ] journal
+    let f = foldOn machine [ "Platform.Build"; "Platform" ] journal
     GateManifest.recordFold existing f.Label f.Section (Some("commit-of-" + f.Label))
 
 /// The text of the section `label` inside a record's `sections`.
@@ -246,10 +246,15 @@ let private sectionText (label: string) (record: string) =
 
     record.Substring(start, finish - start)
 
-/// Run `body` through `journalled` against a scratch journal, the run
-/// started at `started`; the result, the one run it journalled and that
-/// run's line as written.
-let private journalledRunFrom (started: DateTimeOffset) (legs: (string * Verdict * TimeSpan) list) (body: unit -> int) =
+/// Run `body` through `journalled` against a scratch journal, on the
+/// command line `argv` and started at `started`; the result, the one run it
+/// journalled and that run's line as written.
+let private journalledRunOf
+    (argv: string[])
+    (started: DateTimeOffset)
+    (legs: (string * Verdict * TimeSpan) list)
+    (body: unit -> int)
+    =
     use scratch = TempDir.create "verify-gate-journal"
 
     let result =
@@ -258,7 +263,7 @@ let private journalledRunFrom (started: DateTimeOffset) (legs: (string * Verdict
                 journalled
                     (Some scratch.Path)
                     started
-                    "VerifyAll"
+                    argv
                     (fun () -> legs)
                     (uniqueName ())
                     None
@@ -273,6 +278,8 @@ let private journalledRunFrom (started: DateTimeOffset) (legs: (string * Verdict
     let runs, skipped = Runs.parse text
     Expect.equal skipped 0 "every journal line is a record"
     result, List.exactlyOne runs, text.TrimEnd('\n')
+
+let private journalledRunFrom = journalledRunOf [| "VerifyAll" |]
 
 let private journalledRun legs body =
     let result, run, _ = journalledRunFrom DateTimeOffset.UtcNow legs body
@@ -484,6 +491,7 @@ let tests =
                     At = DateTimeOffset.Parse("2026-11-02T01:02:03Z", Globalization.CultureInfo.InvariantCulture)
                     Target = "VerifyAll"
                     Lane = "full"
+                    Part = None
                     Admission = "acquired"
                     WaitedSeconds = 192.
                     ElapsedSeconds = 1571.5
@@ -498,7 +506,7 @@ let tests =
                             Seconds = 884.8
                         }
                         {
-                            Name = "FuaranCoBuild"
+                            Name = "FuaranPublishedConsumerBuild"
                             Verdict = "pending"
                             Cases = None
                             Seconds = 0.2
@@ -542,6 +550,7 @@ let tests =
                     At = at t
                     Target = "VerifyAll"
                     Lane = "pure"
+                    Part = None
                     Admission = "acquired"
                     WaitedSeconds = 0.
                     ElapsedSeconds = 40.
@@ -567,7 +576,7 @@ let tests =
 
             testCase "one machine: the fold of a known journal reproduces the record byte for byte"
             <| fun () ->
-                let folded = foldOn "BUILDER-1" [ "Build"; "Platform" ] journal
+                let folded = foldOn "BUILDER-1" [ "Platform.Build"; "Platform" ] journal
                 Expect.equal folded.Label "ce057696" "the section is keyed by the folding machine's label"
                 Expect.equal folded.Ignored 1 "BUILDER-2's run is left out and counted"
 
@@ -599,7 +608,11 @@ let tests =
                 "the window is the given width ending at the machine's newest run, so the oldest run falls out of a narrow fold"
             <| fun () ->
                 match
-                    Runs.fold "BUILDER-1" [ "Build"; "Platform" ] (TimeSpan.FromHours 3.) (fst (Runs.parse journal))
+                    Runs.fold
+                        "BUILDER-1"
+                        [ "Platform.Build"; "Platform" ]
+                        (TimeSpan.FromHours 3.)
+                        (fst (Runs.parse journal))
                 with
                 | Ok f ->
                     Expect.equal
@@ -620,7 +633,7 @@ let tests =
             testCase "a journal with no runs of this machine writes nothing and says so"
             <| fun () ->
                 Expect.stringContains
-                    (match Runs.fold "BUILDER-1" [ "Build" ] (TimeSpan.FromDays 7.) [] with
+                    (match Runs.fold "BUILDER-1" [ "Platform.Build" ] (TimeSpan.FromDays 7.) [] with
                      | Error why -> why
                      | Ok f -> failtestf "an empty journal folds to nothing, got %A" f)
                     "no runs"
@@ -632,7 +645,7 @@ let tests =
                         oneRun "BUILDER-B" "2026-10-27T12:00:00Z" 1700. 45.
                     ]
 
-                match Runs.fold "BUILDER-3" [ "Build" ] (TimeSpan.FromDays 7.) (fst (Runs.parse others)) with
+                match Runs.fold "BUILDER-3" [ "Platform.Build" ] (TimeSpan.FromDays 7.) (fst (Runs.parse others)) with
                 | Error why ->
                     Expect.stringContains why "no runs of this machine" "a journal of other machines' runs says so"
                     Expect.stringContains why "2 run(s) of other machines" "and counts what it left out"
@@ -836,7 +849,7 @@ let tests =
 
             testCase "a second --record over the same journal is a no-op; a record whose text moved is rewritten"
             <| fun () ->
-                let folded = foldOn "BUILDER-1" [ "Build"; "Platform" ] journal
+                let folded = foldOn "BUILDER-1" [ "Platform.Build"; "Platform" ] journal
 
                 let again =
                     GateManifest.recordFold (Some expectedRecord) folded.Label folded.Section (Some "another-commit")
@@ -887,8 +900,8 @@ let tests =
                         "    \"full\": { \"median\": 1650.1, \"p90\": 1700.2, \"runs\": 2 }"
                         "  },"
                         "  \"rows\": {"
-                        "    \"Build\": { \"median\": 42.5, \"runs\": 2 },"
-                        "    \"Platform\": { \"median\": 905.0, \"runs\": 2 }"
+                        "    \"Platform\": { \"median\": 905.0, \"runs\": 2 },"
+                        "    \"Platform.Build\": { \"median\": 42.5, \"runs\": 2 }"
                         "  }"
                         "}"
                         ""
@@ -900,7 +913,7 @@ let tests =
                     Expect.equal (GateManifest.renderTimings t) expectedRecord "it re-renders in the new shape"
                 | Error why -> failtestf "a one-machine record of the older shape parses: %s" why
 
-                let folded = foldOn "BUILDER-1" [ "Build"; "Platform" ] journal
+                let folded = foldOn "BUILDER-1" [ "Platform.Build"; "Platform" ] journal
 
                 let rerecorded =
                     GateManifest.recordFold (Some legacy) folded.Label folded.Section (Some "later")
@@ -976,7 +989,7 @@ let tests =
                     GateManifest.withRecordedBudgets
                         (GateManifest.chooseSection label record |> Option.map _.Section)
                         (GateManifest.rows GateManifest.unbound)
-                    |> List.find (fun r -> r.Name = "Build")
+                    |> List.find (fun r -> r.Name = "Platform.Build")
                     |> _.Budget
 
                 Expect.equal (build labelA) (Some(TimeSpan.FromSeconds 45.)) "A's budget is A's median"
@@ -984,13 +997,136 @@ let tests =
 
             testCase "each figure says how many runs it covers"
             <| fun () ->
-                let folded = foldOn "BUILDER-1" [ "Build"; "Platform" ] mixedJournal
+                let folded = foldOn "BUILDER-1" [ "Platform.Build"; "Platform" ] mixedJournal
                 Expect.equal folded.Ignored 1 "BUILDER-2's fast run is left out"
                 let full = folded.Section.Lanes |> List.find (fun (n, _) -> n = "full") |> snd
                 Expect.equal full.Runs 1 "the lane's wall median folds the one run that recorded a wall clock"
                 Expect.equal (full.Body |> Option.map _.Runs) (Some 2) "its body folds both green runs"
-                let pure = folded.Section.Lanes |> List.find (fun (n, _) -> n = "pure") |> snd
-                Expect.equal (pure.Runs, pure.Body) (1, None) "a lane without body counts its green runs once"
+                let pureLane = folded.Section.Lanes |> List.find (fun (n, _) -> n = "pure") |> snd
+                Expect.equal (pureLane.Runs, pureLane.Body) (1, None) "a lane without body counts its green runs once"
+
+            testCase "a subset's run counts for neither the full lane nor a row, sharded or not"
+            <| fun () ->
+                let whole = oneRun "BUILDER-1" "2026-10-26T09:00:00Z" 1500. 40.
+
+                let part (fields: string) =
+                    (oneRun "BUILDER-1" "2026-10-27T09:00:00Z" 60. 5.).Replace("\"lane\":", fields + "\"lane\":")
+
+                let subset = part "\"subset\":\"platform\","
+                let shard = part "\"subset\":\"platform\",\"shard\":\"1/3\","
+
+                let folded =
+                    foldOn "BUILDER-1" [ "Platform.Build" ] (String.concat "\n" [ whole; subset; shard ])
+
+                Expect.equal
+                    (folded.Section.Lanes |> List.map (fun (lane, t) -> lane, t.Median, t.Runs))
+                    [ "full", 1500., 1 ]
+                    "the lane folds the whole run alone"
+
+                Expect.equal
+                    (folded.Section.Rows |> List.map (fun (row, t) -> row, t.Median, t.Runs))
+                    [ "Platform.Build", 40., 1 ]
+                    "and so does the row"
+
+            testCase "the gate journals the subset and shard its command line asks for, and the report keeps them apart"
+            <| fun () ->
+                let journalled argv =
+                    let _, run, _ =
+                        journalledRunOf (Array.append [| "VerifyAll" |] argv) DateTimeOffset.UtcNow [] (fun () -> 0)
+
+                    run
+
+                let whole = journalled [||]
+                let subset = journalled [| "--subset"; "platform" |]
+                let shard = journalled [| "--subset"; "platform"; "--shard"; "1/3" |]
+
+                Expect.equal
+                    ([ whole; subset; shard; journalled [| "--subset"; " " |] ] |> List.map _.Part)
+                    [
+                        None
+                        Some { Subset = "platform"; Shard = None }
+                        Some {
+                            Subset = "platform"
+                            Shard = Some "1/3"
+                        }
+                        None
+                    ]
+                    "each line says what part of its lane ran, and a blank subset is the whole lane"
+
+                let report = Runs.report DateTimeOffset.UtcNow None [ whole; subset; shard ]
+
+                for label in
+                    [
+                        whole.Lane
+                        whole.Lane + " (subset platform)"
+                        whole.Lane + " (subset platform, shard 1/3)"
+                    ] do
+                    Expect.exists
+                        report
+                        (fun l -> l.StartsWith("  " + label) && l.Contains " 1 run(s), 1 green")
+                        (sprintf "%s is a lane of its own" label)
+
+            testCase "a leg journalled under a renamed row's old name folds under its current name"
+            <| fun () ->
+                let run (at: string) (name: string) (seconds: float) =
+                    sprintf
+                        """{"at":"%s","target":"VerifyAll","lane":"full","admission":"acquired","waitedSeconds":0,"elapsedSeconds":1500,"exit":0,"machine":"BUILDER-1","legs":[{"name":"%s","verdict":"pass","seconds":%g}]}"""
+                        at
+                        name
+                        seconds
+
+                let journal =
+                    String.concat "\n" [
+                        run "2026-10-26T09:00:00Z" "Build" 40.
+                        run "2026-10-27T09:00:00Z" "Platform.Build" 50.
+                    ]
+
+                let folded = foldOn "BUILDER-1" [ "Platform.Build" ] journal
+
+                Expect.equal
+                    folded.Section.Rows
+                    [
+                        "Platform.Build",
+                        {
+                            GateManifest.RowTiming.Median = 45.
+                            Runs = 2
+                        }
+                    ]
+                    "both runs count under the current name, and the old name is no row"
+
+            testCase "a record section holding a renamed row's old name reads it under the current name"
+            <| fun () ->
+                let section rows : GateManifest.TimingsSection = {
+                    Since = DateTimeOffset.Parse "2026-10-20T11:00:00Z"
+                    Until = DateTimeOffset.Parse "2026-10-27T11:00:00Z"
+                    Runs = 2
+                    Lanes = []
+                    Rows = rows
+                    FoldedAt = None
+                }
+
+                let reread rows =
+                    match
+                        GateManifest.parseTimings (
+                            GateManifest.renderTimings {
+                                Sections = [ "ce057696", section rows ]
+                            }
+                        )
+                    with
+                    | Ok t -> (snd t.Sections.Head).Rows |> List.sortBy fst
+                    | Error why -> failtestf "the record does not read back: %s" why
+
+                let timing median : GateManifest.RowTiming = { Median = median; Runs = 2 }
+
+                Expect.equal
+                    (reread [ "Build", timing 40.; "Platform", timing 900. ])
+                    [ "Platform", timing 900.; "Platform.Build", timing 40. ]
+                    "the old name reads as the current one"
+
+                Expect.equal
+                    (reread [ "Build", timing 40.; "Platform.Build", timing 50. ])
+                    [ "Platform.Build", timing 50. ]
+                    "where both are held, the current name's figure is kept"
         ]
 
         testList "the wall clock beside the body" [
@@ -1100,7 +1236,7 @@ let tests =
             testCase "a journal mixing old and new lines folds to one section, whatever the order of its lines"
             <| fun () ->
                 let foldOf (text: string) =
-                    let f = foldOn "BUILDER-1" [ "Build"; "Platform" ] text
+                    let f = foldOn "BUILDER-1" [ "Platform.Build"; "Platform" ] text
                     GateManifest.recordFold None f.Label f.Section (Some commit)
 
                 let folded = foldOf mixedJournal
@@ -1198,7 +1334,7 @@ let tests =
                         expected
                         (sprintf "%s is gated exactly when it is a Body reading the tree for over a minute" row.Name)
 
-                Expect.isTrue (Set.contains "VerifyFable" gatedTargets) "the Fable row's seed admits it"
+                Expect.isTrue (Set.contains "VerifyClientTier" gatedTargets) "the ClientTier row's seed admits it"
 
                 Expect.equal
                     (requestedTarget [| "VerifyAll" |])

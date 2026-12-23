@@ -19,7 +19,7 @@ ToolUp.Remoting began as a fork of Zaid Ajaj's Fable.Remoting (MIT). The client'
 
 `0.x.y` while the public surface is unstable. Per the SemVer-on-`0.x` policy: minor bumps may include breaking changes, patch bumps are non-breaking. `1.0.0` is declared once the surface is judged stable.
 
-- **A change that rides or advances `<Version>` appends ONE line to [`DRAFT-NOTES.md`](DRAFT-NOTES.md), never to `Directory.Build.props` (Phase 1210).** Every project imports the props, so any edit to them forces the full test lane.
+- **A change that rides or advances `<Version>` adds ONE file, `release-notes/<phase>.md`, holding one line ([the format](release-notes/README.md)); never a line in `DRAFT-NOTES.md`, whose list is closed, or in `Directory.Build.props`.** Every project imports the props, so any edit to them forces the full test lane.
 - **The bump is checked against the diff, not trusted (Phase 260).** `dotnet run --project Build.fsproj -- VerifySemVerBump` FAILS a version group whose declared version implies a smaller bump than its own packages moved by (`--propose` reports without failing). It runs at release from `publish-nuget.yml`.
 - **Release candidates exist ONLY for majors from 1.0 on (Phase 263),** as a tag `vX.0.0-rc.N`; a major is promoted only from a candidate that has served its soak window with no BREAKING surface change since (`dotnet run --project Build.fsproj -- VerifyRcPromotion` before tagging). **The scorecard is rendered on demand, never committed** (`dotnet run --project Build.fsproj -- V1Readiness`).
 - **Version groups: the core is one lockstep line; each companion family has its own.** [`version-groups.json`](version-groups.json) puts every packable project on exactly one group; `GenerateSdkManifest` renders it, and `SdkManifestTests` fails on a project in no group or in two.
@@ -150,7 +150,7 @@ This rule retires when the upstream packages ship nullness annotations.
 
 ## Type erasure boundaries
 
-Type erasure (`box`/`unbox`) is contained in these sanctioned boundaries inside forge: (1) `ClientModule.register`; (2) `DataTypeDisplay.RenderSummary`, closed by Phase 817; (3) narrative `Component` block renderers; (4) `GridApiRegistry`; (5) `EntityStore` registrations; (6) `AuthUIProvider` handler dispatch; (7) `IDataMigrator.Migrate`; (8) `RemoteStream.subscribe`; (9) `ErasedCodec`; (10) `GeneratedDispatchRegistry`; (11) `GeneratedProxies`; (12) the job dispatcher's boxed statuses and the `LongRunning` bridges.
+Type erasure (`box`/`unbox`) is contained in these sanctioned boundaries inside forge: (1) the runtime's child erasure behind `ClientModule.register` (`Fuaran.MVU`'s `ChildBody.erase`, which `register` calls inline and which holds the only cast); (2) `DataTypeDisplay.RenderSummary`, closed by Phase 817; (3) narrative `Component` block renderers; (4) `GridApiRegistry`; (5) `EntityStore` registrations; (6) `AuthUIProvider` handler dispatch; (7) `IDataMigrator.Migrate`; (8) `RemoteStream.subscribe`; (9) `ErasedCodec`; (10) `GeneratedDispatchRegistry`; (11) `GeneratedProxies`; (12) the job dispatcher's boxed statuses and the `LongRunning` bridges.
 
 Fable/JS interop boxing (React dependency arrays, `isNull (box x)` probes, erased-type coercions in the AG Grid bindings) and `HttpContext.Items` stamps are idiomatic interop, not domain erasure, and don't count against this list. Module code outside these boundaries never sees type erasure.
 
@@ -160,9 +160,9 @@ _Full text, with why each boundary is symmetric: [Type erasure boundaries](docs/
 
 ```bash
 dotnet build ToolUp.Forge.sln                                         # full build
-dotnet run --project Build.fsproj -- VerifyAll                        # every Expecto pack, then the legs
+dotnet run --project Build.fsproj -- VerifyAll                        # every Expecto pack and every leg
 dotnet run --project src/ToolUp.Forms.Tests/ToolUp.Forms.Tests.fsproj # one pack, while iterating
-dotnet run --project Build.fsproj -- VerifyFable                      # the client-tier Fable harness
+dotnet run --project Build.fsproj -- VerifyClientTier                 # the client-tier Fable harness
 dotnet run --project Build.fsproj -- Pack                             # nupkgs to ../local-nuget-feed
 dotnet run -- Format                                                  # fantomas
 ```
@@ -194,21 +194,26 @@ The lanes, what each runs and what each costs: [`docs/platform/testing-conventio
 <!-- gate-manifest:ci-table:begin -->
 | Job | Rows of the gate manifest it runs | Reads | Gates? |
 |---|---|---|---|
+| `gate-check` | — (CI-only: skips re-running on push to main when a green branch run already covered the exact git tree; no driver target) | — | yes |
 | `spdx-headers` | — (CI-only: a shell lint over the Fable-packed sources' headers; no driver target) | — | yes |
 | `fantomas` | — (CI-only: the formatter's own `--check`, which `verify.ps1` also runs) | — | yes |
 | `dco` | — (CI-only: a commit-message lint; PR only, since direct-to-main is this repo's integration path) | — | PR only |
-| `fable-wire-smoke` | WireTests, WireFable | Tree, Node | yes |
-| `ai-wire-conformance` | WireConformance, WireConformanceFable | Tree, Node | yes |
-| `verify-all` | 61 rows, every `Local` row of the full lane: Platform, Platform.Remoting, Platform.Infra, Platform.Config, Platform.Scope, Platform.Jobs, Platform.Audit, Platform.PublicApi, Forms, Scheduling, AIProviders, Stripe, Build, RemotingAnalyzers, Cli, Voice, AICookbooks, Algorithms, AlgorithmProviders, CloudParity, ArtefactSigning, ReportingDocx, ReportingXlsx, DataSources, OpenXml, OpenXmlSpreadsheet, AssetStore, SvgRasterizerSkia, Reporting, Offline, CompanionsIsolation, AIEvaluation, TriageCalibration, Tabular, Classification, DataSubject, ReportingHtmlPdf, Webhooks, JobSchedulers, NotificationChannels, AuditSinks, Storage, Secrets, EmbeddingProviders, EntityStores, TimeSeriesStores, FeatureFlagProviders, Media, GateReconcile, Fable, Samples, Analyzers, ScopeLiterals, ServiceConfigFold, NavRoleFinding, FuaranCoResolution, FuaranCoBuild, FuaranReferences, MergeDrivers, SourceCitations, UploadResults | Tree, Git, Docker, Network, Browser, Node, 108 env var(s) | yes |
-| `coverage-map` | — (CI-only: commits the coverage map `verify-all` records on the weekly schedule; no driver target) | — | schedule only; never a check |
-| `cloud-parity` | CloudParity | Tree, Docker, 8 env var(s) | yes |
-| `fable-tier` | Fable | Tree, Node | yes |
+| `fable-wire-smoke` | AI.Wire, AI.Wire.Fable | Tree, Node | yes |
+| `ai-wire-conformance` | AI.Wire.Conformance, AI.Wire.Conformance.Fable | Tree, Node | yes |
+| `verify-platform` | 1 row(s) (`VerifyAll --subset platform`, one matrix leg per shard of 3): Platform | Tree, Git, Docker, 16 env var(s) | yes |
+| `verify-packs` | 77 row(s) (`VerifyAll --subset packs`): Platform.Remoting, Platform.Infra, Platform.Config, Platform.Scope, Platform.Jobs, Platform.Audit, Platform.PublicApi, Forms, Scheduling, AIProviders, Stripe, Platform.Build, Remoting.Analyzers, Cli, Voice, AICookbooks, Algorithms, AlgorithmProviders, Cloud.Parity, ArtefactSigning, Reporting.Docx, Reporting.Xlsx, DataSources, OpenXml, OpenXml.Spreadsheet, AssetStore, OpenXml.SvgRasterizer.Skia, Reporting, Offline, Companions.Isolation, AI.Evaluation, TriageCalibration, Tabular, Platform.Classification, Platform.DataSubject, Reporting.HtmlPdf, Webhooks, JobSchedulers, NotificationChannels, AuditSinks, Storage, Secrets, EmbeddingProviders, EntityStores, TimeSeriesStores, FeatureFlagProviders, Media, KnowledgeStores.Postgres, Hosts, ContainerSchedulers, Experiments, Workflow, Metrics, Observability, TelemetrySinks, ShareTokenStoreDecorators, RateLimit, ContentScanners, OcrProviders, IngestionQueues, EmbeddingCaches, ModelProviders, VectorStores, SparseIndices, FactStores, AuthProviders, GateReconcile, Analyzers, ScopeLiterals, ServiceConfigFold, DeprecatedNavGroupFallback, FuaranOneVersionPerFamily, FuaranRuntimeBinding, MergeDrivers, SourceCitations, BlobResultsChecked, RawControlBytes | Tree, Git, Docker, Network, Browser, 111 env var(s) | yes |
+| `verify-samples` | 1 row(s) (`VerifyAll --subset samples`): Samples | Tree, Node | yes |
+| `verify-cobuild` | 2 row(s) (`VerifyAll --subset cobuild`): ClientTier, FuaranPublishedConsumerBuild | Tree, Node, Network | yes |
+| `verify-all` | — (CI-only: aggregates the parallel verify-platform, verify-packs, verify-samples and verify-cobuild jobs under one required status check) | — | yes |
+| `coverage-map` | — (CI-only: commits the coverage map `verify-platform` records on the weekly schedule; no driver target) | — | schedule only; never a check |
+| `cloud-parity` | Cloud.Parity | Tree, Docker, 8 env var(s) | yes |
+| `fable-tier` | ClientTier | Tree, Node | yes |
 | `doc-snippets` | DocSnippets | Tree | yes |
-| `source-citations` | SourceCitations, UploadResults | Tree | yes |
+| `source-citations` | SourceCitations, BlobResultsChecked, RawControlBytes | Tree | yes |
 | `templates` | Templates, PackagedModuleTemplate, DataPlatformTemplate | Tree, Network, Node | yes |
 | `browser-smoke` | BrowserSmoke | Tree, Node, Browser, 1 env var(s) | yes |
 | `perf-budget` | PerfBudget | Tree, Node | runs; not yet a required check |
-| `postgres-live` | Platform, Cli | Tree, Git, Docker, 22 env var(s) | runs; not yet a required check |
+| `postgres-live` | Cli, KnowledgeStores.Postgres, VectorStores, SparseIndices, FactStores | Tree, 7 env var(s) | runs; not yet a required check |
 <!-- gate-manifest:ci-table:end -->
 
 **A new gate is a row.** Every list of what the gate runs (`BuildConfig.TestPacks`, the pure-lane set, CI's `EXPECTED_PACKS`, this table, `VerifyGate`'s gated targets) is a render of `GateManifest.rows`. `dotnet run -- Gate --run <row>` runs one row on its own.
@@ -219,7 +224,7 @@ The lanes, what each runs and what each costs: [`docs/platform/testing-conventio
 
 ### Phase citations in source comments
 
-New code cites no phase in a source comment: the phase's recorded outcome is the record of why a thing exists, and a number in a comment goes stale the first time the thing is reshaped. An existing phase-history comment is removed from any file a change touches (the tidy rule).
+New code cites no phase in a source comment: the phase's recorded outcome is the record of why a thing exists, and a number in a comment goes stale the first time the thing is reshaped. An existing phase-history comment is removed when a change edits the code it describes; the other comments in the file are left for the change that reaches them.
 
 ### Fast iteration
 

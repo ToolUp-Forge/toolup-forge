@@ -1,5 +1,7 @@
 # Migration — certificate issuance transparency (Phase 685)
 
+> **Valid as of SDK 0.20.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive. The read side (inclusion check, enumeration) is net-new and opt-in — nothing reads a log unless you build one. The write side is on by default *for deployments that issue certificates*: `FactsCompose.withFactStore` now composes an issuer that appends one identifier-only audit row per issuance. A deployment that never issues records nothing, and offline verification is byte-for-byte what it was. **No consumer action is required to upgrade.**
 
 ## Why

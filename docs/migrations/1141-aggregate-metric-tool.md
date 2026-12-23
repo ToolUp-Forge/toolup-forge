@@ -1,5 +1,7 @@
 # `aggregate_metric`, and the fact tools' results in the answer gate's scope
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Core, ToolUp.Facts.Server, ToolUp.AI.Core and ToolUp.AI.Server 0.38.0. Two records gain a
 field, which breaks a full record literal of either; everything else is additive.
 

@@ -164,7 +164,7 @@ fabricated inactive user would claim a tombstone this provider does not keep.
 
 ## Conformance
 
-`ToolUp.Platform.Tests` carries a fixture pack replaying recorded Entra and Okta
+`ToolUp.AuthProviders.Tests` carries a fixture pack replaying recorded Entra and Okta
 provisioning sequences — create user, assign group, change role, deactivate — against
 an in-memory `ITeamStore`, asserting the resulting membership state and the audit
 trail. No live IdP is needed, and the pack runs under `VerifyAll`.

@@ -1,9 +1,9 @@
-#Requires -Version 7.0
+﻿#Requires -Version 7.0
 <#
 .SYNOPSIS
     The whole proof leg for every model under proofs/ — the remoting
     decoder algebra, the disclosure fold, the tool gate, the model-input
-    admissibility and the taint flow.
+    admissibility, the taint flow and the retrieval algebra.
 
 .DESCRIPTION
     Self-contained and runnable from the repository root:
@@ -12,7 +12,7 @@
 
     Seven steps, in this order, each refusing rather than warning. Step 2
     runs once PER MODULE in `$modules` below; steps 3–5 run once over the
-    WHOLE PROGRAM the five modules form; step 6 builds the projects every
+    WHOLE PROGRAM the six modules form; step 6 builds the projects every
     extraction compiles into; step 7 runs the differential hosts.
 
       1. Resolve the pinned F* release named in `fstar-pin.json` — an
@@ -23,14 +23,14 @@
       2. CHECK each module on it, with `--report_assumes error` so an
          `assume` or an `admit` fails the leg rather than quietly
          weakening a theorem.
-      3. EXTRACT the five modules to F# in ONE run of Custard's F#
+      3. EXTRACT the six modules to F# in ONE run of Custard's F#
          backend (`--codegen FSharp --custard_split`), from
          the cache step 2 populated. Custard is a whole-program
          compiler: every module is a root (`--custard_entry_module`),
          and `--custard_split` writes one F# module per F* module under
          its own name, so the hosts bind each model by its module name. The run writes the modules, the support library
          `FStarCustard.fs` and a project `Custard.fsproj` listing them
-         in compile order. Before this backend the eight first-order models
+         in compile order. Before this backend the first-order models
          went through the legacy `--codegen FSharp` printer and a layout
          normaliser; the release this leg pins carries neither the
          printer nor the `--extract` option, so there is no second route
@@ -42,7 +42,7 @@
          a committed extraction with an incomplete match fails the build
          by name rather than compiling with the check off.
       5. BYTE-DIFF every generated file against its committed copy under
-         `oracle/custard/` — the five modules, the support library and
+         `oracle/custard/` — the six modules, the support library and
          the project. A file on one side with no
          counterpart on the other fails too: a model that came to reach
          a ulib definition would make Custard write a tenth module, and
@@ -157,13 +157,19 @@ $modules = @(
         Name         = "ModelInput"
         Source       = "ModelInput.fst"
         HostList     = "ToolUp.Platform.Tests.Phase 792 - the proved model input as oracle"
-        HostSubject  = "a 250-subject seeded population and a leaky store"
+        HostSubject  = "mixed 250-item (Fact + Chunk) populations and a leaky store"
     }
     @{
         Name         = "TaintFlow"
         Source       = "TaintFlow.fst"
         HostList     = "ToolUp.Platform.Tests.Phase 795 - the proved taint flow as oracle"
         HostSubject  = "the two-party fixtures and the generated pipelines"
+    }
+    @{
+        Name         = "RetrievalAlgebra"
+        Source       = "RetrievalAlgebra.fst"
+        HostList     = "ToolUp.Platform.Tests.RetrievalAlgebra - the proved retrieval algebra as oracle"
+        HostSubject  = "evaluation fixtures and adversarial multi-collection pools"
     }
 )
 
@@ -232,7 +238,7 @@ function Fail {
 
 # What a prover says it is, read out of its own `--version` text: the
 # release label and the commit it was built from. The pin is compared on
-# BOTH (Phase 955), because the commit is the identity the pin records
+# BOTH, because the commit is the identity the pin records
 # and a version string alone is only a label for it.
 function Get-ProverIdentity {
     param([string] $Exe)
@@ -286,7 +292,7 @@ else {
     $home_ = Join-Path $PSScriptRoot ".fstar"
     $candidate = Join-Path $home_ $platform.bin
 
-    # A previous download is reused only if it IS the pin (Phase 955).
+    # A previous download is reused only if it IS the pin.
     # This branch is the one that resolves the pin, so a directory left
     # by an OLDER pin must not answer for the new one: before this check
     # a checkout that had run the leg once kept running the release it
@@ -342,7 +348,7 @@ else {
 }
 
 # What RAN, as the prover names itself — the closing line prints this and
-# not the pin (Phase 955). `-FStarHome` and `$env:FSTAR_HOME` both supply
+# not the pin. `-FStarHome` and `$env:FSTAR_HOME` both supply
 # a prover the pin did not choose, and a closing line that printed the
 # pinned version over such a run said the leg was green on a release it
 # had not touched.
@@ -420,10 +426,10 @@ foreach ($name in $generatedNames) {
 
 Write-Step "4/7  Dropping FS0025 from each module's #nowarn line"
 
-# Custard's ONE edit (Phase 1037). Its backend heads every module it
+# Custard's ONE edit. Its backend heads every module it
 # writes with a `#nowarn` line that names FS0025, which would switch the
 # incomplete-match rule off for the whole file — exactly the file-scoped
-# suppression the Phase 624 gate pins at zero, and since 1037 the oracle
+# suppression the incomplete-match gate pins at zero, and the oracle
 # is under that gate (`oracle/Directory.Build.props` states FS0025 as an
 # error). The token is removed and nothing else: the line keeps every
 # other id Custard names, the layout is untouched (step 6 still builds
@@ -433,7 +439,7 @@ Write-Step "4/7  Dropping FS0025 from each module's #nowarn line"
 # left behind is refused here rather than byte-held below. A match F*
 # left incomplete because it erased the refinement that made it total is
 # therefore the MODEL's to complete, by a respelling that changes no
-# theorem — the decoder's `item_at` is the one instance so far (Phase 957).
+# theorem — the decoder's `item_at` is the one instance so far.
 foreach ($module in $modules) {
     $fresh = Join-Path $custardDir "$($module.Name).fs"
 
@@ -459,7 +465,7 @@ $committedFiles = @(Get-ChildItem (Join-Path $PSScriptRoot $committedDir) -File 
 $freshFiles = @(Get-ChildItem $custardDir -File | ForEach-Object { $_.Name } | Sort-Object)
 
 foreach ($name in $freshFiles) {
-    if ($committedFiles -notcontains $name) { Fail "Custard wrote $name, which has no committed copy under $committedDir/. If a model now reaches a definition outside the five modules, say so in the README and commit the file:  Copy-Item '$(Join-Path $custardDir $name)' '$(Join-Path $PSScriptRoot $committedDir)/'" }
+    if ($committedFiles -notcontains $name) { Fail "Custard wrote $name, which has no committed copy under $committedDir/. If a model now reaches a definition outside the six modules, say so in the README and commit the file:  Copy-Item '$(Join-Path $custardDir $name)' '$(Join-Path $PSScriptRoot $committedDir)/'" }
 }
 
 foreach ($name in $committedFiles) {
@@ -507,7 +513,7 @@ Write-Step "6/7  Building the generated project as generated, then the .NET orac
 # with nothing of this repository's added — the one thing taken away is
 # the FS0025 token step 4 drops, and the project inherits
 # `oracle/Directory.Build.props`, so it builds under the incomplete-match
-# rule (Phase 1037). This is the build that says the project a reader
+# rule. This is the build that says the project a reader
 # would get from the extractor alone stands on .NET 10.
 & dotnet build (Join-Path $PSScriptRoot "$committedDir/$generatedProject") --nologo -v q
 if ($LASTEXITCODE -ne 0) { Fail "the project Custard generated does not build as generated (exit $LASTEXITCODE)." }
@@ -541,11 +547,12 @@ else {
     Write-Step "7/7  Running the differential hosts"
     $registry = Get-Content (Join-Path $repoRoot "proofs.json") -Raw | ConvertFrom-Json
 
-    # Phase 1194 split the Platform family into packs, so a family's host
-    # file is compiled by whichever pack claims it: the Phase 787 oracle
+    # The Platform family is split into packs, so a family's host
+    # file is compiled by whichever pack claims it: the remoting decoder oracle
     # is in ToolUp.Platform.Tests.Remoting, the tool gate's stays in
     # ToolUp.Platform.Tests. The pack is read from the project that
-    # compiles the host file proofs.json records (`evidence.host`), and
+    # compiles the host file proofs.json records (`evidence.host`): the
+    # one that names it, else the wildcard pack whose folder holds it, and
     # its Expecto root is read from its own listing, so a later move
     # needs no edit here. Each pack is built and listed once.
     $packProjects = Get-ChildItem (Join-Path $repoRoot "src") -Directory -Filter "ToolUp.Platform.Tests*" |
@@ -558,8 +565,14 @@ else {
             if ($LASTEXITCODE -ne 0) { Fail "$($Project.BaseName) did not build (exit $LASTEXITCODE)." }
             $dll = Join-Path $Project.DirectoryName "bin/Debug/net10.0/$($Project.BaseName).dll"
             if (-not (Test-Path $dll)) { Fail "no test assembly at $dll." }
-            $names = (& dotnet $dll --list-tests 2>&1 | ForEach-Object { [regex]::Replace("$_", "\x1b\[[0-9;]*[A-Za-z]", "") }) |
-                Where-Object { $_ -match '^N ' } | ForEach-Object { $_.Substring(2) }
+            # Expecto marks each name (`N ` runs, `P ` is pending) only when
+            # the pack holds a pending or focused test. A pack with neither
+            # prints bare names, which all begin with the family's root.
+            $lines = @(& dotnet $dll --list-tests 2>&1 | ForEach-Object { [regex]::Replace("$_", "\x1b\[[0-9;]*[A-Za-z]", "") })
+            $names = $lines | Where-Object { $_ -cmatch '^N ' } | ForEach-Object { $_.Substring(2) }
+            if (-not $names -and -not ($lines | Where-Object { $_ -cmatch '^[PF] ' })) {
+                $names = $lines | Where-Object { $_.StartsWith("ToolUp.Platform.Tests.") }
+            }
             if (-not $names) { Fail "could not list $($Project.BaseName)'s tests; the registry floor has nothing to check against." }
             $listings[$Project.FullName] = @{ Dll = $dll; Names = @($names) }
         }
@@ -576,6 +589,19 @@ else {
             $text = Get-Content $_.FullName -Raw
             @($hostFiles | Where-Object { $text -match ('<Compile Include="[^"]*[\\/]' + [regex]::Escape($_) + '"') }).Count -gt 0
         } | Select-Object -First 1
+        # A pack that finds its sources by a wildcard names no file. It
+        # compiles the host only when no pack names it and the file is
+        # under that pack's own folder.
+        if (-not $project) {
+            $project = $packProjects | Where-Object {
+                $dir = $_.DirectoryName
+                ((Get-Content $_.FullName -Raw) -match '<Compile Include="[^"]*\*') -and
+                @($hostFiles | Where-Object {
+                    Get-ChildItem $dir -Recurse -File -Filter $_ |
+                        Where-Object { $_.FullName.Substring($dir.Length) -notmatch '[\\/](bin|obj)[\\/]' }
+                }).Count -gt 0
+            } | Select-Object -First 1
+        }
         if (-not $project) { Fail "no pack under src/ToolUp.Platform.Tests* compiles $($hostFiles -join ' or '), the host proofs.json records under `"$($module.HostList)`"." }
         $listing = Get-PackListing $project
         $dll = $listing.Dll

@@ -74,7 +74,7 @@
     <Compile Include="src\ToolUp.Platform.Tests\Contracts\SurfaceDiff.fs" Link="SurfaceDiff.fs" />
     <Compile Include="SemVerBump.fs" />
     <!-- The three documentation gates behind the VerifyDocSnippets,
-         VerifySourceCitations and VerifyUploadResults targets. FAKE-free and
+         VerifySourceCitations and VerifyBlobResultsChecked targets. FAKE-free and
          source-linked into ToolUp.Platform.Build.Tests (DocGatesTests.fs), so
          the targets and their go-red proofs run one implementation. After
          SurfaceDiff.fs, whose parse is how it reads the api-baselines. -->
@@ -156,18 +156,18 @@
     <Compile Include="SampleGate.fs" />
     <!-- The Fuaran co-resolution rule: this repository's Fuaran substrate
          floors against the newest published Fuaran.UI release's, behind the
-         VerifyFuaranCoResolution / RefreshFuaranUiFloors / VerifyFuaranCoBuild
+         VerifyFuaranOneVersionPerFamily / RefreshFuaranUiFloors / VerifyFuaranPublishedConsumerBuild
          targets in Build.fs. BCL-only and source-linked into
          ToolUp.Platform.Build.Tests, so the gate and its go-red proofs run one
          implementation. -->
-    <Compile Include="FuaranCoResolution.fs" />
-    <!-- The Fuaran reference scan behind VerifyFuaranReferences: every Fuaran
+    <Compile Include="FuaranOneVersionPerFamily.fs" />
+    <!-- The Fuaran reference scan behind VerifyFuaranRuntimeBinding: every Fuaran
          reference a resolved Fuaran package makes, bound against the resolved
          Fuaran assemblies. BCL-only and source-linked into
          ToolUp.Platform.Build.Tests, like the file above. -->
-    <Compile Include="FuaranReferenceScan.fs" />
+    <Compile Include="FuaranRuntimeBinding.fs" />
     <Compile Include="src\ToolUp.Platform.Testing\Testing\TempDir.fs" Link="TempDir.fs" />
-    <Compile Include="NavRoleFinding.fs" />
+    <Compile Include="DeprecatedNavGroupFallback.fs" />
     <Compile Include="Build.fs" />
   </ItemGroup>
   <ItemGroup>

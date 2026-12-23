@@ -1,5 +1,7 @@
 # Migration — Phase 6d.A: webhook signing secrets encrypted at rest
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status.** Backward-compatible on read (GP 11); one operational step for a deployment that
 has served webhooks before this version. A pre-6d.A subscription blob persisted the signing
 secret in **cleartext**; from this version the secret lives in `ISecretStore` (encrypted at

@@ -1,5 +1,7 @@
 # Phase 728 — the model-execution compose leg (`IModelRegistry` registration)
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `IModelRegistry` can now be composed. Until this phase no SDK compose path
 registered one, so a deployment that mounted `ModelExecutionApi` had to hand-register the registry
 and learned that from a `SubstrateDisabled "model registry"` refusal on its **first request** — the

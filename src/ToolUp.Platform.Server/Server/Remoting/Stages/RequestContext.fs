@@ -114,8 +114,9 @@ type internal Mount = {
     SchemaVersion: int
     Json: JsonSerializerBackend
     Logger: (string -> unit) option
-    /// The error envelope the composed `ErrorHandler` makes of a fault.
-    Fail: exn -> RouteInfo<HttpContext> -> obj
+    /// The status and error envelope the composed `ErrorHandler` makes of a
+    /// fault: 500, unless the handler answered a refusal (`Errors.refusal`).
+    Fail: exn -> RouteInfo<HttpContext> -> int * obj
     Telemetry: IRemotingTelemetry option
     TelemetryGate: (unit -> bool) option
     Resolver: (HttpContext -> Async<IAuthContext>) option
@@ -194,15 +195,19 @@ module internal Mount =
             Response.Text("text/plain; charset=utf-8", schema.ToJsonString())
         | _ -> Response.Halt
 
-    let private fail (options: RemotingOptions<HttpContext, 'impl>) (ex: exn) (route: RouteInfo<HttpContext>) : obj =
+    let private fail
+        (options: RemotingOptions<HttpContext, 'impl>)
+        (ex: exn)
+        (route: RouteInfo<HttpContext>)
+        : int * obj =
         match options.ErrorHandler with
-        | None -> box (Errors.unhandled route.methodName)
+        | None -> 500, box (Errors.unhandled route.methodName)
         | Some handler ->
             match handler ex route with
-            | ErrorResult.Ignore -> box (Errors.ignored route.methodName)
-            | ErrorResult.Propagate error -> box (Errors.propagated error)
+            | ErrorResult.Ignore -> 500, box (Errors.ignored route.methodName)
+            | ErrorResult.Propagate error -> Errors.propagatedWithStatus error
             | ErrorResult.PropagateCategorised(category, error) ->
-                box (Errors.categorisedWithSchema options.SchemaVersion category error)
+                500, box (Errors.categorisedWithSchema options.SchemaVersion category error)
 
     /// Mount a composition over its bound contract.
     let ofOptions (contract: ApiContract) (options: RemotingOptions<HttpContext, 'impl>) : Mount = {

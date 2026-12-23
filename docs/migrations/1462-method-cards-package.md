@@ -1,5 +1,7 @@
 # Migration — Phase 1462: the method card is the published `Fuaran.MethodCards` package's
 
+> **Valid as of SDK 0.45.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking. Forge's mirror of the card (`MethodCard` and its parts, in `ToolUp.Facts.Core`) is gone. The
 method registry, the method tools, the method profile, `ViewRegistry.card` and `PipelineCard.cardOf` take and build
 `Fuaran.MethodCards.Card`, the .NET reference implementation of the

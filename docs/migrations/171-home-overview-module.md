@@ -1,5 +1,7 @@
 # Phase 171 — optional Home / Overview landing module
 
+> **Valid as of SDK 0.6.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Forge commit:** `e9fff7b` (AI-side probe wired in the same commit; `ToolUp.AI.Server`)
 
 ## What changes

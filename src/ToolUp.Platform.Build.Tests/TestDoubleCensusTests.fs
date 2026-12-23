@@ -50,7 +50,6 @@ let private tempPathExceptions: Map<string, string> =
         "InProcess/ExtractorTests.fs", "a golden mismatch leaves its rendering on disk to be diffed, on purpose"
         "InProcess/LocalSecretFilePermissionsValidatorTests.fs", "a path that must not exist; nothing is created"
         "InProcess/MultiSiteTests.fs", "a content root that must not exist; nothing is created"
-        "InProcess/OcrProviderTests.fs", "a tessdata directory that must not exist; nothing is created"
         "InProcess/PublicApiApprovalTests.fs", "a project directory that must not exist; nothing is created"
         "InProcess/SecretStoreAtRestPostureValidatorTests.fs",
         "the store is built only to classify its at-rest posture; it never touches the directory"

@@ -1,5 +1,7 @@
 # BrandKit visual-snapshot + theming contract tests (Phase 197)
 
+> **Valid as of SDK 0.22.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `ToolUp.BrandKit` gains a golden-markup and theming-contract test pack. **No
 production source changed** — the package's emitted markup, class hooks and public surface are
 byte-for-byte what they were, and a deployment that never runs the test pack is unaffected (GP 13).
@@ -48,7 +50,7 @@ straight in. To regenerate the whole file instead:
 
 ```bash
 # from the repo root, after building the pack
-TOOLUP_APPROVE_BRANDKIT=1 dotnet src/ToolUp.Platform.Tests/bin/Debug/net10.0/ToolUp.Platform.Tests.dll \
+TOOLUP_APPROVE=brandkit dotnet src/ToolUp.Platform.Tests/bin/Debug/net10.0/ToolUp.Platform.Tests.dll \
     --filter "ToolUp.Platform.Tests.ToolUp.BrandKit"
 ```
 

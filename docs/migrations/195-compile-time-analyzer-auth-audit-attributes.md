@@ -1,5 +1,7 @@
 # Phase 195 — `ToolUp.Remoting.Analyzers` (compile-time auth/audit analyzer)
 
+> **Valid as of SDK 0.6.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A new, separate package — `ToolUp.Remoting.Analyzers` — ships an
 [FSharp.Analyzers.SDK](https://github.com/ionide/FSharp.Analyzers.SDK) analyzer that flags
 ToolUp.Remoting API-record methods missing their Phase 69d authorisation classification **at edit /

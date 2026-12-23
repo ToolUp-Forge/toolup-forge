@@ -1,5 +1,7 @@
 # Phase 69d.tail — Per-method authorization metadata, classifier default-on (consumer migration)
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `Api.make` now arms the dispatcher's startup classifier for **every** F# record API type: each record method must carry exactly one honest classification — `[<RequiresRole "...">]`, `[<RequiresClaim "...">]`, `[<TenantScoped>]`, `[<AllowAnonymous>]`, or `[<PublicEndpoint>]` — or the server **refuses to start** with a diagnostic naming the record and the unclassified field(s). Pre-0.5.0 the resolver was only composed when the record already carried at least one attribute, which silently skipped enforcement for entirely unannotated records — the exact "module author forgot the guard" defect class this phase closes. Authorization moves from handler-internal "remember to guard" to dispatcher-enforced refuse-to-start (GP 4 structural enforcement).
 
 **Scope.** Server-side enforcement only; no wire change (denials use the existing `ErrorCategory.Auth` envelope). Every forge SDK API record ships annotated, so SDK-mounted routes need nothing from you.

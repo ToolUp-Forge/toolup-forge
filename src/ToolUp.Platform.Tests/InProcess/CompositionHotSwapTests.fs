@@ -56,7 +56,7 @@ let tests =
 
             let outcome =
                 CompositionHotSwap.swap
-                    EnabledHotSwap
+                    FeatureMode.Enabled
                     CompositionHotSwap.noEmit
                     order
                     registry
@@ -88,7 +88,7 @@ let tests =
 
             let outcome =
                 CompositionHotSwap.swap
-                    EnabledHotSwap
+                    FeatureMode.Enabled
                     CompositionHotSwap.noEmit
                     order
                     registry
@@ -117,7 +117,7 @@ let tests =
 
             let outcome =
                 CompositionHotSwap.swap
-                    EnabledHotSwap
+                    FeatureMode.Enabled
                     CompositionHotSwap.noEmit
                     order
                     registry
@@ -145,7 +145,7 @@ let tests =
 
             let outcome =
                 CompositionHotSwap.swap
-                    EnabledHotSwap
+                    FeatureMode.Enabled
                     CompositionHotSwap.noEmit
                     cyclic
                     registry
@@ -167,7 +167,7 @@ let tests =
 
             let outcome =
                 CompositionHotSwap.swap
-                    NoHotSwap
+                    FeatureMode.Disabled
                     CompositionHotSwap.noEmit
                     order
                     registry
@@ -193,7 +193,7 @@ let tests =
             let events = System.Collections.Generic.List<HotSwapEvent>()
 
             let outcome =
-                CompositionHotSwap.swap EnabledHotSwap events.Add order registry init dispose targetId (mk "new")
+                CompositionHotSwap.swap FeatureMode.Enabled events.Add order registry init dispose targetId (mk "new")
 
             Expect.equal events.Count 1 "exactly one event emitted"
             Expect.equal events[0].Component targetId "the event is keyed by the target ComponentId"

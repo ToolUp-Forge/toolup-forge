@@ -6,23 +6,17 @@ namespace ToolUp.RAG.StaticCorpus
 open System
 open System.Text
 open System.Text.RegularExpressions
-open Markdig
-open Markdig.Syntax
-open ToolUp.Platform.Audit
+open ToolUp.RAG.Chunking
 
 // ─── Markdown-aware chunker (build-time) ─────────────────────────
 //
-// Parses a Markdown document with Markdig and splits it into retrievable
-// chunks on H2/H3 heading boundaries. Each chunk carries its full ancestor
-// heading chain (`HeadingPath`, e.g. `["# Title"; "## Section"; "### Sub"]`)
-// so a retrieved chunk always carries its section context. A section whose
-// body exceeds `MaxChunkChars` is split on block (paragraph / code-fence)
-// boundaries — a fenced code block is a single block, so it is never split
-// mid-fence. Each split replays the same `HeadingPath`.
-//
-// Pure function (`chunk`): same input ⇒ same output, no I/O, no vendor type
-// on the boundary (Markdig stays internal). Chunk identity is by value:
-// `{source}:{heading-anchor}:{ordinal}` (GP 12 rule 1).
+// Delegates Markdown structure parsing (H1–H3 heading hierarchy, fenced code
+// blocks, and pipe tables) to the shared AST parser in `ToolUp.RAG.Chunking`.
+// Each emitted chunk carries its full ancestor heading chain (`HeadingPath`,
+// e.g. `["# Title"; "## Section"; "### Sub"]`). Sections exceeding
+// `MaxChunkChars` split on structural block boundaries, keeping code fences
+// intact and splitting oversized pipe tables on row boundaries with repeated
+// column headers.
 
 /// A chunk of source text with its heading context, produced by the
 /// chunker. The embedding is added later by the packer (which calls the
@@ -41,8 +35,7 @@ type RawChunk = {
 module Chunker =
 
     /// Default per-chunk character budget. A section body longer than this
-    /// is split on block boundaries (never mid-code-fence, never
-    /// mid-paragraph).
+    /// is split on structural block / table-row boundaries (never mid-code-fence).
     [<Literal>]
     let DefaultMaxChunkChars = 1500
 
@@ -57,20 +50,27 @@ module Chunker =
                 sb.Append ch |> ignore
             elif ch = ' ' || ch = '-' || ch = '_' then
                 sb.Append '-' |> ignore
-        // else: drop the character
 
         Regex.Replace(sb.ToString(), "-+", "-").Trim('-')
 
-    /// Strip the leading `#` markers + whitespace from a raw heading line
-    /// (`"## Tasks"` → `"Tasks"`).
-    let private headingText (rawHeadingLine: string) = rawHeadingLine.TrimStart('#').Trim()
+    let private expandOversizeTables (maxChunkChars: int) (markdown: string) (blocks: AstBlock list) : string list =
+        let budget = max 4 maxChunkChars
 
-    /// Split a section's block texts into sub-bodies each within
-    /// `maxChunkChars`, greedily grouping whole blocks. A single block
-    /// larger than the budget becomes its own sub-body (never split — this
-    /// is what keeps code fences and long paragraphs intact). Always yields
-    /// at least one sub-body when `blocks` is non-empty.
-    let private splitBlocks (maxChunkChars: int) (blocks: string list) : string list =
+        let tableConfig: ChunkingConfig = {
+            MaxTokens = max 1 (budget / 4)
+            OverlapTokens = 0
+            MinTokens = 1
+            Counter = defaultTokenCounter
+        }
+
+        blocks
+        |> List.collect (fun b ->
+            match b.Kind with
+            | AstBlockKind.Table when b.Text.Length > maxChunkChars ->
+                splitAstBlock tableConfig (Some markdown) b |> List.map fst
+            | _ -> [ b.Text ])
+
+    let private groupBlocks (maxChunkChars: int) (blocks: string list) : string list =
         let results = ResizeArray<string>()
         let current = ResizeArray<string>()
         let mutable currentLen = 0
@@ -82,7 +82,6 @@ module Chunker =
                 currentLen <- 0
 
         for b in blocks do
-            // +2 for the "\n\n" join separator between blocks.
             let addedLen = b.Length + (if current.Count > 0 then 2 else 0)
 
             if current.Count > 0 && currentLen + addedLen > maxChunkChars then
@@ -94,71 +93,34 @@ module Chunker =
         flush ()
         List.ofSeq results
 
-    /// Chunk a Markdown document. `source` is the logical source name (used
-    /// in chunk ids + `Source`); `maxChunkChars` is the per-chunk budget
-    /// (`DefaultMaxChunkChars` is the usual value); `markdown` is the raw
-    /// document text. Returns the chunks in document order.
+    /// Chunk a Markdown document over the shared `ToolUp.RAG.Chunking` AST parser.
+    /// `source` is the logical source name; `maxChunkChars` is the per-chunk
+    /// character budget; `markdown` is the raw document text.
     let chunk (source: string) (maxChunkChars: int) (markdown: string) : RawChunk list =
-        let doc = Markdown.Parse markdown
-
-        // Raw source slice for a block — preserves the original Markdown
-        // (fenced code blocks included) exactly, so nothing is re-rendered.
-        let rawOf (b: Block) =
-            let span = b.Span
-
-            if span.Start >= 0 && span.Length > 0 && span.End < markdown.Length + 1 then
-                markdown.Substring(span.Start, span.Length).TrimEnd()
-            else
-                ""
-
+        let sections = parseMarkdownAst 3 markdown
         let results = ResizeArray<RawChunk>()
-        // Heading path for levels 1–3 only (H4+ are body content), each entry
-        // the raw heading line ("## Tasks").
-        let mutable pathStack: (int * string) list = []
-        let bodyBlocks = ResizeArray<string>()
         let mutable ordinal = 0
 
-        let flush () =
-            if bodyBlocks.Count > 0 then
-                let headingPath = pathStack |> List.map snd
+        for section in sections do
+            let anchor =
+                match List.tryLast section.HeadingPath with
+                | Some cleanTitle -> slug cleanTitle
+                | None -> "_preamble"
 
-                let anchor =
-                    match List.tryLast pathStack with
-                    | Some(_, raw) -> slug (headingText raw)
-                    | None -> "_preamble"
+            let expandedBlocks = expandOversizeTables maxChunkChars markdown section.Blocks
+            let subBodies = groupBlocks maxChunkChars expandedBlocks
 
-                let subBodies = splitBlocks maxChunkChars (List.ofSeq bodyBlocks)
+            for body in subBodies do
+                let id = sprintf "%s:%s:%d" source anchor ordinal
 
-                for body in subBodies do
-                    let id = sprintf "%s:%s:%d" source anchor ordinal
+                results.Add {
+                    Id = id
+                    Source = source
+                    HeadingPath = section.RawHeadingPath
+                    Body = body
+                    Metadata = Map.ofList [ "anchor", anchor; "ordinal", string ordinal ]
+                }
 
-                    results.Add {
-                        Id = id
-                        Source = source
-                        HeadingPath = headingPath
-                        Body = body
-                        Metadata = Map.ofList [ "anchor", anchor; "ordinal", string ordinal ]
-                    }
+                ordinal <- ordinal + 1
 
-                    ordinal <- ordinal + 1
-
-                bodyBlocks.Clear()
-
-        for block in doc do
-            match block with
-            | :? HeadingBlock as h ->
-                let level = h.Level
-
-                if level <= 3 then
-                    // Chunk boundary (+ H1 title): close the current section,
-                    // then update the ancestor path.
-                    flush ()
-                    pathStack <- pathStack |> List.filter (fun (l, _) -> l < level)
-                    pathStack <- pathStack @ [ level, rawOf block ]
-                else
-                    // H4+ — sub-heading is part of the section body.
-                    bodyBlocks.Add(rawOf block)
-            | _ -> bodyBlocks.Add(rawOf block)
-
-        flush ()
         List.ofSeq results

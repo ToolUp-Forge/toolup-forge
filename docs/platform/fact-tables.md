@@ -556,6 +556,26 @@ a `StorageFault` a job would retry. The writer holds its commit to the same rule
 run's listing names and a read then finds absent fails the commit, retryably, and is never left out of
 it.
 
+**Chains outside the tables.** Composing delegated tables changes nothing about how a fact outside
+them is chained or judged. The supersession chain is the underlying store's. An empty one is answered
+from the tables only for a quote they recorded beside the log (a value of an earlier run, or an
+`AsOf` refusal) of a fact the underlying store does not hold. A fact the underlying store holds and
+cannot chain, such as a PostgreSQL row whose lineage key is damaged or misfiled, chains to nothing, so
+the grounding gate refuses a citation of it as unresolved. Until this release such a citation grounded
+as current whenever tables were delegated. A fact the default writer minted before its table was
+delegated is the underlying store's and is chained there. A quote whose record is gone chains to
+nothing, and one whose record cannot be read is a fault, never a current fact.
+
+**Migrating a host that delegates tables.** `facts-migrate` reaches the PostgreSQL store through the
+delegated store, and through any other decorator: `PostgresFactStoreCompose.withPostgresFactStore`
+records the store the composed fact store serves from, and the task reads that record. It moves what
+it moved without delegation, the underlying blob store's facts, which include every fact a delegate
+minted by asserting it. It reads and moves no delegate record and no quote. Those stay in the blob
+store the delegated store reads them from, and `--ids` leaves their ids as they are. A PostgreSQL store
+that is composed and then replaced is refused with exit code 2, naming the store that serves facts,
+before anything is read. A composition with no PostgreSQL store composed through that call runs
+`--ids` over the blob store only, and says so.
+
 ## The period index
 
 Both writers keep a table's committed periods out of its head, in a period index under
@@ -715,7 +735,9 @@ its refusal, and a refusal answers the commit. When the proof cannot be made, `A
 `FactTableStorageFailure` and the run stays `Open`. A table's first run is one such case: while a call of
 it holds its fence and the table has no head, nothing can be re-stamped, and `Abandon` stays unknown.
 Run the run's commit again (it lands, or answers why it cannot), or let another run commit once this
-one passes its cadence: that head proves the end, and `Abandon` then answers it.
+one passes its cadence: that head proves the end, and `Abandon` then answers it. A host that does not
+declare the run's table ends it under the same proof, with no audit; when the table's head names the run,
+its `Abandon` is refused and writes nothing, since only a host that declares the table finishes that commit.
 
 **A failed commit is not a lost commit.** A commit that answers a `FactTableStorageFailure` may have
 landed, and its head may land later still. A host that then abandons the run can be told the run
@@ -1080,8 +1102,19 @@ the commit's own reads, never reads a block.
 **What it costs.** The call reads what a read of the whole table reads, once, and writes a block a
 bucket a range: at 500 subjects a day that is 125 blocks a 64-day range. It reads no range whose blocks
 are all there, so a call after each load copies the ranges that load touched. No commit reads or writes
-a block, so a commit costs exactly what it cost before. The decorator holds 16 blocks (a year's series
-of two subjects; a block is at most a few hundred rows, so at most a few MB a process).
+a block, so a commit costs exactly what it cost before.
+
+**The blocks a read holds.** The decorator keeps the blocks it has decoded, weighed by their stored
+bytes, up to 16 MiB stored, and evicts the block read longest ago, so a read over a subject's whole
+history finds every block the same read met before and decodes none. A decoded block occupies about 3.6
+times its stored bytes when its texts repeat and 3.3 times when every row carries a long text of its
+own, so the bound is at most 64 MiB of memory. One decorator keeps one such cache for every table and
+scope it reads, and a composition builds one, so it is the process's bound. At the measured shape (a
+block of four subjects over about two months of days, two metrics, about 77 KB stored) one subject's
+five years meet 29 blocks, 2.2 MB stored, and three and a half years 21: the bound holds seven such
+histories, of any tables and scopes. A block heavier than the whole bound is read and answered but not
+held, and evicts nothing. A read of one subject's five years, warm, went from re-decoding all 29 blocks
+(about 100 ms) to decoding none (about 45 ms), in memory. There is no setting.
 
 **When it runs, and what it leaves.** A host calls it after a load, or on a schedule; nothing composes it
 by default, and a table it never passed over reads as it always did. A call that stops part-way leaves
@@ -1305,3 +1338,99 @@ table's own columns, so a key an earlier step renamed is refused rather than gue
 outputs, and the evaluator binds the parameters and evaluates the pipeline over the gated slice of the view's table and
 the tables it joins, as `evaluate_pipeline` does. The tool is `view_<id>`, listed in the method profile, and its answer
 names the view, its version, the pipeline hash and the model hash. There is no separate tool for running a view.
+
+## The latest covered day of a drill-down
+
+A report that names no day first asks which day is the latest its table covers. That is the
+population's period coverage (`Population.PeriodFrom` and `PeriodTo` on a `FactRowPage`), and
+`IFactBrowseApi.QueryCoverage` answers it alone: a `FactRowQuery` in, a `FactCoverage` out, the same
+two dates the page for that query reports and the same refusal where the page is refused. Coverage is
+existence-level, so it rides whatever the gate withholds of the members, on the page as here.
+
+**What it costs.** Over a delegated table whose current head records its periods (a period index, or
+the head's own period list), a read of the whole current population (no subject prefix, no day named)
+is answered from the head and its index root: two blobs, at 14 days of history or at 365. It is
+answered there only when the head shows every row holding a comparable value in the metric's column,
+because the head's coverage is every row's and the population's is only those rows'. Every other read
+(a prefix, a day named, a column some rows lack, a table stored before its rows were kept by period, a
+store that is not delegated) is answered by reading the page, so its answer is the page's by
+construction. The coverage-narrative decorator (`FactsComposeOptions.CoverageNarratives`) composed above
+the delegated store forwards the read to it, so a host that composes both pays the same. A fault in a
+blob the head read does not open (a run record, a provenance, a chunk) does
+not refuse the coverage read; a fault in the head or its index root does.
+
+**What the ranking page costs.** The page itself must read every value of the population, since a
+ranking over the whole history consults the whole history: one chunk per delivered period, read once
+per read. What it no longer reads for every row is what the rows were minted with. The summary needs
+only each row's method, which only an imported run's provenance changes, so one listing of the kept
+provenances replaces a provenance read per writer (a computed run keeps none). The ids the ranking's
+tiebreak and the answered rows need are computed only for the rows ranked at or above the page's last
+value, ties included, so the run records read are those rows' writers. The bound for one population
+read of depth `k` over `D` delivered periods written by `R` runs is:
+
+- chunks: `D`, and the head and index root;
+- provenance: one listing, and the blob of each imported run among the writers;
+- run records: the writers of the rows ranked at or above the `k`-th value, at most `R`.
+
+A browse page judges a population of at most `PopulationQuery.MaxTopK` comparable members whole, so it
+reads such a population a second time at that depth, and then every writer's record. The ranking, the
+summary and the rows answered are the read over every row's id, unchanged.
+
+## The order of a store replacement and delegate facts
+
+`DelegateFacts` and `CoverageNarratives` decorate the `IFactStore` the composition holds when they are composed. A
+`StoreImplementation` removes every earlier `IFactStore` registration, so a replacement composed after them would remove
+the store they decorate: the delegate writer would keep writing the delegated tables into a store no read looks at, and
+every read of a delegated table would answer nothing. The replacement therefore comes first.
+
+- **In one record the order is the composition's.** `FactsCompose.withOptions` composes `StoreImplementation` before
+  every field that decorates the store, whatever order the record is written in.
+- **Across calls, a replacement after a decoration is refused.** A `withOptions` (or the PostgreSQL companion's
+  `PostgresFactStoreCompose.withPostgresFactStore`, which sets `StoreImplementation`) composed after a call that declared
+  `DelegateFacts` or `CoverageNarratives` raises `CompositionRefused` with
+  `InvalidDeclaration("FactsComposeOptions.StoreImplementation", …)` when the composition's registrations are applied,
+  naming the fields, the delegated tables and the order that works. It is refused even when a later call declares the
+  same tables again, and whatever the replacement's backend.
+- **Delegated tables are declared once.** A second call that declares `DelegateFacts` is refused with
+  `InvalidDeclaration("FactsComposeOptions.DelegateFacts", …)`, naming both sets of tables: the composition holds one
+  delegated store, which its writer, its walks and a coherence sweep all read. Put every delegated table in one list in
+  one call. `CoverageNarratives` may be declared again; each declaration decorates the store before it.
+- **The working order composes and reads as before.** The replacement, then the decorations:
+
+```fsharp skip=fragment
+enabledApp
+|> PostgresFactStoreCompose.withPostgresFactStore connectionString PostgresFactStoreOptions.defaults
+|> FactsCompose.withOptions {
+    FactsComposeOptions.defaults with
+        DelegateFacts = [ "sku-sales" ]
+}
+```
+
+A coherence sweep reads the delegated store (`IDelegatedFactWalks`), which in this order decorates the replacement. A
+composition that declares neither field may compose its replacement before or after its other options, as before.
+[`docs/migrations/1739-a-store-replaced-after-the-tables-it-delegates-is-refused.md`](../migrations/1739-a-store-replaced-after-the-tables-it-delegates-is-refused.md)
+says what a host that composed the other order changes.
+
+## What reading a stored value costs
+
+A row image, a chunk, a block, a staged batch and the metric surface's value column hold each value in its
+stored JSON shape (`FactStorageJson`), and a read decodes every value of every row it reads, whatever it
+returns. A stored value is read straight from the JSON reader the serializer holds: no document is built for
+it, and a row's map of values is read value by value from the reader that holds the map. A value keeps its
+decimal text exactly, and what is accepted and refused is unchanged: a value whose JSON is malformed is
+refused for that first, then a value that is not an object of one member, then a value its case cannot read.
+What is written is unchanged, so nothing stored is rewritten.
+
+What it buys, measured on one block a delegated store compacted (306 KB, 240 rows of 40 values; Release, in
+memory, 31 interleaved runs, five runs of the pack on a machine with other builds running):
+
+| One block | Before (median) | After (median) |
+|---|---|---|
+| `JsonDocument.Parse`, the structural floor | 1.0 to 1.1 ms | (the same) |
+| The row maps of values alone | 8.5 to 11.2 ms | 4.5 to 5.0 ms, 1.8 to 2.2 times as fast |
+| The whole block | 13.7 to 16.9 ms | 9.5 to 10.9 ms, 1.4 to 1.55 times as fast |
+
+The rest of a block's decode is the platform's record and list converters, which read each nested member
+through a document of its own, so a block's bytes are parsed once for the block, once for its rows and once
+for each row before its values are reached. The timing is the test `FactStorageJsonDecodeTests` ("one block's
+decode"); it prints the figures and asserts nothing about time.

@@ -171,7 +171,7 @@ module TwilioWhatsAppSettings =
         let readRequired name =
             match read name with
             | Some v -> v
-            | None -> failwithf "Phase 6f.B Twilio WhatsApp: env var %s is required" name
+            | None -> failwithf "Twilio WhatsApp: env var %s is required" name
 
         let contentSids =
             match
@@ -180,8 +180,7 @@ module TwilioWhatsAppSettings =
                 |> parseContentSids
             with
             | Ok map -> map
-            | Error message ->
-                failwithf "Phase 6f.B Twilio WhatsApp: %s: %s" ConfigKeys.Names.twilioWhatsAppContentSids message
+            | Error message -> failwithf "Twilio WhatsApp: %s: %s" ConfigKeys.Names.twilioWhatsAppContentSids message
 
         {
             AccountSid = readRequired ConfigKeys.Names.twilioAccountSid

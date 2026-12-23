@@ -366,6 +366,24 @@ type FactRowPage = {
     Population: FactPopulationView
 }
 
+/// The periods one metric of one table covers, for the population a
+/// drill-down of the same question ranks: exactly the `PeriodFrom` and
+/// `PeriodTo` of that page's `Population`, refused where the page is
+/// refused. Coverage is existence-level and rides whatever the viewer may
+/// see of the members, as it does on the page.
+type FactCoverage = {
+    /// The table read.
+    TableId: string
+    /// The metric whose population is covered.
+    Metric: string
+    /// The subject prefix applied.
+    SubjectPrefix: string list
+    /// Earliest period start of the population. `None` when it is empty.
+    PeriodFrom: DateTime option
+    /// Latest period end of the population. `None` when it is empty.
+    PeriodTo: DateTime option
+}
+
 /// One step of a fact's supersession chain the viewer may see.
 type FactChainEntry = {
     /// The fact's id.
@@ -407,6 +425,9 @@ type FactDetailView = {
     Chain: FactChainEntry list
     /// Chain steps withheld from the viewer.
     ChainWithheldCount: int
+    /// Whether a later fact in the chain supersedes this one: the fact is
+    /// not its lineage's head, and its freshness reads accordingly.
+    Superseded: bool
 }
 
 // ─── The series read ─────────────────────────────────────────────────
@@ -765,6 +786,13 @@ type IFactBrowseApi = {
     /// naming the cap, when it would exceed `FactBrowseApi.MaxSliceCells`.
     [<RequiresClaim "scope">]
     QuerySlice: FactSliceQuery -> Async<Result<FactSlice, string>>
+    /// The periods the population of a drill-down covers, without the
+    /// ranking: the page's `Population.PeriodFrom` and `PeriodTo` for the
+    /// same query (its direction and paging aside), refused where the page
+    /// is. Over a table that records its coverage, it costs the same however
+    /// long the table's history is.
+    [<RequiresClaim "scope">]
+    QueryCoverage: FactRowQuery -> Async<Result<FactCoverage, string>>
 }
 
 /// Constants and helpers of the fact browse contract.
@@ -1200,17 +1228,33 @@ module FactBrowseSlice =
         System.Decimal.Parse(text, System.Globalization.CultureInfo.InvariantCulture)
 #endif
 
+    /// Whether `spec` is a standard numeric specifier: one letter, then
+    /// nothing or ASCII digits alone (`C`, `C0`, `n2`; never `C 2`, `C+2` or
+    /// `CHF #,##0`, which are custom formats).
+    let private isStandardSpecifier (spec: string) : bool =
+        not (isNull spec)
+        && spec.Length >= 1
+        && System.Char.IsLetter spec.[0]
+        && spec.Substring 1 |> Seq.forall (fun c -> c >= '0' && c <= '9')
+
     /// A figure the slice derives (the population mean) rendered with a
-    /// metric's display format. On .NET it is exactly
-    /// `d.ToString(format, InvariantCulture)`, the server's own rendering.
-    /// Under Fable, whose decimal has no format support, the standard
-    /// fixed-point specifiers `N<k>`, `F<k>` and `P<k>` (and the blank
-    /// format) are rendered to the same text, rounding half away from zero
-    /// as .NET does; any other format renders the decimal verbatim.
+    /// metric's display format, which names no unit. On .NET it is
+    /// `d.ToString(format, InvariantCulture)`, the format passed exactly as
+    /// given, except that the standard currency specifier (`C` or `c`, then
+    /// nothing or digits alone) reads as `N` with the same digits: with no
+    /// currency to read, a currency format shows the number and no symbol,
+    /// never the invariant culture's `¤`. A custom format that opens with a
+    /// `C` (`CHF #,##0`) is a custom format, passed unchanged. Under Fable,
+    /// whose decimal has no format support, the standard specifiers `N<k>`,
+    /// `F<k>`, `C<k>` and `P<k>` (and the blank format) are rendered to the
+    /// same text, rounding half away from zero as .NET does; any other
+    /// format, a custom one included, renders the decimal verbatim.
     let renderDerived (format: string) (d: decimal) : string =
 #if FABLE_COMPILER
         let precision (spec: string) =
-            if spec.Length = 1 then
+            if not (isStandardSpecifier spec) then
+                None
+            elif spec.Length = 1 then
                 Some 2
             else
                 match System.Int32.TryParse(spec.Substring 1) with
@@ -1254,7 +1298,7 @@ module FactBrowseSlice =
             string d
         else
             match spec.[0], precision spec with
-            | ('N' | 'n'), Some k -> fixedPoint true k d
+            | ('N' | 'n' | 'C' | 'c'), Some k -> fixedPoint true k d
             | ('F' | 'f'), Some k -> fixedPoint false k d
             | ('P' | 'p'), Some k -> fixedPoint true k (d * 100m) + " %"
             | _ -> string d
@@ -1262,7 +1306,13 @@ module FactBrowseSlice =
         if System.String.IsNullOrWhiteSpace format then
             d.ToString System.Globalization.CultureInfo.InvariantCulture
         else
-            d.ToString(format, System.Globalization.CultureInfo.InvariantCulture)
+            let spec =
+                if isStandardSpecifier format && (format.[0] = 'C' || format.[0] = 'c') then
+                    "N" + format.Substring 1
+                else
+                    format
+
+            d.ToString(spec, System.Globalization.CultureInfo.InvariantCulture)
 #endif
 
     // ── The codec ────────────────────────────────────────────────
@@ -1532,17 +1582,26 @@ module FactBrowseSlice =
     let private str (cell: Cell) : string option =
         match cell with
         | Str s -> Some s
-        | _ -> None
-
-    let private intOf (cell: Cell) : int option =
-        match cell with
-        | Int i -> Some i
-        | _ -> None
+        | Null
+        | Int _
+        | Int64 _
+        | Float _
+        | Decimal _
+        | Bool _
+        | Date _
+        | Timestamp _ -> None
 
     let private instant (cell: Cell) : DateTime =
         match cell with
         | Timestamp t -> parseTimestamp t
-        | _ -> DateTime.MinValue
+        | Null
+        | Int _
+        | Int64 _
+        | Float _
+        | Decimal _
+        | Bool _
+        | Str _
+        | Date _ -> DateTime.MinValue
 
     let private pathOf (cell: Cell) : string list =
         match str cell with
@@ -1569,12 +1628,42 @@ module FactBrowseSlice =
         |> Option.map _.RollUp
         |> Option.defaultValue FactRollUp.Undeclared
 
-    let private countOf (cell: Cell) : int =
+    /// The whole number `column`'s cell states: a count or a rank, which the
+    /// page carries in 32 bits. One outside them is refused by its column's
+    /// name, never truncated; a cell that states none is 0.
+    let private wholeOf (column: string) (cell: Cell) : Result<int, string> =
         match cell with
-        | Int i -> i
-        | Float f -> int f
-        | Decimal text -> int (parseDecimal text)
-        | _ -> 0
+        | Int i -> Ok i
+        | Int64 i when i >= int64 System.Int32.MinValue && i <= int64 System.Int32.MaxValue -> Ok(int i)
+        | Int64 i -> Error(sprintf "The slice's '%s' is %s, which a 32-bit count cannot carry." column (string i))
+        | Float f -> Ok(int f)
+        | Decimal text -> Ok(int (parseDecimal text))
+        | Null
+        | Bool _
+        | Str _
+        | Date _
+        | Timestamp _ -> Ok 0
+
+    /// A metric column's figure, exactly. A slice holds its figures as
+    /// decimals; an integer column a slice carries is read at either width,
+    /// and no figure is read from a float.
+    let private figureOf (cell: Cell) : decimal option =
+        match cell with
+        | Decimal text -> Some(parseDecimal text)
+        | Int i -> Some(decimal i)
+        | Int64 i -> Some(decimal i)
+        | Null
+        | Float _
+        | Bool _
+        | Str _
+        | Date _
+        | Timestamp _ -> None
+
+    let private traverse (f: 'a -> Result<'b, string>) (items: 'a list) : Result<'b list, string> =
+        let folder item acc =
+            acc |> Result.bind (fun rest -> f item |> Result.map (fun b -> b :: rest))
+
+        List.foldBack folder items (Ok [])
 
     /// The population summary's aggregate: one row of counts, coverage and
     /// the value total over a drill-down's population, so a page never
@@ -1592,37 +1681,49 @@ module FactBrowseSlice =
                         Name = "facts"
                         Fn = Count
                         Of = col "fact_id"
+                        Weight = None
                     }
                     {
                         Name = "subjects"
                         Fn = CountDistinct
                         Of = SubjectColumn
+                        Weight = None
                     }
                     {
                         Name = "comparable"
                         Fn = Count
                         Of = col "rank_asc"
+                        Weight = None
                     }
                     {
                         Name = "withheld"
                         Fn = Count
                         Of = col "withheld"
+                        Weight = None
                     }
                     {
                         Name = "fresh"
                         Fn = Sum
                         Of = "is_fresh"
+                        Weight = None
                     }
                     {
                         Name = "from"
                         Fn = Min
                         Of = FromColumn
+                        Weight = None
                     }
-                    { Name = "to"; Fn = Max; Of = ToColumn }
+                    {
+                        Name = "to"
+                        Fn = Max
+                        Of = ToColumn
+                        Weight = None
+                    }
                     {
                         Name = "total"
                         Fn = Sum
                         Of = col ""
+                        Weight = None
                     }
                 ]
             )
@@ -1656,58 +1757,62 @@ module FactBrowseSlice =
             let read name =
                 row |> Option.map (fun r -> r name) |> Option.defaultValue Null
 
-            let facts = countOf (read "facts")
-            let comparable = countOf (read "comparable")
-            let withheld = countOf (read "withheld") > 0
-            let fresh = countOf (read "fresh")
+            [ "facts"; "comparable"; "withheld"; "fresh"; "subjects" ]
+            |> traverse (fun name -> read name |> wholeOf name |> Result.map (fun count -> name, count))
+            |> Result.map Map.ofList
+            |> Result.bind (fun counts ->
+                let facts = counts.["facts"]
+                let comparable = counts.["comparable"]
+                let withheld = counts.["withheld"] > 0
+                let fresh = counts.["fresh"]
 
-            let extreme (rankPart: string) =
-                if withheld || comparable = 0 then
-                    Ok None
-                else
-                    evaluate held (rankingEnd metric prefix rankPart)
-                    |> Result.map (fun t ->
-                        rowsOf t
-                        |> List.tryHead
-                        |> Option.bind (fun r -> str (r (metricColumn metric "rendering"))))
+                let extreme (rankPart: string) =
+                    if withheld || comparable = 0 then
+                        Ok None
+                    else
+                        evaluate held (rankingEnd metric prefix rankPart)
+                        |> Result.map (fun t ->
+                            rowsOf t
+                            |> List.tryHead
+                            |> Option.bind (fun r -> str (r (metricColumn metric "rendering"))))
 
-            extreme "rank_asc"
-            |> Result.bind (fun minimum ->
-                extreme "rank_desc"
-                |> Result.map (fun maximum ->
-                    let mean =
-                        match read "total" with
-                        | Decimal text when not withheld && comparable > 0 ->
-                            Some(
-                                renderDerived (displayFormatOf slice metric) (parseDecimal text / decimal comparable)
-                            )
-                        | _ -> None
-
-                    comparable,
-                    {
-                        SubjectCount = if facts = 0 then 0 else countOf (read "subjects")
-                        FactCount = facts
-                        ComparableCount = comparable
-                        NonComparableCount = facts - comparable
-                        PeriodFrom = if facts = 0 then None else Some(instant (read "from"))
-                        PeriodTo = if facts = 0 then None else Some(instant (read "to"))
-                        FreshCount = fresh
-                        StaleCount = facts - fresh
-                        Methods =
-                            if facts = 0 then
-                                []
+                extreme "rank_asc"
+                |> Result.bind (fun minimum ->
+                    extreme "rank_desc"
+                    |> Result.map (fun maximum ->
+                        let mean =
+                            if withheld || comparable = 0 then
+                                None
                             else
-                                [
-                                    {
-                                        Method = slice.Method
-                                        FactCount = facts
-                                    }
-                                ]
-                        Minimum = minimum
-                        Maximum = maximum
-                        Mean = mean
-                        ValueStatisticsWithheld = withheld
-                    })))
+                                figureOf (read "total")
+                                |> Option.map (fun total ->
+                                    renderDerived (displayFormatOf slice metric) (total / decimal comparable))
+
+                        comparable,
+                        {
+                            SubjectCount = if facts = 0 then 0 else counts.["subjects"]
+                            FactCount = facts
+                            ComparableCount = comparable
+                            NonComparableCount = facts - comparable
+                            PeriodFrom = if facts = 0 then None else Some(instant (read "from"))
+                            PeriodTo = if facts = 0 then None else Some(instant (read "to"))
+                            FreshCount = fresh
+                            StaleCount = facts - fresh
+                            Methods =
+                                if facts = 0 then
+                                    []
+                                else
+                                    [
+                                        {
+                                            Method = slice.Method
+                                            FactCount = facts
+                                        }
+                                    ]
+                            Minimum = minimum
+                            Maximum = maximum
+                            Mean = mean
+                            ValueStatisticsWithheld = withheld
+                        }))))
 
     /// One drill-down page answered from the slice: the same rows, order,
     /// ranks, withheld counts and paging flags `QueryRows` serves for the
@@ -1726,41 +1831,45 @@ module FactBrowseSlice =
         summary held request.Metric request.SubjectPrefix
         |> Result.bind (fun (rankedCount, population) ->
             evaluate held (rankingWindow request windowStart topK)
-            |> Result.map (fun window ->
+            |> Result.bind (fun window ->
                 let windowRows = rowsOf window
-                let truncated = rankedCount > topK
-                let withheld = windowRows |> List.choose (fun r -> str (r (col "withheld")))
 
-                {
-                    TableId = slice.TableId
-                    Metric = request.Metric
-                    Direction = request.Direction
-                    SubjectPrefix = request.SubjectPrefix
-                    Page = index
-                    PageSize = size
-                    MaxPageSize = FactBrowseApi.MaxPageSize
-                    RankCeiling = ceiling
-                    Rows =
-                        windowRows
-                        |> List.filter (fun r -> (str (r (col "withheld"))).IsNone)
-                        |> List.map (fun r -> {
-                            Rank = intOf (r RankColumn) |> Option.defaultValue 0
-                            FactId = str (r (col "fact_id")) |> Option.defaultValue ""
-                            Subject = str (r SubjectColumn) |> Option.defaultValue ""
-                            SubjectPath = pathOf (r PathColumn)
-                            Rendering = str (r (col "rendering")) |> Option.defaultValue ""
-                            PeriodFrom = instant (r FromColumn)
-                            PeriodTo = instant (r ToColumn)
-                            PeriodLabel = str (r LabelColumn)
-                            AsOf = instant (r (col "as_of"))
-                            Freshness = str (r (col "freshness")) |> Option.defaultValue ""
-                        })
-                    WithheldCount = List.length withheld
-                    Withheld = withheldCounts withheld
-                    HasMore = truncated && windowEnd < ceiling
-                    ReachedRankCeiling = truncated && windowEnd >= ceiling
-                    Population = population
-                }))
+                windowRows
+                |> List.filter (fun r -> (str (r (col "withheld"))).IsNone)
+                |> traverse (fun r -> wholeOf RankColumn (r RankColumn) |> Result.map (fun rank -> rank, r))
+                |> Result.map (fun ranked ->
+                    let truncated = rankedCount > topK
+                    let withheld = windowRows |> List.choose (fun r -> str (r (col "withheld")))
+
+                    {
+                        TableId = slice.TableId
+                        Metric = request.Metric
+                        Direction = request.Direction
+                        SubjectPrefix = request.SubjectPrefix
+                        Page = index
+                        PageSize = size
+                        MaxPageSize = FactBrowseApi.MaxPageSize
+                        RankCeiling = ceiling
+                        Rows =
+                            ranked
+                            |> List.map (fun (rank, r) -> {
+                                Rank = rank
+                                FactId = str (r (col "fact_id")) |> Option.defaultValue ""
+                                Subject = str (r SubjectColumn) |> Option.defaultValue ""
+                                SubjectPath = pathOf (r PathColumn)
+                                Rendering = str (r (col "rendering")) |> Option.defaultValue ""
+                                PeriodFrom = instant (r FromColumn)
+                                PeriodTo = instant (r ToColumn)
+                                PeriodLabel = str (r LabelColumn)
+                                AsOf = instant (r (col "as_of"))
+                                Freshness = str (r (col "freshness")) |> Option.defaultValue ""
+                            })
+                        WithheldCount = List.length withheld
+                        Withheld = withheldCounts withheld
+                        HasMore = truncated && windowEnd < ceiling
+                        ReachedRankCeiling = truncated && windowEnd >= ceiling
+                        Population = population
+                    })))
 
     /// One series answered from the slice: the same points, order, withheld
     /// marks and cap refusal `QuerySeries` serves for the request. A
@@ -1816,10 +1925,7 @@ module FactBrowseSlice =
                                     PeriodFrom = instant (r FromColumn)
                                     PeriodTo = instant (r ToColumn)
                                     PeriodLabel = str (r LabelColumn)
-                                    Value =
-                                        match r (col "") with
-                                        | Decimal text when not isWithheld -> Some(parseDecimal text)
-                                        | _ -> None
+                                    Value = if isWithheld then None else figureOf (r (col ""))
                                     Rendering = if isWithheld then None else str (r (col "rendering"))
                                     FactId = str (r (col "fact_id")) |> Option.defaultValue ""
                                     AsOf = instant (r (col "as_of"))

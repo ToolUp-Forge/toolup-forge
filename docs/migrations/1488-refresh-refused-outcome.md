@@ -1,5 +1,7 @@
 # Phase 1488 — the model-line refresh records a provider's refusal as a refusal
 
+> **Valid as of SDK 0.47.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** When a refit's fit provider raises `ModelProviderRefusedException`, the model-line refresh
 (`ModelLineRefresh.refresh`) records the new outcome `ModelLineRefreshOutcome.FitRefused`, with the provider's reason in
 the record's `Detail`. It used to record `FitFailed`, so a line the provider declined to refit read as a broken one.

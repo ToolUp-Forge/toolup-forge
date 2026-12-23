@@ -1,5 +1,7 @@
 # Migration — a report template renders without reaching the network
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** `ToolUp.Reporting.HtmlPdf` (`HtmlPdfReportRenderer`, `HtmlPdfContentPolicy`).
 **Affected:** a deployment that composes the HTML→PDF renderer and has templates that load anything from the
 network, or that rely on script, to print.

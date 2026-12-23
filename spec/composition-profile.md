@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.13.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.25.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P9 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.13 |
+| Profile version | 8.25 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -774,6 +774,155 @@ refused there too, since a delivery carries no address to select it by. Every 8.
 subscription, so it encodes byte for byte as before and is valid at 8.13 with the same verdict and the same meaning, and
 a host delivers its subscriptions as before.
 
+**8.13 → 8.14 has the host's checks report a setting outside its rule and a token it replaced.** Until 8.14 a setting
+outside its rule (§P9.2) was refused while the host resolved its configuration, before any check answered, so
+`validate-config` and `print-config` ended with the runtime's code for an unhandled error and reported nothing; and a
+token setting holding a value the host does not recognise was reported only by the warning the host logs at start. At
+8.14 `validate-config` reports each setting outside its rule as an error, naming the setting and its rule, and exits 1;
+`print-config` prints it, marked, and exits 0, and its JSON form gives each setting `outsideRule` and `replacedBy`, the
+default the host uses in place of an unrecognised token (§P9.4, §P9.7). A start that is not a check still refuses the
+setting, and a refused start ends with the one code the data states, `78`, on every operating system, in place of
+`134` on Linux and a code outside the format's range on Windows (§P9.4). No token, node kind, member or refusal class
+changes: every 8.13 composition encodes byte for byte as before and is valid at 8.14 with the same verdict and the same
+meaning. A reader of the data that keyed on `134` reads `78`, and a reader of `print-config-json` meets two members on
+each setting.
+
+**8.14 → 8.15 has every JSON check print its document whole, and adds a check that asks a running host.** Until 8.15
+the entry point wrote what it logs as it starts to its standard output before a JSON check's document, so the data
+stated `fromOpeningLine` and a reader at the default log level took a log line for the document. At 8.15 an entry point
+started for a JSON check writes what it logs to its error stream, at every log level, and the data states `whole` for
+`print-config-json`, `validate-config-json` and `verification-report-json`. The text forms are unchanged. Two checks are
+added, `health` and `health-json` (`--health`, `--json`), the first the data states with `needs` `running`: each asks
+the running host's readiness endpoint at the address its settings bind, and exits 0 when it answers ready, 1 when it
+answers otherwise, and 3, `inconclusive`, when no host answers (§P9.4). No token, node kind, member or refusal class
+changes: every 8.14 composition encodes byte for byte as before and is valid at 8.15 with the same verdict and the same
+meaning. A reader that skipped log lines before a JSON check's document reads the document from the first line.
+
+**8.15 → 8.16 lets a composition select the signer of its grounding certificates, additively.** Until 8.16 a host
+signed its grounding certificates with whatever signer its application's root composed by hand, and the composition had
+no word for it: a reader could not tell a host that signs from one that does not, and an evaluator could not compose the
+signer for it. 8.16 registers the token `artefactSigner` in §P2.3, the host's detached signatures, by which its grounding
+certificates are signed, and states which key a local run and a deployment each sign with and what an evaluator does
+for both to hold (§P2.3). Two rules and their classes are added: a signer is selected only over a fact tier (§P4.124,
+`artefact-signer-without-tier`), and at most once (§P4.125, `artefact-signer-duplicate`). The slot demands no dependency
+(§P9.3). A composition never carries a key, a key id or a key address: the setting
+`TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY` carries the key, as it has since 8.9, and selecting a signer gives a deployment
+no key. The environment profile's data gains no setting and no demand. It is additive: a composition valid at 8.15
+selects no signer, since the token was unregistered there, so it encodes byte for byte as before and is valid at 8.16
+with the same verdict and the same meaning, and its host signs, or does not, as before.
+
+**8.16 → 8.17 lets a composition declare a signed start, additively, and adds one setting.** Until 8.17 a host that
+refused to start unless what runs is what was sealed did so by a call its application's root made by hand, and the
+composition had no word for it: a reader could not tell a host that checks from one that does not. 8.17 registers the
+node kind `signedStart` (§P3.28), the closed vocabularies of its profile and its lowest level (§P2.35, §P2.36), and its
+place in the containment table (§P4.1). Two rules and their classes are added: a signed start names the keys it trusts
+(§P4.126, `signed-start-key-absent`), and names each by its fingerprint, once, and at most two (§P4.127,
+`signed-start-key-malformed`). A composition never carries a deploy record, a composition binding, a build transcript,
+a seal or a key: the deployment supplies each, and the data states no setting for them (§P3.28). One setting is added
+to §P9.2, `TOOLUP_ACCEPT_UNSEALED_START`, judged by the `validate-config` check: it lets a host that declares a signed
+start start with no sealed deploy record in a local loopback run only, and a host given it anywhere else refuses to
+start, whether or not its composition declares a signed start (§P9.6). It is additive: a composition valid at 8.16
+carries no `signedStart`, since the kind was unregistered there, so it encodes byte for byte as before and is valid at
+8.17 with the same verdict and the same meaning, and a host not given the setting starts as before.
+
+**8.17 → 8.18 lets a knowledge collection name the publication readers who may see it cited, additively.** Until 8.18
+a narrative serving a `publication` page could read no `authenticated` collection (§P4.99): a publication's readers
+need not be users of the application, and the one way to let them see a collection cited was to make it `public`. 8.18
+registers one OPTIONAL member of `knowledgeCollection`, `citedTo` (§P3.21): the publication readers, each a reader role
+and the publishing scope it is read for, to whom a passage of an `authenticated` collection may be cited. It admits
+nobody to retrieve from the collection. §P4.99 admits such a collection on a narrative serving a `publication` page only
+when the collection names every reader of every such page for that page's publishing scope; a `public` page, a digest
+sent by email and a surface that leaves the deployment stay refused whatever it names. §P4.94 refuses the member beside
+any other audience, on a collection holding the users' uploads, empty, or naming a reader twice or by something that is
+not a NAME. No refusal class is added. A host withholds a passage of an `authenticated` collection from a reader it
+admits only by a publication, at the page, unless the collection names that reader (§P3.21). §P2.7 is corrected: a
+publication's reader need not be a user of the application, and may be one. It is additive: a composition valid at 8.17
+carries no `citedTo`, since the member was unregistered there, so it encodes byte for byte as before and is valid at 8.18
+with the same verdict and the same meaning.
+
+**8.18 → 8.19 lets a host start with an email sink its deployment has not set up, additively.** Until 8.19 a host that
+composed an email sink (§P4.50) read its settings at start and refused to start when one it sends with was unset, so a
+composition declaring a `standingSubscription`, which must select one, could not run in a deployment not yet ready to
+send mail. 8.19 states what a host that reads the sink's settings through its setup does (§P9.2): with none of the
+sink's settings set it starts, states a start-up finding that mail is not configured, naming the settings it cannot
+send without, reports the sink degraded through its health, and refuses every email by naming them, each refusal
+recorded as a failed delivery and never as sent; with some of them set and one it cannot send without unset, or a port
+it cannot read, it refuses to start, naming each, and nothing is defaulted. The data changes only the `whenUnset` of
+`TOOLUP_SMTP_HOST`, `TOOLUP_SMTP_PORT`, `TOOLUP_SMTP_FROM` and `TOOLUP_SENDGRID_FROM`, each already optional; no member,
+token, rule, refusal class or setting is added. It is additive: a composition valid at 8.18 encodes byte for byte as
+before and is valid at 8.19 with the same verdict and the same meaning, a deployment that sets the mail settings starts
+and sends as before, and the one start that changes is one 8.18 refused.
+
+**8.19 → 8.20 lets a latest page list its run's recent narratives, additively.** Since 8.12 a run could be served at
+its latest page, at a dated page per address and at a permalink page per stored id, but nothing led a reader from
+today's report to yesterday's: the latest page was handed one narrative, and no read listed a run's narratives for a
+reader. 8.20 registers one OPTIONAL member of a `latest` entry of §P3.4's `pages`, `recent`: the most narratives the
+page lists, a count string from 1 to 50. A host gives the page's body the run's newest narratives, newest first, at most
+that many, each by the page that serves it: the run's `dated` page at the address it was published under, or, where
+the run has none, its `permalink` page at its stored id. The list is read through the audience and publication reads
+that decide the narrative the page serves, in the scope that read is made in, with a read whose cost is that of the
+bound, and a narrative a reader may not see is neither listed nor counted (§P3.4). §P4.128 adds four refusal classes:
+`recent` on a `dated` or `permalink` entry (`narrative-page-recent-unfit`), a value that is not a count from 1 to 50
+(`narrative-page-recent-invalid`), a run with no page its entries could lead to (`narrative-page-recent-unlinked`), and
+a page they lead to whose audience is not the latest page's (`narrative-page-recent-audience`). It is additive: the
+member was unregistered at 8.19, so a composition valid at 8.19 carries none, encodes byte for byte as before and is
+valid at 8.20 with the same verdict and the same meaning, and a host serves its pages as before.
+
+**8.20 → 8.21 lets a deployment sign the PostgreSQL fact stores in with a credential its host renews, additively.**
+Until 8.21 a composition whose `FactStoreBackend` is `Postgres` (§P2.5), or whose `modelledFacts` names the `backend`
+`postgres` (§P3.27), reached its database with the connection string its composition root supplies, so a database that
+admits only a short-lived credential could be reached only with a stored password. 8.21 adds one setting to the
+environment profile, `TOOLUP_FACT_STORE_SIGN_IN` (§P9.2), whose rule admits `connection-string`, the default, and
+`renewed-credential`. Under the second the host signs both stores in with a credential its composition root obtains and
+renews, refuses a connection string that carries a password beside it, and never signs in with a credential past its
+renewal or with a password when a renewal fails. The setting carries the `relationalStore` demand (§P9.3). No member,
+token, composition rule or refusal class is added. It is additive: a composition valid at 8.20 encodes byte for byte as
+before and is valid at 8.21 with the same verdict and the same meaning, and a deployment that leaves the setting unset
+signs in as before.
+
+**8.21 → 8.22 lets a deployment set the PostgreSQL fact stores' schema mode, additively.** Until 8.22 a host that
+composed a `Postgres` `FactStoreBackend` (§P2.5) or a `postgres` modelled store (§P3.27) with the default options
+migrated the schema as each store started, so a deployment whose database role holds no right to change the schema could
+not run them. 8.22 adds one setting to the environment profile, `TOOLUP_FACT_STORE_SCHEMA` (§P9.2), whose rule admits
+`auto-migrate`, the default, and `verify-only`. Under the second both stores check that the tables the deployment
+provisioned are present, refuse a missing one at start by name, and issue no statement that changes the schema. The
+setting carries the `relationalStore` demand beside the sign-in (§P9.3). No member, token, composition rule or refusal
+class is added. It is additive: a composition valid at 8.21 encodes byte for byte as before and is valid at 8.22 with the
+same verdict and the same meaning, and a deployment that leaves the setting unset migrates as before.
+
+**8.22 → 8.23 lets a composition declare a model its deployment hosts itself, additively, and refines one selector.**
+Until 8.23 an `aiProvider` selection composed a provider that calls a model a third party runs, and a composition whose
+deployment runs its own model server had no word for it: its contract demanded an outside inference service it does not
+use. 8.23 registers the node kind `selfHostedModel` (§P3.29), a child of an `aiProvider` selection naming the server's
+address, or the setting that carries it, the model's name, the digest of its weights, and optionally the secret the
+server's key is held under and the abilities it is stated to have (§P2.37). Nine rules and their classes are added
+(§P4.129 to §P4.137): a declaration under any other parent, a second declaration, an address or setting name a host
+refuses, a model name it refuses, a malformed digest, a blank key name or a malformed list of abilities, another model
+provider beside it, a funding beside it, and a start whose address setting gives the host no address. §P9.1's `slot:`
+selector no longer selects an `aiProvider` selection that declares a self-hosted model, so such a composition demands no
+inference service; one setting a composition names is added to §P9.5 for the address. It is additive: a composition
+valid at 8.22 carries no `selfHostedModel`, since the kind was unregistered there, so it encodes byte for byte as before,
+selects the selectors it selected, and is valid at 8.23 with the same verdict, the same demands and the same meaning.
+
+**8.23 → 8.24 lets a deployment turn on live composition hot-swap, additively.** Until 8.24 a host refused every
+swap of a composed component at run time, with no setting to allow it. 8.24 adds one setting to the environment profile,
+`TOOLUP_COMPOSITION_HOT_SWAP` (§P9.2), whose rule admits `enabled`, `on`, `yes`, `disabled`, `no` and `off`; unset, it is
+disabled. No member, token, composition rule or refusal class is added, and forge's two switches `CompositionHotSwap` and
+`HealthStateTracking` join the settings the profile leaves unregistered. It is additive: a composition valid at 8.23 encodes
+byte for byte as before and is valid at 8.24 with the same verdict and the same meaning.
+
+**8.24 → 8.25 registers `ToolUp.KnowledgeStores.Postgres` in the composition and environment profile, additively.**
+Until 8.25 a composition adopting the unified PostgreSQL + `pgvector` knowledge store had no registered companion slot,
+backend knob, or environment-profile demand for it. 8.25 registers the `knowledgeStore` slot on `companionSelection.slot`
+(§P2.3, bound to `IKnowledgeCatalogStore`), the `KnowledgeStoreBackend` knob on `configKnob.key` (§P2.5, `Blob` default
+or `Postgres`), two protective settings in the environment profile — `TOOLUP_KNOWLEDGE_STORE_SCHEMA` (`auto-migrate` or
+`verify-only`) and `TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE` (`halfvec` or `vector`) (§P9.2) — and a `relationalStore`
+demand selected by `knob:KnowledgeStoreBackend=Postgres` carried by both settings (§P9.3), together with the Redis-free
+multi-replica rule: composing `ToolUp.KnowledgeStores.Postgres` satisfies every `ReplicaCount > 1` RAG and knowledge-base
+startup validator on PostgreSQL + `pgvector` alone, requiring no Redis cache or ingestion queue. No member, composition
+rule, or refusal class is added. It is additive: a composition valid at 8.24 encodes byte for byte as before and is valid
+at 8.25 with the same verdict and meaning.
+
 ## §P2. Token vocabularies
 
 ### §P2.1 `appRoot.base` — **closed**
@@ -815,9 +964,57 @@ A token outside this set is `token-unregistered`.
 | `jobScheduler` | Deferred and recurring work. |
 | `dataSource` | External data retrieval. |
 | `transactionalSink` | Out-of-band delivery of a message to a named recipient (email, SMS, push, a messaging app). Not `notificationChannel`, which is a publish-and-subscribe transport. |
+| `artefactSigner` | The host's detached signatures, by which its grounding certificates are signed (8.16). |
+| `knowledgeStore` | Unified knowledge-base catalog, narrative, chunk, queue, and embedding-cache store (8.25). |
 
 A token outside this set is `token-unregistered`. `companionSelection.impl` is opaque and this
 profile registers nothing for it (core §2.3).
+
+**`artefactSigner`** says that the host signs its grounding certificates, and with which signer. Its `impl` is opaque,
+as every slot's is. forge ships four signers, and each reduces to one builder: the in-process signer,
+`DefaultArtefactSigner.create` in `ToolUp.ArtefactSigning`, which keeps its key pair in the composed secret store and
+provisions it under its key id on first use (`ApplicationSigning.inProcess` describes it as a provider); and the three
+key-management signers, `AwsKmsArtefactSigner.create` in `ToolUp.ArtefactSigning.AwsKms`,
+`AzureKeyVaultArtefactSigner.create` in `ToolUp.ArtefactSigning.AzureKeyVault` and `GoogleCloudKmsArtefactSigner.create`
+in `ToolUp.ArtefactSigning.GoogleCloudKms`, each over a key the service holds and never releases. The signer is
+registered as the host's `IArtefactSigner` service. The fact tier's certificate issuer resolves it, and with none
+composed refuses every certificate, as before; a fact tier's signed publication resolves the same service, so a
+composition that selects a signer and publishes signed facts signs both with it. An `impl` naming no signer the
+evaluator ships fails the build and is never refused on read (core §5.3). A signer stands only over a fact tier
+(§P4.124), and a composition selects at most one (§P4.125).
+
+**Which key.** A composition never carries a key, a key id or a key address, and **selecting a signer does not give a
+deployment a key.** The key is the setting `TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY` (§P9.2), as it has been since 8.9:
+
+- A local loopback run that leaves the setting unset signs with an in-process development key, whichever signer the
+  composition selects. It reaches no key-management service, and the key pair is provisioned in the composed secret
+  store on first use.
+- Any other run names its key in the setting, and **its start is refused without one**: a host whose fact tier signs
+  with a composed signer does not start outside a local loopback run with the setting unset or blank. In any run, a
+  host whose named key is not the key its signer reports does not start (§P9.2, §P9.6).
+
+An evaluator does three things for both to hold. Where the setting is unset when the host starts, it composes the
+in-process signer over a development key id of its own choosing in place of the signer `impl` names; where the setting
+is set, it composes the signer `impl` names over the key the setting names, so that the signer reports that key. It
+registers the signer as an instance, not through a factory, since forge's start-up check (`grounding-certificate-signer`)
+compares the key a signer reports with the setting only for an instance and judges a factory's signer by its presence
+alone. And it composes one signer. The check then refuses the in-process signer's start outside a local loopback run,
+so a deployment that forgot the setting is refused rather than signing with a development key. forge's runtime makes no
+substitution of its own: its check refuses a start, and the composition root decides which signer is composed.
+
+**`aiProvider`** composes a provider that calls a model a third party runs, unless the selection declares a model its
+deployment hosts itself (`selfHostedModel`, 8.23, §P3.29), in which case it composes forge's self-hosted provider for the
+declared server and no other. The declaration decides which, not `impl`.
+
+**`knowledgeStore`** selects the deployment's knowledge-base store (`IKnowledgeCatalogStore`). Its `impl` stays opaque,
+as every slot's does. forge ships the blob default (`BlobKnowledgeCatalogStore` + `PersistentNarrativeStore` + in-process
+RAG indexes) and the unified PostgreSQL + `pgvector` companion `ToolUp.KnowledgeStores.Postgres`
+(`KnowledgeStoresCompose.withPostgresKnowledgeStores`, `withPostgresKnowledgeCatalog`, `withPostgresNarrativeStore`,
+and `KnowledgeStoreMigrationCompose.withKbMigrateTask`), which replaces per-process vector/BM25 indexes, the in-process
+ingestion queue, the in-process embedding cache, and blob catalog/narrative stores with one shared `NpgsqlDataSource` —
+lifting every `ReplicaCount > 1` RAG and knowledge-base startup validator with zero Redis dependency. Existing blob and
+split-Postgres deployments migrate into `ToolUp.KnowledgeStores.Postgres` via `toolup kb migrate` (`--operator-task
+kb-migrate`), leaving raw uploaded binary originals in `IBlobStorage`.
 
 ### §P2.4 `moduleRef.view` — **closed**
 
@@ -855,6 +1052,7 @@ value has exactly one spelling.
 | `PeerSubstrate` | `enum` | `NoPeerSubstrate`, `EnabledPeerSubstrate` |
 | `FactStore` | `enum` | `NoFactStore`, `EnabledFactStore` |
 | `FactStoreBackend` | `enum` | `Blob`, `Postgres` |
+| `KnowledgeStoreBackend` | `enum` | `Blob`, `Postgres` |
 | `AuditLog` | `enum` | `NoAuditLog`, `EnabledAuditLog` |
 | `ShareTokenStore` | `enum` | `NoShareTokenStore`, `EnabledShareTokenStore` |
 | `TeamCreationPolicy` | `enum` | `PlatformAdminOnly`, `AnyAuthenticatedUser` |
@@ -993,7 +1191,7 @@ describes.
 | `authenticated` | Any reader the host's identity seam has identified. | none |
 | `scope` | An identified reader holding at least one of the named roles. | `roles` |
 | `client` | The one identified reader whose own scope is the named relationship. | `relationship` |
-| `publication` | Only an identified reader holding at least one of the named reader roles, who reads the named publishing scope's content and is admitted to nothing else the application serves. | `readers`, `publishingScope` |
+| `publication` | Only an identified reader holding at least one of the named reader roles, who reads the named publishing scope's content. A reader admitted only by such a page is admitted to nothing else the application serves; a user of the application who also holds a reader role keeps the rest of its access. | `readers`, `publishingScope` |
 
 A token outside this set is `token-unregistered`. A page whose audience is anything but `public` is
 **gated**, and a gated page is never discoverable: an evaluator that lists pages to anonymous readers
@@ -1006,13 +1204,15 @@ a writer has one spelling for one meaning.
 The same vocabulary says who may retrieve from a knowledge collection (7.9, §P3.21), each token read of the caller
 whose turn retrieves as it is read here of a page's reader, with the same argument members.
 
-`publication` (2.4) is for readers who must never be the application's users: a client's board, an
-external group, the readers of one team's reports. Both of its members are NAMES, never identifiers. A
+`publication` (2.4) is for readers who need not be the application's users: a client's board, an
+external group, the readers of one team's reports. A reader may also be a user: a user of the application who holds a
+reader role reads the page and keeps the rest of its access, and a reader admitted only by a publication is confined to
+it (§P3.3). Both of its members are NAMES, never identifiers. A
 reader is a role name as the host's identity seam asserts it, so a directory group's identifier stays in
 the deployment that maps it onto the role. The publishing scope is the composition's name for the scope
 whose content the page reads, so the scope's identifier, which only a deployment knows, is bound there.
-Unlike `scope`, holding an application role admits nobody: a `publication` page is read by its readers
-and by no one else.
+Unlike `scope`, holding an application role, a team membership or an administrative role admits nobody: a
+`publication` page is read by the holders of its reader roles and by no one else.
 
 ### §P2.8 The fact tier's definitions — **closed**
 
@@ -1509,6 +1709,44 @@ How a page a narrative declares in its `pages` selects the narrative it serves (
 
 A token outside this set is `token-unregistered`.
 
+### §P2.35 `signedStart.profile` — **closed**
+
+Which composition profile a host with a signed start runs under (8.17, §P3.28).
+
+| Token | The host |
+|---|---|
+| `standard` | Refuses to start on any verdict but an affirmative one, and composes nothing else differently. The default. |
+| `verified` | As `standard`, and meets the verified composition profile's other demands besides: the capability gate and the seam grants are mandatory, and an isolated compute job a backend cannot honour is refused before it is submitted. |
+
+A token outside this set is `token-unregistered`.
+
+### §P2.36 `signedStart.lowestLevel` — **closed**
+
+The lowest verification level a host with a signed start serves under (8.17, §P3.28). The levels are ordered, and each
+includes the ones above it in the table.
+
+| Token | The start stands on |
+|---|---|
+| `attributed` | A seal that attributes the deploy record to the holder of a trusted key, and nothing more. The default: every verified seal meets it. |
+| `isolated-signer` | A deploy record whose sealed bytes declare that it was sealed by a key that never left an isolated signing environment. |
+| `runtime-quoted` | A runtime quote covering the running binary. A record cannot carry one, since it is written before the binary runs; only a provider the host composes to observe the running process can establish it at start, and a host that composes none never reaches this level and refuses. |
+
+A token outside this set is `token-unregistered`.
+
+### §P2.37 `selfHostedModel.abilities` element — **closed**
+
+What the model server a `selfHostedModel` declares is stated to do (8.23, §P3.29). Each is off unless the declaration
+names it.
+
+| Token | The server |
+|---|---|
+| `tools` | Takes tool definitions and answers with tool calls. |
+| `vision` | Takes image input. |
+| `constrainedAnswers` | Constrains an answer to the JSON Schema a call sends. Without it the schema rides the system prompt; either way the host checks the answer against it. |
+| `streaming` | Streams its reply. Without it a call that asks for a stream is served whole. |
+
+A token outside this set is `token-unregistered`.
+
 ## §P3. Profile-only node kinds
 
 All of them are declared by this profile and none exists in the core (core §5.9). A `core` reader
@@ -1743,6 +1981,7 @@ A page entry object (8.12), its members in this order:
 | `page` | string | REQUIRED; the `id` of a declared `pageRef` (§P4.22) |
 | `form` | profile token (§P2.34) | REQUIRED |
 | `capture` | string | REQUIRED when `form` is `dated` or `permalink`; absent beside `latest` (§P4.23) |
+| `recent` | count string | OPTIONAL (8.20) when `form` is `latest`, from 1 to 50; absent otherwise (§P4.128) |
 
 A trigger object, its members in this order:
 
@@ -1822,6 +2061,24 @@ surface may disclose. The node's `id` is the run's stable key. Its one admissibl
   carries no meaning, since each page is served at its own route. On forge each entry is a `DeclaredPage` whose
   `ServedNarrative.Capture` is absent for `latest`, `NarrativeCapture.ByAddress` over the capture for `dated`, and
   `NarrativeCapture.ById` over it for `permalink`.
+- `recent`, when present on a `latest` entry (8.20), is the most narratives the page lists beside the one it serves: the
+  run's newest, newest first, each by the path of the page that serves it, the address it was published under, if
+  any, and when it was published, and nothing it says. The page an entry leads to is one whose route carries no
+  capture but the entry's (§P4.128): the run's `dated` page where it is such a page, at the address the narrative was
+  published under, and otherwise its `permalink` page, at its stored id. One address is listed once, for
+  the newest narrative published under it, which is the one its `dated` page serves, and a narrative whose address or
+  id that page's route does not admit is not listed. The list is read for a reader exactly where the narrative the
+  page serves is read: in the reader's own scope once the page's audience admits the reader, or, for a `publication`
+  page, under its publishing scope once its audience admits the reader (§P2.7), the read recorded in that scope's audit
+  trail as the narrative read is, naming each page listed. A reader the audience refuses is listed nothing, and
+  nothing is read for it. A narrative of another scope or of another run is never listed and never counted, so the
+  list holds the bound's number whenever the reader's own scope holds that many, and its length, order and entries say
+  nothing of what the reader may not see. The read costs
+  what the bound does, however much the run has published: a host asks its store for the run's newest narratives, the
+  bound's number, and asks again for a wider window only while superseded addresses leave the list short, never for
+  more than four times the bound, so a run whose newest narratives mostly re-publish one address lists fewer. On forge
+  it is `ServedNarrative.Listing`, a `NarrativeListing` whose `Bound` is the value, and the page's body is given the
+  list as `ListedNarrative` values.
 - `cadence`, when present, is a five-field cron expression (§P4.62) on each tick of which the host runs the
   narrative, as the `subscriptionPrincipal` named by `runsAs` (6.3): the run reads and publishes in the scope
   the host's resolver maps that principal to, exactly as a pull or a watch runs as one (§P3.8). A schedule has
@@ -1912,7 +2169,8 @@ written `[]`, one spelling for one meaning.
 | `keyEnv` | string | REQUIRED under `platformOnly` and `permissiveWithPlatformFallback`; absent under `strictBYOK` (§P4.26) |
 
 **Who pays** for the model inference the `companionSelection` holding it binds. It is the child of an
-`aiProvider` selection and of nothing else (§P4.1), and a leaf.
+`aiProvider` selection and of nothing else (§P4.1), and a leaf. A selection that declares a model its deployment hosts
+itself carries none (§P4.136).
 
 - `policy` says who pays (§P2.10).
 - `keyEnv`, when present, names the **environment variable** the host's own key is read from when the
@@ -2590,11 +2848,13 @@ step registers). A page store that refuses an offer fails the start, naming the 
 | `relationship` | string | REQUIRED when `audience` is `client`; absent otherwise |
 | `readers` | array of string | REQUIRED when `audience` is `publication`; absent otherwise |
 | `publishingScope` | string | REQUIRED when `audience` is `publication`; absent otherwise |
+| `citedTo` | array of cited-to objects | OPTIONAL (8.18) when `audience` is `authenticated`; absent otherwise, never empty |
 
 A source object is `{ "kind": profile token (§P2.27), "files": array of file objects, "container": string }`, in that
 order: `kind` REQUIRED, `files` REQUIRED when `kind` is `files` and absent otherwise, `container` REQUIRED when `kind` is
 `uploads` and absent otherwise. A file object is `{ "source": string, "contentHash": string }`, both REQUIRED, in that
-order: a reference dataset's spelling (§P3.6).
+order: a reference dataset's spelling (§P3.6). A cited-to object (8.18) is `{ "publishingScope": string, "reader": string }`,
+both REQUIRED, in that order.
 
 **A knowledge collection** (7.9): a named body of documents the composition's knowledge base answers from, and who may
 retrieve from it. The node's `id` is the collection's identity, and a host scopes retrieval by it. A child of `appRoot`
@@ -2617,6 +2877,29 @@ and a leaf; a composition may declare any number, over the `knowledgeBase` layer
 - `audience` says who may retrieve from the collection, read of the caller whose turn retrieves as §P2.7 reads it of a
   page's reader. A member the audience token does not take makes the node say two things, as on a page (§P3.3), and is
   refused (§P4.94).
+- `citedTo` (8.18) names the publication readers a passage of the collection may be cited to: each object one reader
+  role, `reader`, and the publishing scope it is read for, `publishingScope`, each a NAME (§P4.31), compared exactly as
+  written. It is the composition's word that the collection's owner lets those readers see what a narrative cites from
+  it on a `publication` page of that scope (§P4.99). It admits nobody to retrieve from, list, open or search the
+  collection: a reader admitted only by a publication is refused every door to the collection whatever it names
+  (§P3.3). It stands only beside `authenticated` and only on a collection with no `uploads` source (§P4.94): a `public`
+  collection needs no naming, one confined to roles, a relationship or a publication's readers is confined from a
+  narrative's readers whatever it names, and the users' uploads arrive after the composition is written, so their
+  owners never chose to show them to readers outside the application.
+
+**Why a reader is named with its scope.** Two publications may name one role over two scopes: `board` reads scope
+`north`'s reports on one page and scope `south`'s on another. A reader holds the role from its identity provider, which
+asserts it for every scope, or by a grant in the platform, which names one scope. Had `citedTo` named the role alone, a
+collection whose owner named `board` for `north`'s page would be cited on `south`'s page as well, to readers granted
+`board` for `south` alone, whom the owner never named. So each object names the scope beside the role, and
+`{ "publishingScope": "north", "reader": "board" }` admits `north`'s pages and no other.
+
+**What a cited passage obliges.** A host serving a `publication` page judges each passage a narrative cites for the
+page's reader. A reader the host admits only by a publication sees a passage of a `public` collection, and of an
+`authenticated` one only where the collection's `citedTo` names, for the publishing scope the page reads, a reader role
+it holds, as the page's own gate reads one (§P3.3); every other passage is withheld and named, never its text. A user
+of the application who reads the page is judged by the collection's `audience`, as at every other door. The cited
+passage is the page's: it carries no link, preview or download into the collection.
 
 **What retrieval obliges.** A composition that declares no `knowledgeCollection` retrieves as a 7.8 one does. One that
 declares at least one answers from the knowledge base's documents only through its collections: a declared file reaches
@@ -2630,7 +2913,10 @@ It verifies every declared file when the application is composed and refuses the
 ingests each file through the knowledge base's own upload path into the deployment-wide knowledge container, tagged
 `collection-<id>` (`KnowledgeDocument.Tags`), idempotent on the content hash; and it registers the retrieval admission
 (`IRetrievalAdmission`) the RAG tier wraps its composed pipeline with, which the knowledge base's own assistant tools
-also honour.
+also honour. A collection's `citedTo` reduces to `AICompose.withCitedTo`, given the collection's id and one
+`PublicationReaderGrant` per object, its scope the identifier the deployment binds the scope's name to: it refuses the
+start on a naming no host could honour, and the `knowledge` citation kind judges a reader the host admits only by a
+publication as the paragraph above states.
 
 ### §P3.22 `answerGate`
 
@@ -2947,10 +3233,186 @@ reader may see. Neither tool writes anything.
 
 **What it reduces to.** On forge the node reduces to `FactsCompose.withModelledFactStore` (`ToolUp.Facts.Server`), the
 store over the composed blob storage. A `backend` of `postgres` reduces, besides, to
-`PostgresModelledFactStoreCompose.withPostgresModelledFactStore` (`ToolUp.FactStores.Postgres`), whose store replaces
-the blob one in either order, given the connection string the deployment supplies. An `assistantTools` of `"true"`
+`PostgresModelledFactStoreCompose.withPostgresModelledFactStoreSignIn` (`ToolUp.FactStores.Postgres`), whose store
+replaces the blob one in either order, given the connection string the deployment supplies and the sign-in
+`TOOLUP_FACT_STORE_SIGN_IN` selects (§P9.2), and runs in the schema mode `TOOLUP_FACT_STORE_SCHEMA` selects (§P9.2). An `assistantTools` of `"true"`
 reduces to `FactsCompose.withModelledFactTools`, which declares `query_modelled_facts` and `list_modelled_fact_models`
 beside the fact tools; they arm where the model-inference tier composes.
+
+### §P3.28 `signedStart`
+
+| Member | Type | Presence |
+|---|---|---|
+| `profile` | profile token (§P2.35) | OPTIONAL (8.17); absent for `standard` |
+| `lowestLevel` | profile token (§P2.36) | OPTIONAL (8.17); absent for `attributed` |
+| `trustedKeys` | array of string | REQUIRED (8.17); one or two fingerprints, never empty (§P4.126, §P4.127) |
+
+**A signed start** (8.17): the host refuses to start unless what is running is what was sealed. A child of `appRoot`
+and a leaf; a composition carries at most one (§P4.1). A composition carrying none starts its host exactly as before
+8.17: whether its host checks anything at start is its application's own affair, and the composition says nothing
+about it.
+
+- `profile` is one of §P2.35's tokens. Absent, `standard`.
+- `lowestLevel` is one of §P2.36's tokens: the lowest level a start may stand on. Absent, `attributed`, which every
+  verified seal meets.
+- `trustedKeys` names each key whose seals the host accepts by its **fingerprint**: `sha256:` followed by the 64
+  lowercase hexadecimal digits of the SHA-256 digest of the key's public key, encoded as a SubjectPublicKeyInfo in DER.
+  It names one key or two. Two let a deployment trust the next key before its seals move to it, so the host need not
+  stop for a key to change; the outgoing key starts hosts until the composition drops it, or until the deployment's own
+  key ledger revokes it. A fingerprint names a public key and is never a secret. A key id is not used: it is a label,
+  and whoever writes a key store can put another key under it.
+
+The node carries no policy. Declaring it is a refusing start, and a composition wanting a host that records what it
+finds and serves regardless declares no signed start. Leaving a member out never weakens the start: an absent profile
+or level reads as the one stated above, and the host refuses all the same.
+
+**What a deployment supplies, and a composition never carries.** The sealed deploy record the host was started from;
+the sealed composition binding that accompanies it; the build transcript; the retirement of a decommissioned record,
+where there is one; and the public key of each key it trusts. Each is made after the composition is written, the
+record and the binding by the deployment that seals the build, so declaring one would be circular. A composition names
+no setting for any of them and the environment profile's data states none (§P9): how a deployment hands them to its
+host is between the deployment and the code that composes the host.
+
+**What it obliges.** A host with a signed start:
+
+1. runs the check over the finished application, after every other composition step and before it serves anything,
+   under the declared profile and with the declared lowest level as its floor;
+2. serves only on an affirmative verdict: `verified`, or `verified-unrecorded`, under which the sealed binding is older
+   than something the host now records, and each thing it could not compare is named;
+3. refuses to start on any other verdict, and names each difference it found, never a digest alone: `unsealed`, when
+   no record or no binding was supplied; `unverified`, when a seal does not hold, an artifact does not match, or the
+   binding belongs to another record; `drifted`, when the running composition is not the sealed one; `retired`, when
+   a supplied retirement binds the record; and `below-verification-floor`, when the start stands below the declared
+   level. A refused start ends with code 78 (§P9.4);
+4. under `verified`, composes the capability gate, the seam grants and the isolated-execution check, and refuses to
+   start where the composition cannot satisfy them;
+5. builds its verifying keys from the public keys the deployment supplies, and verifies each seal under those keys
+   only, never under whatever a key store holds under the key id a seal carries. A supplied key whose fingerprint
+   `trustedKeys` does not name is set aside: it is never used to verify, and supplying it does not by itself stop the
+   start. A declared key the deployment supplies no material for does not stop the start either, when the seals verify
+   under the other. The start is refused when no supplied key is a declared one, naming the fingerprints it was given
+   and the ones the composition declares; a seal made under any key that is not a declared one is `unverified`,
+   naming the key id it carries.
+
+**An unsealed start.** A host with a signed start runs with no sealed deploy record only where its run is a local
+loopback run (§P9.6), judged on the deployed signals and on every address the listener binds, and the setting
+`TOOLUP_ACCEPT_UNSEALED_START` is true (§P9.2). It then runs the same check under
+the `standard` profile and serves: its verdict stays `unsealed`, in the row its audit log records and in its
+verification report, and never reads as verified. The setting never relaxes a record that is supplied: a host given a
+record gets the whole declared check, whatever the setting says. Unset, a start with no record is refused `unsealed`,
+on a developer's machine too, and the refusal names the setting. Set outside a local loopback run, it refuses the
+host's start, whether or not its composition declares a signed start. The start-up check `unsealed-start` makes that
+judgement, over the listener's resolved addresses as well as the configuration; a question asked of the configuration
+alone cannot see an address the host setting or a Kestrel endpoint decides, so an evaluator never serves on such an
+answer without the host's start-up check having passed. **Still open:** a hosted host that shows none of §P9.6's
+signals, listens on loopback only and is given the setting starts unsealed; §P9.6 says how a deployment closes that,
+by stating its public base URL.
+
+**What it does not prove.** Nothing about what the process does to itself after it starts: the composition is not
+frozen. Nothing about the truth of what was sealed: a seal says who sealed a record and that it is unchanged, not that
+what it records happened. Nothing about code linked into the process and composed with nothing. Nothing about the build
+transcript when the deployment supplies none: that question is skipped, not answered. And the declaration is not
+itself part of the sealed composition: a host built from a changed declaration is caught only through the digest the
+deploy record holds of the host's own files.
+
+**What it reduces to.** On forge the node reduces to `BootVerificationPreflight.runWithRetirement`
+(`ToolUp.Platform.Server`), over `ServerApp.compositionManifest` of the finished application and a
+`BootVerificationOptions` whose `Profile` is the `CompositionProfile` case `profile` names (`standard` is `Standard`,
+`verified` `Verified`), whose `Policy` is `RefuseOnDrift`, and whose `MinimumLevel` is the `VerificationLevel` case
+`lowestLevel` names (`attributed` is `Attributed`, `isolated-signer` `IsolatedSigner`, `runtime-quoted`
+`RuntimeQuoted`). Its `Sealer` verifies under the supplied keys `trustedKeys` admits: each supplied key is read with
+`PublicKeyAnchor.ofPem` or `PublicKeyAnchor.ofJwk` (`ToolUp.ArtefactSigning`) and admitted when
+`PublicKeyAnchor.fingerprint` is a declared one, and the sealer's verifier is `PublicKeyArtefactVerifier.create` over the
+admitted keys. Under `verified` the gates are
+`VerifiedCompositionProfile.auditedGate` and `VerifiedCompositionProfile.auditedSeamGate`, and an external-compute
+dispatcher passes through `VerifiedCompositionProfile.enforceExecutionProfile`. Whether a run with no record may start
+unsealed is `BootVerificationPreflight.mayStartUnsealed`, which answers with the reason when it may not; it reads the
+configuration only, and the host's start-up check `unsealed-start` judges the listener's addresses before the host
+serves.
+
+### §P3.29 `selfHostedModel`
+
+| Member | Type | Presence |
+|---|---|---|
+| `address` | string | exactly one of `address` and `addressSetting` (8.23, §P4.131) |
+| `addressSetting` | string | exactly one of `address` and `addressSetting` (8.23, §P4.131) |
+| `model` | string | REQUIRED (8.23, §P4.132) |
+| `weights` | string | REQUIRED (8.23); a digest (§P4.133) |
+| `keySecret` | string | OPTIONAL (8.23); absent when the server takes no key, never blank (§P4.134) |
+| `abilities` | array of profile token (§P2.37) | OPTIONAL (8.23); absent for none, never empty (§P4.134) |
+
+**A model the deployment hosts itself** (8.23): the selection holding it composes a provider for a model server the
+deployment runs, not one a third party runs. A child of a `companionSelection` whose `slot` is `aiProvider` and of
+nothing else, and a leaf; a composition carries at most one (§P4.1, §P4.129, §P4.130). A composition carrying none
+composes its model provider exactly as before 8.23.
+
+- `address` is the server's root URL, under which it answers chat completions (`/v1/chat/completions`) and lists its
+  models (`/v1/models`), fixed when the composition is written. `addressSetting` names instead the setting the host
+  reads the address from when it starts, for an address the deployment supplies (§P9.5), and its value is held to
+  everything `address` is. Either way the address is an absolute `http` or `https` URL carrying no user, password,
+  query or fragment, on a host §P4.131 admits.
+- `model` is the model's name as the server reports it in each answer and in its list of models.
+- `weights` identifies the weights the deployment means the server to load, as an algorithm and a digest: `sha256:`
+  followed by the 64 lowercase hexadecimal digits of a SHA-256 digest. The digest is taken over the files the server is
+  given to load the model's parameters from. Where that is one file, it is the digest of the file's bytes, the value a
+  published checksum of that file states. Where it is several, it is the digest of a listing of them in UTF-8: for each
+  file, the 64 lowercase hexadecimal digits of its own digest, two spaces, its path relative to the directory holding
+  the files with `/` between the parts, and a line feed, the lines ordered by path compared byte by byte, which is what
+  `sha256sum` prints for the files in the C locale, sorted. Two people with the same files reach the same value however
+  they fetched them; renaming a file of a set changes it.
+- `keySecret`, when present, names the secret the server's key is held under in the composed secret store, in the
+  platform's own scope; the host sends the key as a bearer token. It names a place, never a value: no key is ever
+  carried by a composition (§P3.5). Absent, the host sends no credential.
+- `abilities` names what the server is stated to do (§P2.37), each once. Absent, it is stated to do none of them: a
+  plain, whole, text-only chat. A host claims no ability the declaration does not name.
+
+The node carries no funding and no choice of provider. The selection's `impl` stays opaque (§P2.3): the declaration,
+not `impl`, decides that the selection composes the self-hosted provider, and an evaluator composes it for a selection
+carrying a declaration and for no other.
+
+**What a deployment supplies, and a composition never carries.** The model server and the weights it loads; the
+address, where the composition names its setting; the key, stored under `keySecret` in the composed secret store; and
+the egress policy the host's calls go through. A composition carrying a key or a password would publish it, so an
+address carrying either is refused (§P4.131) and a key is only ever named.
+
+**What it obliges.** A host whose composition declares a self-hosted model:
+
+1. composes one model provider, for the declared server, and no other, so every model call it makes goes to the
+   declared address and nowhere else. It follows no redirect and uses no proxy, and its calls go through the egress
+   policy on the model-provider surface, so a policy admitting the server's origin alone is all a call can reach;
+2. refuses to start when a part the declaration needs is missing or refused, naming each: the address setting unset or
+   blank, or its value an address §P4.131 refuses (§P4.137). The composition's own parts are refused before it is ever
+   started (§P4.131 to §P4.134), and the host reads the setting once, at start;
+3. serves only what the server says the declared model answered: an answer reporting another model, or none, is
+   refused and never returned, and a call naming another model is refused before it is sent;
+4. claims exactly the declared abilities, and checks a structured answer against its schema before it returns it,
+   whatever the server says it constrained;
+5. reports the server ready only when the server answers its list of models and the list names the declared model.
+
+**Still open.** A host does not refuse to start when the secret `keySecret` names is absent from its secret store. The
+key is read for each call, so the host starts, its readiness reports the server not ready, naming no value, and each
+model call fails naming the secret, while the host serves everything else. A deployment that wants an absent key to
+stop a rollout waits for readiness before it serves.
+
+**What it does not prove.** Not which weights the server loads: no host reads the weights or asks the server for their
+digest, and a server reports a name, which anyone can give any model. `weights` is the deployment's statement of what
+it means to run, recorded where a reader of the composition can compare it with what was deployed. Not that the server
+at the address is the deployment's own: an address names a place, and who answers there is the deployment's network's
+affair. Not that the model behaves in any particular way: the name check says which name the server reports, not what
+produced the answer. And not that the server keeps what it is sent to itself, which is the deployment's to settle with
+whoever runs the machine it is on.
+
+**What it reduces to.** On forge the node reduces to `SelfHostedProvider.create` (`ToolUp.AIProviders.SelfHosted`) over
+the composed secret store and a `SelfHostedSettings` whose `Address` is `address`, or the value of the setting
+`addressSetting` names as the host reads it at start; whose `Model` is `model`; whose `KeySecret` is `keySecret`, `None`
+when it is absent; and whose `Abilities` is a `SelfHostedAbilities` with each named ability on (`tools` is `Tools`,
+`vision` `Vision`, `constrainedAnswers` `ConstrainedAnswers`, `streaming` `Streaming`) and every other off, which absent
+is `SelfHostedAbilities.none`. The AI tier's factory is `DefaultAIProviderFactory.singleProvider` over
+`SelfHostedProvider.descriptor` of the same settings and that provider, so every request is served by it and no
+caller's configuration is read; and the readiness probe is `SelfHostedProviderHealth.create` over the same store and
+settings, registered as a health check. Each refusal is a `SelfHostedSettingError`, described by
+`SelfHostedSettingError.describe`, and `SelfHostedSettings.validate` answers the refusals settings earn without building
+a provider. `weights` reduces to nothing: forge has no option it sets, and nothing on forge compares it.
 
 ## §P4. Composition rules
 
@@ -2961,16 +3423,17 @@ numbered into the core set.
 
 | Parent | Admissible children |
 |---|---|
-| `appRoot` (root) | `serverConfig`, `dataType`, `moduleRef`, `clientShell`, `portAllocation`, `layoutRef`, `pageRef`, `groundedNarrative`, `referenceData`, `dataDelivery`, `reportTemplate`, `reportProducer`, `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`, `storedPage`, `knowledgeCollection`, `answerGate`, `forecasts`, `narrativeLearning`, `delegateFacts`, `declassificationRoutine`, `modelledFacts`, `extensionRef` |
+| `appRoot` (root) | `serverConfig`, `dataType`, `moduleRef`, `clientShell`, `portAllocation`, `layoutRef`, `pageRef`, `groundedNarrative`, `referenceData`, `dataDelivery`, `reportTemplate`, `reportProducer`, `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`, `storedPage`, `knowledgeCollection`, `answerGate`, `forecasts`, `narrativeLearning`, `delegateFacts`, `declassificationRoutine`, `modelledFacts`, `signedStart`, `extensionRef` |
 | `serverConfig` | `companionSelection`, `connectorRef`, `configKnob` |
-| `companionSelection` whose `slot` is `aiProvider` | `aiFunding` |
+| `companionSelection` whose `slot` is `aiProvider` | `aiFunding`, `selfHostedModel` |
 | `companionSelection` whose `slot` is `vectorStore` or `embeddingProvider` | `entityReads` |
 | `pageRef`, `layoutRef`, `groundedNarrative` | `entityReads` |
 | everything else | none — every other kind is a leaf |
 
 At most one `serverConfig`, at most one `clientShell`, at most one `portAllocation`, at most one
-`factBrowse`, at most one `theme`, at most one `uiControl`, at most one `answerGate`, at most one `forecasts`, at most one `narrativeLearning`, at most one `delegateFacts` and at most one `modelledFacts` per composition, at most one `aiFunding` per `companionSelection`, and at most one `entityReads` per
-surface.
+`factBrowse`, at most one `theme`, at most one `uiControl`, at most one `answerGate`, at most one `forecasts`, at most one `narrativeLearning`, at most one `delegateFacts`, at most one `modelledFacts`, at most one `signedStart` and at most one `selfHostedModel` per composition, at most one `aiFunding` per `companionSelection`, and at most one `entityReads` per
+surface. A `selfHostedModel` anywhere but under an `aiProvider` selection, or a second one, is refused under the classes
+of §P4.129 and §P4.130, not `containment-invalid`.
 
 ### §P4.2 Layers — `layer-duplicate`
 
@@ -3750,10 +4213,14 @@ path in §P4.32's grammar and its `contentHash` is `sha256:` followed by exactly
 path is named twice in one collection. An `uploads` source carries `container` and no `files`, and `container` is a NAME
 (§P4.31). The collection carries exactly the audience members its `audience` takes, as a page does (§P3.3): a non-empty
 `roles` beside `scope`, a NAME `relationship` beside `client`, and beside `publication` a non-empty `readers` naming each
-reader once and a `publishingScope`, each a NAME (§P4.31). A file a host cannot find or hash is a start no host can
-make, a path named twice is one document ingested twice under one collection, and an audience saying two things is one
-no host can apply. A source `kind` outside §P2.27, or an `audience` outside §P2.7, is `token-unregistered`; two nodes
-sharing an `id` are core §3.2's `node-id-duplicate`. Refused once per collection.
+reader once and a `publishingScope`, each a NAME (§P4.31). A `citedTo` (8.18) stands only beside `authenticated` and
+only on a collection with no `uploads` source; it is non-empty, names no pair of `publishingScope` and `reader` twice,
+and each of the two is a NAME (§P4.31). A file a host cannot find or hash is a start no host can make, a path named
+twice is one document ingested twice under one collection, and an audience saying two things is one no host can apply.
+A `citedTo` beside another audience would name readers the audience already admits or confines, one on an uploads
+collection would cite to readers outside the application documents no composition chose, and an empty or repeated list
+says nothing, or says one thing twice. A source `kind` outside §P2.27, or an `audience` outside §P2.7, is
+`token-unregistered`; two nodes sharing an `id` are core §3.2's `node-id-duplicate`. Refused once per collection.
 
 ### §P4.95 The upload container is declared once — `knowledge-collection-upload-duplicate`
 
@@ -3798,14 +4265,20 @@ narrative reaches (7.11), read as §P2.7 reads it of a page's reader:
 - `public` admits any narrative;
 - `authenticated` admits a narrative whose `surface` keeps it among the deployment's identified users — `retrieval`,
   `toolResult`, `narrativePublication`, `browse` or `teamPublication` (§P2.9) — that serves no page, as its `page` or in
-  its `pages` (8.12), whose audience is `public` or `publication`, and that no `standingSubscription` with a `digest`
-  carries out of the deployment by email, as the narrative of the `reportProducer` its `producer` or a `further` entry
-  names (§P3.14);
+  its `pages` (8.12), whose audience is `public`, that serves a `publication` page only where the collection's `citedTo`
+  names every one of the page's `readers` for the page's `publishingScope` (8.18), and that no `standingSubscription`
+  with a `digest` carries out of the deployment by email, as the narrative of the `reportProducer` its `producer` or a
+  `further` entry names (§P3.14);
 - `scope`, `client` and `publication` admit no narrative: a narrative is published to the readers of the scope it runs
   in, not only to the roles, the relationship or the readers such a collection is confined to.
 
 A passage a narrative cites reaches whoever reads the narrative, so a collection read by a narrative whose readers its
-audience does not admit would disclose what the collection withholds from them. Refused once per entry.
+audience does not admit would disclose what the collection withholds from them. A `publication` page admits every
+holder of any one of its reader roles, so one role the collection does not name, for that page's scope, refuses; every
+page the narrative serves is judged, under every form it serves it at, and a reader is named only by its exact
+spelling. Naming a reader opens nothing else: a `public` page, a digest sent by email and a surface that leaves the
+deployment carry the passage to readers no role names, and stay refused whatever the collection names. Refused once per
+entry.
 
 ### §P4.100 A stored page's signing key is supplied — `stored-page-key-unsupplied`
 
@@ -4050,6 +4523,138 @@ does not carry, so its link could name no value, while the permalink page names 
 subscription whose `producer` names no `reportProducer`, or whose producer's
 `narrative` names no `groundedNarrative`, is §P4.46's, and is not also refused here. Refused once per subscription.
 
+### §P4.124 A signer signs over a fact tier — `artefact-signer-without-tier`
+
+A `companionSelection` whose `slot` is `artefactSigner` is admissible only in a composition whose `FactStore` setting
+(§P2.5) is `EnabledFactStore` (8.16). The signer signs the grounding certificates the fact tier issues, and without a
+fact tier no certificate is issued: the selection would read as a host whose reports are signed when it signs nothing.
+The rule refuses rather than reports, because a composition naming a signer that can sign nothing reads as signed and
+is not, as §P4.102 holds of a gate that can verify nothing. Refused once, however many signers the composition selects.
+A selection anywhere but under the root's `serverConfig` is `containment-invalid` (§P4.1) and is judged neither here nor
+by §P4.125.
+
+### §P4.125 A composition selects one signer — `artefact-signer-duplicate`
+
+A composition carries at most one `companionSelection` whose `slot` is `artefactSigner` (8.16). A host signs its
+certificates with one signer, the last one composed, so a second selection names a signer that signs nothing, and a
+reader could not tell which of the two does. Two selections in a composition §P4.124 refuses are not also refused here.
+Refused once.
+
+### §P4.126 A signed start names the keys it trusts — `signed-start-key-absent`
+
+A `signedStart` carries `trustedKeys` (8.17). A start that trusts no key can verify no seal: the host would refuse
+every start, or, built by an evaluator that took the omission for permission, verify seals under whatever key a key
+store holds, which is the start the declaration exists to rule out. The member's absence is refused rather than read
+as a default, because no key is a safe one to assume. A `trustedKeys` carried and empty is §P4.127's. Refused once,
+since a composition carries at most one node.
+
+### §P4.127 Each trusted key is a fingerprint, named once, and at most two — `signed-start-key-malformed`
+
+Each element of a `signedStart`'s `trustedKeys` is a fingerprint (§P3.28): `sha256:` followed by exactly 64
+characters, each a digit or a lowercase letter from `a` to `f` (8.17). The member is refused when it is empty, when
+an element is not a string or not a fingerprint, when one fingerprint is named twice, or when it names more than two.
+A fingerprint in another case, or of another digest, names no key a host computes, so a host would trust nothing;
+a fingerprint named twice reads as two keys and is one; and a third key widens the set of keys that start a host
+beyond the one being replaced and the one replacing it, which is all a change of key needs. A key id in place of a
+fingerprint is refused here too. Refused once, however many elements are at fault. A `signedStart` §P4.126 refuses is
+not also refused here.
+
+### §P4.128 A latest page's list is bounded and leads to pages its readers can open — `narrative-page-recent-unfit`, `narrative-page-recent-invalid`, `narrative-page-recent-unlinked`, `narrative-page-recent-audience`
+
+A `recent` (8.20) on an entry of a `groundedNarrative`'s `pages` is held to this rule, which refuses under the class it
+names:
+
+- **A list beside a page that selects its narrative** — `narrative-page-recent-unfit`. `recent` stands on a `latest`
+  entry only. A `dated` or `permalink` page serves the narrative its capture names, not the run's newest, so a list
+  beside it would list from a narrative the reader did not ask for.
+- **A bound that is not a count from 1 to 50** — `narrative-page-recent-invalid`. The value is a count string
+  (§P3.23) from 1 to 50. A list of none says nothing, and the ceiling holds the read's cost to a page's worth however
+  much a run publishes and whatever a composition asks.
+- **A list with nowhere to lead** — `narrative-page-recent-unlinked`. The narrative's `pages` holds a `dated` entry or
+  a `permalink` entry whose page's route carries no `{name}` capture but the entry's `capture`. A listed narrative is
+  reached at its own page: the `dated` one where it qualifies, and otherwise the `permalink` one. Without either, an
+  entry could lead nowhere, and a route with a second capture names a path the narrative alone cannot fill.
+- **A list leading to pages of another audience** — `narrative-page-recent-audience`. The page the entries lead to
+  carries the same `audience` as the latest page, and the same `roles`, `relationship`, `readers` and
+  `publishingScope` as written, each present on both or on neither. A reader the latest page admits and the page it leads to refuses would be shown
+  that narratives exist that the reader may not open; a lead page read in another publishing scope would list one
+  scope's narratives at another's pages.
+
+Each fault is refused once for the narrative that commits it. A narrative §P4.23 refuses is not also refused here
+under `narrative-page-recent-unlinked` or `narrative-page-recent-audience`.
+
+### §P4.129 A self-hosted model is declared on a model provider — `self-hosted-model-misplaced`
+
+A `selfHostedModel` is the child of a `companionSelection` whose `slot` is `aiProvider`, under the root's
+`serverConfig`, and of nothing else (8.23). Declared on any other selection it would name a server for a seam that calls
+no model; declared anywhere else it would name a server no selection composes, and a reader would take the composition
+for one whose model runs in its deployment when no provider would call it. It is refused under this class rather than
+`containment-invalid` (§P4.1), once per node, and a node refused here is judged by no other rule of the kind.
+
+### §P4.130 A composition declares one self-hosted model — `self-hosted-model-duplicate`
+
+A composition carries at most one `selfHostedModel` (8.23), whether two stand under one selection or under two. A host
+composes one model provider, so a second declaration names a server it never calls, and a reader could not tell which
+of the two answers. Refused once, however many it carries; two declarations under two selections are not also refused by
+§P4.135.
+
+### §P4.131 A self-hosted model's address is one a host admits — `self-hosted-model-address-invalid`
+
+A `selfHostedModel` carries exactly one of `address` and `addressSetting` (8.23). An `address` is an absolute URL whose
+scheme is `http` or `https`, that carries no user and no password, and no query and no fragment. A host
+given as an IP address is not link-local, a cloud metadata endpoint, multicast, broadcast, reserved, a transition range
+or "this network": no model server a deployment runs sits there. Plain `http` is admitted only to a loopback, private
+(RFC 1918), shared (RFC 6598) or unique-local address, to `localhost`, or to a single-label host name; every other host
+is reached over `https`, since a dotted name may resolve anywhere and what the application sends would cross it in the
+clear. A user or password would publish a credential in the composition, and the key is named by `keySecret` instead;
+a query or fragment is no part of a server's root. An `addressSetting` is a name in §P4.26's grammar for `keyEnv`, a
+letter or `_`, then letters, digits and `_`, so that an environment can carry it. Carrying both members says two things
+about where the server is, and carrying neither says nothing. Refused once per node.
+
+### §P4.132 A self-hosted model's name is one a server can report — `self-hosted-model-name-invalid`
+
+A `selfHostedModel` carries `model`, and it is not blank, is at most 256 characters, and holds no whitespace and no
+control character (8.23). The host refuses every answer whose reported model is not this name, so a blank name refuses
+every answer, and a name no server reports in one token is one no answer could carry. Refused once per node.
+
+### §P4.133 A self-hosted model's weights are a digest — `self-hosted-model-weights-malformed`
+
+A `selfHostedModel` carries `weights`, and it is `sha256:` followed by exactly 64 characters, each a digit or a
+lowercase letter from `a` to `f` (8.23, §P3.29). Absent, the declaration names no weights, and a reader could not tell
+what the deployment means to run. A digest of another algorithm, of another length or in another case is not the value
+two people with the same files reach, so it identifies nothing. Refused once per node.
+
+### §P4.134 A self-hosted model's key and abilities are stated once — `self-hosted-model-malformed`
+
+A `selfHostedModel`'s `keySecret`, when present, is not blank, and its `abilities`, when present, name at least one
+ability and none twice (8.23). A blank key name names no secret, so the host would send a credential it cannot read; an
+empty list says what the absent member says, and an ability named twice reads as two. Refused once per node, however
+many of the three it commits. An ability outside §P2.37 is `token-unregistered`, and is not refused here.
+
+### §P4.135 A self-hosted model is the composition's only model provider — `self-hosted-model-beside-provider`
+
+A composition that declares a `selfHostedModel` carries no other `companionSelection` whose `slot` is `aiProvider`
+(8.23). A host composes one model provider, so the other selection would compose a provider that calls a model a third
+party runs beside the server the composition declares, or be dropped in silence; either way a reader could not tell
+where a model call goes, and the composition would read as demanding no outside inference service when it composes
+one. Refused once. A composition §P4.130 refuses is not also refused here.
+
+### §P4.136 A self-hosted model carries no funding — `self-hosted-model-funded`
+
+An `aiProvider` selection that declares a `selfHostedModel` carries no `aiFunding` (8.23). A funding says who pays a
+third party for model calls (§P2.10): a caller's own key, the host's key, or the one under the other. The deployment
+pays for its own server by running it, and its host serves every request with that server and reads no caller's
+configuration and no host key, so every policy would read as honoured and none would be. Refused once.
+
+### §P4.137 A self-hosted model's address setting gives a host an address — `self-hosted-model-address-unresolved`
+
+When it starts, a host reads the setting a `selfHostedModel`'s `addressSetting` names, and refuses to start when the
+setting has no value, when its value is blank, or when the value is an address §P4.131 refuses (8.23). The refusal is
+the host's start failing, not a warning and not a provider skipped, and it names this class and the setting; it does
+not print the value. The composition alone cannot answer this rule, because it does not carry the deployment: the rule
+is detected at the `runtime` layer (core §12.4), and a vector of it states the environment it runs under (§P6), as
+§P4.83's do.
+
 ## §P5. Extension
 
 This profile registers no extension declaration of its own. The core registry (core §7.4) applies
@@ -4272,7 +4877,7 @@ composition selects a selector when it carries what the selector names anywhere 
 
 | Selector | Selected when the composition carries |
 |---|---|
-| `slot:<token>` | a `companionSelection` whose `slot` is `<token>`, a token of §P2.3 |
+| `slot:<token>` | a `companionSelection` whose `slot` is `<token>`, a token of §P2.3, other than an `aiProvider` selection that declares a `selfHostedModel` (8.23) |
 | `knob:<Key>=<Value>` | a `configKnob` whose `key` is `<Key>`, a key §P2.5 registers, and whose `value` is `<Value>` |
 
 No setting carries a selector. A host of this profile reads every setting of §P9.2 on every start, whatever the
@@ -4281,21 +4886,29 @@ alone (§P9.3), and the settings of §P9.5 are declared by the composition's own
 `environment-every-demand` and `environment-no-demand` are a composition that selects every selector the data names and
 one that selects none of them.
 
+An `aiProvider` selection that declares a model its deployment hosts itself (§P3.29) selects no selector (8.23): it
+composes no provider that calls a model a third party runs, so it demands no inference service, and its demands are
+otherwise those of the same composition without it. The selector's spelling is unchanged, so a reader of 8.22 that
+matches it the earlier way demands more of such a composition, never less. The vector `environment-self-hosted-model`
+is `environment-every-demand` with its model provider declaring a self-hosted model: it selects every selector but
+`slot:aiProvider`.
+
 ### §P9.2 Settings
 
 Every setting below is read by the host at start (`takesEffect` absent, environment §E4.6) and is optional as the data
 states it: unset, the host takes the default the setting's `whenUnset` states, which is the default the host's
-configuration reference documents. One setting is optional in a local loopback run only, and its rule says so (below). Each is supplied by the `operator` (`provenance` and `actor`, environment §E4.2, §E4.4). A secret is named
+configuration reference documents. One setting is optional in a local loopback run only, and one may be true in a local loopback run only; their rules say so (below). Each is supplied by the `operator` (`provenance` and `actor`, environment §E4.2, §E4.4). A secret is named
 by its slot, never by a value.
 
 A setting has a `rule` when its value is one of a closed set of tokens and the host **refuses to start** on any other:
 the rule is a `pattern` (environment §E5) admitting those tokens in any letter case, which is how the host compares
-them. One setting has a rule of the other form the format offers, the id of a check that judges the value (environment
-§E5): `TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY`, whose rule is the `validate-config` check (§P9.4), shown in the table
-as *judged by* that check. Whether it must be set is not a fact of the setting alone: a host whose fact tier signs its
-grounding certificates with a composed signer refuses to start without it outside a local loopback run (§P9.6), and in
-any run with a key that is not the one its signer reports, and the validator that refuses is the one that check runs.
-No other setting has a rule. A token setting whose unrecognised value the host warns about and replaces by its
+them. Two settings have a rule of the other form the format offers, the id of a check that judges the value
+(environment §E5), each the `validate-config` check (§P9.4) and shown in the table as *judged by* that check. Whether
+each is admissible is not a fact of the setting alone. `TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY`: a host whose fact
+tier signs its grounding certificates with a composed signer refuses to start without it outside a local loopback run
+(§P9.6), and in any run with a key that is not the one its signer reports. `TOOLUP_ACCEPT_UNSEALED_START` (8.17): a
+host refuses to start with it true outside a local loopback run, whether or not its composition declares a signed
+start (§P3.28). For each, the validator that refuses is one that check runs. No other setting has a rule. A token setting whose unrecognised value the host warns about and replaces by its
 default has none, because the host accepts every value of it; and a setting the host refuses on a grammar that is not
 a token set (a port, an address, a URL) has none here, because that grammar is judged by the host's validators, which
 the `validate-config` check runs (§P9.4).
@@ -4308,6 +4921,32 @@ other condition of this kind: `TOOLUP_NOTIFICATION_CHANNEL` or `TOOLUP_DISTRIBUT
 `TOOLUP_REDIS_CONNECTION` falls back to the in-process backend with a warning; and the GitHub sign-in companion takes a
 client id from the composition root first and reads `TOOLUP_GITHUB_CLIENT_ID` only when that is blank, so whether the
 setting is needed is the composition's, not a value's.
+
+An email sink's settings are required together, which no condition states, since a condition reads one setting's value
+and this requirement reads whether any of several is set (8.19). A host that composes the `Smtp` sink of §P4.50 through
+its setup and finds none of the `TOOLUP_SMTP_*` settings set starts: it states a start-up finding, a warning of the
+`validate-config` check (§P9.4) saying that mail is not configured and naming `TOOLUP_SMTP_HOST`, `TOOLUP_SMTP_PORT` and
+`TOOLUP_SMTP_FROM`; its health reports the sink `Degraded`, which leaves the host ready; and the sink refuses every
+email by naming them, a refusal the host records as a failed delivery, never as sent. Finding some of them set and one
+of those three unset, or `TOOLUP_SMTP_PORT` not an integer in 1-65535, it refuses to start, naming each, and defaults
+none. The `SendGrid` sink reads the `TOOLUP_SENDGRID_*` settings the same way, `TOOLUP_SENDGRID_FROM` the one it cannot
+send without; its API key is not a setting, and is read from the secret store at each send. The data states this in
+each of those four settings' `whenUnset`.
+
+`TOOLUP_FACT_STORE_SIGN_IN` (8.21) says how the host signs in to the database of a `Postgres` fact store and of a
+`postgres` modelled store: `connection-string` as the connection string the composition root supplies says, or
+`renewed-credential` with a credential the composition root obtains and renews, which is no setting. Under
+`renewed-credential` a connection string that carries a password or a password file is refused at start, by name; a
+credential is used for its renewal interval and never after it; and a renewal that fails refuses every new connection
+by one fixed description, which never carries the credential, until a later attempt succeeds. One composition
+therefore signs in with a password in one deployment and without one in another.
+
+`TOOLUP_FACT_STORE_SCHEMA` (8.22) says how the same two stores reconcile their schema as they start: `auto-migrate`
+issues the idempotent migration, which needs a role with the right to change the schema, and `verify-only` checks that
+the tables the deployment provisioned are present, refuses a missing one at start by name, and issues no statement that
+changes the schema on any path, so the role needs no schema rights. Set, it is the mode of both stores whatever options
+the composition root gave them; unset, each keeps the mode its options name, which is `auto-migrate` unless the root
+says otherwise. A value outside the rule is refused at start by name, with the two it admits, and is read as neither.
 The gate sets each token of every setting that has a rule, alone, reads what the start refuses, and fails when a refusal
 names a setting whose own value clears it and the data states no condition for it, or when a condition the data states
 is not one the host refuses on.
@@ -4315,8 +4954,12 @@ is not one the host refuses on.
 The table is the settings array of the data, in its order, without the settings of §P9.5. forge's registry of configuration keys is the source of
 both, and the gate fails when a key the host reads is missing here, when an entry names a key the host does not read,
 when a form or a secret differs from the registry's, or when a rule and the host disagree: the gate runs the host's
-own readers over every token a rule admits and over a value it refuses: the server configuration, and the auth
-provider in an authenticated deployment, which is the only one that reads the `TOOLUP_OIDC_*` settings. Keys the build
+own readers over every token a rule admits and over a value it refuses: the server configuration, the auth
+provider in an authenticated deployment, which is the only one that reads the `TOOLUP_OIDC_*` settings, and the
+start's admission of each setting against its rule, which every start runs before either and which is how the host
+refuses `TOOLUP_FACT_STORE_SIGN_IN` (8.21) and `TOOLUP_FACT_STORE_SCHEMA` (8.22), settings a companion reads and the
+server configuration does not. The gate reads that admission for those two settings alone, so every other setting's rule
+is held to the reader that consumes it. Keys the build
 and test tooling read, and a running host does not, are not settings of a host and are not listed.
 
 | Setting | Secret slot | Rule: one of, in any letter case | Form |
@@ -4346,6 +4989,7 @@ and test tooling read, and a running host does not, are not settings of a host a
 | `TOOLUP_ACCEPT_STICKY_ROUTED_AI_MULTI_INSTANCE` | none | none | Allows sticky-routed AI streaming when ReplicaCount is above 1 without a distributed notification channel. Lowers a startup preflight refusal to a warning. |
 | `TOOLUP_ACCEPT_UNBOUND_AUDIENCE_IN_AUTH_MODE` | none | none | Acknowledge an unset OIDC audience in an authenticated mode (token-reuse risk). |
 | `TOOLUP_ACCEPT_UNLIMITED_EVENT_RETENTION` | none | none | Accepts a persistent event store that prunes on neither age nor count in a production or multi-instance shape, where the blob trail grows without bound. Silences a startup preflight warning. |
+| `TOOLUP_ACCEPT_UNSEALED_START` | none | judged by `validate-config` | Allows a host whose composition declares a signed start to start with no sealed deploy record, in a local loopback run only; its boot verdict stays unsealed. True outside a local loopback run (a container, a Kubernetes pod, more than one replica, a listener off loopback or a public base URL), the host refuses to start, whether or not its composition declares a signed start. It never relaxes a deploy record that is supplied. |
 | `TOOLUP_ACCEPT_UNSIGNED_PUBLISHABLE` | none | none | Allows publishable surfaces without artefact signing. Lowers a startup preflight refusal to a warning. |
 | `TOOLUP_ADMIN_TOKEN` | `toolup-admin-token` | none | Bearer token guarding the crypto-shred encryption-admin endpoints. Unset leaves those endpoints unmounted (preflight warns if the surface is composed). |
 | `TOOLUP_AD_ANALYTICS` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the advertising-analytics surface. |
@@ -4373,6 +5017,7 @@ and test tooling read, and a running host does not, are not settings of a host a
 | `TOOLUP_CALDAV_USERNAME` | none | none | Username the CalDAV bridge authenticates as. The matching password or app-password comes from ISecretStore, never from the environment. |
 | `TOOLUP_COLUMN_MAPPING` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the column-mapping subsystem for uploaded tabular data. |
 | `TOOLUP_COMPONENT__` | none | none | Prefix for per-component config overrides, spelled TOOLUP_COMPONENT__ComponentId__Key. Not read as a variable in its own right. |
+| `TOOLUP_COMPOSITION_HOT_SWAP` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Lets a running composition replace a declared component without a redeploy; disabled refuses every swap. |
 | `TOOLUP_COMPUTE_BUDGET` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables compute-budget accounting and enforcement for long-running work. |
 | `TOOLUP_CONFIG_DRIFT_DETECTION` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables startup detection of drift between persisted config and the composed defaults. |
 | `TOOLUP_CONFIG_FILE` | none | none | Path to the deployment configuration manifest (JSON, keys are these env-var names). Set: the named file must exist. Unset: ./toolup.config.json is probed and used when present, else no manifest is loaded. |
@@ -4402,6 +5047,8 @@ and test tooling read, and a running host does not, are not settings of a host a
 | `TOOLUP_EXTERNAL_COMPUTE` | none | none | Selects the external-compute companion. |
 | `TOOLUP_EXTERNAL_COMPUTE_HTTP_` | none | none | Prefix for the HTTP external-compute companion settings; the suffix names the setting. Not read as a variable in its own right. |
 | `TOOLUP_EXTERNAL_CONTACT_STORE` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the external address book: recipients with no platform account, each reachable only on the channels they have consented to. Requires TOOLUP_ENTITY_STORE=enabled. |
+| `TOOLUP_FACT_STORE_SCHEMA` | none | `auto-migrate`, `verify-only` | How the PostgreSQL fact stores reconcile their schema as they start. 'auto-migrate' issues the idempotent migration, which needs a role with the right to change the schema; 'verify-only' checks that the provisioned tables are present and issues no statement that changes the schema, for a role that holds no schema rights. Unset, each store keeps the mode its options name, auto-migrate by default. Read by PostgresFactSchemaMode.fromSetting. An unrecognised value refuses startup. |
+| `TOOLUP_FACT_STORE_SIGN_IN` | none | `connection-string`, `renewed-credential` | How the PostgreSQL fact stores sign in to their database. 'connection-string' signs in as the connection string says, with its password where it carries one; 'renewed-credential' signs in with a short-lived credential the host obtains and renews, and refuses a connection string that carries a password. Read by PostgresSignIn.fromSetting. An unrecognised value refuses startup. |
 | `TOOLUP_GCP_PROJECT_ID` | none | none | GCP project id for the Secret Manager and Cloud Storage companions. |
 | `TOOLUP_GCS_BUCKET` | none | none | Target Google Cloud Storage bucket name used when TOOLUP_BLOB_STORAGE=gcs. |
 | `TOOLUP_GCS_CREDENTIALS_JSON` | `toolup-gcs-credentials-json` | none | Service-account credentials JSON for the Google Cloud Storage companion. |
@@ -4419,6 +5066,8 @@ and test tooling read, and a running host does not, are not settings of a host a
 | `TOOLUP_INITIAL_TEAM_ID` | none | none | Stable id of the bootstrap team created on first boot. |
 | `TOOLUP_INITIAL_TEAM_NAME` | none | none | Display name of the bootstrap team created on first boot. |
 | `TOOLUP_JOB_SCHEDULER` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Selects the in-process IJobScheduler. Dev-shaped: a multi-instance deployment needs a distributed scheduler companion. |
+| `TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE` | none | `halfvec`, `vector` | How ToolUp.KnowledgeStores.Postgres stores chunk and embedding-cache vectors in pgvector. 'halfvec' (the default, requires pgvector >= 0.7.0) stores 2-byte IEEE-754 half-precision vectors up to 4000 HNSW dimensions; 'vector' stores 4-byte single-precision vectors up to 2000 HNSW dimensions. Unset, each store keeps the storage its options name, halfvec by default. Read by KnowledgeStoreSettings.embeddingStorageFromSetting. An unrecognised value refuses startup. |
+| `TOOLUP_KNOWLEDGE_STORE_SCHEMA` | none | `auto-migrate`, `verify-only` | How the PostgreSQL knowledge stores reconcile their schema as they start. 'auto-migrate' issues the idempotent migration (including the pgvector extension), which needs a role with DDL rights; 'verify-only' checks that the provisioned tables, pgvector extension, and column types are present and issues no statement that changes the schema, for a role that holds no schema rights. Unset, each store keeps the mode its options name, auto-migrate by default. Read by KnowledgeSchemaMode.fromSetting. An unrecognised value refuses startup. |
 | `TOOLUP_LDAP_ALLOW_PLAINTEXT` | none | none | Allows an unencrypted LDAP connection, which sends bind credentials in the clear. |
 | `TOOLUP_LDAP_ALLOW_UNTRUSTED_CERT` | none | none | Skips LDAP server certificate validation. |
 | `TOOLUP_LDAP_AUTH` | none | none | Enables the LDAP / Active Directory auth provider. |
@@ -4544,54 +5193,89 @@ every companion does, and a demand reached that way alone has no `carriedBy`.
 | `slot:notificationChannel` | always | `messageQueue` |
 | `slot:dataSource` | always | `externalSource` |
 | `knob:FactStoreBackend=Postgres` | always | `relationalStore` |
+| `knob:KnowledgeStoreBackend=Postgres` | always | `relationalStore` |
 | `slot:aiProvider` | always | `inferenceService` |
 | `slot:transactionalSink` | always | `sink` |
 | every composition | `TOOLUP_DISTRIBUTED_LOCK` is `redis`, in any letter case | `cache` |
 
 A selector names a slot, never the implementation composed in it (§P2.3 registers nothing for `impl`), so a slot
 demands a dependency only when every implementation the host ships for it reaches one. `aiProvider` and
-`transactionalSink` do: each provider calls a model a third party runs, and each sink hands a message to a delivery
-service. The other slots demand nothing. `jobScheduler` runs in the process. `embeddingProvider`, `vectorStore`,
-`auditSink` and `metricsSink` each have an implementation that runs in the process (the local embedder, the in-memory
-and graph vector stores, the audit sinks that write to the host's own stores, the in-process meters) beside ones that reach a
-service, and a slot selector cannot tell them apart. `authProvider` reaches an identity provider when the composition
+`transactionalSink` do: each provider composed for a selection that declares no self-hosted model calls a model a third
+party runs, and each sink hands a message to a delivery service. A deployment that sets none of an email sink's settings reaches no such service and its host still starts,
+refusing each email (§P9.2): the demand states the service a deployment that sends mail reaches. The other slots
+demand nothing. `jobScheduler` runs in the process. `embeddingProvider`, `vectorStore`,
+`auditSink`, `metricsSink`, `artefactSigner` and `knowledgeStore` each have an implementation that runs in the process (the local
+embedder, the in-memory and graph vector stores, the audit sinks that write to the host's own stores, the in-process
+meters, the in-process signer, the blob knowledge catalog store) beside ones that reach a service, and a slot selector cannot tell them apart. `authProvider` reaches an identity provider when the composition
 signs users in through one, and no dependency kind of format 0.2 names an identity provider.
 
 The shared cache is chosen by a setting's value, not by a selection: a deployment that sets `TOOLUP_DISTRIBUTED_LOCK` to
 the backend the shipped `production-multi-instance` configuration profile selects needs one, reached through
 `TOOLUP_REDIS_CONNECTION`. A condition reads the setting's own value, so a deployment that takes the lock from that
 configuration profile (§P9.6) and does not set it itself is not seen by the condition. The key
-`TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY` names is no demand either. It is held where the signer the
-application's root composes holds it: a `keyStore` for a key-management signer, whose key never leaves it, and the
-composed secret store for the in-process signer. No selector of §P9.1 selects a signer, which is the root's composition
-and no companion slot, and the fact tier that signs is composed with the in-process signer in a local run, so a demand
-selected by the fact tier would state a key store that run does not need.
+`TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY` names is no demand either. It is held where the composed signer holds it:
+a `keyStore` for a key-management signer, whose key never leaves it, and the composed secret store for the in-process
+signer. A composition selects its signer by `slot:artefactSigner` (§P2.3), and a local loopback run signs with the
+in-process signer whichever signer the composition selects, so a demand the slot or the fact tier selected would state
+a key store that run does not need.
+
+The relational store's connection string comes from the composition root, and no setting carries it. How the host
+signs in to it is a setting, `TOOLUP_FACT_STORE_SIGN_IN` (§P9.2), so it is the demand's `carriedBy` (8.21). The
+credential a `renewed-credential` sign-in uses is no setting either: the composition root obtains it and the host
+renews it.
+Whether the host may change the store's schema is a setting too, `TOOLUP_FACT_STORE_SCHEMA` (§P9.2), so it is the
+demand's `carriedBy` beside the sign-in (8.22): under `verify-only` the store's tables are the deployment's to provision.
+
+A `Postgres` `KnowledgeStoreBackend` (`knob:KnowledgeStoreBackend=Postgres`, 8.25) demands a PostgreSQL `relationalStore`
+with the `pgvector` extension (`>= 0.7.0` for the default `halfvec` storage, `>= 0.8.0` for HNSW iterative scan). Its
+connection string comes from the composition root or secret store (and may share the same `NpgsqlDataSource` as
+`ToolUp.FactStores.Postgres`), never from a CLI flag or plain setting. `TOOLUP_KNOWLEDGE_STORE_SCHEMA` and
+`TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE` (§P9.2) are the demand's `carriedBy`. **Redis-free multi-replica rule:** when
+`KnowledgeStoreBackend=Postgres` is composed via `KnowledgeStoresCompose.withPostgresKnowledgeStores` (together with
+`withPostgresKnowledgeCatalog` and `withPostgresNarrativeStore`), every multi-replica (`ReplicaCount > 1`) RAG and
+knowledge-base startup validator — shared vector store, shared sparse index, durable `FOR UPDATE SKIP LOCKED` ingestion
+queue, and cross-replica `halfvec` embedding cache — is satisfied on PostgreSQL + `pgvector` alone, demanding no `cache`
+(Redis) service for RAG or the knowledge base.
+
+A composition whose model provider declares a self-hosted model (§P3.29) demands no inference service (8.23, §P9.1).
+The server it calls is the deployment's own, and format 0.2 cannot say so: `inferenceService` names a service that runs
+a model, not who runs it, so a demand of that kind would read as the outside service the composition does not call. The
+deployment is told what it runs by the declaration, and, where the deployment supplies the address, by the setting the
+composition names for it, which a contract declares as required (§P9.5). `TOOLUP_AI_PROVIDER` does not redirect such a
+host: it names one of the providers a host offers to choose between, and this host offers one.
 
 ### §P9.4 The host's checks
 
 What the host answers when its own entry point is started with each argument vector (environment §E7.1). Every check
-needs the settings and nothing running: the host resolves its configuration, answers, and exits without binding a
-listener. Each is one `checks` entry of the data.
+but `health` and `health-json` needs the settings and nothing running: the host resolves its configuration, answers,
+and exits without binding a listener. `health` and `health-json` need a running host, which they ask; they bind no
+listener either. Each is one `checks` entry of the data.
 
 | Check | Arguments | Prints | Exit codes |
 |---|---|---|---|
 | `print-config` | `--print-config` | `text` | 0 pass |
-| `print-config-json` | `--print-config` `--json` | `json` from `fromOpeningLine` | 0 pass |
+| `print-config-json` | `--print-config` `--json` | `json`, `whole` | 0 pass |
 | `validate-config` | `--validate-config` | `text` | 0 pass, 1 fail |
-| `validate-config-json` | `--validate-config` `--json` | `json` from `fromOpeningLine` | 0 pass, 1 fail |
+| `validate-config-json` | `--validate-config` `--json` | `json`, `whole` | 0 pass, 1 fail |
 | `verify-deployment` | `--verify-deployment` | `text` | 0 pass, 1 fail |
-| `verification-report-json` | `--describe` `--describe-section` `verification-report` | `json` from `fromOpeningLine` | 0 pass, 1 fail, 2 inconclusive |
+| `verification-report-json` | `--describe` `--describe-section` `verification-report` | `json`, `whole` | 0 pass, 1 fail, 2 inconclusive |
+| `health` | `--health` | `text` | 0 pass, 1 fail, 3 inconclusive |
+| `health-json` | `--health` `--json` | `json`, `whole` | 0 pass, 1 fail, 3 inconclusive |
 
 - **`print-config`** reads every setting the host reads, through the same resolution the host starts with (the
   environment, then a configuration manifest, then a configuration profile, then the default), and prints each with its
   effective value and the layer that supplied it. It judges nothing and exits 0. `--diff` beside it prints only the
   settings some layer supplied. `print-config-json` prints the same as one object: `kind` is
   `effectiveConfiguration`; `manifest` (`path`, `sha256`) and `profile` (`name`, `selectedBy`) are null when none is
-  loaded; each of `settings` has `name`, `category`, `secret`, `set`, `source` and, for a setting that is not a
-  secret only, `value`.
+  loaded; each of `settings` has `name`, `category`, `secret`, `set`, `source`, for a setting that is not a secret
+  only `value`, `outsideRule` and `replacedBy`. `outsideRule` is true when the value a layer supplied is outside the
+  setting's rule (§P9.2), so the host refuses to start with it; `print-config` prints such a value as supplied and
+  still exits 0. `replacedBy` names the default the host uses in place of a token it does not recognise, for a token
+  setting it does not refuse, and is null otherwise. The text form marks each, beside the setting.
 - **`validate-config`** runs every configuration validator the composition registers and prints one line per
   validator, ok, warning or error. It exits 0 when none answered an error and 1 when one did; the host would then
-  refuse to start. `validate-config-json` prints one object: `kind` is `configValidation`; `outcome` is `pass` or
+  refuse to start. A setting outside its rule (§P9.2) is one error, its validator named `setting-rule:` and the
+  setting, its message naming the setting and its rule; a secret's value is never shown. `validate-config-json` prints one object: `kind` is `configValidation`; `outcome` is `pass` or
   `fail`; `counts` holds `ok`, `warning` and `error`; each of `validators` has `name`, `status`, `message` and
   `elapsedMs`; `profile` names the configuration profile in force, or is null.
 - **`verify-deployment`** builds the host without binding a listener, reads every verification section the
@@ -4599,40 +5283,43 @@ listener. Each is one `checks` entry of the data.
   report does not prove, and the outcome. It exits 1 when a composed section failed or did not answer, or the host
   could not be built, and 0 otherwise. `verification-report-json` prints the same report as one JSON document, with the
   same exit codes, and 2 when its arguments name no document the host describes.
+- **`health`** asks the running host whether it is ready: its readiness endpoint, `/ready`, at the address the host's
+  own settings bind (the first address of its listen plan, an address that binds every interface asked on loopback).
+  It exits 0 when the host answers with a success status (every probe healthy, or the worst degraded), 1 when it
+  answers with any other status (a probe unhealthy), and 3 when no host answers: nothing listening, no answer within
+  ten seconds, or a process that binds no listener. It prints one line: the outcome, the endpoint asked, the status the
+  host answered and the probes it reported not healthy, or why no host answered. `health-json` prints one object:
+  `kind` is `hostHealth`; `outcome` is `healthy`, `unhealthy` or `unreachable`; `url`, `httpStatus`, `status`,
+  `notHealthy` and `reason`, each null where the outcome has none. Neither prints a setting's value or a probe's
+  message.
 
-**Where a JSON document starts.** The entry point writes what it logs as it starts to its standard output before it
-answers, so the three JSON forms print those lines first and the document after them, indented over many lines. At the
-default log level the first two lines are log lines, and each begins with `[`. The data states `fromOpeningLine`
-(environment §E7.1), the one start the format offers that skips lines before the document; but its opening line may
-begin with `[` as well as `{`, so at the default log level a reader takes the first log line for the document and reports
-the check `inconclusive`. At log level `warning` or quieter (`TOOLUP_LOG_LEVEL`) no log line comes first and the reader
-finds the document. Format 0.2 offers no start that names the document's own first line (`{`), and this profile does not
-bend the data to hide that: the start is what the host does, measured.
+**Where a JSON document starts.** A JSON check's document is the whole of its standard output, at every log level: when
+the entry point is started for one (`--json` beside `--print-config`, `--validate-config` or `--health`, or
+`--describe` without `--describe-out`), what it logs as it starts goes to its error stream. The data states `whole`
+(environment §E7.1). The text forms print what the host logs on the standard output as before.
 
 **`print-config` prints no secret's value.** Its text form prints a secret that is set as `<redacted>`, and its JSON
 form gives a secret no `value` member at all, set or not. The JSON form of `validate-config` prints each validator's
 message exactly as the text form does, and adds no value of its own.
 
-A setting outside its rule (§P9.2), an unrecognised configuration profile, or a refused combination (§P9.2's issuer) is
-refused while the host resolves its configuration, before any check answers: the process ends with the runtime's code
-for an unhandled error and names the setting on its error stream. The data states that code once, as its one start
-refusal (environment §E7.4): `134`, the code a shell reports for the abort signal the runtime ends the process with on
-Linux. A reader therefore reports such an exit `fail`, with the refusal's prose, where it once reported it
-`inconclusive`. On Windows the runtime ends the process with code `0xE0434352`, outside the 1 to 255 the format admits,
-so a reader there still reports it `inconclusive`; a reader that holds the data checks the rule itself before it runs a
-check.
+A start that is not a check refuses a setting outside its rule (§P9.2), an unrecognised configuration profile, a
+configuration manifest it cannot load, or a refused combination (§P9.2's issuer, a validator that answered an error),
+before it binds a listener: the process names on its error stream each setting it refused, never a secret's value, and
+ends with the one code the data states as its start refusal (environment §E7.4): `78`, the configuration-error code,
+on every operating system. No check exits with it. A reader therefore reports such an exit `fail`, with the refusal's
+prose, on Linux and on Windows alike.
 
 ### §P9.5 Settings a composition names
 
-Four members of this profile name a setting rather than carry a value: `keyEnv` (§P3.5), `userIdSetting` (§P3.13),
-`signingKeySetting` (§P3.20) and `operationalRecipientsSetting` (§P3.14). The setting's name is the composition's, so the
+Five members of this profile name a setting rather than carry a value: `keyEnv` (§P3.5), `userIdSetting` (§P3.13),
+`signingKeySetting` (§P3.20), `operationalRecipientsSetting` (§P3.14) and `addressSetting` (§P3.29, 8.23). The setting's name is the composition's, so the
 data cannot give it; it declares each as a setting a composition names (environment §E10.5), under an id of its own,
 with `namedBy` naming the member as `<kind>.<member>`: a node of that kind in the composition carrying that member, whose
 value is the setting's name. A contract resolved for a composition declares the setting once for each distinct name
 those members give, and not at all when they give none, supplied by the `operator`, and, where the table says so, as a
-secret whose slot is the given name. The first three are `required` (the data states no `required`, which the format
-reads as true); `operationalRecipientsSetting`'s is not, since its absence is a start-up finding rather than a refused
-start, and its `whenUnset` says so. A `subscriptionPrincipal` gives a name only where something names the principal
+secret whose slot is the given name. All but `operationalRecipientsSetting`'s are `required` (the data states no
+`required`, which the format reads as true); `operationalRecipientsSetting`'s is not, since its absence is a start-up
+finding rather than a refused start, and its `whenUnset` says so. A `subscriptionPrincipal` gives a name only where something names the principal
 (§P3.13). This is the entry the sections above mean by the deployment's environment contract. The host reads it once,
 at start, and a start with a required one unset is refused as each section says.
 
@@ -4642,6 +5329,7 @@ at start, and a start with a required one unset is refused as each section says.
 | `subscriptionPrincipal.userIdSetting` | `USER_ID_SETTING` | no | yes |
 | `storedPage.signingKeySetting` | `SIGNING_KEY_SETTING` | yes, slot `SIGNING_KEY_SETTING` | yes |
 | `standingSubscription.operationalRecipientsSetting` | `OPERATIONAL_RECIPIENTS_SETTING` | no | no |
+| `selfHostedModel.addressSetting` | `MODEL_ADDRESS_SETTING` | no | yes |
 
 No condition names one of these settings, since a condition needs one value and a composition may give several names
 (environment §E3.3).
@@ -4660,7 +5348,15 @@ binds its listener off loopback (`SERVER_BIND_ADDRESS`), or has a public base UR
 on that line, by the `validate-config` check its rule names, so a `local` deployment may leave it unset and a `demo` or
 `production` one supplies it wherever its fact tier signs. A hosted deployment that shows none of those signals (one
 instance behind a proxy on its own machine, say) is not told apart from a local run, so the check cannot refuse it; it
-states its public base URL, as it does for the links it sends, or sets the key. What it distinguishes are the three
+states its public base URL, as it does for the links it sends, or sets the key. `TOOLUP_ACCEPT_UNSEALED_START` is
+judged by the same check on a stricter line (8.17): the signals above, and every address the listener binds, however
+it was decided (`SERVER_BIND_ADDRESS`, the `urls` host setting such as `ASPNETCORE_URLS` or `DOTNET_URLS`, or a
+`Kestrel:Endpoints` entry); any address off loopback, or a listener that names none, makes the run not a local
+loopback run. A process with no listener is judged on the signals alone. True in a local loopback run, the setting lets
+a host whose composition declares a signed start start with no sealed deploy record, its verdict still `unsealed`;
+true in any other run, it refuses the start (§P3.28). The same gap is open for it: a hosted deployment that shows none
+of those signals and listens on loopback only (behind a proxy on its own machine), given the setting, starts unsealed,
+and stating its public base URL closes it. What it distinguishes are the three
 configuration profiles it ships, each a named bundle of settings a deployment imports with `TOOLUP_PROFILE`, resolved
 below the environment and the configuration manifest so that an explicit setting still wins. A deployment takes the
 posture it serves by importing one, or none:
@@ -4674,8 +5370,10 @@ posture it serves by importing one, or none:
 A `demo` deployment imports no profile of its own: it is a `local` or a `production` one, as its instance count
 decides. Two kinds of setting relax a check in any posture. With no `TOOLUP_AUTH_MODE` the host trusts a
 caller-supplied identity, which is the `local` posture's arrangement, and the refusals that guard an authenticated
-deployment do not apply. Each `TOOLUP_ACCEPT_*` setting is an explicit acknowledgement that lowers one start-up refusal
-to a warning, which `validate-config` then reports as `warning`.
+deployment do not apply. Each `TOOLUP_ACCEPT_*` setting but one is an explicit acknowledgement that lowers one
+start-up refusal to a warning, which `validate-config` then reports as `warning`. The exception is
+`TOOLUP_ACCEPT_UNSEALED_START` (8.17): it lowers no refusal to a warning. In a local loopback run it lets a host with a
+signed start serve with the verdict `unsealed`, and anywhere else it is itself refused (§P3.28).
 
 ### §P9.7 States that are not faults
 
@@ -4688,7 +5386,7 @@ shows each:
 | A composed section read with nothing to affirm (an empty ledger, a log with no rows) | `verify-deployment`: the section's verdict `observed`; outcome `partially-verified` |
 | A validator that judged a value weak but not wrong (an acknowledged refusal, a secret store that does not encrypt at rest, an unbound token audience) | `validate-config`: the validator's `warning` line; `validate-config-json`: its `status` `warning` and `counts.warning` |
 | A setting left on its default, where the deployment may have meant to set it | `print-config-json`: the setting's `set` false and `source` `default`; `print-config --diff` omits it |
-| A token setting holding a value the host does not recognise, which it replaced by its default | the warning the host logs at start, naming the setting and the default it used; no check reports it |
+| A token setting holding a value the host does not recognise, which it replaced by its default | `print-config-json`: the setting's `replacedBy`, the default the host uses; `print-config`: the note beside the setting; and the warning the host logs at start |
 
 
 ---

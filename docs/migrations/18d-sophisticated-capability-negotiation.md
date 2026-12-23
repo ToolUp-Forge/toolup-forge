@@ -1,5 +1,7 @@
 # Migration — Phase 18d: sophisticated capability negotiation
 
+> **Valid as of SDK 0.5.19.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, opt-in. The existing `GET /peer/v1/capabilities` handshake and the per-call dispatch path are byte-for-byte unchanged; nothing is required of a consumer that does not opt in.
 
 ## What changes

@@ -1,5 +1,7 @@
 # Phase 1385: a released fit diagnostic becomes a chart on the modeller's side
 
+> **Valid as of SDK 0.43.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Who this is for:** a modeller that calls the model-execution governed-diagnostics contract for a fit diagnostic
 (Phase 1384) and wants to look at the answer rather than read its cells. **Additive surface**: nothing existing
 changes shape; `ToolUp.InterPlatform` gains package references to `Fuaran.UI`, `Fuaran.UI.Charts` and

@@ -186,7 +186,7 @@ let ConsentBanner (managed: ConsentCategory list) : ReactElement =
             for effect in Step.effects steps do
                 match RemoteEffect.perform effect with
                 | Performance.Signal fire -> fire ()
-                | Reply answer -> answer ignore
+                | Reply answer -> answer (fun _ _ -> ())
 
         if model.Dismissed then
             Html.none

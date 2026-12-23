@@ -1,5 +1,7 @@
 # `evaluate_pipeline` composed: the answering form and the pipeline block
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Presentation, ToolUp.Facts.Presentation.Server and ToolUp.AI.Client 0.38.0. The new
 composition is opt-in; one change to `ToolUp.AI.Client` breaks an exhaustive match.
 

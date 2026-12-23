@@ -1,5 +1,7 @@
 # The remoting defects, and the leftovers the fork carried
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core and ToolUp.Platform.Server 0.38.0, the next minor after the tagged 0.37.0. The
 change is breaking-class, and the break is confined to public members nothing in this repository called.
 

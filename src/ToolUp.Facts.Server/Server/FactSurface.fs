@@ -672,7 +672,10 @@ module internal FactSurfaceCodec =
     /// Render a snapshot. One header line, then one line per row, then one
     /// line holding the census table — a shape a reader can bound before
     /// parsing. Every census field is fixed-width, so a snapshot's size
-    /// depends on its own rows and on nothing else in the scope.
+    /// depends on its own rows and on nothing else in the scope. Rows are
+    /// written in fact-id order: a fold appends them in the order facts
+    /// arrive and a rebuild in the order its heads enumerate, so equal
+    /// snapshots render equal bytes only once the order is pinned.
     let encode (snapshot: FactSurfaceSnapshot) : byte[] =
         let rowCount = List.length snapshot.Rows
         let census = snapshot.Census
@@ -699,7 +702,9 @@ module internal FactSurfaceCodec =
             .Append('\n')
         |> ignore
 
-        for row in snapshot.Rows do
+        for row in
+            snapshot.Rows
+            |> List.sortWith (fun a b -> String.CompareOrdinal(a.Member.FactId, b.Member.FactId)) do
             let m = row.Member
 
             sb.Append(m.FactId).Append('\t').Append(escape m.Subject.Hierarchy).Append('\t')

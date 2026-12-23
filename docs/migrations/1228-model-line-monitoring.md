@@ -1,5 +1,7 @@
 # Phase 1228 — a model line is monitored, and suspended when it stops working
 
+> **Valid as of SDK 0.45.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A deployment may monitor a model line the assistant forecasts with. Each assessment keeps the line's
 forecast of the watched series as facts, measures the forecasts in force over a trailing window against the actuals
 that landed, reads the line's staleness, and records an assessment. A line whose rolling accuracy breaches its band,

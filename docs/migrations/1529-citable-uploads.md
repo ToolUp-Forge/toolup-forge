@@ -1,5 +1,7 @@
 # 1529 — A grounded narrative cites an uploaded document: an uploads collection becomes citable
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## Decision
 
 **A citation into an uploads collection carries its own pin: the content hash of the bytes it read.** A passage of a

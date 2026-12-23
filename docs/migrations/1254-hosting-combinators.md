@@ -1,5 +1,7 @@
 # forge#1254: declared pages, settings-read data sources, reference data and OIDC admission are combinators
 
+> **Valid as of SDK 0.41.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.PublicRendering (`DeclaredPage`, `ServedNarrative`, `DeclaredPages`,
 `PublicRenderingCompose.withDeclaredPages`), ToolUp.Platform.Server (`ServerApp.withDataSourcesFromSettings`,
 `DataSourceFromSettings`, `ServerApp.withReferenceData`, `ReferenceDataset`, `IReferenceData`) and

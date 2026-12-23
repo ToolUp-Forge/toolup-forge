@@ -1,5 +1,7 @@
 # The gate declares what it reads: `gate-reads.json`
 
+> **Valid as of SDK 0.39.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** the repository's own gate (`GateManifest.fs`, `Build.fs`'s `Gate` target and `GateReconcile` row, the
 `ToolUp.Platform.Build.Tests` pack); the build set in Phase 1211. No package surface moves and no consumer action is
 needed.

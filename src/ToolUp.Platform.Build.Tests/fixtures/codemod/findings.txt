@@ -34,13 +34,13 @@ Codemod: 155 site(s) in 27 file(s) need human review (not rewritten):
       -> Phase 815: `Program.withErrorHandler` is removed: wrap the upstream-shape callback as `Program.withErrorReporter (fun ctx -> onError (ctx.Message, ctx.Exception))` — a named callback in pipeline position is rewritten; an inline lambda or a call with the program applied on the same line is left for you to reshape
   src/Client/Hosting.fs
     L9 [1071-module-states] ModuleStates = Map.empty
-      -> Phase 1071: `Model.ModuleStates` is `Model.Hosts : Map<string, ModuleHost>`: a module's state is `host.State` (`Client.moduleState id model`), and a full model literal writes `Hosts = Map.empty` or `Hosts = Map.ofList [ id, { State = box state; Generation = 0 } ]`; `Client.observeModuleStates` takes the prior `Hosts`
+      -> Phase 1071: `Model.ModuleStates` is `Model.Children : ChildrenState`: a module's state is `Client.moduleState id model`, and a full model literal writes `Children = ChildrenState.empty`; `Client.observeModuleStates` takes the prior `Children`
     L11 [1071-removed-shell-fields] FlagsPrefetch = Remote.Loading
-      -> Phase 1071: `FlagsPrefetch` and `ResetCounters` are gone: delete the line from a full `Client.Model` literal. The first-init gates are `AwaitingFirstInit` (a set of boot-source keys), and a module's reset count is its host's `Generation`
+      -> Phase 1071: `FlagsPrefetch` and `ResetCounters` are gone: delete the line from a full `Client.Model` literal. The first-init gates are `AwaitingFirstInit` (a set of boot-source keys), and a module's reset count is its incarnation (`ChildrenState.incarnation id model.Children`)
     L12 [1071-removed-shell-fields] ResetCounters = Map.empty
-      -> Phase 1071: `FlagsPrefetch` and `ResetCounters` are gone: delete the line from a full `Client.Model` literal. The first-init gates are `AwaitingFirstInit` (a set of boot-source keys), and a module's reset count is its host's `Generation`
+      -> Phase 1071: `FlagsPrefetch` and `ResetCounters` are gone: delete the line from a full `Client.Model` literal. The first-init gates are `AwaitingFirstInit` (a set of boot-source keys), and a module's reset count is its incarnation (`ChildrenState.incarnation id model.Children`)
     L15 [1071-module-msg-id] let increment dispatch = dispatch (Client.ModuleMsg(box Increment))
-      -> Phase 1071: `ModuleMsg` carries the module id: construct `ModuleMsg(moduleId, box message)` and match `ModuleMsg(moduleId, message)`; a message for a module with no host is dropped
+      -> Phase 1071: `ModuleMsg` carries a `ChildValue` (the module id, its incarnation and the message): construct `ModuleMsg(Composition.toChild moduleId (box message))` and match `ModuleMsg child` (`child.Id`, `child.Value`); a message for a module that is not registered is dropped
   src/Client/Reports.fs
     L7 [1073-data-table-columns] Data.table [ "Region"; "Spend" ] [ for r in rows -> [ Html.text r.Region; Html.text (string r.Spend) ] ]
       -> Phase 1073: `Data.table` takes `Column<'row>` values and the rows themselves: write each header as `{ Header = "…"; Align = Data.Left; Cell = fun row -> … }` (the first column `Left`, figures `Right`) and pass the row values, not pre-rendered element lists

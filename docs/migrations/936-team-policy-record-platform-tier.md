@@ -1,5 +1,7 @@
 # Phase 936 — the per-team policy record moves to the platform tier
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you.** Team output visibility now works in a deployment that composes facts
 without the AI assistant. Before this phase the per-team policy record, its store and the
 `ITeamOutputVisibilitySource` the disclosure gate reads lived in the AI companion. A facts-only

@@ -6,7 +6,6 @@ module FileManagerUI
 open Fuaran.MVU
 open Feliz
 open Fable.Core.JsInterop
-open Fable.SimpleJson
 open Toolup.UIToolkit
 open DataManagementTypes
 open ProcessedDataTypes
@@ -69,8 +68,8 @@ type Msg =
     /// `Start` action lands here.
     | ResetDataStore of ApiCall<unit, Result<int, string>>
     /// A `DataManagerIngestionStatusKey` notification arrived — patch the
-    /// named file's ingestion badge in place (no refetch). Fired from the
-    /// `IngestionStatusSubscriber` component's notification handler.
+    /// named file's ingestion badge in place (no refetch). Sent by the
+    /// module's ingestion-status listener (`resources`).
     | IngestionStatusChanged of fileName: string * status: FileIngestionStatus
     /// One-click re-ingest of a `Failed` file. No optimistic
     /// state change: the badge re-renders from the store via the live
@@ -460,35 +459,27 @@ let private ingestionBadge (msgs: FileManagerMessages) (status: FileIngestionSta
         ]
     | FileIngestionStatus.NotIngested -> Html.none
 
-/// Owns the live-update subscription for ingestion-status badges.
-/// `React.useEffectOnce` subscribes on mount and disposes on unmount
-/// (mirrors KB's `KbStatusBanner` lifecycle) so the badge flips
-/// `Indexing… → Indexed` without a manual refresh. Renders nothing.
-[<ReactComponent>]
-let private IngestionStatusSubscriber (dispatch: Msg -> unit) =
-    React.useEffectOnce (fun () ->
-        let dispose =
-            NotificationClient.subscribe (fun envelope ->
-                match envelope.Notification with
-                | Notification.CustomNotification(key, json) when key = DataManagerIngestionStatusKey ->
-                    try
-                        let update = Json.parseAs<DataManagerIngestionUpdate> json
-                        dispatch (IngestionStatusChanged(update.FileName, update.Status))
-                    with _ ->
-                        ()
-                | _ -> ())
-
-        // The session-store reset rides the same mount rather
-        // than a second component: one effect, one dispose, and the two
-        // subscriptions share a lifetime because they describe the same
-        // file list.
-        let disposeReset = SessionEpoch.subscribe (fun _ -> dispatch SessionStoreCleared)
-
-        FsReact.createDisposable (fun () ->
-            dispose ()
-            disposeReset ()))
-
-    Html.none
+/// What a file list listens to, here and in the mapping data manager: the
+/// ingestion-status notices that move a file's badge (`Indexing… → Indexed`)
+/// without a refresh, and the session-store reset that empties the list.
+/// `changed` and `cleared` are the listing module's own messages; its keys
+/// are its own, so each module holds its own pair.
+let internal fileListListeners
+    (changed: string * FileIngestionStatus -> 'msg)
+    (cleared: 'msg)
+    : Map<ResourceKey, Subscription<'msg>> =
+    Map.ofList [
+        ResourceKey.constant "ingestion-status",
+        NotificationClient.listenCustom
+            "data-manager.ingestion-status"
+            DataManagerIngestionStatusKey
+            (fun (update: DataManagerIngestionUpdate) -> changed (update.FileName, update.Status))
+        ResourceKey.constant "session-reset",
+        Subscription(
+            "data-manager.session-reset",
+            fun dispatch -> SessionEpoch.subscribe (fun _ -> dispatch cleared) |> FsReact.createDisposable
+        )
+    ]
 
 /// Status-filter dropdown over the file list. Labels match
 /// the badge vocabulary so the filter reads the same as what it selects.
@@ -589,11 +580,6 @@ let private FileManagerOutputPanel
                 (model.IngestionStatus |> Map.tryFind row.Info.FileName))
 
     Layout.Panel.panel msgs.UploadedFilesPanelTitle [
-        // Owns the ingestion-status live-update subscription (renders
-        // nothing); mounted unconditionally so it subscribes even when
-        // the file list is momentarily empty.
-        IngestionStatusSubscriber dispatch
-
         // Status filter (only when RAG is composed and there
         // is at least one file to filter).
         if not (Map.isEmpty model.IngestionStatus) && allFiles.Length > 0 then
@@ -761,6 +747,13 @@ let private FileManagerOutputPanel
         | None -> ()
     ]
 
+let private listeners = fileListListeners IngestionStatusChanged SessionStoreCleared
+
+/// What the module listens to: the file list's two listeners, whatever the
+/// model, since the list is the module's page.
+let internal resources (_: Model) : Map<ResourceKey, Subscription<Msg>> = listeners
+
+
 let private view (displays: DataTypeDisplay list) (model: Model) (ctx: RenderContext<Msg>) : PageContent =
     let msgs = ctx.Messages.FileManager
 
@@ -800,5 +793,7 @@ let builtIn (displays: DataTypeDisplay list) (config: DataManagerConfig) : Built
     Init = init
     Update = update
     View = BuiltInView.Page(view displays)
-    Extend = ToolUp.Platform.ClientModule.withProcessedData _.ProcessedData
+    Extend =
+        ToolUp.Platform.ClientModule.withProcessedData _.ProcessedData
+        >> ToolUp.Platform.ClientModule.withResources resources
 }

@@ -7,6 +7,7 @@ ClaudeAIProvider (class)
 ClaudeAIProvider.DefaultMaxTokens : System.Int32 (literal)
 ClaudeAIProvider.DefaultModel : System.String (literal)
 ClaudeAIProvider.KnownModels : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ClaudeAIProvider.ModelListTtl : System.TimeSpan { get }
 ClaudeAIProvider.ProviderId : System.String (literal)
 ClaudeAIProvider.RateLimitFloor : System.TimeSpan { get }
 ClaudeAIProvider.canServeModel(System.String) : System.Boolean
@@ -19,9 +20,12 @@ ClaudeAIProvider.createWithApiKeyModelMaxTokensAndEffort(System.String, System.S
 ClaudeAIProvider.createWithKeySource(Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[System.String]]], System.String, System.Int32, Microsoft.FSharp.Core.FSharpOption`1[System.String]) : ToolUp.Platform.AI.IAIProvider
 ClaudeAIProvider.createWithModel(ToolUp.Platform.Secrets+ISecretStore, System.String) : ToolUp.Platform.AI.IAIProvider
 ClaudeAIProvider.createWithSecretStore(ToolUp.Platform.Secrets+ISecretStore, System.String, System.Int32, Microsoft.FSharp.Core.FSharpOption`1[System.String]) : ToolUp.Platform.AI.IAIProvider
+ClaudeAIProvider.fetchModels(System.Net.Http.HttpClient, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[System.String]]]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String]]
+ClaudeAIProvider.modelList(System.Net.Http.HttpClient, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[System.String]]], System.TimeSpan, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTimeOffset]) : Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]]]
 ClaudeAIProvider.resolveCallEffort(Microsoft.FSharp.Core.FSharpOption`1[System.String], System.String, System.String, ToolUp.Platform.AI.AIProviderCallOptions) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
 ClaudeAIProvider.resolveCallMaxTokens(System.Int32, ToolUp.Platform.AI.AIProviderCallOptions) : System.Int32
 ClaudeAIProvider.resolveCallModel(System.String, ToolUp.Platform.AI.AIProviderCallOptions) : System.Tuple`2[System.String, ToolUp.Platform.AI.ModelOverrideOutcome]
+ClaudeAIProvider.servedModels(Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[System.String]]]) : Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]]]
 ClaudeAIProviderHealth (class)
 ClaudeAIProviderHealth.create(ToolUp.Platform.Secrets+ISecretStore) : ToolUp.Platform.HealthChecks+IHealthCheck
 ClaudeAIProviderHealth+ClaudeAIProviderHealthCheck (class)

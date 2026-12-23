@@ -1,5 +1,7 @@
 # A fact-browse view reads once and refines locally — the view slice
 
+> **Valid as of SDK 0.35.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Shared, ToolUp.Facts.Server and ToolUp.Facts.Client 0.35.0. Rides the 0.35.0 draft
 (untagged, publicly unpinned, breaking-class since Phase 1123). The class here is breaking too: `IFactBrowseApi` and
 `FactTableListing` each gain a record field.

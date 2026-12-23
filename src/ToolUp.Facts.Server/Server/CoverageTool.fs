@@ -191,7 +191,8 @@ module CoverageTool =
         | StalenessPolicy.UntilSuperseded -> "UntilSuperseded"
         | StalenessPolicy.UntilUpstreamChange -> "UntilUpstreamChange"
 
-    let private instant (t: DateTime) = t.ToUniversalTime().ToString "o"
+    let private instant (t: DateTime) =
+        (Instant.toDateTime (Instant.ofDateTime t)).ToString "o"
 
     // ── Per-(metric, hierarchy) coverage (705.B) ──────────────────
 

@@ -1,5 +1,7 @@
 # Phase 1137 — a production-safe build identity (`/version`)
 
+> **Valid as of SDK 0.37.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Class:** additive. Nothing changes until a deployment opts in (GP 11).
 
 ## What changes

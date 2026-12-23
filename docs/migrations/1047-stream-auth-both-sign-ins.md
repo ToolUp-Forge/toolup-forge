@@ -1,5 +1,7 @@
 # The event streams authenticate whichever sign-in the user took
 
+> **Valid as of SDK 0.30.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.AuthProviders.Oidc (`OidcSsrSignIn`), ToolUp.Platform.Client (`UserSession`) (Phase 1047). No
 public signature changes.
 

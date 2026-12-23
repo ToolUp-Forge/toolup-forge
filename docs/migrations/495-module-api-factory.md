@@ -1,5 +1,7 @@
 # Phase 495 — Module API-factory helper (`ModuleApiFactory`)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** `ToolUp.Platform.Server` (`ModuleApiFactory` / `ModuleApiContext` /
 `NarrativeSettings`, `Server/ModuleApiFactory.fs`). Purely additive — no existing surface changed.
 

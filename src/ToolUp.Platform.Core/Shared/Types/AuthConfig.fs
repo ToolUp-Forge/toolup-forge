@@ -470,3 +470,25 @@ module InteractiveSignIn =
     let redirectFor (signIn: InteractiveSignIn) (returnUrl: string) : string =
         let sep = if signIn.SignInPath.Contains "?" then "&" else "?"
         $"{signIn.SignInPath}{sep}{ReturnUrlParameter}={System.Uri.EscapeDataString returnUrl}"
+
+/// The page a signed-in reader who is refused a gated page is answered with,
+/// when the deployment lets a reader choose the account to sign in with.
+///
+/// Registered in DI (a singleton) beside `InteractiveSignIn`, by whatever
+/// mounts the sign-in routes, and only when that choice is composed. When it
+/// is registered, a browser navigation (`GET` / `HEAD` accepting `text/html`)
+/// refused for the account it is signed in with is answered `403` with this
+/// page, which leads back to the sign-in; never a redirect, so no loop can
+/// form. Every other request, and every deployment that registers nothing,
+/// keeps the bare `403` (GP 11).
+type InteractiveSignInRefusal = private InteractiveSignInRefusal of page: (string -> string)
+
+module InteractiveSignInRefusal =
+    /// `page` takes the refused page's local path and query, unencoded, and
+    /// returns a whole HTML document. It must encode what it writes.
+    let create (page: string -> string) : InteractiveSignInRefusal = InteractiveSignInRefusal page
+
+    /// The HTML document for a reader refused the page at `returnUrl`.
+    let render (refusal: InteractiveSignInRefusal) (returnUrl: string) : string =
+        let (InteractiveSignInRefusal page) = refusal
+        page returnUrl

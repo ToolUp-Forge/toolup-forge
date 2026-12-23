@@ -1,5 +1,7 @@
 # Migration — Phase 1461: one Fuaran.Core version in every restore graph
 
+> **Valid as of SDK 0.44.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking for a consumer, through the dependency floors and one removed union case. Forge's own public
 surface does not move. Its packages now floor `Fuaran.DB`, `Fuaran.Facts` and `Fuaran.MVU` at releases built on
 `Fuaran.Core` 0.46.0, so every forge restore graph holds each `Fuaran.Core` package, and each `Fuaran.Compute`
@@ -38,7 +40,7 @@ sources are those of 0.2.2 and 0.1.1.
 - `dotnet build` of the consumer's solution shows no match naming `StepNotAdmitted`.
 - The consumer's `obj/project.assets.json` lists every `Fuaran.Core.*` package at one version, and every
   `Fuaran.Compute.*` package at one version. In this repository `dotnet run --project Build.fsproj --
-  VerifyFuaranCoResolution` refuses a graph that does not, naming the project, the package and both versions.
+  VerifyFuaranOneVersionPerFamily` refuses a graph that does not, naming the project, the package and both versions.
 
 ## Rollback
 

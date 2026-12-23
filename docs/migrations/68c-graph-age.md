@@ -1,5 +1,7 @@
 # Phase 68c — `ToolUp.Graph.AGE` companion (consumer migration)
 
+> **Valid as of SDK 0.11.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A new **opt-in** engine companion ships: `ToolUp.Graph.AGE`
 implements the Phase 68 `IGraphStore` over [Apache AGE](https://age.apache.org/),
 an Apache-2.0 PostgreSQL extension, reached through the managed `Npgsql` driver.

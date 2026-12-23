@@ -1,5 +1,7 @@
 # A connector declares what it can do, and a declared delivery is a plan
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Server and ToolUp.DataSources.Common 0.38.0, the next minor after the tagged 0.37.0.
 The change is breaking-class: a new abstract member on `IDataSource`, a seam that moves namespace, and two new
 refusal cases.

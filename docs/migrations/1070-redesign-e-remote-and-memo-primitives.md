@@ -1,5 +1,7 @@
 # 1070 — One async state, one notice, and the memo primitives
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## What changes
 
 - **`Remote<'T,'E>`** (`ToolUp.Platform`, in `ToolUp.Platform.UI`): `NotAsked | Loading | Reloading of 'T |

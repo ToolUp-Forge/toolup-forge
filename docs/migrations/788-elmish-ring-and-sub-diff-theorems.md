@@ -1,5 +1,7 @@
 # Phase 788 — the Elmish ring buffer and subscription diff, proved and tested
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Consumer action required: none.** Additive. One behaviour change is visible only to a deployment
 that called `Program.withRingBufferCapacity` with a value **below 10**: it used to get a 10-slot
 ring silently, and now gets the ring it asked for (floored at 2). The ring grows on overflow either

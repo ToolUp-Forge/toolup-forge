@@ -109,6 +109,26 @@ let private probeProgram (counts: Map<string, Counts>) (reported: ResizeArray<Er
         id
         (fun _ _ -> Feliz.Html.none)
 
+let private noBus = Unchecked.defaultof<IModuleQueryBus>
+
+type private LandingMsg = | Stay
+
+/// One module, so `init` has a module to land on.
+let private landing: ErasedModule list = [
+    ClientModule.create {
+        Init = fun () -> (), []
+        Update = fun Stay () -> (), []
+        Name = "Landing"
+        Icon = Feliz.Html.none
+    }
+    |> ClientModule.withView (fun _ _ -> PageContent.FullWidth Feliz.Html.none)
+    |> ClientModule.register
+]
+
+/// The shell's model as `init` leaves it.
+let private booted () : Client.Model =
+    fst (Client.init ClientConfig.defaults noBus landing ())
+
 let private countsFor (sites: string list) : Map<string, Counts> =
     sites |> List.map (fun s -> s, { Starts = 0; Stops = 0 }) |> Map.ofList
 
@@ -132,7 +152,7 @@ let tests =
                 "the shell seams, in listing order — a new subscription must join this list AND every composer"
 
             Expect.equal
-                (Client.resources ClientConfig.defaults
+                (Client.resources ClientConfig.defaults noBus landing (booted ())
                  |> Map.toList
                  |> List.map (fst >> ResourceKey.segments))
                 (expectedSites |> List.sort |> List.map List.singleton)
@@ -188,7 +208,10 @@ let tests =
             // no shell resources had a bus with no subscriber, so a tile
             // click was a silent no-op.
             let composed =
-                AIClientConfig.composerResources ToolUp.AI.AISlotFills.empty ClientConfig.defaults
+                AIClientConfig.composerResources ToolUp.AI.AISlotFills.empty ClientConfig.defaults noBus landing {
+                    Shell = booted ()
+                    SidePanel = AIClientConfig.composerSidePanelInit ()
+                }
 
             Expect.equal
                 (composed |> Map.toList |> List.map (fst >> ResourceKey.segments))

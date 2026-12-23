@@ -1,5 +1,7 @@
 # Migration — Phase 1644: published pages judge every citation kind
 
+> **Valid as of SDK 0.51.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking, in source and in behaviour. `PublicationRead.latestNarrative` and
 `PublicationRead.narrativeById` take the citation gate, `(ICitationDisclosureGate * ResolvedScope option) option`, where
 they took the fact disclosure gate. `PublicationNarrative.Withheld` carries `(reference * CitationVerdict) list`, where

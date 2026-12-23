@@ -210,6 +210,10 @@
       "Value": "false"
     },
     {
+      "Name": "TOOLUP_ACCEPT_UNSEALED_START",
+      "Value": "false"
+    },
+    {
       "Name": "TOOLUP_ACCEPT_UNSIGNED_PUBLISHABLE",
       "Value": "false"
     },
@@ -316,6 +320,10 @@
     {
       "Name": "TOOLUP_COMPONENT__",
       "Value": "(unset)"
+    },
+    {
+      "Name": "TOOLUP_COMPOSITION_HOT_SWAP",
+      "Value": "disabled"
     },
     {
       "Name": "TOOLUP_COMPUTE_BUDGET",
@@ -430,6 +438,14 @@
       "Value": "disabled"
     },
     {
+      "Name": "TOOLUP_FACT_STORE_SCHEMA",
+      "Value": "auto-migrate"
+    },
+    {
+      "Name": "TOOLUP_FACT_STORE_SIGN_IN",
+      "Value": "connection-string"
+    },
+    {
       "Name": "TOOLUP_GCP_PROJECT_ID",
       "Value": "(unset)"
     },
@@ -496,6 +512,14 @@
     {
       "Name": "TOOLUP_JOB_SCHEDULER",
       "Value": "disabled"
+    },
+    {
+      "Name": "TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE",
+      "Value": "halfvec"
+    },
+    {
+      "Name": "TOOLUP_KNOWLEDGE_STORE_SCHEMA",
+      "Value": "auto-migrate"
     },
     {
       "Name": "TOOLUP_LDAP_ALLOW_PLAINTEXT",

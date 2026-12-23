@@ -363,6 +363,7 @@ ToolUp.AI.AdmissionClass.InstructionEcho : ToolUp.AI.AdmissionClass { get }
 ToolUp.AI.AdmissionClass.IsCitableReference : System.Boolean { get }
 ToolUp.AI.AdmissionClass.IsDeclaredComparison : System.Boolean { get }
 ToolUp.AI.AdmissionClass.IsDerivedTotal : System.Boolean { get }
+ToolUp.AI.AdmissionClass.IsDocumentCitation : System.Boolean { get }
 ToolUp.AI.AdmissionClass.IsGroundedValue : System.Boolean { get }
 ToolUp.AI.AdmissionClass.IsInstructionEcho : System.Boolean { get }
 ToolUp.AI.AdmissionClass.IsNotAQuantity : System.Boolean { get }
@@ -375,12 +376,15 @@ ToolUp.AI.AdmissionClass+CitableReference (class)
 ToolUp.AI.AdmissionClass+CitableReference.reference : System.String { get }
 ToolUp.AI.AdmissionClass+DeclaredComparison (class)
 ToolUp.AI.AdmissionClass+DeclaredComparison.comparison : ToolUp.AI.ComparisonKind { get }
+ToolUp.AI.AdmissionClass+DocumentCitation (class)
+ToolUp.AI.AdmissionClass+DocumentCitation.chunkId : System.String { get }
 ToolUp.AI.AdmissionClass+NotAQuantity (class)
 ToolUp.AI.AdmissionClass+NotAQuantity.form : ToolUp.AI.NonQuantityForm { get }
 ToolUp.AI.AdmissionClass+Tags (class)
 ToolUp.AI.AdmissionClass+Tags.CitableReference : System.Int32 (literal)
 ToolUp.AI.AdmissionClass+Tags.DeclaredComparison : System.Int32 (literal)
 ToolUp.AI.AdmissionClass+Tags.DerivedTotal : System.Int32 (literal)
+ToolUp.AI.AdmissionClass+Tags.DocumentCitation : System.Int32 (literal)
 ToolUp.AI.AdmissionClass+Tags.GroundedValue : System.Int32 (literal)
 ToolUp.AI.AdmissionClass+Tags.InstructionEcho : System.Int32 (literal)
 ToolUp.AI.AdmissionClass+Tags.NotAQuantity : System.Int32 (literal)
@@ -388,6 +392,13 @@ ToolUp.AI.AdmissionClass+Tags.StructuralCount : System.Int32 (literal)
 ToolUp.AI.AdmissionClass+Tags.ToolResultCount : System.Int32 (literal)
 ToolUp.AI.AdmissionClassModule (class)
 ToolUp.AI.AdmissionClassModule.label(ToolUp.AI.AdmissionClass) : System.String
+ToolUp.AI.AdmittedPassage (class)
+ToolUp.AI.AdmittedPassage..ctor(System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.AI.PassageFraming, System.String)
+ToolUp.AI.AdmittedPassage.ChunkId : System.String { get }
+ToolUp.AI.AdmittedPassage.Framing : ToolUp.AI.PassageFraming { get }
+ToolUp.AI.AdmittedPassage.Scope : System.String { get }
+ToolUp.AI.AdmittedPassage.Source : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.AI.AdmittedPassage.Text : System.String { get }
 ToolUp.AI.AllowDecision (class)
 ToolUp.AI.AllowDecision.AllowForConversation : ToolUp.AI.AllowDecision { get }
 ToolUp.AI.AllowDecision.AllowOnce : ToolUp.AI.AllowDecision { get }
@@ -410,6 +421,10 @@ ToolUp.AI.AnswerVerification.Numbers : Microsoft.FSharp.Collections.FSharpList`1
 ToolUp.AI.AnswerVerification.Unmatched : System.Int32 { get }
 ToolUp.AI.AnswerVerification.Unverifiable : System.Int32 { get }
 ToolUp.AI.AnswerVerification.Verified : System.Int32 { get }
+ToolUp.AI.AnswerVerificationModule (class)
+ToolUp.AI.AnswerVerificationModule.documentAttributed(ToolUp.AI.AnswerVerification) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.VerifiedNumber]
+ToolUp.AI.AnswerVerificationModule.documentAttributedChunkIds(ToolUp.AI.AnswerVerification) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.AI.AnswerVerificationModule.hasDocumentAttributed(ToolUp.AI.AnswerVerification) : System.Boolean
 ToolUp.AI.ApprovalPrompt (class)
 ToolUp.AI.ApprovalPrompt..ctor(System.String, System.String)
 ToolUp.AI.ApprovalPrompt.Detail : System.String { get }
@@ -589,13 +604,16 @@ ToolUp.AI.ModelInputModule.addChunk(ToolUp.AI.Chunk, ToolUp.AI.ModelInput) : Too
 ToolUp.AI.ModelInputModule.addFact(ToolUp.AI.DisclosedFact, ToolUp.AI.ModelInput) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.AI.ModelInput, System.String]
 ToolUp.AI.ModelInputModule.addToolResult(ToolUp.AI.ToolResult, ToolUp.AI.ModelInput) : ToolUp.AI.ModelInput
 ToolUp.AI.ModelInputModule.disclose(ToolUp.Platform.ResolvedScope, System.String, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict) : ToolUp.AI.DisclosedFact
+ToolUp.AI.ModelInputModule.disclosePassage(ToolUp.Platform.ResolvedScope, System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.AI.PassageFraming) : ToolUp.AI.PassageVerdict
 ToolUp.AI.ModelInputModule.disclosedFactIds(ToolUp.AI.ModelInput) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.AI.ModelInputModule.empty : ToolUp.AI.ModelInput { get }
 ToolUp.AI.ModelInputModule.hasFailedGates(ToolUp.AI.ModelInput) : System.Boolean
 ToolUp.AI.ModelInputModule.leakedFactIds(Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.AI.ModelInput) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.AI.ModelInputModule.ofSystemPrompt(System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.AI.AIProviderMessage]) : ToolUp.AI.ModelInput
+ToolUp.AI.ModelInputModule.passageText(ToolUp.AI.AdmittedPassage) : System.String
 ToolUp.AI.ModelInputModule.render(ToolUp.AI.ModelInput) : ToolUp.AI.ProviderMessages
 ToolUp.AI.ModelInputModule.renderedText(ToolUp.AI.ModelInput) : System.String
+ToolUp.AI.ModelInputModule.tryAddChunk(ToolUp.Platform.ResolvedScope, ToolUp.AI.PassageVerdict, ToolUp.AI.ModelInput) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.AI.ModelInput, System.String]
 ToolUp.AI.ModelInputModule.tryAddFact(ToolUp.AI.DisclosedFact) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.AI.DisclosedFact, System.String]
 ToolUp.AI.ModelInputModule.withMessages(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.AI.AIProviderMessage], ToolUp.AI.ModelInput) : ToolUp.AI.ModelInput
 ToolUp.AI.ModelInputProviderExtensions (class)
@@ -799,6 +817,25 @@ ToolUp.AI.NonQuantityForm+Tags.PeriodLabel : System.Int32 (literal)
 ToolUp.AI.NonQuantityForm+Tags.SectionNumber : System.Int32 (literal)
 ToolUp.AI.NonQuantityForm+Tags.TimeOfDay : System.Int32 (literal)
 ToolUp.AI.NonQuantityForm+Tags.YearReference : System.Int32 (literal)
+ToolUp.AI.NumberVerificationClass (class)
+ToolUp.AI.NumberVerificationClass.CalculationVerified : ToolUp.AI.NumberVerificationClass { get }
+ToolUp.AI.NumberVerificationClass.FactVerified : ToolUp.AI.NumberVerificationClass { get }
+ToolUp.AI.NumberVerificationClass.IsCalculationVerified : System.Boolean { get }
+ToolUp.AI.NumberVerificationClass.IsDocumentAttributed : System.Boolean { get }
+ToolUp.AI.NumberVerificationClass.IsFactVerified : System.Boolean { get }
+ToolUp.AI.NumberVerificationClass.IsUnverified : System.Boolean { get }
+ToolUp.AI.NumberVerificationClass.Tag : System.Int32 { get }
+ToolUp.AI.NumberVerificationClass.Unverified : ToolUp.AI.NumberVerificationClass { get }
+ToolUp.AI.NumberVerificationClass+DocumentAttributed (class)
+ToolUp.AI.NumberVerificationClass+DocumentAttributed.chunkId : System.String { get }
+ToolUp.AI.NumberVerificationClass+Tags (class)
+ToolUp.AI.NumberVerificationClass+Tags.CalculationVerified : System.Int32 (literal)
+ToolUp.AI.NumberVerificationClass+Tags.DocumentAttributed : System.Int32 (literal)
+ToolUp.AI.NumberVerificationClass+Tags.FactVerified : System.Int32 (literal)
+ToolUp.AI.NumberVerificationClass+Tags.Unverified : System.Int32 (literal)
+ToolUp.AI.NumberVerificationClassModule (class)
+ToolUp.AI.NumberVerificationClassModule.tryOfAdmission(ToolUp.AI.AdmissionClass) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.NumberVerificationClass]
+ToolUp.AI.NumberVerificationClassModule.tryOfVerifiedNumber(ToolUp.AI.VerifiedNumber) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.NumberVerificationClass]
 ToolUp.AI.NumericVerdict (class)
 ToolUp.AI.NumericVerdict.IsNoFactsInScope : System.Boolean { get }
 ToolUp.AI.NumericVerdict.IsNumberUnmatched : System.Boolean { get }
@@ -823,6 +860,33 @@ ToolUp.AI.ParticipantType+Tags (class)
 ToolUp.AI.ParticipantType+Tags.AIAssistant : System.Int32 (literal)
 ToolUp.AI.ParticipantType+Tags.System : System.Int32 (literal)
 ToolUp.AI.ParticipantType+Tags.User : System.Int32 (literal)
+ToolUp.AI.PassageFraming (class)
+ToolUp.AI.PassageFraming.IsPlatformAuthored : System.Boolean { get }
+ToolUp.AI.PassageFraming.IsUntrustedDocument : System.Boolean { get }
+ToolUp.AI.PassageFraming.PlatformAuthored : ToolUp.AI.PassageFraming { get }
+ToolUp.AI.PassageFraming.Tag : System.Int32 { get }
+ToolUp.AI.PassageFraming.UntrustedDocument : ToolUp.AI.PassageFraming { get }
+ToolUp.AI.PassageFraming+Tags (class)
+ToolUp.AI.PassageFraming+Tags.PlatformAuthored : System.Int32 (literal)
+ToolUp.AI.PassageFraming+Tags.UntrustedDocument : System.Int32 (literal)
+ToolUp.AI.PassageFramingModule (class)
+ToolUp.AI.PassageFramingModule.CloseMarker : System.String (literal)
+ToolUp.AI.PassageFramingModule.Instruction : System.String (literal)
+ToolUp.AI.PassageFramingModule.OpenMarker : System.String (literal)
+ToolUp.AI.PassageFramingModule.apply(ToolUp.AI.PassageFraming, System.String) : System.String
+ToolUp.AI.PassageFramingModule.neutralise(System.String) : System.String
+ToolUp.AI.PassageVerdict (class)
+ToolUp.AI.PassageVerdict.IsPassageAdmitted : System.Boolean { get }
+ToolUp.AI.PassageVerdict.IsPassageRefused : System.Boolean { get }
+ToolUp.AI.PassageVerdict.Tag : System.Int32 { get }
+ToolUp.AI.PassageVerdict+PassageAdmitted (class)
+ToolUp.AI.PassageVerdict+PassageAdmitted.passage : ToolUp.AI.AdmittedPassage { get }
+ToolUp.AI.PassageVerdict+PassageRefused (class)
+ToolUp.AI.PassageVerdict+PassageRefused.chunkId : System.String { get }
+ToolUp.AI.PassageVerdict+PassageRefused.reason : System.String { get }
+ToolUp.AI.PassageVerdict+Tags (class)
+ToolUp.AI.PassageVerdict+Tags.PassageAdmitted : System.Int32 (literal)
+ToolUp.AI.PassageVerdict+Tags.PassageRefused : System.Int32 (literal)
 ToolUp.AI.PlatformAIKeyStatus (class)
 ToolUp.AI.PlatformAIKeyStatus..ctor(System.String, System.Boolean)
 ToolUp.AI.PlatformAIKeyStatus.HasKey : System.Boolean { get }

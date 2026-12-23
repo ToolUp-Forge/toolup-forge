@@ -1,5 +1,7 @@
 # A provider call is one function, and a connector is data
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** the 0.42.1 minor (the core group and the ai-providers group). The change is breaking-class: the five
 AI connector packages lose their provider classes, and `AIProviderResponse.StopReason` changes type.
 `RetryPolicy.RateLimitFloor` is additive in meaning but is a new record field.

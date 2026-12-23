@@ -1,5 +1,7 @@
 # Peer audience binding for contract hosts
 
+> **Valid as of SDK 0.15.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.InterPlatform (Phase 309).
 
 ## What changes

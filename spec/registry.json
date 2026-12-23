@@ -2,7 +2,7 @@
   "specification": "app-composition-wire",
   "coreVersion": 1,
   "profile": "server-app-host",
-  "profileVersion": "8.13",
+  "profileVersion": "8.25",
   "note": "The machine-readable rendering of composition-profile.md sections P2, P3 and P8. Normative; the composition-profile surface check in this repository compares the two renderings and fails when they disagree. Counts appear nowhere: this file is the enumeration. Every member of every node kind, and of every named shape a member holds, states its type and its presence in the closed grammar memberGrammar enumerates (section P3.0), so a tool checks a composition's members against this file without reading prose.",
   "memberGrammar": {
     "note": "Section P3.0. A member is { name, type, presence } and, where a fault in it is refused under a class of its own, refusedAs; members are listed in canonical order. Every form is listed here and no other is admitted. A constraint the grammar does not state (a blank name, a duplicate, a reference to another node, a bound set by another member) is a composition rule's (section P4). A member a kind does not list is an unknown member, which a reader ignores and never refuses (core section 9.3).",
@@ -58,7 +58,9 @@
         "metricsSink",
         "jobScheduler",
         "dataSource",
-        "transactionalSink"
+        "transactionalSink",
+        "artefactSigner",
+        "knowledgeStore"
       ]
     },
     "moduleRef.view": {
@@ -76,6 +78,7 @@
         "PeerSubstrate": { "grammar": "enum", "values": ["NoPeerSubstrate", "EnabledPeerSubstrate"] },
         "FactStore": { "grammar": "enum", "values": ["NoFactStore", "EnabledFactStore"] },
         "FactStoreBackend": { "grammar": "enum", "values": ["Blob", "Postgres"] },
+        "KnowledgeStoreBackend": { "grammar": "enum", "values": ["Blob", "Postgres"] },
         "AuditLog": { "grammar": "enum", "values": ["NoAuditLog", "EnabledAuditLog"] },
         "ShareTokenStore": { "grammar": "enum", "values": ["NoShareTokenStore", "EnabledShareTokenStore"] },
         "TeamCreationPolicy": { "grammar": "enum", "values": ["PlatformAdminOnly", "AnyAuthenticatedUser"] },
@@ -298,6 +301,18 @@
     "groundedNarrative.pages.form": {
       "closure": "closed",
       "tokens": ["latest", "dated", "permalink"]
+    },
+    "signedStart.profile": {
+      "closure": "closed",
+      "tokens": ["standard", "verified"]
+    },
+    "signedStart.lowestLevel": {
+      "closure": "closed",
+      "tokens": ["attributed", "isolated-signer", "runtime-quoted"]
+    },
+    "selfHostedModel.abilities": {
+      "closure": "closed",
+      "tokens": ["tools", "vision", "constrainedAnswers", "streaming"]
     }
   },
   "nodeKinds": {
@@ -507,7 +522,8 @@
         { "name": "roles", "type": { "array": "string" }, "presence": { "when": { "member": "audience", "in": ["scope"] }, "then": "required", "else": "absent" } },
         { "name": "relationship", "type": "string", "presence": { "when": { "member": "audience", "in": ["client"] }, "then": "required", "else": "absent" } },
         { "name": "readers", "type": { "array": "string" }, "presence": { "when": { "member": "audience", "in": ["publication"] }, "then": "required", "else": "absent" } },
-        { "name": "publishingScope", "type": "string", "presence": { "when": { "member": "audience", "in": ["publication"] }, "then": "required", "else": "absent" } }
+        { "name": "publishingScope", "type": "string", "presence": { "when": { "member": "audience", "in": ["publication"] }, "then": "required", "else": "absent" } },
+        { "name": "citedTo", "type": { "array": { "shape": "knowledgeCollection.citedTo" }, "nonEmpty": true }, "presence": { "when": { "member": "audience", "in": ["authenticated"] }, "then": "optional", "else": "absent" } }
       ],
       "refusedAs": "knowledge-collection-malformed",
       "leaf": true
@@ -565,6 +581,27 @@
         { "name": "assistantTools", "type": "booleanString", "presence": { "optional": { "default": "false" } } }
       ],
       "leaf": true
+    },
+    "signedStart": {
+      "members": [
+        { "name": "profile", "type": { "token": "signedStart.profile" }, "presence": { "optional": { "default": "standard" } } },
+        { "name": "lowestLevel", "type": { "token": "signedStart.lowestLevel" }, "presence": { "optional": { "default": "attributed" } } },
+        { "name": "trustedKeys", "type": { "array": "string", "nonEmpty": true }, "presence": "required", "refusedAs": { "absent": "signed-start-key-absent", "value": "signed-start-key-malformed" } }
+      ],
+      "leaf": true
+    },
+    "selfHostedModel": {
+      "members": [
+        { "name": "address", "type": "string", "presence": { "oneOf": ["address", "addressSetting"] }, "refusedAs": "self-hosted-model-address-invalid" },
+        { "name": "addressSetting", "type": "string", "presence": { "oneOf": ["address", "addressSetting"] }, "refusedAs": "self-hosted-model-address-invalid" },
+        { "name": "model", "type": "string", "presence": "required", "refusedAs": "self-hosted-model-name-invalid" },
+        { "name": "weights", "type": "string", "presence": "required", "refusedAs": "self-hosted-model-weights-malformed" },
+        { "name": "keySecret", "type": "string", "presence": "optional" },
+        { "name": "abilities", "type": { "array": { "token": "selfHostedModel.abilities" }, "nonEmpty": true }, "presence": "optional" }
+      ],
+      "refusedAs": "self-hosted-model-malformed",
+      "parentSlot": "aiProvider",
+      "leaf": true
     }
   },
   "shapes": {
@@ -591,7 +628,8 @@
     "groundedNarrative.pages": [
       { "name": "page", "type": "string", "presence": "required" },
       { "name": "form", "type": { "token": "groundedNarrative.pages.form" }, "presence": "required" },
-      { "name": "capture", "type": "string", "presence": { "when": { "member": "form", "in": ["dated", "permalink"] }, "then": "required", "else": "absent" }, "refusedAs": { "absent": "narrative-page-capture-absent", "unfit": "narrative-malformed", "value": "narrative-malformed" } }
+      { "name": "capture", "type": "string", "presence": { "when": { "member": "form", "in": ["dated", "permalink"] }, "then": "required", "else": "absent" }, "refusedAs": { "absent": "narrative-page-capture-absent", "unfit": "narrative-malformed", "value": "narrative-malformed" } },
+      { "name": "recent", "type": { "countString": { "min": 1, "max": 50 } }, "presence": { "when": { "member": "form", "in": ["latest"] }, "then": "optional", "else": "absent" }, "refusedAs": { "unfit": "narrative-page-recent-unfit", "value": "narrative-page-recent-invalid" } }
     ],
     "groundedNarrative.triggers": [
       { "name": "table", "type": "string", "presence": "required" },
@@ -687,6 +725,10 @@
       { "name": "files", "type": { "array": { "shape": "knowledgeCollection.sources.files" } }, "presence": { "when": { "member": "kind", "in": ["files"] }, "then": "required", "else": "absent" } },
       { "name": "container", "type": "string", "presence": { "when": { "member": "kind", "in": ["uploads"] }, "then": "required", "else": "absent" } }
     ],
+    "knowledgeCollection.citedTo": [
+      { "name": "publishingScope", "type": "string", "presence": "required" },
+      { "name": "reader", "type": "string", "presence": "required" }
+    ],
     "knowledgeCollection.sources.files": [
       { "name": "source", "type": "string", "presence": "required" },
       { "name": "contentHash", "type": "string", "presence": "required" }
@@ -759,10 +801,11 @@
       "delegateFacts",
       "declassificationRoutine",
       "modelledFacts",
+      "signedStart",
       "extensionRef"
     ],
     "serverConfig": ["companionSelection", "connectorRef", "configKnob"],
-    "companionSelection": ["aiFunding", "entityReads"],
+    "companionSelection": ["aiFunding", "entityReads", "selfHostedModel"],
     "pageRef": ["entityReads"],
     "layoutRef": ["entityReads"],
     "groundedNarrative": ["entityReads"]
@@ -772,7 +815,7 @@
     "servePrefix": "_declared",
     "inlineForms": { ".css": "style", ".js": "script" }
   },
-  "atMostOne": ["serverConfig", "clientShell", "portAllocation", "factBrowse", "theme", "uiControl", "answerGate", "forecasts", "narrativeLearning", "delegateFacts", "modelledFacts"],
+  "atMostOne": ["serverConfig", "clientShell", "portAllocation", "factBrowse", "theme", "uiControl", "answerGate", "forecasts", "narrativeLearning", "delegateFacts", "modelledFacts", "signedStart", "selfHostedModel"],
   "clientBearingBases": ["serverApp"],
   "undeclaredSurfaceKind": "view",
   "facets": {
@@ -918,6 +961,23 @@
     "narrative-page-form-twice",
     "narrative-page-capture-absent",
     "narrative-pages-beside-page",
-    "subscription-page-undeclared"
+    "subscription-page-undeclared",
+    "artefact-signer-without-tier",
+    "artefact-signer-duplicate",
+    "signed-start-key-absent",
+    "signed-start-key-malformed",
+    "narrative-page-recent-unfit",
+    "narrative-page-recent-invalid",
+    "narrative-page-recent-unlinked",
+    "narrative-page-recent-audience",
+    "self-hosted-model-misplaced",
+    "self-hosted-model-duplicate",
+    "self-hosted-model-address-invalid",
+    "self-hosted-model-name-invalid",
+    "self-hosted-model-weights-malformed",
+    "self-hosted-model-malformed",
+    "self-hosted-model-beside-provider",
+    "self-hosted-model-funded",
+    "self-hosted-model-address-unresolved"
   ]
 }

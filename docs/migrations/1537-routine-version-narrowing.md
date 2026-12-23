@@ -1,5 +1,7 @@
 # Migration — Phase 1537: a declassification routine can name the versions of its operation it clears
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking for a consumer that builds a `DeclassificationRoutine`, a `TaintCrossing`, a
 `DisclosureTaintNode` or a `FactDisclosureDeclassifiedEvent` with a record literal, since each gains a field, and for
 a caller of the functions whose signatures gain a version below. Behaviour changes only for a deployment that names

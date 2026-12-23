@@ -12,6 +12,7 @@ open ToolUp.Platform.Scope
 open ToolUp.Platform.Audit
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Compose
+open ToolUp.Platform.Tests.Support.AuditWireCorpus
 
 // ─── The open audit-event registry ────────────────────────────────────
 //
@@ -125,68 +126,25 @@ let private allCaseSamples: (string * AuditEvent) list =
 // migrated, so none of them may move. The corpus is frozen: nothing
 // regenerates it.
 
-let private wireCorpusDir () =
-    let assemblyDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location)
-
-    Path.GetFullPath(
-        Path.Combine(
-            assemblyDir,
-            "..",
-            "..",
-            "..",
-            "..",
-            "..",
-            "src",
-            "ToolUp.Platform.Tests",
-            "fixtures",
-            "audit-wire-corpus"
-        )
-    )
-
 /// The subject every corpus row with an actor was written with.
 let private corpusActor =
     AuditSubject.TeamAudit(UserId "corpus-user", TeamId "corpus-team")
-
-type private CorpusSample = {
-    Row: string
-    RowWithActor: string
-    Archive: string
-}
-
-/// Every fixture: its kind and its samples, exactly as stored.
-let private corpus () : (string * CorpusSample list) list =
-    Directory.GetFiles(wireCorpusDir (), "*.json")
-    |> Array.sort
-    |> Array.map (fun path ->
-        use doc = Text.Json.JsonDocument.Parse(File.ReadAllText path)
-        let root = doc.RootElement
-
-        let samples =
-            root.GetProperty("samples").EnumerateArray()
-            |> Seq.map (fun s -> {
-                Row = s.GetProperty("row").GetString()
-                RowWithActor = s.GetProperty("rowWithActor").GetString()
-                Archive = s.GetProperty("archive").GetString()
-            })
-            |> List.ofSeq
-
-        root.GetProperty("kind").GetString(), samples)
-    |> List.ofArray
 
 /// A registrant the corpus is checked against: its registration, and the
 /// typed round trip of one of its events (read the event back through the
 /// family, record it again, answer the stored bytes).
 type private Registrant = {
     Registration: AuditEventRegistration
-    Retype: AuditEvent -> string option
+    /// `None` for a family this pack does not reference, whose own pack checks it.
+    Retype: (AuditEvent -> string option) option
 }
 
 let private registrant (family: AuditEventFamily<'E>) : Registrant = {
     Registration = AuditEventFamily.registration family
     Retype =
-        fun audit ->
+        Some(fun audit ->
             AuditEventFamily.tryRead family audit
-            |> Option.map (fun typed -> AuditLog.serialiseAuditEvent (AuditEventFamily.event family typed))
+            |> Option.map (fun typed -> AuditLog.serialiseAuditEvent (AuditEventFamily.event family typed)))
 }
 
 /// Every companion family in the tree. A companion that registers audit
@@ -196,7 +154,10 @@ let private companionRegistrants: Registrant list = [
     registrant ToolUp.Forms.FormsAuditEvents.FormsAuditEvent.family
     registrant KnowledgeBase.ServerKnowledgeAuditEvents.KnowledgeAuditEvent.family
     registrant ToolUp.AssetStore.AssetAuditEvents.AssetAuditEvent.family
-    registrant ToolUp.AuthProviders.Passkey.PasskeyAuditEvents.PasskeyAuditEvent.family
+    {
+        Registration = passkeyRegistration
+        Retype = None
+    }
     registrant ToolUp.Facts.FactsAuditEvents.FactsAuditEvent.family
     registrant ToolUp.RAG.RagAuditEvents.RagAuditEvent.family
     registrant ToolUp.ArtefactSigning.ArtefactAuditEvents.ArtefactAuditEvent.family
@@ -572,9 +533,9 @@ let tests =
                 |> Map.ofList
 
             for kind, samples in corpus () do
-                match Map.tryFind kind byKind with
+                match Map.tryFind kind byKind |> Option.bind _.Retype with
                 | None -> ()
-                | Some owner ->
+                | Some retype ->
                     for sample in samples do
                         let decoded =
                             match AuditLog.tryDecodeAuditEvent kind sample.Row with
@@ -582,7 +543,7 @@ let tests =
                             | Error reason -> failtestf "%s: %s" kind reason
 
                         Expect.equal
-                            (owner.Retype decoded)
+                            (retype decoded)
                             (Some sample.Row)
                             (sprintf "%s: the companion reads its event back and re-records the same bytes" kind)
         }

@@ -1,5 +1,7 @@
 # One chat stream per tab, one telemetry beacon, the triage vocabularies as unions
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** the 0.42.1 draft slot (ToolUp.AI.Core, ToolUp.AI.Client, ToolUp.AI.Server). Breaking-class: public
 members are removed or retyped in all three.
 
@@ -69,7 +71,7 @@ telemetry row carries the same strings.
 
 ## Verify
 
-`dotnet run --project Build.fsproj -- VerifyFable`: `Phase 1080 — the chat stream` holds one stream and one tool run
+`dotnet run --project Build.fsproj -- VerifyClientTier`: `Phase 1080 — the chat stream` holds one stream and one tool run
 with both surfaces mounted, each row of the table above on both surfaces, and the async resolver (answered, sync,
 failing, slower than the timeout). In the Platform pack, `Phase 69c.F — legacy AI SSE channel byte pin` holds the
 frames byte-for-byte and every `kind` to its frame's case, and `Phase 6j.B — Tier-3 fast-path triage` pins every

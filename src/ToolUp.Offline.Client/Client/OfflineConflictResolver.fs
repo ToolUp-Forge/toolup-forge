@@ -118,6 +118,10 @@ let private actionButton (label: string) (isPrimary: bool) (onClick: unit -> uni
         prop.text label
     ]
 
+/// When the edit was made, in the reader's own time: `2026-01-02 15:04`.
+let internal queuedAtText (at: DateTimeOffset) =
+    at.ToLocalTime().ToString "yyyy-MM-dd HH:mm"
+
 let private conflictCard (props: ConflictResolverProps) (entry: QueueEntry) =
     let serverBytes = defaultArg entry.ServerEntity Array.empty
 
@@ -144,7 +148,7 @@ let private conflictCard (props: ConflictResolverProps) (entry: QueueEntry) =
                         prop.text (
                             sprintf
                                 "Edited offline at %s. Someone else changed this record since — pick which version to keep."
-                                (entry.Mutation.EnqueuedAt.ToLocalTime().ToString "g")
+                                (queuedAtText entry.Mutation.EnqueuedAt)
                         )
                     ]
                 ]

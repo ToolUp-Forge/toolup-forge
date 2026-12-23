@@ -1,5 +1,7 @@
 # Phase 117 — Identity-aware SSE lifecycle (consumer migration)
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** The notification SSE channel is now identity-correct end-to-end. Server: `GET /api/notifications` resolves its subscriber scope through the same shared path as `GET /api/ai/events` (`SseScopeResolution.resolve`), so under `SseAuthMode = CookieRequired` an unauthenticated connect is refused **401** instead of trusting a client-supplied `?userId=` (which let any caller eavesdrop an arbitrary user's live stream under the `AcceptQueryParamSseAuthWhenAuthRequired` escape hatch), and a `?userId=` that mismatches a validated principal is ignored **and audited**. Both SSE routes also gain a per-IP connect-rate window. Client: the `EventSource` follows auth transitions (sign-out → sign-in re-registers under the new user), the permanent give-up latch is replaced by bounded retry-with-backoff, and the handshake prefers cookie auth whenever a token exists.
 
 **Scope.** `ToolUp.Platform.Server` (notification route, validator text, rate limiting), `ToolUp.AI.Server` (shared scope resolution — behaviour unchanged), `ToolUp.Platform.Client` (`NotificationClient`, shell auth watcher). Wire shape of delivered envelopes is unchanged.

@@ -1,5 +1,7 @@
 # StaticExport for ToolUp.PublicRendering (consumer migration)
 
+> **Valid as of SDK 0.4.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `ToolUp.PublicRendering` gains a build-time static-export terminus alongside the existing live-server `run` path. `PublicRenderingServerApp.exportStatic outputDir` renders every page exposed by `IPublicContentApi.ListPages ""` through the same layout map the live server uses and writes a static HTML tree under `outputDir` — hostable on Azure Static Web Apps, Netlify, GitHub Pages, S3 + CloudFront, or any other static-file host with no .NET runtime in production.
 
 **Scope.** Additive only. The existing `PublicRenderingServerApp.run` path is unchanged byte-for-byte; consumers that don't call `exportStatic` see zero behavioural change. The new module sits in `ToolUp.PublicRendering` (no new package, no new dependency).

@@ -1,5 +1,7 @@
 # Migration — Phase 129: Secure-by-default request edge
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** behavioural-on-upgrade hardening of the request/response edge. Four controls that were present-but-off-by-default become the no-config outcome, surfaced as preflight refusals (not silent defaults) plus an always-on response-header floor. A genuinely-internal/dev deployment, or one that already set the relevant config, keeps a byte-for-byte-identical posture; an internet-facing auth deployment gains protection without operator action and, in two cases, must consciously acknowledge a downgrade to keep the old behaviour.
 
 Shipped in two parts: **129a/b/c** (forge `4845c66`) — dev-admin escalation, OAuth redirect-base refusal, CSRF preflight; **129d** (this doc's commit) — the security-headers baseline floor and the CSRF `Warning`→`Error` escalation with its typed opt-out.

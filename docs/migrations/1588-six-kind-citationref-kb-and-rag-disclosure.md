@@ -1,5 +1,7 @@
 # Every citation kind is judged at the knowledge-base commit and at retrieval
 
+> **Valid as of SDK 0.51.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core, ToolUp.Platform.Server, ToolUp.Facts.Presentation, ToolUp.Facts.Server,
 ToolUp.KnowledgeBase.Server, ToolUp.RAG.Server (next release). Breaking only for code that builds a full
 `KnowledgeApiDeps` with a disclosure gate (the field's type moves), and for a narrative whose chart binds a reference

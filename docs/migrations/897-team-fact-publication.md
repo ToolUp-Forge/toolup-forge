@@ -1,5 +1,7 @@
 # Phase 897 — team-to-team fact publication
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you: nothing, unless you compose it.** A deployment that does not call
 `FactsCompose.withFactPublication` registers nothing new, runs no new job and writes nothing new. One
 that composes it but records no grant writes nothing anywhere.

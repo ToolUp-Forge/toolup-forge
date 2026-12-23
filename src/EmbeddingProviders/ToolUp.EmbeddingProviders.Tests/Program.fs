@@ -14,6 +14,16 @@ let private registeredTests =
         EmbeddingProviderEnvTests.tests
         EmbeddingProviderKeyRotationTests.tests
         Phase971EmbeddingTests.tests
+        LocalEmbeddingScopeTests.scopeKeyTests
+        LocalEmbeddingScopeTests.isolationTests
+        LocalEmbeddingScopeTests.resetTests
+        LocalEmbeddingScopeTests.persistenceTests
+        LocalEmbeddingScopeTests.backwardCompatibilityTests
+        LocalEmbeddingScopeTests.capabilityProbeTests
+        LocalEmbeddingScopeTests.cacheKeyingTests
+        LocalEmbeddingScopeTests.crossScopeRetrievalTests
+        OpenAIEmbeddingFaultTests.tests
+        OpenAIEmbeddingFaultTests.callOverrideTests
     ]
 
 /// Phase 722 - the registered list plus the guard that makes an

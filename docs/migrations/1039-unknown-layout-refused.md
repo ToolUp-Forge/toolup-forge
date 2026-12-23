@@ -1,5 +1,7 @@
 # An unknown page layout name is refused, not replaced
 
+> **Valid as of SDK 0.30.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.PublicRendering (`LayoutRefusal`, `LayoutRefusedException`, `PublicLayouts`,
 `PublicRenderingServerApp.DefaultLayout` / `withDefaultLayout`) (Phase 1039).
 

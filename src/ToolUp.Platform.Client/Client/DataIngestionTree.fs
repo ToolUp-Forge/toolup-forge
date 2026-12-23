@@ -30,26 +30,20 @@ open KeepScoped
 let private minute (at: DateTime) =
     sprintf "%04d-%02d-%02d %02d:%02d UTC" at.Year at.Month at.Day at.Hour at.Minute
 
-let private badge (id: string) (variant: BadgeVariant) (label: string) : Node<'Msg> =
-    Fuaran.badge id {
-        Label = Nodes.literal label
-        Variant = variant
-    }
-
 let private statusBadge (id: string) (msgs: DataIngestionMessages) (status: CredentialStatus) =
     match status with
-    | NotConfigured -> badge id BadgeVariant.Neutral msgs.StatusNotConfigured
-    | NeedsAuthorization -> badge id BadgeVariant.Warning msgs.StatusNeedsAuthorization
-    | Connected _ -> badge id BadgeVariant.Success msgs.StatusConnected
-    | NeedsReauthorization _ -> badge id BadgeVariant.Critical msgs.StatusNeedsReauthorization
+    | NotConfigured -> Nodes.badge id ToneVariant.Subdued msgs.StatusNotConfigured
+    | NeedsAuthorization -> Nodes.badge id ToneVariant.Warning msgs.StatusNeedsAuthorization
+    | Connected _ -> Nodes.badge id ToneVariant.Success msgs.StatusConnected
+    | NeedsReauthorization _ -> Nodes.badge id ToneVariant.Critical msgs.StatusNeedsReauthorization
 
 let private outcomeBadge (id: string) (msgs: DataIngestionMessages) (outcome: OAuthRefreshOutcome option) =
     match outcome with
-    | Some(RefreshedOutcome _) -> badge id BadgeVariant.Success msgs.OutcomeRefreshed
-    | Some(TransientErrorOutcome _) -> badge id BadgeVariant.Warning msgs.OutcomeTransientError
-    | Some(RequiresReauthOutcome _) -> badge id BadgeVariant.Critical msgs.OutcomeRequiresReauth
-    | Some(DeadLetteredOutcome _) -> badge id BadgeVariant.Critical msgs.OutcomeDeadLettered
-    | None -> badge id BadgeVariant.Neutral msgs.OutcomePending
+    | Some(RefreshedOutcome _) -> Nodes.badge id ToneVariant.Success msgs.OutcomeRefreshed
+    | Some(TransientErrorOutcome _) -> Nodes.badge id ToneVariant.Warning msgs.OutcomeTransientError
+    | Some(RequiresReauthOutcome _) -> Nodes.badge id ToneVariant.Critical msgs.OutcomeRequiresReauth
+    | Some(DeadLetteredOutcome _) -> Nodes.badge id ToneVariant.Critical msgs.OutcomeDeadLettered
+    | None -> Nodes.badge id ToneVariant.Subdued msgs.OutcomePending
 
 /// The flow a source's Connect begins: the source's own `oauthFlow` scope
 /// entry, else its `Kind` kebab-cased, the convention companions follow
@@ -143,7 +137,7 @@ let private sourceRows =
             cell "name" [
                 Nodes.Actions.button
                     (Nodes.Ids.child id "toggle")
-                    ButtonVariant.Tertiary
+                    Fuaran.tertiaryButton
                     config.Name
                     false
                     (ToggleExpanded config.Id)
@@ -164,7 +158,7 @@ let private sourceRows =
                 | Connected _ ->
                     Nodes.Actions.button
                         (Nodes.Ids.child id "disconnect")
-                        ButtonVariant.Secondary
+                        Fuaran.secondaryButton
                         (if row.Busy then msgs.Disconnecting else msgs.Disconnect)
                         row.Busy
                         (DisconnectClicked config.Id)
@@ -181,7 +175,7 @@ let private credentialPanel (msgs: DataIngestionMessages) (config: DataSourceCon
 
     Fuaran.box id {
         Defaults.box with
-            Role = BoxRole.Card
+            Role = BoxRole.Section
             Children = [
                 match DataSourceCredentialUIRegistry.tryGet config.Kind with
                 | Some form ->
@@ -193,6 +187,7 @@ let private credentialPanel (msgs: DataIngestionMessages) (config: DataSourceCon
                 | None -> Nodes.text (Nodes.Ids.child id "none") (msgs.NoCredentialUIForKind config.Kind)
             ]
     }
+    |> Nodes.Panel.asCard
 
 /// The create flow's panel: the chosen kind's form with no source, which
 /// saves a fresh one before its credentials; its refresh closes the panel and
@@ -202,7 +197,7 @@ let private createPanel (msgs: DataIngestionMessages) (kind: string) (dispatch: 
     | Some form ->
         Fuaran.box "ingestion-create" {
             Defaults.box with
-                Role = BoxRole.Card
+                Role = BoxRole.Section
                 Layout = BoxLayout.Flex(Orientation.Vertical, false, Some 12)
                 Children = [
                     Fuaran.box "ingestion-create-header" {
@@ -212,7 +207,7 @@ let private createPanel (msgs: DataIngestionMessages) (kind: string) (dispatch: 
                                 Nodes.heading "ingestion-create-title" 3 (msgs.NewSourceHeading kind)
                                 Nodes.Actions.button
                                     "ingestion-create-cancel"
-                                    ButtonVariant.Tertiary
+                                    Fuaran.tertiaryButton
                                     msgs.CancelCreate
                                     false
                                     CancelCreate
@@ -225,14 +220,15 @@ let private createPanel (msgs: DataIngestionMessages) (kind: string) (dispatch: 
                         })
                 ]
         }
+        |> Nodes.Panel.asCard
     | None ->
         // The registry listed the kind, but its form was since replaced: say
         // so rather than draw nothing.
         Fuaran.callout "ingestion-create" {
             Defaults.callout with
                 Body = Nodes.literal (msgs.CredentialUIUnregistered kind)
-                Tone = ToneVariant.Warning
         }
+        |> Node.withTone ToneVariant.Warning
 
 /// One add button per registered kind; the chosen kind's button closes the
 /// create flow again. The kinds are strings, which cannot key a `Keep`, so the
@@ -253,9 +249,9 @@ let private kindSelector =
                         Nodes.Actions.button
                             (Nodes.Ids.keyed "ingestion-kind" kind)
                             (if chosen then
-                                 ButtonVariant.Primary
+                                 Fuaran.primaryButton
                              else
-                                 ButtonVariant.Secondary)
+                                 Fuaran.secondaryButton)
                             ("+ " + kind)
                             false
                             (if chosen then CancelCreate else StartCreate kind)
@@ -323,7 +319,7 @@ let tree (msgs: DataIngestionMessages) (model: Model) (dispatch: Msg -> unit) : 
                     ]
                     Nodes.Actions.button
                         "ingestion-refresh"
-                        ButtonVariant.Secondary
+                        Fuaran.secondaryButton
                         (if loading then msgs.Refreshing else msgs.Refresh)
                         loading
                         RefreshSources

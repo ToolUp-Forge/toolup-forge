@@ -1,5 +1,7 @@
 # Phase 782 — The reflection door: the deployment's self-description as AI tools and one CLI verb
 
+> **Valid as of SDK 0.29.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Applies to:** AI compositions that want an assistant to answer "what is composed here, what may it
 reach, does it verify" without reading source; drivers and CI jobs that want the same answers without
 a running server; tooling that reads one module's `ModuleSurface`.

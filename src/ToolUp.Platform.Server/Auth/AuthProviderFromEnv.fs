@@ -25,6 +25,12 @@ type OidcAuthBuilder = ILogger option -> AuthConfig -> IAuthProvider
 /// pipeline.
 type OidcAuthBuilderMetered = ILogger option -> IMetricsSink option -> AuthConfig -> IAuthProvider
 
+/// Refuse the start: every refusal below is a setting the host cannot run
+/// with, raised as `StartRefusedException` so that, left unhandled, it ends
+/// the process with `ConfigResolver.StartRefusalExitCode`.
+let private refuse (message: string) : 'T =
+    raise (ConfigResolver.StartRefusedException message)
+
 // Phase 698 — every key below resolves through `ConfigResolution`, the
 // Phase-696 seam, rather than through a private `Environment.GetEnvironment
 // Variable` wrapper. With no manifest installed the seam IS that wrapper
@@ -144,14 +150,14 @@ let private apiRoleGrantsFromEnv (raw: string) : Set<string> =
         let entries = raw.Split(',') |> Array.map _.Trim()
 
         if entries |> Array.exists String.IsNullOrEmpty then
-            invalidOp
+            refuse
                 $"{key} has an empty entry (two adjacent commas, or a leading or trailing comma). Name each role once, comma-separated, or unset the variable to grant no API role from the directory."
 
         let grants = Set.ofArray entries
 
         match ClaimMapping.validateApiRoleGrants grants with
         | Ok() -> grants
-        | Error reason -> invalidOp $"{key}: {reason}."
+        | Error reason -> refuse $"{key}: {reason}."
 
 let private claimMappingFromEnv () : ClaimMapping option =
     // A variable set to whitespace is a typo, not a claim name.
@@ -176,7 +182,7 @@ let private claimMappingFromEnv () : ClaimMapping option =
 
                 match ConfigKeys.ConfigKey.readBool (ConfigKeys.key ConfigKeys.Names.oidcAdmitTeamMembers) raw with
                 | Ok admit -> admit
-                | Error reason -> invalidOp reason
+                | Error reason -> refuse reason
     }
 
     // Phase 993 — an allow-list with no role or group claim to draw from
@@ -186,7 +192,7 @@ let private claimMappingFromEnv () : ClaimMapping option =
         && mapping.RolesClaim.IsNone
         && mapping.GroupsClaim.IsNone
     then
-        invalidOp
+        refuse
             $"{ConfigKeys.Names.oidcApiRoleGrants} is set but neither {ConfigKeys.Names.oidcRolesClaim} nor {ConfigKeys.Names.oidcGroupsClaim} names a claim, so no directory role can be granted. Name the role or group claim, or unset {ConfigKeys.Names.oidcApiRoleGrants}."
 
     if ClaimMapping.isEmpty mapping then None else Some mapping
@@ -207,14 +213,14 @@ let private buildAuthConfig (issuer: string) (audience: string option) : AuthCon
 ///
 ///   - unset (default) — `HeaderAuthProvider`. The dev-mode auth
 ///     provider that trusts `X-User-Id` at face value. Production
-///     deployments running in any authenticated `PlatformMode` MUST
+///     deployments whose surfaces require authentication MUST
 ///     pair this with `AcceptHeaderAuthWhenAuthRequired = true` AND
 ///     stand behind a mTLS proxy that strips/re-injects the header
 ///     (per Phase 6l.A `HeaderAuthProviderModeValidator`).
 ///   - `oidc` — calls the supplied `oidcBuilder` with an `AuthConfig`
 ///     populated from `TOOLUP_OIDC_ISSUER` + optional
 ///     `TOOLUP_OIDC_AUDIENCE`. Missing issuer refuses startup
-///     (`invalidOp`) — explicit OIDC intent must never degrade to
+///     (`StartRefusedException`) — explicit OIDC intent must never degrade to
 ///     header trust (Gap audit 2026-06-12 Auth G6).
 ///   - unrecognised value — refuses startup, naming the recognised
 ///     values. Only genuinely-unset mode gets the dev fallback (GP 11).
@@ -231,7 +237,7 @@ let fromEnv (logger: ILogger) (oidcBuilder: OidcAuthBuilder) : IAuthProvider =
         match ConfigResolution.tryValue ConfigKeys.Names.oidcIssuer with
         | None ->
             logger.Error(missingIssuerMessage, None)
-            invalidOp missingIssuerMessage
+            refuse missingIssuerMessage
         | Some issuer ->
             let audience = ConfigResolution.tryValue ConfigKeys.Names.oidcAudience
             let authConfig = buildAuthConfig issuer audience
@@ -242,7 +248,7 @@ let fromEnv (logger: ILogger) (oidcBuilder: OidcAuthBuilder) : IAuthProvider =
     | Some other ->
         let message = unrecognisedModeMessage other
         logger.Error(message, None)
-        invalidOp message
+        refuse message
     | None -> HeaderAuthProvider.HeaderAuthProvider() :> IAuthProvider
 
 /// Metrics-aware counterpart to `fromEnv`. Threads the resolved
@@ -268,7 +274,7 @@ let fromEnvMetered
         match ConfigResolution.tryValue ConfigKeys.Names.oidcIssuer with
         | None ->
             logger.Error(missingIssuerMessage, None)
-            invalidOp missingIssuerMessage
+            refuse missingIssuerMessage
         | Some issuer ->
             let audience = ConfigResolution.tryValue ConfigKeys.Names.oidcAudience
             let authConfig = buildAuthConfig issuer audience
@@ -279,5 +285,5 @@ let fromEnvMetered
     | Some other ->
         let message = unrecognisedModeMessage other
         logger.Error(message, None)
-        invalidOp message
+        refuse message
     | None -> HeaderAuthProvider.HeaderAuthProvider() :> IAuthProvider

@@ -609,7 +609,7 @@ type PostgresFullTextIndex
                 try
                     let bind (cmd: NpgsqlCommand) =
                         cmd.Parameters.AddWithValue("scope", Scope.toKey scope) |> ignore
-                        cmd.Parameters.AddWithValue("subject", subjectUserId) |> ignore
+                        cmd.Parameters.AddWithValue("subject", subjectUserId.Value) |> ignore
 
                     if dryRun then
                         let! count = scalarInt64 sqlCountSubject bind

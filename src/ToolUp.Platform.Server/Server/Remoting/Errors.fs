@@ -20,11 +20,31 @@ module Errors =
         handled = true
     }
 
-    /// Phase 69b.E — categorised error envelope. Same shape as
-    /// `propagated` plus a `category` field for client-side branching.
-    /// Category strings are the lowercase DU case names ("user",
-    /// "system", "ratelimit", "auth", "notfound", "validation").
-    /// Phase 69j — variant that stamps the supplied `__schema_version`.
+    /// A propagated error the caller can act on, answered with a 4xx status
+    /// instead of the fault's 500. An error handler returns
+    /// `ErrorResult.Propagate(Errors.refusal 403 message)`; the body is
+    /// `propagated message`, unchanged. The status rides the result rather
+    /// than the response, so nothing a handler leaves on the response decides
+    /// what a fault answers.
+    [<NoComparison; NoEquality>]
+    type internal Refusal = { Status: int; Error: obj }
+
+    let internal refusal (status: int) (value: obj) : obj = box { Status = status; Error = value }
+
+    /// The status and envelope of a propagated error: a refusal's own status
+    /// when it is a client error, and 500 for anything else, so a refusal
+    /// cannot answer a fault with a success.
+    let internal propagatedWithStatus (value: obj) : int * obj =
+        match value with
+        | :? Refusal as r when r.Status >= 400 && r.Status < 500 -> r.Status, box (propagated r.Error)
+        | :? Refusal as r -> 500, box (propagated r.Error)
+        | _ -> 500, box (propagated value)
+
+    /// Categorised error envelope. Same shape as `propagated` plus a
+    /// `category` field for client-side branching. Category strings are the
+    /// lowercase DU case names ("user", "system", "ratelimit", "auth",
+    /// "notfound", "validation"). This variant stamps the supplied
+    /// `__schema_version`.
     /// `Errors.categorised` retains the default-1 behaviour for backwards
     /// compatibility with internal callers; adapters that consume
     /// `RemotingOptions.SchemaVersion` use the explicit variant.

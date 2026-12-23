@@ -3,6 +3,56 @@
 # Do not edit by hand. Drift in EITHER direction fails the gate (Phase 618): a
 # removal is breaking and must be reviewed; an addition is non-breaking but must
 # still be folded into this file in the same PR.
+ToolUp.Platform.Infra.AddressClass (class)
+ToolUp.Platform.Infra.AddressClass.Broadcast : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass.CloudMetadata : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass.IsBroadcast : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.IsCloudMetadata : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.IsLinkLocal : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.IsLoopback : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.IsMulticast : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.IsPrivateNetwork : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.IsPublic : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.IsReserved : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.IsSharedAddressSpace : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.IsSiteLocal : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.IsTransitionTunnel : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.IsUniqueLocal : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.IsUnknownFamily : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.IsUnspecified : System.Boolean { get }
+ToolUp.Platform.Infra.AddressClass.LinkLocal : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass.Loopback : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass.Multicast : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass.PrivateNetwork : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass.Public : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass.Reserved : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass.SharedAddressSpace : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass.SiteLocal : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass.Tag : System.Int32 { get }
+ToolUp.Platform.Infra.AddressClass.TransitionTunnel : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass.UniqueLocal : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass.UnknownFamily : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass.Unspecified : ToolUp.Platform.Infra.AddressClass { get }
+ToolUp.Platform.Infra.AddressClass+Tags (class)
+ToolUp.Platform.Infra.AddressClass+Tags.Broadcast : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClass+Tags.CloudMetadata : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClass+Tags.LinkLocal : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClass+Tags.Loopback : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClass+Tags.Multicast : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClass+Tags.PrivateNetwork : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClass+Tags.Public : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClass+Tags.Reserved : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClass+Tags.SharedAddressSpace : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClass+Tags.SiteLocal : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClass+Tags.TransitionTunnel : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClass+Tags.UniqueLocal : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClass+Tags.UnknownFamily : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClass+Tags.Unspecified : System.Int32 (literal)
+ToolUp.Platform.Infra.AddressClassModule (class)
+ToolUp.Platform.Infra.AddressClassModule.classify(System.Net.IPAddress) : ToolUp.Platform.Infra.AddressClass
+ToolUp.Platform.Infra.AddressClassModule.firstNonPublic(System.Collections.Generic.IEnumerable`1[System.Net.IPAddress]) : Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[System.Net.IPAddress, ToolUp.Platform.Infra.AddressClass]]
+ToolUp.Platform.Infra.AddressClassModule.isPublic(ToolUp.Platform.Infra.AddressClass) : System.Boolean
+ToolUp.Platform.Infra.AddressClassModule.label(ToolUp.Platform.Infra.AddressClass) : System.String
 ToolUp.Platform.Infra.AlertRuleEngine (class)
 ToolUp.Platform.Infra.AlertRuleEngine.advance(ToolUp.Platform.AlertRule, ToolUp.Platform.Infra.AlertRuleEngine+RuleState, Microsoft.FSharp.Core.FSharpOption`1[System.Boolean], System.DateTime) : System.Tuple`2[ToolUp.Platform.Infra.AlertRuleEngine+RuleState, System.Boolean]
 ToolUp.Platform.Infra.AlertRuleEngine.buildNotifications(ToolUp.Platform.AlertRule) : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, ToolUp.Platform.Notification]]
@@ -362,13 +412,16 @@ ToolUp.Platform.Infra.BoundStatementErrorModule (class)
 ToolUp.Platform.Infra.BoundStatementErrorModule.describe(ToolUp.Platform.Infra.BoundStatementError) : System.String
 ToolUp.Platform.Infra.BoundedMemoIndex`2 (class)
 ToolUp.Platform.Infra.BoundedMemoIndex`2..ctor(System.Int32, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.Unit])
+ToolUp.Platform.Infra.BoundedMemoIndex`2..ctor(System.Int64, Microsoft.FSharp.Core.FSharpFunc`2[V, System.Int64], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.Unit])
 ToolUp.Platform.Infra.BoundedMemoIndex`2.Count : System.Int32 { get }
 ToolUp.Platform.Infra.BoundedMemoIndex`2.Evictions : System.Int64 { get }
 ToolUp.Platform.Infra.BoundedMemoIndex`2.MaxEntries : System.Int32 { get }
+ToolUp.Platform.Infra.BoundedMemoIndex`2.MaxWeight : System.Int64 { get }
 ToolUp.Platform.Infra.BoundedMemoIndex`2.Remove(K) : System.Void
 ToolUp.Platform.Infra.BoundedMemoIndex`2.Set(K, V) : System.Void
 ToolUp.Platform.Infra.BoundedMemoIndex`2.TryGet(K) : Microsoft.FSharp.Core.FSharpOption`1[V]
 ToolUp.Platform.Infra.BoundedMemoIndex`2.TryRemove(K) : Microsoft.FSharp.Core.FSharpOption`1[V]
+ToolUp.Platform.Infra.BoundedMemoIndex`2.Weight : System.Int64 { get }
 ToolUp.Platform.Infra.BoundedWorkProvenanceSource (class)
 ToolUp.Platform.Infra.BoundedWorkProvenanceSource..ctor(ToolUp.Platform.Infra.IWorkProvenanceSource)
 ToolUp.Platform.Infra.BudgetContention (class)
@@ -2208,6 +2261,19 @@ ToolUp.Platform.Infra.IUserSchemaStore.Save(System.String, ToolUp.Platform.UserA
 ToolUp.Platform.Infra.IVectorStore (class)
 ToolUp.Platform.Infra.IVectorStore.eraseSubject(ToolUp.Platform.Infra.IVectorStore+IVectorStore, ToolUp.Platform.VectorKnowledgeTypes+VectorScope, System.String, ToolUp.Platform.ErasurePolicy, System.Boolean) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.ErasureSummary, ToolUp.Platform.ErasureError]]
 ToolUp.Platform.Infra.IVectorStore.upsertBatch(ToolUp.Platform.Infra.IVectorStore+IVectorStore, ToolUp.Platform.VectorKnowledgeTypes+VectorScope, Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`3[System.String, System.Single[], ToolUp.Platform.VectorKnowledgeTypes+TextChunk]]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
+ToolUp.Platform.Infra.IVectorStore+FilteredQuery (class)
+ToolUp.Platform.Infra.IVectorStore+FilteredQuery.IsDense : System.Boolean { get }
+ToolUp.Platform.Infra.IVectorStore+FilteredQuery.IsKeyword : System.Boolean { get }
+ToolUp.Platform.Infra.IVectorStore+FilteredQuery.Tag : System.Int32 { get }
+ToolUp.Platform.Infra.IVectorStore+FilteredQuery+Dense (class)
+ToolUp.Platform.Infra.IVectorStore+FilteredQuery+Dense.vector : System.Single[] { get }
+ToolUp.Platform.Infra.IVectorStore+FilteredQuery+Keyword (class)
+ToolUp.Platform.Infra.IVectorStore+FilteredQuery+Keyword.text : System.String { get }
+ToolUp.Platform.Infra.IVectorStore+FilteredQuery+Tags (class)
+ToolUp.Platform.Infra.IVectorStore+FilteredQuery+Tags.Dense : System.Int32 (literal)
+ToolUp.Platform.Infra.IVectorStore+FilteredQuery+Tags.Keyword : System.Int32 (literal)
+ToolUp.Platform.Infra.IVectorStore+IFilteredRetrievalStore (interface)
+ToolUp.Platform.Infra.IVectorStore+IFilteredRetrievalStore.SearchFiltered(ToolUp.Platform.Infra.IVectorStore+RetrievalFilter, ToolUp.Platform.Infra.IVectorStore+FilteredQuery, System.Int32) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VectorKnowledgeTypes+VectorMatch]]]
 ToolUp.Platform.Infra.IVectorStore+IVectorStore (interface)
 ToolUp.Platform.Infra.IVectorStore+IVectorStore.DeleteByScope(ToolUp.Platform.VectorKnowledgeTypes+VectorScope) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
 ToolUp.Platform.Infra.IVectorStore+IVectorStore.DeleteChunk(ToolUp.Platform.VectorKnowledgeTypes+VectorScope, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
@@ -2222,6 +2288,14 @@ ToolUp.Platform.Infra.IVectorStore+IVectorStoreBatch (interface)
 ToolUp.Platform.Infra.IVectorStore+IVectorStoreBatch.UpsertBatch(ToolUp.Platform.VectorKnowledgeTypes+VectorScope, Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`3[System.String, System.Single[], ToolUp.Platform.VectorKnowledgeTypes+TextChunk]]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
 ToolUp.Platform.Infra.IVectorStore+IVectorStoreLocality (interface)
 ToolUp.Platform.Infra.IVectorStore+IVectorStoreLocality.IndexLocality : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IVectorStore+VectorIndexLocality] { get }
+ToolUp.Platform.Infra.IVectorStore+RetrievalFilter (class)
+ToolUp.Platform.Infra.IVectorStore+RetrievalFilter..ctor(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VectorKnowledgeTypes+VectorScope], Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpSet`1[ToolUp.Platform.VectorKnowledgeTypes+ChunkOrigin]])
+ToolUp.Platform.Infra.IVectorStore+RetrievalFilter.AllowedOrigins : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpSet`1[ToolUp.Platform.VectorKnowledgeTypes+ChunkOrigin]] { get }
+ToolUp.Platform.Infra.IVectorStore+RetrievalFilter.RequiredMetadata : Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String] { get }
+ToolUp.Platform.Infra.IVectorStore+RetrievalFilter.SearchScopes : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VectorKnowledgeTypes+VectorScope] { get }
+ToolUp.Platform.Infra.IVectorStore+RetrievalFilterModule (class)
+ToolUp.Platform.Infra.IVectorStore+RetrievalFilterModule.admits(ToolUp.Platform.Infra.IVectorStore+RetrievalFilter, ToolUp.Platform.VectorKnowledgeTypes+VectorMatch) : System.Boolean
+ToolUp.Platform.Infra.IVectorStore+RetrievalFilterModule.ofScopes(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VectorKnowledgeTypes+VectorScope]) : ToolUp.Platform.Infra.IVectorStore+RetrievalFilter
 ToolUp.Platform.Infra.IVectorStore+VectorIndexLocality (class)
 ToolUp.Platform.Infra.IVectorStore+VectorIndexLocality.InProcess : ToolUp.Platform.Infra.IVectorStore+VectorIndexLocality { get }
 ToolUp.Platform.Infra.IVectorStore+VectorIndexLocality.IsInProcess : System.Boolean { get }

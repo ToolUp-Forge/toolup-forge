@@ -1,5 +1,7 @@
 # Phase 824: a peer import's scope is the platform's mint, pinned
 
+> **Valid as of SDK 0.43.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Who this is for:** a deployment that serves certificate-verified fact imports (Phase 683) over a peer contract, or
 that calls `IFactImportDoor.Import` itself. **No public surface moved**: no type, member or baseline changed, and
 nothing persisted or on the wire changes. The phase pins, with tests, a rule the import door already followed, and

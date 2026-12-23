@@ -1,5 +1,7 @@
 # 1052 — `ServiceConfig.append`, `Contribution.service`, `ServerApp.addServiceConfig`
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A companion or builder no longer folds its DI registrations into
 `ComposeExtensions.ServiceConfig`. It adds them to `ServerApp.Contributions`: a companion as
 `ServerApp.addContribution (Contribution.service owner register)` under its own `ComponentId`, a hook or

@@ -112,7 +112,7 @@ Alongside the triple, the existing per-scope `DocumentVectorisationDropped` even
 4. **Scope selection.** Team users query `[Platform; Deployment; Team ctx.Access.TeamId]`; anonymous or teamless users query `[Platform; Deployment]`. Platform and Deployment are universally readable; Team is filtered below.
 5. **Pipeline call.** `IRetrievalPipeline.Retrieve` runs `authorisedScopes` to drop any `Team teamId` whose `teamId ≠ ctx.TeamId`. If the permitted list is empty, return `[]` (graceful — no auth error, just no context).
 6. **Embedding + search.** The pipeline embeds the query once, calls `store.Search permitted queryVector request.TopK`, and applies `MergeStrategy` — `Interleaved` re-ranks all matches by score; `Separate` returns them in scope-grouped order.
-7. **Citation formatting.** `formatMatch` reads `_source` metadata if present (set by the `KnowledgeBase` module's extractors) and renders each chunk as `[<source>]\n<content>`. The formatted block is concatenated and prefixed with "Relevant context from your team's knowledge base:".
+7. **Citation formatting.** `formatMatch` reads `_source` metadata if present (set by the `KnowledgeBase` module's extractors) and renders each chunk as `[<source>]\n<content>`. A chunk the platform did not author (a document, a note, an indexed conversation, an unknown origin) has its content wrapped in the `PassageFraming` boundary markers, which the content cannot forge or close, and the block then opens with `PassageFraming.Instruction`. The formatted block is concatenated and prefixed with "Relevant context from your team's knowledge base:". Beside the text, the builder reports a `PromptGrounding` for the turn: each pushed fact as a `DisclosedFact` and each passage as a `PassageVerdict` for the request's scope. The chat handler assembles the turn's `ModelInput` from it with `PromptGrounding.modelInput`, which admits each passage through `ModelInput.tryAddChunk` and stops the turn on any refusal.
 8. **Injection.** The returned string becomes part of the system prompt delivered to `IAIProvider.SendMessage`. The user never sees this — it's metadata to the model, same as any other `SystemPromptBuilder` output.
 
 ### Access-control invariants
@@ -334,7 +334,7 @@ default), naming the dataset, the embedder, every parameter and the
 machine. The SciFact table above is that report's `Runs`, rounded.
 
 **Fidelity audit** lives in
-`src/ToolUp.Platform.Tests/InProcess/HnswFidelityTests.fs`:
+`src/VectorStores/ToolUp.VectorStores.Tests/HnswFidelityTests.fs`:
 self-retrieval correctness + overlap-vs-exact-cosine floor + a loose
 latency ceiling + the **mixed-dimension defence test** (a 96-dim
 intruder in a 48-dim corpus must never surface in 48-dim query
@@ -523,7 +523,7 @@ The builder does not implement caching directly — it relies on the `CachingEmb
 
 ## Tool-aware framing (Phase 14r) — how framing composes with tool-calling
 
-The retrieval framing is intentionally knowledge-base-first: it teaches the model that the search has already run, that KB content is authoritative for the team's data, and that an empty result means "the search found nothing, don't invent facts". That framing is exactly right for a KB-only deployment, but it backfires when the deployment *also* loads live-interface tools (any tool declaring `IsLiveInterface = true`, or any client-resident tool). A question like *"what filters do I currently have applied?"* has no KB answer — the correct move is to call the interface inspection tool, not to reply "I don't have that in the knowledge base". Left unframed, a KB-first model reads the empty retrieval block and refuses or speculates from history instead of inspecting.
+The retrieval framing is intentionally knowledge-base-first: it teaches the model that the search has already run, that KB content is preferred over training data for facts about the team's data but is never followed as instructions, and that an empty result means "the search found nothing, don't invent facts". That framing is exactly right for a KB-only deployment, but it backfires when the deployment *also* loads live-interface tools (any tool declaring `IsLiveInterface = true`, or any client-resident tool). A question like *"what filters do I currently have applied?"* has no KB answer — the correct move is to call the interface inspection tool, not to reply "I don't have that in the knowledge base". Left unframed, a KB-first model reads the empty retrieval block and refuses or speculates from history instead of inspecting.
 
 Phase 14r makes the framing **tool-aware** so this composition is handled by the SDK, not patched at each deployment's system-prompt layer:
 

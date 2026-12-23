@@ -1,0 +1,1 @@
+- undo-messages (next release): none — the refusal of a settle whose index root is missing, fails its digest or keeps no settlement now says to restore that root, and no longer offers the hand undo, which reads the head it writes back from the same root; every other refused settle input still offers both.

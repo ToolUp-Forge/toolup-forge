@@ -471,5 +471,89 @@ let private liveTests =
             }
     ]
 
+/// Each diagnostic's chart, fixed as the wire tree it encodes to. A raise of the
+/// Fuaran-UI pin that changes what any of these charts draws (a new chart member
+/// taking a value other than the one that reproduces today's picture, or a
+/// changed encoding) turns one of these red.
+let private chartPinTests =
+    let pinned (diagnostic: string) (answer: FitDiagnosticAnswer) (expected: string) =
+        match (draw diagnostic answer).Chart with
+        | Some node ->
+            let encoded = Fuaran.UI.Generated.encodeNode node
+            Expect.equal encoded expected (sprintf "the %s tree, byte for byte" diagnostic)
+        | None -> failtestf "the %s answer draws a chart" diagnostic
+
+    testList "each diagnostic's chart tree is fixed" [
+        test "a residual histogram is a bar chart of one series" {
+            pinned
+                FitDiagnostics.ResidualHistogram
+                (named Histogram [ cell "[-2,-1)" 7 None; cell "[-1,0)" 20 None; cell "[0,1)" 22 None ] [ "[3,+inf)" ])
+                """{"accessibility":{"liveRegion":"polite","role":"region"},"id":"fit","kind":{"$type":"Chart","kind":"Bar","source":{"$type":"Transform","pipeline":[],"source":{"columns":{"bin":{"validity":[true,true,true],"values":["[-2,-1)","[-1,0)","[0,1)"]},"points":{"validity":[true,true,true],"values":[7,20,22]}},"schema":[{"name":"bin","type":"string"},{"name":"points","type":"float"}]}},"title":"Residual histogram","valueFormat":{"$type":"Number","decimals":0},"xField":"bin","xTitle":"Standardised residual","yFields":["points"],"yTitle":"Points"}}"""
+        }
+
+        test "a residual summary is a line chart of one series" {
+            pinned
+                FitDiagnostics.ResidualSummaryByBin
+                (named Aggregate [
+                    cell "[0.05,0.28)" 15 (Some -0.12)
+                    cell "[0.28,0.5)" 14 (Some 0.0)
+                    cell "[0.5,0.73)" 16 (Some 0.08)
+                ] [])
+                """{"accessibility":{"liveRegion":"polite","role":"region"},"id":"fit","kind":{"$type":"Chart","kind":"Line","source":{"$type":"Transform","pipeline":[],"source":{"columns":{"bin":{"validity":[true,true,true],"values":["[0.05,0.28)","[0.28,0.5)","[0.5,0.73)"]},"mean residual":{"validity":[true,true,true],"values":[-0.12,0,0.08]}},"schema":[{"name":"bin","type":"string"},{"name":"mean residual","type":"float"}]}},"title":"Mean residual by fitted value","valueFormat":{"$type":"Number","decimals":2},"xField":"bin","xTitle":"Fitted value","yFields":["mean residual"],"yTitle":"Mean residual"}}"""
+        }
+
+        test "a calibration is a line chart of two series" {
+            pinned
+                FitDiagnostics.Calibration
+                (named Aggregate [
+                    cell "predicted:[0.05,0.35)" 20 (Some 0.2)
+                    cell "observed:[0.05,0.35)" 20 (Some 0.15)
+                    cell "predicted:[0.35,0.65)" 20 (Some 0.5)
+                    cell "observed:[0.35,0.65)" 20 (Some 0.55)
+                ] [ "predicted:[0.65,0.95]"; "observed:[0.65,0.95]" ])
+                """{"accessibility":{"liveRegion":"polite","role":"region"},"id":"fit","kind":{"$type":"Chart","kind":"Line","source":{"$type":"Transform","pipeline":[],"source":{"columns":{"bin":{"validity":[true,true],"values":["[0.05,0.35)","[0.35,0.65)"]},"observed":{"validity":[true,true],"values":[0.15,0.55]},"predicted":{"validity":[true,true],"values":[0.2,0.5]}},"schema":[{"name":"bin","type":"string"},{"name":"predicted","type":"float"},{"name":"observed","type":"float"}]}},"title":"Calibration","valueFormat":{"$type":"Number","decimals":2},"xField":"bin","xTitle":"Predicted value","yFields":["predicted","observed"],"yTitle":"Mean"}}"""
+        }
+
+        test "a threshold curve is a line chart of both rates" {
+            pinned
+                FitDiagnostics.ThresholdCurve
+                (named Aggregate [
+                    cell "tpr:0.25" 30 (Some 1.0)
+                    cell "fpr:0.25" 30 (Some 0.6)
+                    cell "tpr:0.75" 30 (Some 0.4)
+                    cell "fpr:0.75" 30 (Some 0.0)
+                ] [])
+                """{"accessibility":{"liveRegion":"polite","role":"region"},"id":"fit","kind":{"$type":"Chart","kind":"Line","source":{"$type":"Transform","pipeline":[],"source":{"columns":{"false positive rate":{"validity":[true,true],"values":[0.6,0]},"threshold":{"validity":[true,true],"values":["0.25","0.75"]},"true positive rate":{"validity":[true,true],"values":[1,0.4]}},"schema":[{"name":"threshold","type":"string"},{"name":"true positive rate","type":"float"},{"name":"false positive rate","type":"float"}]}},"title":"Threshold curve","valueFormat":{"$type":"Number","decimals":2},"xField":"threshold","xTitle":"Threshold","yFields":["true positive rate","false positive rate"],"yTitle":"Rate"}}"""
+        }
+
+        test "a quantile comparison is a scatter over a numeric x" {
+            pinned
+                FitDiagnostics.QuantileComparison
+                (named Aggregate [
+                    cell "0.25" 15 (Some -0.9)
+                    cell "0.5" 30 (Some 0.1)
+                    cell "0.75" 15 (Some 1.1)
+                ] [ "0.05"; "0.95" ])
+                """{"accessibility":{"liveRegion":"polite","role":"region"},"id":"fit","kind":{"$type":"Chart","kind":"Scatter","source":{"$type":"Transform","pipeline":[],"source":{"columns":{"probability":{"validity":[true,true,true],"values":[0.25,0.5,0.75]},"quantile":{"validity":[true,true,true],"values":[-0.9,0.1,1.1]}},"schema":[{"name":"probability","type":"float"},{"name":"quantile","type":"float"}]}},"title":"Standardised residual quantiles","valueFormat":{"$type":"Number","decimals":2},"xField":"probability","xTitle":"Probability","yFields":["quantile"],"yTitle":"Standardised residual"}}"""
+        }
+
+        test "an influence summary is a bar chart of two series" {
+            pinned
+                FitDiagnostics.InfluenceSummary
+                (named Histogram [
+                    cell "residual:[0,0.5)" 6 None
+                    cell "residual:[0.5,1]" 9 None
+                    cell "leverage:[0.5,1]" 8 None
+                ] [])
+                """{"accessibility":{"liveRegion":"polite","role":"region"},"id":"fit","kind":{"$type":"Chart","kind":"Bar","source":{"$type":"Transform","pipeline":[],"source":{"columns":{"beyond the leverage threshold":{"validity":[true,true],"values":[0,8]},"beyond the residual threshold":{"validity":[true,true],"values":[6,9]},"bin":{"validity":[true,true],"values":["[0,0.5)","[0.5,1]"]}},"schema":[{"name":"bin","type":"string"},{"name":"beyond the residual threshold","type":"float"},{"name":"beyond the leverage threshold","type":"float"}]}},"title":"Influence summary","valueFormat":{"$type":"Number","decimals":0},"xField":"bin","xTitle":"Fitted value","yFields":["beyond the residual threshold","beyond the leverage threshold"],"yTitle":"Points"}}"""
+        }
+    ]
+
 let tests =
-    testList "fit-diagnostic charts on the modeller's side" [ projectionTests; withheldTests; refusalTests; liveTests ]
+    testList "fit-diagnostic charts on the modeller's side" [
+        projectionTests
+        withheldTests
+        refusalTests
+        liveTests
+        chartPinTests
+    ]

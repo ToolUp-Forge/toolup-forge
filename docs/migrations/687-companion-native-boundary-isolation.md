@@ -1,5 +1,7 @@
 # Migration — Phase 687: run untrusted-upload native parsing out of process
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status.** Additive. Nothing changes for a deployment that does not opt in (GP 11 / GP 13): every
 existing composition is byte-for-byte unchanged and pays nothing. Do this migration if your
 deployment feeds **uploads** to Tesseract OCR (knowledge-base documents) or to the asset store's Skia

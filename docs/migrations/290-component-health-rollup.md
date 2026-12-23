@@ -1,5 +1,7 @@
 # Phase 290 — component health rollup by id (`ComponentHealthRollup`) (consumer migration)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A new read-only accessor `ComponentHealthRollup.forApp : ServerApp ->
 Async<ComponentHealthRollup>` keys every registered `IHealthCheck` result by Phase 279 `ComponentId`
 and aggregates them into a per-component rollup, so health reads **per-component** ("which companion

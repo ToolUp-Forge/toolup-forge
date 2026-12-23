@@ -525,9 +525,10 @@ ToolUp.Platform.AccessibilityApi (class)
 ToolUp.Platform.AccessibilityApi..ctor(Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.AccessibleModulesResponse]])
 ToolUp.Platform.AccessibilityApi.GetAccessibleModules : Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.AccessibleModulesResponse]] { get }
 ToolUp.Platform.AccessibleModulesResponse (class)
-ToolUp.Platform.AccessibleModulesResponse..ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ModuleVisibilityResolution])
+ToolUp.Platform.AccessibleModulesResponse..ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ModuleVisibilityResolution], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]])
 ToolUp.Platform.AccessibleModulesResponse.Accessible : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Platform.AccessibleModulesResponse.Managed : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Platform.AccessibleModulesResponse.ServedApis : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]] { get }
 ToolUp.Platform.AccessibleModulesResponse.VisibilityProfile : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ModuleVisibilityResolution] { get }
 ToolUp.Platform.ActionAuthorizer (class)
 ToolUp.Platform.ActionAuthorizer.allowAll : ToolUp.Platform.IActionAuthorizer { get }
@@ -982,6 +983,18 @@ ToolUp.Platform.ApiErrorModule.applyPlaceholders(System.String, Microsoft.FSharp
 ToolUp.Platform.ApiErrorModule.create(ToolUp.Platform.ErrorCode, System.String) : ToolUp.Platform.ApiError
 ToolUp.Platform.ApiErrorModule.renderMessage(Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Collections.FSharpMap`2[ToolUp.Platform.LocaleCode, System.String]], ToolUp.Platform.LocaleCode, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.LocaleCode], ToolUp.Platform.ApiError) : System.String
 ToolUp.Platform.ApiErrorModule.withDetail(System.String, System.String, ToolUp.Platform.ApiError) : ToolUp.Platform.ApiError
+ToolUp.Platform.ApiServed (class)
+ToolUp.Platform.ApiServed.IsNotKnown : System.Boolean { get }
+ToolUp.Platform.ApiServed.IsNotServed : System.Boolean { get }
+ToolUp.Platform.ApiServed.IsServed : System.Boolean { get }
+ToolUp.Platform.ApiServed.NotKnown : ToolUp.Platform.ApiServed { get }
+ToolUp.Platform.ApiServed.NotServed : ToolUp.Platform.ApiServed { get }
+ToolUp.Platform.ApiServed.Served : ToolUp.Platform.ApiServed { get }
+ToolUp.Platform.ApiServed.Tag : System.Int32 { get }
+ToolUp.Platform.ApiServed+Tags (class)
+ToolUp.Platform.ApiServed+Tags.NotKnown : System.Int32 (literal)
+ToolUp.Platform.ApiServed+Tags.NotServed : System.Int32 (literal)
+ToolUp.Platform.ApiServed+Tags.Served : System.Int32 (literal)
 ToolUp.Platform.ArtifactDependency (class)
 ToolUp.Platform.ArtifactDependency..ctor(System.String, ToolUp.Platform.SdkVersionRange)
 ToolUp.Platform.ArtifactDependency.PackageId : System.String { get }
@@ -2849,7 +2862,7 @@ ToolUp.Platform.ClassifiedFieldWrittenPayload.FieldPath : System.String { get }
 ToolUp.Platform.ClassifiedFieldWrittenPayload.Level : System.String { get }
 ToolUp.Platform.ClassifiedFieldWrittenPayload.UserId : ToolUp.Platform.UserId { get }
 ToolUp.Platform.ClientModuleContext (class)
-ToolUp.Platform.ClientModuleContext..ctor(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.FlagValue], ToolUp.Platform.UserId, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.TeamId], ToolUp.Platform.IModuleQueryBus, Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.Unit]], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.Unit]], ToolUp.Platform.MessageCatalog)
+ToolUp.Platform.ClientModuleContext..ctor(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.FlagValue], ToolUp.Platform.UserId, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.TeamId], ToolUp.Platform.IModuleQueryBus, Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.Unit]], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.Unit]], ToolUp.Platform.MessageCatalog, Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]])
 ToolUp.Platform.ClientModuleContext.Config : Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String] { get }
 ToolUp.Platform.ClientModuleContext.Flags : Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.FlagValue] { get }
 ToolUp.Platform.ClientModuleContext.Messages : ToolUp.Platform.MessageCatalog { get }
@@ -2857,10 +2870,12 @@ ToolUp.Platform.ClientModuleContext.OnAccessibleModulesChanged : Microsoft.FShar
 ToolUp.Platform.ClientModuleContext.OnTeamSwitched : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.Unit]] { get }
 ToolUp.Platform.ClientModuleContext.PlatformConfig : Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String] { get }
 ToolUp.Platform.ClientModuleContext.QueryBus : ToolUp.Platform.IModuleQueryBus { get }
+ToolUp.Platform.ClientModuleContext.ServedApis : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]] { get }
 ToolUp.Platform.ClientModuleContext.TeamId : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.TeamId] { get }
 ToolUp.Platform.ClientModuleContext.UserId : ToolUp.Platform.UserId { get }
 ToolUp.Platform.ClientModuleContextModule (class)
 ToolUp.Platform.ClientModuleContextModule.empty : ToolUp.Platform.ClientModuleContext { get }
+ToolUp.Platform.ClientModuleContextModule.serves(System.String, ToolUp.Platform.ClientModuleContext) : ToolUp.Platform.ApiServed
 ToolUp.Platform.ClosureAttestation (class)
 ToolUp.Platform.ClosureAttestation.IsAttestedBy : System.Boolean { get }
 ToolUp.Platform.ClosureAttestation.IsUnattested : System.Boolean { get }
@@ -3036,8 +3051,10 @@ ToolUp.Platform.CompositionInspectorMessages.Subjects : System.String { get }
 ToolUp.Platform.CompositionInspectorMessages.SurfacesTitle : System.String { get }
 ToolUp.Platform.CompositionInspectorMessages.Tools : System.String { get }
 ToolUp.Platform.CompositionVerificationRecordedPayload (class)
-ToolUp.Platform.CompositionVerificationRecordedPayload..ctor(System.String, System.String, System.String, System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String, System.DateTimeOffset)
+ToolUp.Platform.CompositionVerificationRecordedPayload..ctor(System.String, System.String, System.String, System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], System.DateTimeOffset)
 ToolUp.Platform.CompositionVerificationRecordedPayload.Findings : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Platform.CompositionVerificationRecordedPayload.Level : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Platform.CompositionVerificationRecordedPayload.LevelProvenance : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Platform.CompositionVerificationRecordedPayload.OccurredAt : System.DateTimeOffset { get }
 ToolUp.Platform.CompositionVerificationRecordedPayload.Policy : System.String { get }
 ToolUp.Platform.CompositionVerificationRecordedPayload.Profile : System.String { get }
@@ -3231,6 +3248,7 @@ ToolUp.Platform.ConfigKeys.manifestBindable : Microsoft.FSharp.Collections.FShar
 ToolUp.Platform.ConfigKeys.profileProblems(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ConfigKeys+ConfigProfile], ToolUp.Platform.ConfigKeys+ConfigProfile) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.Platform.ConfigKeys.toolingKeys : Microsoft.FSharp.Collections.FSharpSet`1[System.String] { get }
 ToolUp.Platform.ConfigKeys.trueTokens : Microsoft.FSharp.Collections.FSharpSet`1[System.String] { get }
+ToolUp.Platform.ConfigKeys.tryKey(System.String) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ConfigKeys+ConfigKey]
 ToolUp.Platform.ConfigKeys+BrandingKeys (class)
 ToolUp.Platform.ConfigKeys+BrandingKeys.AppName : System.String (literal)
 ToolUp.Platform.ConfigKeys+BrandingKeys.BrandDarkColor : System.String (literal)
@@ -3285,6 +3303,9 @@ ToolUp.Platform.ConfigKeys+ConfigKeyModule.descriptor(ToolUp.Platform.ConfigKeys
 ToolUp.Platform.ConfigKeys+ConfigKeyModule.direction(ToolUp.Platform.ConfigKeys+ConfigKey) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ConfigKeys+Direction]
 ToolUp.Platform.ConfigKeys+ConfigKeyModule.readBool(ToolUp.Platform.ConfigKeys+ConfigKey, Microsoft.FSharp.Core.FSharpOption`1[System.String]) : Microsoft.FSharp.Core.FSharpResult`2[System.Boolean, System.String]
 ToolUp.Platform.ConfigKeys+ConfigKeyModule.readPermissiveBool(ToolUp.Platform.ConfigKeys+ConfigKey, Microsoft.FSharp.Core.FSharpOption`1[System.String]) : System.Boolean
+ToolUp.Platform.ConfigKeys+ConfigKeyModule.replacedBy(ToolUp.Platform.ConfigKeys+ConfigKey, Microsoft.FSharp.Core.FSharpOption`1[System.String]) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
+ToolUp.Platform.ConfigKeys+ConfigKeyModule.ruleTokens(ToolUp.Platform.ConfigKeys+ConfigKey) : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]]
+ToolUp.Platform.ConfigKeys+ConfigKeyModule.ruleViolation(ToolUp.Platform.ConfigKeys+ConfigKey, Microsoft.FSharp.Core.FSharpOption`1[System.String]) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
 ToolUp.Platform.ConfigKeys+ConfigKeySeal (class)
 ToolUp.Platform.ConfigKeys+ConfigKeySeal.Unset : System.String (literal)
 ToolUp.Platform.ConfigKeys+ConfigKeySeal.project(Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String]], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ConfigKeys+ConfigKey]) : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, System.String]]
@@ -3381,6 +3402,7 @@ ToolUp.Platform.ConfigKeys+Names.acceptSharedEmbeddingCacheInTeamMode : System.S
 ToolUp.Platform.ConfigKeys+Names.acceptStickyRoutedAiMultiInstance : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.acceptUnboundAudienceInAuthMode : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.acceptUnlimitedEventRetention : System.String (literal)
+ToolUp.Platform.ConfigKeys+Names.acceptUnsealedStart : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.acceptUnsignedPublishable : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.adAnalytics : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.adminToken : System.String (literal)
@@ -3414,6 +3436,7 @@ ToolUp.Platform.ConfigKeys+Names.calDavUrl : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.calDavUsername : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.columnMapping : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.componentConfigPrefix : System.String (literal)
+ToolUp.Platform.ConfigKeys+Names.compositionHotSwap : System.String { get }
 ToolUp.Platform.ConfigKeys+Names.computeBudget : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.configDriftDetection : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.configFile : System.String (literal)
@@ -3449,6 +3472,8 @@ ToolUp.Platform.ConfigKeys+Names.eventTriggerCatchUp : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.externalCompute : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.externalComputeHttpPrefix : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.externalContactStore : System.String (literal)
+ToolUp.Platform.ConfigKeys+Names.factStoreSchema : System.String (literal)
+ToolUp.Platform.ConfigKeys+Names.factStoreSignIn : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.gcpProjectId : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.gcsBucket : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.gcsCredentialsJson : System.String (literal)
@@ -3466,6 +3491,8 @@ ToolUp.Platform.ConfigKeys+Names.initialPlatformAdmin : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.initialTeamId : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.initialTeamName : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.jobScheduler : System.String (literal)
+ToolUp.Platform.ConfigKeys+Names.knowledgeStoreEmbeddingStorage : System.String (literal)
+ToolUp.Platform.ConfigKeys+Names.knowledgeStoreSchema : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.ldapAllowPlaintext : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.ldapAllowUntrustedCert : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.ldapAuth : System.String (literal)
@@ -4314,6 +4341,8 @@ ToolUp.Platform.CredentialStatus+Tags.Connected : System.Int32 (literal)
 ToolUp.Platform.CredentialStatus+Tags.NeedsAuthorization : System.Int32 (literal)
 ToolUp.Platform.CredentialStatus+Tags.NeedsReauthorization : System.Int32 (literal)
 ToolUp.Platform.CredentialStatus+Tags.NotConfigured : System.Int32 (literal)
+ToolUp.Platform.CsvCell (class)
+ToolUp.Platform.CsvCell.escape(System.String) : System.String
 ToolUp.Platform.DataAccessMode (class)
 ToolUp.Platform.DataAccessMode.IsPersistAccess : System.Boolean { get }
 ToolUp.Platform.DataAccessMode.IsReadAccess : System.Boolean { get }
@@ -8359,6 +8388,10 @@ ToolUp.Platform.InteractiveSignInModule (class)
 ToolUp.Platform.InteractiveSignInModule.ReturnUrlParameter : System.String (literal)
 ToolUp.Platform.InteractiveSignInModule.isLocalReturnUrl(System.String) : System.Boolean
 ToolUp.Platform.InteractiveSignInModule.redirectFor(ToolUp.Platform.InteractiveSignIn, System.String) : System.String
+ToolUp.Platform.InteractiveSignInRefusal (class)
+ToolUp.Platform.InteractiveSignInRefusalModule (class)
+ToolUp.Platform.InteractiveSignInRefusalModule.create(Microsoft.FSharp.Core.FSharpFunc`2[System.String, System.String]) : ToolUp.Platform.InteractiveSignInRefusal
+ToolUp.Platform.InteractiveSignInRefusalModule.render(ToolUp.Platform.InteractiveSignInRefusal, System.String) : System.String
 ToolUp.Platform.InvalidatesAttribute (class)
 ToolUp.Platform.InvalidatesAttribute..ctor(System.String[])
 ToolUp.Platform.InvalidatesAttribute.MethodNames : System.String[] { get }
@@ -8829,10 +8862,11 @@ ToolUp.Platform.KnowledgeNotesMessages.Subheading : System.String { get }
 ToolUp.Platform.KnowledgeNotesMessages.TitleLabel : System.String { get }
 ToolUp.Platform.KnowledgeNotesMessages.TitlePlaceholder : System.String { get }
 ToolUp.Platform.KnowledgePlatformLibraryMessages (class)
-ToolUp.Platform.KnowledgePlatformLibraryMessages..ctor(System.String, System.String, System.String, System.String, System.String, System.String)
+ToolUp.Platform.KnowledgePlatformLibraryMessages..ctor(System.String, System.String, System.String, System.String, System.String, System.String, System.String)
 ToolUp.Platform.KnowledgePlatformLibraryMessages.EmptyState : System.String { get }
 ToolUp.Platform.KnowledgePlatformLibraryMessages.Heading : System.String { get }
 ToolUp.Platform.KnowledgePlatformLibraryMessages.Loading : System.String { get }
+ToolUp.Platform.KnowledgePlatformLibraryMessages.NotServed : System.String { get }
 ToolUp.Platform.KnowledgePlatformLibraryMessages.Reload : System.String { get }
 ToolUp.Platform.KnowledgePlatformLibraryMessages.ReloadTooltip : System.String { get }
 ToolUp.Platform.KnowledgePlatformLibraryMessages.Subheading : System.String { get }
@@ -10666,6 +10700,7 @@ ToolUp.Platform.Narrative.NarrativeFacts.factRefs(ToolUp.Platform.Narrative.Narr
 ToolUp.Platform.Narrative.NarrativeFacts.factRefsInElement(ToolUp.Platform.Narrative.NarrativeElement) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.Platform.Narrative.NarrativeFacts.factRefsInSection(ToolUp.Platform.Narrative.NarrativeSection) : Microsoft.FSharp.Collections.FSharpSet`1[System.String]
 ToolUp.Platform.Narrative.NarrativeFacts.factRefsInSpan(ToolUp.Platform.Narrative.InlineSpan) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.Platform.Narrative.NarrativeFacts.markStale(System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+StaleNarrativeFlag], ToolUp.Platform.Narrative.NarrativeDocument) : ToolUp.Platform.Narrative.NarrativeDocument
 ToolUp.Platform.Narrative.NarrativeFacts.notDisclosableMarker(System.String) : System.String
 ToolUp.Platform.Narrative.NarrativeFacts.redactDeniedFacts(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], ToolUp.Platform.Narrative.NarrativeDocument) : ToolUp.Platform.Narrative.NarrativeDocument
 ToolUp.Platform.Narrative.NarrativeFacts.redactElement(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], ToolUp.Platform.Narrative.NarrativeElement) : ToolUp.Platform.Narrative.NarrativeElement
@@ -11336,10 +11371,10 @@ ToolUp.Platform.OAuthTokenRefreshedPayload.NewExpiry : System.DateTime { get }
 ToolUp.Platform.OAuthTokenRefreshedPayload.Provider : System.String { get }
 ToolUp.Platform.OAuthTokenRefreshedPayload.ScopeId : System.String { get }
 ToolUp.Platform.Observability (class)
-ToolUp.Platform.Observability..ctor(System.TimeSpan, Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.TimeSpan], ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.MetricsSinkConfig, System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.AlertRule], ToolUp.Platform.LogLevel, Microsoft.FSharp.Collections.FSharpSet`1[System.String], ToolUp.Platform.LogStoreMode, ToolUp.Platform.MetricsHistoryMode, ToolUp.Platform.DatadogReadbackMode)
+ToolUp.Platform.Observability..ctor(System.TimeSpan, Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.TimeSpan], ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.MetricsSinkConfig, ToolUp.Platform.FeatureMode, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.AlertRule], ToolUp.Platform.LogLevel, Microsoft.FSharp.Collections.FSharpSet`1[System.String], ToolUp.Platform.LogStoreMode, ToolUp.Platform.MetricsHistoryMode, ToolUp.Platform.DatadogReadbackMode)
 ToolUp.Platform.Observability.AlertRules : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.AlertRule] { get }
 ToolUp.Platform.Observability.DatadogReadback : ToolUp.Platform.DatadogReadbackMode { get }
-ToolUp.Platform.Observability.HealthStateTracking : System.Boolean { get }
+ToolUp.Platform.Observability.HealthStateTracking : ToolUp.Platform.FeatureMode { get }
 ToolUp.Platform.Observability.LogLevel : ToolUp.Platform.LogLevel { get }
 ToolUp.Platform.Observability.LogStore : ToolUp.Platform.LogStoreMode { get }
 ToolUp.Platform.Observability.MetricsEndpoint : ToolUp.Platform.FeatureMode { get }
@@ -11878,8 +11913,10 @@ ToolUp.Platform.PlatformAdminRevokedPayload..ctor(System.String, ToolUp.Platform
 ToolUp.Platform.PlatformAdminRevokedPayload.Actor : System.String { get }
 ToolUp.Platform.PlatformAdminRevokedPayload.TargetUserId : ToolUp.Platform.UserId { get }
 ToolUp.Platform.PlatformInfo (class)
-ToolUp.Platform.PlatformInfo..ctor(System.Boolean, System.Boolean)
+ToolUp.Platform.PlatformInfo..ctor(System.Boolean, System.Boolean, System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[System.Boolean])
 ToolUp.Platform.PlatformInfo.FileManagementMounted : System.Boolean { get }
+ToolUp.Platform.PlatformInfo.NotificationsMounted : System.Boolean { get }
+ToolUp.Platform.PlatformInfo.PresenceServed : Microsoft.FSharp.Core.FSharpOption`1[System.Boolean] { get }
 ToolUp.Platform.PlatformInfo.RequiresAuth : System.Boolean { get }
 ToolUp.Platform.PlatformInfoApi (class)
 ToolUp.Platform.PlatformInfoApi..ctor(Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.PlatformInfo]])
@@ -13360,7 +13397,7 @@ ToolUp.Platform.SeedDataMode+Tags.EnabledSeedData : System.Int32 (literal)
 ToolUp.Platform.SeedDataMode+Tags.ForcedSeedData : System.Int32 (literal)
 ToolUp.Platform.SeedDataMode+Tags.NoSeedData : System.Int32 (literal)
 ToolUp.Platform.ServerConfig (class)
-ToolUp.Platform.ServerConfig..ctor(System.Int32, Microsoft.FSharp.Core.FSharpOption`1[System.String], System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.SurfaceProfile], Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Platform.Stores, ToolUp.Platform.FeatureMode, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ModuleConfigEntry], System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.FeatureFlag], Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.Platform.ModuleBindingTrustConfig, ToolUp.Platform.SecurityPosture, ToolUp.Platform.RiskAcknowledgements, ToolUp.Platform.StaticPathBehaviour, ToolUp.Platform.Observability, Microsoft.FSharp.Core.FSharpOption`1[System.Int64], ToolUp.Platform.RateLimitConfig, ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.JobSchedulerMode, ToolUp.Platform.FeatureMode, System.Boolean, System.Boolean, ToolUp.Platform.MultiInstance, System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.MappingDryRunPolicy, ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.SeedDataMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.DataMigrationMode, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.IConfigMigrator], ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.AuditSamplingPolicy, ToolUp.Platform.AuditFailurePolicy, Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.Platform.NotificationMode, System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[System.Boolean], System.Boolean, ToolUp.Platform.NotificationPreferenceMode, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.NotificationCategory], Microsoft.FSharp.Core.FSharpOption`1[System.Int32], System.Boolean, System.Double, System.Boolean, ToolUp.Platform.DataSubjectRequestMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, System.TimeSpan, ToolUp.Platform.FeatureMode, ToolUp.Platform.PublicRenderingMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.DeployPlaneMode, ToolUp.Platform.ServerlessHostMode, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.RouteLimit], Microsoft.FSharp.Collections.FSharpMap`2[ToolUp.Platform.ComponentId, ToolUp.Platform.ResourceEnvelope], ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.TeamCreationPolicy, Microsoft.FSharp.Core.FSharpOption`1[System.Int32], ToolUp.Platform.DirectAddIdentityProof, ToolUp.Platform.Narrative.NarrativeRetentionPolicy, ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.OffboardConfirmationMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.LocaleCode], ToolUp.Platform.I18nCoverageMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.CrdtDocumentMode, ToolUp.Platform.ModuleVisibilityMode, ToolUp.Platform.AdminMutationPolicy, ToolUp.Platform.GrantConsentMode, ToolUp.Platform.BackupMode, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DataVocabularyPack], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VocabularyEntry], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]])
+ToolUp.Platform.ServerConfig..ctor(System.Int32, Microsoft.FSharp.Core.FSharpOption`1[System.String], System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.SurfaceProfile], Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Platform.Stores, ToolUp.Platform.FeatureMode, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ModuleConfigEntry], System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.FeatureFlag], Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.Platform.ModuleBindingTrustConfig, ToolUp.Platform.FeatureMode, ToolUp.Platform.SecurityPosture, ToolUp.Platform.RiskAcknowledgements, ToolUp.Platform.StaticPathBehaviour, ToolUp.Platform.Observability, Microsoft.FSharp.Core.FSharpOption`1[System.Int64], ToolUp.Platform.RateLimitConfig, ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.JobSchedulerMode, ToolUp.Platform.FeatureMode, System.Boolean, System.Boolean, ToolUp.Platform.MultiInstance, System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.MappingDryRunPolicy, ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.SeedDataMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.DataMigrationMode, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.IConfigMigrator], ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.AuditSamplingPolicy, ToolUp.Platform.AuditFailurePolicy, Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.Platform.NotificationMode, System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[System.Boolean], System.Boolean, ToolUp.Platform.NotificationPreferenceMode, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.NotificationCategory], Microsoft.FSharp.Core.FSharpOption`1[System.Int32], System.Boolean, System.Double, System.Boolean, ToolUp.Platform.DataSubjectRequestMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, System.TimeSpan, ToolUp.Platform.FeatureMode, ToolUp.Platform.PublicRenderingMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.DeployPlaneMode, ToolUp.Platform.ServerlessHostMode, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.RouteLimit], Microsoft.FSharp.Collections.FSharpMap`2[ToolUp.Platform.ComponentId, ToolUp.Platform.ResourceEnvelope], ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.TeamCreationPolicy, Microsoft.FSharp.Core.FSharpOption`1[System.Int32], ToolUp.Platform.DirectAddIdentityProof, ToolUp.Platform.Narrative.NarrativeRetentionPolicy, ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.OffboardConfirmationMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.FeatureMode, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.LocaleCode], ToolUp.Platform.I18nCoverageMode, ToolUp.Platform.FeatureMode, ToolUp.Platform.CrdtDocumentMode, ToolUp.Platform.ModuleVisibilityMode, ToolUp.Platform.AdminMutationPolicy, ToolUp.Platform.GrantConsentMode, ToolUp.Platform.BackupMode, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DataVocabularyPack], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VocabularyEntry], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]])
 ToolUp.Platform.ServerConfig.AdAnalytics : ToolUp.Platform.FeatureMode { get }
 ToolUp.Platform.ServerConfig.AdminMutationPolicy : ToolUp.Platform.AdminMutationPolicy { get }
 ToolUp.Platform.ServerConfig.AuditFailurePolicy : ToolUp.Platform.AuditFailurePolicy { get }
@@ -13372,6 +13409,7 @@ ToolUp.Platform.ServerConfig.BackfillMissedTicks : System.Boolean { get }
 ToolUp.Platform.ServerConfig.Backup : ToolUp.Platform.BackupMode { get }
 ToolUp.Platform.ServerConfig.BindAddress : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Platform.ServerConfig.ColumnMapping : ToolUp.Platform.FeatureMode { get }
+ToolUp.Platform.ServerConfig.CompositionHotSwap : ToolUp.Platform.FeatureMode { get }
 ToolUp.Platform.ServerConfig.ComputeBudget : ToolUp.Platform.FeatureMode { get }
 ToolUp.Platform.ServerConfig.ConfigDriftDetection : ToolUp.Platform.FeatureMode { get }
 ToolUp.Platform.ServerConfig.ConfigMigrations : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.IConfigMigrator] { get }

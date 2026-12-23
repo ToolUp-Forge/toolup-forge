@@ -1,5 +1,7 @@
 # Phase 900 — effects start in attach order, and a terminating subscription ends its diff
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you: probably nothing, and two things to know.** No entry point moved. One
 vendored-internal function gained a parameter. What changed is the *order* in which the runtime
 starts lifetime-aware effects and *what it does* when a subscription's start function terminates the
@@ -60,7 +62,7 @@ with subscriptions that never terminate, and those scripts' verdicts did not mov
 dotnet build src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj
 dotnet src/ToolUp.Platform.Tests/bin/Debug/net10.0/ToolUp.Platform.Tests.dll --filter "ToolUp.Platform.Tests.Phase 789 - the proved dispatch loop as oracle"
 pwsh ./proofs/check.ps1 -Runs 3
-dotnet run --project Build.fsproj -- VerifyFable
+dotnet run --project Build.fsproj -- VerifyClientTier
 ```
 
 ## Rollback

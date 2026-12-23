@@ -1,5 +1,7 @@
 # Phase 248 — Configurable OIDC discovery-reachability preflight timeout
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** `ToolUp.AuthProviders.Oidc` (`OidcAuthValidator`). **SDK 0.9.4.** Additive, opt-in.
 
 ## What changes

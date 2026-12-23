@@ -1,6 +1,6 @@
 {
   "kind": "gateExceptions",
-  "_": "Hand-kept: the gate's held counts, one section per gate keyed by its target name, each row { path, count, reason }. A gate excuses exactly `count` sites of the file at `path` (repo-relative), never more, and prints the count to record when the file holds fewer. Edit a row here, never a literal in Build.fs: this file is read by GateExceptions.fs and held by GateExceptionsTests (a row naming a file that is gone, or a count its file has outgrown, is red there).",
+  "_": "Hand-kept: the gate's held lists, one section per gate that holds one, or per gate-reads.json member it is rendered into. Each row takes its section's shape (GateExceptions.shapes): VerifyScopeLiterals { path, count, reason }, the scope literals a file may hold; VerifyBlobDownloads { path, role, reason }, each IBlobStorage.Download caller under the server tree, role home (it reads blobs by design) or allowed (still to move onto the document store; these only shrink); TempHygiene { family, reason }, the fixture families a run may leave behind (empty, and it only shrinks); GateReconcile { path, reason }, the test projects that are not pack rows; notRead { path, reason }, the files the reads census names that the gate does not open; notBuilt { path, reason }, the projects the gate does not build, a row naming a GateReconcile project leaving out its reason to take that one. Paths are repo-relative. Edit a row here, never a literal in a gate source: a change here costs the legs gate-reads.json's records names for this file. Read by GateExceptions.fs and held by GateExceptionsTests; after a notRead or notBuilt edit, run `dotnet run --project Build.fsproj -- Gate --render`.",
   "gates": {
     "VerifyScopeLiterals": [
       {
@@ -9,7 +9,7 @@
         "reason": "the local embedder's persisted per-scope STATE key, built over an escaped id; not a storage container, and it must not move if the container grammar does"
       },
       {
-        "path": "src/ToolUp.Cli/Commands/Users.fs",
+        "path": "src/ToolUp.Cli/Cli/UsersCommand.fs",
         "count": 1,
         "reason": "the CLI depends on FSharp.Core alone and reads a deployment over its wire; it names the container the deployment stores a user under"
       },
@@ -32,6 +32,220 @@
         "path": "src/ToolUp.Platform.Core/Shared/Types/EgressPolicyTypes.fs",
         "count": 1,
         "reason": "a ComponentId (the platform as the component an outbound call is attributed to), not a scope; it compiles ahead of ScopeKey.fs"
+      }
+    ],
+    "VerifyBlobDownloads": [
+      {
+        "path": "src/ToolUp.Platform.Server/Server/BlobMapStore.fs",
+        "role": "home",
+        "reason": "the document store itself: the one place absence, decode failure and the ETag probe are decided"
+      },
+      {
+        "path": "src/ToolUp.Platform.Server/Server/DataObjectStore.fs",
+        "role": "home",
+        "reason": "the append-only slot claim over versioned objects, kept by design beside the document store"
+      },
+      {
+        "path": "src/ToolUp.Platform.Server/Server/EncryptedBlobStorage.fs",
+        "role": "home",
+        "reason": "an IBlobStorage decorator: it implements Download, it does not read documents"
+      },
+      {
+        "path": "src/ToolUp.Platform.Server/Server/Infra/ResilientBlobStorage.fs",
+        "role": "home",
+        "reason": "an IBlobStorage decorator"
+      },
+      {
+        "path": "src/ToolUp.Platform.Server/Server/BackupCoordinator.fs",
+        "role": "home",
+        "reason": "the backup plane copies and hashes opaque bytes (and decorates IBlobStorage); its one document, the manifest, already answers absent, unreadable and undecodable with typed BackupError cases"
+      },
+      {
+        "path": "src/ToolUp.Platform.Server/Server/RestoreDrillVerifier.fs",
+        "role": "home",
+        "reason": "hashes restored opaque bytes against the manifest; an unreadable blob is a recorded mismatch, never absence"
+      },
+      {
+        "path": "src/ToolUp.Platform.Server/Server/ConfigValidator.fs",
+        "role": "home",
+        "reason": "a backend round-trip probe: it reads back the sentinel it just wrote"
+      },
+      {
+        "path": "src/ToolUp.Platform.Server/Server/DataProtectionBackendValidator.fs",
+        "role": "home",
+        "reason": "a backend round-trip probe: it reads back the sentinel it just wrote"
+      },
+      {
+        "path": "src/ToolUp.Platform.Server/Server/SmokeTests.fs",
+        "role": "home",
+        "reason": "a backend round-trip probe: it reads back the sentinel it just wrote"
+      },
+      {
+        "path": "src/ToolUp.Platform.Server/Server/MemoizedComputeDispatcher.fs",
+        "role": "home",
+        "reason": "a memo cache: an unreadable entry is a miss, and a miss recomputes the deterministic result it would have served"
+      },
+      {
+        "path": "src/ToolUp.Platform.Server/Server/SecondaryIndex.fs",
+        "role": "home",
+        "reason": "index refs are hints whose canonical document lives elsewhere; a lost ref is drift that IndexConsistencyCheck reports, never authority"
+      },
+      {
+        "path": "src/ToolUp.Platform.Server/Server/BlobXmlRepository.fs",
+        "role": "home",
+        "reason": "the ASP.NET Core IXmlRepository adapter: it hands the framework's opaque key XML to the key manager, which owns the policy for an unreadable key"
+      },
+      {
+        "path": "src/ToolUp.Platform.Server/Server/IdempotencySweepJob.fs",
+        "role": "home",
+        "reason": "a maintenance sweep that deletes only what it read and proved expired; an unreadable entry is left for the next pass"
+      },
+      {
+        "path": "src/ToolUp.Platform.Server/Server/ResultStore.fs",
+        "role": "home",
+        "reason": "the lineage outbox is a queue, not a document store: a relay pass reads each staged intent once, leaves an unreadable one in place for the next pass, and MOVES a poison one out of the queue (lineage-outbox-poison/) so the relay drains; the document store's leave-in-place quarantine would wedge it"
+      },
+      {
+        "path": "src/ToolUp.Platform.Server/Server/EntityOutbox.fs",
+        "role": "allowed",
+        "reason": "excluded from the move by the move's own rule until range predicates evaluate on the head's value and the outbox withdraw binds to the save it witnessed"
+      }
+    ],
+    "TempHygiene": [],
+    "GateReconcile": [
+      {
+        "path": "src/ToolUp.AI.Client.Tests/ToolUp.AI.Client.Tests.fsproj",
+        "reason": "Fable-tier node:test harness, not an Expecto pack: run by the ClientTier leg of VerifyAll (VerifyClientTier) and the fable-tier CI job."
+      },
+      {
+        "path": "src/ToolUp.AI.Wire.Fable.Tests/ToolUp.AI.Wire.Fable.Tests.fsproj",
+        "reason": "Fable-host twin of the wire pack, run under node:test after a Fable compile: the checks.yml fable-wire-smoke job runs it."
+      },
+      {
+        "path": "src/ToolUp.AI.Wire.Tests/ToolUp.AI.Wire.Tests.fsproj",
+        "reason": "the .NET host half of the wire-layer smoke, run beside its Fable twin by the checks.yml fable-wire-smoke job."
+      },
+      {
+        "path": "tests/BrowserSmoke/ToolUp.BrowserSmoke.Tests/ToolUp.BrowserSmoke.Tests.fsproj",
+        "reason": "launches real browsers (Phase 761): run by the opt-in VerifyBrowserSmoke target and its own CI job, outside the solution."
+      },
+      {
+        "path": "tests/CompanionFuzz/ToolUp.Companions.Fuzz.Tests.fsproj",
+        "reason": "needs Verovio.NET's native libverovio off the local feed (not on nuget.org, so it cannot join the solution CI restores) and a host that enforces a per-child kernel memory cap; run by an operator per tests/CompanionFuzz/README.md."
+      },
+      {
+        "path": "src/ToolUp.Platform.Tests.Support/ToolUp.Platform.Tests.Support.fsproj",
+        "reason": "a library, not a pack: the harness every pack of the Platform family references (the lane filter, the registration guard, the shared entry point). It holds no cases."
+      }
+    ],
+    "notRead": [
+      {
+        "path": "**/README.md",
+        "reason": "file-name literal: AffectedLaneTests, TemplateGateTests and the driver's template gates name README.md for fixtures; the READMEs the gate opens are in reads (the root README, docs/**, samples/**) or a default input (src/**)"
+      },
+      {
+        "path": "THIRD_PARTY_NOTICES.md",
+        "reason": "written, not read: the ThirdPartyNotices target emits it and no leg opens it"
+      },
+      {
+        "path": "gate-timings.json",
+        "reason": "the gate's measured cost, written by GateTimings --record: GateReconcile reads it only to hold it against the manifest, and --record refuses to write a record that check fails, so committing a fold never flips a verdict; the stale-holder bound reads its budgets, which decide how long a run waits, never whether it passes"
+      },
+      {
+        "path": "docs-snippets/corpus-floor.txt",
+        "reason": "read by the DocSnippets row, which the doc-snippets CI job runs and VerifyAll does not"
+      },
+      {
+        "path": "docs-snippets/known-drift.txt",
+        "reason": "read by the DocSnippets row, which the doc-snippets CI job runs and VerifyAll does not"
+      },
+      {
+        "path": "templates/*/global.json",
+        "reason": "named by the template gates (CI-only rows) and by AffectedLaneTests' fixture literals; no leg VerifyAll runs opens a template's own"
+      },
+      {
+        "path": "templates/*/nuget.config",
+        "reason": "named by the template gates (CI-only rows) and by fixture literals in AffectedLaneTests and PublishedSmokeTests; no leg VerifyAll runs opens a template's own"
+      },
+      {
+        "path": "templates/*/.gitattributes",
+        "reason": "file-name literal: dotnetDefault here names the root .gitattributes, a default input; a template's own pins its declared files' line endings in the scaffold, which no leg VerifyAll runs opens"
+      },
+      {
+        "path": "templates/*/run.ps1",
+        "reason": "file-name literal: dotnetDefault here names the root run.ps1, a default input; a template's own is its scaffold's entry point, which no leg VerifyAll runs opens"
+      },
+      {
+        "path": "templates/*/compose.yml",
+        "reason": "named by tools/ToolUp.PortGuard, which is outside the solution and which no leg runs"
+      },
+      {
+        "path": "templates/**/vite.config.mts",
+        "reason": "named by tools/ToolUp.PortGuard, which is outside the solution and which no leg runs"
+      },
+      {
+        "path": "templates/**/launchSettings.json",
+        "reason": "named by tools/ToolUp.PortGuard, which is outside the solution and which no leg runs"
+      },
+      {
+        "path": "templates/**/package.json",
+        "reason": "a template client's npm manifest, held to the SDK client contract and installed by the Templates row (VerifyTemplates), which the templates CI job runs and VerifyAll does not"
+      },
+      {
+        "path": "templates/**/package-lock.json",
+        "reason": "a template client's lock file, installed by the Templates row (CI-only) when it bundles the client"
+      },
+      {
+        "path": "templates/**/index.html",
+        "reason": "a template client's page, held to the shell's mount id by the Templates row (CI-only)"
+      },
+      {
+        "path": "client-styling/check-drift.ps1",
+        "reason": "run by the Templates row (VerifyTemplates), which the templates CI job runs and VerifyAll does not"
+      },
+      {
+        "path": "client-styling/tailwind/**",
+        "reason": "the styling drift check's canonical sources, read by the Templates row (CI-only) through client-styling/check-drift.ps1"
+      }
+    ],
+    "notBuilt": [
+      {
+        "path": "docs-snippets/ToolUp.DocSnippets.fsproj",
+        "reason": "built and run by the DocSnippets row, which the doc-snippets CI job runs and VerifyAll does not"
+      },
+      {
+        "path": "tests/BrowserSmoke/ToolUp.BrowserSmoke.Tests/ToolUp.BrowserSmoke.Tests.fsproj"
+      },
+      {
+        "path": "tests/BrowserSmoke/fixture/BrowserSmokeFixture.fsproj",
+        "reason": "the browser-smoke fixture, transpiled with Fable and bundled by the BrowserSmoke row, which the browser-smoke CI job runs and VerifyAll does not"
+      },
+      {
+        "path": "tests/CompanionFuzz/ToolUp.Companions.Fuzz.Tests.fsproj"
+      },
+      {
+        "path": "templates/**",
+        "reason": "the `dotnet new` scaffolds and the SAFER template pack: the Templates, PackagedModuleTemplate and DataPlatformTemplate rows build the scaffolds against gate-version packages in the templates CI job, which VerifyAll does not run, the standalone solutions among them build only once instantiated, and the content-only pack (templates/safer-pack) is packed by the PackTemplates target"
+      },
+      {
+        "path": "tools/ToolUp.DeadCode/ToolUp.DeadCode.fsproj",
+        "reason": "the dead-code report, run on demand by the DeadCodeReport target; outside the solution, and no leg runs it"
+      },
+      {
+        "path": "tools/ToolUp.PortGuard/ToolUp.PortGuard.fsproj",
+        "reason": "the port-clash check run before a template is instantiated; outside the solution, and no leg runs it"
+      },
+      {
+        "path": "dev/remoting-harness/ToolUp.Remoting.Harness.fsproj",
+        "reason": "a private development harness with its own solution, run by hand; it is not packed and no leg builds it"
+      },
+      {
+        "path": "probes/EntraDirectory.Probe/EntraDirectory.Probe.fsproj",
+        "reason": "a probe run by hand against a live directory service with the developer's own credential; no leg builds it"
+      },
+      {
+        "path": "proofs/oracle/custard/Custard.fsproj",
+        "reason": "the project file the proof extraction writes beside the extracted modules, committed as written and held byte-for-byte by proofs/check.ps1; the gate compiles the same sources through proofs/oracle/ToolUp.Remoting.Proofs.Oracle.fsproj, which the solution's test packs reference"
       }
     ]
   }

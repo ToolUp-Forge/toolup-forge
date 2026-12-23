@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 8.13**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 8.25**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -280,7 +280,8 @@ keeps the records (`blob`, the default, or `postgres`) and whose `assistantTools
 ```
 
 The node reduces to `FactsCompose.withModelledFactStore`, and a `postgres` backend besides to
-`PostgresModelledFactStoreCompose.withPostgresModelledFactStore`, whose store replaces the blob one in either order.
+`PostgresModelledFactStoreCompose.withPostgresModelledFactStoreSignIn`, whose store replaces the blob one in either
+order and signs in as `TOOLUP_FACT_STORE_SIGN_IN` selects.
 `assistantTools` reduces to `FactsCompose.withModelledFactTools`, which declares `query_modelled_facts` and
 `list_modelled_fact_models`: they read the modelled store and never the fact store, so an observed figure never comes back
 from them, and each record they give carries its `mfact:` reference, the model's provenance, its run mode and its
@@ -381,6 +382,131 @@ finding naming the subscription and the setting. One class is new: a page the pr
 serves dated, is `subscription-page-undeclared`. Both reporting functions are additions; no record or union changes, and
 a composition without the member keeps its verdict and its meaning.
 
+8.14 changes no composition, only what the host's checks report (§P9.4, §P9.7). `--validate-config` reports a setting
+outside its rule as an error naming the setting and its rule, and exits 1, where the host once refused it before the
+check could answer; `--print-config` prints it, marked, and its JSON form gives each setting `outsideRule` and
+`replacedBy`, the default the host uses in place of a token it does not recognise. A start that is not a check ends a
+refusal with `ConfigResolver.StartRefusalExitCode`, 78, on every operating system, and the data's one start refusal
+states it in place of 134. The migration note is
+[`docs/migrations/1601-checks-report-ruled-settings.md`](../migrations/1601-checks-report-ruled-settings.md).
+
+8.15 changes no composition either (§P9.4). A JSON check's standard output is its document and nothing else at every
+log level: started for one, the entry point writes what it logs to its error stream
+(`ConfigResolver.DocumentOutput`), and the data states `whole` where it stated `fromOpeningLine`. `--health` asks the
+running host's readiness endpoint at the address its own settings bind and exits 0, 1, or 3 when no host answers; the
+data states it as `health` and `health-json`, with `needs` `running`. The migration note is
+[`docs/migrations/1713-json-checks-print-only-their-document.md`](../migrations/1713-json-checks-print-only-their-document.md).
+
+8.16 lets a composition select the signer of its grounding certificates (§P2.3, §P4.124, §P4.125): the slot
+`artefactSigner`, whose `impl` names one of forge's four signers, the in-process `DefaultArtefactSigner` or the AWS KMS,
+Azure Key Vault or Google Cloud KMS signer, registered as the host's `IArtefactSigner` service. A composition carries no
+key: a local loopback run with `TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY` unset signs with an in-process development key
+whichever signer is selected, and any other run names its key there and is refused at start without it. An evaluator
+composes the in-process signer when the setting is unset and the selected signer over the named key otherwise, as an
+instance, once. Two classes are new: a signer selected with no fact tier is `artefact-signer-without-tier`, and a second
+signer is `artefact-signer-duplicate`. No runtime type changes, and a composition that selects no signer keeps its
+verdict and its meaning. The migration note is
+[`docs/migrations/1738-a-composition-selects-the-signer-of-its-grounding-certificates.md`](../migrations/1738-a-composition-selects-the-signer-of-its-grounding-certificates.md).
+
+8.17 lets a composition declare a signed start (§P3.28): the node kind `signedStart`, at most one, whose host refuses to
+start unless what runs is what was sealed. It names a `profile` (§P2.35, `standard` or `verified`), a `lowestLevel`
+(§P2.36, `attributed`, `isolated-signer` or `runtime-quoted`) and `trustedKeys`, one or two keys named by fingerprint:
+`sha256:` and the 64 lowercase hexadecimal digits of the digest of the key's SubjectPublicKeyInfo, never a key id. It
+carries no policy: declaring it is a refusing start. The deploy record, the binding, the build transcript, a
+retirement and the public keys are the deployment's to supply, and the composition carries none of them. The node
+reduces to `BootVerificationPreflight.runWithRetirement` under `RefuseOnDrift`, the declared profile and the declared
+level as `MinimumLevel`. Two classes are new: `signed-start-key-absent` and `signed-start-key-malformed`. One setting
+is new, `TOOLUP_ACCEPT_UNSEALED_START`: in a local loopback run it lets a host with a signed start start with no
+record, its verdict still `unsealed`; anywhere else a host given it refuses to start (`unsealed-start`), whether or
+not its composition declares a signed start; the check judges every address the listener binds, `ASPNETCORE_URLS` and
+`Kestrel:Endpoints` included. `BootVerificationPreflight.mayStartUnsealed` answers from the configuration alone whether
+a run with no record may start unsealed, so an evaluator serves only a host whose start-up check passed, and
+`ServerBinding.notLocalLoopback` is the one loopback line both it and the signer guard draw. A composition that declares no signed start keeps its verdict and its meaning. The migration note is
+[`docs/migrations/1737-a-composition-declares-a-signed-start.md`](../migrations/1737-a-composition-declares-a-signed-start.md).
+
+8.18 lets an `authenticated` knowledge collection name the publication readers who may see it cited (§P3.21, §P4.94,
+§P4.99): the optional member `citedTo`, an array of `{ "publishingScope", "reader" }`, each a NAME, only beside
+`authenticated` and only on a collection with no `uploads` source. A narrative reading such a collection may serve
+`publication` pages only when the collection names every reader of every page for that page's publishing scope; a
+`public` page, an email digest and a surface that leaves the deployment stay refused. The scope is named beside the role
+because one role can read two scopes' publications. Naming a reader admits it to no retrieval. The member reduces to
+`AICompose.withCitedTo`, and the `knowledge` citation kind withholds a passage of an `Authenticated` collection from a
+reader the host admits only by a publication unless the collection names it. No class is added, and a composition
+valid at 8.17 keeps its bytes, its verdict and its meaning. §P2.7 now says that a publication's reader need not be an
+app user, and may be one. The migration note is
+[`docs/migrations/1741-a-collection-names-the-publication-readers-who-may-see-it-cited.md`](../migrations/1741-a-collection-names-the-publication-readers-who-may-see-it-cited.md).
+
+8.19 lets a host start with an email sink its deployment has not set up (§P9.2). Each email sink reads its settings
+through a setup: `SmtpSetup.fromEnv` and `SendGridSetup.fromEnv` answer `Configured` or, when none of the sink's
+settings is set, `Unconfigured`, and refuse a partly set sink or an unreadable port at start, naming each setting.
+`SmtpNotificationSink.ofSetup`, `SmtpHealth.ofSetup` and `SmtpValidator.ofSetup` (and the SendGrid three) turn an
+unconfigured setup into a sink that refuses every email as a `PermanentFailure` naming the settings, a `Degraded`
+probe and one start-up warning. The environment profile's data changes the `whenUnset` of four settings and nothing
+else; no member, token or class is added, and a composition valid at 8.18 keeps its bytes, its verdict and its meaning.
+The migration note is
+[`docs/migrations/1750-a-mail-sink-a-deployment-has-not-set-up-does-not-stop-the-host.md`](../migrations/1750-a-mail-sink-a-deployment-has-not-set-up-does-not-stop-the-host.md).
+
+8.20 lets a narrative's latest page list the run's recent narratives (§P3.4's `recent`, a count from 1 to 50 on a
+`latest` entry of `pages`). On forge it is `ServedNarrative.Listing`, a `NarrativeListing` whose `Bound` is the count and
+whose body is given the list as `ListedNarrative` values: each the path of the page that serves it, the address it was
+published under and when, newest first, each address once. The list is read through the gates that decide the
+narrative the page serves, in the scope that read is made in, a publication page's list recorded in its publishing
+scope's audit trail as `PublicationNarrativesListed`; a reader the audience refuses is read nothing. The read asks for
+the bound's number and widens only while superseded addresses leave it short, never past four times the bound.
+`DeclaredPages.shapeRefusals` refuses what §P4.128 refuses. A composition valid at 8.19 carries no `recent`, keeps its
+bytes, its verdict and its meaning, and a page declaring no list is served as before. The migration note is
+[`docs/migrations/1751-a-latest-page-lists-its-producers-recent-narratives.md`](../migrations/1751-a-latest-page-lists-its-producers-recent-narratives.md).
+
+8.21 lets a deployment sign the PostgreSQL fact stores in with a credential its host renews (§P9.2). A `Postgres`
+`FactStoreBackend` now reduces to `PostgresFactStoreCompose.withPostgresFactStoreSignIn`, and a `postgres` modelled
+store to `PostgresModelledFactStoreCompose.withPostgresModelledFactStoreSignIn`, each given the connection string and
+the `PostgresSignIn` that `PostgresSignIn.fromSetting` reads from `TOOLUP_FACT_STORE_SIGN_IN`: `connection-string`, the
+default, signs in as the connection string says, as the earlier builders do; `renewed-credential` signs in with the
+`PostgresRenewedCredential` the composition root supplies, the function that obtains a credential with its renewal and
+failure intervals. The environment profile's data adds that setting and names it as the `relationalStore` demand's
+`carriedBy`; no member, token or class is added, and a composition valid at 8.20 keeps its bytes, its verdict and its
+meaning. The migration note is
+[`docs/migrations/1752-the-postgresql-fact-stores-sign-in-with-a-credential-the-host-renews.md`](../migrations/1752-the-postgresql-fact-stores-sign-in-with-a-credential-the-host-renews.md).
+
+8.22 lets a deployment set the PostgreSQL fact stores' schema mode (§P9.2). The same two builders read
+`TOOLUP_FACT_STORE_SCHEMA` through `PostgresFactSchemaMode.fromSetting` as each store is built: `auto-migrate`, the
+default, migrates as before; `verify-only` checks the tables the deployment provisioned, refuses a missing one at start by
+name and issues no statement that changes the schema, so the database role needs no schema rights. Unset, each store
+keeps the mode its options name. The environment profile's data adds the setting and names it beside the sign-in as the
+`relationalStore` demand's `carriedBy`; no member, token or class is added, and a composition valid at 8.21 keeps its
+bytes, its verdict and its meaning. The migration note is
+[`docs/migrations/1753-a-deployment-sets-the-postgresql-fact-stores-schema-mode.md`](../migrations/1753-a-deployment-sets-the-postgresql-fact-stores-schema-mode.md).
+
+8.23 lets a composition declare a model its deployment hosts itself (§P3.29): the node kind `selfHostedModel`, a child of
+an `aiProvider` selection, at most one, naming the server's `address` or the `addressSetting` that carries it, its
+`model`, its `weights` as `sha256:` and the 64 lowercase hexadecimal digits of the digest of the weight files (of a
+`sha256sum` listing of them where there are several), and optionally the `keySecret` its key is held under, named and
+never valued, and its `abilities` (§P2.37). It reduces to `SelfHostedProvider.create` over the composed secret store and
+the `SelfHostedSettings` the declaration gives, composed as the AI tier's one provider with
+`DefaultAIProviderFactory.singleProvider` over `SelfHostedProvider.descriptor`, and `SelfHostedProviderHealth.create` as
+its readiness probe: every model call goes to the declared address, through the egress policy, and an answer naming
+another model is refused. Nine classes are new (§P4.129 to §P4.137), the last a start whose address setting gives no
+address. Such a composition selects no selector with its model provider, so it demands no inference service, and the
+address setting is a setting a composition names (§P9.5). What it does not prove is stated with it: nothing reads the
+weights, and an absent key secret fails each call and the readiness probe rather than the start. A composition that
+declares none keeps its bytes, its verdict, its demands and its meaning. The migration note is
+[`docs/migrations/1743-a-composition-declares-a-model-it-hosts-itself.md`](../migrations/1743-a-composition-declares-a-model-it-hosts-itself.md).
+
+8.24 lets a deployment turn on live composition hot-swap with `TOOLUP_COMPOSITION_HOT_SWAP`, off by default; no composition
+changes.
+
+8.25 registers `ToolUp.KnowledgeStores.Postgres` in the composition and environment profile (§P2.3, §P2.5, §P9.2, §P9.3):
+the `knowledgeStore` companion slot (bound to `IKnowledgeCatalogStore`), the `KnowledgeStoreBackend` knob (`Blob` default
+or `Postgres`, bound to `KnowledgeStoresCompose.withPostgresKnowledgeStores`), the protective settings
+`TOOLUP_KNOWLEDGE_STORE_SCHEMA` (`auto-migrate` or `verify-only`) and `TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE`
+(`halfvec` or `vector`), the PostgreSQL + `pgvector` `relationalStore` demand selected by
+`knob:KnowledgeStoreBackend=Postgres`, and the Redis-free multi-replica rule stating that composing
+`ToolUp.KnowledgeStores.Postgres` satisfies every `ReplicaCount > 1` RAG and knowledge-base startup validator on
+PostgreSQL + `pgvector` alone with zero Redis dependency. Existing blob and split-Postgres deployments migrate into the
+unified companion via `toolup kb migrate` (`--operator-task kb-migrate`). It is additive: a composition valid at 8.24
+keeps its bytes, its verdict, its demands, and its meaning. The migration note is
+[`docs/migrations/1632-toolup-kb-migrate-and-environment-profile.md`](../migrations/1632-toolup-kb-migrate-and-environment-profile.md).
+
 ## How the check works
 
 `CompositionProfileSurfaceTests`, in the Platform test pack that `verify.ps1` runs, is the profile's §P7 gate. It is a
@@ -396,11 +522,14 @@ set of checks, each a pure function that returns the disagreements it finds:
 | Principals | A vector §P4.82 would refuse that does not say so, a `principal-user-malformed` vector whose principals each name one user, a `principal-setting-unresolved` vector whose environment gives work every user it reads (or that states none, or is not detected at the `runtime` layer), an accepted vector whose principal names a setting with no environment supplying it, or a way of failing either rule that no vector refuses. Forge executes these two rules over the vectors, as it does the setting grammars and declared content; the other §P4 rules are an evaluator's to run. |
 | Digests | A vector §P4.89 or §P4.90 would refuse that does not say so, a `digest-malformed` or `digest-section-undeclared` vector whose digest meets its rule, either rule with no vector refused under it, or no accepted vector carrying a digest. Forge executes both rules over the vectors, as it does the principal rules. |
 | Stored pages | A vector §P4.91, §P4.92 or §P4.100 would refuse that does not say so, a `stored-page-without-tier` or `stored-page-malformed` vector that meets its rule or also fails the other, a `stored-page-key-unsupplied` vector whose environment supplies every key (or that states none, is not detected at the `runtime` layer, or whose composition already fails §P4.91 or §P4.92), any of the three with no vector refused under it or not listed by the registry, an unsupplied or a blank key no vector refuses, or no accepted vector storing a page with the environment that starts it. Forge executes the three rules over the vectors, as it does the digest rules. |
-| Knowledge collections | A vector §P4.93, §P4.94 or §P4.95 would refuse that does not say so, a vector refused under one of those classes that meets its rule or also fails another of the three, any of the three with no vector refused under it, or no accepted vector declaring both a files collection and an upload collection. Forge executes the three rules over the vectors, as it does the stored-page rules. |
+| Knowledge collections | A vector §P4.93, §P4.94 or §P4.95 would refuse that does not say so, a vector refused under one of those classes that meets its rule or also fails another of the three, any of the three with no vector refused under it, no accepted vector declaring both a files collection and an upload collection, or none carrying a collection's `citedTo`. Forge executes the three rules over the vectors, as it does the stored-page rules. |
 | Narrative templates | A vector §P4.96 or §P4.97 would refuse that does not say so, a vector refused under one of those classes that meets its rule or also fails the other or §P4.24's template clauses, either rule with no vector refused under it, no `narrative-malformed` vector failing those clauses, a vector whose narrative names a template and whose manifest entry states no `templates`, or no accepted vector carrying both a narrative wholly its template's and one re-wording its template. Forge executes the two rules and §P4.24's template clauses over the vectors, as it does the knowledge-collection rules, and reads a digest's narrative sections through its template (§P4.90). |
-| Narrative knowledge | A vector §P4.98 or §P4.99 would refuse that does not say so, a vector refused under one of those classes that meets its rule or also fails the other or §P4.24's `knowledgeReads` clause, either rule with no vector refused under it, no `narrative-malformed` vector failing that clause, or no accepted vectors carrying a narrative reading an `authenticated` collection inside the deployment, one reading a `public` collection at a surface that leaves it, one reading none, and one reading an `uploads` collection. Forge executes both rules and the clause over the vectors, as it does the template rules, reading a narrative's readers from its surface, its page's audience and any digest that emails it. |
+| Narrative knowledge | A vector §P4.98 or §P4.99 would refuse that does not say so, a vector refused under one of those classes that meets its rule or also fails the other or §P4.24's `knowledgeReads` clause, either rule with no vector refused under it, no `narrative-malformed` vector failing that clause, or no accepted vectors carrying a narrative reading an `authenticated` collection inside the deployment, one reading a `public` collection at a surface that leaves it, one reading none, one reading an `uploads` collection, and one reading an `authenticated` collection on a `publication` page. Forge executes both rules and the clause over the vectors, as it does the template rules, reading a narrative's readers from its surface, its pages' audiences and readers against the collection's `citedTo`, and any digest that emails it. |
 | Narrative pages and addresses | A vector §P4.23 or §P4.24's `address` clause would refuse that does not say so, a vector refused under one of §P4.23's four classes that meets that rule, fails it under another of them or also fails the clause, a `narrative-malformed` vector that fails §P4.23, a fault §P4.23 names that no vector refused under its class exhibits, a fault of the clause (an address outside the grammar, a capture or a dated page beside no address) that no `narrative-malformed` vector exhibits, or no accepted vectors carrying a narrative that selects its page's narrative by a capture, one published under an address beside no page, and one served on a latest, a dated and a permalink page over one run. Forge executes §P4.23 and the clause over the vectors, as it does the knowledge rules, over every page a narrative serves in either form, and reduces each page to the `ServedNarrative.Capture` the surface binding gives its form. |
+| Latest page lists | A vector §P4.128 would refuse beyond the member grammar that does not say so, a `narrative-page-recent-unlinked` or `narrative-page-recent-audience` vector that meets that rule or also fails the other, a `narrative-page-recent-unfit` or `narrative-page-recent-invalid` vector the member grammar finds no fault of its class in, any of the four with no vector refused under it or not listed by the registry, a registry `recent` that does not refuse its grammar faults under those classes or is not a count from 1 to `NarrativeListing.Ceiling`, a binding of `recent` that does not resolve to a member of `ServedNarrative` that is an option of `NarrativeListing`, or no accepted vector listing. A narrative §P4.23 refuses is not judged here. Forge executes the rule over the vectors, as it does §P4.23, and reduces each page to the `Bound` its listing carries. |
 | Answer gates | A vector §P2.28, §P4.101 or §P4.102 would refuse that does not say so, a vector refused under one of those that meets it or also fails another of the three, an answer-gate vector refused as `token-unregistered` whose mode is registered, any of the three with no vector refused under it or either class not listed by the registry, or no accepted vector carrying a gate that verifies. Forge executes the mode vocabulary and both rules over the vectors, as it does the stored-page rules. |
+| Signers | A vector §P4.124 or §P4.125 would refuse that does not say so, a vector refused under one of them that meets it or also fails the other, either with no vector refused under it or not listed by the registry, the `artefactSigner` token not registered, or no accepted vector selecting one signer. Only a selection under the root's `serverConfig` is judged: one anywhere else is `containment-invalid`. Forge executes both rules over the vectors, as it does the answer-gate rules. |
+| Signed starts | A vector §P2.35, §P2.36, §P4.1's at-most-one, §P4.126 or §P4.127 would refuse that does not say so, a vector refused under one of them that meets it or also fails another, any of them with no vector refused under it, a class the registry does not list, or no accepted vector declaring a signed start that states every member over two keys. A fingerprint is `sha256:` and 64 lowercase hexadecimal digits; forge executes the rules over the vectors, as it does the signer rules. |
 | Navigation | A vector §P4.110, or §P4.74's `navigation` clause, would refuse that does not say so, a vector refused under one of them, while carrying a `navigation`, that meets it or also fails the other, either with no vector refused under it, `ui-control-navigation-ungranted` not listed by the registry, or no accepted vector opening a unit from anywhere. Forge executes both rules over the vectors, as it does the answer-gate rules. |
 | Declassification routines | A vector §P2.30–§P2.32 or §P4.115–§P4.119 would refuse that does not say so, a vector refused under one of those that meets it or also fails another, any of the six with no vector refused under it or a class not listed by the registry, or no accepted vector carrying a routine that names both a party and a version, or one declaring a budget with its epoch. Forge executes the three vocabularies and the five rules over the vectors, as it does the answer-gate rules, reading a routine's accepting scopes against the contributor scopes of the policies the composition's units declare. |
 | Learning loops | A vector §P4.111 or §P4.112 would refuse that does not say so, a vector refused under one of them that meets it or also fails the other, either with no vector refused under it or not listed by the registry, or no accepted vector carrying a learning loop. Forge executes both rules over the vectors, as it does the answer-gate rules. |
@@ -418,7 +547,10 @@ The registry's tokens are wire spellings (`blobStorage`), not forge names (`IBlo
 directions:
 
 - **Registry to forge.** Every registered base and layer resolves to the forge type or builder the binding names.
-  Every registered slot names a forge companion interface. Every registered setting names a `ServerConfig` field, or a
+  Every registered slot names a forge companion interface: a public interface of `ToolUp.Platform.Core` or the server
+  tier, or one the check admits by its assembly and its own name. One is admitted, `IArtefactSigner` in
+  `ToolUp.ArtefactSigning`, which a signer is registered as and no field of `ServerApp` holds; another interface of
+  that assembly bound to a slot fails the check. Every registered setting names a `ServerConfig` field, or a
   builder where forge has no field. Every value a setting registers under the `enum` grammar is a case of that
   field's union.
 - **forge to registry.** Every slot `ComposableSurface.slots ()` reflects, every setting
@@ -513,10 +645,32 @@ the application, and the binding's tokens are the registry's; the absent backend
 `FactsCompose.withModelledFactStore`, each of which must resolve, take the application first and, for the step, be one
 §P3.27 names.
 
+**A signed start.** Every member the registry gives `signedStart` is bound. `profile` is bound to the cases of
+`CompositionProfile` and `lowestLevel` to the cases of `VerificationLevel`, each with the case its absence means, which
+must be the case its registered default is bound to; every case of each union must be a token's or that one, so a new
+case fails the check until the profile registers it. `trustedKeys` is bound to `PublicKeyAnchor.fingerprint`, which must
+answer a string for one key, and `PublicKeyArtefactVerifier.create`, which must build an `IArtefactVerifier` from a list
+of those keys: a supplied key is admitted by its fingerprint, and the sealer verifies under the admitted keys only. The
+binding names the policy
+every declared start runs under, `BootVerificationPolicy.RefuseOnDrift`, which must be a case of that union; the
+question a run with no record asks, `BootVerificationPreflight.mayStartUnsealed`, which must resolve and name a setting
+the registry declares; and the compose step, `BootVerificationPreflight.runWithRetirement`, which must resolve, be one
+§P3.28 names, and take `BootVerificationOptions` first.
+
 **A knowledge collection.** Every member the registry gives `knowledgeCollection` is bound to a member of
-`KnowledgeCollection` or a case of `KnowledgeCollectionAudience`, each of which must resolve, and so must the compose step
+`KnowledgeCollection`, a case of `KnowledgeCollectionAudience`, or, for `citedTo`, `AICompose.withCitedTo`, each of
+which must resolve, and so must the compose step
 (`AICompose.withCollections`) and the retrieval seam its audiences are applied through (`IRetrievalAdmission.Admit`,
 `RetrievalAdmission.admitting`).
+
+**A self-hosted model.** Every member the registry gives `selfHostedModel` is bound: `address`, `addressSetting`, `model`
+and `keySecret` to the fields of `SelfHostedSettings` they set, and `weights` named unbound with its reason, since no
+option takes it. Each `abilities` token is bound to a boolean field of `SelfHostedAbilities`, every field must be a
+token's, and the absent list is bound to `SelfHostedAbilities.none`, so an ability the provider adds fails the check
+until the profile registers it. The settings are held to `SelfHostedSettings.validate`, which the check runs over every
+vector's declaration, and every case of `SelfHostedSettingError` is mapped to the class that refuses it. The compose
+steps (`SelfHostedProvider.create`, `SelfHostedProvider.descriptor`, `DefaultAIProviderFactory.singleProvider`,
+`SelfHostedProviderHealth.create`) must resolve and be ones §P3.29 names.
 
 So a forge change that adds a companion slot, a composition-mode setting or a mode value fails the check until the
 same change either registers it in the profile (a profile version event, §P7) or says in the binding why the profile

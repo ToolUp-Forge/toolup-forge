@@ -1,5 +1,7 @@
 # Phase 285 — `IComponentRegistryContract` conformance pack (consumer migration)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A reusable GP-12 contract pack — `ComponentRegistryContract` in
 `ToolUp.Platform.Tests` — asserts the Phase 279 component-identity laws against any component
 registry, so an alternative or future registry validates against the same id-stability bar. Mirrors

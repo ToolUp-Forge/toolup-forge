@@ -68,6 +68,11 @@ let private restoreStore (prior: obj) : unit = jsNative
 })()""")>]
 let private ensureEventSource () : unit = jsNative
 
+/// How many `EventSource`s the run has opened, where the recording stub that
+/// counts them is installed; -1 where it is not.
+[<Emit("(globalThis.EventSource && globalThis.EventSource.instances) ? globalThis.EventSource.instances.length : -1")>]
+let private eventSourceCount () : int = jsNative
+
 /// Run a step list against a recording dispatch.
 let private record (steps: Step<'msg, RemoteEffect<'msg>> list) : 'msg list =
     let dispatched = ResizeArray<'msg>()
@@ -104,10 +109,17 @@ let private counterModule (id: string) =
 let private shellModel (activeId: string) (states: (string * obj) list) : Client.Model = {
     ActiveModuleId = activeId
     ActivePageRoute = None
-    Hosts =
-        states
-        |> List.map (fun (id, state) -> id, ({ State = state; Generation = 0 }: ModuleHost))
-        |> Map.ofList
+    Children = {
+        Slots =
+            states
+            |> List.map (fun (id, state) ->
+                id,
+                {
+                    Incarnation = 1
+                    Status = ChildStatus.Ready state
+                })
+            |> Map.ofList
+    }
     AccessibleModules = None
     ShowAllModules = false
     ModuleConfigs = Map.empty
@@ -301,7 +313,7 @@ let private detailOf (loop: ShellLoop) =
     |> Option.map (fun s -> (unbox<ReadModel> s).Detail)
 
 let private homeOf (loop: ShellLoop) =
-    (loop.Model.Hosts |> Map.find homeId).State |> unbox<HomeModel>
+    loop.Model |> Client.moduleState homeId |> Option.get |> unbox<HomeModel>
 
 let private tablesAsked (inFlight: ReadsInFlight) =
     inFlight |> Seq.map fst |> Seq.sort |> List.ofSeq
@@ -364,10 +376,17 @@ let tests =
                 let published = recordPublishes ()
                 let before = shellModel id [ id, box { Count = 0 } ]
 
-                let after, _ = update [ erased ] (Client.ModuleMsg(id, box Increment)) before
+                let after, _ =
+                    update [ erased ] (Client.ModuleMsg(Composition.toIncarnation id 1 (box Increment))) before
+
                 Expect.equal (List.ofSeq published) [] "update itself publishes nothing"
 
-                Client.observeModuleStates [ erased ] (Client.ModuleMsg(id, box Increment)) before.Hosts after
+                Client.observeModuleStates
+                    [ erased ]
+                    (Client.ModuleMsg(Composition.toIncarnation id 1 (box Increment)))
+                    before.Children
+                    after
+
                 Expect.equal (List.ofSeq published) [ id ] "the hook publishes the changed module once")
 
             testCase
@@ -384,7 +403,7 @@ let tests =
                     Client.observeModuleStates
                         [ erased ]
                         (Client.ModuleActionReceived(target, "inc", ""))
-                        before.Hosts
+                        before.Children
                         afterAction
 
                     let afterEvent, _ =
@@ -393,7 +412,7 @@ let tests =
                     Client.observeModuleStates
                         [ erased ]
                         (Client.ModuleEventPublished("test1069.topic", ""))
-                        afterAction.Hosts
+                        afterAction.Children
                         afterEvent
 
                     // An action no decoder accepts leaves the state untouched.
@@ -403,10 +422,110 @@ let tests =
                     Client.observeModuleStates
                         [ erased ]
                         (Client.ModuleActionReceived(target, "unknown", ""))
-                        afterEvent.Hosts
+                        afterEvent.Children
                         afterDropped
 
                     Expect.equal (List.ofSeq published) [ target; target ] "two state changes, two publishes")
+        ]
+
+        testList "the notification stream follows the server's answer (Phase 1442)" [
+            let info (notificationsMounted: bool) : PlatformInfo = {
+                RequiresAuth = false
+                FileManagementMounted = false
+                NotificationsMounted = notificationsMounted
+                PresenceServed = None
+            }
+
+            testCase
+                "platform info that says 'not served' keeps the stream closed, through a signal, not inline"
+                (fun () ->
+                    ensureEventSource ()
+                    NotificationClient.reset ()
+
+                    let _, steps =
+                        update [] (Client.PlatformInfoLoaded(info false)) (shellModel "m1" [])
+
+                    record steps |> ignore
+
+                    let before = eventSourceCount ()
+                    let unsubscribe = NotificationClient.subscribe ignore
+
+                    try
+                        Expect.equal (eventSourceCount ()) before "no stream for a deployment that serves none"
+                    finally
+                        unsubscribe ())
+
+            testCase "platform info that says 'served' opens it for a subscriber, when the signal runs" (fun () ->
+                let before = eventSourceCount ()
+                let unsubscribe = NotificationClient.subscribe ignore
+
+                try
+                    let _, steps = update [] (Client.PlatformInfoLoaded(info true)) (shellModel "m1" [])
+                    Expect.equal (eventSourceCount ()) before "update opens nothing inline"
+
+                    record steps |> ignore
+
+                    if before >= 0 then
+                        Expect.equal (eventSourceCount ()) (before + 1) "the signal opens it"
+                finally
+                    unsubscribe ()
+                    NotificationClient.reset ())
+        ]
+
+        testList "presence follows the server's answer" [
+            let info (presence: bool option) : PlatformInfo = {
+                RequiresAuth = false
+                FileManagementMounted = false
+                NotificationsMounted = false
+                PresenceServed = presence
+            }
+
+            let answerAfter (msg: Client.Msg) =
+                PresenceMount.resetServerPresence ()
+                let _, steps = update [] msg (shellModel "m1" [])
+                let before = PresenceMount.serverPresence ()
+                record steps |> ignore
+                before, PresenceMount.serverPresence ()
+
+            testCase "platform info hands the presence mount the server's answer, through a signal" (fun () ->
+                try
+                    for served, expected in
+                        [
+                            Some true, ApiServed.Served
+                            Some false, ApiServed.NotServed
+                            None, ApiServed.NotKnown
+                        ] do
+                        let before, after = answerAfter (Client.PlatformInfoLoaded(info served))
+                        Expect.equal before None (sprintf "%A: update sets nothing inline" served)
+                        Expect.equal after (Some expected) (sprintf "%A: the signal hands it over" served)
+                finally
+                    PresenceMount.resetServerPresence ())
+
+            testCase "platform info that cannot be read lets presence run as before" (fun () ->
+                try
+                    let _, after =
+                        answerAfter (Client.BootLoadFailed(BootSources.Key.PlatformInfo, "502"))
+
+                    Expect.equal after (Some ApiServed.NotKnown) "no answer: not known, so the heartbeat runs"
+                finally
+                    PresenceMount.resetServerPresence ())
+
+            testCase "a later read that fails does not overturn an answer already read" (fun () ->
+                try
+                    PresenceMount.resetServerPresence ()
+                    PresenceMount.setServerPresence ApiServed.NotServed
+
+                    let _, steps =
+                        update [] (Client.BootLoadFailed(BootSources.Key.PlatformInfo, "502")) (shellModel "m1" [])
+
+                    record steps |> ignore
+
+                    Expect.equal
+                        (PresenceMount.serverPresence ())
+                        (Some ApiServed.NotServed)
+                        "still not served: no failed request"
+                finally
+                    PresenceMount.resetServerPresence ())
         ]
 
         testList "toasts" [
@@ -556,7 +675,7 @@ let tests =
                 // What a denied route leaves: the module active, with no state.
                 let denied = ShellLoop(modules, shellModel readId [])
                 denied.Send answerMsg
-                Expect.isTrue denied.Model.Hosts.IsEmpty "a message with no state to land on changes nothing")
+                Expect.isTrue denied.Model.Children.Slots.IsEmpty "a message with no state to land on changes nothing")
 
             testCase "a publish then a navigate opens the table, from a module never opened" (fun () ->
                 let inFlight = ReadsInFlight()
@@ -658,7 +777,7 @@ let tests =
                 loop.Send(Client.ModuleEventPublished(catalogTopic, "wake"))
 
                 let seen =
-                    ((loop.Model.Hosts |> Map.find catalogId).State |> unbox<CatalogModel>).Seen
+                    (loop.Model |> Client.moduleState catalogId |> Option.get |> unbox<CatalogModel>).Seen
 
                 Expect.equal seen.Locale "fr-FR" "the module was initialised under the session's locale"
 

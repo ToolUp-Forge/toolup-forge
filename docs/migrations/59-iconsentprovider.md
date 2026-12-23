@@ -1,5 +1,7 @@
 # Phase 59 — `IConsentProvider` substrate (consumer migration)
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** SDK ships a client-side consent-management seam: `IConsentProvider` interface + `NoOpConsentProvider` (default) + `FundingChoicesConsentProvider` (Google CMP wrapper) + `ConsentGate` Feliz component + optional server-side audit endpoint mounted via `ServerConfig.ConsentAudit = EnabledConsentAudit`.
 
 **Scope.** Opt-in. Default `ClientConfig.ConsentProvider = NoConsentProvider` + `ServerConfig.ConsentAudit = NoConsentAudit` preserve today's behaviour byte-for-byte — existing consumers see no change.

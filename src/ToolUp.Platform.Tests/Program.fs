@@ -13,40 +13,46 @@ open ToolUp.Platform.Tests.Graph
 open ToolUp.Platform.Tests.Remoting
 open ToolUp.Platform.Tests.Support
 
-/// The explicitly-enumerated list this pack runs: the lists whose test files reach the umbrella
-/// (Compose, Lifecycle, Files) or a companion built on it. Which list is in which pack, and why:
-/// docs/migrations/1194-platform-pack-partition.md. `[<Tests>]` alone does NOT get a list into this
-/// run, which is why the registration guard runs over it.
+/// The modules this pack compiles for the fixtures in them, whose lists another
+/// pack runs. Discovery would otherwise run them a second time here.
+let private runElsewhere: PackEntry.RunElsewhere list = [
+    {
+        Module = "ToolUp.Platform.Tests.InProcess.BuildTranscriptTests"
+        Pack = "Platform.Infra"
+    }
+    {
+        Module = "ToolUp.Platform.Tests.InProcess.DataObjectStoreTests"
+        Pack = "Platform.Infra"
+    }
+    {
+        Module = "ToolUp.Platform.Tests.InProcess.DatasetStoreTests"
+        Pack = "Platform.Infra"
+    }
+    {
+        Module = "ToolUp.Platform.Tests.Contracts.IModelRegistryContract"
+        Pack = "Platform.Infra"
+    }
+    {
+        Module = "ToolUp.Platform.Tests.InProcess.ShareTokenStoreTests"
+        Pack = "Platform.Scope"
+    }
+    {
+        Module = "ToolUp.Platform.Tests.InProcess.SsePerConnectionWriterTests"
+        Pack = "Platform.Jobs"
+    }
+]
+
+/// The lists this pack runs. A NEW TEST FILE IS NOT NAMED HERE: discovery finds
+/// every public `Test` value the assembly holds, so a file adds its lists by
+/// existing, and a contract is bound to an implementation in the file that
+/// tests it (`let tests = IWidgetContract.tests "MyWidget" create`).
+///
+/// What is named is what discovery cannot build: a contract applied here to its
+/// arguments, which no binding holds, and the group that runs several lists
+/// under one lock. Which list is in which pack, and why:
+/// docs/migrations/1194-platform-pack-partition.md.
 let private registeredTests =
     testList "ToolUp.Platform.Tests" [
-        ConfigMigrationTests.tests
-        SeedDataLoaderTests.tests
-        ParquetDatasetCodecTests.contractTests
-        ParquetDatasetCodecTests.codecTests
-        IModelFitProviderContract.tests
-        IModelFitProviderContract.opacityTests
-        IModelScorerContract.tests
-        IModelScoreProviderContract.tests "reference" IModelScoreProviderContract.referenceSubject
-        IModelEvaluationMetricsContract.tests "reference" IModelEvaluationMetricsContract.referenceSubject
-        IModelEvaluationPlanMetricsContract.tests
-        IExternalComputeDispatcherContract.tests
-        IExternalComputeDispatcherContract.wireTests
-        IExternalComputeDispatcherContract.portabilityAudit
-        IExternalComputeDispatcherContract.conformanceTests
-        IExternalComputeDispatcherContract.selfTests
-        ModelEvaluationTests.tests
-        ModelPromotionTransferTests.tests
-        RunJobTests.tests
-        ModelFitBatchTests.tests
-        ModelExecutionApiTests.tests
-        ModelExecutionComposeTests.tests
-        IngestionStatusTests.tests
-        IngestionAttemptStoreTests.tests
-        IngestionRetryTests.tests
-        IngestionEmbedderRetryTests.tests
-        IngestionBackpressureTests.tests
-        DurableIngestionQueueTests.tests
-        MetricRegistryTests.tests
         IFactTableWriterContract.tests "DefaultFactTableWriter" IFactTableWriterContract.defaultWriterFactory
         IFactTableWriterContract.tests
             "DefaultFactTableWriter over a store the binding builds"
@@ -60,7 +66,6 @@ let private registeredTests =
         IFactTableWriterContract.runOptionsTests
             "DefaultFactTableWriter over a store the binding builds"
             IFactTableWriterContract.defaultWriterOverBlobFactory
-        IFactTableWriterContract.defaultWriterObligationTests
         IFactTableWriterContract.latestRunReadTests
             "DefaultFactTableWriter"
             "_fact-tables/"
@@ -77,8 +82,6 @@ let private registeredTests =
             "DelegateTableWriter"
             "_delegate-tables/"
             IFactTableWriterContract.delegateWriterOn
-        IFactTableWriterContract.defaultWriterPeriodLayoutTests
-        IFactTableWriterContract.preflightTests
         IFactTableWriterContract.tests
             "notifying decorator over DefaultFactTableWriter"
             IFactTableWriterContract.notifyingWriterFactory
@@ -94,11 +97,6 @@ let private registeredTests =
         IFactTableWriterContract.decoratorTests
             "DelegateTableWriter, for a table it does not hold"
             IFactTableWriterContract.delegatePassThrough
-        IFactTableWriterContract.capabilityTests
-        IFactTableWriterContract.delegatedRaceTests
-        IFactTableWriterContract.defaultRaceTests
-        IFactTableWriterContract.defaultCommitPathTests
-        IFactTableWriterContract.conditionalWriteCapabilityTests
         IFactTableWriterContract.exclusivityTests "DefaultFactTableWriter" IFactTableWriterContract.defaultWriterFactory
         IFactTableWriterContract.exclusivityTests "DelegateTableWriter" IFactTableWriterContract.delegateWriterFactory
         IFactTableWriterContract.exclusivityTests
@@ -122,629 +120,28 @@ let private registeredTests =
         IFactTableWriterContract.runRecordTests
             "notifying decorator over DefaultFactTableWriter"
             IFactTableWriterContract.notifyingWriterFactory
-        FactTableRunTests.tests
         IFactTableOrphanSweepContract.tests
             "notifying decorator over DefaultFactTableWriter"
             IFactTableOrphanSweepContract.notifyingWriterFactory
-        CanonicalFrameTests.tests
-        FactStoreTests.tests
-        FactKernelEquivalenceTests.tests
-        FactSpecConformance.tests
-        FactWriteTests.tests
-        FactStoreTests.factIdTests
-        FactStoreTests.atRestTests
-        FactStoreTests.auditAndFreshnessTests
-        FactStoreTests.batchAssertTests
-        FactStoreTests.populationRegistryTests
-        FactStoreTests.populationScaleTests
-        FactStoreTests.surfaceTests
-        FactStoreTests.surfacePopulationRegistryTests
-        FactStoreTests.metricSurfaceTests
-        FactStoreTests.metricSurfaceScaleTests
-        FactStoreTests.indexTests
-        FactStoreTests.indexPopulationRegistryTests
-        FactStoreTests.pointReadIndexTests
-        FactStoreTests.taintIndexSourceTests
-        CanonicalMethodTests.tests
-        FactInvalidationTests.tests
-        CoherenceCheckTests.tests
-        ProvenanceGraphTests.tests
-        ProvenanceGraphWireTests.tests
-        GroundingWiringTests.tests
-        JobSchedulerTests.tests
-        ScheduledJobDeclarationTests.tests
-        ModuleQueryBusTests.tests
-        SecretStoreAtRestPostureValidatorTests.tests
-        DataProtectionBackendTests.tests
-        PresenceApiTests.tests
-        AuthProviderTests.tests
-        OidcJwksTtlTests.tests
-        AuditTests.tests
-        RateLimitTests.tests
-        RateLimitTests.middlewareTests
-        IdempotencyTests.tests
-        ReportingComposeTests.tests
-        ReportingAuthorizationTests.tests
-        DeckExportSeamTests.tests
-        DeckExportSeamTests.bundleTests
-        DataSubjectRequestTests.tests
-        DataSubjectRequestTests.authorizationTests
-        DataSubjectRequestTests.routeTests
-        DataSubjectRequestTests.previewHolderTests
-        PostgresFactStoreTests.offlineTests
-        PostgresFactStoreTests.tests
-        PostgresFactStoreTests.taintRekeyTests
-        ModelledFactStoreTests.tests
-        ModelledFactStoreTests.liveListTests
-        TransactionalDispatcherTests.tests
-        NotificationPreferenceTests.tests
-        WhatsAppChannelTests.tests
-        HnswVectorStoreTests.tests
-        PgvectorVectorStoreTests.tests
-        PostgresFullTextIndexTests.tests
-        SparseIndexCompositionTests.tests
-        RedisEmbeddingCacheTests.tests
-        LocalEmbeddingScopeTests.scopeKeyTests
-        LocalEmbeddingScopeTests.isolationTests
-        LocalEmbeddingScopeTests.resetTests
-        LocalEmbeddingScopeTests.persistenceTests
-        LocalEmbeddingScopeTests.backwardCompatibilityTests
-        LocalEmbeddingScopeTests.capabilityProbeTests
-        LocalEmbeddingScopeTests.cacheKeyingTests
-        LocalEmbeddingScopeTests.crossScopeRetrievalTests
-        OcrProviderTests.tests
-        ContentScannerTests.tests
-        KnowledgeUserScopeIsolationTests.tests
-        VectorisationHookTests.tests
-        VectorisationHookTests.stagedTests
-        RagTelemetryTests.tests
-        VectorScopeProjectionTests.tests
-        ExtractorTests.tests
-        TerminalStatusAnnouncementTests.tests
-        ConfigValidatorAggregatorTests.tests
-        ConfigValidatorSecurityClassTests.tests
-        PreflightRuleClassTests.tests
-        CorsCredentialsWildcardBootTests.tests
-        ComponentIdentityTests.tests
-        CompositionManifestTests.tests
-        HostedServiceGateTests.tests
-        BootstrapRefusalTests.tests
-        CompositionDiffTests.tests
-        ToolUp.Platform.Tests.Composition.CompositionBaselineTests.tests
-        CompanionCapabilityTests.tests
-        CompositionCapabilityGateTests.tests
-        SeamAuthorityTests.tests
-        SeamAuthorityEnforcementTests.tests
-        SeamAwareServiceProviderTests.tests
-        CompositionValidatorTests.tests
-        InvariantRuleManifestTests.tests
-        ModuleGraphRuleTests.tests
-        RuleVersioningTests.tests
-        DataVocabularyTests.tests
-        ComponentIdCorrelationTests.tests
-        ComponentConfigTests.tests
-        ComponentRequirementsTests.tests
-        ComposableSurfaceTests.tests
-        CompositionProfileSurfaceTests.tests
-        EventTopologyTests.tests
-        DataFootprintTests.tests
-        ScaleReadinessTests.tests
-        ApplianceProfileTests.tests
-        EntitlementTokenTests.tests
-        AuthorizationSurfaceTests.tests
-        ModuleSurfaceTests.tests
-        ModuleBuilderSemanticsTests.tests
-        CompositionGroundingTests.tests
-        ComponentProvenanceTests.tests
-        HostEnvelopeTests.tests
-        ComponentHealthRollupTests.tests
-        ResourceEnvelopeTests.tests
-        ComponentLifecycleTests.tests
-        CompositionHotSwapTests.tests
-        CompositionDescriptorTests.tests
-        CompositionDescriptorVersionTests.tests
-        DescriptorCompletenessTests.tests
-        CompositionDryRunTests.tests
-        CompositionUpgradePlanTests.tests
-        TenantCompositionPresetTests.tests
-        ConfigReferenceTests.tests
-        ProjectionsTests.tests
-        ConfigStartupModeTests.tests
-        ConfigResolverTests.tests
-        ConfigProfileTests.tests
-        AlertRuleEngineTests.tests
-        ServiceStatusBoardApiHandlerTests.tests
-        DeploymentReadinessReportTests.tests
         testSequencedGroup
             "env-mutating-config-validators"
             (testList "env-mutating config validators (Phase 653)" [
                 AIProviderEnvValidatorTests.providerTests
                 AIProviderEnvValidatorTests.modelTests
                 AIProviderProbeValidatorTests.tests
-                OidcAuthValidatorTimeoutTests.tests
-                GitHubAuthProviderTests.envTests
             ])
-        AIProviderHealthTests.claudeTests
-        AIProviderHealthTests.openAiTests
-        RedactionAllowlistParityTests.tests
-        OidcSignInContractTests.tests
-        OidcBearerStrategyTests.tests
-        GitHubAuthProviderTests.tests
-        GitHubAppFlowTests.tests
-        GoogleAnalyticsTests.tests
-        LdapAuthProviderTests.tests
-        ScimProvisioningTests.tests
-        PasskeyAuthProviderTests.tests
-        PerScopeKeyResolverWiringTests.unwiredDestroyTests
-        PerScopeKeyResolverWiringTests.wiringValidatorTests
-        PerScopeKeyResolverWiringTests.wiringDiagnosticsTests
-        PerScopeKeyResolverWiringTests.keyMaterialTests
-        TenantLifecycleAggregatorTests.tests
-        LifecycleSummaryStoreTests.tests
-        OffboardConfirmationTests.tests
-        ScheduledDeprovisionTests.tests
-        PrincipalRegistryTests.tests
-        ITenantLifecycleContract.tests
-        ILifecycleLockContract.tests
-        BlobEntityStoreTests.tests
-        ConditionalDataObjectStoreTests.tests
-        EntityQueryTests.tests
-        EntityGraphProjectionTests.tests
-        OtelActivitySinkTests.tests
-        ServerModuleMetricsTests.tests
-        ObservabilityHandlersTests.tests
-        ObservabilityHandlersTests.datadogReadbackTests
-        AnonymousSessionBindingTests.tests
-        BlobCorruptionChaosTests.tests
-        DocumentStoreAdoptersTests.tests
-        BlobPlatformAIKeyStoreTests.tests
-        MultiPlatformProviderResolutionTests.tests
-        AIProviderFallbackTests.tests
-        PlatformAIKeysHandlerRbacTests.tests
-        AISurfaceCapabilityTests.tests
-        AIStreamFramingPinTests.tests
-        AIChatWorkerTests.tests
-        AITokenBudgetTests.tests
-        AIProviderModelOverrideTests.tests
-        AISpendBudgetTests.tests
-        ConversationReplayStreamTests.tests
-        IngestionStatusStreamTests.tests
-        ToolOutcomeTests.tests
-        ConversationRecordTests.tests
-        AgentLoopRailsTests.tests
-        TurnOutcomeStatusTests.tests
-        GatesAdmitOrderTests.tests
-        ProviderProfileApiTests.tests
-        TeamProviderTests.tests
-        ProviderOAuthFlowTests.claudeOAuthContractTests
-        ProviderOAuthFlowTests.openAiOAuthContractTests
-        ProviderOAuthFlowTests.claudeProviderFlowContractTests
-        ProviderOAuthFlowTests.openAiProviderFlowContractTests
-        ProviderOAuthFlowTests.tests
-        AuditEventRegistryTests.tests
-        AICancellationDispatchInstanceValidatorTests.tests
-        AnonymousAIModeValidatorTests.tests
-        SecurityHeadersValidatorTests.tests
-        SecurityHeadersValidatorTests.cspNonceCacheValidatorTests
-        SecurityHeadersValidatorTests.baselineFloorTests
-        InternetReadinessScorecardTests.tests
-        ForwardedHeadersTrustTests.tests
-        FileManagementTests.tests
-        ModuleApiFactoryTests.tests
-        FastPathBeaconOwnershipTests.tests
-        FastPathBeaconIdempotencyTests.tests
-        FastPathSequencerTelemetryTests.tests
-        FastPathTriageResolverTests.tests
-        HnswFidelityTests.tests
-        ScopeResolutionFailClosedTests.tests
-        AccessContextFactoryTests.tests
-        ScopeKeyTests.tests
-        IExternalApiConnectorContract.kitTests
-        ExternalApiConnectorBindingTests.tests
-        HttpTransportBindingTests.tests
-        PlatformTestingFrameworkTests.tests
-        CitationNormaliserTests.tests
-        InMemoryBM25IndexTests.tests
-        IndexLifecycleTests.tests
-        CrossIndexErasureConformanceTests.tests
-        ScopedSnapshotIndexTests.tests
-        RestingIndexesTests.tests
-        AIAgentEngineClientResidentAuthorizationTests.tests
-        AIAllowlistDiagnosticsTests.tests
-        DevVersionEndpointTests.tests
-        BuildIdentityEndpointTests.tests
-        ClientToolDispatchContractBindings.tests
-        SampleClientToolDispatchTests.tests
-        UiAwarenessInspectToolTests.tests
-        UiInspectionContractBindings.tests
-        ListActiveActionsToolTests.tests
-        McpHostTests.tests
-        HostRenderBoundaryTests.tests
-        HostedTreeUsageExportTests.tests
-        HostedTreeA11yTests.tests
-        AccessibilityAssertionsTests.tests
-        LiveSessionHostTests.tests
-        TreePatchChannelTests.tests
-        HostStateProjectionTests.tests
-        HostRouteContractTests.tests
-        PublicRenderingTests.tests
-        SitemapSearchIndexTests.tests
-        PublicEnumerationGateTests.tests
-        NarrativeFromDataTests.tests
-        NarrativeFactsTests.tests
-        NarrativeChartsTests.tests
-        EnumerableRoutesTests.tests
-        NavStructuredDataTests.tests
-        TagFeedTests.tests
-        NarrativeDataExportTests.tests
-        PaginationTests.tests
-        FacetedBrowseTests.tests
-        NavComposeTests.tests
-        SiteStructureTests.tests
-        RenderCacheTests.tests
-        RenderCoalescingTests.tests
-        ResolvedContentTests.tests
-        IndexNowTests.tests
-        MultiSiteTests.tests
-        StructuredDataConformanceTests.tests
-        GatedSsrTests.tests
-        PublicRenderingIsolationTests.tests
-        DirectoryRoleApiGrantTests.tests
-        KnowledgeSurfaceTests.tests
-        KnowledgeOriginalRetrievalTests.tests
-        KnowledgeSignedOriginalUrlTests.tests
-        KnowledgeScopeResetAuditTests.tests
-        RAGVacuumJobHandlerTests.tests
-        ToolAwareRagFramingTests.tests
-        FactFirstRetrievalTests.tests
-        AnswerVerifierTests.tests
-        DisclosureEgressTests.tests
-        DisclosureExportWebhookTests.tests
-        DisclosureTaintTests.tests
-        MultiPartyDisclosureTests.tests
-        DeclassificationBudgetTests.tests
-        DeclassificationBudgetAmendmentTests.subjectTests
-        DeclassificationBudgetAmendmentTests.applicationTests
-        DeclassificationBudgetAmendmentTests.loweringTests
-        DeclassificationBudgetAmendmentTests.arcTests
-        DeclassificationBudgetAmendmentTests.costTests
-        FactResolverComposeTests.tests
-        FactQueryToolTests.tests
-        PopulationQueryToolTests.tests
-        ScopeChokePointTests.tests
-        ModelInputEntryTests.tests
-        ModelInputEntryTests.renderTests
-        CoverageToolTests.tests
-        CoverageNarrativeTests.tests
-        AnswerPlannerTests.tests
-        FactClauseFeederTests.tests
-        RagFactTierTests.tests
-        GroundedNarrativeTests.tests
-        NarrativeOffenceHistoryTests.tests
-        ReportSubscriptionScopeTests.tests
-        AssistantFactScopeTests.tests
-        AIToolResultBudgetTests.tests
-        AIToolSchemaTests.tests
-        AIToolDispatchRbacTests.tests
-        ToolApprovalTests.tests
-        GrantPolicyTests.tests
-        AccessAttestationTests.tests
-        GrantGovernanceTests.tests
-        AIQueryabilityOptInTests.tests
-        ClassificationSeamTests.tests
-        AIConsentTests.tests
-        AICrossModuleAuditTests.tests
-        GroundingCertificateTests.tests
-        CertificateEnvelopeTests.tests
-        GroundingSigningConvergenceTests.tests
-        FactImportTests.tests
-        CertificateIssuanceTransparencyTests.tests
-        DeploymentVerificationReportTests.tests
-        EgressPolicyTests.tests
-        HostingBaselineTests.tests
-        RouteEffectContainmentTests.tests
-        TrustBoundaryTests.tests
-        StaticCorpusContract.tests
-        MetadataFilterContract.tests
-        QueryRewriteContract.tests
-        QueryRewriteComposeTests.tests
-        CitationSpanContract.tests
-        SparseAnalyzerContract.tests
-        KnowledgeUploadPolicyTests.tests
-        KnowledgeDedupTests.tests
-        KbQuotaRetentionTests.tests
-        KbVersioningTests.tests
-        KbVersioningTests.ingestionStatusTruth
-        KnowledgeIndexReadTests.tests
-        KbObjectRetentionTests.tests
-        KbDocumentTagsTests.tests
-        KbBulkImportTests.tests
-        KnowledgeCollectionTests.tests
-        KnowledgeCitationTests.tests
-        BrandingTests.tests
-        FelizLayoutAdapterTests.tests
-        AssetStoreTests.tests
-        AssetStoreTests.rendererContract
-        AssetStoreTests.phase967Tests
-        EdgeCacheTests.tests
-        DeliveredEgressTests.tests
-        ContentAuthoringTests.tests
-        ContentAdminAuthorizationTests.tests
-        TeamCreationPolicyTests.tests
-        TeamCreationPolicyTests.integrityTests
-        TeamCreationPolicyTests.quotaTests
-        DirectAddIdentityProofTests.tests
-        TeamOwnershipTransferTests.tests
-        TeamAdminLifecycleTests.tests
-        UserMembershipTeardownTests.tests
-        TeamInvitationTests.tests
-        TeamInvitationTests.pendingInviteExpiryAuditTests
-        TeamInvitationTests.expiredInviteVisibilityTests
-        TeamInvitationTests.inviteExpiryNotificationTests
-        TeamInvitationTests.activeTeamPolicyTests
-        TeamInvitationTests.checkMyInvitesTests
-        HttpBodyBindingTests.tests
-        PasskeyRegistrationGateTests.tests
-        ModuleIdentityTests.tests
-        AnonymousModeContractTests.tests
-        AnonymousModeContractTests.exposureTests
-        ModuleSurfaceRequirementTests.tests
-        ModuleSurfaceRequirementTests.visibilityTests
-        CompositionInspectorHandlerTests.roleGateTests
-        CompositionInspectorHandlerTests.panelTests
-        CompositionInspectorHandlerTests.emptyStateTests
-        CompositionInspectorHandlerTests.exportTests
-        CompositionInspectorHandlerTests.contractShapeTests
-        ReflectionToolsTests.tests
-        HomeOverviewTests.countAffordanceTests
-        HomeOverviewTests.overviewScopeAiTests
-        HomeOverviewTests.overviewActiveAiPresentTests
-        HomeOverviewTests.widgetDataTests
-        HomeOverviewTests.pinningTests
-        RevokeOnIssuerRemovedTests.tests
-        SubjectDowngradeObservabilityTests.tests
-        TelemetryZeroCostGateTests.tests
-        DispatcherBodyAndArgFastpathTests.tests
-        ServerRemotingTailTests.tests
-        ShutdownDrainTests.tests
-        FromContextAsyncBuildOnceTests.tests
-        DeployPlaneTests.tenantFleetTests
-        DeployPlaneTests.buildOrchestratorTests
-        DeployPlaneTests.deployPipelineTests
-        DeployPlaneTests.containerSchedulerInMemoryTests
-        DeployPlaneTests.containerSchedulerDockerLocalTests
-        DeployPlaneTests.dockerWireDtoTests
-        DeployPlaneTests.deployPlanDefaultPipelineTests
-        DeployPlaneTests.deployPlanFallbackTests
-        DeployPlaneTests.deployPlanMutationCheck
-        DeployPlaneTests.deployPlanDiffTests
-        EvidenceChainWalkerTests.hopCountInvarianceTests
-        EvidenceChainWalkerTests.honestAbsenceTests
-        EvidenceChainWalkerTests.verdictReachabilityTests
-        EvidenceChainWalkerTests.capRefusalTests
-        EvidenceChainWalkerTests.auditedReadTests
-        EvidenceChainWalkerTests.digestTests
-        EvidenceChainWalkerTests.reportSectionTests
-        EvidenceBundleExportTests.bundleDeterminismTests
-        EvidenceBundleExportTests.statementWrappingTests
-        EvidenceBundleExportTests.nestedAttestationRulingTests
-        EvidenceBundleExportTests.pureVerifierTests
-        EvidenceBundleExportTests.claimBoundaryTests
-        EvidenceBundleExportTests.signedRoundTripTests
-        EvidenceBundleExportTests.fixtureEmissionTests
-        EvidenceChainBreakTests.corpusPlacementTests
-        EvidenceChainBreakTests.healthyBaselineTests
-        EvidenceChainBreakTests.chainBreakCorpusTests
-        EvidenceChainBreakTests.chainFalsificationTests
-        EvidenceChainBreakTests.bundleTamperCorpusTests
-        EvidenceChainBreakTests.bundleFalsificationTests
-        EvidenceChainBreakTests.documentTamperCorpusTests
-        EvidenceChainBreakTests.absentVsBrokenTests
-        EvidenceChainBreakTests.severedAncestorEdgeTests
-        EvidenceChainBreakTests.severedAncestorReportTests
-        BootVerificationPreflightTests.tests
-        GroundedAnswerChainJoinTests.tests
-        GroundingEnvelopeSealTests.tests
-        CompositionManifestLiveInterfaceTests.tests
-        DeployPlaneTests.defaultPipelineRollbackTests
-        PlatformPeerTests.inProcessTests
-        PlatformPeerTests.workedExampleTests
-        PlatformPeerTests.audienceBindingTests
-        PlatformPeerTests.jobPollOwnershipTests
-        PeerFederationTests.fanoutTests
-        PeerFederationTests.cascadeTests
-        PeerFederationTests.proxyForwardingTests
-        CleanRoomBrokerTests.tests
-        CleanRoomGateTests.structuralTests
-        CleanRoomGateTests.enforcementTests
-        CleanRoomGateTests.substitutionTests
-        CleanRoomGateTests.compositionTests
-        CleanRoomGateTests.wireTests
-        CleanRoomGateTests.differencingTests
-        TemplateApprovalTests.mutationTests
-        TemplateApprovalTests.signatureTests
-        TemplateApprovalTests.lifecycleTests
-        TemplateApprovalTests.gateTests
-        TemplateApprovalTests.compositionTests
-        TemplateApprovalTests.handshakeTests
-        TemplateApprovalTests.queueTests
-        PrivacyBudgetLedgerTests.policyTests
-        PrivacyBudgetLedgerTests.ledgerContractTests
-        PrivacyBudgetLedgerTests.atomicityTests
-        PrivacyBudgetLedgerTests.gateTests
-        NoiseMechanismTests.samplerTests
-        NoiseMechanismTests.policyTests
-        NoiseMechanismTests.cohortTests
-        NoiseMechanismTests.gateTests
-        NoiseMechanismTests.compositionTests
-        CohortActivationTests.canonicalTests
-        CohortActivationTests.authorisationTests
-        CohortActivationTests.purposeTests
-        CohortActivationTests.revocationTests
-        CohortActivationTests.pipelineTests
-        CohortActivationTests.egressTests
-        CohortActivationTests.tokenTests
-        CohortActivationTests.compositionTests
-        OutboundSignalFeedTests.revocationTests
-        OutboundSignalFeedTests.boundTests
-        OutboundSignalFeedTests.budgetTests
-        OutboundSignalFeedTests.restartTests
-        OutboundSignalFeedTests.noiseTests
-        OutboundSignalFeedTests.validationTests
-        OutboundSignalFeedTests.operatorTests
-        OutboundSignalFeedTests.stateStoreTests
-        SignedShapeSeparatorTests.registryTests
-        SignedShapeSeparatorTests.pinnedDigestTests
-        PeerSurfaceTests.tests
-        AggregatePeerSurfaceTests.tests
-        AggregateLongRunningFrontingTests.tests
-        FederationPreflightTests.tests
-        FederationWireConformanceTests.tests
-        CrossRuntimeFederationConformanceTests.tests
-        PeerJobRetentionTests.tests
-        PeerJwtReplayTests.guardTests
-        PeerJwtReplayTests.replayDefenceTests
-        PeerJwtReplayTests.callScopingTests
-        PeerComposeKnobTests.jobRetentionTests
-        PeerComposeKnobTests.roundOrchestratorTests
-        PeerComposeKnobTests.tokenPolicyTests
-        PeerComposeKnobTests.reachabilityTests
-        PeerAudienceBindingTests.bindingTests
-        PeerAudienceBindingTests.postureTests
-        PeerDelegationVerificationTests.hostVerificationTests
-        PeerDelegationVerificationTests.userContextClaimTests
-        PeerRobustnessTests.base64UrlSignatureTests
-        PeerRobustnessTests.profileNoDowngradeTests
-        PeerRobustnessTests.asymmetricProviderTests
-        PeerRobustnessTests.defaultCompositionUnchangedTests
-        PeerWireHardeningTests.requestBodyCapTests
-        PeerWireHardeningTests.pollCorrelationTests
-        PeerWireHardeningTests.contractBindingTests
-        PeerCascadeBudgetAuthorityTests.budgetAuthorityTests
-        PeerCascadeBudgetAuthorityTests.cascadeShapeTests
-        PeerCascadeBudgetAuthorityTests.cascadeCompatibilityTests
-        PeerTransportTimeoutTests.deadlineTests
-        PeerTransportTimeoutTests.cancellationTests
-        PeerTransportTimeoutTests.fanoutReachTests
-        PeerTransportTlsTests.acceptRuleTests
-        PeerTransportTlsTests.transportTests
-        PeerTransportTlsTests.handshakeFetchTests
-        PeerTransportTlsTests.registryTests
-        PeerTransportTlsTests.registryRemoveTests
-        PeerTransportTlsTests.composeTests
-        FederatedIdentitySanitisationTests.parityTests
-        FederatedIdentitySanitisationTests.negativeControlTests
-        FederatedIdentitySanitisationTests.boundaryDetailTests
-        RoundOrchestratorTests.tests
-        CommutativeCipherTests.tests
-        CommutativeCipherTests.selfTests
-        GiraffeStockHelperTests.tests
-        IPeerAuditTransparencyContract.tests
-        IPeerCapabilityNegotiationContract.tests
-        IPeerNonFSharpSdkContract.tests
-        ArchitectureFitnessTests.tests
-        BaselineMergeDriverTests.tests
-        BackupCoordinatorTests.tests
-        SeamPrincipalTests.tests
-        AdversarialFailClosedTests.tests
-        ConstantTimeCompareTests.tests
-        ModuleLoadOutcomeTests.tests
-        HydrationParityTests.tests
-        SecondBindingNeutralityTests.tests
-        ComponentRegistryContract.tests
-        ComponentRegistryContract.selfTests
-        ModuleContract.tests
-        ModuleContract.referenceTests
-        ModuleContract.selfTests
-        ThreatLensRegressionSuite.tests
-        ReactiveRecomputeComposeTests.tests
-        UploadValidationTests.contractTests
-        UploadValidationTests.tests
-        SessionStoreResetTests.tests
-        IsolatedExecutionProfileTests.profileTests
-        IsolatedExecutionProfileTests.postureTests
-        IsolatedExecutionProfileTests.gateTests
-        IsolatedExecutionProfileTests.structuralTests
-        IsolatedExecutionProfileTests.releaseTests
-        ComputeBackendRegistryTests.registryTests
-        ComputeBackendRegistryTests.routingTests
-        ComputeBackendRegistryTests.refusalTests
-        ComputeBackendRegistryTests.handleRoundTripTests
-        ComputeBackendRegistryTests.observabilityTests
-        ComputeBackendRegistryTests.gp13Tests
-        ComputeBackendRegistryTests.structuralTests
-        ComputeBudgetTests.tests
-        DataObjectOrphanSweepTests.tests
-        DataObjectOrphanSweepTests.validatorTests
-        DataObjectOrphanSweepTests.composeTests
-        DataObjectOrphanSweepTests.inBandGraceTests
-        RagConfigValidatorExtensionTests.tests
-        ExternalCallbackTests.tests
-        HttpComputeDispatcherTests.tests
-        FederatedModelExecutionTests.tests
-        FitDiagnosticChartsTests.tests
-        ExternalModelFitTests.tests
-        DelegatedQueryTests.tests
-        DelegatedQueryBoundsTests.tests
-        ScopeEnumerationSweepTests.tests
-        CountersignatureRegistryTests.subjectTests
-        CountersignatureRegistryTests.completenessTests
-        CountersignatureRegistryTests.invalidationTests
-        CountersignatureRegistryTests.revocationTests
-        CountersignatureRegistryTests.signatureTests
-        CountersignatureRegistryTests.storeTests
-        CountersignatureRegistryTests.queueTests
-        CountersignatureRegistryTests.parityTests
-        DecoderAlgebraTests.tests
-        JsonDecoderAlgebraTests.tests
-        ToolEffectEnvelopeTests.tests
-        ToolGateProofOracleTests.tests
-        TaintFlowProofOracleTests.tests
-        MetricsHistoryFlusherTests.tests
-        ConversationRetentionTests.tests
-        ReportingAIToolsTests.tests
-        ConversationListingTests.tests
-        ConversationVisibilityTests.tests
-        FactBrowseTests.tests
-        PostgresFactStoreTests.sliceReadTests
-        FactDeclarationsValidatorTests.tests
-        DelegateFactTests.tests
-        DelegateDailyHistoryTests.tests
-        ComposedHistoryLoadTests.tests
-        FactsOperatorTaskTests.tests
-        TeamOutputVisibilityTests.tests
-        FactPublicationTests.tests
-        Phase971InterPlatformTests.tests
-        Phase971KnowledgeBaseTests.tests
-        FactPublicationTests.phase971Tests
-        Phase971PlatformStoresTests.tests
-        Phase971PlatformRecordsTests.tests
-        Phase971AITests.tests
-        Phase971PublicRenderingTests.tests
-        DeclaredPagesTests.tests
-        DeclaredDataSourcesTests.tests
-        ReferenceDataTests.tests
-        OidcAdmissionTests.tests
-        Phase971PlatformTenantTests.tests
-        ProviderExceptionTests.tests
-        OidcSignInSpaPrecedenceTests.tests
-        ServerAppOrderTests.tests
-        ServerBindAddressTests.tests
-        PageDocumentStoreTests.tests
-        AuditFireAndForgetTests.tests
-        LineageDurabilityTests.tests
-        AuditCallSiteFireAndForgetTests.tests
-        FileApiMountTests.tests
-        StreamAuthBothSignInsTests.tests
-        DeliveryTriggerTests.tests
-        ToleranceTriggerTests.tests
-        DeliveryCompletedTests.tests
-        FactRenderToolTests.tests
-        PipelineToolTests.tests
-        FactTablesToolTests.tests
-        AggregateMetricToolTests.tests
-        PipelineAssertionTests.tests
-        SpecToolTests.tests
+        IAnswerVerifierContract.tests "NumericFidelityVerifier" (fun () ->
+            ToolUp.AI.AnswerVerifier.NumericFidelityVerifier() :> ToolUp.AI.AnswerVerifier.IAnswerVerifier)
+        IAnswerVerifierContract.tests "StrictFactOnlyVerifier" (fun () ->
+            ToolUp.AI.AnswerVerifier.StrictFactOnlyVerifier() :> ToolUp.AI.AnswerVerifier.IAnswerVerifier)
+        IAnswerTurnVerifierContract.tests "NumericFidelityVerifier" (fun () ->
+            ToolUp.AI.AnswerVerifier.NumericFidelityVerifier() :> ToolUp.AI.AnswerVerifier.IAnswerTurnVerifier)
+        IAnswerTurnVerifierContract.tests "StrictFactOnlyVerifier" (fun () ->
+            ToolUp.AI.AnswerVerifier.StrictFactOnlyVerifier() :> ToolUp.AI.AnswerVerifier.IAnswerTurnVerifier)
+        IAnswerPassageVerifierContract.tests "NumericFidelityVerifier" (fun () ->
+            ToolUp.AI.AnswerVerifier.NumericFidelityVerifier() :> ToolUp.AI.AnswerVerifier.IAnswerPassageVerifier)
+        IAnswerPassageVerifierContract.tests "StrictFactOnlyVerifier" (fun () ->
+            ToolUp.AI.AnswerVerifier.StrictFactOnlyVerifier() :> ToolUp.AI.AnswerVerifier.IAnswerPassageVerifier)
         ISpecRefusalContract.tests
             "PipelineRefusal"
             typeof<ToolUp.Facts.PipelineRefusal>
@@ -753,34 +150,18 @@ let private registeredTests =
             "SpecDoorRefusal"
             typeof<ToolUp.Facts.SpecDoorRefusal>
             ISpecRefusalContract.doorRefusals
-        MethodRegistryTests.tests
         ISpecRefusalContract.tests "MethodRefusal" typeof<ToolUp.Facts.MethodRefusal> MethodRegistryTests.methodRefusals
-        MethodCardCorpusTests.tests
-        PipelineProfileTests.tests
-        DatasetModelRegistryTests.tests
-        PageRequestResolverTests.tests
-        LayoutToolsTests.tests
-        NarrativeCalculationTests.tests
-        NarrativeForecastTests.tests
-        NarrativeViewCitationTests.tests
-        ViewSourcedPresentationTests.tests
-        ModelledFactGroundingTests.tests
-        ModelledFactQueryToolTests.tests
-        ForecastAccuracyTests.tests
-        FactSliceVintageTests.tests
-        ComputeFitModelProviderTests.tests
-        ModelProviderRefusalTests.tests
-        ModelLineRefreshTests.tests
-        ForecastWithModelToolTests.tests
-        ModelLineMonitoringTests.tests
-        LanguageProfileTests.tests
-        IdentitySeamCensusTests.tests
-        JobApiHandlerNamespaceTests.tests
-        WriteGateSubjectKindTests.tests
-        SafeUrlTests.tests
-        SessionRevocationCookieTests.tests
-        NarrativeToolCitationTests.tests
+        IKnowledgeCatalogStoreContract.tests "BlobKnowledgeCatalogStore" (fun () ->
+            let storage =
+                InMemoryBlobStorage.InMemoryBlobStorage() :> ToolUp.Platform.BlobStorage.IBlobStorage
+
+            {
+                Open = fun () -> KnowledgeBase.ServerIndexStorage.BlobKnowledgeCatalogStore(storage) :> _
+                Close = ignore
+                Dispose = ignore
+            })
     ]
+    |> PackEntry.withDiscovered (Assembly.GetExecutingAssembly()) runElsewhere
 
 let private deliberatelyUnregistered: TestRegistrationGuard.Exemption list = []
 
@@ -807,14 +188,12 @@ let private deliberatelyUnregistered: TestRegistrationGuard.Exemption list = []
 /// then group `//testcase/@time` by the second `;`-separated segment of
 /// `@name`. Measured 2026-09-12 on the campaign machine (Debug,
 /// sequenced): 10,325 cases, 716.3 s of case time inside an 884.8 s pack
-/// wall-clock, of which these six lists are 144 cases and 616.0 s — 86 %
-/// of the case time in 1.4 % of the cases. `HnswFidelity` alone is
-/// 560.6 s, and ONE case inside it (`latency smoke`) is 539.3 s: 56 % of
-/// the entire 967 s `VerifyAll`.
+/// wall-clock, of which the six lists then declared were 144 cases and
+/// 616.0 s — 86 % of the case time in 1.4 % of the cases. The longest of
+/// them, the HNSW store's fidelity list, has since moved with its store to
+/// the vector-store pack.
 let private laneDeclaration: TestLaneFilter.LaneDeclaration = {
     Slow = [
-        // 560.6 s / 5 cases — a brute-force-scan latency benchmark.
-        HnswFidelityTests.tests
         // 12.8 s / 32 cases — slowest case 6.2 s.
         OcrProviderTests.tests
         // 12.3 s / 66 cases — slowest case 4.0 s.
@@ -825,9 +204,8 @@ let private laneDeclaration: TestLaneFilter.LaneDeclaration = {
         ConfigValidatorAggregatorTests.tests
         // 10.0 s / 9 cases — a 10 s cancel-law defect probe.
         IExternalComputeDispatcherContract.selfTests
-        // 20.7 s / 11 cases — four cases outlive a 4 s server-token lifetime
-        // (measured 2026-10-21); slowest case 4.9 s.
-        StreamAuthBothSignInsTests.tests
+    // 20.7 s / 11 cases — four cases outlive a 4 s server-token lifetime
+    // (measured 2026-10-21); slowest case 4.9 s.
     ]
     // Deliberately EMPTY, and that is a declaration rather than an
     // omission. `pure` means "touches no filesystem, process, socket or
@@ -843,12 +221,76 @@ let private laneDeclaration: TestLaneFilter.LaneDeclaration = {
     Pure = []
 }
 
+/// What this pack's dearest lists cost, which the shards the driver runs it as
+/// are balanced by (`TestLane.Shards.assign`). It holds every list measured at
+/// two seconds or more, by its label; `Unmeasured` is what the others average.
+/// A list missing here runs all the same: a stale record makes the shards
+/// uneven, never incomplete.
+///
+/// Re-derive it as `Slow` above is: run the dll with `--junit-summary` and sum
+/// `//testcase/@time` by the second `;`-separated segment of `@name`. Measured
+/// 2026-12-22 over 11,440 cases, 712 s of case time, of which these hold 658 s.
+let private recordedCosts: ToolUp.Forge.TestLane.Shards.Recorded = {
+    Seconds = [
+        "IFactTableWriter a sliced commit costs its slice — DefaultFactTableWriter", 68.7
+        "Phase 895 — fact browse surface", 65.5
+        "Composition profile — spec/ against its renderings and forge's surface", 61.8
+        "Phase 791 — every provider entry takes a ModelInput", 36.4
+        "IFactTableWriter a sliced commit costs its slice — DelegateTableWriter", 33.1
+        "Phase 320 — external-compute completion callback", 31.7
+        "Phase 1568 — a daily history loaded through the composed writer", 30.6
+        "FactStorageJson decode", 28.1
+        "Page store and layer fold", 24.3
+        "Phase 1542 — a delegated day-grain table over a year of daily deliveries", 24.1
+        "InProcessJobScheduler", 21.6
+        "Phase 702 metric surface at scale", 18.9
+        "Phase 805 — generated-baseline merge drivers", 17.5
+        "ConfigValidatorAggregator", 16.7
+        "Phase 500 — OCR provider companion + OCR-unavailable signal", 12.9
+        "ToolUp.ExternalCompute.Http — the generic HTTP/REST dispatcher (Phase 322)", 12.3
+        "Phase 890 point-read index", 10.8
+        "IFactTableWriter standing reads — DelegateTableWriter", 10.2
+        "Phase 730 — grant-governance completeness", 10.1
+        "IExternalComputeDispatcher contract — self-test (the pack has teeth)", 10.0
+        "Phase 859 — team conversation visibility", 8.4
+        "Phase 562 taint-propagating disclosure", 7.4
+        "Phase 1026 — every fire-and-forget audit record is caught at its call site", 6.5
+        "Phase 889 — delegate facts", 6.2
+        "Phase 303 — ingestion-queue backpressure observability", 5.8
+        "Phase 483 IRoundOrchestrator", 5.1
+        "Phase 18f ICommutativeCipher", 5.0
+        "Phase 799 — the JSON wire joins the decoder algebra", 4.9
+        "IFactTableWriter — DelegateTableWriter — a table under two writers", 4.7
+        "Projections — the registry of generated artefacts", 4.1
+        "Phase 1024 — a fire-and-forget audit write never faults unobserved", 3.8
+        "EdgeCache (Phase 472)", 3.7
+        "Phase 701 population read at scale", 3.7
+        "Phase 985 — grounded narrative generation", 3.7
+        "Phase 174 — architecture-fitness gate", 3.7
+        "DefaultFactTableWriter — a commit that lands is settled by whichever call meets it", 3.5
+        "Phase 702 metric surface", 3.5
+        "IFactTableWriter standing reads — DefaultFactTableWriter", 3.3
+        "IFactTableWriter — DefaultFactTableWriter — a table under two writers", 3.2
+        "Phase 1042 — a module registers a delivery-completed callback", 3.0
+        "Phase 1077 — the agent loop's rails", 2.7
+        "declared narrative forecasts", 2.6
+        "PendingInviteExpiryAudit", 2.6
+        "Webhook delivery connects only to the address it validated", 2.6
+        "Phase 874 — the open audit-event registry (Phase 114 exhaustiveness)", 2.3
+        "load harness: seeded indexes at rest", 2.3
+        "Phase 869 — shutdown flushes and drains", 2.2
+        "the gate order, at every door", 2.1
+    ]
+    Unmeasured = 0.1
+}
+
 /// The guard's floor is a LOWER BOUND on the `[<Tests>]` bindings its sweep
 /// finds (about 85 % of them), so adding a list never needs an edit here; it
 /// moves only when bindings are deliberately removed.
 [<EntryPoint>]
 let main argv =
-    PackEntry.run
+    PackEntry.runSharded
+        recordedCosts
         {
             Row = "Platform"
             Assembly = Assembly.GetExecutingAssembly()

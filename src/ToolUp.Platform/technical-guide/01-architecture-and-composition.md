@@ -132,45 +132,20 @@ let register () : ErasedModule =
 
 A module that renders several pages calls `ClientModule.withPages` instead of `withView`; `register` refuses a module with neither.
 
-**Stage 2: Type erasure.** `ClientModule.register` erases the generic types into `ErasedModule`, where `Model` becomes `obj` and `Msg` becomes `obj`:
+**Stage 2: Type erasure.** `ClientModule.register` turns the typed module into a `Fuaran.MVU` component and erases it into the runtime's `ChildBody`, the shape every child of the runtime's composition takes. The `ErasedModule` holds that body as `Child`, beside the declarative fields:
 
 ```fsharp skip=fragment
-// The erasing fields only — every declarative field (`NeedsData`,
-// `DataTypes`, `Config`, `FeatureFlags`, `Group`, `Area`, …) is copied
-// across unchanged and is elided here. `ErasedModule` is a record, so
-// this excerpt is deliberately partial and does not compile on its own.
-let register (m: ClientModule<'Model, 'Msg>) : ErasedModule =
-    if m.View.IsNone && m.PageViews.IsNone then
-        failwithf "ClientModule.register: module '%s' has neither View nor PageViews." m.Definition.Id
-
-    {
-        Definition = m.Definition
-        Init =
-            fun ctx ->
-                let model, steps = m.Init ctx
-                box model, Step.mapAll box (RemoteEffect.map box) steps
-        Update =
-            fun msg state ->
-                let typedMsg = unbox<'Msg> msg
-                let typedModel = unbox<'Model> state
-                let newModel, steps = m.Update typedMsg typedModel
-                box newModel, Step.mapAll box (RemoteEffect.map box) steps
-        View =
-            m.View
-            |> Option.map (fun v ->
-                fun (state: obj) (dispatch: obj -> unit) ->
-                    let typedModel = unbox<'Model> state
-                    let typedDispatch msg = dispatch (box msg)
-                    v typedModel typedDispatch)
-        ProvidesProcessedData =
-            m.ProvidesProcessedData
-            |> Option.map (fun f -> fun state -> f (unbox<'Model> state))
-    }
+// `register` is inline: the runtime's erasure tests a message against the
+// module's own `'Msg`, and under Fable that test needs the concrete type.
+let inline register (m: ClientModule<'Model, 'Msg>) : ErasedModule =
+    describe (ChildBody.erase RemoteEffect.handle RemoteEffect.start (toComponent m)) m
 ```
 
-`Init` takes a `ClientModuleContext` — the shell hands each module its persisted config and platform identity at init time, and `ClientModule.withUnitInit` adapts a plain `unit -> 'Model * Step<'Msg, RemoteEffect<'Msg>> list` into that shape (which is what `create` does for you). `View` is an *option* because a multi-page module supplies `PageViews` instead; `register` rejects a module that sets neither.
+`toComponent` is the module as a runtime component: its `Init` over the shell's `ClientModuleContext`, its `Update`, the subscriptions its model lists (`ClientModule.withResources`, none by default), and a view that is a `ModuleView` over the typed model (the page for a route, the processed data, the narrative and the inspectable state). `describe` checks that the module renders something and copies the declarative fields (`NeedsData`, `DataTypes`, `Config`, `FeatureFlags`, `Group`, `Area`, …) across; `PageRoutes` lists the routes of a multi-page module.
 
-All `box`/`unbox` calls are contained within this single function. Module code never sees type erasure. The shell program works with `ErasedModule list`, routing messages to the active module's update function and rendering its view.
+`Init` takes a `ClientModuleContext` — the shell hands each module its persisted config and platform identity at init time, and `ClientModule.withUnitInit` adapts a plain `unit -> 'Model * Step<'Msg, RemoteEffect<'Msg>> list` into that shape (which is what `create` does for you). A single-page module sets `View`, a multi-page module calls `withPages`; `register` rejects a module that does neither.
+
+The one cast is the runtime's: `ChildBody.erase` recovers the module's `'Msg` from an erased message, and a message that is not one is refused as mis-addressed, never cast blindly. Module code never sees type erasure. The shell program holds the modules as children of the runtime's composition (`Model.Children`), delivering each message to the module and incarnation it names, rendering the active module's view and listing that module's subscriptions beside its own.
 
 **Why not use a DU for messages?** A discriminated union like `type Msg = Module1Msg of Module1.Msg | Module2Msg of Module2.Msg` would couple the shell to every module at compile time. The type-erased approach means the shell only knows about `ErasedModule` — it never names a module.
 
@@ -181,17 +156,17 @@ The SDK provides a complete Elmish program in `SDK.Client.fs` that manages modul
 ```fsharp
 type private Model = {
     ActiveModuleName: string
-    Hosts: Map<string, obj>          // Each initialised module's host (its state), keyed by id
+    Children: ChildrenState          // The runtime's slot per module started, keyed by id
 }
 
 type private Msg =
-    | ModuleMsg of string * obj      // Delivered to the named module, active or not
+    | ModuleMsg of ChildValue        // Delivered to the named module and incarnation, active or not
     | ModuleSelected of string       // User clicked a different module in the sidebar
 ```
 
-`Hosts` is a `Map<string, ModuleHost>` — each module's state is stored boxed in its host, keyed by its id. When the user switches modules, the previous module's state is preserved in the map. When they switch back, the state is restored without re-initialising.
+`Children` is the `Fuaran.MVU` runtime's `ChildrenState`: each module's slot, keyed by its id, holds its status (ready with its state, or failed) and its incarnation. When the user switches modules, the previous module's state is preserved in its slot. When they switch back, the state is restored without re-initialising. A reset starts a new incarnation, and an answer addressed to the old one is dropped.
 
-After every update cycle, the shell calls `computeProcessedData` — a pure aggregation over every module that exposes `ProvidesProcessedData` — and stores the result in `Model.ProcessedData`. The shell `view` wraps the active module in `ProcessedDataContext.Context.Provider model.ProcessedData`, so any module view `[<ReactComponent>]` that calls `ProcessedData.forType` sees the up-to-date list via `React.useContext`. This is how the shell distributes shared state without modules mutating globals directly — no module writes to a shared registry; only the shell publishes, only views consume.
+After every update cycle, the shell calls `computeProcessedData` — a pure aggregation over the processed data every ready module's view exposes — and stores the result in `Model.ProcessedData`. The shell `view` wraps the active module in `ProcessedDataContext.Context.Provider model.ProcessedData`, so any module view `[<ReactComponent>]` that calls `ProcessedData.forType` sees the up-to-date list via `React.useContext`. This is how the shell distributes shared state without modules mutating globals directly — no module writes to a shared registry; only the shell publishes, only views consume.
 
 The view function builds the sidebar from `ModuleDefinition` metadata — module names, icons, and data availability. No module name is hardcoded in the SDK.
 
@@ -517,7 +492,7 @@ ServerApp.empty
 
 `ServerConfig.SecurityPosture.SecurityHeaders` (above) is the *static* path — a hand-maintained header map. Phase 9j adds a *companion-aware* path that generates the CSP correct-by-construction and adds a CSRF guard. Both compose: an already-present `Content-Security-Policy` header (from the `SecurityHeaders` map or a per-route handler) always wins — `CspMiddleware` only sets the header when absent.
 
-**Opt-in (GP 13).** `ServerConfig.SecurityPosture.SecurityHardening` defaults to `NoSecurityHardening`: `CspMiddleware` / `CsrfMiddleware` no-op and `/api/csrf-token` is not mounted, so a stock deployment is byte-for-byte unchanged. Opt in with `ServerApp.withSecurityHardening DefaultSecurityHardening` (or `StrictSecurityHardening`).
+**Opt-in (GP 13).** `ServerConfig.SecurityPosture.SecurityHardening` defaults to `NoSecurityHardening`: `CspMiddleware` / `CsrfMiddleware` no-op and `GET /api/csrf-token` answers `204 No Content` (no token, no cookie), which tells the client that tokens are not in use: it attaches no header and logs no warning. Opt in with `ServerApp.withSecurityHardening DefaultSecurityHardening` (or `StrictSecurityHardening`).
 
 **`ICspContributor`.** Every subsystem/companion that needs a non-`'self'` origin declares it; `SecurityHardening.aggregate` walks the `IServiceCollection` at compose time (same instance-descriptor contract as `IHealthCheck` / `IConfigValidator`) and folds them into one header. First-party defaults auto-registered when hardening is on: the OIDC issuer (from `TOOLUP_OIDC_ISSUER`, inert if unset) and the AI provider hosts (`api.anthropic.com`, `api.openai.com`) → `connect-src`. A CDN-delivered grid host is opt-in via `ServerApp.withCspContributor (AgGridCdnCspContributor())`. Companions register their own with `services.AddSingleton<ICspContributor>(...)` through the `ComposeExtensions.ServiceConfig` hook.
 

@@ -1,5 +1,7 @@
 # Phase 61 — PlatformAdmin public-utility widgets (consumer migration)
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `PlatformAdminUI` gains a public-utility widget section surfaced when `ClientConfig.PlatformAdminProfile = PublicUtilityPlatformAdminProfile`. Four widgets — TrafficDashboard, RateLimitEventLog, AdUnitConfig, PremiumUserList — render below the existing tabs. Each widget renders a substrate-aware view (live data when the server surface is wired, "substrate not configured" stub otherwise).
 
 **Scope.** Opt-in. Default `PlatformAdminProfile = StandardPlatformAdminProfile` renders `Html.none` for the new section — preserves today's view byte-for-byte. The new widget surface is additive: standard admin / health / team / etc. tabs unchanged.

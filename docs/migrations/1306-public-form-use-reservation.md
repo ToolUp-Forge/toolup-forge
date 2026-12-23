@@ -1,5 +1,7 @@
 # 1306 — a public form link is used as many times as it says
 
+> **Valid as of SDK 0.43.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## What changes
 
 - **`IPublicFormApi.SubmitWithToken` reserves the use before it stores the submission.** It used to store, then

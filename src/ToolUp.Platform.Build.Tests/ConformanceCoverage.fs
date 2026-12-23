@@ -352,16 +352,34 @@ let packs (root: string) : Pack list =
 
 /// How many implementations bind each pack, keyed by pack name. Only
 /// call sites inside a `VerifyAll` test project count: a binding the
-/// gate never executes proves nothing.
+/// gate never executes proves nothing. A pack that binds its own subject
+/// (`let tests = …`, no parameter) has a call site where a `Program.fs`
+/// names it, and none where the project discovers its lists, so the
+/// discovered ones are counted from the selector's reading of them.
 let bindingCounts (root: string) (allPacks: Pack list) : Map<string, int> =
     let names = allPacks |> List.map _.Name |> Set.ofList
     let projectDirs = verifyAllProjectDirs root
 
-    sourceFiles root
-    |> Seq.filter (inVerifyAllProject root projectDirs)
-    |> Seq.collect (File.ReadAllText >> bindingsIn names)
-    |> Seq.countBy id
-    |> Map.ofSeq
+    let read (relative: string) =
+        let file = Path.Combine(root, relative)
+
+        if File.Exists file then
+            Some(File.ReadAllText file)
+        else
+            None
+
+    let named =
+        sourceFiles root
+        |> Seq.filter (inVerifyAllProject root projectDirs)
+        |> Seq.collect (File.ReadAllText >> bindingsIn names)
+
+    let discovered =
+        projectDirs
+        |> Seq.collect (fun dir ->
+            TestLane.Selection.discoveredRegistrations read (TestLane.Selection.filesUnder root) (dir + "/Program.fs"))
+        |> Seq.collect (fun list -> bindingsIn names list.Text)
+
+    Seq.append named discovered |> Seq.countBy id |> Map.ofSeq
 
 /// How many PRODUCTION sites implement each interface.
 let productionImplCounts (root: string) : Map<string, int> =

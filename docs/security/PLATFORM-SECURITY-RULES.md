@@ -499,7 +499,7 @@ carelessly.
 > SPA replaces it server-side rather than being shadowed by it, Phase 1047) ·
 > `src/ToolUp.Platform.Client/Client/UserSession.fs` (`authCookieCarries`: a
 > script write an `HttpOnly` cookie shadows is re-sent through the server) ·
-> `src/ToolUp.Platform.Tests/InProcess/StreamAuthBothSignInsTests.fs` ·
+> `src/AuthProviders/ToolUp.AuthProviders.Tests/StreamAuthBothSignInsTests.fs` ·
 > `docs/migrations/1047-stream-auth-both-sign-ins.md` (Phase 1047)
 
 > **AN-6 — State-changing API requests from session-bearing subjects carry a
@@ -675,7 +675,7 @@ carelessly.
 > `src/AuthProviders/Passkey/PasskeyCeremony.fs` (`userVerificationOf`) ·
 > `src/ToolUp.Platform.Server/Server/Teams/TeamInvitationHandler.fs`
 > (`validateInviteToken`, `redeemInviteForNewPrincipal`) ·
-> `src/ToolUp.Platform.Tests/InProcess/PasskeyRegistrationGateTests.fs` ·
+> `src/AuthProviders/ToolUp.AuthProviders.Tests/PasskeyRegistrationGateTests.fs` ·
 > `docs/migrations/1285-passkey-registration-proves-who-is-enrolling.md`
 > (Phase 1285)
 
@@ -823,7 +823,14 @@ section eliminates structurally.
 > and an `AuthScopeResolutionFailed` audit row. The request's principal is
 > stamped ONCE, after every grant was read; a request without one has no access
 > context, and a handler serves it under `AccessContext.unresolved`, which grants
-> no module, no role and no scope. Module permissions are a closed type:
+> no module, no role and no scope. The module gate refuses such a request with
+> its own 403 refusal, as it refuses a caller the module is not open to, and the
+> served-API answer names no module API for it. The principal is read through the
+> request's own scope on every host: `IServerHost.Invoke`, which the serverless
+> host adapters drive, runs each call in a request scope of the app's container
+> with the context accessor reading the call's context, as a Kestrel request
+> does, so no scoped service is resolved from the root provider on a request
+> path. Module permissions are a closed type:
 > `Unrestricted` is stated only where module RBAC does not apply (a team that
 > never configured permissions, decided in the permission store; a subject in
 > no team; a named system or scope-carrying context), and `Restricted Map.empty`
@@ -842,6 +849,11 @@ section eliminates structurally.
 > `tryResolve`, `unresolved`, `system`, `carrying`) ·
 > `src/ToolUp.Platform.Server/Server/Compose/ComposeScopeResolver.fs` (the scoped
 > factory yields no context without a principal) ·
+> `src/ToolUp.Platform.Server/Server/IServerHost.fs` (`invokeInRequestScope`) ·
+> `src/ToolUp.Platform.Tests/InProcess/GuardedApiNoPrincipalTests.fs` (the gate
+> refuses a request whose principal was never stamped) ·
+> `src/Hosts/ToolUp.Hosts.Tests/ServerlessRequestScopeTests.fs` (each serverless
+> adapter, in Production and Development) ·
 > `src/ToolUp.Platform.Server/Server/Scope/PermissionStore.fs`
 > (`modulePermissionsFor`) · `Build.fs` (`VerifyAccessFallbacks`) ·
 > `src/ToolUp.Platform.Tests/InProcess/AccessContextFactoryTests.fs` ·
@@ -849,7 +861,8 @@ section eliminates structurally.
 > `src/ToolUp.Platform.Tests/InProcess/AdversarialFailClosedTests.fs` ·
 > `src/ToolUp.Platform.Tests/InProcess/ScopeResolutionFailClosedTests.fs` ·
 > `src/ToolUp.Platform.Tests/InProcess/PermissionStoreFailClosedTests.fs` ·
-> `docs/migrations/132-fail-closed-authz-defaults.md` (Phase 132)
+> `docs/migrations/132-fail-closed-authz-defaults.md` (Phase 132) ·
+> `docs/migrations/1299-a-serverless-invocation-has-a-request-scope.md`
 
 > **AZ-3 — Every API route is gated against a declared surface requirement, and
 > the default requirement excludes anonymous subjects.**
@@ -887,7 +900,8 @@ section eliminates structurally.
 > per-team role (`Owner` / `Admin` / `Member`), and a per-team-per-module
 > permission with an explicit implication hierarchy declared in one place. Module
 > API handlers are wrapped by the permission-guarded API helper, which resolves
-> the caller's permissions before invoking the function. This is the only
+> the caller's permissions before invoking the function, and refuses the call
+> when it cannot resolve them, on every host the SDK ships an adapter for. This is the only
 > sanctioned authorisation choke point in module code — modules do not check
 > permissions themselves, and the wrap is applied by the module-registration
 > helper rather than by each module author remembering it.
@@ -915,6 +929,14 @@ section eliminates structurally.
 > `src/ToolUp.Platform.Server/Server/Teams/TeamManagement.fs` ·
 > `src/ToolUp.Platform.Server/Server/RemotingHelpers.fs`
 > (the module-access gate `ServerModule.withGuardedApi` installs) ·
+> `src/ToolUp.Platform.Tests/InProcess/GuardedApiRefusalStatusTests.fs`
+> (the gate's refusals answer 403 through the real pipeline) ·
+> `src/ToolUp.Platform.Tests/InProcess/GuardedApiNoPrincipalTests.fs`
+> (a request with no principal is refused, a permitted one served) ·
+> `src/Hosts/ToolUp.Hosts.Tests/ServerlessRequestScopeTests.fs` (the gate on the
+> Lambda, Azure Functions and Google Cloud Functions adapters: a member without
+> the module's permission, and a module whose grant policy finds no live grant,
+> are refused 403) ·
 > `src/ToolUp.Platform.Server/Server/MaintenanceApiHandler.fs`
 > (`WriteGate.require`, the verdict per subject kind) ·
 > `src/ToolUp.Platform.Tests/WriteGateSubjectKindTests.fs`
@@ -1146,6 +1168,104 @@ section eliminates structurally.
 > the turn and as a job, with no gate and with a gate that clears a figure) ·
 > `docs/migrations/1586-publication-reads-fail-closed-and-taint-rekey.md` (Phase 1586) ·
 > `docs/migrations/1642-report-rendering-withholds-with-no-disclosure-gate.md` (Phase 1642)
+
+> **AZ-13 — A tenant's webhook cannot make the server connect to an internal
+> address: not by its URL, not by a redirect, and not by changing its DNS after
+> the URL was checked.**
+> *Enablement:* Default on wherever webhooks are enabled. An operator weakens it
+> only by naming a host in `ServerConfig.SecurityPosture.WebhookUrlAllowedHosts`,
+> which exempts exactly that host.
+> A webhook URL is checked when it is registered and again before each delivery:
+> it must be absolute http(s), and every address its host resolves to must be
+> public. Delivery then runs on a transport that follows no redirect (a
+> receiver's 3xx is recorded as its answer) and whose connect step resolves the
+> host itself, classifies every address it may connect to, and connects only to
+> those, so a name repointed at an internal address between the check and the
+> connection is refused at the socket. Both steps ask one classifier
+> (`AddressClass`), which refuses loopback, private (RFC 1918), carrier-grade NAT
+> shared (`100.64.0.0/10`), link-local, cloud instance-metadata, unique-local and
+> site-local IPv6, multicast, broadcast, reserved and documentation ranges, and
+> the IPv6 transition tunnels, and which judges an IPv4 address carried in IPv6
+> (mapped, or under the well-known NAT64 prefix) as the IPv4 address it carries.
+> A refusal names the class of address and the host the tenant supplied, never a
+> resolved address, so it cannot be used to map internal DNS; the address goes to
+> the operator's log. A failed delivery reads the response headers and at most
+> 1,028 bytes of the body, for the delivery log's 256-character excerpt.
+> *Not covered:* a deployment that sends webhooks through a forward proxy
+> (`HTTP_PROXY`, `HTTPS_PROXY`) connects to its proxy, and the proxy resolves the
+> receiver's name; only the URL check stands in front of a proxied delivery.
+> **Evidence:**
+> `src/ToolUp.Platform.Server/Server/AddressClassifier.fs` (`AddressClass`) ·
+> `src/ToolUp.Platform.Server/Server/WebhookUrlValidator.fs` (`check`,
+> `deliveryHandler`) ·
+> `src/ToolUp.Platform.Server/Server/WebhookDispatcher.fs` (`readExcerpt`, the
+> re-check before each delivery and test fire) ·
+> `src/ToolUp.Platform.Server/Server/WebhookApiHandler.fs` (the check at
+> registration) ·
+> `src/ToolUp.Platform.Server/Server/Compose/ComposeJobs.fs`
+> (`buildWebhookSubsystem`, which builds the delivery client on the transport) ·
+> `src/ToolUp.Platform.Tests/InProcess/WebhookDeliveryPinTests.fs` (each attack
+> against a real loopback listener that must see no connection: a redirect, a
+> rebound name, an IPv4-mapped literal, a name with one private answer among
+> several; and a 256 MiB error body) ·
+> `docs/migrations/1319-webhook-delivery-connects-only-to-the-address-it-validated.md` (Phase 1319)
+
+> **AZ-14 — A redirect cannot carry a platform client past the egress policy,
+> and a Web Push send goes only to a public https push service.**
+> *Enablement:* Default on. The egress policy itself is the deployment's
+> (`EgressEnforcement.install`); with none installed every hop is permitted, and
+> the hops are still followed under the rules below.
+> A client built by `PlatformHttpClient` (or the named `IHttpClientFactory`
+> client) does not let its primary handler follow redirects: at its first request
+> the egress handler switches a following `HttpClientHandler` or
+> `SocketsHttpHandler` to handing redirects back and follows them itself, up to
+> the primary's own redirect limit. Each hop is asked of the installed policy and
+> the route's grant exactly as the first request is; a refused hop raises
+> `EgressDeniedException` and writes an `EgressDenied` audit row naming the
+> origin, and nothing is sent to it. A hop drops `Authorization`; a hop to
+> another origin keeps only content-neutral headers (`Accept*`, `Cache-Control`,
+> `Pragma`, `User-Agent`), so an API key, a cookie or a signature is not carried
+> to the origin a redirect named; a primary configured with credentials is not
+> led to another origin at all. A downgrade from https to http and a target that
+> is not http(s) are not followed. A primary that already refuses redirects is
+> left alone and its caller sees the 3xx (the Knowledge Base URL import walks
+> its own redirects that way, re-gating each against its ingestion allow-list).
+> A following primary that has already sent a request of its own cannot be
+> taken over, and the client refuses rather than follow below the policy.
+> The Web Push sink judges a subscription's endpoint before it encrypts
+> anything: an absolute https URL whose host resolves only to public addresses
+> (the `AddressClass` classifier of AZ-13), refused otherwise as a permanent
+> failure naming the class, never the address. The send runs on the platform
+> client, so the egress policy (a deployment's declared push-service origins)
+> judges it, over the webhook delivery transport of AZ-13, which re-classifies
+> every address at connect and follows no redirect.
+> *Not covered:* clients that do not reach the egress handler at all. In this
+> release those are the `new HttpClient` sites of the HashiCorp Vault and GCP
+> Secret Manager stores, the Stripe client, the Whisper and Azure Speech
+> providers, the Entra and Google directory providers and the Google directory
+> validator, the OAuth refresh-token and public form-submission clients built at
+> compose, the webhook delivery client (which has AZ-13's guard instead), and the
+> HTML-to-PDF renderer's asset client (which re-checks each hop against its
+> content policy); and every vendor SDK that brings its own transport (the AWS,
+> Azure and Google Cloud SDK clients of the storage, secrets, key-management,
+> signing and data-source companions, and the Snowflake driver). SMTP and
+> PostgreSQL connections are not HTTP and are outside this policy by design.
+> **Evidence:**
+> `src/ToolUp.Platform.Server/Server/EgressPolicyHandler.fs` (`EgressRedirects`,
+> `EgressPolicyHandler`, `PlatformHttpClient`) ·
+> `src/ToolUp.Platform.Tests/InProcess/EgressPolicyTests.fs` (a redirect to an
+> unlisted origin over a real loopback transport that must see no connection; a
+> shared primary; a credentialed primary; a primary that already sent; and per
+> hop a relative and a protocol-relative `Location`, a 307 carrying a body, the
+> method rewrites, a downgrade and non-http targets, headers carried to another
+> origin, a loop, and the synchronous path) ·
+> `src/NotificationChannels/Push/WebPush/WebPushNotificationSink.fs`
+> (`judgeEndpoint`, the sink's platform client) ·
+> `src/NotificationChannels/ToolUp.NotificationChannels.Tests/WebPushNotificationSinkTests.fs`
+> (http, loopback, a name resolving to loopback, private, link-local, metadata
+> and IPv6 local endpoints refused with a listener that must see no connection;
+> a public endpoint refused by a deny-all egress policy) ·
+> `docs/migrations/1320-the-egress-policy-judges-every-hop-and-every-outbound-client.md` (Phase 1320)
 
 ---
 
@@ -1554,7 +1674,7 @@ section eliminates structurally.
 > `src/ToolUp.PublicRendering/Server/PublicPageHandler.fs` (the page `401`) ·
 > `src/ToolUp.Platform.Server/Server/AuthAuditHook.fs` (the flood guard) ·
 > `src/ToolUp.Platform.Tests/InProcess/GatedSsrTests.fs` ·
-> `src/ToolUp.Platform.Tests/InProcess/GitHubAuthProviderTests.fs`,
+> `src/AuthProviders/ToolUp.AuthProviders.Tests/GitHubAuthProviderTests.fs`,
 > `LdapAuthProviderTests.fs` and `AuthProviderTests.fs` (`RefusalAudit`, a
 > row per class per provider)
 > (Phase 1263, Phase 1465)

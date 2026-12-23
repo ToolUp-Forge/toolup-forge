@@ -1,5 +1,7 @@
 # 1157 — One scope form: `IFactStore` over `ResolvedScope`, and the typed read fault
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Breaking, 0.38.0.** Every `IFactStore` member takes a `ResolvedScope` and answers
 `Result<_, FactStoreError>`; the seven `string` overloads are gone, and so are the string scope forms of the
 fact tier's other seams. There is no adapter from a string: a `ResolvedScope` is minted by the platform's

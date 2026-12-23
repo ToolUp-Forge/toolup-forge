@@ -1,5 +1,7 @@
 # Conformance-pack coverage gate (contributor migration)
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `ToolUp.Platform.Build.Tests` gained `ConformanceCoverage`, a gate that runs in
 `dotnet run --project Build.fsproj -- VerifyAll` and fails the build when a *replaceable seam* has no
 conformance pack, or when a pack is exercised by fewer implementations than the committed baseline

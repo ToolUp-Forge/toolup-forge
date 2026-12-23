@@ -1,5 +1,7 @@
 # `Icons.dataLoading` now spins instead of cycling colour
 
+> **Valid as of SDK 0.8.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Class:** visual-only, non-breaking. **Consumer action: none.**
 
 ## What changed

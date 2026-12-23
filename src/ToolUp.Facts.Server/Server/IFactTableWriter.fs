@@ -734,7 +734,7 @@ module FactTableSnapshot =
     /// start before it.
     let internal periodRange (from: DateTime) : int64 =
         let span = int64 PeriodRangeDays * TimeSpan.TicksPerDay
-        let offset = from.ToUniversalTime().Ticks - rangeEpoch.Ticks
+        let offset = (Instant.toDateTime (Instant.ofDateTime from)).Ticks - rangeEpoch.Ticks
         let range = offset / span
         if offset % span < 0L then range - 1L else range
 
@@ -745,8 +745,8 @@ module FactTableSnapshot =
             "fact-table-period-range"
             string range
             for from, ``to``, rows, digest in periods |> List.sortBy (fun (from, ``to``, _, _) -> from, ``to``) do
-                from.ToUniversalTime().ToString("o")
-                ``to``.ToUniversalTime().ToString("o")
+                (Instant.toDateTime (Instant.ofDateTime from)).ToString("o")
+                (Instant.toDateTime (Instant.ofDateTime ``to``)).ToString("o")
                 string rows
                 digest
         ]
@@ -3181,6 +3181,43 @@ type internal FactTableHeadAttempt<'H> = {
     Refuse: FactTableWriteError -> Async<Result<FactTableCommit, FactTableWriteError>>
 }
 
+/// The refusals of a head that names a commit this host cannot settle.
+/// Nothing is written: the commit is settled from a host that can.
+module internal FactTableUnsettledHead =
+
+    // `why` this host cannot settle it, and `finish`, where it is settled from.
+    let private cannotSettle (tableId: string) (runId: string) (sequence: int64) (why: string) (finish: string) =
+        Error(
+            FactTableStorageFailure(
+                sprintf
+                    "fact table '%s': its head names the commit of run %s at sequence %d, not yet settled; %s and cannot settle it. %s"
+                    tableId
+                    runId
+                    sequence
+                    why
+                    finish
+            )
+        )
+
+    /// A head written under conditional writes, met by a host that sees the
+    /// store without them.
+    let unsettledHere (tableId: string) (runId: string) (sequence: int64) =
+        cannotSettle
+            tableId
+            runId
+            sequence
+            "it was written under conditional writes, and this host sees the store without them"
+            "Settle it from a host whose store honours conditional writes"
+
+    /// A head that names a run of a table this host does not declare.
+    let undeclaredHere (tableId: string) (runId: string) (sequence: int64) =
+        cannotSettle
+            tableId
+            runId
+            sequence
+            "this host does not declare the table"
+            "A host that declares the table must finish the commit"
+
 /// The shared steps of a commit over one writer's storage and names.
 /// `loadRun` reads a run's record, `audit` writes the audit of a run's end,
 /// and `endRun` reclaims what an ended run left.
@@ -4463,38 +4500,6 @@ type DefaultFactTableWriter
                 handUndo
         )
 
-    // A head that names a commit this host cannot settle: `why` it cannot,
-    // and `finish` where it is settled from. Nothing is written.
-    let cannotSettle (tableId: string) (runId: string) (sequence: int64) (why: string) (finish: string) =
-        failed (
-            sprintf
-                "fact table '%s': its head names the commit of run %s at sequence %d, not yet settled; %s and cannot settle it. %s"
-                tableId
-                runId
-                sequence
-                why
-                finish
-        )
-
-    // A head written under conditional writes and not settled, met by a host
-    // that sees the store without them.
-    let unsettledHere (tableId: string) (runId: string) (sequence: int64) =
-        cannotSettle
-            tableId
-            runId
-            sequence
-            "it was written under conditional writes, and this host sees the store without them"
-            "Settle it from a host whose store honours conditional writes"
-
-    // A head that names a run of a table this host does not declare.
-    let undeclaredHere (tableId: string) (runId: string) (sequence: int64) =
-        cannotSettle
-            tableId
-            runId
-            sequence
-            "this host does not declare the table"
-            "A host that declares the table must finish the commit"
-
     // The periods a commit over `head` builds on: the ranges of its period
     // index the slice and the rows starting at `starts` meet. A head of the
     // release before the index holds every period itself; one an earlier
@@ -5135,7 +5140,7 @@ type DefaultFactTableWriter
         steps.EndWithProof scope.ScopeId table runId status reason (headName tableId) headSight (fun head ->
             match table with
             | Some table -> settleHead scope table head
-            | None -> async { return undeclaredHere tableId head.RunId head.Sequence })
+            | None -> async { return FactTableUnsettledHead.undeclaredHere tableId head.RunId head.Sequence })
 
     // Refuse a run at its commit, once it is proved never to land: a run that
     // has committed answers its commit, and one whose end cannot be proved is
@@ -5172,7 +5177,7 @@ type DefaultFactTableWriter
             | Ok(Some({
                           Status = FactTableRunStatus.Committed _
                       })) -> return Ok()
-            | Ok _ -> return unsettledHere tableId h.RunId h.Sequence
+            | Ok _ -> return FactTableUnsettledHead.unsettledHere tableId h.RunId h.Sequence
         | _ -> return Ok()
     }
 
@@ -6084,7 +6089,10 @@ type DefaultFactTableWriter
                                 | Some table ->
                                     let! settled = settleHead scope table h
                                     return settled |> Result.map Some
-                                | None -> return undeclaredHere run.TableId h.RunId h.Sequence |> Result.map Some
+                                | None ->
+                                    return
+                                        FactTableUnsettledHead.undeclaredHere run.TableId h.RunId h.Sequence
+                                        |> Result.map Some
                             | Ok _ -> return Ok None
                         | None ->
                             match! currentSequence scopeId run.TableId with
@@ -6428,6 +6436,54 @@ module internal CommitUnit =
 
                         Some pending
 
+/// How a trigger logs the commits of a history load (Phase 1539): one Warning when
+/// a load of a table begins, and one Information line per commit the load brings.
+/// A load of a table runs from the first commit a history load brought to the next
+/// commit of the table that was not one, which ends it. A load of years of daily
+/// periods therefore warns once, not once per day and run.
+type internal HistoryLoadLog(logger: ILogger, source: string) =
+    let loads =
+        System.Collections.Concurrent.ConcurrentDictionary<struct (string * string), int>()
+
+    /// A commit of `table` in scope `scopeId` that a history load brought, for
+    /// which `runKeys` enqueue nothing; `reason` says why.
+    member _.Loaded(scopeId: string, table: string, runKeys: string list, reason: string) =
+        let keys = runKeys |> List.map (sprintf "'%s'") |> String.concat ", "
+        let commits = loads.AddOrUpdate(struct (scopeId, table), 1, (fun _ n -> n + 1))
+
+        if commits = 1 then
+            logger.Warn(
+                sprintf
+                    "[%s] a history load of table '%s' began: run %s enqueue nothing for its commits until a commit of the table that is not a history load, and each of its commits is logged at Information"
+                    source
+                    table
+                    keys
+            )
+
+        logger.Info(
+            sprintf
+                "[%s] run %s on a commit of table '%s': %s, so nothing fired (commit %d of the load)"
+                source
+                keys
+                table
+                reason
+                commits
+        )
+
+    /// A commit of `table` in scope `scopeId` that no history load brought: it
+    /// ends the table's load, if one was under way.
+    member _.Delivered(scopeId: string, table: string) =
+        match loads.TryRemove(struct (scopeId, table)) with
+        | true, commits ->
+            logger.Info(
+                sprintf
+                    "[%s] a delivery of table '%s' ended the load before it, which brought %d commit(s)"
+                    source
+                    table
+                    commits
+            )
+        | _ -> ()
+
 /// The firing rule of `FactsComposeOptions.DeliveryTrigger`, and the decoration.
 module DeliveryTrigger =
 
@@ -6531,9 +6587,10 @@ module DeliveryTrigger =
     /// `inner`, enqueueing the runs `runsFor` names for a committed table. A run
     /// opened with options fires once per delivery, per `firing`, when its unit
     /// completes; one opened with none fires per commit; one opened as a history
-    /// load fires nothing, and says so as a refusal does. Every refusal on the
-    /// path is logged at Warning with the run key and the table, and none of them
-    /// reaches the commit, whose result is `inner`'s.
+    /// load fires nothing, and says so once at Warning when the load begins and at
+    /// Information per commit (`HistoryLoadLog`). Every refusal on the path is
+    /// logged at Warning with the run key and the table, and none of them reaches
+    /// the commit, whose result is `inner`'s.
     let decorate
         (runsFor: string -> string list)
         (scheduler: unit -> ToolUp.Platform.Jobs.IJobScheduler option)
@@ -6546,6 +6603,7 @@ module DeliveryTrigger =
             logger.Warn(sprintf "[DeliveryTrigger] run '%s' on a commit of table '%s': %s" runKey table reason)
 
         let enqueue = CommitUnit.enqueue scheduler refused
+        let history = HistoryLoadLog(logger, "DeliveryTrigger")
 
         /// The unit of work has completed, under the scope the platform resolved
         /// for it: each run fires at most once per delivery.
@@ -6599,8 +6657,16 @@ module DeliveryTrigger =
                 | Some({ Record = record; Standing = standing }: FactTableRunObservation) ->
                     let options = FactTableRunOptions.ofRun record.Options
 
+                    if not options.History then
+                        history.Delivered(scope.ScopeId, table)
+
                     if options.History then
-                        refusedAll (sprintf "run '%s' was opened as a history load, so nothing fired" runId)
+                        history.Loaded(
+                            scope.ScopeId,
+                            table,
+                            runs,
+                            sprintf "run '%s' was opened as a history load" runId
+                        )
                     elif FactTableRunOptions.isNone options then
                         match
                             CommitUnit.httpContext accessor

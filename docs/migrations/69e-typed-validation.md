@@ -1,5 +1,7 @@
 # Phase 69e — end-to-end typed validation on input records (consumer migration)
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 > **Substrate status: complete.** The v0 (top-level, server-tier-only) engine has been extended to the full planned surface: **nested-record / list-element / option-of-record traversal**, the **`[<Custom>]` `IFieldValidator`** escape hatch with `IValidationContext`, the `[<MinValue>]` / `[<MaxValue>]` / `[<Uri>]` attributes, **family-agnostic recognition** of the Fable-safe `ToolUp.Platform.*` mirrors, the **Forms-schema integration** bridge, and (Phase 69e.C) a **localisable / overridable message seam** (`IValidationMessages`). Forge SDK companion API records are now annotated where validation is unambiguous (Phase 69e.H).
 
 ## What changes

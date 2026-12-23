@@ -1,5 +1,7 @@
 # Phase 69g.tail — per-method `[<RateLimit>]` attribution + denial telemetry / audit (consumer migration)
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** Expensive API record methods opt into **dispatcher-enforced** rate limiting via `[<RateLimit(count, windowSeconds)>]` on the API record field. The dispatcher evaluates each budget per call against the composed `IRateLimitStore`, keyed per subject (the resolved auth-context `SubjectId`, or a per-IP fallback for anonymous callers). On denial it returns `429` + a `Retry-After` header + an `ErrorCategory.RateLimit` envelope, emits `MethodOutcome.RateLimited` telemetry (a bridged `IMetricsSink` records it distinctly from handler errors), and emits a `RateLimitExceeded` audit row — regardless of whether the method also carries `[<Audit>]`. Multi-attribute is **AND**: a method with both a per-second and a per-hour budget must pass both (short-burst and sustained traffic are independently capped).
 
 **Scope.** Additive, **dormant by default** (GP 13): a method's `[<RateLimit>]` does nothing until an `IRateLimitStore` is composed, so an existing deployment that upgrades stays byte-for-byte identical until it wires a store. Compose the in-process default with `Remoting.withRateLimitStore (InMemoryRateLimitStore())`; distributed deployments wire Redis / DynamoDB / etc. against the same `IRateLimitStore` contract (the six portability rules — string keys, async, retry-as-data).

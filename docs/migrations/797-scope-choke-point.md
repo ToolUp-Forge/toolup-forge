@@ -1,5 +1,7 @@
 # Scope as a choke point — `ResolvedScope` on the fact store, the disclosure gate and the fact doors
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Core (`ToolUp.Platform.ResolvedScope`, `IFactDisclosureGate`),
 ToolUp.Platform.Server (`StorageScopeResolver.ScopeResolution`, the scope-resolution middleware),
 ToolUp.Facts.Server (`IFactStore`, `FactDisclosureGate`, the three fact AI tools).

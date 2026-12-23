@@ -1,5 +1,7 @@
 # 873 — The infrastructure seams report failure as data, and are asynchronous at every member
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## What changes
 
 Five seams that a distributed implementation could plausibly provide now satisfy portability rules 2 and 3: every

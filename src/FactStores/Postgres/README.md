@@ -17,7 +17,8 @@ scope and refuses above 300,000, naming this package.
 
 - PostgreSQL 13 or later (any build; no extension is needed).
 - A role with DDL rights on the target schema for `AutoMigrate`, or a table
-  provisioned from the DDL below for `VerifyOnly`.
+  provisioned from the DDL below for `VerifyOnly`, which a role with no schema
+  rights runs (see [The schema mode](#the-schema-mode)).
 
 ## Composition
 
@@ -33,7 +34,9 @@ ServerApp.empty
 `FactsComposeOptions.StoreImplementation`, so every registration the fact
 tier builds over the store — the evidence source, the disclosure gate, the
 resolver, the provenance graph, reactive recomputation, the fact tools —
-follows it. Place it after the root's `FactsCompose.withOptions`. The store is built on
+follows it. Place it before the root's `FactsCompose.withOptions` when that declares `DelegateFacts` or
+`CoverageNarratives`: both decorate the store it replaces, and composed after them it is refused, naming them,
+because it would discard that store. A root that declares neither may place it before or after. The store is built on
 first use with the composed `IEventStore`, the metric registry when one is
 registered, and `DateTime.UtcNow` as the transaction-time clock.
 
@@ -53,9 +56,111 @@ deferred failure on the first read of a live request.
 | Option | Default | Meaning |
 |---|---|---|
 | `Table` | `toolup_facts` | Plain SQL identifier, at most 48 characters |
-| `SchemaMode` | `AutoMigrate` | `AutoMigrate` issues the idempotent DDL; `VerifyOnly` refuses a missing table |
+| `SchemaMode` | `AutoMigrate` | `AutoMigrate` issues the idempotent DDL; `VerifyOnly` refuses a missing table and changes no schema. In the compose steps `TOOLUP_FACT_STORE_SCHEMA`, where set, decides it ([The schema mode](#the-schema-mode)) |
 | `CommandTimeoutSeconds` | `0` | `0` inherits the data source's timeout; the start-up migration runs with none |
 | `MaxWriteAttempts` | `5` | Attempts for a write that loses a race to a concurrent writer |
+
+## Signing in with a credential the host renews
+
+Some databases admit a short-lived credential in place of a stored password: the host obtains it from whatever
+identity service its deployment trusts, and obtains a fresh one before the old one lapses. Both stores sign in that way
+when they are given a `PostgresSignIn.RenewedCredential`. This package obtains no credential itself and depends on no
+identity service: the host supplies the function that does.
+
+```fsharp skip=fragment
+// The host's own function: it asks the deployment's identity service for a
+// database credential. Nothing in this package knows which service that is.
+let obtain (cancel: CancellationToken) : Task<string> = identityClient.GetDatabaseCredentialAsync cancel
+
+let credential: PostgresRenewedCredential = {
+    Obtain = obtain
+    RenewalInterval = TimeSpan.FromMinutes 30.  // inside the credential's life
+    FailureInterval = TimeSpan.FromSeconds 15.  // how long new connections are refused after a failed attempt
+}
+
+// No password in the connection string: the credential is the password.
+let connectionString = "Host=db.internal;Database=facts;Username=fact-writer;SSL Mode=VerifyFull"
+
+let signIn =
+    match PostgresSignIn.fromSetting credential with
+    | Ok signIn -> signIn
+    | Error problem -> failwith problem
+
+ServerApp.empty
+|> ServerApp.withStorage blob
+|> FactsCompose.withOptions FactsComposeOptions.defaults
+|> PostgresFactStoreCompose.withPostgresFactStoreSignIn connectionString signIn PostgresFactStoreOptions.defaults
+|> PostgresModelledFactStoreCompose.withPostgresModelledFactStoreSignIn
+    connectionString
+    signIn
+    PostgresModelledFactStoreOptions.defaults
+|> ServerApp.run
+```
+
+**The deployment chooses.** `PostgresSignIn.fromSetting` reads `TOOLUP_FACT_STORE_SIGN_IN`: unset or
+`connection-string` signs in as the connection string says, exactly as `withPostgresFactStore` and
+`withPostgresModelledFactStore` do; `renewed-credential` signs in with the credential. So one composition signs in
+with a password in one deployment and without one in another. The host refuses to start on any other value.
+`PostgresFactStore.createWithSignIn` and `PostgresModelledFactStore.createWithSignIn` take the same `PostgresSignIn`
+when you build a store directly; the store owns the data source it builds and disposes it with itself.
+
+**What a renewed credential does.**
+
+- The credential is handed to the driver as each new physical connection opens. One obtained is used for
+  `RenewalInterval` and never after it; the next connection to open asks the host again. Concurrent opens wait for one
+  call. A pooled connection already open keeps its session, since PostgreSQL authenticates a session only as it
+  starts; the pool's `Connection Lifetime` (an hour by default) retires it.
+- A renewal that fails, or answers blank, is never answered with the credential held before it, nor with a password.
+  Every new connection is refused until an attempt made after `FailureInterval` succeeds, and every operation it
+  refuses reports one fixed description, `PostgresSignIn.CredentialUnavailable`. That description never carries the
+  credential or what the host's function raised, so no log, error, metric or audit record can repeat either. A first
+  sign-in that fails refuses construction with the same description.
+- A connection string that carries a password or a password file beside the credential is refused at construction,
+  by name, before anything is built: the two are never combined.
+- Both intervals must be positive. Set `RenewalInterval` comfortably inside the credential's life, so that a
+  connection opened at the end of the interval still signs in.
+
+The driver's own periodic password provider is not used: when a renewal fails it keeps signing in with the last
+credential it obtained, which is the fallback this package refuses.
+
+## The schema mode
+
+`AutoMigrate` issues the migration below as each store starts, which needs a role with the right to change the schema.
+`VerifyOnly` checks that the tables are present, refuses a missing one at start by name, and issues no statement that
+changes the schema, at start or later, so the role needs only to read and write the tables (`SELECT`, `INSERT`,
+`UPDATE`, `DELETE`) and to use their schema.
+
+**The deployment chooses.** Both compose steps (`withPostgresFactStore`, `withPostgresFactStoreSignIn`,
+`withPostgresModelledFactStore`, `withPostgresModelledFactStoreSignIn`) read `TOOLUP_FACT_STORE_SCHEMA` as each store is
+built, through `PostgresFactSchemaMode.fromSetting`: `auto-migrate` or `verify-only`, in any letter case, is the mode of
+both stores whatever options the composition gave them; unset, each store keeps the mode its options name, which is
+`AutoMigrate` in `defaults`. Any other value is refused by the host at start, naming the setting and the two values it
+admits, and a store asked to build under it refuses with the same words before it issues any statement: it is read as
+neither mode. `PostgresFactStore.create*` and `PostgresModelledFactStore.create*` take the mode from their options alone.
+
+```powershell
+$env:TOOLUP_FACT_STORE_SCHEMA = 'verify-only'
+```
+
+**Provisioning for `VerifyOnly`.** The statements are the ones `AutoMigrate` issues, and the package ships them as
+functions, so a deployment's migration tool takes them from the package it runs rather than from a copy:
+
+```fsharp skip=fragment
+let observed =
+    Sql.migration options.Table
+    @ Sql.rowColumns options.Table
+    @ [ Sql.citationIndex options.Table ]
+
+let modelled = ModelledFactSql.migration modelledOptions.Table
+```
+
+Run them in that order, each on its own (two build an index `CONCURRENTLY`, which no transaction block admits), as a
+role that may change the schema, then grant the store's role `USAGE` on the schema and `SELECT, INSERT, UPDATE, DELETE`
+on the three tables (the observed table, its `_taint` table and the modelled table). These are the functions
+`AutoMigrate` itself runs, so what they provision is what `AutoMigrate` would have made, and the schema-mode tests of
+the test pack provision a schema from them and start both stores on it under `VerifyOnly`. The DDL in [Schema](#schema)
+and [Modelled facts](#modelled-facts) is a reading copy for the default table names; provision from the functions. Every
+statement is idempotent, so a migration tool runs them again at each upgrade, before the stores start.
 
 ## Schema
 
@@ -90,6 +195,7 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS toolup_facts_span_idx ON toolup_facts (s
 CREATE TABLE IF NOT EXISTS toolup_facts_taint (scope text NOT NULL, fact_id text NOT NULL, node text NOT NULL, PRIMARY KEY (scope, fact_id));
 ALTER TABLE toolup_facts ADD COLUMN IF NOT EXISTS disclosure text NULL;
 ALTER TABLE toolup_facts ADD COLUMN IF NOT EXISTS period_label text NULL;
+CREATE INDEX CONCURRENTLY IF NOT EXISTS toolup_facts_cite_idx ON toolup_facts (scope, fact_id) INCLUDE (disclosure, is_head);
 ```
 
 **The row read's columns.** `disclosure` (`Disclosure.toString` of the
@@ -193,6 +299,20 @@ table any release wrote reads correctly.
   175,200 rows, because B-tree deduplication stores each scope, metric and
   period length once; 7.1 MB if every period's length were distinct).
 
+**The citation index.** `toolup_facts_cite_idx` keys each fact by its scope
+and id and carries its `disclosure` and `is_head`: what a citation join reads
+of a cited fact, so the join (`ToolUp.KnowledgeStores.Postgres`'s hybrid
+search) is an index-only scan with no heap fetch. It names the row read's
+`disclosure` column, so `AutoMigrate` builds it after adding that column, and
+`CONCURRENTLY`, so a populated table keeps taking writes while it builds. A
+build that fails is reported through `Trace` and the store starts: the join
+then reads each cited fact from the heap. A `VerifyOnly` deployment builds it
+out of band with the statement above; the knowledge store builds the same
+index under the same name when it is composed over the fact table, so
+whichever starts first builds it. It is keyed as the primary key is, so the
+planner may answer a lookup by id through either; both probe one row by key,
+and each write maintains one more B-tree.
+
 `payload` is the fact exactly as `BlobFactStore` serialises it; every other
 column is a projection of that payload, written in the same row. Valid and
 transaction time are `DateTime` ticks, so the one-tick successor rule (`AsOf`
@@ -246,6 +366,48 @@ and the test pack asserts each one binds it.
   index rows and 31 s at 20,000 facts; bound once, one probe of the node index
   per fact, 65 ms), and the migration's re-key, drop and re-lineage of a row
   (the scope's 20,000 rows per statement; bound once, one).
+- **A read whose length is not bounded binds the scope as a parameter.** The
+  average share is the wrong figure for a scope that holds most of the table,
+  or for a small one in a table of few, so a long read bound once took an index
+  where a sequential scan is cheaper, or the reverse. On PostgreSQL 17, a
+  history listing of a scope of 3.15M rows in a table of 3.25M, laid down in no
+  index's order, took 3.2 s and 2.2M buffers bound once against 1.1 s and
+  0.46M bound as a parameter with 6 GB of shared buffers (medians of three),
+  and 10.6 s against 1.6 s with 128 MB.
+  - **A read that names a subject** (hierarchy and path) first counts the
+    subject's rows through the subject index, up to 1,000, whatever the
+    statistics say of the scope. Fewer are read the same way; a subject of
+    1,000 facts or more is read by the plain statement. Both are in one
+    statement, and one of them runs. A read that names one metric and a period
+    as well counts the facts whose periods start in the window's range. In a
+    scope of 1M rows written after the last `ANALYZE`, one subject's history of
+    200 facts reads 412 buffers in 0.2 ms; the plain statement read all 1M rows
+    in 1.4 s. The count costs less than a millisecond, planning included, on a
+    small answer.
+  - **The successors an as-of read looks for after `t`** are read through the
+    transaction-time index up to 100, and by the plain statement from there.
+  - **A read by metric that names no subject** binds the scope as a parameter
+    too. Which binding is faster depends on whether the table fits in shared
+    buffers, which the planner is not told. In a scope of 3.15M rows in a
+    table of 3.25M (3.6 GB), the history of one metric in eight, bound as a
+    parameter, is a sequential scan of the table: 1.2 to 1.6 s with shared
+    buffers from 128 MB to 6 GB. Bound once, as release 0.55.0 did, it is an
+    index read: 0.2 to 0.4 s at 4 and 6 GB, but 1.2 to 2.2 s at 2 GB and below,
+    and 2.2 to 6.3 s against 1.3 to 2.8 s for two metrics. So while the table
+    fits, these reads are slower than in 0.55.0: the history or as-of listing
+    of one to three metrics, alone or with a level, a method or a threshold,
+    1.1 to 6.8 times, and the bucketed read of them up to 1.4 times. Where one
+    metric holds most of a scope, the listing is 1.2 to 1.9 times faster than
+    0.55.0 or level, and the summary, the top members and the members are up
+    to 2.3 times slower (tables of 1M rows that fit). A metric with a period
+    is level.
+  - **Three reads still walk the scope** when it was written after the last
+    `ANALYZE`: a subject of 1,000 facts or more, an as-of read with 100 or
+    more facts written after `t`, and a read that names no subject. The last
+    includes a read by metric: in such a scope of 1M rows, the history of a
+    metric of 25,000 facts takes 0.6 to 1.2 s where 0.55.0 took 20 to 39 ms,
+    and that of a metric the scope does not hold walks it as well (0.8 to 0.9 s
+    against under 1 ms). Analysing the table ends all three.
 - **Batches are all-or-nothing.** A malformed batch is refused before any
   write, naming offenders by position (the `BlobFactStore` message); a
   storage failure rolls the whole batch back.
@@ -400,6 +562,11 @@ through its model index: a lookup of 960 ids read 200,000 rows at 100,000
 records held. The migration runs with no command timeout, as the observed
 store's does.
 
+A query by model alone, or with its version or a metric, binds the scope as
+those probes do, so one model of a scope written since the last `ANALYZE` is
+read through the model index: 100 records of 20,000 in 98 buffers, where the
+scope was walked in 20,145. Every other query binds the scope as a parameter.
+
 ## Migrating from `BlobFactStore`
 
 `FactStoreMigration.migrate` moves a deployment's facts from its
@@ -538,7 +705,7 @@ when `TOOLUP_TEST_POSTGRES` holds a connection string:
 ```powershell
 docker run -d --name toolup-pg -e POSTGRES_PASSWORD=<password> -p 5432:5432 postgres:17
 $env:TOOLUP_TEST_POSTGRES = "Host=localhost;Port=5432;Username=postgres;Password=<password>;Database=postgres"
-dotnet run --project src/ToolUp.Platform.Tests -- --filter-test-list "PostgresFactStore (live)"
+dotnet run --project src/FactStores/ToolUp.FactStores.Tests -- --filter-test-list "PostgresFactStore (live)"
 dotnet run --project src/ToolUp.Cli.Tests -- --filter-test-list "the task over a composed provider (live)"
 ```
 
@@ -547,6 +714,7 @@ scale-guard and composition tests run regardless. Read the passed count, not
 the exit code: an unarmed arm and a filter that matches nothing both exit 0.
 
 CI runs the same two lists on every push, in the `postgres-live` job of
-`.github/workflows/checks.yml`, against a `postgres:16` service; the job
-fails when a pack passes fewer cases than its floor, or fails or errors any.
+`.github/workflows/checks.yml`, against a PostgreSQL 17 service
+(`pgvector/pgvector:pg17`); the job fails when a pack passes fewer cases than
+its floor, or fails or errors any.
 It is not yet a required check.

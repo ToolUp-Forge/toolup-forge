@@ -1,5 +1,7 @@
 # Migration — chained audit ledger sink
 
+> **Valid as of SDK 0.20.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes:** a new companion package, `ToolUp.AuditSinks.ChainedLedger`, adds a tamper-evident `IAuditSink`. **Nothing else changes.** No existing type is retyped, no existing default moves, no composition root gains a step. A deployment that does not reference the package is byte-for-byte what it was (GP 11 / GP 13).
 
 Adopt it when you need an audit trail that can answer *is this still what the application recorded?* — not merely *what did the application record?*

@@ -1,5 +1,7 @@
 # Migration — Phase 1265: an ingestion run names the version it wrote
 
+> **Valid as of SDK 0.45.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking for source, additive on the wire. `IngestionRun` gains a field, so every full record literal
 and every exhaustive pattern over it stops compiling until it names the field. Persisted run blobs and clients that
 predate the field keep working.

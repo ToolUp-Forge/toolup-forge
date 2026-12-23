@@ -1,5 +1,7 @@
 # Each subject level of a fact table is a column of its slice and its dataset model
 
+> **Valid as of SDK 0.46.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Shared and ToolUp.Facts.Server, the next release after 0.46.0. Additive on the public
 surface: no member is removed, renamed or retyped.
 

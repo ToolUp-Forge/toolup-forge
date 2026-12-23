@@ -1,5 +1,7 @@
 # Moving a pure view to a tree: the second batch
 
+> **Valid as of SDK 0.43.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 Session security, the permissions admin and the platform-users admin render as Fuaran-UI trees. No public signature
 moves: each module keeps its `Model`, `Msg`, `init`, `update`, `moduleId` and `builtIn`, and `SessionSecurityUI.view`
 and `SessionSecurityUI.lastSeenLabelWith` keep theirs. No `Msg` case and no `Model` field is added. A consumer has

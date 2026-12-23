@@ -1,5 +1,7 @@
 # Migration — `ToolUp.Secrets.GcpSecretManager` Google-SDK → HttpClient + REST rewrite
 
+> **Valid as of SDK 0.4.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## What changes
 
 The `ToolUp.Secrets.GcpSecretManager` companion is reimplemented over BCL `HttpClient` against the Secret Manager REST API at `secretmanager.googleapis.com/v1`, replacing the `Google.Cloud.SecretManager.V1` SDK. The public companion API surface is byte-identical — `create`, `fromEnv`, `GcpSecretManagerConfig`, and the `ISecretStore` contract behave the same — so no consumer-side code change is required.

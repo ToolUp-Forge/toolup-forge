@@ -1,5 +1,7 @@
 # Phase 284 — declarative composition descriptor + `ServerApp.ofManifest` (consumer migration)
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A new serializable `CompositionDescriptor` describes a whole composition **as
 data** — which components (each by its stable Phase 279 `ComponentId`) plus the `ServerConfig` that
 shaped it — and `CompositionDescriptor.ofManifest` / `ServerApp.ofManifest` build it back into a

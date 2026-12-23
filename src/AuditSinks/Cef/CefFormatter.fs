@@ -418,7 +418,7 @@ let private epoch = DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)
 let dedupKeyOf (payload: string) (envelope: AuditEnvelope) : string =
     let canonical =
         String.Join(
-            "",
+            "\u001F",
             [
                 string AuditSchemaVersion.current
                 envelope.OccurredAt.ToUniversalTime().Ticks |> string

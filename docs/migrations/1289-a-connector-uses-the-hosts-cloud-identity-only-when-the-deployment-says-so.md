@@ -1,5 +1,7 @@
 # Migration — a connector uses the host's cloud identity only when the deployment says so
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Consumer-facing. This is a behaviour change, not an additive feature.** The `Athena`, `Redshift`, `BigQuery`
 and `Synapse` connectors no longer fall back to the server's own cloud identity because a saved source asked for
 it. A deployment that relied on the fallback gets a run error naming the opt-in until it composes one.

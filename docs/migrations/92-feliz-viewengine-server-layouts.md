@@ -1,5 +1,7 @@
 # Migration — Phase 92: Feliz.ViewEngine server layouts + BrandKit layout library
 
+> **Valid as of SDK 0.5.20.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, opt-in. No existing API changes; a deployment
 that registers only Giraffe layouts is byte-for-byte unchanged (GP 11).
 No consumer action required.

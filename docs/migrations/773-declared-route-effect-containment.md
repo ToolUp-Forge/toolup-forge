@@ -1,5 +1,7 @@
 # Declared-route effect containment: a route's declaration binds what it reaches
 
+> **Valid as of SDK 0.28.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Platform.Server (`ServerModule.RouteEffects`, `ServerModule.withRouteEffect`,
 `RouteEffectDeclaration`, `RouteEffectObserver`, `RouteEffectContext`, `RouteEffectContainment`,
 `EgressRouteContext`) and ToolUp.Platform.Core (`HostCapabilityBoundary`,

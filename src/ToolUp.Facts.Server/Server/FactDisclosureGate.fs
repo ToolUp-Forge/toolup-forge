@@ -420,6 +420,52 @@ type IHeldFactRowDisclosureGate =
         held: HeldFactRow list ->
             Async<Map<string, FactDisclosureVerdict>>
 
+/// The disclosure gate's verdict on a grouped read by classification as a
+/// whole (`IFactClassDisclosureGate`).
+[<RequireQualifiedAccess>]
+type FactClassVerdict =
+    /// Every head of every class would be disclosed, with no audit row owed
+    /// for any of them: the grouped result may be served as it stands.
+    | Admitted
+    /// The read must be judged head by head; `reason` names why, phrased to
+    /// follow "because".
+    | RowsNeeded of reason: string
+
+/// The disclosure gate's IN-PROCESS entry for a read the caller answered with
+/// a fact store's grouped read by classification (`IFactBucketClassRead`):
+/// sums, and beside them one row per metric and classification, with no head
+/// read. The gate judges the read as a whole, because only it holds every
+/// facet that bears on whether a head's verdict follows from its
+/// classification alone.
+///
+/// **What the caller vouches for** — the row form's rule: every group was read
+/// from this scope's fact store, through `scope`, during this request, and
+/// each class names the classification of every head it counts. In-process
+/// callers only; never a remoting, peer or webhook path. The buckets are not
+/// read.
+///
+/// **The law.** `Admitted` only where judging every head the classes count
+/// would disclose each of them and write no audit row; otherwise `RowsNeeded`,
+/// and the caller judges the heads (`IHeldFactRowDisclosureGate` or the held
+/// form), where every facet decides as it always does. A gate never admits
+/// what the head-by-head judgement would refuse.
+///
+/// **What it writes.** Nothing to the audit stream, either way: an admitted
+/// read is one whose heads would each write no row, and a read the gate sends
+/// to the heads is audited there, head by head, once. A declassification
+/// budget is never charged by this entry: a gate that composes one sends the
+/// read to the heads, where each crossing is charged.
+///
+/// Composed as part of the platform gate (`FactDisclosureGate`); a door takes
+/// it by capability, and a gate that does not offer it is judged head by head
+/// — a decorator is never bypassed.
+type IFactClassDisclosureGate =
+    /// The verdict on serving `groups` (each metric's classes, as the store
+    /// returned them) at `surface` without judging their heads.
+    abstract JudgeClasses:
+        scope: ResolvedScope * principal: string * surface: FactEgressSurface * groups: FactBucketClassGroup list ->
+            Async<FactClassVerdict>
+
 /// What the disclosure gate decided about one fact, and what it decided it
 /// from: the value every door's verdict is a projection of. A number reaches
 /// an answer only through a read whose `Verdict` is `FactDisclosable`.
@@ -1017,6 +1063,33 @@ type FactDisclosureGate
         return verdict
     }
 
+    // The viewer, resolved at most once per check and only when a
+    // `Restricted` fact actually needs it. Started on first demand;
+    // the ambient request viewer flows into it. A lookup that throws
+    // fails closed, exactly like an unreadable level.
+    let viewerOnce
+        (scopeId: string)
+        (scopeTeam: string option option)
+        (surface: FactEgressSurface)
+        : Lazy<Task<Result<DisclosureViewer, string>>> =
+        lazy
+            (match resolveForViewer with
+             | Some(facet, _) ->
+                 async {
+                     try
+                         return!
+                             ViewerAwareDisclosure.resolveViewer
+                                 facet.Sources
+                                 (RequestViewerContext.current ())
+                                 scopeId
+                                 scopeTeam
+                                 surface
+                     with ex ->
+                         return Error ex.Message
+                 }
+                 |> Async.StartAsTask
+             | None -> Task.FromResult(Ok(DisclosureViewer.leastPrivileged TeamVisible)))
+
     // One decision procedure over every way of naming the shard and the
     // heads: `getHead` is the store read or the caller's held row,
     // `readTaintIndex` the scope's index, and `scopeId` only the audit row's
@@ -1033,30 +1106,7 @@ type FactDisclosureGate
         : Async<GroundedRead list> =
         async {
             let ids = factIds |> List.distinct
-
-            // The viewer, resolved at most once per check and only when a
-            // `Restricted` fact actually needs it. Started on first demand;
-            // the ambient request viewer flows into it. A lookup that throws
-            // fails closed, exactly like an unreadable level.
-            let viewer =
-                lazy
-                    (match resolveForViewer with
-                     | Some(facet, _) ->
-                         async {
-                             try
-                                 return!
-                                     ViewerAwareDisclosure.resolveViewer
-                                         facet.Sources
-                                         (RequestViewerContext.current ())
-                                         scopeId
-                                         scopeTeam
-                                         surface
-                             with ex ->
-                                 return Error ex.Message
-                         }
-                         |> Async.StartAsTask
-                     | None -> Task.FromResult(Ok(DisclosureViewer.leastPrivileged TeamVisible)))
-
+            let viewer = viewerOnce scopeId scopeTeam surface
             let viewerAware = resolveForViewer |> Option.map snd
             let claim = purposeConfig |> Option.bind (fun _ -> FactPurposeContext.current ())
             let purposeRefusal = DisclosureStages.purpose purposeConfig claim surface
@@ -1277,6 +1327,88 @@ type FactDisclosureGate
                 return verdict
         }
 
+    // A grouped read by classification judged as a whole. Each head of a
+    // class would be decided by the stages `read` composes, and the heads of
+    // a class get one verdict and no audit row only where no stage reads a
+    // head's id: no budget (it charges a figure's own crossings), no
+    // contributing party (whose access row names the figure) and no taint
+    // walk (it reaches a figure by its id). Under those conditions the
+    // purpose claim and the viewer stage over the class's classification
+    // decide every head of it, and a disclosed head with no crossing and no
+    // contributor writes no row. The first reason that fails is named, in
+    // that order with a withheld class before a contributor; nothing is
+    // audited or charged here, since the heads are judged where the read goes
+    // instead.
+    let judgeClasses (scope: ResolvedScope) (surface: FactEgressSurface) (groups: FactBucketClassGroup list) = async {
+        if Option.isSome budgetConfig then
+            return
+                FactClassVerdict.RowsNeeded
+                    "a declassification budget is composed, which the disclosure gate charges for each figure whose derivation crosses a routine"
+        else
+            let viewer = viewerOnce scope.ScopeId (scopeTeamOf scope) surface
+            let viewerAware = resolveForViewer |> Option.map snd
+            let claim = purposeConfig |> Option.bind (fun _ -> FactPurposeContext.current ())
+            let purposeRefusal = DisclosureStages.purpose purposeConfig claim surface
+
+            let classes =
+                groups
+                |> List.collect (fun g -> g.Classes |> List.map (fun c -> g.Metric.Value, c))
+
+            let rec firstReason (remaining: (string * FactBucketClass) list) = async {
+                match remaining with
+                | [] -> return None
+                | (metric, c) :: rest ->
+                    match Disclosure.tryParse c.Disclosure with
+                    | None ->
+                        return
+                            Some(
+                                sprintf
+                                    "a classification of metric '%s' it sums is not one the disclosure gate reads"
+                                    metric
+                            )
+                    | Some disclosure ->
+                        let head =
+                            Some {
+                                FactId = c.Representative
+                                Metric = metric
+                                Disclosure = disclosure
+                            }
+
+                        let! verdict = async {
+                            match purposeRefusal with
+                            | Some refusalRef -> return FactNotDisclosable refusalRef
+                            | None ->
+                                let! resolved =
+                                    if DisclosureStages.needsViewer viewerAware head then
+                                        async {
+                                            let! resolved = viewer.Force() |> Async.AwaitTask
+                                            return Some resolved
+                                        }
+                                    else
+                                        async.Return None
+
+                                return DisclosureStages.viewer resolve viewerAware surface resolved head
+                        }
+
+                        match verdict with
+                        | FactNotDisclosable policy ->
+                            return Some(sprintf "a figure of metric '%s' it sums is withheld under '%s'" metric policy)
+                        | FactDisclosable when not (List.isEmpty (ownContributorScopes head)) ->
+                            return
+                                Some
+                                    "a figure it sums carries a contributing party's data, whose access is audited per figure"
+                        | FactDisclosable -> return! firstReason rest
+            }
+
+            match! firstReason classes with
+            | Some reason -> return FactClassVerdict.RowsNeeded reason
+            | None when walksTaint ->
+                return
+                    FactClassVerdict.RowsNeeded
+                        "the disclosure gate's taint configuration can taint a figure, which it decides by the figure's id"
+            | None -> return FactClassVerdict.Admitted
+    }
+
     // NOTE on the widened constructor. `?budgets` widens the
     // SINGLE generated `.ctor`, so the five-argument token disappears
     // from the public-API baseline — a recorded retype, regenerated
@@ -1416,6 +1548,13 @@ type FactDisclosureGate
                 principal
                 surface
                 factIds
+
+    // The class form: a grouped read by classification judged as a whole,
+    // and sent to the heads wherever a head's verdict or audit could differ
+    // from its class's.
+    interface IFactClassDisclosureGate with
+
+        member _.JudgeClasses(scope: ResolvedScope, _, surface, groups) = judgeClasses scope surface groups
 
 module FactDisclosureGate =
 

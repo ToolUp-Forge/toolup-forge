@@ -142,7 +142,12 @@ let private rowsOf (spec: ChartSpec<'Msg>) : Row list =
                     | Cell.Date s
                     | Cell.Str s -> box s
                     | Cell.Float f -> box f
-                    | other -> box other)
+                    | Cell.Null
+                    | Cell.Int _
+                    | Cell.Int64 _
+                    | Cell.Decimal _
+                    | Cell.Bool _
+                    | Cell.Timestamp _ -> failtestf "a chart column holds %A" (List.item i cells))
                 |> Map.ofList
         ]
     | other -> failtestf "the chart is not drawn from an embedded table: %A" other
@@ -912,6 +917,38 @@ let private viewSourceTests =
         }
     ]
 
+/// Each chart kind the builders emit, fixed as the wire tree it encodes to. A
+/// raise of the Fuaran-UI pin that changes what any of these charts draws (a new
+/// chart member taking a value other than the one that reproduces today's
+/// picture, or a changed encoding) turns one of these red.
+let private chartPinTests =
+    let pinned (name: string) (expected: string) (block: PresentationBlock<unit>) =
+        Expect.isSome (chartOf block.Node) (sprintf "the %s block draws a chart" name)
+        Expect.equal (Fuaran.UI.Generated.encodeNode block.Node) expected (sprintf "the %s tree, byte for byte" name)
+
+    testList "each chart kind's tree is fixed" [
+        test "a trend is a line chart over the published days" {
+            built (request PresentationKind.Trend [ "revenue" ] 3) [ SeriesAnswer.Answered revenue ]
+            |> pinned
+                "trend"
+                """{"id":"trend-trade-site-revenue","kind":{"$type":"Box","children":[{"accessibility":{"liveRegion":"polite","role":"region"},"id":"trend-trade-site-revenue-chart","kind":{"$type":"Chart","annotations":[{"$type":"EventMarker","at":{"$type":"Date","iso":"2026-10-02"},"label":"not drawn"}],"kind":"Line","source":{"$type":"Transform","pipeline":[],"source":{"columns":{"day":{"validity":[true,true],"values":["2026-10-01","2026-10-03"]},"north":{"validity":[true,true],"values":[100,120]},"south":{"validity":[true,true],"values":[300,330]}},"schema":[{"name":"day","type":"date"},{"name":"north","type":"float"},{"name":"south","type":"float"}]}},"title":"trade.site: revenue","xField":"day","xScale":"Temporal","yFields":["north","south"],"yTitle":"revenue"}},{"id":"trend-trade-site-revenue-notes","kind":{"$type":"List","items":["1 point(s) of revenue are withheld from you (small-cells: 1).","2026-10-02 is not drawn: south on 2026-10-02: withheld from you by the disclosure gate."]}}],"layout":{"$type":"Flex","direction":"Vertical"}}}"""
+        }
+
+        test "a breakdown is a bar chart, largest first" {
+            built (request PresentationKind.Breakdown [ "revenue" ] 3) [ SeriesAnswer.Answered revenue ]
+            |> pinned
+                "breakdown"
+                """{"id":"breakdown-trade-site-revenue","kind":{"$type":"Box","children":[{"accessibility":{"liveRegion":"polite","role":"region"},"id":"breakdown-trade-site-revenue-chart","kind":{"$type":"Chart","kind":"Bar","source":{"$type":"Transform","pipeline":[],"source":{"columns":{"revenue":{"validity":[true,true],"values":[330,120]},"subject":{"validity":[true,true],"values":["south","north"]}},"schema":[{"name":"subject","type":"string"},{"name":"revenue","type":"float"}]}},"title":"trade.site: revenue, 2026-10-03","xField":"subject","yFields":["revenue"],"yTitle":"revenue"}},{"id":"breakdown-trade-site-revenue-notes","kind":{"$type":"List","items":["1 point(s) of revenue are withheld from you (small-cells: 1)."]}}],"layout":{"$type":"Flex","direction":"Vertical"}}}"""
+        }
+
+        test "a comparison is a bar chart of this delivery against the one before" {
+            built (request PresentationKind.Comparison [ "revenue" ] 3) [ SeriesAnswer.Answered revenue ]
+            |> pinned
+                "comparison"
+                """{"id":"comparison-trade-site-revenue","kind":{"$type":"Box","children":[{"accessibility":{"liveRegion":"polite","role":"region"},"id":"comparison-trade-site-revenue-chart","kind":{"$type":"Chart","kind":"Bar","source":{"$type":"Transform","pipeline":[],"source":{"columns":{"2026-10-02":{"validity":[true],"values":[110]},"2026-10-03":{"validity":[true],"values":[120]},"subject":{"validity":[true],"values":["north"]}},"schema":[{"name":"subject","type":"string"},{"name":"2026-10-02","type":"float"},{"name":"2026-10-03","type":"float"}]}},"title":"trade.site: revenue, 2026-10-03 against the delivery before","xField":"subject","yFields":["2026-10-02","2026-10-03"],"yTitle":"revenue"}},{"id":"comparison-trade-site-revenue-notes","kind":{"$type":"List","items":["1 point(s) of revenue are withheld from you (small-cells: 1).","south is not drawn: 2026-10-02 withheld from you by the disclosure gate."]}}],"layout":{"$type":"Flex","direction":"Vertical"}}}"""
+        }
+    ]
+
 [<Tests>]
 let tests =
     testList "Phase 1129 — fact presentation builders" [
@@ -922,4 +959,5 @@ let tests =
         provenanceTests
         offsetTests
         relativeTests
+        chartPinTests
     ]

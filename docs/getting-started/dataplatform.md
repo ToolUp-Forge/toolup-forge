@@ -105,8 +105,9 @@ uploader's own scope. Nothing of that kind belongs in the repository.
 - **The readers.** Set `TOOLUP_AUTH_MODE=oidc`, `TOOLUP_OIDC_ISSUER`, `TOOLUP_OIDC_AUDIENCE` and the
   sign-in endpoints (`OIDC_AUTHORIZATION_ENDPOINT`, `OIDC_TOKEN_ENDPOINT`, `OIDC_REDIRECT_URI`,
   `OIDC_CLIENT_SECRET` for a confidential client), and map the directory group whose members read the
-  report to the `report-reader` role. For readers who must never be app users, switch the pages to a
-  publication audience.
+  report to the `report-reader` role. For readers who need not be app users, switch the pages to a
+  publication audience: a reader admitted only by the publication is confined to it, and an app user who
+  also holds the reader role keeps the rest of its access.
 - **Storage and secrets.** Swap the two lines in `Companions.fs` for a cloud object store and a vault
   companion. The server's startup preflight names every production posture still missing; read its
   warnings before deploying.

@@ -1,5 +1,7 @@
 # Phase 895 — the fact browse surface
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you: nothing, unless you compose it.** A deployment that does not call
 `FactBrowseHandler.withFactBrowse` on the server and does not add the fact browse module on the
 client mounts no route, registers nothing, and renders every page exactly as before. The knowledge
@@ -115,7 +117,7 @@ neither the knowledge base client nor the assistant client depends on the fact c
 - `dotnet run --project src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj -- --filter-test-list "Phase 895"`
   runs the server pack: the page ceiling over a 100,000-subject table, the browse door, the ranking
   agreement with the population tool, runs and movers, provenance, and the per-run notification.
-- `dotnet run --project Build.fsproj -- VerifyFable` transpiles the client companion and runs its
+- `dotnet run --project Build.fsproj -- VerifyClientTier` transpiles the client companion and runs its
   model and page cases under Node.
 
 ## Rolling back

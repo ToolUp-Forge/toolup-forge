@@ -1,5 +1,7 @@
 # A grounded narrative cites a figure read through a declared view
 
+> **Valid as of SDK 0.48.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Server, next release. Additive: new types and functions only; no record gains a field and
 no union gains a case. A deployment that does not compose the new reference kind is unchanged.
 

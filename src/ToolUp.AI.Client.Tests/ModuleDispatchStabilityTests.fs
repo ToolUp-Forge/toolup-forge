@@ -6,7 +6,7 @@ module ToolUp.AI.Client.Tests.ModuleDispatchStabilityTests
 // ─── The module view's dispatch prop is stable and bound to its module ──
 //
 // The shell hands every module view a `ModuleMsg` wrapper over `dispatch`,
-// carrying that module's id. Built inline in `Client.view`, the module's one
+// carrying that module's id and incarnation. Built inline in `Client.view`, the module's one
 // dispatch prop would be a fresh closure on every render and no memo boundary
 // around a module view could ever hold. The mount's `Client.Dispatchers` set
 // builds it once per module, and the program builds the set once per mount
@@ -26,8 +26,8 @@ open ToolUp.AI.Client.Tests.StepDriver
 [<Emit("Object.is($0, $1)")>]
 let private objectIs (a: obj) (b: obj) : bool = jsNative
 
-/// The dispatcher a render of the shell's program hands module `moduleId`
-/// for the loop dispatcher `dispatch` — through the program's own view, so
+/// The dispatcher a render of the shell's program hands incarnation 1 of
+/// module `moduleId` for the loop dispatcher `dispatch` — through the program's own view, so
 /// the once-per-loop build is what is measured.
 let private moduleDispatchFor =
     let rendered: Client.Dispatchers option ref = ref None
@@ -46,7 +46,7 @@ let private moduleDispatchFor =
 
     fun (moduleId: string) (dispatch: Client.Msg -> unit) ->
         view () dispatch |> ignore
-        rendered.Value.Value.ForModule moduleId
+        rendered.Value.Value.ForModule(moduleId, 1)
 
 // ─── A re-evaluated module keeps its model and takes its new code ───────
 //
@@ -74,7 +74,7 @@ let private moduleVersion (version: string) (step: int) (seen: ResizeArray<Rende
         (fun () -> 0, [])
         (fun (msg: Client.Msg) (model: int) ->
             match msg with
-            | Client.ModuleMsg("m1", payload) -> model + step * unbox<int> payload, []
+            | Client.ModuleMsg { Id = "m1"; Value = payload } -> model + step * unbox<int> payload, []
             | _ -> model, [])
         (fun _ -> Map.empty)
         Client.dispatchers
@@ -82,7 +82,7 @@ let private moduleVersion (version: string) (step: int) (seen: ResizeArray<Rende
             seen.Add {
                 Version = version
                 Model = model
-                ForModule = dispatchers.ForModule "m1"
+                ForModule = dispatchers.ForModule("m1", 1)
             }
 
             Feliz.Html.none)
@@ -145,9 +145,10 @@ let tests =
             first (box 42)
 
             match List.ofSeq received with
-            | [ Client.ModuleMsg(moduleId, payload) ] ->
-                Expect.equal moduleId "m1" "the message names the module the view belongs to"
-                Expect.equal (unbox<int> payload) 42 "the module message reaches the loop"
+            | [ Client.ModuleMsg target ] ->
+                Expect.equal target.Id "m1" "the message names the module the view belongs to"
+                Expect.equal target.Incarnation 1 "and the incarnation that rendered it"
+                Expect.equal (unbox<int> target.Value) 42 "the module message reaches the loop"
             | other -> failwithf "expected one ModuleMsg, got %A" other
 
         testCase "each module has its own dispatcher, and going back to a module finds the same one"
@@ -168,8 +169,7 @@ let tests =
             forB (box "from-b")
 
             match List.ofSeq received with
-            | [ Client.ModuleMsg(moduleId, _) ] ->
-                Expect.equal moduleId "b" "a view's dispatch stays bound to its module"
+            | [ Client.ModuleMsg target ] -> Expect.equal target.Id "b" "a view's dispatch stays bound to its module"
             | other -> failwithf "expected one ModuleMsg, got %A" other
 
         testCase "a different loop's dispatch yields a different module dispatcher"

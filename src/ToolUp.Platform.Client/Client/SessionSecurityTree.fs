@@ -30,7 +30,7 @@ let private notice (id: string) (msgs: SessionSecurityMessages) (notice: Notice 
 let private listRow (id: string) (children: Node<'Msg> list) : Node<'Msg> =
     Fuaran.box id {
         Defaults.box with
-            Role = BoxRole.Card
+            Role = BoxRole.Section
             Children = [
                 Fuaran.box (Nodes.Ids.child id "grid") {
                     Defaults.box with
@@ -39,6 +39,7 @@ let private listRow (id: string) (children: Node<'Msg> list) : Node<'Msg> =
                 }
             ]
     }
+    |> Nodes.Panel.asCard
 
 /// What every row shows besides its record: the catalog, the minute the
 /// "last seen" labels are read against, whether a call is in flight, and the
@@ -78,14 +79,11 @@ let private sessionRows =
                 ]
                 Nodes.Layout.row (Nodes.Ids.child id "actions") [
                     if not active then
-                        Fuaran.badge (Nodes.Ids.child id "revoked") {
-                            Label = Nodes.literal msgs.Revoked
-                            Variant = BadgeVariant.Neutral
-                        }
+                        Nodes.badge (Nodes.Ids.child id "revoked") ToneVariant.Subdued msgs.Revoked
                     elif context.Pending = Some record.SessionId then
                         Nodes.Actions.button
                             (Nodes.Ids.child id "confirm")
-                            ButtonVariant.Destructive
+                            Fuaran.destructiveButton
                             msgs.Confirm
                             context.Busy
                             (ConfirmRevoke record.SessionId)
@@ -94,7 +92,7 @@ let private sessionRows =
                     else
                         Nodes.Actions.button
                             (Nodes.Ids.child id "sign-out")
-                            ButtonVariant.Secondary
+                            Fuaran.secondaryButton
                             msgs.SignOut
                             context.Busy
                             (AskRevoke record.SessionId)
@@ -113,12 +111,12 @@ let private everywhere (msgs: SessionSecurityMessages) (model: Model) : Node<Msg
                 Fuaran.callout "sign-out-everywhere-warning" {
                     Defaults.callout with
                         Body = Nodes.literal msgs.SignOutEverywhereWarning
-                        Tone = ToneVariant.Critical
                 }
+                |> Node.withTone ToneVariant.Critical
                 Nodes.Layout.row "sign-out-everywhere-actions" [
                     Nodes.Actions.button
                         "sign-out-everywhere-confirm"
-                        ButtonVariant.Destructive
+                        Fuaran.destructiveButton
                         msgs.SignOutEverywhere
                         model.Busy
                         ConfirmRevokeAll
@@ -130,7 +128,7 @@ let private everywhere (msgs: SessionSecurityMessages) (model: Model) : Node<Msg
         [
             Nodes.Actions.button
                 "sign-out-everywhere"
-                ButtonVariant.Secondary
+                Fuaran.secondaryButton
                 msgs.SignOutEverywhere
                 model.Busy
                 AskRevokeAll

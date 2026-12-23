@@ -53,6 +53,12 @@ type Model = {
     /// Inline error from a delete attempt, keyed by docId so the
     /// banner can render next to the right row.
     DeleteError: Map<string, string>
+    /// Whether the deployment serves the platform library
+    /// (`IPlatformKnowledgeApi`), from the module's context; a 404 to the
+    /// first read made while it was not known makes it `NotServed`. Where it
+    /// is `NotServed` the module neither reads nor listens, and says plainly
+    /// that this deployment has none.
+    Library: ApiServed
 }
 
 type Msg =
@@ -62,6 +68,9 @@ type Msg =
     | UploadResolved of Result<KnowledgeDocument, string>
     | RequestDelete of docId: string
     | DeleteResolved of docId: string * Result<unit, string>
+    /// The list read was answered 404: the deployment has no
+    /// platform library. An answer, not a failure.
+    | LibraryNotServed
 
 // ─── API proxy ───────────────────────────────────────────────────────
 
@@ -70,13 +79,20 @@ let private platformKnowledgeApi =
 
 // ─── Init / commands ─────────────────────────────────────────────────
 
+/// The list read's reply as a message: a 404 is the answer
+/// "this deployment has none", any other failure an error, as before.
+let internal docsAnswer (reply: Result<KnowledgeDocument list, exn>) : Msg =
+    match reply with
+    | Error ex when ClientModel.isNotServed ex -> LibraryNotServed
+    | _ -> DocsLoaded(Result.mapError (fun (ex: exn) -> ex.Message) reply)
+
 let private loadDocs () : Step<Msg, RemoteEffect<Msg>> list = [
     Do(
         RemoteEffect.call
             "IPlatformKnowledgeApi.ListPlatformDocuments"
             platformKnowledgeApi.ListPlatformDocuments
             ()
-            (Result.mapError _.Message >> DocsLoaded)
+            docsAnswer
     )
 ]
 
@@ -100,21 +116,44 @@ let private delete (docId: string) : Step<Msg, RemoteEffect<Msg>> list = [
     )
 ]
 
-let init () : Model * Step<Msg, RemoteEffect<Msg>> list =
+/// Read the library at once, unless the module's context says the
+/// deployment serves none.
+let init (ctx: ClientModuleContext) : Model * Step<Msg, RemoteEffect<Msg>> list =
+    let library = ClientModuleContext.serves (nameof IPlatformKnowledgeApi) ctx
+
     let model = {
-        Documents = Remote.Loading
+        Documents =
+            if library = ApiServed.NotServed then
+                Remote.NotAsked
+            else
+                Remote.Loading
         Uploading = false
         UploadError = None
         DeleteError = Map.empty
+        Library = library
     }
 
-    (model, loadDocs ())
+    if library = ApiServed.NotServed then
+        model, []
+    else
+        model, loadDocs ()
 
 // ─── Update ──────────────────────────────────────────────────────────
 
 /// The transitions, with their remote calls as values.
 let update (msg: Msg) (model: Model) : Model * Step<Msg, RemoteEffect<Msg>> list =
     match msg with
+    // A deployment with no platform library is asked nothing.
+    | RefreshDocs when model.Library = ApiServed.NotServed -> model, []
+
+    | LibraryNotServed ->
+        {
+            model with
+                Library = ApiServed.NotServed
+                Documents = Remote.NotAsked
+        },
+        []
+
     | RefreshDocs ->
         {
             model with
@@ -282,32 +321,44 @@ let private documentsPanel (msgs: KnowledgeAdminMessages) (model: Model) (dispat
 
     Html.div [ prop.className "flex flex-col gap-3"; prop.children [ headerRow; listBody ] ]
 
-/// Hosts the admin body inside a React component so the panel can
-/// subscribe to the platform-wide `DataRefreshed("PlatformKnowledgeBase",
-/// _)` fan-out. Without this, an admin watching the list in one tab
-/// wouldn't see another admin's upload / delete / promote until they
-/// clicked Refresh. The publisher (the admin doing the action) reloads
-/// the list locally via `loadDocs ()` in `step`; this subscription
-/// covers the cross-session case.
-[<ReactComponent>]
-let private AdminPanel (msgs: KnowledgeAdminMessages) (model: Model) (dispatch: Msg -> unit) =
-
-    React.useEffectOnce (fun () ->
-        let dispose =
-            NotificationClient.subscribe (fun envelope ->
-                match envelope.Notification with
-                | Notification.DataRefreshed("PlatformKnowledgeBase", _) -> dispatch RefreshDocs
-                | _ -> ())
-
-        FsReact.createDisposable (fun () -> dispose ()))
-
+/// The admin body: the upload panel over the document list.
+let private adminPanel (msgs: KnowledgeAdminMessages) (model: Model) (dispatch: Msg -> unit) =
     Html.div [
         prop.className "p-4 flex flex-col gap-4 h-full overflow-y-auto"
         prop.children [ uploadPanel msgs model dispatch; documentsPanel msgs model dispatch ]
     ]
 
+/// The platform-wide `DataRefreshed("PlatformKnowledgeBase", _)` fan-out:
+/// another admin's upload, delete or promote, in any session, re-reads the
+/// list. The admin who acts reloads locally (`loadDocs ()` in `update`);
+/// this covers the cross-session case.
+let private libraryRefreshed: Subscription<Msg> =
+    NotificationClient.listen "platform-knowledge-admin.library-refreshed" (fun envelope ->
+        match envelope.Notification with
+        | Notification.DataRefreshed("PlatformKnowledgeBase", _) -> Some RefreshDocs
+        | _ -> None)
+
+/// What the module listens to: the library refresh, while the module is
+/// open, unless the deployment serves no library.
+let internal resources (model: Model) : Map<ResourceKey, Subscription<Msg>> =
+    if model.Library = ApiServed.NotServed then
+        Map.empty
+    else
+        Map.ofList [ ResourceKey.constant "library-refreshed", libraryRefreshed ]
+
 let private view (model: Model) (ctx: RenderContext<Msg>) : PageContent =
-    PageContent.SplitPanel(AdminPanel ctx.Messages.KnowledgeBase.Admin model ctx.Dispatch, Html.none)
+    match model.Library with
+    | ApiServed.NotServed ->
+        PageContent.SplitPanel(
+            Html.div [
+                prop.className "p-4"
+                prop.children [ StateViews.noData ctx.Messages.KnowledgeBase.PlatformLibrary.NotServed ]
+            ],
+            Html.none
+        )
+    | ApiServed.Served
+    | ApiServed.NotKnown ->
+        PageContent.SplitPanel(adminPanel ctx.Messages.KnowledgeBase.Admin model ctx.Dispatch, Html.none)
 
 // ─── Module registration ─────────────────────────────────────────────
 
@@ -338,8 +389,8 @@ let builtIn: BuiltIn<Model, Msg> = {
     NavRole = Some ToolUp.Platform.NavRole.PlatformAdminOnly
     Area = Product
     Visibility = ToolUp.Platform.Visibility.visibleToAuthenticated
-    Init = fun _ -> init ()
+    Init = init
     Update = update
     View = BuiltInView.Page view
-    Extend = id
+    Extend = ClientModule.withResources resources
 }

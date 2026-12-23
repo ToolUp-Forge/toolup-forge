@@ -1,5 +1,7 @@
 # Migration — Phase 225: Team-create integrity hardening
 
+> **Valid as of SDK 0.7.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changed**
 
 1. **`ITeamStore` gains `DeleteTeam`.** A new abstract member:

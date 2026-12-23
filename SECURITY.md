@@ -159,10 +159,12 @@ constructed. The guard is deliberately narrow:
   startup token prefetch resolved.
 
 **No-op by default.** Under `NoSecurityHardening` (the default HTTP
-posture) the `/api/csrf-token` route is not mounted, the client token
-cache stays empty, and the guard adds nothing — a stock deployment is
-behaviourally unchanged (Guiding Principle 13: zero footprint on the
-default).
+posture) `GET /api/csrf-token` answers `204 No Content`: no token, no
+`XSRF-TOKEN` cookie. The guard reads that as "tokens are not in use
+here", so it adds no header and logs no warning (Guiding Principle 13:
+the default checks nothing). The answer grants nothing: `CsrfMiddleware`
+decides from the server's own posture, so on a hardened deployment a
+call without a valid token is refused whatever the client was told.
 
 **Threat model.** This defends against cross-origin request forgery: a
 victim's session cookie rides along automatically on a forged

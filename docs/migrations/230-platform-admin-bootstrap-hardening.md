@@ -1,5 +1,7 @@
 # Migration — Phase 230: Platform-admin bootstrap hardening
 
+> **Valid as of SDK 0.7.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changed**
 
 `ServerConfig.AutoBootstrapDevAdmin = Some uid` (a dev-convenience that

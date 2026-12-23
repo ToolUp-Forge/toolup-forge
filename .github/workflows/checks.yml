@@ -77,8 +77,10 @@
 #
 # ─── Authentication ──────────────────────────────────────────────────
 #
-# No write scope at the workflow level. `contents: read` for checkout;
-# `pull-requests: read` is reserved for future enhancements (e.g. posting
+# No write scope at the workflow level. `contents: read` for checkout,
+# `actions: read` so `gate-check` can inspect prior `checks.yml` runs on
+# `push` to `main` (once-per-landing tree matching), and
+# `pull-requests: read` reserved for future enhancements (e.g. posting
 # check-run summaries). The one exception is the scheduled `coverage-map`
 # job, which takes `contents: write` for itself to commit the map, runs
 # no code from the tree, and never runs on a push, a pull request or a
@@ -131,10 +133,160 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
   pull-requests: read
 
 jobs:
+  # ─── Once per landing: skip duplicate push-to-main runs ─────────────
+  #
+  # A branch gated via `workflow_dispatch` (or `pull_request`) often lands
+  # on `main` with the exact same git tree (`HEAD^{tree}`): running all
+  # sixteen jobs again on the `push` to `main` burns runner minutes over
+  # bytes that just passed. On `push` to `refs/heads/main`, this job
+  # computes `HEAD^{tree}`, searches recent completed green `checks.yml`
+  # runs on non-`main` branches for a matching tree OID whose required
+  # gating jobs all ran and concluded `success` (never `skipped`), and
+  # emits `skip=true` when found.
+  #
+  # Fail-closed on every other path: non-push events (`pull_request`,
+  # `workflow_dispatch`, `schedule`), unmatched trees, partial/skipped
+  # prior runs, and API errors all emit `skip=false` so the full suite
+  # runs.
+  gate-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+      covered_by_run: ${{ steps.check.outputs.covered_by_run }}
+      covered_by_url: ${{ steps.check.outputs.covered_by_url }}
+    steps:
+      - name: Checkout commit (push to main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - name: Check whether a green branch run already covered this tree
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref }}
+          HEAD_SHA: ${{ github.sha }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          emit() {
+            echo "skip=$1" >> "$GITHUB_OUTPUT"
+            echo "covered_by_run=$2" >> "$GITHUB_OUTPUT"
+            echo "covered_by_url=$3" >> "$GITHUB_OUTPUT"
+          }
+
+          if [ "${EVENT_NAME}" != "push" ] || [ "${REF_NAME}" != "refs/heads/main" ]; then
+            echo "Event '${EVENT_NAME}' on '${REF_NAME}': running all jobs."
+            emit "false" "" ""
+            exit 0
+          fi
+
+          TREE_SHA=$(git rev-parse 'HEAD^{tree}')
+          echo "Inspecting push to main: commit=${HEAD_SHA}, tree=${TREE_SHA}"
+
+          set +e
+          runs_json=$(gh api "repos/${REPO}/actions/workflows/checks.yml/runs?status=success&per_page=30" 2>&1)
+          api_rc=$?
+          set -e
+          if [ "${api_rc}" -ne 0 ]; then
+            echo "::warning::Could not query prior checks.yml runs (rc=${api_rc}); failing closed and running all jobs."
+            emit "false" "" ""
+            exit 0
+          fi
+
+          # Candidate green branch runs (exclude self and main runs so a
+          # skipped main push can never chain-authorize another skip).
+          candidates=$(printf '%s' "${runs_json}" | jq -r --arg cur "${CURRENT_RUN_ID}" '
+            .workflow_runs[]
+            | select((.id | tostring) != $cur)
+            | select(.conclusion == "success")
+            | select(.head_branch != "main")
+            | [.id, .head_sha, .head_branch, .html_url] | @tsv
+          ')
+
+          # A matrix job reports one name per leg. `Gate --check` holds the
+          # `verify-platform` legs here to the shards the gate manifest declares.
+          required_jobs='["spdx-headers","fantomas","fable-wire-smoke","ai-wire-conformance","verify-platform (1)","verify-platform (2)","verify-platform (3)","verify-packs","verify-samples","verify-cobuild","verify-all","cloud-parity","fable-tier","doc-snippets","source-citations","templates","browser-smoke"]'
+
+          matched_id=""
+          matched_url=""
+          matched_branch=""
+          matched_sha=""
+
+          while IFS=$'\t' read -r cand_id cand_sha cand_branch cand_url; do
+            [ -z "${cand_id}" ] && continue
+
+            if [ "${cand_sha}" = "${HEAD_SHA}" ]; then
+              cand_tree="${TREE_SHA}"
+            else
+              set +e
+              cand_tree=$(gh api "repos/${REPO}/git/commits/${cand_sha}" --jq '.tree.sha' 2>/dev/null)
+              commit_rc=$?
+              set -e
+              if [ "${commit_rc}" -ne 0 ] || [ -z "${cand_tree}" ]; then
+                continue
+              fi
+            fi
+
+            if [ "${cand_tree}" != "${TREE_SHA}" ]; then
+              continue
+            fi
+
+            set +e
+            jobs_json=$(gh api "repos/${REPO}/actions/runs/${cand_id}/jobs?per_page=100" 2>/dev/null)
+            jobs_rc=$?
+            set -e
+            if [ "${jobs_rc}" -ne 0 ]; then
+              continue
+            fi
+
+            # Every required gating job in the candidate run must have
+            # actually executed and concluded success (never skipped).
+            all_covered=$(printf '%s' "${jobs_json}" | jq -r --argjson req "${required_jobs}" '
+              (.jobs | map({(.name): .conclusion}) | add // {}) as $m
+              | ($req | all(. as $j | $m[$j] == "success"))
+            ')
+
+            if [ "${all_covered}" = "true" ]; then
+              matched_id="${cand_id}"
+              matched_url="${cand_url}"
+              matched_branch="${cand_branch}"
+              matched_sha="${cand_sha}"
+              break
+            fi
+          done <<< "${candidates}"
+
+          if [ -n "${matched_id}" ]; then
+            echo "Tree ${TREE_SHA} already covered by green branch run ${matched_id} (${matched_branch} @ ${matched_sha}): skipping duplicate main jobs."
+            {
+              echo "### Once-per-landing tree match"
+              echo "- Tree OID: \`${TREE_SHA}\`"
+              echo "- Covered by green branch run: [#${matched_id}](${matched_url}) (\`${matched_branch}\` @ \`${matched_sha}\`)"
+              echo "- Decision: skipping duplicate jobs on this \`push\` to \`main\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            emit "true" "${matched_id}" "${matched_url}"
+          else
+            echo "No green branch run covered tree ${TREE_SHA}: running all jobs."
+            {
+              echo "### Once-per-landing tree match"
+              echo "- Tree OID: \`${TREE_SHA}\`"
+              echo "- Decision: no prior green branch run covered this exact tree; running all jobs."
+            } >> "$GITHUB_STEP_SUMMARY"
+            emit "false" "" ""
+          fi
+
   spdx-headers:
+    needs: gate-check
+    if: needs.gate-check.outputs.skip != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -155,6 +307,8 @@ jobs:
         run: dotnet run --project Build.fsproj -- AddHeaders --check
 
   fantomas:
+    needs: gate-check
+    if: needs.gate-check.outputs.skip != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -231,6 +385,8 @@ jobs:
   # that builds clean on .NET but fails Fable would be broken-on-arrival for
   # the whole point of the package, so the Fable host gets its own gate.
   fable-wire-smoke:
+    needs: gate-check
+    if: needs.gate-check.outputs.skip != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -255,11 +411,11 @@ jobs:
       # "fable-wire-smoke"`): the .NET pack, then its Fable twin under
       # node:test with its TAP count read. `Gate --run` builds what the
       # row names and applies the row's floor.
-      - name: Run the WireTests row (.NET host)
-        run: dotnet run --project Build.fsproj -- Gate --run WireTests
+      - name: Run the AI.Wire row (.NET host)
+        run: dotnet run --project Build.fsproj -- Gate --run AI.Wire
 
-      - name: Run the WireFable row (browser host under node:test)
-        run: dotnet run --project Build.fsproj -- Gate --run WireFable
+      - name: Run the AI.Wire.Fable row (browser host under node:test)
+        run: dotnet run --project Build.fsproj -- Gate --run AI.Wire.Fable
 
   # The portability CONFORMANCE gate. Where
   # fable-wire-smoke proves the wire layer compiles + round-trips on each
@@ -271,6 +427,8 @@ jobs:
   # must pass — a single host proves nothing about portability. See
   # src/ToolUp.AI.Wire.Conformance/PORTABILITY.md.
   ai-wire-conformance:
+    needs: gate-check
+    if: needs.gate-check.outputs.skip != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -293,11 +451,11 @@ jobs:
 
       # The two rows of the gate manifest this job runs (`Where = Ci
       # "ai-wire-conformance"`): the same corpus on each host.
-      - name: Run the WireConformance row (.NET host)
-        run: dotnet run --project Build.fsproj -- Gate --run WireConformance
+      - name: Run the AI.Wire.Conformance row (.NET host)
+        run: dotnet run --project Build.fsproj -- Gate --run AI.Wire.Conformance
 
-      - name: Run the WireConformanceFable row (browser host under node:test)
-        run: dotnet run --project Build.fsproj -- Gate --run WireConformanceFable
+      - name: Run the AI.Wire.Conformance.Fable row (browser host under node:test)
+        run: dotnet run --project Build.fsproj -- Gate --run AI.Wire.Conformance.Fable
 
   # ─── The repo's two real test gates ────────────────────────────────
   #
@@ -367,23 +525,29 @@ jobs:
   # must fail loudly rather than burn the 6-hour default, which is
   # exactly how (1) was caught.
   #
-  # The limit is 90 minutes outside the weekly schedule. Measured over
-  # the 111 green jobs from 2026-11-25 to 2026-12-06: median 50 minutes,
-  # 95th percentile 58, longest 59.8, and the times fall in two bands by
-  # runner speed (about 37-50 and 55-60; the solution build alone is 8
-  # to 14 minutes). Three more jobs were killed at the old 60-minute
-  # limit with every pack green so far, the run reading red for no
-  # defect. 90 leaves 30 minutes over the slowest green job, for the
-  # suite's growth and a slow runner, and a hang still fails in an
-  # hour and a half. Splitting the job instead was weighed and not
-  # taken: its build-heavy legs are `Samples` (median 12.8 minutes,
-  # longest 16.8) and `FuaranCoBuild` (5.9, 7.5), a second job would
-  # pay its own checkout, restore and build of what they reference,
-  # and `VerifyAll` has no way to leave a `Local` row to another job.
+  # ── Parallel VerifyAll split ────────────────────────────────────────
   #
-  # ── The CloudParity emulator legs are NOT armed IN THIS JOB ─────────
+  # The monolithic `verify-all` job grew to a 54-minute median and 66.3-minute
+  # 95th percentile (non-schedule, 2026-12-12 to 2026-12-20), with three runs
+  # killed even at the 90-minute timeout (`Samples` ~15.6m, `Platform` ~14.5m,
+  # `FuaranPublishedConsumerBuild` ~7.3m, `ClientTier` ~5.0m, plus a 14.1m
+  # solution build on a slow runner).
   #
-  # `CloudParity` is one of the fourteen packs below, so it RUNS here on
+  # `VerifyAll --subset <name>` partitions the `Local` full-lane rows across
+  # four parallel jobs derived from `GateManifest.verifyAllSubsetJobs`:
+  #   - `verify-platform` (`platform`): `Platform` pack, one matrix leg per shard
+  #                                 (+ weekly coverage map)
+  #   - `verify-packs`    (`packs`):    the remaining 49 packs and 11 fast legs
+  #   - `verify-samples`  (`samples`):  `Samples` (no solution build needed)
+  #   - `verify-cobuild`  (`cobuild`):  `ClientTier` and `FuaranPublishedConsumerBuild`
+  #
+  # `verify-all` aggregates the four jobs under the single required status
+  # check name on `main`. Each subset job enforces its own rendered
+  # `EXPECTED_PACKS` floor (`dotnet run -- Gate --render`).
+  #
+  # ── The Cloud.Parity emulator legs are NOT armed IN THESE JOBS ───────
+  #
+  # `Cloud.Parity` is one of the fourteen packs below, so it RUNS here on
   # every push — but all nine of its emulator legs (3 seams x 3 clouds)
   # report `pending` in THIS job, because none of the `TOOLUP_PARITY_*`
   # variables is set here and no emulator is booted. Only its 7 always-on
@@ -432,10 +596,22 @@ jobs:
   # is the GCP checksum limit above, now understood and scoped to one leg.
   #
   # Do not arm a leg while it has a red case.
-  verify-all:
+  verify-platform:
+    needs: gate-check
+    if: needs.gate-check.outputs.skip != 'true'
     runs-on: ubuntu-latest
-    # The scheduled run records the coverage map before the suite.
-    timeout-minutes: ${{ github.event_name == 'schedule' && 210 || 90 }}
+    # One leg per shard of the Platform pack, RENDERED from the gate manifest
+    # (`GateManifest.shardedRows`) by `Gate --render`; `Gate --check` refuses a
+    # drift. Every process of a run divides the pack's lists the same way and
+    # refuses a division that leaves a list out or holds one twice, and
+    # `VerifyAll` refuses a leg that is not a shard of the manifest's count. A
+    # red leg does not cancel the others: each reports its own lists.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    # The scheduled run's first leg records the coverage map before the suite.
+    timeout-minutes: ${{ github.event_name == 'schedule' && 180 || 60 }}
     steps:
       - uses: actions/checkout@v6
 
@@ -693,15 +869,16 @@ jobs:
       # record the sources it executed (docs/platform/testing-conventions.md,
       # "The coverage map"). Before the suite, because the target refuses a
       # tree with tracked changes and the map names the commit it recorded.
+      # One leg records it: the map covers every list, whichever shard runs it.
       - name: Record the coverage map (schedule only)
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' && matrix.shard == 1
         env:
           MSBUILDDISABLENODEREUSE: "1"
           TOOLUP_MODEL_EXECUTION_CORPUS: ${{ github.workspace }}/.model-execution-corpus/wire-fixtures
         run: dotnet run --project Build.fsproj -- Coverage --jobs 2
 
       - name: Upload the coverage map (schedule only)
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' && matrix.shard == 1
         uses: actions/upload-artifact@v4
         with:
           name: test-coverage-map
@@ -716,41 +893,22 @@ jobs:
       # lost its pack list, which is indistinguishable from a real pass
       # unless the summary block is read. So: the summary must exist, it
       # must list at least every pack we expect, and none may be FAIL.
-      - name: Run every Expecto pack (VerifyAll)
+      - name: Run one shard of the Platform pack (VerifyAll --subset platform)
         env:
           # RENDERED from the gate manifest (`GateManifest.rows` in
           # GateManifest.fs): the count of rows whose `Where` carries
-          # `Ci "verify-all"`, i.e. every pack and leg `VerifyAll` runs here
-          # in the full lane. `dotnet run -- Gate --check` refuses a drift
-          # between this number and the manifest, and `Gate --render`
-          # rewrites it; a new row moves it without a hand count.
-          EXPECTED_PACKS: 61
+          # `Ci "verify-platform"`. `dotnet run -- Gate --check` refuses a
+          # drift between this number and the manifest, and `Gate --render`
+          # rewrites it.
+          EXPECTED_PACKS: 1
           # Part of the memory-headroom block above. VerifyAll builds
-          # ONCE and then launches each pack's built dll directly, so
-          # the per-pack inner builds this originally guarded
-          # against are gone; the single up-front build still spawns
-          # reusable MSBuild workers that would otherwise sit idle holding
-          # fsc compile state while the test hosts run. With node reuse
-          # off they exit when that build completes.
+          # ONCE and then launches each pack's built dll directly; with node
+          # reuse off, MSBuild workers exit when that build completes.
           MSBUILDDISABLENODEREUSE: "1"
-          # Named explicitly rather than left to the harness's own
-          # search: on a runner the search would work, but a wrong
-          # answer here should be a configuration error with a name on
-          # it, not a corpus quietly discovered somewhere unexpected.
           TOOLUP_MODEL_EXECUTION_CORPUS: ${{ github.workspace }}/.model-execution-corpus/wire-fixtures
-          # The 2026-08-19 exit-143 hunt is CLOSED — root cause was
-          # HNSW.Net's construction distance cache allocating ~4 GB per
-          # graph build at its default size (fixed at the call site in
-          # ToolUp.VectorStores.Hnsw; peak job memory measured 3.0 GB
-          # after vs 15.8 GB + runner kill before). If a kill of that
-          # shape ever recurs, the diagnostics that solved it are one
-          # env line away: set `TOOLUP_TEST_ARGS: "--debug"` here so
-          # Expecto names each test as it starts, and re-add a
-          # `free -m` sampler loop around the run — see the commit
-          # history of this block for the exact shape.
         run: |
           set -euo pipefail
-          dotnet run --project Build.fsproj -- VerifyAll 2>&1 | tee verifyall.log
+          dotnet run --project Build.fsproj -- VerifyAll --subset platform --shard ${{ matrix.shard }}/${{ strategy.job-total }} 2>&1 | tee verifyall.log
 
           summary=$(awk '/VerifyAll summary:/{seen=1} seen' verifyall.log)
           if [ -z "${summary}" ]; then
@@ -760,20 +918,274 @@ jobs:
 
           passed=$(printf '%s\n' "${summary}" | grep -c 'PASS' || true)
           failed=$(printf '%s\n' "${summary}" | grep -c 'FAIL' || true)
-          echo "VerifyAll summary: ${passed} pack(s) PASS, ${failed} pack(s) FAIL."
+          echo "VerifyAll (platform, shard ${{ matrix.shard }}) summary: ${passed} pack(s) PASS, ${failed} pack(s) FAIL."
 
           if [ "${failed}" -ne 0 ]; then
             echo "::error::${failed} Expecto pack(s) failed."
             exit 1
           fi
           if [ "${passed}" -lt "${EXPECTED_PACKS}" ]; then
-            echo "::error::Only ${passed} pack(s) ran; expected at least ${EXPECTED_PACKS}. A short run means the pack list shrank or VerifyAll no-opped, not that the suite got faster. Check GateManifest.rows in GateManifest.fs before lowering EXPECTED_PACKS; `dotnet run -- Gate --render` writes the manifest's count."
+            echo "::error::Only ${passed} pack(s) ran; expected at least ${EXPECTED_PACKS}. Check GateManifest.rows in GateManifest.fs before lowering EXPECTED_PACKS; \`dotnet run -- Gate --render\` writes the manifest's count."
             exit 1
           fi
 
+  verify-packs:
+    needs: gate-check
+    if: needs.gate-check.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('Directory.Packages.props', 'global.json', '**/*.fsproj') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+
+      - name: Create empty local-feed dir (CI workaround)
+        run: mkdir -p ../../local-nuget-feed
+
+      - name: Pre-pull the container-scheduler test image
+        run: docker pull alpine:latest
+
+      - name: Check the conformance-corpus configuration is present
+        env:
+          CORPUS_REPO: ${{ vars.MODEL_EXECUTION_SPEC_REPO }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CORPUS_REPO}" ]; then
+            echo "::error::Repository variable MODEL_EXECUTION_SPEC_REPO is unset. It must hold the owner/name of the model-execution conformance corpus repository."
+            echo "::error::The model-execution conformance family cannot run without its corpus, and a conformance run without its corpus certifies nothing."
+            exit 1
+          fi
+
+      - name: Check out the model-execution conformance corpus
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ vars.MODEL_EXECUTION_SPEC_REPO }}
+          ref: de98eb837954e8cf6068b2bf541e893d10d222b8
+          path: .model-execution-corpus
+          persist-credentials: false
+
+      - name: Check out the App-composition wire specification at the pin
+        uses: actions/checkout@v6
+        with:
+          repository: Fuaran-Build/fuaran-app-composition-specification
+          ref: 110bd1cb757f5334eb508e986898d6b4e976d046
+          path: fuaran-app-composition-specification
+          persist-credentials: false
+
+      - name: Build the solution
+        run: dotnet build ToolUp.Forge.sln --nologo
+
+      - name: Release build-server memory before the tests
+        run: |
+          free -m
+          dotnet build-server shutdown
+          free -m
+
+      - name: Run the remaining packs and fast legs (VerifyAll --subset packs)
+        env:
+          # RENDERED from the gate manifest (`GateManifest.rows` in
+          # GateManifest.fs): the count of rows whose `Where` carries
+          # `Ci "verify-packs"`. `dotnet run -- Gate --check` refuses drift.
+          EXPECTED_PACKS: 77
+          MSBUILDDISABLENODEREUSE: "1"
+          TOOLUP_MODEL_EXECUTION_CORPUS: ${{ github.workspace }}/.model-execution-corpus/wire-fixtures
+        run: |
+          set -euo pipefail
+          dotnet run --project Build.fsproj -- VerifyAll --subset packs 2>&1 | tee verifyall.log
+
+          summary=$(awk '/VerifyAll summary:/{seen=1} seen' verifyall.log)
+          if [ -z "${summary}" ]; then
+            echo "::error::VerifyAll printed no summary block — the target did not run any pack."
+            exit 1
+          fi
+
+          passed=$(printf '%s\n' "${summary}" | grep -c 'PASS' || true)
+          failed=$(printf '%s\n' "${summary}" | grep -c 'FAIL' || true)
+          echo "VerifyAll (packs) summary: ${passed} pack(s) PASS, ${failed} pack(s) FAIL."
+
+          if [ "${failed}" -ne 0 ]; then
+            echo "::error::${failed} Expecto pack(s) failed."
+            exit 1
+          fi
+          if [ "${passed}" -lt "${EXPECTED_PACKS}" ]; then
+            echo "::error::Only ${passed} pack(s) ran; expected at least ${EXPECTED_PACKS}. Check GateManifest.rows in GateManifest.fs before lowering EXPECTED_PACKS; \`dotnet run -- Gate --render\` writes the manifest's count."
+            exit 1
+          fi
+
+  verify-samples:
+    needs: gate-check
+    if: needs.gate-check.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('Directory.Packages.props', 'global.json', '**/*.fsproj') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+
+      - name: Create empty local-feed dir (CI workaround)
+        run: mkdir -p ../../local-nuget-feed
+
+      - name: Run the Samples leg (VerifyAll --subset samples)
+        env:
+          # RENDERED from the gate manifest (`GateManifest.rows` in
+          # GateManifest.fs): the count of rows whose `Where` carries
+          # `Ci "verify-samples"`. `dotnet run -- Gate --check` refuses drift.
+          EXPECTED_PACKS: 1
+          MSBUILDDISABLENODEREUSE: "1"
+        run: |
+          set -euo pipefail
+          dotnet run --project Build.fsproj -- VerifyAll --subset samples 2>&1 | tee verifyall.log
+
+          summary=$(awk '/VerifyAll summary:/{seen=1} seen' verifyall.log)
+          if [ -z "${summary}" ]; then
+            echo "::error::VerifyAll printed no summary block — the target did not run any row."
+            exit 1
+          fi
+
+          passed=$(printf '%s\n' "${summary}" | grep -c 'PASS' || true)
+          failed=$(printf '%s\n' "${summary}" | grep -c 'FAIL' || true)
+          echo "VerifyAll (samples) summary: ${passed} row(s) PASS, ${failed} row(s) FAIL."
+
+          if [ "${failed}" -ne 0 ]; then
+            echo "::error::${failed} VerifyAll row(s) failed."
+            exit 1
+          fi
+          if [ "${passed}" -lt "${EXPECTED_PACKS}" ]; then
+            echo "::error::Only ${passed} row(s) ran; expected at least ${EXPECTED_PACKS}. Check GateManifest.rows in GateManifest.fs before lowering EXPECTED_PACKS; \`dotnet run -- Gate --render\` writes the manifest's count."
+            exit 1
+          fi
+
+  verify-cobuild:
+    needs: gate-check
+    if: needs.gate-check.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: src/ToolUp.AI.Client.Tests/package-lock.json
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('Directory.Packages.props', 'global.json', '**/*.fsproj') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+
+      - name: Create empty local-feed dir (CI workaround)
+        run: mkdir -p ../../local-nuget-feed
+
+      - name: Run the co-build and client-tier legs (VerifyAll --subset cobuild)
+        env:
+          # RENDERED from the gate manifest (`GateManifest.rows` in
+          # GateManifest.fs): the count of rows whose `Where` carries
+          # `Ci "verify-cobuild"`. `dotnet run -- Gate --check` refuses drift.
+          EXPECTED_PACKS: 2
+          MSBUILDDISABLENODEREUSE: "1"
+        run: |
+          set -euo pipefail
+          dotnet run --project Build.fsproj -- VerifyAll --subset cobuild 2>&1 | tee verifyall.log
+
+          summary=$(awk '/VerifyAll summary:/{seen=1} seen' verifyall.log)
+          if [ -z "${summary}" ]; then
+            echo "::error::VerifyAll printed no summary block — the target did not run any row."
+            exit 1
+          fi
+
+          passed=$(printf '%s\n' "${summary}" | grep -c 'PASS' || true)
+          failed=$(printf '%s\n' "${summary}" | grep -c 'FAIL' || true)
+          echo "VerifyAll (cobuild) summary: ${passed} row(s) PASS, ${failed} row(s) FAIL."
+
+          if [ "${failed}" -ne 0 ]; then
+            echo "::error::${failed} VerifyAll row(s) failed."
+            exit 1
+          fi
+          if [ "${passed}" -lt "${EXPECTED_PACKS}" ]; then
+            echo "::error::Only ${passed} row(s) ran; expected at least ${EXPECTED_PACKS}. Check GateManifest.rows in GateManifest.fs before lowering EXPECTED_PACKS; \`dotnet run -- Gate --render\` writes the manifest's count."
+            exit 1
+          fi
+
+  # ─── Required-check aggregator over the parallel VerifyAll jobs ─────
+  #
+  # Keeps the single `verify-all` required status check on `main` while the
+  # four subset jobs run in parallel. Passes when `gate-check` skipped a
+  # push whose tree a green branch run already covered, or when all four
+  # subset jobs succeeded; fails naming any non-success subset job.
+  verify-all:
+    needs: [gate-check, verify-platform, verify-packs, verify-samples, verify-cobuild]
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Aggregate parallel VerifyAll verdicts
+        env:
+          SKIP: ${{ needs.gate-check.outputs.skip }}
+          COVERED_RUN: ${{ needs.gate-check.outputs.covered_by_run }}
+          R_PLATFORM: ${{ needs.verify-platform.result }}
+          R_PACKS: ${{ needs.verify-packs.result }}
+          R_SAMPLES: ${{ needs.verify-samples.result }}
+          R_COBUILD: ${{ needs.verify-cobuild.result }}
+        run: |
+          set -euo pipefail
+          if [ "${SKIP}" = "true" ]; then
+            echo "Tree already covered by green branch run #${COVERED_RUN}; verify-all passes without re-running."
+            exit 0
+          fi
+
+          failed=0
+          for pair in "verify-platform:${R_PLATFORM}" "verify-packs:${R_PACKS}" "verify-samples:${R_SAMPLES}" "verify-cobuild:${R_COBUILD}"; do
+            name="${pair%%:*}"
+            res="${pair#*:}"
+            echo "  ${name}: ${res}"
+            if [ "${res}" != "success" ]; then
+              echo "::error::${name} did not succeed (result=${res})."
+              failed=1
+            fi
+          done
+
+          exit "${failed}"
+
   # ─── The coverage map's commit (schedule only) ───────────────────────
   #
-  # Commits the map `verify-all` recorded, when it moved. It runs whatever
+  # Commits the map `verify-platform` recorded, when it moved. It runs whatever
   # the suite's verdict, because the map records what each list executed,
   # failed or not, and a red suite is reported by its own job. The only
   # job with write scope; it runs no code from the tree. A push rejected
@@ -782,7 +1194,7 @@ jobs:
   # its bound.
   coverage-map:
     if: github.event_name == 'schedule' && !cancelled()
-    needs: verify-all
+    needs: verify-platform
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -812,7 +1224,7 @@ jobs:
 
   # ─── The armed cloud-parity leg ─────────────────────────────────────
   #
-  # Runs the `CloudParity` pack with the **Azurite** leg armed, so the
+  # Runs the `Cloud.Parity` pack with the **Azurite** leg armed, so the
   # `IBlobStorage` and `IAuditSink` contract packs actually execute
   # against a real Azure Blob implementation on every push. Until now
   # every leg of the cloud-parity matrix was permanently `pending` in CI and
@@ -834,7 +1246,7 @@ jobs:
   #      That is the exact "3-pending is the failed-arming signature, not
   #      a pass" trap `compose.parity.yml` and the matrix's own doc both
   #      warn about, and it is why the run below asserts a case FLOOR —
-  #      the same shape as `EXPECTED_PACKS` above and `VerifyFable`'s TAP
+  #      the same shape as `EXPECTED_PACKS` above and `VerifyClientTier`'s TAP
   #      floor. Neither existing test gate is allowed to pass vacuously;
   #      this one should not be either.
   #   2. **`verify-all` has a documented memory-kill history** (the
@@ -847,10 +1259,12 @@ jobs:
   #
   # It builds ONE project rather than the solution (~1 min vs ~7), since
   # the pack's dependency closure is Core plus the nine companions it
-  # binds. `CloudParity` still runs inside `verify-all` too, unarmed, so
+  # binds. `Cloud.Parity` still runs inside `verify-all` too, unarmed, so
   # its always-on cases keep gating there and this job's failure modes
   # stay disjoint from that one's.
   cloud-parity:
+    needs: gate-check
+    if: needs.gate-check.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -882,7 +1296,7 @@ jobs:
       - name: Boot Azurite
         run: docker compose -f compose.parity.yml up -d --wait azurite
 
-      - name: Build the CloudParity pack
+      - name: Build the Cloud.Parity pack
         run: dotnet build src/ToolUp.Cloud.Parity.Tests/ToolUp.Cloud.Parity.Tests.fsproj -c Debug
 
       # Invoke the built dll directly, per the finding that
@@ -936,11 +1350,13 @@ jobs:
   # under .NET reflection.
   #
   # One command, shared with developers verbatim:
-  # `dotnet run --project Build.fsproj -- VerifyFable`. That target owns
+  # `dotnet run --project Build.fsproj -- VerifyClientTier`. That target owns
   # the tool restore, `npm ci`, the Fable compile and the run, AND
   # asserts the TAP pass/fail counts — `node --test` exits 0 when it
   # matched no tests, so the counts, not the exit status, are the gate.
   fable-tier:
+    needs: gate-check
+    if: needs.gate-check.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -972,8 +1388,8 @@ jobs:
       - name: Create empty local-feed dir (CI workaround)
         run: mkdir -p ../../local-nuget-feed
 
-      - name: Run the Fable-tier node:test harness (VerifyFable)
-        run: dotnet run --project Build.fsproj -- VerifyFable
+      - name: Run the Fable-tier node:test harness (VerifyClientTier)
+        run: dotnet run --project Build.fsproj -- VerifyClientTier
 
   # ─── The docs gate ─────────────────────────────────────────────────
   #
@@ -988,7 +1404,7 @@ jobs:
   #
   # `VerifyDocSnippets` owns extraction, generation, compilation and the
   # verdict, so this job and a developer necessarily run the same thing
-  # — the `VerifyFable` precedent. The scope convention, the closed set
+  # — the `VerifyClientTier` precedent. The scope convention, the closed set
   # of skip reasons, and the baseline's ratchet are documented at
   # `docs-snippets/README.md`; the design rationale is in the target's
   # own header in `Build.fs`.
@@ -1001,7 +1417,7 @@ jobs:
   #      empty corpus — a moved docs folder, a fence parser that stopped
   #      matching — which is indistinguishable from a pass. It fails
   #      below 300 extracted blocks (currently 385). Same shape as
-  #      `VerifyFable`'s TAP case floor and `verify-all`'s pack count.
+  #      `VerifyClientTier`'s TAP case floor and `verify-all`'s pack count.
   #   2. Unattributable compiler errors are a HARNESS fault, never
   #      absorbed as doc drift. If the preamble or the project
   #      references break, the target fails loudly rather than quietly
@@ -1042,6 +1458,8 @@ jobs:
   # solution: the referenced set is the SDK surface the docs actually
   # teach, not everything.
   doc-snippets:
+    needs: gate-check
+    if: needs.gate-check.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -1081,6 +1499,8 @@ jobs:
   # `api-baselines/` text, the tree's own declarations and its `open`s,
   # so it is fast and cannot be quietened by a stale `bin/`.
   source-citations:
+    needs: gate-check
+    if: needs.gate-check.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -1110,8 +1530,13 @@ jobs:
       # the `Result` of a blob `Upload` / `UploadWithETag` unless it carries
       # the `// best-effort-write: <why>` marker. The rule and how to choose:
       # docs/platform/storage-write-results.md.
-      - name: Refuse a discarded upload result (VerifyUploadResults)
-        run: dotnet run --project Build.fsproj -- VerifyUploadResults
+      - name: Refuse a discarded upload result (VerifyBlobResultsChecked)
+        run: dotnet run --project Build.fsproj -- VerifyBlobResultsChecked
+
+      # No tracked `.fs` / `.fsx` / `.fsproj` / `.props` / `.md` / `.json` file
+      # holds a raw control byte; a literal spells it as an escape.
+      - name: Refuse a raw control byte in a tracked file (VerifyRawControlBytes)
+        run: dotnet run --project Build.fsproj -- VerifyRawControlBytes
 
   # ─── The template-content gate ─────────────────────────────────────
   #
@@ -1172,6 +1597,8 @@ jobs:
   # Measured cost: ~30s warm on the dev machine, dominated by packing
   # the six packages.
   templates:
+    needs: gate-check
+    if: needs.gate-check.outputs.skip != 'true'
     runs-on: ubuntu-latest
     # VerifyTemplates bundles four template clients (a Fable transpile and a
     # Vite build each, about 2.5 min apiece on a developer machine).
@@ -1301,6 +1728,8 @@ jobs:
   #
   # This workflow gates and deploys nothing; this job adds no exception.
   browser-smoke:
+    needs: gate-check
+    if: needs.gate-check.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -1348,9 +1777,27 @@ jobs:
       # HelloWorld server build, the harness build, Playwright's Chromium
       # install and the run — one
       # invocation, so this job and a developer necessarily run the same
-      # thing (the VerifyFable precedent).
+      # thing (the VerifyClientTier precedent).
       - name: Run the browser smoke scenarios (VerifyBrowserSmoke)
-        run: dotnet run --project Build.fsproj -- VerifyBrowserSmoke
+        run: |
+          set -euo pipefail
+          set +e
+          dotnet run --project Build.fsproj -- VerifyBrowserSmoke 2>&1 | tee browser-smoke.log
+          rc=${PIPESTATUS[0]}
+          set -e
+
+          retries=$(grep -c 'PASSED ON RETRY' browser-smoke.log || true)
+          {
+            echo "### Browser smoke summary"
+            echo "- Scenario retries (passed on second attempt): ${retries}"
+            if [ "${retries}" -gt 0 ]; then
+              echo ""
+              echo "Retried scenarios:"
+              grep 'PASSED ON RETRY' browser-smoke.log | sed 's/^/- /'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          exit "${rc}"
 
       # Traces and screenshots are written on a FAILING attempt only, so
       # a green run uploads nothing. A failure here happened on a machine
@@ -1447,6 +1894,8 @@ jobs:
   # build wrote against the `client` block's bundle ceilings, with a
   # bundle-only teeth check of its own.
   perf-budget:
+    needs: gate-check
+    if: needs.gate-check.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -1504,19 +1953,24 @@ jobs:
   # lists run against a real database only when `TOOLUP_TEST_POSTGRES` holds
   # a connection string, and report one Pending case otherwise; `verify-all`
   # has no database, so this job is the only place they run. A throwaway
-  # `postgres:16` service; each pack runs its Postgres lists alone, by
-  # `--filter-test-list`.
+  # PostgreSQL 17 service (`pgvector/pgvector:pg17`); each pack runs its
+  # Postgres lists alone, by `--filter-test-list`.
   #
   # Expecto reports success when a filter matches nothing and when an arm
   # falls back to Pending, so the gate is the COUNT: each pack must pass at
   # least its floor of cases (an unarmed pack passes none), and fail or
   # error none.
   postgres-live:
+    needs: gate-check
+    if: needs.gate-check.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
+      # PostgreSQL 17 with the pgvector extension, pinned by digest as
+      # compose.parity.yml pins it: the knowledge chunk store's live list
+      # needs the extension, and the fact store's lists run on it unchanged.
       postgres:
-        image: postgres:16
+        image: pgvector/pgvector:pg17@sha256:cf134a767f474095eeba57e0117be8e568e011a63f33fbf252f14c9b760f8e6f
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -1528,6 +1982,8 @@ jobs:
           --health-retries 12
     env:
       TOOLUP_TEST_POSTGRES: Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=postgres
+      TOOLUP_PGVECTOR_CONNECTION_STRING: Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=postgres
+      TOOLUP_PG_FULLTEXT_CONNECTION_STRING: Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=postgres
     steps:
       - uses: actions/checkout@v6
 
@@ -1549,21 +2005,33 @@ jobs:
       - name: Create empty local-feed dir (CI workaround)
         run: mkdir -p ../../local-nuget-feed
 
-      - name: Build the Platform and CLI packs
+      - name: Build the packs that host the Postgres lists
         run: |
-          dotnet build src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj -c Debug
+          dotnet build src/VectorStores/ToolUp.VectorStores.Tests/ToolUp.VectorStores.Tests.fsproj -c Debug
+          dotnet build src/SparseIndices/ToolUp.SparseIndices.Tests/ToolUp.SparseIndices.Tests.fsproj -c Debug
+          dotnet build src/FactStores/ToolUp.FactStores.Tests/ToolUp.FactStores.Tests.fsproj -c Debug
           dotnet build src/ToolUp.Cli.Tests/ToolUp.Cli.Tests.fsproj -c Debug
+          dotnet build src/KnowledgeStores/Postgres.Tests/ToolUp.KnowledgeStores.Postgres.Tests.fsproj -c Debug
 
       # The built dlls are invoked directly, as `cloud-parity` does: `dotnet
       # run --project` can hang before the suite starts. Each floor is a
       # LOWER bound, so adding a case never needs an edit here.
       - name: Run the Postgres lists with the database armed
         env:
-          # Counted on 2026-12-06: the Platform pack's Postgres lists hold 109
+          # Counted on 2026-12-06: the FactStores pack's Postgres lists hold 109
           # cases (the store's contract packs and specifics, and the
           # migration's 10), the CLI pack's 3. Unarmed, each passes none.
-          PLATFORM_MIN_PASSED: 100
+          # Counted on 2026-12-16: the KnowledgeStores.Postgres pack's live list holds
+          # 67 cases (the vector store, batch write, keyword index and scored
+          # pipeline contracts, the pushdown, storage, hybrid and plan cases).
+          FACTS_MIN_PASSED: 100
           CLI_MIN_PASSED: 3
+          KNOWLEDGE_MIN_PASSED: 67
+          # Counted on 2026-12-16: the SparseIndices pack's full-text keyword
+          # index (its contracts, lifecycle and cross-index erasure) holds 53 cases
+          # armed, the VectorStores pack's pgvector store 87.
+          FULLTEXT_MIN_PASSED: 53
+          PGVECTOR_MIN_PASSED: 87
         run: |
           set -uo pipefail
           status=0
@@ -1588,7 +2056,7 @@ jobs:
             errored=$(printf '%s' "${summary}" | grep -oE '[0-9]+ errored' | grep -oE '[0-9]+')
 
             if [ "${passed}" -lt "${floor}" ]; then
-              echo "::error::The ${name} pack passed ${passed} Postgres case(s); its floor is ${floor}. The live leg did not arm (it fell back to Pending) or a list vanished: check that the service is healthy and TOOLUP_TEST_POSTGRES reached the process."
+              echo "::error::The ${name} pack passed ${passed} Postgres case(s); its floor is ${floor}. The live leg did not arm (it fell back to Pending) or a list vanished: check that the service is healthy and the job's connection variables reached the process."
               status=1
             fi
             if [ "${failed}" -ne 0 ] || [ "${errored}" -ne 0 ]; then
@@ -1597,6 +2065,9 @@ jobs:
             fi
           }
 
-          run_pack platform src/ToolUp.Platform.Tests/bin/Debug/net10.0/ToolUp.Platform.Tests.dll "PostgresFactStore (live)" "${PLATFORM_MIN_PASSED}"
+          run_pack facts src/FactStores/ToolUp.FactStores.Tests/bin/Debug/net10.0/ToolUp.FactStores.Tests.dll "PostgresFactStore (live)" "${FACTS_MIN_PASSED}"
+          run_pack fulltext src/SparseIndices/ToolUp.SparseIndices.Tests/bin/Debug/net10.0/ToolUp.SparseIndices.Tests.dll "PostgresFullTextIndex" "${FULLTEXT_MIN_PASSED}"
+          run_pack pgvector src/VectorStores/ToolUp.VectorStores.Tests/bin/Debug/net10.0/ToolUp.VectorStores.Tests.dll "PgvectorVectorStore" "${PGVECTOR_MIN_PASSED}"
           run_pack cli src/ToolUp.Cli.Tests/bin/Debug/net10.0/ToolUp.Cli.Tests.dll "the task over a composed provider (live)" "${CLI_MIN_PASSED}"
+          run_pack knowledge src/KnowledgeStores/Postgres.Tests/bin/Debug/net10.0/ToolUp.KnowledgeStores.Postgres.Tests.dll "PostgresKnowledgeChunkStore (live)" "${KNOWLEDGE_MIN_PASSED}"
           exit "${status}"

@@ -1,5 +1,7 @@
 # Phase 688 — seam-granularity authority grants
 
+> **Valid as of SDK 0.20.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes:** a component can now declare *which seams it reaches* (`IEntityStore`,
 `IAuditSink`, …), and the composition capability gate holds it to that. Before this, module
 authority was **effect-lattice-granular**: a component allowed to do effecting work at all could

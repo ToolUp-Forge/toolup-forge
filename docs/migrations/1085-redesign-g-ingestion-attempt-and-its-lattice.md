@@ -1,5 +1,7 @@
 # Phase 1085 — the ingestion attempt and its lattice
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you.** Nothing on the wire moves: `IngestionStatus`, `KnowledgeApi.UploadDocument` /
 `GetStatus`, the `"KnowledgeBase.IngestionStatus"` and `"DataManager.IngestionStatus"` notification keys and their
 payloads are byte-identical. What moves is composition: the Data Manager observer, the knowledge base's status

@@ -64,12 +64,11 @@ Generic SMTP via MailKit. Vendor-agnostic (works with Mailgun, Postmark, Amazon 
 Setup:
 
 ```bash
-TOOLUP_TRANSACTIONAL_EMAIL=smtp
 TOOLUP_SMTP_HOST=smtp.example.com
 TOOLUP_SMTP_PORT=587
 TOOLUP_SMTP_USERNAME=...
 TOOLUP_SMTP_PASSWORD=...
-TOOLUP_SMTP_FROM_EMAIL=noreply@example.com
+TOOLUP_SMTP_FROM=noreply@example.com
 TOOLUP_SMTP_FROM_NAME="My App"
 ```
 
@@ -93,6 +92,27 @@ Use when:
 - Operator has SMTP credentials to a mail relay.
 - Lowest-friction setup; works with any SMTP-compliant provider.
 
+**A deployment that has not set up mail yet.** `SmtpSettings.fromEnv ()` throws when the host, port or sender is unset, so a host built on it does not start. `SmtpSetup.fromEnv ()` reads the same variables and answers one of three ways:
+
+- **none of the `TOOLUP_SMTP_*` variables set** — `SmtpSetup.Unconfigured`. The host starts. `SmtpNotificationSink.ofSetup` gives a sink that refuses every email as a `PermanentFailure` naming `TOOLUP_SMTP_HOST`, `TOOLUP_SMTP_PORT` and `TOOLUP_SMTP_FROM`, so the dispatcher records each send as `NotificationDeliveryFailed`, never as sent; `SmtpHealth.ofSetup` reports the sink `Degraded` (the host stays ready); `SmtpValidator.ofSetup` is the one start-up line saying mail is not configured, which settings are missing and that every email is refused.
+- **some set, and the host, port or sender missing, or a port that is not an integer in 1-65535** — it raises at start, naming every setting at fault. A partly set sink is a mistake, not a choice, and nothing is defaulted.
+- **all set** — `SmtpSetup.Configured`: the sink, probe and check are exactly those `create` builds.
+
+```fsharp
+open ToolUp.Platform.NotificationChannels.Email
+open ToolUp.Platform.NotificationChannels.Email.Smtp
+
+// Unconfigured when no TOOLUP_SMTP_* variable is set; a partly set sink raises here, naming each setting.
+let setup = SmtpSetup.fromEnv ()
+
+ServerApp.empty
+|> ServerApp.withConfig config
+|> ServerApp.withTransactionalSink (SmtpNotificationSink.ofSetup addressBook setup logger)
+|> ServerApp.withHealthCheck (SmtpHealth.ofSetup setup)
+|> ServerApp.withConfigValidator (SmtpValidator.ofSetup setup)
+|> ServerApp.run
+```
+
 ### Email — `ToolUp.NotificationChannels.Email.SendGrid`
 
 SendGrid API (pure HTTP REST against `api.sendgrid.com/v3/mail/send`).
@@ -100,8 +120,7 @@ SendGrid API (pure HTTP REST against `api.sendgrid.com/v3/mail/send`).
 Setup:
 
 ```bash
-TOOLUP_TRANSACTIONAL_EMAIL=sendgrid
-TOOLUP_SENDGRID_FROM_EMAIL=noreply@example.com
+TOOLUP_SENDGRID_FROM=noreply@example.com
 TOOLUP_SENDGRID_FROM_NAME="My App"
 ```
 
@@ -120,6 +139,8 @@ ServerApp.empty
 |> ServerApp.run
 ```
 
+The SendGrid sink reads its settings the same way: `SendGridSetup.fromEnv ()` is `Unconfigured` when none of the `TOOLUP_SENDGRID_*` variables is set, raises when another is set without `TOOLUP_SENDGRID_FROM`, and `SendGridNotificationSink.ofSetup`, `SendGridHealth.ofSetup` and `SendGridValidator.ofSetup` follow the SMTP three. The API key is not one of these settings: it is read from the secret store at each send, and a send without it is refused there, as before.
+
 Use when:
 - Templates are managed in SendGrid (operators edit; code references by template ID).
 - SendGrid's deliverability features (IP reputation, link tracking) are required.
@@ -135,7 +156,6 @@ Twilio API (pure HTTP REST against `api.twilio.com/2010-04-01/Accounts/...`).
 Setup:
 
 ```bash
-TOOLUP_TRANSACTIONAL_SMS=twilio
 TOOLUP_TWILIO_ACCOUNT_SID=AC...
 TOOLUP_TWILIO_FROM_NUMBER=+14155551234
 ```
@@ -162,12 +182,11 @@ RFC 8030 + VAPID via the `WebPush` NuGet package. Browser-side Service Worker ha
 Setup:
 
 ```bash
-TOOLUP_TRANSACTIONAL_PUSH=webpush
-TOOLUP_VAPID_SUBJECT=mailto:admin@example.com
-TOOLUP_VAPID_PUBLIC_KEY=...   # generated once; safe to expose
+WEBPUSH_VAPID_SUBJECT=mailto:admin@example.com
+WEBPUSH_VAPID_PUBLIC=...       # generated once; safe to expose
 ```
 
-Private key in `ISecretStore`, key `VAPID_PRIVATE_KEY`.
+Private key in `ISecretStore`, key `WEBPUSH_VAPID_PRIVATE`.
 
 ```fsharp
 open ToolUp.Platform.NotificationChannels.Push.WebPush
@@ -232,8 +251,8 @@ notification-preference family yet, so the preference filter does not govern (or
 Twilio's WhatsApp API (Phase 6f.B) — the same Messages endpoint, account and auth token as the SMS
 companion, with `whatsapp:`-prefixed addresses. Template sends carry Twilio's `ContentSid` +
 `ContentVariables`; free-form sends carry `Body`. Recipients resolve through
-`INotificationAddressBook.ResolveWhatsApp`, which releases an external contact's WhatsApp number only
-under a live `SinkKind.WhatsApp` opt-in.
+`INotificationAddressBook.ResolveWhatsApp`, which releases an external contact's WhatsApp number (its
+phone number when it has no separate one) only under a live `SinkKind.WhatsApp` opt-in.
 
 Setup:
 
@@ -398,15 +417,7 @@ The decorator is auto-wired by `ServerApp.run` when transactional sinks are regi
 
 ## Activation
 
-Per-deployment env-var-driven activation:
-
-```bash
-TOOLUP_TRANSACTIONAL_EMAIL=smtp        # or sendgrid; or unset to disable
-TOOLUP_TRANSACTIONAL_SMS=twilio        # or unset
-TOOLUP_TRANSACTIONAL_PUSH=webpush      # or unset
-```
-
-The reference deployment reads these and wires the corresponding sinks. For explicit programmatic wiring, use `ServerApp.withTransactionalSink` directly.
+No setting chooses a sink: the SDK registers no selector variable for email, SMS or push. The composition root chooses which sinks run, one `ServerApp.withTransactionalSink` call each, and each sink reads only its own registered settings (`TOOLUP_SMTP_*`, `TOOLUP_SENDGRID_*`, `TOOLUP_TWILIO_*`, `TOOLUP_VAPID_*`) through its `fromEnv` / `Setup.fromEnv` helpers, as the sections above show. A deployment that wants a per-environment switch reads its own variable in its composition root.
 
 Deployments without any sinks skip the dispatcher hosted-service entirely — zero runtime cost.
 

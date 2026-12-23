@@ -1,5 +1,7 @@
 # Migration — Phase 151: structured-data expansion (`WebSite`/`SearchAction` + rich-result emitters)
 
+> **Valid as of SDK 0.5.21.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** pure-additive emitters + one back-compatible extension to `organization`. No consumer action required; existing `StructuredDataHelpers` output is unchanged unless a new key/emitter is used (GP 11).
 
 ## What changes

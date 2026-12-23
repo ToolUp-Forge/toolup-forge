@@ -1,5 +1,7 @@
 # Migration — Phase 1592: a fact-table run names its delivery
 
+> **Valid as of SDK 0.51.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** breaking for a consumer that builds a `FactTableRunOptions` or a `RunOptions` with a record literal, since
 each gains a field. Behaviour changes only for a run that declares a delivery.
 

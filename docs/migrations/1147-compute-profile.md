@@ -1,5 +1,7 @@
 # A Compute grammar profile for the assistant
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Core, ToolUp.Facts.Server, ToolUp.Facts.Presentation.Server and ToolUp.AI.Server 0.42.1.
 Opt-in: a deployment that registers no pipeline profile evaluates pipelines exactly as before. Two changes are
 breaking for a consumer that reached them:

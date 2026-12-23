@@ -1,5 +1,7 @@
 # Phase 341 — OIDC token-validation hardening (consumer migration)
 
+> **Valid as of SDK 0.10.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `OidcAuthProvider` closes four RFC-8725-adjacent gaps in the JWT verifier. Three are
 opt-in (max-token-age, fail-closed-on-stale-JWKS, an audience-none preflight warning); one is an
 always-on correctness fix (the `azp` multi-audience binding) that only changes behaviour for the

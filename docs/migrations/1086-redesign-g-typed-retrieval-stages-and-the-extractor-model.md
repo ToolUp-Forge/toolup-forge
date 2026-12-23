@@ -1,5 +1,7 @@
 # 1086 — typed retrieval stages, and one extractor model
 
+> **Valid as of SDK 0.42.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Class:** breaking, in one place: `ScoredPool` gains a field, so a full `ScoredPool` record literal outside the
 SDK adds it. Everything else is additive or internal. Rides 0.42.1.
 

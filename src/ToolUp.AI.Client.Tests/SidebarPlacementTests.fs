@@ -237,6 +237,11 @@ let tests =
                     (isSdkBuiltInId dataSources.Definition.Id)
                     "and it is an SDK built-in by id, so it sorts with the support tooling"
 
+                Expect.equal
+                    (ToolUp.Platform.ClientConfig.effectiveArea dataSources.Area dataSources.Group)
+                    ToolUp.Platform.ModuleArea.Administration
+                    "it is gated to team owners and admins, so it sits in the administration area, not the product rail"
+
                 let refiled = dataSources |> ToolUp.Platform.ErasedModule.withGroup "Operations"
                 Expect.equal refiled.Group (Some "Operations") "`ErasedModule.withGroup` re-files it"
                 Expect.equal refiled.Definition.Id dataSources.Definition.Id "without changing anything else about it"

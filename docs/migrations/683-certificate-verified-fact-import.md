@@ -1,5 +1,7 @@
 # Migration — certificate-verified fact import (Phase 683)
 
+> **Valid as of SDK 0.20.1.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** net-new, opt-in. Nothing is composed unless you call `FactsCompose.withFactImport`, and a deployment that does not is byte-for-byte unchanged (GP 11 / GP 13). **No consumer action is required to upgrade.**
 
 ## Why

@@ -21,8 +21,6 @@ let private registeredTests =
         ColumnMatcherTests.tests
         ColumnMappingTests.tests
         DerivedColumnEvalTests.tests
-        ExperimentSubstrateTests.tests
-        WorkflowEngineTests.tests
         ClientBrandLiftTests.tests
         CellProvenanceTests.tests
         AgChartExportTests.tests
@@ -45,20 +43,11 @@ let private registeredTests =
         WarningConfigValidatorTests.tests
         ErrorConfigValidatorTests.tests
         EffectJoinTests.tests
-        OidcClassifyTokenTests.tests
-        OidcRefreshPlanTests.tests
-        OidcDiagnoseTests.tests
-        OidcTracerTests.tests
-        OidcStateMachineTests.tests
-        OidcPresetsTests.tests
-        OidcCoherenceValidatorTests.tests
-        OidcSecondaryFlowTests.tests
         InMemoryGraphStoreTests.tests
         Neo4jConformanceTests.pureTests
         Neo4jConformanceTests.liveTests
         AgeConformanceTests.pureTests
         AgeConformanceTests.liveTests
-        DatadogReadbackClientTests.tests
         RateLimitConfigHelpersTests.tests
         I18nCoverageTests.tests
         MultimodalAIProviderTests.tests
@@ -78,8 +67,6 @@ let private registeredTests =
         BrandKitTests.tests
         HostThemeTokensTests.tests
         BrandKitLayoutTests.tests
-        GoogleDirectoryTests.tests
-        EntraDirectoryAudienceTests.tests
         WithRequestHeadersPassthroughTests.tests
         ConsentProviderTests.tests
         ConsentGatedScriptTests.tests
@@ -151,6 +138,7 @@ let private registeredTests =
         ModelInputProofOracleTests.tests
         FactPresentationTests.tests
         AppCompositionConformanceTests.tests
+        StjStreamingReadTests.tests
     ]
 
 let private deliberatelyUnregistered: TestRegistrationGuard.Exemption list = []

@@ -1,5 +1,7 @@
 # Phase 55 — Anonymous-mode sidebar visibility fix (consumer migration)
 
+> **Valid as of SDK 0.3.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** Under `ServerConfig.Mode = Anonymous`, the `/api/accessibility/list` endpoint now returns every Managed module as Accessible, rather than the empty list it returned before. Consumers running Anonymous-mode deployments no longer need the `Mode = Individual + DevDefaultUserId = Some "dev-admin"` workaround to keep their sidebar populated.
 
 **Scope.** Server-side fix only — no client-side change. The existing client-side intersection (`Accessible ∩ Managed`) becomes a no-op when the server reports Accessible = Managed.

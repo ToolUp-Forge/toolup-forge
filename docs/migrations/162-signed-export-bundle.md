@@ -1,5 +1,7 @@
 # Phase 162 — Signed compliance export bundle
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** Composes the shipped async DSR export (Phase 9h.A) and
 artefact signing (Phase 40) so an Article-15 export can ship
 **tamper-evident**: a new `IDataSubjectRequestApi.DownloadSignedExport`

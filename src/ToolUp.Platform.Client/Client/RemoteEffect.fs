@@ -167,9 +167,35 @@ type SignalEffect(site: string, run: unit -> unit) =
     /// The code; it answers nothing.
     member _.Run: unit -> unit = run
 
+/// The identity of a module's effect as the shell holds it: the module, the
+/// incarnation that emitted it and the module's own effect. A non-generic
+/// base, so equality is one type test that both hosts honour.
+[<AllowNullLiteral>]
+type ChildEffectSite(child: ChildValue) =
+
+    /// The module, its incarnation and its own effect.
+    member _.Child = child
+
+    override _.Equals(other: obj) =
+        match other with
+        | :? ChildEffectSite as that -> child = that.Child
+        | _ -> false
+
+    override _.GetHashCode() = hash child.Id
+
+/// A module's effect in the shell's message type: what the module emitted,
+/// and how the shell's composition interprets it, its answer addressed to
+/// the incarnation that emitted it.
+[<Sealed>]
+type ChildEffect<'msg>(child: ChildValue, handle: ChildValue -> Handled<'msg>) =
+    inherit ChildEffectSite(child)
+
+    /// The effect, interpreted by the composition the module belongs to.
+    member _.Handle = handle
+
 /// What a ported module's step list performs: a remote call, code with no
 /// value form yet, or code that answers nothing, each compared by its
-/// identity.
+/// identity; and, in the shell's own steps, a module's effect.
 type RemoteEffect<'msg> =
     /// A remote call.
     | Invoke of RemoteCall<'msg>
@@ -181,15 +207,42 @@ type RemoteEffect<'msg> =
     | Legacy of LegacyEffect<'msg>
     /// Code that dispatches nothing, performed as a signal.
     | Fire of SignalEffect
+    /// A module's effect, as the shell's composition lifts it: one of the
+    /// cases above in the module's own message type.
+    | Child of ChildEffect<'msg>
+
+/// The identity of a subscription: its site label and, for a module's
+/// subscription as the shell lists it, the module, the incarnation that
+/// listed it and the module's own subscription. A non-generic base, so
+/// equality is one type test that both hosts honour.
+[<AllowNullLiteral>]
+type SubscriptionSite(site: string, child: ChildValue option) =
+    inherit LegacySite(site)
+
+    /// The module that listed the subscription, its incarnation and its own
+    /// subscription; `None` for a subscription the shell lists itself.
+    member _.Child = child
+
+    override _.Equals(other: obj) =
+        match other with
+        | :? SubscriptionSite as that -> site = that.Site && child = that.Child
+        | _ -> false
+
+    override _.GetHashCode() = hash site
 
 /// A long-lived source of messages the model lists as a resource (a
 /// browser event listener, a notification stream, a heartbeat): the runtime
 /// starts it when its key appears in the model's resources and stops it when
 /// the key goes. Compared by its site label, as a `LegacyEffect` is, so a
-/// relisted subscription under the same label keeps running.
+/// relisted subscription under the same label keeps running: the label must
+/// carry everything the subscription depends on. A module's subscription as
+/// the shell lists it is compared by its module and incarnation as well.
 [<Sealed>]
-type Subscription<'msg>(site: string, start: ('msg -> unit) -> System.IDisposable) =
-    inherit LegacySite(site)
+type Subscription<'msg> internal (site: string, child: ChildValue option, start: ('msg -> unit) -> System.IDisposable) =
+    inherit SubscriptionSite(site, child)
+
+    /// A source listed under `site`, started by `start`.
+    new(site: string, start: ('msg -> unit) -> System.IDisposable) = Subscription(site, None, start)
 
     /// Start the source; every message it emits goes through the callback,
     /// and the returned handle stops it.
@@ -199,10 +252,22 @@ type Subscription<'msg>(site: string, start: ('msg -> unit) -> System.IDisposabl
 [<RequireQualifiedAccess>]
 module Subscription =
 
-    /// A child's subscription in its parent's message type; the site label,
-    /// and so the identity, is kept.
+    /// A child's subscription in its parent's message type; the site label
+    /// and the module, and so the identity, are kept.
     let map (f: 'a -> 'b) (subscription: Subscription<'a>) : Subscription<'b> =
-        Subscription(subscription.Site, (fun emit -> subscription.Start(f >> emit)))
+        Subscription(subscription.Site, subscription.Child, (fun emit -> subscription.Start(f >> emit)))
+
+    /// A module's subscription as the shell lists it: compared by the
+    /// module, the incarnation that listed it and the module's own
+    /// subscription, and started by `start`, the shell's interpretation of
+    /// it, whatever key a host program lists it under.
+    let internal ofChild (child: ChildValue) (start: ('msg -> unit) -> System.IDisposable) : Subscription<'msg> =
+        let site =
+            match child.Value with
+            | :? LegacySite as own -> own.Site
+            | _ -> child.Id
+
+        Subscription(site, Some child, start)
 
 /// The effect shape's constructors, the interceptor registry and the
 /// performer.
@@ -524,6 +589,7 @@ module RemoteEffect =
             )
         | Legacy legacy -> Legacy(LegacyEffect(legacy.Site, (fun dispatch -> legacy.Run(f >> dispatch))))
         | Fire signal -> Fire signal
+        | Child child -> Child(ChildEffect(child.Child, child.Handle >> Handled.mapMsg f))
 
     let private once (deliver: Dispatch<'msg>) : Dispatch<'msg> =
         let answered = ref false
@@ -533,14 +599,24 @@ module RemoteEffect =
                 answered.Value <- true
                 deliver msg
 
+    /// The message kind every message the performer hands over is named
+    /// with: a call's reply and a subscription's event alike. Each answering
+    /// kind declares it in its `Replies`.
+    [<Literal>]
+    let ReplyKind = "toolup.reply"
+
     /// The performer: an effect's one reply, delivered through the callback
-    /// it is handed, or none for a signal. A second answer is dropped.
+    /// it is handed under `ReplyKind`, or none for a signal. A second answer
+    /// is dropped.
     let perform (effect: RemoteEffect<'msg>) : Performance<'msg> =
         match effect with
         | Invoke call
-        | Await call -> Reply(fun deliver -> call.Send(once deliver))
-        | Legacy legacy -> Reply(fun deliver -> legacy.Run(once deliver))
+        | Await call -> Reply(fun deliver -> call.Send(once (deliver ReplyKind)))
+        | Legacy legacy -> Reply(fun deliver -> legacy.Run(once (deliver ReplyKind)))
         | Fire signal -> Performance.Signal signal.Run
+        // The module's own effect is one of the cases above, whose performer
+        // reads no placement.
+        | Child child -> (child.Handle child.Child).Perform { Sequence = 0L; Position = 0 }
 
     /// The kind of a remote call.
     [<Literal>]
@@ -569,7 +645,10 @@ module RemoteEffect =
         Classes = Set.empty
         Determinism = Set.ofList determinism
         Answers = FirstParty
-        Replies = []
+        Replies =
+            match shape with
+            | Shape.Signal -> []
+            | _ -> [ ReplyKind ]
     }
 
     /// The kinds the performer registers: one per effect case, and one for
@@ -591,23 +670,23 @@ module RemoteEffect =
     /// An effect as the runtime sees it: its kind, the method or site label
     /// as its argument text, and the performer.
     let handle (effect: RemoteEffect<'msg>) : Handled<'msg> =
-        let invocation =
-            match effect with
-            | Invoke call -> local CallKind call.Method
-            | Await call -> local AwaitKind call.Method
-            | Legacy legacy -> local LegacyKind legacy.Site
-            | Fire signal -> local SignalKind signal.Site
-
-        {
-            Invocation = invocation
-            Perform = fun () -> perform effect
+        let performed kindId args = {
+            Invocation = local kindId args
+            Perform = fun _ -> perform effect
         }
+
+        match effect with
+        | Invoke call -> performed CallKind call.Method
+        | Await call -> performed AwaitKind call.Method
+        | Legacy legacy -> performed LegacyKind legacy.Site
+        | Fire signal -> performed SignalKind signal.Site
+        | Child child -> child.Handle child.Child
 
     /// A subscription as the runtime sees it: its kind, its site label and
     /// how to start it.
     let start (_: ResourceKey) (subscription: Subscription<'msg>) : Started<'msg> = {
         Invocation = local SubscriptionKind subscription.Site
-        Start = subscription.Start
+        Start = fun deliver -> subscription.Start(deliver ReplyKind)
     }
 
     /// The interpreter a component whose effects are `RemoteEffect` values

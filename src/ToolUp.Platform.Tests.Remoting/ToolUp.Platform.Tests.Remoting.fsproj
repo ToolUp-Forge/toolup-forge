@@ -34,12 +34,12 @@
         <Compile Include="..\ToolUp.Platform.Tests\Contracts\ClientHostCapabilitiesContract.fs" Link="Contracts\ClientHostCapabilitiesContract.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Contracts\IConsentProviderContract.fs" Link="Contracts\IConsentProviderContract.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Contracts\IAdAnalyticsSinkContract.fs" Link="Contracts\IAdAnalyticsSinkContract.fs" />
-        <Compile Include="..\ToolUp.Platform.Tests\Contracts\IAudienceDirectoryContract.fs" Link="Contracts\IAudienceDirectoryContract.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Support\SubjectWildcardAnalyzer.fs" Link="Support\SubjectWildcardAnalyzer.fs" />
         <Compile Include="..\ToolUp.Remoting.Analyzers\Recognition.fs" Link="Support\RemotingAnalyzerRecognition.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Remoting\WireCorpus.fs" Link="Remoting\WireCorpus.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Remoting\MsgPackRoundTripTests.fs" Link="Remoting\MsgPackRoundTripTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Remoting\StjRoundTripTests.fs" Link="Remoting\StjRoundTripTests.fs" />
+        <Compile Include="..\ToolUp.Platform.Tests\Remoting\StjStreamingReadTests.fs" Link="Remoting\StjStreamingReadTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Remoting\JsonClientDecodeFixture.fs" Link="Remoting\JsonClientDecodeFixture.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Remoting\JsonTextTests.fs" Link="Remoting\JsonTextTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Remoting\SseGrammarTests.fs" Link="Remoting\SseGrammarTests.fs" />
@@ -62,8 +62,6 @@
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\ColumnMatcherTests.fs" Link="InProcess\ColumnMatcherTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\ColumnMappingTests.fs" Link="InProcess\ColumnMappingTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\DerivedColumnEvalTests.fs" Link="InProcess\DerivedColumnEvalTests.fs" />
-        <Compile Include="..\ToolUp.Platform.Tests\InProcess\ExperimentSubstrateTests.fs" Link="InProcess\ExperimentSubstrateTests.fs" />
-        <Compile Include="..\ToolUp.Platform.Tests\InProcess\WorkflowEngineTests.fs" Link="InProcess\WorkflowEngineTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\MarkdownRendererTests.fs" Link="InProcess\MarkdownRendererTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\HtmlRendererTests.fs" Link="InProcess\HtmlRendererTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\NarrativeElementTests.fs" Link="InProcess\NarrativeElementTests.fs" />
@@ -74,15 +72,6 @@
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\WarningConfigValidatorTests.fs" Link="InProcess\WarningConfigValidatorTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\ErrorConfigValidatorTests.fs" Link="InProcess\ErrorConfigValidatorTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\EffectJoinTests.fs" Link="InProcess\EffectJoinTests.fs" />
-        <Compile Include="..\ToolUp.Platform.Tests\InProcess\OidcClassifyTokenTests.fs" Link="InProcess\OidcClassifyTokenTests.fs" />
-        <Compile Include="..\ToolUp.Platform.Tests\InProcess\OidcRefreshPlanTests.fs" Link="InProcess\OidcRefreshPlanTests.fs" />
-        <Compile Include="..\ToolUp.Platform.Tests\InProcess\OidcDiagnoseTests.fs" Link="InProcess\OidcDiagnoseTests.fs" />
-        <Compile Include="..\ToolUp.Platform.Tests\InProcess\OidcTracerTests.fs" Link="InProcess\OidcTracerTests.fs" />
-        <Compile Include="..\ToolUp.Platform.Tests\InProcess\OidcStateMachineTests.fs" Link="InProcess\OidcStateMachineTests.fs" />
-        <Compile Include="..\ToolUp.Platform.Tests\InProcess\OidcPresetsTests.fs" Link="InProcess\OidcPresetsTests.fs" />
-        <Compile Include="..\ToolUp.Platform.Tests\InProcess\OidcCoherenceValidatorTests.fs" Link="InProcess\OidcCoherenceValidatorTests.fs" />
-        <Compile Include="..\ToolUp.Platform.Tests\InProcess\OidcSecondaryFlowTests.fs" Link="InProcess\OidcSecondaryFlowTests.fs" />
-        <Compile Include="..\ToolUp.Platform.Tests\InProcess\DatadogReadbackClientTests.fs" Link="InProcess\DatadogReadbackClientTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\RateLimitConfigHelpersTests.fs" Link="InProcess\RateLimitConfigHelpersTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\I18nCoverageTests.fs" Link="InProcess\I18nCoverageTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\MultimodalAIProviderTests.fs" Link="InProcess\MultimodalAIProviderTests.fs" />
@@ -116,7 +105,7 @@
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\ConsentGatedScriptTests.fs" Link="InProcess\ConsentGatedScriptTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\AdAnalyticsSinkTests.fs" Link="InProcess\AdAnalyticsSinkTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\ModuleGroupingValidatorTests.fs" Link="InProcess\ModuleGroupingValidatorTests.fs" />
-        <Compile Include="..\..\NavRoleFinding.fs" Link="NavRoleFinding.fs" />
+        <Compile Include="..\..\DeprecatedNavGroupFallback.fs" Link="DeprecatedNavGroupFallback.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\SidebarVisibilityContractTests.fs" Link="InProcess\SidebarVisibilityContractTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\RouteGuardContractTests.fs" Link="InProcess\RouteGuardContractTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\CommandPaletteContractTests.fs" Link="InProcess\CommandPaletteContractTests.fs" />
@@ -146,8 +135,6 @@
         <Compile Include="..\ToolUp.Platform.Tests\Remoting\MsgPackHostileInputTests.fs" Link="Remoting\MsgPackHostileInputTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\OpenCoreVocabularyNeutralityTests.fs" Link="InProcess\OpenCoreVocabularyNeutralityTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Conformance\ModelExecutionSpecConformance.fs" Link="Conformance\ModelExecutionSpecConformance.fs" />
-        <Compile Include="..\ToolUp.Platform.Tests\InProcess\GoogleDirectoryTests.fs" Link="InProcess\GoogleDirectoryTests.fs" />
-        <Compile Include="..\ToolUp.Platform.Tests\InProcess\EntraDirectoryAudienceTests.fs" Link="InProcess\EntraDirectoryAudienceTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\ModelInputProofOracleTests.fs" Link="InProcess\ModelInputProofOracleTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\FactPresentationTests.fs" Link="InProcess\FactPresentationTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\AppCompositionCorpus.fs" Link="InProcess\AppCompositionCorpus.fs" />
@@ -158,13 +145,7 @@
         <ProjectReference Include="..\ToolUp.Platform.Tests.Support\ToolUp.Platform.Tests.Support.fsproj" />
         <ProjectReference Include="..\ToolUp.AI.Core\ToolUp.AI.Core.fsproj" />
         <ProjectReference Include="..\ToolUp.AI.Wire\ToolUp.AI.Wire.fsproj" />
-        <ProjectReference Include="..\AuthProviders\GoogleDirectory\GoogleDirectory.fsproj" />
-        <ProjectReference Include="..\AuthProviders\EntraDirectory\EntraDirectory.fsproj" />
-        <ProjectReference Include="..\AuthProviders\OidcClient\OidcClient.fsproj" />
-        <ProjectReference Include="..\ToolUp.AuthProviders.Oidc.Shared\ToolUp.AuthProviders.Oidc.Shared.fsproj" />
         <ProjectReference Include="..\ToolUp.BrandKit\ToolUp.BrandKit.fsproj" />
-        <ProjectReference Include="..\ToolUp.Experiments.Core\ToolUp.Experiments.Core.fsproj" />
-        <ProjectReference Include="..\ToolUp.Experiments.Server\ToolUp.Experiments.Server.fsproj" />
         <ProjectReference Include="..\ToolUp.Facts.Core\ToolUp.Facts.Core.fsproj" />
         <ProjectReference Include="..\ToolUp.Facts.Presentation\ToolUp.Facts.Presentation.fsproj" />
         <ProjectReference Include="..\ToolUp.Facts.Shared\ToolUp.Facts.Shared.fsproj" />
@@ -172,7 +153,6 @@
         <ProjectReference Include="..\ToolUp.Graph.Core\ToolUp.Graph.Core.fsproj" />
         <ProjectReference Include="..\ToolUp.Graph.InMemory\ToolUp.Graph.InMemory.fsproj" />
         <ProjectReference Include="..\ToolUp.Graph.Neo4j\ToolUp.Graph.Neo4j.fsproj" />
-        <ProjectReference Include="..\Observability\Datadog\ToolUp.Observability.Datadog.fsproj" />
         <ProjectReference Include="..\ToolUp.Platform.Build\ToolUp.Platform.Build.fsproj" />
         <ProjectReference Include="..\ToolUp.Platform.Client\ToolUp.Platform.Client.fsproj" />
         <ProjectReference Include="..\ToolUp.Platform.Core\ToolUp.Platform.Core.fsproj" />
@@ -181,8 +161,6 @@
         <ProjectReference Include="..\ToolUp.Remoting.Generator\ToolUp.Remoting.Generator.fsproj" />
         <ProjectReference Include="..\..\proofs\oracle\ToolUp.Remoting.Proofs.Oracle.fsproj" />
         <ProjectReference Include="..\ToolUp.Reporting.Core\ToolUp.Reporting.Core.fsproj" />
-        <ProjectReference Include="..\ToolUp.Workflow.Core\ToolUp.Workflow.Core.fsproj" />
-        <ProjectReference Include="..\ToolUp.Workflow.Server\ToolUp.Workflow.Server.fsproj" />
         <ProjectReference Include="..\..\samples\ToyTreeBinding\ToyTreeBinding.fsproj" />
     </ItemGroup>
     <ItemGroup>

@@ -1,5 +1,7 @@
 # Page request resolvers — the data a stored page renders, under the reader's gate
 
+> **Valid as of SDK 0.38.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Presentation, ToolUp.Facts.Presentation.Server and ToolUp.Facts.Server 0.38.0. Rides the
 0.38.0 draft. The class here is additive: new types and functions, and nothing existing changes shape.
 

@@ -1,5 +1,7 @@
 # A model monitor's suspension and its clearing reach the audit log
 
+> **Valid as of SDK 0.47.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.Facts.Server (`ModelLineMonitoring`, `ModelLineMonitoringAudit`,
 `ModelLineSuspendedPayload`, `ModelLineClearedPayload`, `ModelLineMonitoringAuditEvent`). Rides the next
 release.

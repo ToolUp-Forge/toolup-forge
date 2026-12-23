@@ -1,5 +1,7 @@
 # Phase 203 — Hydration-parity conformance harness for hosted trees
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A new test-only helper — `HydrationParity` in `ToolUp.Platform.Testing` — that
 asserts a host-neutral typed-tree renders identically on the server (an SSR HTML fragment) and on the
 client (the React mount). It normalises both HTML strings to a canonical token stream and diffs them

@@ -84,6 +84,7 @@
         "src/ToolUp.Platform.Server/Server/HostingBaseline.fs": 2,
         "src/ToolUp.Platform.Server/Server/IEdgeCache.fs": 1,
         "src/ToolUp.Platform.Server/Server/INarrativeStore.fs": 2,
+        "src/ToolUp.Platform.Server/Server/IServerHost.fs": 3,
         "src/ToolUp.Platform.Server/Server/JobApiHandler.fs": 3,
         "src/ToolUp.Platform.Server/Server/Lifecycle/ConfigSeedLifecycle.fs": 1,
         "src/ToolUp.Platform.Server/Server/Lifecycle/ConversationStoreLifecycle.fs": 1,
@@ -114,7 +115,7 @@
         "src/ToolUp.Platform.Server/Server/PlatformAdmin/PremiumUserApi.fs": 2,
         "src/ToolUp.Platform.Server/Server/PlatformAdmin/RateLimitEventApi.fs": 2,
         "src/ToolUp.Platform.Server/Server/PlatformAdminApiHandler.fs": 3,
-        "src/ToolUp.Platform.Server/Server/PlatformApiHandler.fs": 8,
+        "src/ToolUp.Platform.Server/Server/PlatformApiHandler.fs": 9,
         "src/ToolUp.Platform.Server/Server/PlatformTenantApiHandler.fs": 12,
         "src/ToolUp.Platform.Server/Server/Premium/GrantPremiumApiHandler.fs": 3,
         "src/ToolUp.Platform.Server/Server/Premium/PremiumGate.fs": 2,
@@ -138,7 +139,7 @@
         "src/ToolUp.Platform.Server/Server/SmokeTestHandler.fs": 1,
         "src/ToolUp.Platform.Server/Server/Static/SpaFallbackMiddleware.fs": 2,
         "src/ToolUp.Platform.Server/Server/SurfaceEnforcementMiddleware.fs": 3,
-        "src/ToolUp.Platform.Server/Server/Teams/TeamInvitationHandler.fs": 3,
+        "src/ToolUp.Platform.Server/Server/Teams/TeamInvitationHandler.fs": 2,
         "src/ToolUp.Platform.Server/Server/Teams/TeamPolicyStore.fs": 7,
         "src/ToolUp.Platform.Server/Server/TelemetryApiHandler.fs": 1,
         "src/ToolUp.Platform.Server/Server/UsageQueryApi.fs": 3,
@@ -159,7 +160,7 @@
         "src/Calendar/Google/GoogleCalendarChannels.fs": 3,
         "src/Calendar/Microsoft/MicrosoftGraphCalendarSubscriptions.fs": 3,
         "src/ContentAuthoring/Server/ContentAdminCompose.fs": 1,
-        "src/FactStores/Postgres/PostgresFactStore.fs": 2,
+        "src/FactStores/Postgres/PostgresFactStore.fs": 1,
         "src/InterPlatform/Server/JsonRpcPeerHost.fs": 2,
         "src/Media/MediaLibrary/Server/HlsKeyDelivery.fs": 2,
         "src/Media/MediaLibrary/Server/MediaCompose.fs": 2,
@@ -211,7 +212,7 @@
         "src/ToolUp.KnowledgeBase.Server/Server/Server.fs": 2,
         "src/ToolUp.KnowledgeBase.Server/Server/UploadPolicy.fs": 2,
         "src/ToolUp.PublicRendering/Server/ContentPreview.fs": 2,
-        "src/ToolUp.PublicRendering/Server/PublicPageHandler.fs": 10,
+        "src/ToolUp.PublicRendering/Server/PublicPageHandler.fs": 11,
         "src/ToolUp.PublicRendering/Server/PublicRenderingCompose.fs": 9,
         "src/ToolUp.PublicRendering/Server/PublicationReads.fs": 2,
         "src/ToolUp.PublicRendering/Server/SemanticSearchHandler.fs": 1,
@@ -326,13 +327,6 @@
       "reason": "KNOWN EGRESS BYPASS: the provider's process-wide client predates the egress seam.",
       "sites": {
         "src/VoiceProviders/Whisper/WhisperTranscriptionProvider.fs": 1
-      }
-    },
-    {
-      "rule": "TUA003",
-      "reason": "The Parquet reader reads its input through the synchronous `Stream.Read`, so the ranged stream's one block fetch has to block; each fetch is one bounded range read, and a failed one raises to the codec.",
-      "sites": {
-        "src/DataSources/Parquet/ParquetDatasetCodec.fs": 1
       }
     },
     {
@@ -456,9 +450,9 @@
     },
     {
       "rule": "TUA003",
-      "reason": "The CLI startup modes (--verify-deployment, --describe, --operator-task): build a provider, run the deployment report, render the description or run the contributed operator task, and exit; no host is serving.",
+      "reason": "The CLI startup modes (--verify-deployment, --describe, --health, --operator-task): build a provider, run the deployment report, render the description, ask the running host for its readiness or run the contributed operator task, and exit; no host is serving.",
       "sites": {
-        "src/ToolUp.Platform.Server/Server/SDK.Server.fs": 3
+        "src/ToolUp.Platform.Server/Server/SDK.Server.fs": 4
       }
     },
     {
@@ -493,6 +487,7 @@
       "rule": "TUA003",
       "reason": "Compose-time factories probe the extension and migrate once before the store is handed out.",
       "sites": {
+        "src/KnowledgeStores/Postgres/PostgresKnowledgeChunkStore.fs": 2,
         "src/VectorStores/Pgvector/PgvectorVectorStore.fs": 2
       }
     },

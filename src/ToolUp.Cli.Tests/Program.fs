@@ -18,13 +18,12 @@ let private registeredTests =
         TenantUserVerbsTests.tests
         DescribeCommandTests.tests
         FactsMigrateTests.tests
+        KbMigrateTests.tests
     ]
 
-/// Phase 722 — the registered list plus the guard that makes an
-/// unregistered `[<Tests>]` binding fail loudly instead of vanishing:
-/// this pack runs an explicitly-enumerated list, not Expecto's
-/// `[<Tests>]` auto-discovery, so an attributed binding absent from the
-/// list above would silently never run.
+/// The registered list plus the guard that makes an unregistered `[<Tests>]`
+/// binding fail loudly instead of vanishing (this pack enumerates tests
+/// explicitly rather than using Expecto's auto-discovery).
 let allTests =
     TestRegistrationGuard.withGuard (Assembly.GetExecutingAssembly()) 0 registeredTests
 
@@ -35,7 +34,7 @@ let allTests =
 // later pack from running. `--parallel` still overrides if you want to
 // reproduce that. Full analysis + measurements:
 // docs/platform/testing-conventions.md § "Every Expecto pack runs
-// sequenced by default". (Phase 617.)
+// sequenced by default".
 [<EntryPoint>]
 let main argv =
     runTestsWithCLIArgs [ CLIArguments.Sequenced ] argv allTests

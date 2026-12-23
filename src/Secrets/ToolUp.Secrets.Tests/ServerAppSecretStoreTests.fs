@@ -461,7 +461,7 @@ let tests =
                     Expect.isTrue (isError (resultOf "oauth-secret-encryption-mode" results)) "oauth: as before"))
         }
 
-        test "nothing supplied + TOOLUP_SECRET_STORE=azure-key-vault → the env carve-outs pass exactly as before" {
+        test "nothing supplied + TOOLUP_SECRET_STORE=azure-key-vault → only the master-key check takes the spelling" {
             withCleanSecretEnv (fun () ->
                 withEnv ConfigKeys.Names.secretStore (Some "azure-key-vault") (fun () ->
                     let results =
@@ -471,12 +471,16 @@ let tests =
                         |> List.map run
 
                     Expect.equal (resultOf "encrypted-secret-store-mode" results) Ok "the spelling carve-out"
-                    Expect.equal (resultOf "oauth-secret-encryption-mode" results) Ok "the spelling carve-out"
                     // The declared-plaintext FileSecretStore wins the posture
-                    // ladder over the spelling — the false green stays refused.
+                    // ladder over the spelling — the false green stays refused,
+                    // and the OAuth check reads the same ladder.
                     Expect.isTrue
                         (isError (resultOf "secret-store-at-rest-posture" results))
-                        "posture reads the composed store, as before"))
+                        "posture reads the composed store, as before"
+
+                    Expect.isTrue
+                        (isError (resultOf "oauth-secret-encryption-mode" results))
+                        "the OAuth check answers as the posture does"))
         }
 
         test "a supplied plaintext store is not lifted by the seam (the declaration decides)" {

@@ -1,5 +1,7 @@
 # Verify peer delegation assertions before dispatch
 
+> **Valid as of SDK 0.15.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Ships in:** ToolUp.InterPlatform (Phase 330).
 
 > **Read this before upgrading a receiver.** This change **can reject calls that

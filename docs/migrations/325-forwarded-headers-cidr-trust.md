@@ -1,5 +1,7 @@
 # Phase 325 — Forwarded-headers CIDR trust allowlist + auth-mode escalation
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 `ServerConfig.TrustForwardedHeaders` defaults `true` and, pre-325, always registered
 `UseForwardedHeaders` with `KnownIPNetworks` / `KnownProxies` cleared — `X-Forwarded-For` /
 `X-Forwarded-Proto` were honoured from **any** peer. A caller rotating `X-Forwarded-For` bypasses

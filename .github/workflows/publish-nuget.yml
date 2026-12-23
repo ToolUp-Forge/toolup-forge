@@ -312,7 +312,7 @@ jobs:
   #
   # ── Why the job is three lines ──────────────────────────────────────
   #
-  # The `VerifyFable` precedent recorded twice in `checks.yml`: the target
+  # The `VerifyClientTier` precedent recorded twice in `checks.yml`: the target
   # owns the whole mechanism, so CI and a developer necessarily run the
   # same thing. Here it also protects the gate's one load-bearing
   # property — the probe is scaffolded OUTSIDE the checkout, because

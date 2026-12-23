@@ -1,11 +1,12 @@
 # Browser smoke harness
 
-The repo's real-browser verification tier. Twelve scenarios over five pages: two contexts
+The repo's real-browser verification tier. Twenty-six scenarios, among them: two contexts
 co-editing one document, an edit made with the link down that queues and then applies,
 the team manager's invite dialog clicked inside and on its backdrop, the command
 palette opened through its public component and narrowed by a query, and the shell itself,
 run as the HelloWorld sample serves it, with the team manager, the module-visibility editor,
-Platform Management and the command palette opened from its own navigation.
+Platform Management and the command palette opened from its own navigation, and the HelloWorld
+module's clock, a subscription its model lists, left and returned to.
 
 ```powershell
 dotnet run --project Build.fsproj -- VerifyBrowserSmoke
@@ -41,8 +42,8 @@ gate slower without making it stronger:
 | What you want to assert | Where it goes |
 |---|---|
 | a pure function, a reducer, a validator | an Expecto pack under `src/*.Tests` (`VerifyAll`) |
-| a client-tier MVU `update`, a rendered view, an a11y floor | the Fable-tier `node:test` harness (`VerifyFable`) |
-| that the AI / KnowledgeBase / Platform client tiers still transpile | `VerifyFable` (`src/ToolUp.AI.Client.Tests`; Platform.Client rides in transitively) |
+| a client-tier MVU `update`, a rendered view, an a11y floor | the Fable-tier `node:test` harness (`VerifyClientTier`) |
+| that the AI / KnowledgeBase / Platform client tiers still transpile | `VerifyClientTier` (`src/ToolUp.AI.Client.Tests`; Platform.Client rides in transitively) |
 | that the **Offline** client tier still transpiles | **this gate's own fixture compile** — the only one in CI. See the tier table in [`docs/platform/testing-conventions.md`](../../docs/platform/testing-conventions.md); `samples/MinimalClient` covers it locally, but no CI job compiles the sample |
 | a seam's contract across implementations | the contract packs in `ToolUp.Platform.Tests/Contracts` |
 

@@ -1,5 +1,7 @@
 # Migration 265 — `ClientHostCapabilities` conformance contract pack
 
+> **Valid as of SDK 0.9.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** test/build infrastructure only — **no runtime surface, no consumer action**.
 
 ## What changes

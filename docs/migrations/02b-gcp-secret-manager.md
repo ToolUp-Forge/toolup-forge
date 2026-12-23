@@ -1,5 +1,7 @@
 # Phase 2b — `ToolUp.Secrets.GcpSecretManager` companion
 
+> **Valid as of SDK 0.4.4.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 ## What changes
 
 A new cloud-secret-manager companion ships at `src/Secrets/GcpSecretManager/`. It implements `ISecretStore` over Google Cloud Secret Manager via the `Google.Cloud.SecretManager.V1` SDK, closing the GCP gap in [Phase 2a](../../src/Secrets/) (which shipped Azure Key Vault, AWS Secrets Manager, and HashiCorp Vault). Deployments targeting Cloud Run / GKE / GCE / App Engine can now wire a managed-secret store without falling back to `EncryptedSecretStore` over `FileSecretStore`.

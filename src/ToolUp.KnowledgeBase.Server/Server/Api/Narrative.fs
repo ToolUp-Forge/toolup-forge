@@ -7,9 +7,11 @@ open KnowledgeBase.ServerKnowledgeAuditEvents
 open ToolUp.Platform.BlobStorage
 open ToolUp.Platform.VectorKnowledgeTypes
 open ToolUp.Platform.Narrative
+open ToolUp.RAG.Chunking
 open ToolUp.RAG.IngestionTypes
 open SharedTypes
 open KnowledgeBase.ServerExtractors
+open KnowledgeBase.ServerKnowledgeCatalogStore
 open KnowledgeBase.ServerIndexStorage
 open KnowledgeBase.ServerIngestionObserver
 open KnowledgeBase.ServerApiDeps
@@ -64,6 +66,439 @@ let private disclosureRefusalFor (deps: KnowledgeApiDeps) (document: NarrativeDo
                 )
 }
 
+let private emptyElementSentinelPrefix =
+    NarrativeMarkdown.render {
+        Title = "T"
+        Subtitle = None
+        Sections = [
+            {
+                Id = "s"
+                Heading = "H"
+                Subheading = None
+                Elements = []
+            }
+        ]
+        Provenance = None
+        Lang = None
+        CanonicalUrl = None
+    }
+
+let private renderSingleElementMarkdown (element: NarrativeElement) : string =
+    let rendered =
+        NarrativeMarkdown.render {
+            Title = "T"
+            Subtitle = None
+            Sections = [
+                {
+                    Id = "s"
+                    Heading = "H"
+                    Subheading = None
+                    Elements = [ element ]
+                }
+            ]
+            Provenance = None
+            Lang = None
+            CanonicalUrl = None
+        }
+
+    if rendered.Length <= emptyElementSentinelPrefix.Length then
+        ""
+    else
+        rendered.Substring(emptyElementSentinelPrefix.Length).Trim()
+
+let private renderSectionBodyMarkdown (section: NarrativeSection) : string =
+    let emptyTitlePrefix =
+        NarrativeMarkdown.render {
+            Title = "T"
+            Subtitle = None
+            Sections = []
+            Provenance = None
+            Lang = None
+            CanonicalUrl = None
+        }
+
+    let rendered =
+        NarrativeMarkdown.render {
+            Title = "T"
+            Subtitle = None
+            Sections = [ section ]
+            Provenance = None
+            Lang = None
+            CanonicalUrl = None
+        }
+
+    if rendered.Length <= emptyTitlePrefix.Length then
+        ""
+    else
+        rendered.Substring(emptyTitlePrefix.Length).Trim()
+
+let rec private inlinePlainText (spans: InlineSpan list) : string =
+    spans
+    |> List.map (function
+        | InlineSpan.Text t
+        | InlineSpan.Strong t
+        | InlineSpan.Emphasis t
+        | InlineSpan.Code t -> t
+        | InlineSpan.Metric(label, value, _) ->
+            if String.IsNullOrWhiteSpace label then
+                value
+            else
+                label + " " + value
+        | InlineSpan.Link(_, inner) -> inlinePlainText inner
+        | InlineSpan.Image(_, alt, _) -> alt
+        | InlineSpan.Br -> " ")
+    |> String.concat ""
+    |> _.Trim()
+
+let private stampNarrativeExtras
+    (citations: NarrativeFacts.CitationRef list)
+    (extraMeta: Map<string, string>)
+    (chunk: TextChunk)
+    : TextChunk =
+    let withExtra =
+        extraMeta
+        |> Map.fold (fun (acc: Map<string, string>) k v -> acc.Add(k, v)) chunk.Metadata
+
+    let withCitations =
+        match citations with
+        | [] -> withExtra
+        | refs -> withExtra.Add(ChunkMetadata.FactRefsKey, NarrativeFacts.CitationRef.encodeMetadata refs)
+
+    { chunk with Metadata = withCitations }
+
+/// Render `document` to `fullMarkdown` and emit hierarchical parent section containers
+/// plus searchable child leaf chunks across sections, subheadings, cards, accordions,
+/// tabs, tables, and code blocks with exact `SourceSpan`s into `fullMarkdown`.
+let internal buildNarrativeChunks
+    (docId: string)
+    (fileName: string)
+    (document: NarrativeDocument)
+    : string * TextChunk list =
+    let fullMarkdown = NarrativeMarkdown.render document
+    let out = ResizeArray<TextChunk>()
+    let mutable docCursor = 0
+
+    let titlePath =
+        if String.IsNullOrWhiteSpace document.Title then
+            []
+        else
+            [ document.Title.Trim() ]
+
+    let locateInFull (cursor: int) (needle: string) : (int * int * int) option =
+        if String.IsNullOrWhiteSpace needle then
+            None
+        else
+            let idx = fullMarkdown.IndexOf(needle, cursor, StringComparison.Ordinal)
+
+            if idx >= 0 then
+                let endIdx = idx + needle.Length
+                Some(idx, endIdx, endIdx)
+            else
+                None
+
+    let rec sectionPresentationProps (elements: NarrativeElement list) : Map<string, string> =
+        elements
+        |> List.fold
+            (fun (acc: Map<string, string>) el ->
+                match el with
+                | NarrativeElement.Component(_, props) ->
+                    let acc =
+                        match props.TryFind "presentationRequest" with
+                        | Some req when not (String.IsNullOrWhiteSpace req) ->
+                            acc.Add(ChunkStructure.PresentationRequestKey, req)
+                        | _ -> acc
+
+                    match props.TryFind "presentationKind" with
+                    | Some kind when not (String.IsNullOrWhiteSpace kind) ->
+                        acc.Add(ChunkStructure.PresentationKindKey, kind)
+                    | _ -> acc
+                | NarrativeElement.Card spec ->
+                    sectionPresentationProps spec.Body |> Map.fold (fun m k v -> m.Add(k, v)) acc
+                | NarrativeElement.Accordion panels
+                | NarrativeElement.Tabs panels ->
+                    panels
+                    |> List.collect snd
+                    |> sectionPresentationProps
+                    |> Map.fold (fun m k v -> m.Add(k, v)) acc
+                | _ -> acc)
+            Map.empty
+
+    for i, section in List.indexed document.Sections do
+        let sectionMarkdown = renderSectionBodyMarkdown section
+
+        let secStart, secEnd =
+            match locateInFull docCursor sectionMarkdown with
+            | Some(s, e, _) -> s, e
+            | None -> docCursor, docCursor
+
+        let mutable elemCursor = secStart
+
+        let sectionPath =
+            if String.IsNullOrWhiteSpace section.Heading then
+                titlePath
+            else
+                titlePath @ [ section.Heading.Trim() ]
+
+        let sectionCitations =
+            NarrativeFacts.factRefsInSection section
+            |> NarrativeFacts.CitationRef.parseAll
+            |> fst
+
+        let sectionPresMeta = sectionPresentationProps section.Elements
+
+        let childLeaves =
+            ResizeArray<string list * string * SourceSpan option * Map<string, string>>()
+
+        let emitBlock (headingPath: string list) (block: AstBlock) (extraMeta: Map<string, string>) =
+            for (pieceText, pieceSpan) in splitAstBlock ChunkingConfig.defaults (Some fullMarkdown) block do
+                childLeaves.Add(headingPath, pieceText, pieceSpan, extraMeta)
+
+        let rec walkElements
+            (basePath: string list)
+            (subHeadings: (int * string) list)
+            (elements: NarrativeElement list)
+            : (int * string) list =
+            let mutable activeSubs = subHeadings
+
+            let currentPath () = basePath @ (activeSubs |> List.map snd)
+
+            for el in elements do
+                match el with
+                | NarrativeElement.Heading(level, spans) ->
+                    let hText = inlinePlainText spans
+                    let clamped = max 3 (min 6 level)
+                    let rendered = renderSingleElementMarkdown el
+
+                    match locateInFull elemCursor rendered with
+                    | Some(_, _, nextCur) -> elemCursor <- nextCur
+                    | None -> ()
+
+                    if not (String.IsNullOrWhiteSpace hText) then
+                        activeSubs <- (activeSubs |> List.filter (fun (l, _) -> l < clamped)) @ [ clamped, hText ]
+                | NarrativeElement.Card spec ->
+                    let cardPath =
+                        match spec.Heading with
+                        | Some h when not (String.IsNullOrWhiteSpace h) ->
+                            let hLine =
+                                renderSingleElementMarkdown (NarrativeElement.Heading(3, [ InlineSpan.Text h ]))
+
+                            match locateInFull elemCursor hLine with
+                            | Some(_, _, nextCur) -> elemCursor <- nextCur
+                            | None -> ()
+
+                            currentPath () @ [ h.Trim() ]
+                        | _ -> currentPath ()
+
+                    match spec.Image with
+                    | Some img ->
+                        let imgEl = NarrativeElement.ImageGallery [ img ]
+                        let rendered = renderSingleElementMarkdown imgEl
+
+                        match locateInFull elemCursor rendered with
+                        | Some(s, e, nextCur) ->
+                            elemCursor <- nextCur
+
+                            emitBlock
+                                cardPath
+                                {
+                                    Kind = AstBlockKind.Paragraph
+                                    Text = fullMarkdown.Substring(s, e - s)
+                                    Span = SourceSpan.create fullMarkdown s e
+                                    TableRows = None
+                                }
+                                sectionPresMeta
+                        | None -> ()
+                    | None -> ()
+
+                    let _ = walkElements cardPath [] spec.Body
+                    ()
+                | NarrativeElement.Accordion panels
+                | NarrativeElement.Tabs panels ->
+                    let outerPath = currentPath ()
+
+                    for (panelTitle, panelBody) in panels do
+                        let trimmedTitle = panelTitle.Trim()
+
+                        let panelHeaderMd =
+                            renderSingleElementMarkdown (NarrativeElement.Paragraph [ InlineSpan.Strong panelTitle ])
+
+                        match locateInFull elemCursor panelHeaderMd with
+                        | Some(_, _, nextCur) -> elemCursor <- nextCur
+                        | None -> ()
+
+                        let panelPath =
+                            if String.IsNullOrWhiteSpace trimmedTitle then
+                                outerPath
+                            else
+                                outerPath @ [ trimmedTitle ]
+
+                        let _ = walkElements panelPath [] panelBody
+                        ()
+                | NarrativeElement.Divider ->
+                    let rendered = renderSingleElementMarkdown el
+
+                    match locateInFull elemCursor rendered with
+                    | Some(_, _, nextCur) -> elemCursor <- nextCur
+                    | None -> ()
+                | NarrativeElement.Table _ ->
+                    let rendered = renderSingleElementMarkdown el
+
+                    match locateInFull elemCursor rendered with
+                    | Some(s, e, nextCur) ->
+                        elemCursor <- nextCur
+                        let slice = fullMarkdown.Substring(s, e - s)
+                        let parsed = parseMarkdownAst 6 slice
+
+                        let tableRows =
+                            parsed
+                            |> List.collect _.Blocks
+                            |> List.tryPick _.TableRows
+                            |> Option.map (fun (hdr, rows) ->
+                                hdr,
+                                rows
+                                |> List.map (fun (rText, rSpan) ->
+                                    let absRowSpan =
+                                        rSpan
+                                        |> Option.bind (fun rs ->
+                                            SourceSpan.create fullMarkdown (s + rs.StartOffset) (s + rs.EndOffset))
+
+                                    rText, absRowSpan))
+
+                        emitBlock
+                            (currentPath ())
+                            {
+                                Kind = AstBlockKind.Table
+                                Text = slice
+                                Span = SourceSpan.create fullMarkdown s e
+                                TableRows = tableRows
+                            }
+                            sectionPresMeta
+                    | None -> ()
+                | NarrativeElement.CodeBlock _ ->
+                    let rendered = renderSingleElementMarkdown el
+
+                    match locateInFull elemCursor rendered with
+                    | Some(s, e, nextCur) ->
+                        elemCursor <- nextCur
+
+                        emitBlock
+                            (currentPath ())
+                            {
+                                Kind = AstBlockKind.CodeBlock
+                                Text = fullMarkdown.Substring(s, e - s)
+                                Span = SourceSpan.create fullMarkdown s e
+                                TableRows = None
+                            }
+                            sectionPresMeta
+                    | None -> ()
+                | NarrativeElement.Component(_, props) ->
+                    let rendered = renderSingleElementMarkdown el
+
+                    let compMeta =
+                        let m =
+                            match props.TryFind "presentationRequest" with
+                            | Some r when not (String.IsNullOrWhiteSpace r) ->
+                                sectionPresMeta.Add(ChunkStructure.PresentationRequestKey, r)
+                            | _ -> sectionPresMeta
+
+                        match props.TryFind "presentationKind" with
+                        | Some k when not (String.IsNullOrWhiteSpace k) -> m.Add(ChunkStructure.PresentationKindKey, k)
+                        | _ -> m
+
+                    match locateInFull elemCursor rendered with
+                    | Some(s, e, nextCur) ->
+                        elemCursor <- nextCur
+
+                        // Emit a dedicated leaf for a component only when the section carries no prose/table siblings,
+                        // or when the component carries explicit presentation summary prose in `summary`.
+                        let summaryText =
+                            match props.TryFind "summary" with
+                            | Some summary when not (String.IsNullOrWhiteSpace summary) -> summary
+                            | _ -> fullMarkdown.Substring(s, e - s)
+
+                        if section.Elements.Length = 1 || props.ContainsKey "summary" then
+                            emitBlock
+                                (currentPath ())
+                                {
+                                    Kind = AstBlockKind.Paragraph
+                                    Text = summaryText
+                                    Span = SourceSpan.create fullMarkdown s e
+                                    TableRows = None
+                                }
+                                compMeta
+                    | None -> ()
+                | _ ->
+                    let rendered = renderSingleElementMarkdown el
+
+                    match locateInFull elemCursor rendered with
+                    | Some(s, e, nextCur) ->
+                        elemCursor <- nextCur
+
+                        emitBlock
+                            (currentPath ())
+                            {
+                                Kind = AstBlockKind.Paragraph
+                                Text = fullMarkdown.Substring(s, e - s)
+                                Span = SourceSpan.create fullMarkdown s e
+                                TableRows = None
+                            }
+                            sectionPresMeta
+                    | None -> ()
+
+            activeSubs
+
+        let _ = walkElements sectionPath [] section.Elements
+
+        if
+            childLeaves.Count = 0
+            && not (String.IsNullOrWhiteSpace sectionMarkdown)
+            && secEnd > secStart
+        then
+            childLeaves.Add(
+                sectionPath,
+                fullMarkdown.Substring(secStart, secEnd - secStart),
+                SourceSpan.create fullMarkdown secStart secEnd,
+                sectionPresMeta
+            )
+
+        docCursor <- max docCursor secEnd
+
+        if childLeaves.Count > 0 then
+            let src: SourceReference = {
+                DocumentId = docId
+                DocumentName = fileName
+                FileType = "narrative"
+                Location = Section section.Heading
+                IndexedAt = DateTimeOffset.UtcNow
+            }
+
+            let parentHeader = sprintf "Section %d · %s" (i + 1) section.Heading
+            let parentOrd = out.Count
+
+            let parentChunk =
+                makeChunk Narrative fileName parentHeader sectionMarkdown src
+                |> ChunkStructure.stampParentContainer sectionPath
+                |> stampNarrativeExtras sectionCitations sectionPresMeta
+
+            out.Add parentChunk
+
+            for (leafPath, leafText, leafSpan, leafMeta) in childLeaves do
+                let breadcrumb =
+                    match leafPath with
+                    | _ :: tail when not tail.IsEmpty -> String.concat " > " tail
+                    | _ -> section.Heading
+
+                let childHeader = sprintf "Section %d · %s" (i + 1) breadcrumb
+
+                let childChunk =
+                    makeChunk Narrative fileName childHeader leafText src
+                    |> ChunkStructure.stampChildLeaf (Some parentOrd) leafPath leafSpan
+                    |> stampNarrativeExtras sectionCitations leafMeta
+
+                out.Add childChunk
+
+    fullMarkdown, List.ofSeq out
+
 let ingestNarrative
     (deps: KnowledgeApiDeps)
     (request: IngestNarrativeRequest)
@@ -78,17 +513,11 @@ let ingestNarrative
         | None, _ -> return Error MissingProvenance
         | _, Some diagnostic -> return Error(IngestFailed diagnostic)
         | Some prov, None ->
-            match! loadIndex deps.Storage deps.Scope.Container with
-            | Error error -> return Error(IngestFailed(IndexReadError.describe error))
-            | Ok existing ->
+            let catalog = KnowledgeApiDeps.catalogStore deps
 
-                let duplicate =
-                    existing
-                    |> List.tryFind (fun d ->
-                        match d.Source with
-                        | FromNarrative n -> n.ModuleId = prov.ModuleId && n.SettingsKey = prov.SettingsKey
-                        | UploadedFile
-                        | Note _ -> false)
+            match! catalog.FindByProvenance(deps.Scope.Container, prov.ModuleId, prov.SettingsKey) with
+            | Error error -> return Error(IngestFailed(CatalogReadError.describe error))
+            | Ok duplicate ->
 
                 match duplicate, request.Overwrite with
                 | Some existingDoc, false -> return Error(DuplicateExists existingDoc)
@@ -103,57 +532,7 @@ let ingestNarrative
                     let fileName =
                         sprintf "%s.narrative.md" (KnowledgeBase.ServerNotes.sanitiseTitle request.Document.Title)
 
-                    // One chunk per section so retrieval can cite the section
-                    // that contributed — matches the per-page chunking we use
-                    // for uploaded documents.
-                    let chunks =
-                        request.Document.Sections
-                        |> List.mapi (fun i section ->
-                            let sectionDoc: NarrativeDocument = {
-                                Title = request.Document.Title
-                                Subtitle = request.Document.Subtitle
-                                Sections = [ section ]
-                                Provenance = request.Document.Provenance
-                                Lang = request.Document.Lang
-                                CanonicalUrl = request.Document.CanonicalUrl
-                            }
-
-                            let body = NarrativeMarkdown.render sectionDoc
-
-                            let src: SourceReference = {
-                                DocumentId = docId
-                                DocumentName = fileName
-                                FileType = "narrative"
-                                Location = Section section.Heading
-                                IndexedAt = DateTimeOffset.UtcNow
-                            }
-
-                            let header = sprintf "Section %d · %s" (i + 1) section.Heading
-                            let chunk = makeChunk Narrative fileName header body src
-
-                            // Record the citations this section's metric
-                            // spans and chart bindings carry in chunk
-                            // metadata, so retrieval re-judges each one
-                            // (transitive citation) and the fact→narrative
-                            // join can prefer this chunk when one of its
-                            // facts is resolved. Absent any reference the
-                            // chunk is stamped as before.
-                            match
-                                NarrativeFacts.factRefsInSection section
-                                |> NarrativeFacts.CitationRef.parseAll
-                                |> fst
-                            with
-                            | [] -> chunk
-                            | citations -> {
-                                chunk with
-                                    Metadata =
-                                        chunk.Metadata.Add(
-                                            ChunkMetadata.FactRefsKey,
-                                            NarrativeFacts.CitationRef.encodeMetadata citations
-                                        )
-                              })
-
-                    let fullMarkdown = NarrativeMarkdown.render request.Document
+                    let fullMarkdown, chunks = buildNarrativeChunks docId fileName request.Document
                     let sizeBytes = int64 (Encoding.UTF8.GetByteCount fullMarkdown)
 
                     let doc: KnowledgeDocument = {
@@ -227,10 +606,9 @@ let ingestNarrative
                         //
                         // The tail delete routes through the unified
                         // lifecycle seam so the sparse index sheds the stale
-                        // sections too (pre-115 the `vs.DeleteChunk` loop left
-                        // them retrievable through the hybrid sparse leg). The
+                        // sections alongside the dense store. The
                         // seam carries the per-chunk failure isolation + survivor
-                        // reporting this block used to hand-roll.
+                        // reporting.
                         match duplicate, deps.IndexLifecycle with
                         | Some existingDoc, Some lifecycle when chunks.Length < existingDoc.ChunkCount ->
                             let mutable orphanIds: string list = []
@@ -261,47 +639,53 @@ let ingestNarrative
                                 )
                         | _ -> ()
 
-                        // Atomic index RMW (see `upsertIndexEntry`), released
-                        // before the enqueue, which takes the same lock. The
-                        // provenance duplicate-check above still reads outside the
-                        // lock; concurrent same-provenance commits remain a
-                        // last-writer race (residual, addressed by the deferred
-                        // ETag CAS), but neither write is lost from the index.
-                        do! upsertIndexEntry deps.Storage deps.Scope.Container doc
-
-                        let chunkPairs =
-                            chunks
-                            |> List.mapi (fun i chunk -> ChunkId.render { DocumentId = docId; Ordinal = i }, chunk)
-
-                        let! enqueued = KnowledgeIngest.enqueue deps doc chunkPairs
-
-                        let returnedDoc =
-                            match enqueued with
-                            | Ok _ -> doc
-                            | Error refused -> {
-                                doc with
-                                    Status = IngestionStatus.Failed(EnqueueRefused.describe refused)
-                              }
-
-                        // Nothing to index, so no chunk callback will settle the
-                        // document: settle and announce it here.
-                        if chunks.IsEmpty then
-                            do! KnowledgeIngest.settle deps docId (Complete 0)
-
-                        // Nudge the KB client to reload its document list.
-                        // The notification scope is the user id (matches the
-                        // SSE subscription filter); the payload's `scopeId`
-                        // carries the storage scope for downstream consumers
-                        // that need it.
-                        do!
-                            deps.Notifications.Publish(
-                                deps.UserId.Value,
-                                DataRefreshed("KnowledgeBase", deps.Scope.ScopeId)
+                        // Atomic provenance-keyed catalog upsert; enforces uniqueness
+                        // under concurrent same-provenance writers too.
+                        let! upsertOutcome =
+                            catalog.UpsertByProvenance(
+                                deps.Scope.Container,
+                                prov.ModuleId,
+                                prov.SettingsKey,
+                                doc,
+                                request.Overwrite
                             )
 
-                        do! deps.PublishInventory()
+                        match upsertOutcome with
+                        | ProvenanceConflict existingDoc -> return Error(DuplicateExists existingDoc)
+                        | Upserted _ ->
+                            let chunkPairs =
+                                chunks
+                                |> List.mapi (fun i chunk -> ChunkId.render { DocumentId = docId; Ordinal = i }, chunk)
 
-                        return Ok returnedDoc
+                            let! enqueued = KnowledgeIngest.enqueue deps doc chunkPairs
+
+                            let returnedDoc =
+                                match enqueued with
+                                | Ok _ -> doc
+                                | Error refused -> {
+                                    doc with
+                                        Status = IngestionStatus.Failed(EnqueueRefused.describe refused)
+                                  }
+
+                            // Nothing to index, so no chunk callback will settle the
+                            // document: settle and announce it here.
+                            if chunks.IsEmpty then
+                                do! KnowledgeIngest.settle deps docId (Complete 0)
+
+                            // Nudge the KB client to reload its document list.
+                            // The notification scope is the user id (matches the
+                            // SSE subscription filter); the payload's `scopeId`
+                            // carries the storage scope for downstream consumers
+                            // that need it.
+                            do!
+                                deps.Notifications.Publish(
+                                    deps.UserId.Value,
+                                    DataRefreshed("KnowledgeBase", deps.Scope.ScopeId)
+                                )
+
+                            do! deps.PublishInventory()
+
+                            return Ok returnedDoc
     }
 
 /// Wipe body for `resetIndex`. Authorization (owner/admin in Team /
@@ -337,11 +721,12 @@ let private performReset (deps: KnowledgeApiDeps) : Async<Result<unit, string>> 
     do! lock.WaitAsync() |> Async.AwaitTask
 
     try
-        // A reset is how a scope recovers from an unreadable index, so it
+        // A reset is how a scope recovers from an unreadable catalog, so it
         // is not refused on one: the wipe proceeds, and the documents it
         // cannot list are named as unreachable rather than decided on as
         // absent.
-        let! priorRead = loadIndex deps.Storage deps.Scope.Container
+        let catalog = KnowledgeApiDeps.catalogStore deps
+        let! priorRead = catalog.ListDocuments deps.Scope.Container
 
         let priorDocs =
             match priorRead with
@@ -350,7 +735,7 @@ let private performReset (deps: KnowledgeApiDeps) : Async<Result<unit, string>> 
                 deps.Logger.Error(
                     sprintf
                         "[KnowledgeBase] ResetIndex: %s. The scope's blobs are wiped; chunks indexed under documents the index no longer lists stay retrievable until they are re-ingested or vacuumed."
-                        (IndexReadError.describe error),
+                        (CatalogReadError.describe error),
                     None
                 )
 
@@ -388,7 +773,12 @@ let private performReset (deps: KnowledgeApiDeps) : Async<Result<unit, string>> 
             let! refused = deleteCollecting (blobs |> List.filter (fun b -> b <> indexBlobName))
 
             if refused.IsEmpty then
-                let! indexRefused = deleteCollecting [ indexBlobName ]
+                let! indexRefused =
+                    if blobs |> List.contains indexBlobName then
+                        deleteCollecting [ indexBlobName ]
+                    else
+                        async.Return []
+
                 wipeRefusals <- indexRefused
             else
                 wipeRefusals <- refused
@@ -408,9 +798,7 @@ let private performReset (deps: KnowledgeApiDeps) : Async<Result<unit, string>> 
         // (tests).
         //
         // Routes through the unified lifecycle seam so the
-        // sparse index sheds the wiped documents too (pre-115 the
-        // `vs.DeleteChunk` loop left them retrievable through the
-        // hybrid sparse leg and at rest in `bm25.json`). Deliberately
+        // sparse index sheds the wiped documents alongside the dense store. Deliberately
         // per-document rather than `DeleteByScope`: `deps.VectorScope`
         // can be the shared `Deployment` scope, where a scope-level
         // delete would wipe other containers' chunks as collateral.
@@ -515,6 +903,14 @@ let private performReset (deps: KnowledgeApiDeps) : Async<Result<unit, string>> 
         | None -> ()
     finally
         lock.Release() |> ignore
+
+    // Erase the catalog outside the container lock (the blob adapter takes the
+    // container lock itself, and Postgres runs in its own transaction). Only
+    // executed when raw blob deletion left no survivors so a retried reset can
+    // still find remaining blobs.
+    if wipeRefusals.IsEmpty then
+        let! _ = (KnowledgeApiDeps.catalogStore deps).EraseScope deps.Scope.Container
+        ()
 
     KnowledgeBase.ServerInventory.invalidateInventoryCache deps.Scope.Container
 

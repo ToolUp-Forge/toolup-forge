@@ -1,5 +1,7 @@
 # Phase 328 — Bounded idempotency-store eviction + mass-eviction observability
 
+> **Valid as of SDK 0.10.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** `InMemoryIdempotencyStore` (the default in-process
 `IIdempotencyStore` for ToolUp.Remoting `[<Idempotent>]` methods) no longer
 mass-wipes its memoised-response cache under cap pressure. Its

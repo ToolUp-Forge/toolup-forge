@@ -1,5 +1,7 @@
 # Consumer codemod for the v0.1 breaking renames (Phases 73 / 66 / 11.C.5)
 
+> **Valid as of SDK 0.23.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive; **opt-in tooling for three migrations that already shipped**. The SDK runtime
 surface is untouched. `ToolUp.Platform.Build` gains one FAKE target and one module (`Codemod`,
 `SDK.Codemod.fs`); a consumer who never runs it is byte-for-byte unaffected, and a consumer who

@@ -1,5 +1,7 @@
 # Migration — Phase 91: RAG/KB content surfaces + AI authoring hardening
 
+> **Valid as of SDK 0.5.20.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Status:** additive, opt-in. Zero cost when not composed (GP 13). All four Phase 91 surfaces are now shipped: **RAG answer pages** (`RagAnswerSource`), **KB-as-docs** (`KnowledgeDocsSource`), the **semantic-search SSR endpoint** (`/search?q=`), the **suggested-questions FAQ** (`SuggestedQuestionsSource`), and the **AI authoring hardening** (`NarrativePublishGuardrails`). See [`docs/platform/knowledge-portal.md`](../platform/knowledge-portal.md) for the end-to-end portal narrative.
 
 ## What changes

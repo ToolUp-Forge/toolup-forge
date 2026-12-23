@@ -1,5 +1,7 @@
 # Migration: Phase 80c — `withPublicRendering` additive composition
 
+> **Valid as of SDK 0.5.16.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **Shipped:** 2026-06-05.
 
 ## What changes

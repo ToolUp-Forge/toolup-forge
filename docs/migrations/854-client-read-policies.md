@@ -1,5 +1,7 @@
 # Phase 854 — client read policies: in-flight sharing and stale-while-revalidate
 
+> **Valid as of SDK 0.24.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes for you: nothing, until you declare a read.** Every proxy method is undeclared by
 default and behaves byte for byte as before, interceptor events included; with no policy registered
 anywhere, `Cmd.OfRemoting` runs its pre-854 path exactly. The SDK itself declares nothing in this
@@ -32,7 +34,7 @@ cached value, then the refreshed one), which is the point. Semantics in full:
 
 ## Verification
 
-- `dotnet run --project Build.fsproj -- VerifyFable` — the `Phase 854` list in
+- `dotnet run --project Build.fsproj -- VerifyClientTier` — the `Phase 854` list in
   `ToolUp.AI.Client.Tests` drives the real proxy and `Cmd.OfRemoting` against a counting
   XMLHttpRequest stub.
 - The `Phase 854 — client read-policy attributes` list in `ToolUp.Platform.Tests` pins

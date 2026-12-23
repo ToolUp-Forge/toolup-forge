@@ -1,5 +1,7 @@
 # Phase 1159: `FactsCompose` takes one options record
 
+> **Valid as of SDK 0.44.0.** This page records the release it shipped in; it is not rewritten as the API moves.
+
 **What changes.** A composition root states its facts configuration as one `FactsComposeOptions` value, composed by
 `FactsCompose.withOptions`. The twenty-six `FactsCompose.with*` functions each set one field of it; they still compile
 and still work, marked `[<Obsolete>]` with the field they set named, and go at a future major (the window of
