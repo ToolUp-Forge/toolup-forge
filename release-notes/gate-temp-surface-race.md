@@ -1,0 +1,1 @@
+- gate-temp-surface-race (next release): none — `VerifyAll` no longer fails a green pack run beside others because a file or directory the pack left in its temp root, a browser's profile for one, was removed while the gate was moving it; an entry that is still there and cannot be moved fails the pack as before.

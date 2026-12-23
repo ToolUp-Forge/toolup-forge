@@ -3339,45 +3339,48 @@ module internal TestPackHost =
 
         next ()
 
-    /// Move every entry of `temp` into `into` and remove `temp`; the
-    /// entries that could not be surfaced, each with the reason. A
-    /// directory whose name is already taken in `into` (NuGet's fixed
+    /// Move one entry a pack left to `target`; what could not be moved, each
+    /// with the reason. A directory whose name is already taken (NuGet's fixed
     /// `NuGetScratch`, which every restoring pack leaves) is merged into
     /// the one there, entry by entry; a file whose name is already taken is
     /// dropped, the one there standing for it, since the census reads
     /// directory names only. A file still held for a moment after its
     /// process exited gets three tries, and so does a merge racing another
-    /// pack's.
+    /// pack's. An entry removed since it was listed leaves nothing to move.
+    let rec place (entry: string) (target: string) (attempt: int) : string list =
+        try
+            if IO.Directory.Exists entry then
+                if IO.Directory.Exists target then
+                    let inner = [
+                        for child in List.ofSeq (IO.Directory.EnumerateFileSystemEntries entry) do
+                            yield! place child (IO.Path.Combine(target, IO.Path.GetFileName child)) 1
+                    ]
+
+                    if List.isEmpty inner then
+                        IO.Directory.Delete(entry, false)
+
+                    inner
+                else
+                    IO.Directory.Move(entry, target)
+                    []
+            elif IO.File.Exists target || IO.Directory.Exists target then
+                IO.File.Delete entry
+                []
+            else
+                IO.File.Move(entry, target)
+                []
+        with ex ->
+            if not (IO.Directory.Exists entry || IO.File.Exists entry) then
+                []
+            elif attempt < 3 then
+                Threading.Thread.Sleep(200 * attempt)
+                place entry target (attempt + 1)
+            else
+                [ sprintf "%s could not be surfaced to %s: %s" entry target ex.Message ]
+
+    /// Move every entry of `temp` into `into` (`place`) and remove `temp`; the
+    /// entries that could not be surfaced, each with the reason.
     let surface (temp: string) (into: string) : string list =
-        let rec place (entry: string) (target: string) (attempt: int) : string list =
-            try
-                if IO.Directory.Exists entry then
-                    if IO.Directory.Exists target then
-                        let inner = [
-                            for child in List.ofSeq (IO.Directory.EnumerateFileSystemEntries entry) do
-                                yield! place child (IO.Path.Combine(target, IO.Path.GetFileName child)) 1
-                        ]
-
-                        if List.isEmpty inner then
-                            IO.Directory.Delete(entry, false)
-
-                        inner
-                    else
-                        IO.Directory.Move(entry, target)
-                        []
-                elif IO.File.Exists target || IO.Directory.Exists target then
-                    IO.File.Delete entry
-                    []
-                else
-                    IO.File.Move(entry, target)
-                    []
-            with ex ->
-                if attempt < 3 then
-                    Threading.Thread.Sleep(200 * attempt)
-                    place entry target (attempt + 1)
-                else
-                    [ sprintf "%s could not be surfaced to %s: %s" entry target ex.Message ]
-
         let failures = [
             for entry in List.ofSeq (IO.Directory.EnumerateFileSystemEntries temp) do
                 yield! place entry (IO.Path.Combine(into, IO.Path.GetFileName entry)) 1

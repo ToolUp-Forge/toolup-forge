@@ -100,4 +100,45 @@ let tests =
                 (Directory.Exists(Path.Combine(run.Path, "toolup-fixture-0123456789abcdef0123456789abcdef")))
                 "a fixture directory reaches the run's temp root, where the census reads it"
         }
+
+        // A browser's profile was listed, then removed by the browser's own
+        // clean-up before its turn came, and a green pack went red.
+        test "an entry removed after it was listed is not a failure" {
+            use run = TempDir.create "pack-temp-root"
+            let root = TestPackHost.packTempRoot run.Path
+            write (Path.Combine(root, "file")) "x"
+            write (Path.Combine(root, "directory", "f")) "x"
+            let listed = List.ofArray (Directory.GetFileSystemEntries root)
+            Expect.hasLength listed 2 "a file and a directory were listed"
+            File.Delete(Path.Combine(root, "file"))
+            Directory.Delete(Path.Combine(root, "directory"), true)
+
+            for entry in listed do
+                Expect.isEmpty
+                    (TestPackHost.place entry (Path.Combine(run.Path, Path.GetFileName entry)) 1)
+                    "nothing is left to surface"
+        }
+
+        test "an entry that is there and cannot be moved is reported, with the reason" {
+            use run = TempDir.create "pack-temp-root"
+            let root = TestPackHost.packTempRoot run.Path
+            write (Path.Combine(root, "file")) "x"
+            write (Path.Combine(root, "directory", "f")) "x"
+
+            // Neither can move into a directory that does not exist, on any system.
+            let failures = TestPackHost.surface root (Path.Combine(run.Path, "absent"))
+            Expect.hasLength failures 2 "both"
+
+            for name in [ "file"; "directory" ] do
+                let entry = Path.Combine(root, name)
+
+                let failure =
+                    Expect.wantSome
+                        (failures
+                         |> List.tryFind (fun f -> f.StartsWith(entry + " could not be surfaced to ")))
+                        "the entry is named"
+
+                Expect.stringContains failure "Could not find a part of the path" "with the reason"
+                Expect.isTrue (File.Exists entry || Directory.Exists entry) "and is left where it was"
+        }
     ]
