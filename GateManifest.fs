@@ -123,8 +123,8 @@ let verifyAllSubsetJobs: (string * string) list = [
     VerifyCobuildJob, "cobuild"
 ]
 
-/// The job that arms `TOOLUP_TEST_POSTGRES` against a PostgreSQL service and
-/// runs the Postgres lists of the packs that read it.
+/// The job that sets the PostgreSQL connection variables against a service and
+/// runs, whole, every pack whose row reads one of them.
 [<Literal>]
 let PostgresLiveJob = "postgres-live"
 
@@ -666,6 +666,7 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
         "EntityStores"
         "src/EntityStores/ToolUp.EntityStores.Tests/ToolUp.EntityStores.Tests.fsproj"
         (env [ "TOOLUP_TEST_POSTGRES" ])
+    |> also (Site.Ci PostgresLiveJob)
     pack
         "TimeSeriesStores"
         "src/TimeSeriesStores/ToolUp.TimeSeriesStores.Tests/ToolUp.TimeSeriesStores.Tests.fsproj"

@@ -33,7 +33,7 @@ open ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore
 
 let private LiveConnectionEnvVar = "TOOLUP_PGVECTOR_CONNECTION_STRING"
 
-/// The list the `postgres-live` CI job runs by name (`--filter-test-list`).
+/// The list `TOOLUP_PGVECTOR_CONNECTION_STRING` arms.
 [<Literal>]
 let private LiveList = "PostgresKnowledgeChunkStore (live)"
 
