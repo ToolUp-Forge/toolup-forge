@@ -5,6 +5,7 @@
   "reads": [
     "**/.gitignore",
     ".github/workflows/checks.yml",
+    ".github/workflows/proofs.yml",
     ".github/workflows/publish-nuget.yml",
     ".gitignore",
     "CHANGELOG.md",

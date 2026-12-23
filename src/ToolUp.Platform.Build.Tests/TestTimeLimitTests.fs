@@ -185,10 +185,22 @@ let private root = GateReadsCensusTests.repoRoot
 let private text (path: string) =
     File.ReadAllText(Path.Combine(root, path))
 
-/// A line of a workflow that starts a built test dll itself, or runs a test
-/// project, with no limit on its cases.
 let private bareLaunch =
-    Regex(@"\bdotnet\s+(""?\S*(\.Tests\S*\.dll|\$\{?dll\}?)|run\s+--project\s+\S*Tests\S*\.fsproj)")
+    Regex(
+        @"\bdotnet\s+(""?\S*(\.Tests\S*\.dll|\$\{?dll\}?)|""?\$\{?\w+\}?""?\s+--(filter|run|debug|sequenced|junit)|run\s+--project\s+\S*Tests\S*\.fsproj)"
+    )
+
+/// Each line of a workflow or a script that starts a built test dll itself, or
+/// runs a test project, with no limit on its cases. `--list-tests` runs none.
+let private bareLaunches (source: string) : string list = [
+    for line in source.Replace("\r\n", "\n").Split '\n' do
+        if
+            not (line.TrimStart().StartsWith '#')
+            && not (line.Contains "--list-tests")
+            && bareLaunch.IsMatch line
+        then
+            sprintf "a bare launch of a test pack: %s" (line.Trim())
+]
 
 /// What puts a pack the gate runs outside the limit, in a workflow text: a job
 /// that does not run a pack row it is a site of through the driver, and a line
@@ -215,12 +227,21 @@ let private workflowFindings (rows: GateLeg<_> list) (workflow: string) : string
         | LegKind.Body _
         | LegKind.Script _ -> ()
 
-    for line in workflow.Replace("\r\n", "\n").Split '\n' do
-        if not (line.TrimStart().StartsWith '#') && bareLaunch.IsMatch line then
-            sprintf "a bare launch of a test pack: %s" (line.Trim())
+    yield! bareLaunches workflow
 ]
 
 let private rows = GateManifest.rows GateManifest.unbound
+
+/// The workflows whose jobs are sites of the manifest's rows.
+let private workflows = [ ".github/workflows/checks.yml"; ".github/workflows/proofs.yml" ]
+
+/// The scripts CI runs as rows of the manifest, each with the jobs that run it.
+let private ciScripts = [
+    for row in rows do
+        match row.Kind, GateManifest.jobsOf row with
+        | LegKind.Script path, (_ :: _ as jobs) -> path, jobs
+        | _ -> ()
+]
 
 let private progressTests =
     testList "the clock" [
@@ -492,6 +513,43 @@ let tests =
                 Expect.isEmpty (workflowFindings rows (text ".github/workflows/checks.yml")) "none is outside"
             }
 
+            test "no workflow, and no script a job runs, starts a pack itself" {
+                Expect.contains ciScripts ("proofs/check.ps1", [ "proofs" ]) "the proof leg's script was read"
+
+                for path in workflows @ List.map fst ciScripts do
+                    Expect.isEmpty (bareLaunches (text path)) (sprintf "%s starts none" path)
+            }
+
+            test "the proof leg names a pack's row by its project" {
+                // `proofs/check.ps1` finds the project that compiles a host, and
+                // starts the row of the same name.
+                let family = "ToolUp.Platform.Tests"
+
+                let named =
+                    rows
+                    |> List.choose (fun row ->
+                        match row.Kind with
+                        | LegKind.ExpectoPack project ->
+                            let name = Path.GetFileNameWithoutExtension project
+
+                            if name.StartsWith family then
+                                Some(row.Name, name)
+                            else
+                                None
+                        | LegKind.Body _
+                        | LegKind.Script _ -> None)
+
+                Expect.isGreaterThan named.Length 5 "the family's packs were read"
+
+                for row, project in named do
+                    Expect.equal row ("Platform" + project.Substring family.Length) project
+
+                Expect.isTrue
+                    ((text "proofs/check.ps1").Contains
+                        "$row = $project.BaseName -replace '^ToolUp\.Platform\.Tests', 'Platform'")
+                    "the script's rule"
+            }
+
             test "a job that starts a pack itself is found" {
                 let checks = text ".github/workflows/checks.yml"
 
@@ -512,20 +570,33 @@ let tests =
                     (workflowFindings rows "      dotnet \"${dll}\" --filter-test-list x")
                     (fun f -> f.StartsWith "a bare launch")
                     "the line"
+
+                Expect.isNonEmpty (bareLaunches "    $output = & dotnet $pack --filter $list 2>&1") "a script's line"
+                Expect.isEmpty (bareLaunches "    & dotnet $dll --list-tests 2>&1") "a listing runs no case"
             }
 
             test "every job that runs a pack outlives the limit, and keeps a hung one's threads" {
-                let checks = text ".github/workflows/checks.yml"
+                let sources = workflows |> List.map text
 
                 let jobs =
-                    rows
-                    |> List.filter (fun r -> r.Name = "BrowserSmoke" || r.Kind.IsExpectoPack)
-                    |> List.collect GateManifest.jobsOf
+                    [
+                        for row in rows do
+                            if row.Name = "BrowserSmoke" || row.Kind.IsExpectoPack then
+                                yield! GateManifest.jobsOf row
+
+                        for path, jobs in ciScripts do
+                            let script = text path
+
+                            if script.Contains "Gate --run" || not (List.isEmpty (bareLaunches script)) then
+                                yield! jobs
+                    ]
                     |> List.distinct
 
+                Expect.contains jobs "proofs" "the proof leg runs packs"
+
                 for job in jobs do
-                    match PublishedSmoke.jobBlock job checks with
-                    | None -> failtestf "checks.yml declares no %s job" job
+                    match sources |> List.tryPick (PublishedSmoke.jobBlock job) with
+                    | None -> failtestf "no workflow declares a %s job" job
                     | Some block ->
                         Expect.stringContains
                             (String.concat "\n" block)
@@ -539,6 +610,9 @@ let tests =
                             |> List.collect (fun line -> [
                                 for m in Regex.Matches(line, @"\d+") -> TimeSpan.FromMinutes(float m.Value)
                             ])
+
+                        if job = "proofs" then
+                            Expect.isNonEmpty timeouts "a hang outside a case does not run for the default six hours"
 
                         for timeout in timeouts do
                             Expect.isGreaterThan

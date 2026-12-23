@@ -574,7 +574,7 @@ else {
                 $names = $lines | Where-Object { $_.StartsWith("ToolUp.Platform.Tests.") }
             }
             if (-not $names) { Fail "could not list $($Project.BaseName)'s tests; the registry floor has nothing to check against." }
-            $listings[$Project.FullName] = @{ Dll = $dll; Names = @($names) }
+            $listings[$Project.FullName] = @($names)
         }
         return $listings[$Project.FullName]
     }
@@ -603,10 +603,9 @@ else {
             } | Select-Object -First 1
         }
         if (-not $project) { Fail "no pack under src/ToolUp.Platform.Tests* compiles $($hostFiles -join ' or '), the host proofs.json records under `"$($module.HostList)`"." }
-        $listing = Get-PackListing $project
-        $dll = $listing.Dll
+        $names = Get-PackListing $project
         $tail = $module.HostList.Substring("ToolUp.Platform.Tests.".Length)
-        $underList = $listing.Names | Where-Object { $_.Contains("." + $tail + ".") }
+        $underList = $names | Where-Object { $_.Contains("." + $tail + ".") }
         if (-not $underList) { Fail "$($project.BaseName) lists no test under a list named `"$tail`", which proofs.json records as the $($module.Name) host." }
         $first = $underList | Select-Object -First 1
         $listPath = $first.Substring(0, $first.IndexOf("." + $tail + ".") + 1 + $tail.Length)
@@ -617,8 +616,16 @@ else {
             }
         }
 
-        $output = & dotnet $dll --filter $listPath 2>&1
-        $exit = $LASTEXITCODE
+        # Through the driver, as the gate starts every pack, so a case that
+        # never returns ends the pack by name within the time limit. The
+        # driver works from the repository root.
+        $row = $project.BaseName -replace '^ToolUp\.Platform\.Tests', 'Platform'
+        Push-Location $repoRoot
+        try {
+            $output = & dotnet run --project Build.fsproj -- Gate --run $row $tail 2>&1
+            $exit = $LASTEXITCODE
+        }
+        finally { Pop-Location }
         $output | ForEach-Object { Write-Host "    $_" }
 
         # A filter that matches nothing prints `0 tests run ... Success!`

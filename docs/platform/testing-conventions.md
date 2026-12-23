@@ -257,9 +257,13 @@ HUNG: the case "Pack.list.case" had been running for 15 min 00 s and had not end
 - `it ran N case(s) and named none` is not a hang. The pack's `Program.fs` does not pass its arguments to the runner,
   so the limit could not watch it.
 
-A pack started any other way is outside the limit. `TestTimeLimitTests` in the Build pack is red when a `checks.yml` job
-starts a pack without the driver, or when anything but the pack host starts one in `Build.fs`. A job's
-`timeout-minutes` stays as the last resort, for what is not a test case.
+The proof leg (`proofs/check.ps1`, the `proofs` job) starts its differential hosts by `Gate --run <row> "<list>"` too, so
+they are under the limit. It also asks each host's pack for its list of cases (`--list-tests`), directly: that runs none.
+
+A pack started any other way is outside the limit. `TestTimeLimitTests` in the Build pack is red when a job of
+`checks.yml` or `proofs.yml`, or a script such a job runs as a row, starts a pack without the driver, or when anything
+but the pack host starts one in `Build.fs`. A job's `timeout-minutes` stays as the last resort, for what is not a test
+case.
 
 ## `VerifyAll` builds once, then runs each pack's dll — and the build is a precondition (Phase 731)
 

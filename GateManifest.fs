@@ -473,7 +473,7 @@ let internal bodyRows: Gate.BodyRow list =
 let caseLimit = TimeSpan.FromMinutes 15.
 
 /// Where a hung pack's threads are recorded. Under `obj/`, which git ignores and
-/// which outlives the run's temp root; `checks.yml` keeps it as an artefact.
+/// which outlives the run's temp root; a CI job that runs a pack keeps it as an artefact.
 [<Literal>]
 let HangRecordsDir = "obj/gate-hangs"
 
@@ -1344,6 +1344,7 @@ let rowReads: (string * string list) list = [
     "Platform.Build",
     [
         ".github/workflows/checks.yml"
+        ".github/workflows/proofs.yml"
         ".github/workflows/publish-nuget.yml"
         "CHANGELOG.md"
         "CLAUDE.md"

@@ -47,6 +47,12 @@ permissions:
 jobs:
   proofs:
     runs-on: windows-latest
+    # Longer than the time limit on a test case, so a hung case ends its pack
+    # by name before this ends the job. Of the 20 runs to 2026-12-23
+    # (`gh run list --workflow proofs.yml`), 17 were green: 8.4 to 17.3
+    # minutes. 45 is more than twice the slowest, and holds the slowest and a
+    # whole case limit (15 minutes) together.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
 
@@ -84,3 +90,12 @@ jobs:
       - name: Check, extract, diff and run the differential host
         run: pwsh -NoProfile -File ./proofs/check.ps1 -Runs 3
         shell: pwsh
+
+      # The stacks of a pack a hang ended; absent when nothing hung.
+      - name: Keep a hung pack's threads
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hung-threads-proofs
+          path: obj/gate-hangs
+          if-no-files-found: ignore
