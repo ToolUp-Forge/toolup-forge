@@ -135,8 +135,34 @@ let private unconfigured () =
     | Ok setup -> setup
     | Error refusal -> failtestf "no settings must not be refused: %s" refusal
 
+let private refusalWordingTests =
+    let says (missing: string list) (expected: string) = async {
+        let sink =
+            SendGridNotificationSink.ofSetup
+                (NotificationAddressBook.NoOpNotificationAddressBook())
+                (emptySecretStore ())
+                (SendGridSetup.Unconfigured missing)
+                None
+
+        match! sink.Send("scope-test", emailEnvelope ()) with
+        | SinkResult.PermanentFailure reason -> Expect.equal reason expected (sprintf "the refusal for %A" missing)
+        | other -> failtestf "an unconfigured sink must refuse, got %A" other
+    }
+
+    testList "the refusal reads as a sentence" [
+        testCaseAsync "one missing setting: until it is set"
+        <| says [ "A" ] "mail is not configured: A is not set, so the SendGrid sink refuses every email until it is set"
+
+        testCaseAsync "several missing settings: until they are set"
+        <| says
+            [ "A"; "B" ]
+            "mail is not configured: A, B are not set, so the SendGrid sink refuses every email until they are set"
+    ]
+
 let private setupTests =
     testList "SendGridSetup" [
+        refusalWordingTests
+
         test "no settings: the setup is unconfigured and names the sender" {
             Expect.equal
                 (SendGridSettings.read (lookupOf []))

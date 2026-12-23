@@ -1,0 +1,1 @@
+- mail-not-configured-wording (next release): none — the refusal an unconfigured SMTP or SendGrid sink gives now ends "until it is set" or "until they are set".

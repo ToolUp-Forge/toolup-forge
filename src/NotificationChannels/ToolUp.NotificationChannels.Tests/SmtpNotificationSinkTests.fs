@@ -93,8 +93,43 @@ let private expectRefusedAtStart (pairs: (string * string) list) (named: string 
             Expect.stringContains refusal setting (sprintf "the refusal of %A names %s" pairs setting)
     | Ok setup -> failtestf "%A must be refused at start, and read as %A" pairs setup
 
+let private refusalWordingTests =
+    let refusalFor (missing: string list) = async {
+        let sink =
+            SmtpNotificationSink.ofSetup
+                (NotificationAddressBook.NoOpNotificationAddressBook())
+                (SmtpSetup.Unconfigured missing)
+                None
+
+        match! sink.Send("scope-test", emailEnvelope "scope-test") with
+        | SinkResult.PermanentFailure reason -> return reason
+        | other -> return failtestf "an unconfigured sink must refuse, got %A" other
+    }
+
+    let says (missing: string list) (expected: string) = async {
+        let! reason = refusalFor missing
+        Expect.equal reason expected (sprintf "the refusal for %A" missing)
+    }
+
+    testList "the refusal reads as a sentence" [
+        testCaseAsync "one missing setting: until it is set"
+        <| says [ "A" ] "mail is not configured: A is not set, so the SMTP sink refuses every email until it is set"
+
+        testCaseAsync "several missing settings: until they are set"
+        <| says
+            [ "A"; "B"; "C" ]
+            "mail is not configured: A, B and C are not set, so the SMTP sink refuses every email until they are set"
+
+        testCaseAsync "no setting listed: the plural"
+        <| says
+            []
+            "mail is not configured: its settings are not set, so the SMTP sink refuses every email until they are set"
+    ]
+
 let private setupTests =
     testList "SmtpSetup" [
+        refusalWordingTests
+
         test "no settings: the setup is unconfigured and names the host, port and sender" {
             Expect.equal
                 (SmtpSettings.read (lookupOf []))

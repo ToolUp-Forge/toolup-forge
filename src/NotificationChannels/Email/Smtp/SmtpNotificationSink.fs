@@ -186,9 +186,13 @@ let internal notConfigured (missing: string list) =
         | [ one ] -> one
         | last :: rest -> sprintf "%s and %s" (rest |> List.rev |> String.concat ", ") last
 
-    let are = if List.length missing = 1 then "is" else "are"
+    let are, theyAre =
+        if List.length missing = 1 then
+            "is", "it is"
+        else
+            "are", "they are"
 
-    sprintf "mail is not configured: %s %s not set, so the SMTP sink refuses every email until %s set" names are are
+    sprintf "mail is not configured: %s %s not set, so the SMTP sink refuses every email until %s set" names are theyAre
 
 /// Reading the SMTP sink's setup at start.
 module SmtpSetup =

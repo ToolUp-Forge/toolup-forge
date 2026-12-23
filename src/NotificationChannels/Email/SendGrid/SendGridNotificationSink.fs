@@ -128,13 +128,17 @@ module SendGridSettings =
 
 /// The one line an unconfigured sink refuses each send with, and its start-up finding says.
 let internal notConfigured (missing: string list) =
-    let are = if List.length missing = 1 then "is" else "are"
+    let are, theyAre =
+        if List.length missing = 1 then
+            "is", "it is"
+        else
+            "are", "they are"
 
     sprintf
         "mail is not configured: %s %s not set, so the SendGrid sink refuses every email until %s set"
         (String.concat ", " missing)
         are
-        are
+        theyAre
 
 /// Reading the SendGrid sink's setup at start.
 module SendGridSetup =
