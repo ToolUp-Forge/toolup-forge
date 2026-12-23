@@ -191,7 +191,7 @@ Expecto replaces `Console.Out` / `Console.Error` with a synchronized `FuncTextWr
 
 Almost every pack here drives a subject that logs (`ConsoleLogger`, compose-time warnings, the `toolup` CLI's own output), so this is not an exotic case.
 
-Measured on a Linux host, `ToolUp.Cli.Tests` (36 cases, every one of which runs a real `toolup` command, and every command prints):
+Measured on a Linux host under Expecto 10.2.3, `ToolUp.Cli.Tests` (36 cases, every one of which runs a real `toolup` command, and every command prints):
 
 | configuration | completed |
 |---|---|
@@ -201,7 +201,9 @@ Measured on a Linux host, `ToolUp.Cli.Tests` (36 cases, every one of which runs 
 | parallel, `--parallel-workers 2` | 4/6 |
 | **sequenced** | **6/6, and 10/10 on a repeat run** |
 
-Two things that look like fixes and are not: **no CLI flag helps** — `--no-spinner` still hangs, `--colours 0` makes it worse — and **upgrading Expecto does not help** either; 11.1.0 completed 1/6 against 10.2.3's 3/6 on the same pack.
+**No CLI flag helps**: `--no-spinner` still hangs, and `--colours 0` makes it worse. Expecto 11.1.0 did not help either; it completed 1/6 against 10.2.3's 3/6 on the same pack.
+
+**Sequencing alone was not a complete fix, and Expecto 11.1.1 is the version that has one.** Off Windows, every raw console write takes `lock (Console.Out)` inside .NET. Before 11.1.1 a write to `Console.Error` took Expecto's buffer lock and then that one, while a write to `Console.Out` took the same two in the other order. Any two threads are enough, and a sequenced test that starts a host has two: its own `eprintfn` and ASP.NET Core's console logger thread. The Platform pack hung this way in CI from time to time, its output stopping in the middle of a request log or a stack trace until the job's time limit. 11.1.1 takes `Console.Out`'s lock first everywhere ([haf/expecto#519](https://github.com/haf/expecto/issues/519)). `ConsoleLockTests` in the Build pack runs that race in a child process and is red on Linux under an older Expecto; do not pin below 11.1.1. The packs stay sequenced: the table above has not been measured again under 11.1.1.
 
 `--parallel-workers 2` still hanging is the important row: a 2-core CI runner is exposed too, not just a big dev box. `ToolUp.Platform.Tests` hangs reliably on a 16-core host and had merely been getting away with it on a 2-core runner.
 

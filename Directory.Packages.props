@@ -128,7 +128,7 @@
     <PackageVersion Include="BouncyCastle.Cryptography" Version="2.6.2" />
     <PackageVersion Include="DocumentFormat.OpenXml" Version="3.5.1" />
     <PackageVersion Include="DocumentFormat.OpenXml.Framework" Version="3.5.1" />
-    <PackageVersion Include="Expecto" Version="10.2.3" />
+    <PackageVersion Include="Expecto" Version="11.1.1" />
     <PackageVersion Include="Fable.AST" Version="5.0" />
     <PackageVersion Include="Fable.Browser.Blob" Version="1.4" />
     <PackageVersion Include="Fable.Browser.Dom" Version="2.20" />

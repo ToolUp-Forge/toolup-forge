@@ -114,6 +114,8 @@ let private registeredTests =
         // it. Two of its cases start a shell, for the row in a process of its own.
         BodyRowWritesTests.tests
         FableDateFormatTests.tests
+        // Runs this pack's own executable as a child, for the race it may not survive.
+        ConsoleLockTests.tests
     ]
 
 /// The registered list plus the guard that makes an
@@ -130,4 +132,6 @@ let allTests =
 // § "Every Expecto pack runs sequenced by default".
 [<EntryPoint>]
 let main argv =
-    runTestsWithCLIArgs [ CLIArguments.Sequenced ] argv allTests
+    match argv with
+    | [| ConsoleLockTests.ChildArgument |] -> ConsoleLockTests.runRace ()
+    | _ -> runTestsWithCLIArgs [ CLIArguments.Sequenced ] argv allTests
