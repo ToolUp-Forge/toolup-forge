@@ -381,8 +381,90 @@ let internal shardingIn (lane: Lane) (declared: ShardedRow) : Gate.Sharding = {
     Shared = declared.Shared |> List.map (fun name -> "env:" + name) |> Set.ofList
 }
 
-/// The rows. Order is the order `VerifyAll` runs them: the packs, then the
-/// legs, then the rows that run elsewhere. A row's `Budget` here is its
+/// The trees a pack row's cases read as they lie on disk, what git ignores
+/// included: a file a leg rewrites or deletes under the read fails it, so no
+/// leg that writes in one runs beside the row (`Gate.registerWalks`).
+let treeWalkers: (string * string list) list = [
+    "Platform", [ "src"; "samples" ]
+    "Platform.Remoting", [ "src"; "samples" ]
+    "Platform.Scope", [ "src" ]
+    "Platform.PublicApi", [ "src" ]
+    "Platform.Build", [ "src"; "samples"; "tests"; "tools"; "templates"; "docs-snippets" ]
+    // It packs a project of `src/` from the build output there.
+    "AICookbooks", [ "src" ]
+]
+
+/// The build output of each project the solution builds under `src/`, one
+/// project at a time: `src/**/obj` would overlap every tree under `src/`.
+let private builtProjects: string list =
+    IO.File.ReadAllText(IO.Path.Combine(__SOURCE_DIRECTORY__, "ToolUp.Forge.sln"))
+    |> Gate.solutionProjects
+    |> List.filter _.StartsWith("src/")
+    |> List.collect (fun project ->
+        let dir = project.Substring(0, project.LastIndexOf '/')
+        [ dir + "/bin"; dir + "/obj" ])
+
+/// What every body row of `rows` writes outside its own temp directory, and
+/// so when `VerifyAll` runs it. `GateReconcile` and `Gate --check` are red for
+/// a body row that is not here. The shared package folder and npm's cache are
+/// named nowhere: both are written by any number of processes at once.
+let internal bodyRows: Gate.BodyRow list =
+    let row turn name writes : Gate.BodyRow = {
+        Row = name
+        Turn = turn
+        Writes = writes
+    }
+
+    let beside = row Gate.BodyTurn.Beside
+    let alone = row Gate.BodyTurn.Alone
+    let last = row Gate.BodyTurn.Last
+
+    [
+        // Its temp check reads what every other row left in the run's temp root.
+        last "GateReconcile" []
+        beside "ClientTier" [
+            "src/ToolUp.AI.Client.Tests/node_modules"
+            "src/ToolUp.AI.Client.Tests/output"
+            "obj/gate-client-tier"
+        ]
+        // Each sample is built on the solution build's output, some of which the
+        // build writes again.
+        beside "Samples" ("samples" :: "obj/gate-samples" :: builtProjects)
+        beside "FuaranPublishedConsumerBuild" [
+            "obj/fuaran-publishedconsumerbuild-build"
+            "obj/fuaran-publishedconsumerbuild-feed"
+            "obj/fuaran-publishedconsumerbuild-packages"
+        ]
+
+        // Seconds each: a process of its own would cost what it saves.
+        alone "Analyzers" []
+        alone "ScopeLiterals" []
+        alone "ServiceConfigFold" []
+        alone "DeprecatedNavGroupFallback" []
+        alone "FuaranOneVersionPerFamily" []
+        alone "FuaranRuntimeBinding" [ "obj/fuaran-references-packages" ]
+        alone "MergeDrivers" []
+        alone "SourceCitations" []
+        alone "BlobResultsChecked" []
+        alone "RawControlBytes" []
+
+        // Rows `VerifyAll` does not run.
+        alone "AI.Wire.Fable" [ "src/ToolUp.AI.Wire.Fable.Tests/output"; "src/**/obj" ]
+        alone "AI.Wire.Conformance.Fable" [ "src/ToolUp.AI.Wire.Conformance/Fable/output"; "src/**/obj" ]
+        alone "DocSnippets" [ "docs-snippets"; "src/**/obj"; "src/**/bin" ]
+        alone "Templates" [ "src/**/obj"; "src/**/bin" ]
+        alone "PackagedModuleTemplate" [ "src/**/obj"; "src/**/bin" ]
+        alone "DataPlatformTemplate" [ "src/**/obj"; "src/**/bin" ]
+        alone "BrowserSmoke" [ "tests/BrowserSmoke"; "samples/HelloWorld"; "src/**/obj"; "src/**/bin" ]
+        alone "SemVerBump" []
+        alone "ReleaseChannel" []
+        alone "PublishedPackages" []
+    ]
+
+/// The rows. Order is the order `VerifyAll` reports them: the packs, then the
+/// legs, then the rows that run elsewhere. It is the order they run in too when
+/// one runs at a time; `bodyRows` says when a leg runs otherwise.
+/// A row's `Budget` here is its
 /// SEED (`seed`): the figure it keeps when the committed timings record
 /// (`gate-timings.json`) carries no measured median for it.
 /// `withRecordedBudgets` replaces every seed the record measures, and
@@ -665,7 +747,7 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
     pack "AuthProviders" "src/AuthProviders/ToolUp.AuthProviders.Tests/ToolUp.AuthProviders.Tests.fsproj" [ Input.Tree ]
     |> seed (seconds 60.)
 
-    // ── The legs `VerifyAll` runs after the packs ──────────────────────
+    // ── The legs `VerifyAll` runs beside and after the packs ───────────
     // Every `*.Tests.fsproj` is a pack row or a named exclusion. Pure file
     // reading, so it runs in every lane, `pure` included.
     leg "GateReconcile" b.GateReconcile everyLane [ Input.Tree ] |> preflight
@@ -1785,6 +1867,23 @@ let renderGateReadsOf (rows: GateLeg<Lane> list) : string =
 
 /// The record's text, exactly as `Gate --render` writes it.
 let renderGateReads () : string = renderGateReadsOf (rows unbound)
+
+/// What is wrong with `bodyRows` and `treeWalkers` as declarations over `rows`.
+let bodyRowFindings (rows: GateLeg<Lane> list) : string list =
+    let bodies, others =
+        rows
+        |> List.partition (fun r ->
+            match r.Kind with
+            | LegKind.Body _ -> true
+            | LegKind.ExpectoPack _
+            | LegKind.Script _ -> false)
+
+    Gate.bodyRowFindings (bodies |> List.map _.Name) bodyRows
+    @ [
+        for name, _ in treeWalkers do
+            if not (others |> List.exists (fun r -> r.Name = name)) then
+                sprintf "treeWalkers names `%s`, which is no pack row of the manifest" name
+    ]
 
 /// Why the declarations or the committed record disagree with the rows: a
 /// key naming no row, a `rowReads` key naming a row the gate does not run,

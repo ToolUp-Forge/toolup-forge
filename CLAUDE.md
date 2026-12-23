@@ -160,7 +160,7 @@ _Full text, with why each boundary is symmetric: [Type erasure boundaries](docs/
 
 ```bash
 dotnet build ToolUp.Forge.sln                                         # full build
-dotnet run --project Build.fsproj -- VerifyAll                        # every Expecto pack, then the legs
+dotnet run --project Build.fsproj -- VerifyAll                        # every Expecto pack and every leg
 dotnet run --project src/ToolUp.Forms.Tests/ToolUp.Forms.Tests.fsproj # one pack, while iterating
 dotnet run --project Build.fsproj -- VerifyClientTier                 # the client-tier Fable harness
 dotnet run --project Build.fsproj -- Pack                             # nupkgs to ../local-nuget-feed

@@ -110,6 +110,9 @@ let private registeredTests =
         // directories under a fixture root; no process.
         PackTempRootTests.tests
         PackShardTests.tests
+        // What each body row of the gate writes, and what the driver runs beside
+        // it. Two of its cases start a shell, for the row in a process of its own.
+        BodyRowWritesTests.tests
     ]
 
 /// The registered list plus the guard that makes an

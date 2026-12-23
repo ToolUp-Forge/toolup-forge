@@ -221,7 +221,7 @@ The per-pack `PASS` / `FAIL` summary block is unchanged, and deliberately so: CI
 
 ### A pack that outlasts the rest runs as shards
 
-`VerifyAll` runs adjacent packs side by side, up to `min 4 (cores / 2)` at once (`TOOLUP_GATE_JOBS` overrides it, and
+`VerifyAll` runs packs side by side, up to `min 4 (cores / 2)` at once (`TOOLUP_GATE_JOBS` overrides it, and
 `1` runs everything one after another). A pack longer than all the others then decides how long they take, however
 many run beside it. The Platform pack was that pack, so the `full` and `fast` lanes run it as three processes.
 
@@ -266,6 +266,40 @@ Variables the row declares keep its shards apart while they are set, as they kee
 `shardedRows` lists as `Shared`, which every process only reads. The `affected` and `prose` lanes run the pack in one
 process: they keep a few lists by name, and each shard pays the pack's start-up again.
 
+### A leg runs beside the packs when what it writes lets it
+
+A leg that is not a pack (a `Body` row of the gate manifest) builds, compiles or installs in the checkout, so running it
+beside the packs is safe only while nothing else touches what it writes. Each body row therefore **declares what it
+writes**, in `GateManifest.bodyRows`: the trees, as repository-relative paths, outside its own temp directory. `*` is
+any one path segment and `**` any number of them. `GateReconcile` and `Gate --check` are red, naming the row, for a
+body row with no declaration. A row that writes nothing says so with an empty list.
+
+The declaration also says when the row runs:
+
+| Turn | When it runs |
+|---|---|
+| `beside` | Beside the packs, ahead of them, the longest row first |
+| `alone` | On its own, once everything that runs beside something else has finished. For a leg of a few seconds, which a process of its own would not make shorter |
+| `last` | On its own, after every other row. For a leg that reads what the others left: `GateReconcile`, whose temp check looks for the directories the run left behind |
+
+**What keeps two rows apart.** Never at the same time: two rows whose trees overlap, and a row that writes a tree beside
+a pack that reads it. A pack that reads files as they lie on disk, compiled or transpiled output included, fails when one
+is rewritten or deleted under it, so it is in `GateManifest.treeWalkers` with the trees it reads. A row held back does
+not hold back the rows after it.
+
+**What a `beside` row gets.** A process of its own (`Gate --run <row>`, which writes its verdict and case count to a
+file for the driver), with its own temp root, MSBuild node reuse off and the build server off. Its output is printed
+whole, in the row's place, when it and every row before it have finished. What it leaves in its temp root is moved to
+the run's, where the temp check reads it.
+
+**Restore and build output.** A restore writes `obj/project.assets.json` beside every project it reaches, so a leg that
+restores or builds the projects under `src/` in its own way writes a tree the other builds read. The three `beside` rows
+send the output of their restores and Fable compiles to a directory of their own under `obj/`, with `ArtifactsPath`.
+Only `Samples` builds on the solution build's output, and it declares that output project by project.
+
+`TOOLUP_GATE_JOBS=1` runs every row in the manifest's order, one after another, on the console. Use it to tell a red
+row from one that fails only beside another.
+
 ## The gate manifest: a new gate is a row
 
 `GateManifest.rows` (repo root, `GateManifest.fs`, source-linked into the Build test pack) is the one statement of what the forge gate runs. A row is a `GateLeg`: its `Name` (the token in the `VerifyAll summary:` block), its `Kind` (an `ExpectoPack` project, a `Body` returning a `Verdict`, or a `Script` path), its `Lanes` (`TestLane.Lane` — a pack whose own test sources read nothing is in `pure`; every pack is in `fast`, `affected` and `full`; a row joins `preflight` only by opting in), its `Where` (`Local` under `VerifyAll`, `Ci <job>` for a `checks.yml` / `proofs.yml` job, `Release` for `publish-nuget.yml`), its `Reads` (`Tree`, `Git`, `Node`, `Browser`, `Docker`, `Network`, `Env <name>`), its measured `Budget` and its `Floor`.
@@ -276,6 +310,7 @@ Everything that used to restate the list is a render of the rows, and each rende
 - The `pure` lane is the pack rows with `Reads = []`; `PureLaneTests` re-runs the recorded grep over each such row's sources and is red when one reads the tree.
 - CI's `EXPECTED_PACKS` is `Gate.ciFloor`, the count of rows whose `Where` carries `Ci "verify-all"`; `dotnet run --project Build.fsproj -- Gate --check` refuses a drift and `Gate --render` writes it. The CI table in `CLAUDE.md` is rendered from `Where` the same way, and `GateManifestTests` holds every `checks.yml` job to a row or a named CI-only reason, and every row's job to a step that runs it.
 - Each pack is launched under a scrubbed environment: every `Env` variable some other row declares and this row does not is cleared, so a pack cannot read a credential it did not name (`Gate.scrubbedFor`).
+- What each `Body` row writes is `bodyRows`, and when it runs follows from it (above).
 - `VerifyGate` serialises `VerifyAll` and every `Body` row that reads the tree for over a minute; its stale-holder bound is twice the full lane's summed `Budget`, never a literal. Each budget is read from `gate-timings.json` (below), or is the row's declared seed where the record has no median for it.
 - `VerifyAll` prints the lane's measured duration once at the end of a run and a trailer naming the rows it did not run (`Where` without `Local`) with their reads; `VerifyGate` appends one admission record per run to `.git/fuaran-gate/verify-runs.jsonl`, and `dotnet run --project Build.fsproj -- GateTimings [--since <days>]` folds them into per-lane and per-row medians. With `--record` the fold is written to `gate-timings.json`.
 - **A held count is a row in [`gate-exceptions.json`](../../gate-exceptions.json), never a literal in the build script.** When a check excuses a named number of sites in a file (the scope-literal scan's exceptions), the file, the count and the reason are a row `{ path, count, reason }` in the record's section for that gate, which `GateExceptions.fs` reads. Editing a row touches no file a build compiles, so it forces no lane: the `affected` lane selects by the graph. `GateExceptionsTests` is red for a row whose file is gone and for a count the file has outgrown; lower or delete the row in the commit that removes the sites.

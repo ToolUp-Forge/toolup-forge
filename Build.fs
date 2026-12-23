@@ -598,6 +598,7 @@ let main args =
 
         let readsFindings =
             GateManifest.gateReadsFindings (GateManifest.rows GateManifest.unbound) readsRecord
+            @ GateManifest.bodyRowFindings (GateManifest.rows GateManifest.unbound)
             @ timingsFindings
 
         match Gate.reconcile (Path.getFullName ".") config.TestPacks GateManifest.exclusions, readsFindings with
@@ -998,6 +999,14 @@ let main args =
             (CoverageMap.seen map).Count
             (clock.Elapsed.ToString @"hh\:mm\:ss"))
 
+    /// The variable that sends what a restore and a compile write beside the
+    /// projects they reach (`obj/`, `bin/`) to `obj/<name>` in this
+    /// repository instead, so a leg that compiles `src/` writes nothing another
+    /// build reads. It covers a Fable compile, which restores and reads the
+    /// projects through MSBuild.
+    let ownArtifacts (name: string) =
+        "ArtifactsPath", Path.Combine(__SOURCE_DIRECTORY__, "obj", name)
+
     // The Fable-tier test gate as ONE invocation.
     //
     // `VerifyAll` (in ToolUp.Platform.Build) covers the twelve .NET
@@ -1038,11 +1047,28 @@ let main args =
         Trace.tracefn "▶ VerifyClientTier (2/4): npm ci"
         ClientCache.npmCi npm testDir [ "--no-fund"; "--no-audit" ]
 
+        // The harness's own restore graph, which its stylesheet case reads and
+        // the compile below keys its cache on, is the solution build's. A run
+        // with no build before it, or one older than the pins, restores it.
+        let harness = Path.Combine(testDir, "ToolUp.AI.Client.Tests.fsproj")
+        let assets = Path.Combine(testDir, "obj", "project.assets.json")
+
+        if
+            not (File.Exists assets)
+            || [ harness; Path.getFullName "Directory.Packages.props" ]
+               |> List.exists (fun f -> File.GetLastWriteTimeUtc f > File.GetLastWriteTimeUtc assets)
+        then
+            Proc.exec "dotnet" [ "restore"; harness; "--nologo" ] testDir
+            |> Proc.ensure
+            |> ignore
+
         // `--noCache` unless nothing under src/ (nor the build files, nor the
         // harness's restore graph) has changed since the last compile.
         Trace.tracefn "▶ VerifyClientTier (3/4): dotnet fable -o output"
 
-        match ClientCache.fable (Path.getFullName ".") [ "src" ] testDir "output" with
+        match
+            ClientCache.fable (Path.getFullName ".") [ "src" ] testDir "output" [ ownArtifacts "gate-client-tier" ]
+        with
         | 0 -> ()
         | code -> failwithf "VerifyClientTier: dotnet fable exited %d in %s." code testDir
 
@@ -1072,7 +1098,7 @@ let main args =
         nodeTest harness [ entry ] |> nodeTestVerdict label
 
     // The same recipe is the `ClientTier` row of the gate manifest, folded by
-    // `VerifyAll` after the packs (outside the `pure` lane, and skipped
+    // `VerifyAll` beside the packs (outside the `pure` lane, and skipped
     // under `affected` when nothing in the client tier moved), so
     // `verify.ps1` cannot go green on a tree whose Fable tier does not
     // compile.
@@ -1148,6 +1174,9 @@ let main args =
                     Trace.tracefn "▶ VerifySamples: building %s" proj
                     built.Add proj
 
+                    // One node: only the sample itself is out of date on the
+                    // solution build's output, so more nodes start and find
+                    // nothing to do, and hold memory beside the packs.
                     let build =
                         (Proc.exec "dotnet" [ "build"; proj; "-m:1"; "--nologo"; "-v:q" ] root).ExitCode
 
@@ -1187,7 +1216,15 @@ let main args =
                             Shell.deleteDir outDir
 
                             try
-                                (Proc.exec "dotnet" [ "fable"; "-o"; "output"; "--noCache" ] projDir).ExitCode
+                                (Proc.execWith
+                                    {
+                                        Proc.options with
+                                            Environment = [ ownArtifacts "gate-samples" ]
+                                    }
+                                    "dotnet"
+                                    [ "fable"; "-o"; "output"; "--noCache" ]
+                                    projDir)
+                                    .ExitCode
                             finally
                                 Shell.deleteDir outDir
                     else
@@ -2789,7 +2826,16 @@ let main args =
                 // would build it (Release, the throwaway version, the source
                 // revision a pack stamps); each pack then packages that build
                 // (`--no-build`) instead of re-walking the closure per project.
-                let version = sprintf "-p:Version=%s" publishedConsumerBuildVersion
+                // Its output is a directory of this leg's own, so the version
+                // it stamps never reaches the build the other legs read.
+                let stamped = [
+                    "-c"
+                    "Release"
+                    sprintf "-p:Version=%s" publishedConsumerBuildVersion
+                    "--artifacts-path"
+                    Path.Combine(root, "obj", "fuaran-publishedconsumerbuild-build")
+                    "--nologo"
+                ]
 
                 for proj in publishedConsumerBuildRoots do
                     Trace.tracefn
@@ -2797,18 +2843,7 @@ let main args =
                         proj
                         publishedConsumerBuildVersion
 
-                    Proc.exec
-                        "dotnet"
-                        [
-                            "build"
-                            proj
-                            "-c"
-                            "Release"
-                            version
-                            "-p:StampSourceRevision=true"
-                            "--nologo"
-                        ]
-                        root
+                    Proc.exec "dotnet" ([ "build"; proj; "-p:StampSourceRevision=true" ] @ stamped) root
                     |> Proc.ensure
                     |> ignore
 
@@ -2818,20 +2853,7 @@ let main args =
                         (Path.GetRelativePath(root, proj))
                         publishedConsumerBuildVersion
 
-                    Proc.exec
-                        "dotnet"
-                        [
-                            "pack"
-                            proj
-                            "-c"
-                            "Release"
-                            version
-                            "--no-build"
-                            "-o"
-                            feedDir
-                            "--nologo"
-                        ]
-                        root
+                    Proc.exec "dotnet" ([ "pack"; proj; "--no-build"; "-o"; feedDir ] @ stamped) root
                     |> Proc.ensure
                     |> ignore
 
@@ -5178,10 +5200,10 @@ let main args =
     // `VerifyAll` folds the selected `Local` rows and names the rest in its
     // trailer. A new gate is a row in GateManifest.fs and one binding here.
     let bodies: GateManifest.Bodies = {
-        // The temp hygiene check rides the GateReconcile leg: the first leg
-        // after the packs, in every lane, and the gate's other "the run
-        // reconciles with the tree" check. Each check's verdict leads with
-        // its own name, so the row's failure says which of the two failed.
+        // The temp hygiene check rides the GateReconcile leg, which runs after
+        // every leg that ran beside another, in every lane, and is the gate's
+        // other "the run reconciles with the tree" check. Each check's verdict
+        // leads with its own name, so the row's failure says which failed.
         GateReconcile =
             fun () ->
                 match runGateReconcile (), runTempHygiene () with
@@ -5271,6 +5293,16 @@ let main args =
     for declared in GateManifest.shardedRows do
         Gate.registerShards declared.Row (GateManifest.shardingIn verifyLane declared)
 
+    // A body row that runs beside others is this driver again, running the one
+    // row: `Gate --run` below, which writes the verdict where it is asked to.
+    let driver = System.Reflection.Assembly.GetExecutingAssembly().Location
+
+    for declared in GateManifest.bodyRows do
+        Gate.registerBody declared ("dotnet", [ driver; "Gate"; "--run"; declared.Row ])
+
+    for row, trees in GateManifest.treeWalkers do
+        Gate.registerWalks row trees
+
     // The manifest's renders, checked or written, and one row run alone.
     //
     //   dotnet run -- Gate                refuse a render that drifted
@@ -5320,9 +5352,18 @@ let main args =
                     |> ignore
 
                     TestPackHost.runPack [] [] (TestPack.create row.Name project)
-                | LegKind.Body run -> run ()
+                | LegKind.Body run ->
+                    try
+                        run ()
+                    with ex ->
+                        Verdict.Fail("raised: " + ex.Message)
                 | LegKind.Script path ->
                     Gate.verdictOfExit (Proc.exec "pwsh" [ "-NoProfile"; "-File"; path ] root).ExitCode
+
+            match System.Environment.GetEnvironmentVariable Gate.VerdictVariableName with
+            | null
+            | "" -> ()
+            | answer -> File.WriteAllText(answer, Gate.renderVerdict verdict)
 
             Trace.tracefn "Gate --run %s: %s" row.Name (Gate.statusToken (judged row.Name verdict))
             ensure row.Name verdict
@@ -5379,6 +5420,7 @@ let main args =
                         | None -> sprintf "checks.yml job `%s` declares no EXPECTED_PACKS" job
 
                     yield! GateManifest.shardJobFindings (GateManifest.shardedJobs manifest) checksText
+                    yield! GateManifest.bodyRowFindings manifest
 
                     match GateManifest.regionLines GateManifest.CiTableBegin GateManifest.CiTableEnd claudeText with
                     | Some lines when lines = table -> ()

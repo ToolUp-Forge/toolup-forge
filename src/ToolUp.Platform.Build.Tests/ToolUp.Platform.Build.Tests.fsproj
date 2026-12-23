@@ -155,6 +155,7 @@
         <Compile Include="FelizRatchetTests.fs" />
         <Compile Include="PackTempRootTests.fs" />
         <Compile Include="PackShardTests.fs" />
+        <Compile Include="BodyRowWritesTests.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
     <ItemGroup>
