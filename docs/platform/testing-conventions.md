@@ -211,6 +211,50 @@ Measured on a Linux host under Expecto 10.2.3, `ToolUp.Cli.Tests` (36 cases, eve
 
 **If you add a pack**, copy the entry point above. **If you are tempted to make a pack parallel again**, the bar is that its subject writes nothing to the console — not that it currently happens to pass.
 
+## A case has fifteen minutes, and a hung one fails its pack by name
+
+Every pack the gate runs is under one time limit per case: `GateManifest.caseLimit`, fifteen minutes, on a workstation
+and in CI. A case that runs past it ends its pack, and the pack fails with the case's name. The slowest honest case
+measured 290 seconds, on a workstation at full load (2026-12-23); it was a browser render that takes 5 on an idle one.
+
+**The process that started the pack applies it, not the pack.** The gate starts every pack with Expecto's `--debug`,
+which prints a line before each case starts and one when it ends. The gate reads those lines and leaves them out of the
+log (`TOOLUP_TEST_ARGS=--debug` keeps them). When neither line has come for the limit, it records the pack's threads and
+kills the pack and everything it started. So a hang that holds the console, which could never print a report of its own,
+is named like any other. The clock counts no time the machine was asleep, and what a case prints does not restart it.
+
+The limit changes neither which cases run nor their order. A pack run by hand (`dotnet run --project <pack>`) is not
+under it, so a debugger can sit in a case for as long as it likes; `dotnet run --project Build.fsproj -- Gate --run <row>` is.
+
+**A case that needs longer says so in its name**, where it is defined:
+
+```fsharp skip=fragment
+testCase "the whole corpus folds [limit 25 min]" (fun () -> …)
+```
+
+The same words in the name of a list cover every case in it, and the innermost wins. A declaration below fifteen minutes
+changes nothing. Do not raise `caseLimit` for one slow case.
+
+**How to read the failure.** The summary, the driver's last line and the pack's own output carry the same sentence:
+
+```text
+HUNG: the case "Pack.list.case" had been running for 15 min 00 s and had not ended (limit 15 min 00 s)
+```
+
+- `begun before it and not reported ended` lists other cases, when several ran at once: any of them may hold the lock.
+- `the pack was in no case` means the hang is outside one. After the last case it is usually a thread that keeps the
+  process alive, and the last case to end is named; before the first it is the pack's start-up.
+- `what its threads were doing` names a file, `obj/gate-hangs/<pack>.threads.txt`: the managed stack of every thread,
+  taken by `dotnet-stack` just before the pack was ended. In CI it is the job's `hung-threads-…` artefact. The case's
+  own frames are in the thread that names the test assembly. Two threads each inside `Monitor.Enter` are a deadlock.
+- `its threads were not recorded` gives the reason, usually no network: the tool is fetched when a hang is found.
+- `it ran N case(s) and named none` is not a hang. The pack's `Program.fs` does not pass its arguments to the runner,
+  so the limit could not watch it.
+
+A pack started any other way is outside the limit. `TestTimeLimitTests` in the Build pack is red when a `checks.yml` job
+starts a pack without the driver, or when anything but the pack host starts one in `Build.fs`. A job's
+`timeout-minutes` stays as the last resort, for what is not a test case.
+
 ## `VerifyAll` builds once, then runs each pack's dll — and the build is a precondition (Phase 731)
 
 `dotnet run --project Build.fsproj -- VerifyAll` is still the canonical invocation, but what it does underneath changed in Phase 731, in two coupled ways worth knowing before you reach for either.
@@ -356,7 +400,7 @@ composed provider, run against a real database only when `TOOLUP_TEST_POSTGRES` 
 one Pending case otherwise, so `verify.ps1` on a machine without PostgreSQL passes them without running them. The
 pgvector store and the full-text keyword index are armed the same way, by `TOOLUP_PGVECTOR_CONNECTION_STRING`
 and `TOOLUP_PG_FULLTEXT_CONNECTION_STRING`. The job
-starts a PostgreSQL 17 service with pgvector, sets the variables, and runs each pack's Postgres lists by `--filter-test-list`; its gate
+starts a PostgreSQL 17 service with pgvector, sets the variables, and runs each pack's Postgres lists by `Gate --run <row> "<list>"`; its gate
 is each pack's count of passed cases against a floor, because an unarmed list and a filter that matches nothing both
 exit 0. Before pushing a change to the store, the migration or a fact contract pack, run the same lists against a
 local database (`src/FactStores/Postgres/README.md`, "Testing"). The job runs on every push and is not yet a required
