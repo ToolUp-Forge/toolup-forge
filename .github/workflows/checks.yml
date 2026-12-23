@@ -288,6 +288,8 @@ jobs:
     needs: gate-check
     if: needs.gate-check.outputs.skip != 'true'
     runs-on: ubuntu-latest
+    # The slowest of its last 20 green runs to 2026-12-23 took 47 seconds.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
 
@@ -310,6 +312,8 @@ jobs:
     needs: gate-check
     if: needs.gate-check.outputs.skip != 'true'
     runs-on: ubuntu-latest
+    # The slowest of its last 20 green runs to 2026-12-23 took 60 seconds.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
 
@@ -333,6 +337,8 @@ jobs:
   dco:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    # The slowest of its last 12 green runs to 2026-12-23 took 15 seconds.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
         with:
@@ -388,6 +394,9 @@ jobs:
     needs: gate-check
     if: needs.gate-check.outputs.skip != 'true'
     runs-on: ubuntu-latest
+    # The slowest of its last 20 green runs to 2026-12-23 took 77 seconds; this
+    # holds that and a whole limit on a test case (15 minutes) together.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
 
@@ -439,6 +448,9 @@ jobs:
     needs: gate-check
     if: needs.gate-check.outputs.skip != 'true'
     runs-on: ubuntu-latest
+    # The slowest of its last 20 green runs to 2026-12-23 took 76 seconds; this
+    # holds that and a whole limit on a test case (15 minutes) together.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
 
