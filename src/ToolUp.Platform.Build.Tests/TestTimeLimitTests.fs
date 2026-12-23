@@ -235,6 +235,20 @@ let private rows = GateManifest.rows GateManifest.unbound
 /// The workflows whose jobs are sites of the manifest's rows.
 let private workflows = [ ".github/workflows/checks.yml"; ".github/workflows/proofs.yml" ]
 
+/// The bounds a job's block declares: more than one where it chooses by event.
+let private timeoutsIn (block: string list) : TimeSpan list =
+    block
+    |> List.filter (fun line -> line.StartsWith "    timeout-minutes:")
+    |> List.collect (fun line -> [ for m in Regex.Matches(line, @"\d+") -> TimeSpan.FromMinutes(float m.Value) ])
+
+/// The jobs of a workflow text that declare no bound, so run for the default
+/// six hours when they hang.
+let private unbounded (workflow: string) : string list =
+    GateManifest.jobIds workflow
+    |> List.filter (fun job ->
+        PublishedSmoke.jobBlock job workflow
+        |> Option.forall (timeoutsIn >> List.isEmpty))
+
 /// The scripts CI runs as rows of the manifest, each with the jobs that run it.
 let private ciScripts = [
     for row in rows do
@@ -575,6 +589,18 @@ let tests =
                 Expect.isEmpty (bareLaunches "    & dotnet $dll --list-tests 2>&1") "a listing runs no case"
             }
 
+            test "every job declares a timeout" {
+                for path in workflows do
+                    let workflow = text path
+                    Expect.isNonEmpty (GateManifest.jobIds workflow) (sprintf "the jobs of %s were read" path)
+                    Expect.equal (unbounded workflow) [] (sprintf "every job of %s has a bound" path)
+
+                Expect.equal
+                    (unbounded "jobs:\n  a:\n    timeout-minutes: 5\n  b:\n    steps:\n      - timeout-minutes: 5\n")
+                    [ "b" ]
+                    "a job without one is found, and a step's bound is not the job's"
+            }
+
             test "every job that runs a pack outlives the limit, and keeps a hung one's threads" {
                 let sources = workflows |> List.map text
 
@@ -604,17 +630,7 @@ let tests =
                             (sprintf "%s uploads what a hang recorded" job)
 
                         // A job its own timeout ends first says nothing of the case.
-                        let timeouts =
-                            block
-                            |> List.filter (fun line -> line.StartsWith "    timeout-minutes:")
-                            |> List.collect (fun line -> [
-                                for m in Regex.Matches(line, @"\d+") -> TimeSpan.FromMinutes(float m.Value)
-                            ])
-
-                        if job = "proofs" then
-                            Expect.isNonEmpty timeouts "a hang outside a case does not run for the default six hours"
-
-                        for timeout in timeouts do
+                        for timeout in timeoutsIn block do
                             Expect.isGreaterThan
                                 timeout
                                 GateManifest.caseLimit
