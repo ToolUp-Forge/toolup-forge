@@ -379,16 +379,35 @@ and the test pack asserts each one binds it.
     statistics say of the scope. Fewer are read the same way; a subject of
     1,000 facts or more is read by the plain statement. Both are in one
     statement, and one of them runs. A read that names one metric and a period
-    as well counts the facts whose periods start in the window's range. In a scope of 1M rows written after the
-    last `ANALYZE`, one subject's history of 200 facts reads 412 buffers in
-    0.2 ms; the plain statement read all 1M rows in 1.4 s. The count costs less
-    than a millisecond, planning included, on a small answer.
+    as well counts the facts whose periods start in the window's range. In a
+    scope of 1M rows written after the last `ANALYZE`, one subject's history of
+    200 facts reads 412 buffers in 0.2 ms; the plain statement read all 1M rows
+    in 1.4 s. The count costs less than a millisecond, planning included, on a
+    small answer.
   - **The successors an as-of read looks for after `t`** are read through the
     transaction-time index up to 100, and by the plain statement from there.
+  - **A read by metric that names no subject** binds the scope as a parameter
+    too. Which binding is faster depends on whether the table fits in shared
+    buffers, which the planner is not told. In a scope of 3.15M rows in a
+    table of 3.25M (3.6 GB), the history of one metric in eight, bound as a
+    parameter, is a sequential scan of the table: 1.2 to 1.6 s with shared
+    buffers from 128 MB to 6 GB. Bound once, as release 0.55.0 did, it is an
+    index read: 0.2 to 0.4 s at 4 and 6 GB, but 1.2 to 2.2 s at 2 GB and below,
+    and 2.2 to 6.3 s against 1.3 to 2.8 s for two metrics. So while the table
+    fits, these reads are slower than in 0.55.0: the history or as-of listing
+    of one to three metrics, alone or with a level, a method or a threshold,
+    1.1 to 6.8 times, and the bucketed read of them up to 1.4 times. Where one
+    metric holds most of a scope, the listing is 1.2 to 1.9 times faster than
+    0.55.0 or level, and the summary, the top members and the members are up
+    to 2.3 times slower (tables of 1M rows that fit). A metric with a period
+    is level.
   - **Three reads still walk the scope** when it was written after the last
     `ANALYZE`: a subject of 1,000 facts or more, an as-of read with 100 or
-    more facts written after `t`, and a read that names no subject. Analysing
-    the table ends all three.
+    more facts written after `t`, and a read that names no subject. The last
+    includes a read by metric: in such a scope of 1M rows, the history of a
+    metric of 25,000 facts takes 0.6 to 1.2 s where 0.55.0 took 20 to 39 ms,
+    and that of a metric the scope does not hold walks it as well (0.8 to 0.9 s
+    against under 1 ms). Analysing the table ends all three.
 - **Batches are all-or-nothing.** A malformed batch is refused before any
   write, naming offenders by position (the `BlobFactStore` message); a
   storage failure rolls the whole batch back.

@@ -246,10 +246,15 @@ let private sectionText (label: string) (record: string) =
 
     record.Substring(start, finish - start)
 
-/// Run `body` through `journalled` against a scratch journal, the run
-/// started at `started`; the result, the one run it journalled and that
-/// run's line as written.
-let private journalledRunFrom (started: DateTimeOffset) (legs: (string * Verdict * TimeSpan) list) (body: unit -> int) =
+/// Run `body` through `journalled` against a scratch journal, on the
+/// command line `argv` and started at `started`; the result, the one run it
+/// journalled and that run's line as written.
+let private journalledRunOf
+    (argv: string[])
+    (started: DateTimeOffset)
+    (legs: (string * Verdict * TimeSpan) list)
+    (body: unit -> int)
+    =
     use scratch = TempDir.create "verify-gate-journal"
 
     let result =
@@ -258,7 +263,7 @@ let private journalledRunFrom (started: DateTimeOffset) (legs: (string * Verdict
                 journalled
                     (Some scratch.Path)
                     started
-                    "VerifyAll"
+                    argv
                     (fun () -> legs)
                     (uniqueName ())
                     None
@@ -273,6 +278,8 @@ let private journalledRunFrom (started: DateTimeOffset) (legs: (string * Verdict
     let runs, skipped = Runs.parse text
     Expect.equal skipped 0 "every journal line is a record"
     result, List.exactlyOne runs, text.TrimEnd('\n')
+
+let private journalledRunFrom = journalledRunOf [| "VerifyAll" |]
 
 let private journalledRun legs body =
     let result, run, _ = journalledRunFrom DateTimeOffset.UtcNow legs body
@@ -484,6 +491,7 @@ let tests =
                     At = DateTimeOffset.Parse("2026-11-02T01:02:03Z", Globalization.CultureInfo.InvariantCulture)
                     Target = "VerifyAll"
                     Lane = "full"
+                    Part = None
                     Admission = "acquired"
                     WaitedSeconds = 192.
                     ElapsedSeconds = 1571.5
@@ -542,6 +550,7 @@ let tests =
                     At = at t
                     Target = "VerifyAll"
                     Lane = "pure"
+                    Part = None
                     Admission = "acquired"
                     WaitedSeconds = 0.
                     ElapsedSeconds = 40.
@@ -995,6 +1004,67 @@ let tests =
                 Expect.equal (full.Body |> Option.map _.Runs) (Some 2) "its body folds both green runs"
                 let pureLane = folded.Section.Lanes |> List.find (fun (n, _) -> n = "pure") |> snd
                 Expect.equal (pureLane.Runs, pureLane.Body) (1, None) "a lane without body counts its green runs once"
+
+            testCase "a subset's run counts for neither the full lane nor a row, sharded or not"
+            <| fun () ->
+                let whole = oneRun "BUILDER-1" "2026-10-26T09:00:00Z" 1500. 40.
+
+                let part (fields: string) =
+                    (oneRun "BUILDER-1" "2026-10-27T09:00:00Z" 60. 5.).Replace("\"lane\":", fields + "\"lane\":")
+
+                let subset = part "\"subset\":\"platform\","
+                let shard = part "\"subset\":\"platform\",\"shard\":\"1/3\","
+
+                let folded =
+                    foldOn "BUILDER-1" [ "Platform.Build" ] (String.concat "\n" [ whole; subset; shard ])
+
+                Expect.equal
+                    (folded.Section.Lanes |> List.map (fun (lane, t) -> lane, t.Median, t.Runs))
+                    [ "full", 1500., 1 ]
+                    "the lane folds the whole run alone"
+
+                Expect.equal
+                    (folded.Section.Rows |> List.map (fun (row, t) -> row, t.Median, t.Runs))
+                    [ "Platform.Build", 40., 1 ]
+                    "and so does the row"
+
+            testCase "the gate journals the subset and shard its command line asks for, and the report keeps them apart"
+            <| fun () ->
+                let journalled argv =
+                    let _, run, _ =
+                        journalledRunOf (Array.append [| "VerifyAll" |] argv) DateTimeOffset.UtcNow [] (fun () -> 0)
+
+                    run
+
+                let whole = journalled [||]
+                let subset = journalled [| "--subset"; "platform" |]
+                let shard = journalled [| "--subset"; "platform"; "--shard"; "1/3" |]
+
+                Expect.equal
+                    ([ whole; subset; shard; journalled [| "--subset"; " " |] ] |> List.map _.Part)
+                    [
+                        None
+                        Some { Subset = "platform"; Shard = None }
+                        Some {
+                            Subset = "platform"
+                            Shard = Some "1/3"
+                        }
+                        None
+                    ]
+                    "each line says what part of its lane ran, and a blank subset is the whole lane"
+
+                let report = Runs.report DateTimeOffset.UtcNow None [ whole; subset; shard ]
+
+                for label in
+                    [
+                        whole.Lane
+                        whole.Lane + " (subset platform)"
+                        whole.Lane + " (subset platform, shard 1/3)"
+                    ] do
+                    Expect.exists
+                        report
+                        (fun l -> l.StartsWith("  " + label) && l.Contains " 1 run(s), 1 green")
+                        (sprintf "%s is a lane of its own" label)
 
             testCase "a leg journalled under a renamed row's old name folds under its current name"
             <| fun () ->

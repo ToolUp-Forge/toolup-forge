@@ -328,6 +328,193 @@ module Lists =
         | Lane.Full
         | Lane.Preflight -> None
 
+/// One pack run as several processes side by side. The driver starts the
+/// pack once per shard and names the shard in `TOOLUP_TEST_SHARD`; the pack
+/// assigns every registered list to one shard (`assign`), runs its own, and
+/// writes an account of it for the driver, which holds the shards together to
+/// everything the pack registers (`accountFindings`). Cases still run one at a
+/// time in each process: only the number of processes changes.
+module Shards =
+
+    /// The variable naming the shard a process runs, `<index>/<count>`, the
+    /// first shard being 1. Unset, the pack runs whole.
+    [<Literal>]
+    let VariableName = "TOOLUP_TEST_SHARD"
+
+    /// The variable naming the file a shard writes its account to.
+    [<Literal>]
+    let AccountVariableName = "TOOLUP_TEST_SHARD_ACCOUNT"
+
+    /// Shard `Index` of `Count`, counted from 1.
+    type Shard = { Index: int; Count: int }
+
+    let render (shard: Shard) = sprintf "%d/%d" shard.Index shard.Count
+
+    /// `None` for an unset variable. A value that is not `<index>/<count>`
+    /// with the index inside the count is an `Error`, never the whole pack or
+    /// an empty one: either would be a green that says something else.
+    let parse (raw: string) : Result<Shard option, string> =
+        let refused () =
+            Error(sprintf "%s=%s is not `<index>/<count>` with the index from 1 to the count." VariableName raw)
+
+        if String.IsNullOrWhiteSpace raw then
+            Ok None
+        else
+            match raw.Trim().Split('/') with
+            | [| index; count |] ->
+                match Int32.TryParse index, Int32.TryParse count with
+                | (true, i), (true, n) when 1 <= i && i <= n -> Ok(Some { Index = i; Count = n })
+                | _ -> refused ()
+            | _ -> refused ()
+
+    /// What a pack's lists were measured to cost.
+    type Recorded = {
+        /// A list's key and its seconds.
+        Seconds: (string * float) list
+        /// What a list with no measurement is taken to cost, in seconds.
+        Unmeasured: float
+    }
+
+    /// One key per registered list, in order: its label, and for the second
+    /// and later lists carrying one label, the label and its position among them.
+    let keys (labels: string list) : string list =
+        let seen = Collections.Generic.Dictionary<string, int>()
+
+        labels
+        |> List.map (fun label ->
+            let nth =
+                match seen.TryGetValue label with
+                | true, n -> n + 1
+                | false, _ -> 1
+
+            seen[label] <- nth
+            if nth = 1 then label else sprintf "%s (%d)" label nth)
+
+    /// The keys each of `count` shards runs, first shard first. The dearest
+    /// list goes first, each to the shard with the least so far; equal costs
+    /// go by key and equal shards by index. The answer depends on the keys and
+    /// the record alone, never on the order the lists are registered in, so
+    /// every process of one run reaches the same one.
+    let assign (recorded: Recorded) (count: int) (keys: string list) : string list list =
+        let seconds = Map.ofList recorded.Seconds
+        let loads = Array.zeroCreate<float> count
+        let shards = Array.create count []
+
+        keys
+        |> List.map (fun key -> key, Map.tryFind key seconds |> Option.defaultValue recorded.Unmeasured)
+        |> List.sortWith (fun (a, costA) (b, costB) ->
+            match compare costB costA with
+            | 0 -> String.CompareOrdinal(a, b)
+            | c -> c)
+        |> List.iter (fun (key, cost) ->
+            let lightest = Seq.init count id |> Seq.minBy (fun i -> loads[i])
+            loads[lightest] <- loads[lightest] + cost
+            shards[lightest] <- key :: shards[lightest])
+
+        shards |> Array.map List.rev |> List.ofArray
+
+    /// What is wrong with `shards` as a division of `registered`: a list in no
+    /// shard, a list in two, a shard holding a list nothing registers. Empty
+    /// when every registered list is in exactly one.
+    let coverage (registered: string list) (shards: string list list) : string list =
+        let holders =
+            shards
+            |> List.mapi (fun i keys -> keys |> List.map (fun k -> k, i + 1))
+            |> List.concat
+            |> List.groupBy fst
+            |> List.map (fun (k, held) -> k, held |> List.map snd)
+            |> Map.ofList
+
+        let known = set registered
+
+        [
+            for key in registered do
+                match Map.tryFind key holders with
+                | None -> sprintf "`%s` is in no shard" key
+                | Some [ _ ] -> ()
+                | Some several -> sprintf "`%s` is in shards %s" key (several |> List.map string |> String.concat ", ")
+
+            for KeyValue(key, held) in holders do
+                if not (known.Contains key) then
+                    sprintf "shard %d ran `%s`, which the pack does not register" held.Head key
+        ]
+
+    /// What one shard says of its run.
+    type Account = {
+        Shard: Shard
+        /// Every list the pack registers, whichever shard runs it.
+        Registered: string list
+        /// The lists this shard was given.
+        Held: string list
+        /// The cases this shard ran.
+        Cases: int
+        /// The cases one unsharded process would have run in this lane.
+        Whole: int
+    }
+
+    let renderAccount (account: Account) : string =
+        Text.Json.JsonSerializer.Serialize(
+            dict [
+                "shard", [| render account.Shard |]
+                "registered", Array.ofList account.Registered
+                "held", Array.ofList account.Held
+                "cases", [| string account.Cases |]
+                "whole", [| string account.Whole |]
+            ]
+        )
+
+    let parseAccount (text: string) : Result<Account, string> =
+        try
+            let fields =
+                Text.Json.JsonSerializer.Deserialize<Collections.Generic.Dictionary<string, string[]>> text
+
+            let one (name: string) = Array.head fields[name]
+
+            match parse (one "shard") with
+            | Ok(Some shard) ->
+                Ok {
+                    Shard = shard
+                    Registered = List.ofArray fields["registered"]
+                    Held = List.ofArray fields["held"]
+                    Cases = int (one "cases")
+                    Whole = int (one "whole")
+                }
+            | Ok None -> Error "a shard's account names no shard"
+            | Error why -> Error why
+        with ex ->
+            Error(sprintf "a shard's account could not be read: %s" ex.Message)
+
+    /// What is wrong with the accounts of a pack run as `count` shards: a shard
+    /// missing or reported twice, shards that registered different lists, a
+    /// list in no shard or in two, and shards that together ran another number
+    /// of cases than the whole pack holds.
+    let accountFindings (count: int) (accounts: Account list) : string list =
+        let ordered = accounts |> List.sortBy _.Shard.Index
+        let wanted = [ for i in 1..count -> { Index = i; Count = count } ]
+
+        if (ordered |> List.map _.Shard) <> wanted then
+            [
+                sprintf
+                    "the shards that reported are %s; expected %s"
+                    (ordered |> List.map (_.Shard >> render) |> String.concat ", ")
+                    (wanted |> List.map render |> String.concat ", ")
+            ]
+        else
+            let first = ordered.Head
+
+            [
+                for a in ordered.Tail do
+                    if a.Registered <> first.Registered || a.Whole <> first.Whole then
+                        sprintf "shard %s registers other lists than shard %s" (render a.Shard) (render first.Shard)
+
+                yield! coverage first.Registered (ordered |> List.map _.Held)
+
+                let ran = ordered |> List.sumBy _.Cases
+
+                if ran <> first.Whole then
+                    sprintf "the shards ran %d case(s) and the whole pack holds %d" ran first.Whole
+            ]
+
 /// What `Select` computes: the affected lane's unit set over a
 /// diff, by source, with the forcing paths that turn it into the full lane
 /// and the leg decisions; and the manifest it writes in the shape of the

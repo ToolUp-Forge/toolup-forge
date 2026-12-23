@@ -212,7 +212,7 @@
         "src/ToolUp.KnowledgeBase.Server/Server/Server.fs": 2,
         "src/ToolUp.KnowledgeBase.Server/Server/UploadPolicy.fs": 2,
         "src/ToolUp.PublicRendering/Server/ContentPreview.fs": 2,
-        "src/ToolUp.PublicRendering/Server/PublicPageHandler.fs": 10,
+        "src/ToolUp.PublicRendering/Server/PublicPageHandler.fs": 11,
         "src/ToolUp.PublicRendering/Server/PublicRenderingCompose.fs": 9,
         "src/ToolUp.PublicRendering/Server/PublicationReads.fs": 2,
         "src/ToolUp.PublicRendering/Server/SemanticSearchHandler.fs": 1,

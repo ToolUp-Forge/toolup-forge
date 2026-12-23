@@ -337,6 +337,8 @@
         <!-- The shell's presence mount sends only where the server serves
              presence, mounted in jsdom (after RenderScope.fs). -->
         <Compile Include="PresenceMountTests.fs" />
+        <!-- The instants the client pages print, as Fable prints them. -->
+        <Compile Include="DateTextTests.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
     <ItemGroup>
@@ -358,6 +360,9 @@
         <ProjectReference Include="..\ToolUp.Facts.Client\ToolUp.Facts.Client.fsproj" />
         <!-- The UI-awareness companion's Fable client tier. -->
         <ProjectReference Include="..\AIExtensions\UiAwareness\ToolUp.AI.UiAwareness.Client\ToolUp.AI.UiAwareness.Client.fsproj" />
+        <!-- The offline client tier, for the date text its conflict card
+             prints. -->
+        <ProjectReference Include="..\ToolUp.Offline.Client\ToolUp.Offline.Client.fsproj" />
         <PackageReference Include="FSharp.Core" />
         <PackageReference Include="Fable.Core" />
         <PackageReference Include="Fuaran.UI.Operability" />

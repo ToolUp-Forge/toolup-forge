@@ -219,6 +219,87 @@ The per-pack `PASS` / `FAIL` summary block is unchanged, and deliberately so: CI
 
 **The Public-API approval gate's build precondition is now enforced, and it fails once.** `Phase 175 — Public-API approval baseline` renders each packable assembly's surface from its built DLL, so a pack run against a tree whose companion `bin/` directories are empty has nothing to compare. It used to answer that with one assertion failure per unbuilt assembly — 52 of them — which reads like a catastrophic surface break and has cost at least one session a wrong diagnosis. It now resolves each DLL **when the case runs** rather than snapshotting the answer at process start, and reports a missing build as a single `the solution is built` failure naming the count, a bounded sample, and the remedy; the per-assembly cases defer to it. The pack is still red — a precondition that let the run report green would be the vacuous shape the section below exists to end. **So: `dotnet build ToolUp.Forge.sln` before running the Platform pack on its own.** Running it through `VerifyAll` needs no such care, because the target now does that build itself.
 
+### A pack that outlasts the rest runs as shards
+
+`VerifyAll` runs packs side by side, up to `min 4 (cores / 2)` at once (`TOOLUP_GATE_JOBS` overrides it, and
+`1` runs everything one after another). A pack longer than all the others then decides how long they take, however
+many run beside it. The Platform pack was that pack, so the `full` and `fast` lanes run it as three processes.
+
+**Cases still run one at a time in each process.** The deadlock described above is why, and sharding does not touch
+it: only the number of processes changes. Two consequences to write tests by:
+
+- A list keeps its cases in one process, in order, and a `testSequencedGroup` list goes whole to one shard.
+- Two lists of the pack may now run at the same moment in different processes. A process has its own environment
+  variables, its own statics and its own temp root, so what they must not share is what lies outside it: a fixed port, a
+  file in the repository, a database a test names itself.
+
+| Part | Where |
+|---|---|
+| How many shards a row runs as | `GateManifest.shardedRows` |
+| Which shard a list is in | `TestLane.Shards.assign`: the dearest list first, each to the shard with the least so far, from the costs the pack's `Program.fs` records (`recordedCosts`) and the lists' names alone |
+| The pack's side | `PackEntry.runSharded`, reading `TOOLUP_TEST_SHARD=<index>/<count>` |
+| The driver's side | `TestPackHost.shardSteps`, one process, temp root and test summary per shard |
+| CI's side | one `verify-platform` matrix leg per shard, each running `VerifyAll --subset platform --shard <index>/<count>` |
+
+**A new list needs nothing.** One the record does not name is taken to cost what the unmeasured ones average, and
+lands in some shard. A stale record makes the shards uneven, never incomplete; re-derive it when the shards' own times
+drift apart.
+
+**What stops a list from falling between the shards.** The registration guard reads the whole pack in every shard: the
+first runs its cases, so the shards' counts sum to the unsharded pack's, and the others refuse to start when one is
+red. Every process refuses a division that does not hold each registered list exactly once. Each shard also writes an
+account of what it registers, holds and runs, and the driver holds them together: the row is red, naming the list,
+when one is in no shard or in two, when a shard wrote no account, and when the cases do not sum. A CI leg sees only its
+own account, and relies on every leg dividing the same tree the same way.
+
+The summary block, the recorded run and the row's budget still see one row: its cases are the shards' summed, and its
+time is from the first shard's start to the last one's end. `--shard` is refused without `--subset`, because a whole
+lane over a third of a pack would read as a full run. To reproduce one shard by hand:
+
+```powershell
+$env:TOOLUP_TEST_SHARD = '2/3'
+dotnet src/ToolUp.Platform.Tests/bin/Debug/net10.0/ToolUp.Platform.Tests.dll
+Remove-Item Env:TOOLUP_TEST_SHARD
+```
+
+Variables the row declares keep its shards apart while they are set, as they keep two packs apart, except the ones
+`shardedRows` lists as `Shared`, which every process only reads. The `affected` and `prose` lanes run the pack in one
+process: they keep a few lists by name, and each shard pays the pack's start-up again.
+
+### A leg runs beside the packs when what it writes lets it
+
+A leg that is not a pack (a `Body` row of the gate manifest) builds, compiles or installs in the checkout, so running it
+beside the packs is safe only while nothing else touches what it writes. Each body row therefore **declares what it
+writes**, in `GateManifest.bodyRows`: the trees, as repository-relative paths, outside its own temp directory. `*` is
+any one path segment and `**` any number of them. `GateReconcile` and `Gate --check` are red, naming the row, for a
+body row with no declaration. A row that writes nothing says so with an empty list.
+
+The declaration also says when the row runs:
+
+| Turn | When it runs |
+|---|---|
+| `beside` | Beside the packs, ahead of them, the longest row first |
+| `alone` | On its own, once everything that runs beside something else has finished. For a leg of a few seconds, which a process of its own would not make shorter |
+| `last` | On its own, after every other row. For a leg that reads what the others left: `GateReconcile`, whose temp check looks for the directories the run left behind |
+
+**What keeps two rows apart.** Never at the same time: two rows whose trees overlap, and a row that writes a tree beside
+a pack that reads it. A pack that reads files as they lie on disk, compiled or transpiled output included, fails when one
+is rewritten or deleted under it, so it is in `GateManifest.treeWalkers` with the trees it reads. A row held back does
+not hold back the rows after it.
+
+**What a `beside` row gets.** A process of its own (`Gate --run <row>`, which writes its verdict and case count to a
+file for the driver), with its own temp root, MSBuild node reuse off and the build server off. Its output is printed
+whole, in the row's place, when it and every row before it have finished. What it leaves in its temp root is moved to
+the run's, where the temp check reads it.
+
+**Restore and build output.** A restore writes `obj/project.assets.json` beside every project it reaches, so a leg that
+restores or builds the projects under `src/` in its own way writes a tree the other builds read. The three `beside` rows
+send the output of their restores and Fable compiles to a directory of their own under `obj/`, with `ArtifactsPath`.
+Only `Samples` builds on the solution build's output, and it declares that output project by project.
+
+`TOOLUP_GATE_JOBS=1` runs every row in the manifest's order, one after another, on the console. Use it to tell a red
+row from one that fails only beside another.
+
 ## The gate manifest: a new gate is a row
 
 `GateManifest.rows` (repo root, `GateManifest.fs`, source-linked into the Build test pack) is the one statement of what the forge gate runs. A row is a `GateLeg`: its `Name` (the token in the `VerifyAll summary:` block), its `Kind` (an `ExpectoPack` project, a `Body` returning a `Verdict`, or a `Script` path), its `Lanes` (`TestLane.Lane` — a pack whose own test sources read nothing is in `pure`; every pack is in `fast`, `affected` and `full`; a row joins `preflight` only by opting in), its `Where` (`Local` under `VerifyAll`, `Ci <job>` for a `checks.yml` / `proofs.yml` job, `Release` for `publish-nuget.yml`), its `Reads` (`Tree`, `Git`, `Node`, `Browser`, `Docker`, `Network`, `Env <name>`), its measured `Budget` and its `Floor`.
@@ -229,6 +310,7 @@ Everything that used to restate the list is a render of the rows, and each rende
 - The `pure` lane is the pack rows with `Reads = []`; `PureLaneTests` re-runs the recorded grep over each such row's sources and is red when one reads the tree.
 - CI's `EXPECTED_PACKS` is `Gate.ciFloor`, the count of rows whose `Where` carries `Ci "verify-all"`; `dotnet run --project Build.fsproj -- Gate --check` refuses a drift and `Gate --render` writes it. The CI table in `CLAUDE.md` is rendered from `Where` the same way, and `GateManifestTests` holds every `checks.yml` job to a row or a named CI-only reason, and every row's job to a step that runs it.
 - Each pack is launched under a scrubbed environment: every `Env` variable some other row declares and this row does not is cleared, so a pack cannot read a credential it did not name (`Gate.scrubbedFor`).
+- What each `Body` row writes is `bodyRows`, and when it runs follows from it (above).
 - `VerifyGate` serialises `VerifyAll` and every `Body` row that reads the tree for over a minute; its stale-holder bound is twice the full lane's summed `Budget`, never a literal. Each budget is read from `gate-timings.json` (below), or is the row's declared seed where the record has no median for it.
 - `VerifyAll` prints the lane's measured duration once at the end of a run and a trailer naming the rows it did not run (`Where` without `Local`) with their reads; `VerifyGate` appends one admission record per run to `.git/fuaran-gate/verify-runs.jsonl`, and `dotnet run --project Build.fsproj -- GateTimings [--since <days>]` folds them into per-lane and per-row medians. With `--record` the fold is written to `gate-timings.json`.
 - **A held count is a row in [`gate-exceptions.json`](../../gate-exceptions.json), never a literal in the build script.** When a check excuses a named number of sites in a file (the scope-literal scan's exceptions), the file, the count and the reason are a row `{ path, count, reason }` in the record's section for that gate, which `GateExceptions.fs` reads. Editing a row touches no file a build compiles, so it forces no lane: the `affected` lane selects by the graph. `GateExceptionsTests` is red for a row whose file is gone and for a count the file has outgrown; lower or delete the row in the commit that removes the sites.
@@ -292,8 +374,8 @@ the branch was merged into it, is not evidence about the tree being pushed. Two 
    gh run list --workflow checks.yml --branch <branch> --limit 1   # the run whose head is the branch's head
    ```
 
-   This is the first choice. Four parallel jobs (`verify-platform`, `verify-packs`, `verify-samples`, and
-   `verify-cobuild`) run `VerifyAll --subset <name>` over a partition of every `Local` row of the full lane,
+   This is the first choice. Four parallel jobs (`verify-platform`, itself one matrix leg per shard, `verify-packs`,
+   `verify-samples`, and `verify-cobuild`) run `VerifyAll --subset <name>` over a partition of every `Local` row of the full lane,
    aggregated under the single required `verify-all` check, and the jobs beside them run the record's `ciOnly` legs,
    so a green run covers more than the local full lane does. It runs on hosted runners, not on the machine that does
    the work, so it holds no local gate, and the workflow's concurrency group keys on the ref, so two branches gated at
@@ -322,7 +404,8 @@ the 88 green non-schedule runs from 2026-12-12 to 2026-12-20 (`gh run list --wor
 jobs), its median was 54.0 minutes, 95th percentile 66.3, longest 67.0, and three more runs were killed even at the
 90-minute timeout (`Samples` ~15.6m, `Platform` ~14.5m, `FuaranPublishedConsumerBuild` ~7.3m, `ClientTier` ~5.0m, plus
 a 14.1m solution build on a slow runner). Splitting `VerifyAll` into four parallel subset jobs puts each job well
-inside a 30-minute median target: `verify-platform` (~23m expected median, 60m timeout), `verify-packs` (~18m expected
+inside a 30-minute median target: `verify-platform` (~23m expected median as one leg, before it became one leg per
+shard of the pack, each with the same build and a share of the lists; 60m timeout), `verify-packs` (~18m expected
 median, 60m timeout), `verify-samples` (~13m expected median, 45m timeout, no solution build), and `verify-cobuild`
 (~10m expected median, 45m timeout, no solution build), with the remaining jobs all under 15 minutes at the median
 (`templates` 14.8m, `perf-budget` 10.3m, `postgres-live` 9.8m, `doc-snippets` 9.6m, `browser-smoke` 8.2m, `fable-tier`
@@ -469,12 +552,15 @@ Which figure to read:
   54.0 minutes (p95 66.3 minutes) and the other long CI jobs had medians of 14.8m (`templates`), 10.3m (`perf-budget`),
   9.8m (`postgres-live`), 9.6m (`doc-snippets`), 8.2m (`browser-smoke`), and 5.1m (`fable-tier`). With `VerifyAll`
   split into four parallel subset jobs (`verify-platform`, `verify-packs`, `verify-samples`, `verify-cobuild`), the
-  critical-path CI median drops to ~23 minutes (`verify-platform`) while the local full lane runs all 64 rows
+  critical-path CI median drops to ~23 minutes (`verify-platform`, before it ran one leg per shard) while the local full lane runs all 64 rows
   unchanged in one `VerifyAll` pass.
 - `dotnet run --project Build.fsproj -- GateTimings --record` writes it. The window is seven days (`--since <days>`
   widens it) ending at the newest recorded run, so the same journal folds to the same record whenever it is folded. A
   re-fold that would change nothing but `foldedAt` leaves the file alone, which makes a second `--record` over the same
   journal a no-op diff. A journal with no runs writes nothing and says so.
+- **A run of part of a lane is in no median.** `VerifyAll --subset <name>`, with `--shard` or without, is journalled
+  with a `subset` (and `shard`) field beside its lane. `--record` folds no lane or row from such a line, and
+  `GateTimings` lists it under a lane name of its own.
 - A row's `Budget` in `GateManifest.rows` is its seed. `GateManifest.withRecordedBudgets` replaces it with the median of
   the section the machine reads (its own, else the primary), and `budgetSource` says which one a row carries. `VerifyGate` reads the derived budgets, so the stale-holder
   bound sums the same figures the planning tooling reads.

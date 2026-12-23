@@ -160,7 +160,7 @@ _Full text, with why each boundary is symmetric: [Type erasure boundaries](docs/
 
 ```bash
 dotnet build ToolUp.Forge.sln                                         # full build
-dotnet run --project Build.fsproj -- VerifyAll                        # every Expecto pack, then the legs
+dotnet run --project Build.fsproj -- VerifyAll                        # every Expecto pack and every leg
 dotnet run --project src/ToolUp.Forms.Tests/ToolUp.Forms.Tests.fsproj # one pack, while iterating
 dotnet run --project Build.fsproj -- VerifyClientTier                 # the client-tier Fable harness
 dotnet run --project Build.fsproj -- Pack                             # nupkgs to ../local-nuget-feed
@@ -200,7 +200,7 @@ The lanes, what each runs and what each costs: [`docs/platform/testing-conventio
 | `dco` | — (CI-only: a commit-message lint; PR only, since direct-to-main is this repo's integration path) | — | PR only |
 | `fable-wire-smoke` | AI.Wire, AI.Wire.Fable | Tree, Node | yes |
 | `ai-wire-conformance` | AI.Wire.Conformance, AI.Wire.Conformance.Fable | Tree, Node | yes |
-| `verify-platform` | 1 row(s) (`VerifyAll --subset platform`): Platform | Tree, Git, Docker, 16 env var(s) | yes |
+| `verify-platform` | 1 row(s) (`VerifyAll --subset platform`, one matrix leg per shard of 3): Platform | Tree, Git, Docker, 16 env var(s) | yes |
 | `verify-packs` | 77 row(s) (`VerifyAll --subset packs`): Platform.Remoting, Platform.Infra, Platform.Config, Platform.Scope, Platform.Jobs, Platform.Audit, Platform.PublicApi, Forms, Scheduling, AIProviders, Stripe, Platform.Build, Remoting.Analyzers, Cli, Voice, AICookbooks, Algorithms, AlgorithmProviders, Cloud.Parity, ArtefactSigning, Reporting.Docx, Reporting.Xlsx, DataSources, OpenXml, OpenXml.Spreadsheet, AssetStore, OpenXml.SvgRasterizer.Skia, Reporting, Offline, Companions.Isolation, AI.Evaluation, TriageCalibration, Tabular, Platform.Classification, Platform.DataSubject, Reporting.HtmlPdf, Webhooks, JobSchedulers, NotificationChannels, AuditSinks, Storage, Secrets, EmbeddingProviders, EntityStores, TimeSeriesStores, FeatureFlagProviders, Media, KnowledgeStores.Postgres, Hosts, ContainerSchedulers, Experiments, Workflow, Metrics, Observability, TelemetrySinks, ShareTokenStoreDecorators, RateLimit, ContentScanners, OcrProviders, IngestionQueues, EmbeddingCaches, ModelProviders, VectorStores, SparseIndices, FactStores, AuthProviders, GateReconcile, Analyzers, ScopeLiterals, ServiceConfigFold, DeprecatedNavGroupFallback, FuaranOneVersionPerFamily, FuaranRuntimeBinding, MergeDrivers, SourceCitations, BlobResultsChecked, RawControlBytes | Tree, Git, Docker, Network, Browser, 111 env var(s) | yes |
 | `verify-samples` | 1 row(s) (`VerifyAll --subset samples`): Samples | Tree, Node | yes |
 | `verify-cobuild` | 2 row(s) (`VerifyAll --subset cobuild`): ClientTier, FuaranPublishedConsumerBuild | Tree, Node, Network | yes |

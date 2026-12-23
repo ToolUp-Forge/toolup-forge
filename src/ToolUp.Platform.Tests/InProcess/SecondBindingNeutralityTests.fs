@@ -73,13 +73,10 @@ let private repoRoot () =
 let private toyDir () =
     Path.Combine(repoRoot (), "samples", "ToyTreeBinding")
 
+/// The sample's `.fs` files as git lists them, so its build output, which
+/// another build may be rewriting, is never opened.
 let private toySourceFiles () =
-    let dir = toyDir ()
-
-    if Directory.Exists dir then
-        Directory.EnumerateFiles(dir, "*.fs", SearchOption.AllDirectories) |> List.ofSeq
-    else
-        []
+    ArchitectureFitness.fsFilesUnder (toyDir ())
 
 // ─── 1. Phase 111 — server-rendered-fragment source ───────────────────
 
@@ -273,6 +270,13 @@ let private boundaryTests =
                 NeutralityTokens.assertNoBannedTokens (Path.GetFileName path) (File.ReadAllText path)
 
             NeutralityTokens.skipUnlessExternalSource ()
+
+        testCase "the toy's source files are the checkout's, never its build output"
+        <| fun _ ->
+            // The solution build this pack runs after leaves an `obj` there.
+            let generated = toySourceFiles () |> List.filter ArchitectureFitness.isGeneratedPath
+
+            Expect.isEmpty generated "a file another build rewrites is not the sample's source"
 
         testCase "the client binding routes all four ClientHostCapabilities through the toy"
         <| fun _ ->
