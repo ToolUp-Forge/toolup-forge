@@ -534,12 +534,32 @@ module Runs =
         Seconds: float
     }
 
+    /// The part of its lane a run was asked for: the `--subset`, and the one
+    /// `--shard` of it when there was one.
+    type Part = { Subset: string; Shard: string option }
+
+    /// The part of the lane `argv` asks for, read as `VerifyAll` reads it: a
+    /// blank subset is the whole lane, and so is a shard of no subset, which
+    /// `VerifyAll` refuses.
+    let partOf (argv: string[]) : Part option =
+        let flags = Flags.lenient driverFlags argv
+
+        Flags.value "--subset" flags
+        |> Option.filter (String.IsNullOrWhiteSpace >> not)
+        |> Option.map (fun subset -> {
+            Subset = subset.Trim()
+            Shard = Flags.value "--shard" flags
+        })
+
     type Run = {
         /// When the record was appended: the line's `endedAt`, and its
         /// `at`, which is kept beside `endedAt` as an alias for one release.
         At: DateTimeOffset
         Target: string
         Lane: string
+        /// `None` for a run of the whole lane, and on a line written before
+        /// the journal recorded one.
+        Part: Part option
         /// `acquired` | `recovered` | `disabled` | `past-stale-holder` | `unavailable`.
         Admission: string
         WaitedSeconds: float
@@ -614,6 +634,12 @@ module Runs =
 
             w.WriteString("target", run.Target)
             w.WriteString("lane", run.Lane)
+
+            run.Part
+            |> Option.iter (fun part ->
+                w.WriteString("subset", part.Subset)
+                part.Shard |> Option.iter (fun shard -> w.WriteString("shard", shard)))
+
             w.WriteString("admission", run.Admission)
             w.WriteNumber("waitedSeconds", Math.Round(run.WaitedSeconds, 1))
             w.WriteNumber("elapsedSeconds", Math.Round(run.ElapsedSeconds, 1))
@@ -686,6 +712,14 @@ module Runs =
                         At = instant (if has "endedAt" then "endedAt" else "at")
                         Target = str "target"
                         Lane = str "lane"
+                        Part =
+                            if has "subset" then
+                                Some {
+                                    Subset = str "subset"
+                                    Shard = if has "shard" then Some(str "shard") else None
+                                }
+                            else
+                                None
                         Admission = str "admission"
                         WaitedSeconds = num "waitedSeconds"
                         ElapsedSeconds = num "elapsedSeconds"
@@ -734,6 +768,14 @@ module Runs =
         let t = TimeSpan.FromSeconds seconds
         sprintf "%d:%02d" (int t.TotalMinutes) t.Seconds
 
+    /// The lane a run counts under in the printed report: a part of a lane
+    /// under a name of its own, never the lane's.
+    let private laneLabel (run: Run) =
+        match run.Part with
+        | None -> run.Lane
+        | Some { Subset = subset; Shard = None } -> sprintf "%s (subset %s)" run.Lane subset
+        | Some { Subset = subset; Shard = Some shard } -> sprintf "%s (subset %s, shard %s)" run.Lane subset shard
+
     /// The admission line a run would have printed, reproduced from its record.
     let admissionLine (run: Run) =
         sprintf
@@ -742,14 +784,14 @@ module Runs =
             run.Target
             run.Admission
             (clock run.WaitedSeconds)
-            run.Lane
+            (laneLabel run)
             (clock run.ElapsedSeconds)
             run.Exit
 
     /// The fold `GateTimings` prints: the runs since `since` (all when
     /// `None`), each run's admission line, then per lane the count, the
     /// median body and, over the runs that recorded one, the median wall
-    /// clock, then per row the median seconds over the runs
+    /// clock, then per row the median seconds over the whole-lane runs
     /// that ran it — the figure a row's `Budget` is re-derived from.
     let report (now: DateTimeOffset) (since: TimeSpan option) (runs: Run list) : string list =
         let runs =
@@ -767,7 +809,7 @@ module Runs =
 
             "Per lane (median body and wall clock over the runs that completed, exit 0):"
 
-            for lane, group in runs |> List.groupBy _.Lane do
+            for lane, group in runs |> List.groupBy laneLabel do
                 let completed = group |> List.filter (fun r -> r.Exit = 0)
                 let walls = completed |> List.choose (fun r -> r.Wall |> Option.map _.Seconds)
 
@@ -782,9 +824,9 @@ module Runs =
                      | [] -> ""
                      | walls -> sprintf ", median wall %s over %d run(s)" (clock (median walls)) walls.Length)
 
-            "Per row (median seconds over the runs that ran it):"
+            "Per row (median seconds over the whole-lane runs that ran it):"
 
-            for name, legs in runs |> List.collect _.Legs |> List.groupBy _.Name do
+            for name, legs in runs |> List.filter _.Part.IsNone |> List.collect _.Legs |> List.groupBy _.Name do
                 sprintf "  %-24s %d run(s), median %s" name legs.Length (clock (median (legs |> List.map _.Seconds)))
           ]
 
@@ -818,8 +860,9 @@ module Runs =
     /// is left out and counted, and a run naming none is `machine`'s. The
     /// window is `width` ending at the machine's newest run's end (so the
     /// same journal folds to the same section whenever it is folded); lanes
-    /// are the green `VerifyAll` runs per lane, their wall clock folded over
-    /// the runs whose line records one (`runs` counts those) and their body
+    /// are the green `VerifyAll` runs per lane, a run of part of one left
+    /// out of every figure but the section's count of runs, their wall
+    /// clock folded over the runs whose line records one (`runs` counts those) and their body
     /// over all of them (`body.runs`), and a lane none of whose runs records
     /// a wall clock carries its body alone; rows are the passing legs of the
     /// green full-lane `VerifyAll` runs, for the rows named in `rowNames`
@@ -851,7 +894,11 @@ module Runs =
             let until = runs |> List.map _.At |> List.max
             let since = until - width
             let window = runs |> List.filter (fun r -> r.At >= since)
-            let verifyAll = window |> List.filter (fun r -> r.Target = "VerifyAll" && green r)
+
+            let verifyAll =
+                window
+                |> List.filter (fun r -> r.Target = "VerifyAll" && r.Part.IsNone && green r)
+
             let known = set rowNames
 
             let section: GateManifest.TimingsSection = {
@@ -957,8 +1004,8 @@ let aroundWith
 /// Run the driver's `body` under the gate `name` and journal the run in
 /// `journal` (a common git directory; `None` journals nothing). The seam a
 /// change to the journal line is tested through: the driver passes the
-/// clone's common git directory, the named mutex, the legs the run
-/// recorded and the run's start (`startedAt`); a test passes a scratch
+/// clone's common git directory, its command line, the named mutex, the
+/// legs the run recorded and the run's start (`startedAt`); a test passes a scratch
 /// directory, a minted name and legs and a start of its own. The one place
 /// a journal record is built. The run's wall clock runs from `started`, or
 /// from the moment this is called when that is earlier, to the moment the
@@ -966,7 +1013,7 @@ let aroundWith
 let journalled
     (journal: string option)
     (started: DateTimeOffset)
-    (target: string)
+    (argv: string[])
     (legs: unit -> (string * Verdict * TimeSpan) list)
     (name: string)
     (notePath: string option)
@@ -986,8 +1033,9 @@ let journalled
 
             Runs.append dir {
                 At = ended
-                Target = target
+                Target = requestedTarget argv
                 Lane = TestLane.name TestLane.current
+                Part = Runs.partOf argv
                 Admission = Runs.admissionName admission
                 WaitedSeconds = (Runs.waited admission).TotalSeconds
                 ElapsedSeconds = elapsed.TotalSeconds
@@ -1062,4 +1110,4 @@ let around (workingDir: string) (argv: string[]) (body: unit -> int) : int =
         let started =
             startedAt (Environment.GetEnvironmentVariable StartedAtVariable) processStart
 
-        journalled commonDir started target Gate.lastRun (mutexName key) notePath options workingDir body
+        journalled commonDir started argv Gate.lastRun (mutexName key) notePath options workingDir body

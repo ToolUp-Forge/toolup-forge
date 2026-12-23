@@ -558,6 +558,9 @@ Which figure to read:
   widens it) ending at the newest recorded run, so the same journal folds to the same record whenever it is folded. A
   re-fold that would change nothing but `foldedAt` leaves the file alone, which makes a second `--record` over the same
   journal a no-op diff. A journal with no runs writes nothing and says so.
+- **A run of part of a lane is in no median.** `VerifyAll --subset <name>`, with `--shard` or without, is journalled
+  with a `subset` (and `shard`) field beside its lane. `--record` folds no lane or row from such a line, and
+  `GateTimings` lists it under a lane name of its own.
 - A row's `Budget` in `GateManifest.rows` is its seed. `GateManifest.withRecordedBudgets` replaces it with the median of
   the section the machine reads (its own, else the primary), and `budgetSource` says which one a row carries. `VerifyGate` reads the derived budgets, so the stale-holder
   bound sums the same figures the planning tooling reads.
