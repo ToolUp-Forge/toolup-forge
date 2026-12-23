@@ -25,9 +25,22 @@ open ToolUp.Platform.Testing
 [<Literal>]
 let ChildArgument = "--time-limit-fixture"
 
-/// The process's own writer. `runFixture` reads it before Expecto's runner
-/// puts its own in front.
-let mutable private console: TextWriter = null
+/// The lock every write to the process's own console takes. `runFixture` sets
+/// it before Expecto's runner puts a writer of its own in front.
+let mutable private console: obj = null
+
+/// A console so slow that a case is always in its body before the runner's
+/// report that it started is out.
+type private SlowConsole(inner: TextWriter) =
+    inherit TextWriter()
+    override _.Encoding = inner.Encoding
+    override this.Write(c: char) = this.Write(string c)
+
+    override _.Write(text: string) =
+        Thread.Sleep 100
+        lock console (fun () -> inner.Write text)
+
+    override _.Flush() = lock console inner.Flush
 
 let private forEver () = Thread.Sleep Timeout.Infinite
 
@@ -47,9 +60,22 @@ let private fixtureTree (kind: string) : Test =
 
     let hang =
         match kind with
-        | "none" -> [ ptestCase "is pending" ignore ]
+        | "none" -> []
         | "plain" -> [ testCase "never returns" forEver ]
-        | "console" -> [ testCase "never returns and holds the console" holdTheConsole ]
+        | "console"
+        | "unannounced" -> [ testCase "never returns and holds the console" holdTheConsole ]
+        | "beside" -> [
+            // Two that wait for each other, so both are running when one hangs.
+            let met = new Barrier 2
+
+            testCase "one of two" (fun () ->
+                met.SignalAndWait()
+                forEver ())
+
+            testCase "two of two" (fun () ->
+                met.SignalAndWait()
+                forEver ())
+          ]
         | "chatty" -> [
             testCase "never returns beside a logger" (fun () ->
                 background (fun () ->
@@ -65,7 +91,15 @@ let private fixtureTree (kind: string) : Test =
           ]
         | other -> failwithf "no fixture named %s" other
 
-    testList "fixture" [ quick; testCase "still \u2192 returns" ignore; yield! hang ]
+    testList "fixture" [
+        quick
+        ptestCase "is pending" ignore
+        testCase "still \u2192 returns" ignore
+        yield! hang
+        // What a pack that hung before its last case never reached.
+        if kind <> "after" then
+            testCase "is last" ignore
+    ]
 
 /// Run the fixture `argv` names. `silent` is a pack whose entry point drops
 /// the arguments it does not know.
@@ -73,6 +107,14 @@ let runFixture (argv: string list) : int =
     console <- Console.Out
 
     match argv with
+    | "unannounced" :: _ ->
+        console <- obj ()
+        Console.SetOut(new SlowConsole(Console.Out))
+    | _ -> ()
+
+    match argv with
+    | "beside" :: rest ->
+        runTestsWithCLIArgs [ CLIArguments.Parallel_Workers 4 ] (Array.ofList rest) (fixtureTree "beside")
     | "silent" :: rest ->
         runTestsWithCLIArgs
             [ CLIArguments.Sequenced ]
@@ -216,6 +258,41 @@ let private progressTests =
                     "both, newest first"
         }
 
+        test "the case the runner never announced is the one listed after the last it did" {
+            let output = [
+                "a line the pack printed first"
+                "\u001b[37m[16:58:21 INF] "
+                "N p.first \u2014 a"
+                "P p.second"
+                "N p.third"
+                " <Expecto>"
+                ""
+            ]
+
+            let listed = CaseWatch.listed output
+            Expect.equal listed [ "p.first \u2014 a"; "p.second"; "p.third" ] "the names, in order"
+            Expect.equal (CaseWatch.listed [ "[16:58:21 INF] "; "p.only" ]) [ "p.only" ] "and with no case pending"
+
+            let after (reports: CaseWatch.Report list) =
+                let progress = CaseWatch.Progress TimeSpan.Zero
+                reports |> List.iter progress.Report
+                progress.Unannounced listed
+
+            let ran case = [ CaseWatch.Report.Started case; CaseWatch.Report.Ended case ]
+
+            Expect.equal (after []) (Some [ "p.first \u2014 a" ]) "none was announced"
+            // The dash as a console's code page wrote it.
+            Expect.equal (after (ran "p.first - a")) (Some [ "p.second" ]) "one was"
+            Expect.equal (after (List.collect ran listed)) (Some []) "all were: the hang is in none"
+            Expect.equal (after [ CaseWatch.Report.Started "p.first - a" ]) (Some []) "the one running is known"
+            Expect.equal (after (ran "p.other")) None "the list is of another run, so nothing is claimed"
+
+            Expect.equal
+                (after [ CaseWatch.Report.Started "p.first - a"; CaseWatch.Report.Started "p.second" ])
+                (Some [ "p.third" ])
+                "beside each other: any not started"
+        }
+
         test "a declared limit raises the one a case runs under and never lowers it" {
             Expect.equal
                 (CaseWatch.declaredIn "pack.list [limit 5 min].case [limit 25 min]")
@@ -280,6 +357,15 @@ let tests =
 
         test "so does one that holds the console" { hungWith "console" "fixture.never returns and holds the console" }
 
+        test "so does one that took the console before its own start was reported" {
+            hungWith "unannounced" "fixture.never returns and holds the console\" was next"
+        }
+
+        test "of cases run beside each other, every one still running is named" {
+            hungWith "beside" "fixture.one of two"
+            hungWith "beside" "fixture.two of two"
+        }
+
         test "so does one whose process goes on printing" { hungWith "chatty" "fixture.never returns beside a logger" }
 
         test "a pack that hangs after its last case is ended too, and the case is named" {
@@ -287,7 +373,7 @@ let tests =
 
             match verdict with
             | Verdict.Fail why ->
-                Expect.stringContains why "in no case" "nothing was running"
+                Expect.stringContains why "it was in no case" "nothing was running"
 
                 Expect.stringContains
                     why
@@ -329,7 +415,7 @@ let tests =
 
         test "a case that declares longer runs for longer" {
             let verdict, _, _ = run (Some limited) "declared"
-            Expect.equal verdict (Verdict.Pass(Some 3)) "it slept for twice the limit, and passed"
+            Expect.equal verdict (Verdict.Pass(Some 5)) "it slept for twice the limit, and passed"
         }
 
         test "a pack with no hang answers and prints as it did" {
@@ -344,7 +430,7 @@ let tests =
             let before, plain, _ = run None "none"
             let after, watched, _ = run (Some limited) "none"
             Expect.equal after before "the verdict and the count"
-            Expect.equal after (Verdict.Pass(Some 3)) "which are these"
+            Expect.equal after (Verdict.Pass(Some 4)) "which are these"
             Expect.equal (said watched) (said plain) "the same lines"
             Expect.isNonEmpty (said watched) "of which there are some"
         }

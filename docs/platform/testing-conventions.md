@@ -218,10 +218,12 @@ and in CI. A case that runs past it ends its pack, and the pack fails with the c
 measured 290 seconds, on a workstation at full load (2026-12-23); it was a browser render that takes 5 on an idle one.
 
 **The process that started the pack applies it, not the pack.** The gate starts every pack with Expecto's `--debug`,
-which prints a line before each case starts and one when it ends. The gate reads those lines and leaves them out of the
-log (`TOOLUP_TEST_ARGS=--debug` keeps them). When neither line has come for the limit, it records the pack's threads and
-kills the pack and everything it started. So a hang that holds the console, which could never print a report of its own,
-is named like any other. The clock counts no time the machine was asleep, and what a case prints does not restart it.
+which prints a line as each case starts and one when it ends. The gate reads those lines and leaves them out of the log
+(`TOOLUP_TEST_ARGS=--debug` keeps them). When neither has come for the limit, it records the pack's threads and kills the
+pack and everything it started. So a hang that holds the console, which could never print a report of its own, ends like
+any other. It may have taken the console before its own start was printed; the gate then asks the pack for its list of
+cases and names the one after the last that started. The clock counts no time the machine was asleep, and what a case
+prints does not restart it.
 
 The limit changes neither which cases run nor their order. A pack run by hand (`dotnet run --project <pack>`) is not
 under it, so a debugger can sit in a case for as long as it likes; `dotnet run --project Build.fsproj -- Gate --run <row>` is.
@@ -241,9 +243,13 @@ changes nothing. Do not raise `caseLimit` for one slow case.
 HUNG: the case "Pack.list.case" had been running for 15 min 00 s and had not ended (limit 15 min 00 s)
 ```
 
+- `was next, and nothing had been reported … not even its start` means the case took the console, or every thread, as it
+  began.
 - `begun before it and not reported ended` lists other cases, when several ran at once: any of them may hold the lock.
-- `the pack was in no case` means the hang is outside one. After the last case it is usually a thread that keeps the
-  process alive, and the last case to end is named; before the first it is the pack's start-up.
+  Such a pack may also have a case whose start was not printed; `one not yet reported started` lists the likely ones, and
+  the thread record settles which it is.
+- `it was in no case` means the hang is outside one. After the last case it is usually a thread that keeps the process
+  alive, and the last case to end is named; before the first it is the pack's start-up.
 - `what its threads were doing` names a file, `obj/gate-hangs/<pack>.threads.txt`: the managed stack of every thread,
   taken by `dotnet-stack` just before the pack was ended. In CI it is the job's `hung-threads-…` artefact. The case's
   own frames are in the thread that names the test assembly. Two threads each inside `Monitor.Enter` are a deadlock.

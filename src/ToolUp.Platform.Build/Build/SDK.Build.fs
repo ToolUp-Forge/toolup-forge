@@ -2504,10 +2504,12 @@ open ToolUp.Platform
 /// of its process, stops nothing here.
 ///
 /// Expecto's `--debug` prints a line when a case starts and one when it ends,
-/// and the first is written before the case's body runs, so the last line read
-/// names the case a silent pack is in. The clock is the time since the runner
-/// last said either; what a case prints of its own does not reset it, so a
-/// hang beside a chatty logger is still a hang.
+/// and those name the case a silent pack is in. The first is written BESIDE the
+/// case's body, not before it, so a case that takes the console at once is never
+/// announced; it is then the one the pack lists after the last that was
+/// (`Progress.Unannounced`). The clock is the time since the runner last
+/// reported a case; what a case prints of its own does not reset it, so a hang
+/// beside a chatty logger is still a hang.
 ///
 /// `internal` for the reason `TestPackHost` below is.
 module internal CaseWatch =
@@ -2570,6 +2572,9 @@ module internal CaseWatch =
         /// The cases that had begun and not ended, newest first, each with how
         /// long it had been running. Empty when the pack hung outside a case.
         Running: (string * TimeSpan) list
+        /// The cases that may have been running without the runner having said
+        /// so; `None` when the pack's cases could not be listed.
+        Unannounced: string list option
         /// The last case that ended.
         LastEnded: string option
         /// How long the runner had reported nothing.
@@ -2581,6 +2586,31 @@ module internal CaseWatch =
     /// that was not scheduled, did not watch the case for that time.
     let longestTick = TimeSpan.FromSeconds 5.
 
+    /// A case's name as two of the runner's outputs can be compared: a console's
+    /// code page rewrites a dash or an arrow in one and not in the other.
+    let private comparable (case: string) =
+        case |> String.filter Char.IsAsciiLetterOrDigit
+
+    /// The cases in the output of `--list-tests`, in order. Their names are led
+    /// by a letter each when any case of the pack is pending or focused.
+    let listed (output: string list) : string list =
+        let names =
+            output
+            |> List.map (fun line -> colour.Replace(line, "").TrimEnd())
+            |> List.skipWhile (fun line ->
+                not (Text.RegularExpressions.Regex.IsMatch(line, @"^\[\d\d:\d\d:\d\d INF\]$")))
+            |> function
+                | [] -> []
+                | _ :: rest -> rest |> List.takeWhile (fun line -> line.Trim() <> "<Expecto>")
+            |> List.filter (String.IsNullOrWhiteSpace >> not)
+
+        let led = Text.RegularExpressions.Regex "^[NPF] "
+
+        if names |> List.forall led.IsMatch then
+            names |> List.map (fun name -> name.Substring 2)
+        else
+            names
+
     /// Where a pack has got to, from what its runner reports.
     type Progress(perCase: TimeSpan) =
         let gate = obj ()
@@ -2588,10 +2618,34 @@ module internal CaseWatch =
         let mutable reported = TimeSpan.Zero
         let mutable running: (string * TimeSpan) list = []
         let mutable lastEnded: string option = None
-        let mutable begun = 0
+        let mutable begun: string list = []
+        let mutable besides = false
 
         /// How many cases the runner said it started.
-        member _.Begun = lock gate (fun () -> begun)
+        member _.Begun = lock gate (fun () -> begun.Length)
+
+        /// Of the cases the pack lists, those that may be running unannounced.
+        /// Cases run in the order they are listed, so when they run one at a
+        /// time it is the one after the last that started, or none; `None` when
+        /// the list is not of the run that was watched. When they run beside
+        /// each other it is any not started yet, of which the first few.
+        member _.Unannounced(listed: string list) : string list option =
+            lock gate (fun () ->
+                if besides then
+                    let started = begun |> List.map comparable |> Set.ofList
+
+                    listed
+                    |> List.filter (fun case -> not (started.Contains(comparable case)))
+                    |> List.truncate 5
+                    |> Some
+                elif not running.IsEmpty then
+                    Some []
+                else
+                    match begun, listed |> List.truncate begun.Length |> List.tryLast with
+                    | [], _ -> Some(List.truncate 1 listed)
+                    | last :: _, Some expected when comparable last = comparable expected ->
+                        listed |> List.skip begun.Length |> List.truncate 1 |> Some
+                    | _ -> None)
 
         member _.Report(report: Report) =
             lock gate (fun () ->
@@ -2599,7 +2653,8 @@ module internal CaseWatch =
 
                 match report with
                 | Report.Started case ->
-                    begun <- begun + 1
+                    besides <- besides || not running.IsEmpty
+                    begun <- case :: begun
                     running <- (case, watched) :: running
                 | Report.Ended case ->
                     lastEnded <- Some case
@@ -2621,6 +2676,7 @@ module internal CaseWatch =
                 else
                     Some {
                         Running = running |> List.map (fun (case, since) -> case, watched - since)
+                        Unannounced = None
                         LastEnded = lastEnded
                         Quiet = quiet
                         Limit = limit
@@ -2632,30 +2688,50 @@ module internal CaseWatch =
         else
             sprintf "%d min %02d s" (int t.TotalMinutes) t.Seconds
 
+    let private quoted (cases: string list) =
+        cases |> List.map (sprintf "\"%s\"") |> String.concat ", "
+
     /// The hang in one line: the case, how long it ran and the limit.
     let describe (hang: Hang) : string =
-        match hang.Running with
-        | (case, ran) :: others ->
+        let limit = sprintf "(limit %s)" (span hang.Limit)
+
+        match hang.Running, hang.Unannounced with
+        | (case, ran) :: others, unannounced -> [
+            sprintf "HUNG: the case \"%s\" had been running for %s and had not ended %s" case (span ran) limit
+
+            if not others.IsEmpty then
+                others
+                |> List.map (fun (case, ran) -> sprintf "\"%s\" (%s)" case (span ran))
+                |> String.concat ", "
+                |> sprintf "begun before it and not reported ended: %s"
+
+            match unannounced with
+            | Some(_ :: _ as cases) ->
+                sprintf
+                    "the pack runs cases beside each other, and one not yet reported started may hold the console: %s"
+                    (quoted cases)
+            | _ -> ()
+          ]
+        | [], Some [ case ] -> [
             sprintf
-                "HUNG: the case \"%s\" had been running for %s and had not ended (limit %s)%s"
+                "HUNG: the case \"%s\" was next, and nothing had been reported for %s, not even its start, as when a case holds the console %s"
                 case
-                (span ran)
-                (span hang.Limit)
-                (match others with
-                 | [] -> ""
-                 | _ ->
-                     others
-                     |> List.map (fun (case, ran) -> sprintf "\"%s\" (%s)" case (span ran))
-                     |> String.concat ", "
-                     |> sprintf "; begun before it and not reported ended: %s")
-        | [] ->
-            sprintf
-                "HUNG: the pack was in no case and had reported nothing for %s (limit %s); %s"
                 (span hang.Quiet)
-                (span hang.Limit)
-                (match hang.LastEnded with
-                 | Some case -> sprintf "the last case to end was \"%s\"" case
-                 | None -> "no case had started")
+                limit
+          ]
+        | [], unannounced -> [
+            sprintf "HUNG: the pack had reported nothing for %s %s" (span hang.Quiet) limit
+
+            match unannounced with
+            | None -> "which case it was in is not known, for its cases could not be listed"
+            | Some [] -> "it was in no case"
+            | Some cases -> sprintf "it was in one not reported started, perhaps %s" (quoted cases)
+
+            match hang.LastEnded with
+            | Some case -> sprintf "the last case to end was \"%s\"" case
+            | None -> "no case had ended"
+          ]
+        |> String.concat "; "
 
     /// How often a running process is looked at.
     let private tick = TimeSpan.FromMilliseconds 250.
@@ -2733,6 +2809,42 @@ module internal CaseWatch =
 
         result
 
+    /// Run a command that must not run for ever, and answer with what it wrote.
+    let private captured
+        (bound: TimeSpan)
+        (environment: (string * string) list)
+        (argv: string list)
+        : Result<string list, string> =
+        let lines = Collections.Concurrent.ConcurrentQueue<string>()
+        let clock = Diagnostics.Stopwatch.StartNew()
+
+        try
+            match
+                attend environment "dotnet" argv lines.Enqueue lines.Enqueue (fun _ _ ->
+                    if clock.Elapsed > bound then Some() else None)
+            with
+            | Ok 0 -> Ok(List.ofSeq lines)
+            | Ok code ->
+                Error(sprintf "it exited %d: %s" code (lines |> Seq.tryLast |> Option.defaultValue "no output"))
+            | Error() -> Error(sprintf "it did not finish in %s" (span bound))
+        with ex ->
+            Error ex.Message
+
+    /// The cases a pack runs, in order: what it lists, less those its `--filter`
+    /// arguments leave out, which the listing does not apply.
+    let casesOf (environment: (string * string) list) (dll: string) (args: string list) : string list option =
+        let filters =
+            args
+            |> List.pairwise
+            |> List.choose (fun (flag, value) -> if flag.StartsWith "--filter" then Some value else None)
+
+        match captured (TimeSpan.FromMinutes 1.) environment (dll :: args @ [ "--list-tests" ]) with
+        | Error _ -> None
+        | Ok output ->
+            listed output
+            |> List.filter (fun case -> filters |> List.forall case.Contains)
+            |> Some
+
     /// The tool that reads a .NET process's stacks, at the version it is run at.
     [<Literal>]
     let private StackTool = "dotnet-stack@10.0.750501"
@@ -2745,44 +2857,30 @@ module internal CaseWatch =
     /// installed before one. It finds the process through a socket in that
     /// process's temp root on Linux and macOS, hence `temp`.
     let recordStacks (dir: string) (pack: string) (pid: int) (temp: string option) : Result<string, string> =
-        try
-            let lines = Collections.Concurrent.ConcurrentQueue<string>()
-            let clock = Diagnostics.Stopwatch.StartNew()
-
-            let result =
-                attend
-                    (temp |> Option.map (fun t -> "TMPDIR", t) |> Option.toList)
-                    "dotnet"
-                    [
-                        "tool"
-                        "execute"
-                        StackTool
-                        "--yes"
-                        "--allow-roll-forward"
-                        "--source"
-                        "https://api.nuget.org/v3/index.json"
-                        "--"
-                        "report"
-                        "--process-id"
-                        string pid
-                    ]
-                    lines.Enqueue
-                    lines.Enqueue
-                    (fun _ _ -> if clock.Elapsed > recordBound then Some() else None)
-
-            match result with
-            | Ok 0 ->
+        match
+            captured recordBound (temp |> Option.map (fun t -> "TMPDIR", t) |> Option.toList) [
+                "tool"
+                "execute"
+                StackTool
+                "--yes"
+                "--allow-roll-forward"
+                "--source"
+                "https://api.nuget.org/v3/index.json"
+                "--"
+                "report"
+                "--process-id"
+                string pid
+            ]
+        with
+        | Error why -> Error(sprintf "%s: %s" StackTool why)
+        | Ok stacks ->
+            try
                 IO.Directory.CreateDirectory dir |> ignore
-                let path = IO.Path.Combine(dir, pack + ".threads.txt")
-                IO.File.WriteAllLines(path, lines)
+                let path = IO.Path.Combine(dir, pack + ".threads.txt").Replace('\\', '/')
+                IO.File.WriteAllLines(path, stacks)
                 Ok path
-            | Ok code ->
-                Error(
-                    sprintf "%s exited %d: %s" StackTool code (lines |> Seq.tryLast |> Option.defaultValue "no output")
-                )
-            | Error() -> Error(sprintf "%s did not finish in %s" StackTool (span recordBound))
-        with ex ->
-            Error ex.Message
+            with ex ->
+                Error ex.Message
 
 /// How `VerifyAll` reaches a test pack.
 ///
@@ -3100,7 +3198,12 @@ module internal TestPackHost =
 
             match ended with
             | Error(hang, threads) ->
-                let what = CaseWatch.describe hang
+                let what =
+                    CaseWatch.describe {
+                        hang with
+                            Unannounced = CaseWatch.casesOf environment dll args |> Option.bind progress.Unannounced
+                    }
+
                 err (sprintf "VerifyAll: %s — %s" name what)
 
                 match threads with
