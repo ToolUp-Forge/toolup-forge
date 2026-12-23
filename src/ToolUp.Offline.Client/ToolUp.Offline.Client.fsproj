@@ -36,6 +36,11 @@
         <Compile Include="Client\OfflineConflictResolver.fs" />
         <Compile Include="Client\OfflineStatusBadge.fs" />
     </ItemGroup>
+    <ItemGroup>
+        <!-- The Fable test harness reads the date text the card prints.
+             Test-only visibility; no shipped public surface. -->
+        <InternalsVisibleTo Include="ToolUp.AI.Client.Tests" />
+    </ItemGroup>
     <!-- Fable.* / Feliz / FSharp.Core resolved transitively via
          ToolUp.Platform.Client + the .NET SDK. -->
 </Project>

@@ -10,6 +10,7 @@ open Fable.Core
 open Fable.Core.JsInterop
 open Toolup.UIToolkit
 open ToolUp.Platform
+open KeepScoped
 
 // ─── Model ───────────────────────────────────────────────────────────
 
@@ -156,6 +157,9 @@ let internal updateStatus (id: Guid) (status: WebhookStatus) : Steps = [
 
 let private sortByCreatedDesc (subs: WebhookSubscription list) =
     subs |> List.sortByDescending _.CreatedAt
+
+/// An instant as the page writes it: UTC, `2026-01-02 03:04:05Z`.
+let internal instantText (at: DateTime) = universal (at.ToUniversalTime())
 
 // ─── Update ──────────────────────────────────────────────────────────
 
@@ -663,7 +667,7 @@ let private subscriptionDetail
                     msgs.CreatedLabel
                     (Html.span [
                         prop.className "text-xs"
-                        prop.text (msgs.CreatedByLine (sub.CreatedAt.ToString("u")) sub.CreatedBy)
+                        prop.text (msgs.CreatedByLine ((instantText sub.CreatedAt)) sub.CreatedBy)
                     ])
             ]
         ]
@@ -688,7 +692,7 @@ let private subscriptionDetail
                                     fun (row: WebhookDelivery) ->
                                         Html.span [
                                             prop.className "font-mono text-xs"
-                                            prop.text (row.AttemptedAt.ToString("u"))
+                                            prop.text (instantText row.AttemptedAt)
                                         ]
                             }
                             {
