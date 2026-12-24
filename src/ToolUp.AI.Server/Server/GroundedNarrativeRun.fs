@@ -1191,6 +1191,9 @@ module internal GroundedNarrativeAuditRow =
                         Withheld = if isNull (box row.Withheld) then [] else row.Withheld
                         Overtaken = if isNull (box row.Overtaken) then [] else row.Overtaken
                 }
+        // Discarding is right here: this is a read, over every row the source
+        // wrote, and a payload that does not parse is not a run's outcome row.
+        // The row stays on the trail as it was written; only this view skips it.
         with _ ->
             None
 
@@ -1448,29 +1451,61 @@ type GroundedNarrativeRunner
         options.Tools
         @ (sources |> List.collect (fun source -> source.ToolsFor definition))
 
-    let write (scopeId: string) (eventType: string) (payload: string) : Async<unit> = async {
-        match tryService<IEventStore> services with
-        | None -> return ()
-        | Some events ->
+    /// Write one row of a run on the trail. A row that cannot be written ends
+    /// nothing: the run is a decision already taken, or money already spent.
+    /// It answers `Error` with a sentence for the run's outcome, and the
+    /// Warning, which names the run key and `about`, carries the cause.
+    let write (scopeId: string) (eventType: string) (runKey: string) (about: string) (row: 'Row) = async {
+        let! written = async {
             try
-                do!
-                    EventStore.writeOrRaise events {
-                        Id = Guid.NewGuid()
-                        OccurredAt = DateTime.UtcNow
-                        ScopeId = scopeId
-                        SourceModule = GroundedNarrativeEvents.SourceModule
-                        EventType = eventType
-                        Payload = payload
-                    }
-            with _ ->
-                ()
+                match tryService<IEventStore> services with
+                | None -> return Error "no event store is composed"
+                | Some events ->
+                    let! answer =
+                        events.Write {
+                            Id = Guid.NewGuid()
+                            OccurredAt = DateTime.UtcNow
+                            ScopeId = scopeId
+                            SourceModule = GroundedNarrativeEvents.SourceModule
+                            EventType = eventType
+                            Payload = JsonSerializer.Serialize<'Row>(row, jsonOptions)
+                        }
+
+                    return answer |> Result.mapError EventStoreError.describe
+            with ex ->
+                return Error ex.Message
+        }
+
+        match written with
+        | Ok() -> return Ok()
+        | Error cause ->
+            tryService<ILogger> services
+            |> Option.iter (fun logger ->
+                logger.Warn(
+                    sprintf
+                        "grounded narrative run '%s' (%s): its %s audit row was not written: %s"
+                        runKey
+                        about
+                        eventType
+                        cause
+                ))
+
+            return Error(sprintf "the run's %s audit row was not written" eventType)
     }
 
-    let record (scopeId: string) (eventType: string) (row: GroundedNarrativeAuditRow) : Async<unit> =
-        write scopeId eventType (JsonSerializer.Serialize(row, jsonOptions))
+    let record (scopeId: string) (eventType: string) (row: GroundedNarrativeAuditRow) : Async<Result<unit, string>> =
+        let about =
+            match row.NarrativeId with
+            | Some id -> sprintf "narrative %s" id
+            | None -> "no narrative published"
 
+        write scopeId eventType row.RunKey about row
+
+    /// A lost round row is a Warning alone: the outcome row beside it still
+    /// counts the rounds, and the run's result does not rest on it.
     let recordRound (scopeId: string) (row: GroundedNarrativeRepairRow) : Async<unit> =
-        write scopeId GroundedNarrativeEvents.RepairRoundType (JsonSerializer.Serialize(row, jsonOptions))
+        write scopeId GroundedNarrativeEvents.RepairRoundType row.RunKey (sprintf "repair round %d" row.Round) row
+        |> Async.Ignore
 
     /// Which wording a row's run used: the version and any
     /// fallback reason. A run that fails before its wording is resolved
@@ -1480,6 +1515,8 @@ type GroundedNarrativeRunner
         | Some w -> w.Version, w.Fallback
         | None -> 0, None
 
+    /// A run that ended without a narrative to check. The outcome's reason also
+    /// says when the row recording it was not written.
     let failedAs
         (outcome: string)
         (result: string -> GroundedNarrativeOutcome)
@@ -1490,7 +1527,7 @@ type GroundedNarrativeRunner
         async {
             let version, fallback = promptOf wording
 
-            do!
+            let! recorded =
                 record request.Scope.ScopeId GroundedNarrativeEvents.FailedType {
                     RunKey = request.RunKey
                     Trigger = request.Trigger
@@ -1510,7 +1547,10 @@ type GroundedNarrativeRunner
                     Overtaken = overtaken request.Moves
                 }
 
-            return result reason
+            return
+                match recorded with
+                | Ok() -> result reason
+                | Error unrecorded -> result (sprintf "%s (%s)" reason unrecorded)
         }
 
     let failed = failedAs "failed" GroundedNarrativeFailed
@@ -1912,7 +1952,10 @@ type GroundedNarrativeRunner
                         document
                         citations
 
-                do!
+                // The narrative is already published, so a lost row cannot
+                // withhold it, and `GroundedNarrativePublished` has no member
+                // that says so: `write`'s Warning is the report.
+                let! _ =
                     record request.Scope.ScopeId GroundedNarrativeEvents.PublishedType {
                         RunKey = request.RunKey
                         Trigger = request.Trigger
@@ -1956,7 +1999,9 @@ type GroundedNarrativeRunner
         (detail: string option)
         : Async<GroundedNarrativeOutcome> =
         async {
-            do!
+            // `GroundedNarrativeRefused` carries its offences and nothing else:
+            // `write`'s Warning reports a lost row.
+            let! _ =
                 record request.Scope.ScopeId GroundedNarrativeEvents.RefusedType {
                     RunKey = request.RunKey
                     Trigger = request.Trigger

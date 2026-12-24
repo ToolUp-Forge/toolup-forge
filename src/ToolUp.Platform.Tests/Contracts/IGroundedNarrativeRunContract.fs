@@ -16,6 +16,8 @@ open ToolUp.Platform.Compose
 // produce a narrative to check answers `GroundedNarrativeFailed` with its
 // reason; it never raises and never publishes. And it holds no state
 // between invocations (GP 12 rule 4): the same request answers alike.
+// A run whose audit trail cannot be written still answers, and an answer that
+// carries a reason says there that its row was not written (`unwritableTrail`).
 //
 // `factory` builds the run over a composition that registers
 // `registeredKey`, with a gate and a provider composed.
@@ -56,5 +58,21 @@ let tests (name: string) (registeredKey: string) (scope: ResolvedScope) (factory
         test "the same failing request answers alike on a fresh run (no state between invocations)" {
             let unknown = "unregistered-" + Guid.NewGuid().ToString "N"
             Expect.equal (runOf unknown scope) (runOf unknown scope) "two invocations, one answer"
+        }
+    ]
+
+/// The laws of a run over an audit trail that takes no row. `factory` builds
+/// the run over a composition whose event store fails every write.
+let unwritableTrail (name: string) (scope: ResolvedScope) (factory: unit -> IGroundedNarrativeRun) =
+    testList $"{name} — IGroundedNarrativeRun over an unwritable audit trail" [
+
+        test "a failed run answers its own reason, says its audit row was not written, and does not raise" {
+            let unknown = "unregistered-" + Guid.NewGuid().ToString "N"
+
+            match failure ((factory ()).Run(request unknown scope) |> Async.RunSynchronously) with
+            | Some reason ->
+                Expect.stringContains reason unknown "the reason still names what ended the run"
+                Expect.stringContains reason "audit row was not written" "and says the trail has no record of it"
+            | None -> failtest "an unregistered run key must answer GroundedNarrativeFailed"
         }
     ]

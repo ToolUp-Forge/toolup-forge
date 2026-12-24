@@ -4174,6 +4174,199 @@ let repairTests =
         }
     ]
 
+// ── An audit row that cannot be written ──────────────────────────
+
+/// An event store whose every write fails: by answering `Error`, or by raising.
+type private UnwritableEventStore(raises: bool) =
+    let inner = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+    interface IEventStore with
+        member _.Write evt = async {
+            if raises then
+                return failwith "the trail raised"
+            else
+                return Error(EventStoreError.WriteFailed(evt.ScopeId, evt.Id, "trail", "the trail refused"))
+        }
+
+        member _.ReadAll scopeId = inner.ReadAll scopeId
+        member _.ReadByType(scopeId, eventType) = inner.ReadByType(scopeId, eventType)
+        member _.ReadBySource(scopeId, source) = inner.ReadBySource(scopeId, source)
+        member _.ListScopes() = inner.ListScopes()
+
+        member _.Erase(scopeId, subject, policy, dryRun) =
+            inner.Erase(scopeId, subject, policy, dryRun)
+
+/// The deployment's own run, over its services with the event store replaced
+/// (`None`: none composed), and the warnings that run logged.
+let private runOverTrail (deployment: Deployment) (trail: IEventStore option) =
+    let warnings = ConcurrentQueue<string>()
+
+    let logger =
+        { new ILogger with
+            member _.Debug _ = ()
+            member _.Info _ = ()
+            member _.Warn message = warnings.Enqueue message
+            member _.Error(_, _) = ()
+        }
+
+    let services =
+        { new IServiceProvider with
+            member _.GetService serviceType =
+                if serviceType = typeof<IEventStore> then
+                    trail |> Option.map box |> Option.toObj
+                elif serviceType = typeof<ILogger> then
+                    box logger
+                else
+                    (deployment.Services :> IServiceProvider).GetService serviceType
+        }
+
+    let run =
+        GroundedNarratives.create
+            services
+            (deployment.Services.GetRequiredService<GroundedNarrativeRegistry>())
+            (GroundedNarrativeRunOptions.create NarrativeGrounding.factTools)
+
+    run, (fun () -> List.ofSeq warnings)
+
+let private trailRequest (deployment: Deployment) (runKey: string) : GroundedNarrativeRequest = {
+    RunKey = runKey
+    Scope = deployment.Scope
+    Access = None
+    Trigger = "test"
+    Moves = []
+}
+
+let private failingTrails = [
+    "a store that answers Error", Some(UnwritableEventStore false :> IEventStore), "the trail refused"
+    "a store that raises", Some(UnwritableEventStore true :> IEventStore), "the trail raised"
+    "no store composed", None, "no event store is composed"
+]
+
+let unwrittenAuditTests =
+    testList "a run whose audit row cannot be written says so, and is not ended by it" [
+
+        for name, trail, cause in failingTrails do
+            test $"a published narrative stays published, and the Warning names the run key and the narrative: {name}" {
+                let deployment =
+                    deploy (fun id rendering -> answer $"Acme revenue was [[Revenue|{rendering}|{id}]] in September.")
+
+                withRevenueFact deployment
+                let run, warnings = runOverTrail deployment trail
+
+                match run.Run(trailRequest deployment summaryRun.Key) |> Async.RunSynchronously with
+                | GroundedNarrativePublished(narrativeId = narrativeId) ->
+                    Expect.equal (published deployment |> List.map _.Id) [ narrativeId ] "published all the same"
+
+                    match warnings () with
+                    | [ warning ] ->
+                        Expect.stringContains warning summaryRun.Key "the Warning names the run key"
+                        Expect.stringContains warning (string narrativeId) "and the narrative"
+
+                        Expect.stringContains
+                            warning
+                            GroundedNarrativeEvents.PublishedType
+                            "and the row that is missing"
+
+                        Expect.stringContains warning cause "and why"
+                    | other -> failtestf "one lost row is one Warning, got %A" other
+                | other -> failtestf "expected publication, got %s" (GroundedNarrativeOutcome.describe other)
+            }
+
+        for name, trail, cause in failingTrails do
+            test $"a failed run says on its outcome that its row was not written: {name}" {
+                let deployment = deploy (fun _ _ -> "not the narrative format")
+                withRevenueFact deployment
+                let run, warnings = runOverTrail deployment trail
+
+                match run.Run(trailRequest deployment summaryRun.Key) |> Async.RunSynchronously with
+                | GroundedNarrativeFailed reason ->
+                    Expect.stringContains reason "not a JSON object" "the reason that ended the run is kept"
+                    Expect.stringContains reason "audit row was not written" "and the lost row is on the outcome"
+                    Expect.isFalse (reason.Contains cause) "the store's own account stays in the log"
+
+                    match warnings () with
+                    | [ warning ] ->
+                        Expect.stringContains warning summaryRun.Key "the Warning names the run key"
+                        Expect.stringContains warning "no narrative published" "and that there is no narrative"
+                        Expect.stringContains warning cause "and why"
+                    | other -> failtestf "one lost row is one Warning, got %A" other
+                | other -> failtestf "expected a failure, got %s" (GroundedNarrativeOutcome.describe other)
+            }
+
+        test "a refused run is still refused, with a Warning for its lost row" {
+            let deployment = deploy (fun _ _ -> answer "Acme revenue was [[Revenue|1250]].")
+            withRevenueFact deployment
+
+            let run, warnings =
+                runOverTrail deployment (Some(UnwritableEventStore false :> IEventStore))
+
+            match run.Run(trailRequest deployment summaryRun.Key) |> Async.RunSynchronously with
+            | GroundedNarrativeRefused offences ->
+                Expect.isNonEmpty offences "the offences are named as ever"
+
+                match warnings () with
+                | [ warning ] ->
+                    Expect.stringContains warning summaryRun.Key "the Warning names the run key"
+                    Expect.stringContains warning GroundedNarrativeEvents.RefusedType "and the row that is missing"
+                | other -> failtestf "one lost row is one Warning, got %A" other
+            | other -> failtestf "expected a refusal, got %s" (GroundedNarrativeOutcome.describe other)
+        }
+
+        test "a lost repair round is a Warning of its own, naming the round" {
+            let deployment =
+                deployShaped
+                    (summaryRun
+                     |> GroundedNarrativeDefinition.withRepairPolicy GroundedRepairPolicy.defaults)
+                    []
+                    (GroundedNarrativeRunOptions.create NarrativeGrounding.factTools)
+                    (fun model -> ScriptedFactory(model) :> IAIProviderFactory)
+                    (repairingWriter ())
+
+            withRevenueFact deployment
+
+            let run, warnings =
+                runOverTrail deployment (Some(UnwritableEventStore true :> IEventStore))
+
+            match run.Run(trailRequest deployment summaryRun.Key) |> Async.RunSynchronously with
+            | GroundedNarrativePublished(repair = repair) ->
+                let rounds, outcome =
+                    warnings ()
+                    |> List.partition (fun w -> w.Contains GroundedNarrativeEvents.RepairRoundType)
+
+                Expect.isGreaterThan repair.Rounds 0 "the draft was repaired"
+                Expect.equal rounds.Length repair.Rounds "one Warning per lost round"
+                Expect.stringContains rounds.Head "repair round 1" "naming it"
+                Expect.equal outcome.Length 1 "and one for the outcome row"
+            | other -> failtestf "expected publication, got %s" (GroundedNarrativeOutcome.describe other)
+        }
+
+        test "a run whose rows are written warns of nothing and adds nothing to its reason" {
+            let deployment = deploy (fun _ _ -> "not the narrative format")
+            withRevenueFact deployment
+            let run, warnings = runOverTrail deployment (Some deployment.Events)
+
+            match run.Run(trailRequest deployment summaryRun.Key) |> Async.RunSynchronously with
+            | GroundedNarrativeFailed reason ->
+                Expect.isFalse (reason.Contains "audit row") "the reason is the failure's alone"
+                Expect.isEmpty (warnings ()) "and nothing is warned about"
+
+                Expect.equal
+                    (narrativeRows deployment |> List.map _.EventType)
+                    [ GroundedNarrativeEvents.FailedType ]
+                    "the one row is on the trail"
+            | other -> failtestf "expected a failure, got %s" (GroundedNarrativeOutcome.describe other)
+        }
+
+        let contractDeployment = lazy (deploy (fun _ _ -> "not the narrative format"))
+
+        ToolUp.Platform.Tests.Contracts.IGroundedNarrativeRunContract.unwritableTrail
+            "GroundedNarratives.create"
+            (ScopeResolution.ofStorageScope (storageFor "unwritable-trail"))
+            (fun () ->
+                runOverTrail contractDeployment.Value (Some(UnwritableEventStore false :> IEventStore))
+                |> fst)
+    ]
+
 // ── Admissions: the number the instruction asked for, and the count ──
 
 let private wording (version: int) (prompt: string) : GroundingInstruction = {
@@ -5735,6 +5928,7 @@ let tests =
         jobResultTests
         triggerNameTests
         repairTests
+        unwrittenAuditTests
         admissionTests
         keyPositionTests
         periodLabelTests
