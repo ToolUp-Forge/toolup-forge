@@ -1475,14 +1475,16 @@ module internal StoreStart =
             | None -> return HealthChecks.Healthy
     }
 
-    /// Register both for the store last registered as `'Service`. Composed
-    /// again, the later preflight replaces the earlier, and the one readiness
-    /// check asks the store the provider resolves.
-    let register<'Service>
+    /// Register both for the store last registered as `'Service`, whose
+    /// readiness `ready` reads from the composed `'Holder`, resolved after the
+    /// service itself. Composed again, the later preflight replaces the
+    /// earlier, and the one readiness check asks the store the provider
+    /// resolves.
+    let register<'Service, 'Holder>
         (identity: StoreIdentity)
         (table: string)
         (ask: unit -> Async<Result<unit, string>>)
-        (ready: IServiceProvider -> Async<HealthChecks.HealthResult>)
+        (ready: 'Holder -> Async<HealthChecks.HealthResult>)
         (services: IServiceCollection)
         : IServiceCollection =
         let registered () =
@@ -1515,11 +1517,16 @@ module internal StoreStart =
         if List.isEmpty earlier then
             services.AddSingleton<HealthChecks.IHealthCheck>(
                 Func<IServiceProvider, HealthChecks.IHealthCheck>(fun sp ->
+                    let holder =
+                        lazy
+                            (sp.GetRequiredService<'Service>() |> ignore
+                             sp.GetRequiredService<'Holder>())
+
                     { new HealthChecks.IHealthCheck with
                         member _.Name = identity.Readiness
                         member _.Kind = HealthChecks.Readiness
                         member _.Timeout = HealthChecks.IHealthCheck.defaultTimeout
-                        member _.Check() = ready sp
+                        member _.Check() = async { return! ready holder.Value }
                     })
             )
             |> ignore
@@ -3373,13 +3380,10 @@ module PostgresFactStoreCompose =
 
         // Resolving the composed store records the PostgreSQL store it serves
         // from; one composed and then replaced is nothing to wait for.
-        let ready (sp: IServiceProvider) = async {
-            sp.GetRequiredService<IFactStore>() |> ignore
-
-            match sp.GetRequiredService<PostgresFactStoreServed>().Store with
-            | Some store -> return! store.Readiness()
-            | None -> return HealthChecks.Healthy
-        }
+        let ready (composed: PostgresFactStoreServed) =
+            match composed.Store with
+            | Some store -> store.Readiness()
+            | None -> async.Return HealthChecks.Healthy
 
         // The store, the record an operator task reads to reach it through any
         // decorator composed over it (`FactsMigrateTask`), and what tells a
@@ -3406,7 +3410,7 @@ module PostgresFactStoreCompose =
                             registry
                             (fun () -> DateTime.UtcNow)))
             )
-            |> StoreStart.register<IFactStore> StoreIdentity.observed options.Table ask ready
+            |> StoreStart.register<IFactStore, PostgresFactStoreServed> StoreIdentity.observed options.Table ask ready
 
         let composed =
             app

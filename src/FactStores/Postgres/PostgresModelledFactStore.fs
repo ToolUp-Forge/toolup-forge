@@ -619,11 +619,10 @@ module PostgresModelledFactStoreCompose =
             | Ok options -> return! PostgresModelledFactStore.preflight connectionString signIn options
         }
 
-        let ready (sp: IServiceProvider) = async {
-            match sp.GetRequiredService<IModelledFactStore>() with
-            | :? PostgresModelledFactStore as store -> return! store.Readiness()
-            | _ -> return HealthChecks.Healthy
-        }
+        let ready (composed: IModelledFactStore) =
+            match composed with
+            | :? PostgresModelledFactStore as store -> store.Readiness()
+            | _ -> async.Return HealthChecks.Healthy
 
         let register (services: IServiceCollection) =
             services.RemoveAll<IModelledFactStore>() |> ignore
@@ -643,7 +642,11 @@ module PostgresModelledFactStoreCompose =
                         (fun () -> DateTime.UtcNow)
                     :> IModelledFactStore)
             )
-            |> StoreStart.register<IModelledFactStore> StoreIdentity.modelled options.Table ask ready
+            |> StoreStart.register<IModelledFactStore, IModelledFactStore>
+                StoreIdentity.modelled
+                options.Table
+                ask
+                ready
 
         app |> ServerApp.addContribution (Contribution.service owner register)
 
