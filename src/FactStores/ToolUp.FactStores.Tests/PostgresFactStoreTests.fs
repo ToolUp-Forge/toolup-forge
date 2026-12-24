@@ -9477,101 +9477,75 @@ let private schemaModeLive (conn: string) =
                 })
         }
 
-        testCaseAsync "the preflight and the readiness check pass over a reachable database and change nothing"
+        // One role's life under auto-migrate, over both sign-ins: the start
+        // changes nothing, a first use it may not make is refused and said by
+        // readiness, and the first calls after the grant make it once.
+        testCaseAsync
+            "auto-migrate waits for first use: a refused one is tried again, and concurrent calls then migrate once"
         <| async {
-            do!
-                asRole true (fun fixture -> async {
-                    use log = new StatementLog(fixture.Role)
-                    let observed, modelled = tables ()
-
-                    for signIn in [ ByConnectionString; ByRenewedCredential ] do
+            for signIn in [ ByConnectionString; ByRenewedCredential ] do
+                do!
+                    asRole false (fun fixture -> async {
+                        let observed, modelled = tables ()
                         let services, sp = composeBoth fixture signIn observed modelled
                         use _ = sp
+                        use log = new StatementLog(fixture.Role)
 
-                        for name, verdict in preflightOf services do
+                        let passes () = async {
+                            let! readiness = readinessOf sp
+                            Expect.hasLength readiness 2 "each store has a readiness check"
+
+                            for name, result in readiness do
+                                Expect.equal result HealthChecks.Healthy name
+                        }
+
+                        let verdicts = preflightOf services
+                        Expect.hasLength verdicts 2 "each store has a preflight"
+
+                        for name, verdict in verdicts do
                             Expect.equal verdict ConfigValidation.ValidationResult.Ok name
 
+                        do! passes ()
+                        Expect.isNonEmpty (log.Since 0) "they asked the database"
+                        let changes = schemaChanges log 0
+                        Expect.isEmpty changes (sprintf "the migration waits for first use: %A" changes)
+
+                        let facts, modelledStore = storesOf sp
+                        let scope = newScope ()
+
+                        for attempt in 1..2 do
+                            let! errors, _ = firstReads facts modelledStore scope
+                            Expect.hasLength errors 2 (sprintf "attempt %d: each store refuses" attempt)
+
+                            for error in errors do
+                                Expect.stringContains error "Schema migration failed" "naming the failure"
+
                         let! readiness = readinessOf sp
-                        Expect.hasLength readiness 2 "each store has a readiness check"
 
                         for name, result in readiness do
-                            Expect.equal result HealthChecks.Healthy name
+                            match result with
+                            | HealthChecks.Degraded why ->
+                                Expect.stringContains why "Schema migration failed" "readiness carries the failure"
+                            | other -> failtestf "%s: expected Degraded, got %A" name other
 
-                    Expect.isNonEmpty (log.Since 0) "they asked the database"
-                    let changes = schemaChanges log 0
-                    Expect.isEmpty changes (sprintf "the migration waits for first use: %A" changes)
-                    let! made = exists fixture observed
-                    Expect.isFalse made "no table was made"
-                })
-        }
+                        do! execute (sprintf "GRANT CREATE ON SCHEMA %s TO %s" fixture.Schema fixture.Role)
+                        let granted = log.Count
 
-        testCaseAsync "concurrent first calls migrate each store's schema once"
-        <| async {
-            do!
-                asRole true (fun fixture -> async {
-                    let observed, modelled = tables ()
-                    let _, sp = composeBoth fixture ByConnectionString observed modelled
-                    use _ = sp
-                    use log = new StatementLog(fixture.Role)
-                    let facts, modelledStore = storesOf sp
-                    let scope = newScope ()
+                        let! answers = [ for _ in 1..12 -> firstReads facts modelledStore scope ] |> Async.Parallel
 
-                    let! answers = [ for _ in 1..12 -> firstReads facts modelledStore scope ] |> Async.Parallel
+                        for errors, counts in answers do
+                            Expect.isEmpty errors "the same stores answer every call"
+                            Expect.equal counts (Some(0, 0)) "over the empty tables"
 
-                    for errors, counts in answers do
-                        Expect.isEmpty errors "every call is answered"
-                        Expect.equal counts (Some(0, 0)) "over the empty tables"
+                        for table in [ observed; modelled ] do
+                            let creations =
+                                log.Since granted
+                                |> List.filter (fun s -> s.Contains $"CREATE TABLE IF NOT EXISTS {table} (")
 
-                    for table in [ observed; modelled ] do
-                        let creations =
-                            log.Since 0
-                            |> List.filter (fun s -> s.Contains $"CREATE TABLE IF NOT EXISTS {table} (")
+                            Expect.hasLength creations 1 (sprintf "%s is created once" table)
 
-                        Expect.hasLength creations 1 (sprintf "%s is created once" table)
-                })
-        }
-
-        testCaseAsync "a first use that fails is tried again, and readiness says why until one succeeds"
-        <| async {
-            do!
-                asRole false (fun fixture -> async {
-                    let observed, modelled = tables ()
-                    let services, sp = composeBoth fixture ByConnectionString observed modelled
-                    use _ = sp
-
-                    // The role may not make the tables: the database answers,
-                    // so the start is not refused, and first use is.
-                    for name, verdict in preflightOf services do
-                        Expect.equal verdict ConfigValidation.ValidationResult.Ok name
-
-                    let facts, modelledStore = storesOf sp
-                    let scope = newScope ()
-
-                    for attempt in 1..2 do
-                        let! errors, _ = firstReads facts modelledStore scope
-                        Expect.hasLength errors 2 (sprintf "attempt %d: each store refuses" attempt)
-
-                        for error in errors do
-                            Expect.stringContains error "Schema migration failed" "naming the failure"
-
-                    let! readiness = readinessOf sp
-
-                    for name, result in readiness do
-                        match result with
-                        | HealthChecks.Degraded why ->
-                            Expect.stringContains why "Schema migration failed" "readiness carries the failure"
-                        | other -> failtestf "%s: expected Degraded, got %A" name other
-
-                    do! execute (sprintf "GRANT CREATE ON SCHEMA %s TO %s" fixture.Schema fixture.Role)
-                    let! errors, counts = firstReads facts modelledStore scope
-                    Expect.isEmpty errors "the same stores answer once the role may make its tables"
-                    Expect.equal counts (Some(0, 0)) "over the empty tables"
-
-                    let! readiness = readinessOf sp
-
-                    for name, result in readiness do
-                        Expect.equal result HealthChecks.Healthy name
-                })
+                        do! passes ()
+                    })
         }
 
         testCaseAsync "an unreadable value is refused at start by name with the admitted values, read as neither mode"
