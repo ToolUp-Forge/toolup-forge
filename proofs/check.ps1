@@ -83,9 +83,9 @@
     with no interest in proofs never installs a prover. This script is
     the only thing that does.
 
-    **Adding a module** is one entry in `$modules`: its source, the
-    Expecto list that is its differential host, and the case-count floor
-    that list declares. Nothing else in this file names a module. The
+    **Adding a module** is one entry in `$modules` — its source and the
+    Expecto list that is its differential host — plus the host's cases in
+    `../proofs.json`. Nothing else in this file names a module. The
     LIST ORDER is load-bearing twice over: step 2 checks in list order
     into one cache per run, which is how a module that opens another
     resolves the import; and Custard orders the files it writes by the
@@ -124,15 +124,15 @@ $pin = Get-Content (Join-Path $PSScriptRoot "fstar-pin.json") -Raw | ConvertFrom
 # One entry per proved model, in the order they landed. `HostList` is
 # the Expecto list's FULL path (the pack's root list name, a dot, the
 # list name — Expecto joins with `.`, and a slash-shaped filter matches
-# nothing and reports success). The host's case floor and case NAMES
-# are read from the claims registry, proofs.json (the gate manifest's
-# `Proofs` row carries `Floor = FromRegistry "proofs.json"`): every
-# `tested` claim whose `family` names the list contributes its cases,
-# and step 7 fails BY NAME on a registry case that no longer runs — a
-# case that stops running is a claim that failed, not a smaller count.
-# A later proof phase APPENDS its entry here — AFTER any module it
-# opens, for the two reasons the header gives — and its cases to the
-# registry.
+# nothing and reports success). The host's cases are read from the
+# claims registry, proofs.json (the gate manifest's `Proofs` row carries
+# `Floor = FromRegistry "proofs.json"`): every `tested` claim whose
+# `family` names the list contributes its cases, and step 7 holds the
+# host to exactly that set, failing BY NAME in both directions — a
+# registry case that no longer runs is a claim that failed, and a test
+# the registry does not name could stop running unnoticed. A later proof
+# phase APPENDS its entry here — AFTER any module it opens, for the two
+# reasons the header gives — and its cases to the registry.
 
 $modules = @(
     @{
@@ -615,6 +615,15 @@ else {
                 Fail "the $($module.Name) differential host no longer runs `"$case`", which proofs.json records as evidence under `"$($module.HostList)`". A case that stops running is a claim that failed: restore it, or retire the claim in the registry in the same commit."
             }
         }
+        # And the other way, or a test added without a row is held by
+        # nothing. A case in a nested list is recorded by its own name, so
+        # this matches by suffix, as above; the count below catches a second
+        # test that shares a recorded name.
+        foreach ($test in $underList) {
+            if (-not ($cases | Where-Object { $test.EndsWith("." + $_) })) {
+                Fail "the $($module.Name) differential host runs `"$($test.Substring($listPath.Length + 1))`", which proofs.json does not name under `"$($module.HostList)`". Record it in the cases of the claim it is evidence for, in the same commit."
+            }
+        }
 
         # Through the driver, as the gate starts every pack, so a case that
         # never returns ends the pack by name within the time limit. The
@@ -631,8 +640,9 @@ else {
         # A filter that matches nothing prints `0 tests run ... Success!`
         # and exits 0. So the COUNT is asserted, never the exit code alone
         # — the one shape in which this whole leg could report a green
-        # over a suite that did not run. (The floor is the registry's case
-        # count for the list, resolved above; the names were checked first.)
+        # over a suite that did not run. (The count expected is the
+        # registry's for the list, resolved above; the names were checked
+        # first.)
         #
         # **Strip ANSI first, and the reason is the same trap one level
         # down.** Expecto colourises the count, so the bytes are
@@ -649,7 +659,7 @@ else {
         if ($ran -lt 0) { Fail "could not read a case count out of the $($module.Name) host's output." }
 
         if ($exit -ne 0) { Fail "the $($module.Name) differential host reported failures (exit $exit)." }
-        if ($ran -lt $cases.Count) { Fail "the $($module.Name) differential host ran $ran case(s); proofs.json records $($cases.Count) under its list. A filter that matches nothing reports success, so this is checked rather than trusted." }
+        if ($ran -ne $cases.Count) { Fail "the $($module.Name) differential host ran $ran case(s); proofs.json records $($cases.Count) under its list. A filter that matches nothing reports success, so this is checked rather than trusted." }
 
         Write-Host "    $ran case(s) ran, all green" -ForegroundColor Green
     }

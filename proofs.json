@@ -327,6 +327,8 @@
         "family": "Phase 787 - the proved model as oracle",
         "host": "src/ToolUp.Platform.Tests/Remoting/ProofOracleTests.fs",
         "cases": [
+          "the covered set is not vacuous",
+          "the production algebra agrees with the model over the pre-802 bytes",
           "the extracted model agrees with production over every covered corpus case",
           "the extracted model agrees with production over every refuse-path mutation",
           "the model never throws, on any corpus payload, at any covered type",
@@ -564,6 +566,7 @@
         "family": "Phase 790 - the proved fold as oracle",
         "host": "src/ToolUp.Platform.Tests/InProcess/DisclosureProofOracleTests.fs",
         "cases": [
+          "the covered set is not vacuous",
           "the extracted egress predicate agrees with production over every classification, resolver and surface",
           "the extracted fold agrees with production over every suite ranking",
           "the extracted fold agrees with production over generated rankings with generated verdicts",
@@ -720,6 +723,7 @@
         "family": "Phase 793 - the proved gate as oracle",
         "host": "src/ToolUp.Platform.Tests/InProcess/ToolGateProofOracleTests.fs",
         "cases": [
+          "the covered set is not vacuous",
           "the extracted decision agrees with production over every in-tree tool, policy, caller and grant predicate",
           "the extracted decision agrees with production over generated tools with generated declarations",
           "the extracted list agrees with ListAccessible - the same tools, in the same order - under every policy and caller",
@@ -1193,6 +1197,7 @@
         "family": "Phase 795 - the proved taint flow as oracle",
         "host": "src/ToolUp.Platform.Tests/InProcess/TaintFlowProofOracleTests.fs",
         "cases": [
+          "the covered set is not vacuous",
           "the extracted lattice agrees with production over the declared vocabulary",
           "the extracted entitlement agrees with production over every policy, acceptance set and version",
           "the extracted labelling agrees with production over every pipeline",

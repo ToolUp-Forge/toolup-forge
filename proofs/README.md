@@ -1076,9 +1076,11 @@ the first to find out what the leg had assumed about there being one, and the to
   with nothing to say why). The model calls it `tool_effect`; the F# side keeps `ToolEffect`.
 * **Nothing in the leg should name a module twice.** The first version of `check.ps1` carried the
   module name in the pin's `extract` flags *and* in the script's steps; the second module would have
-  meant a second flag set. The pin now carries only `--codegen FSharp`, and the script appends
-  `--extract <module>` per entry of one `$modules` list — source, committed oracle, host list and
-  case floor — so a third model is one entry and no other edit.
+  meant a second flag set. A module is now one entry in the `$modules` list, naming its source and
+  its differential host's Expecto list; the script derives the extraction root and the committed copy
+  from it, and reads the host's cases from [`../proofs.json`](../proofs.json). Step 7 holds each host
+  to exactly the cases recorded there, so a case that stops running, or a test added to a host
+  without a row, fails the leg by name.
 
 And two from the model-input model (Phase 792), which confirmed the sentence above — one `$modules` entry, no flag change, no other edit to the leg:
 
@@ -1205,7 +1207,7 @@ not what the prover produces from the current `.fst` files. That is the expected
 model edit, and the fix is to copy the fresh file over the committed one and commit the two together
 — `check.ps1` prints the exact command and the first forty lines of the diff. A file Custard wrote
 that has no committed counterpart is reported the same way, and means a model now reaches a
-definition outside the five; say so here before committing it. It is *not* a state to resolve by editing the
+definition outside those modules; say so here before committing it. It is *not* a state to resolve by editing the
 extraction: the next run would simply report it again.
 
 ## Licence
