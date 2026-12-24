@@ -1,13 +1,15 @@
-/// Phase 20a - the generic CalDAV `ICalendarBridge`: RFC 4791 over BCL
+/// The generic CalDAV `ICalendarBridge`: RFC 4791 over BCL
 /// `HttpClient`, credentials from `ISecretStore` per call.
 module ToolUp.Calendar.CalDAV
 
 open System
+open System.IO
 open System.Net
 open System.Net.Http
 open System.Net.Http.Headers
 open System.Text
 open System.Threading.Tasks
+open System.Xml
 open System.Xml.Linq
 open ToolUp.Platform
 open ToolUp.Platform.Secrets
@@ -18,7 +20,7 @@ open ToolUp.Platform.ProviderExceptions
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 
-// ─── Phase 20a — the generic CalDAV calendar bridge ─────────────────
+// ─── The generic CalDAV calendar bridge ─────────────────────────────
 //
 // The first `ICalendarBridge`: RFC 4791 over BCL `HttpClient`, against
 // any conforming CalDAV server (Fastmail, Nextcloud, iCloud, Apple
@@ -44,6 +46,12 @@ open ToolUp.Platform.Compose
 // `ISecretStore` PER CALL, so a rotated credential is picked up without
 // a restart and the bridge never caches one. `CalDAVSettings` therefore
 // carries no secret and is safe to log.
+//
+// **One origin.** The credential goes to the scheme, host and port of the
+// configured server and nowhere else. A calendar id or a stored event id
+// is data (a tenant's, or a server's own href), so one that resolves to
+// another origin is refused before the secret is read, and a redirect is
+// handed back as the answer rather than followed.
 //
 // **Polling only.** CalDAV's push story (`WebDAV-Sync`, RFC 6578) is a
 // server-side sync token, not a notification the server sends us, so
@@ -157,8 +165,8 @@ let private calendarQueryBody (rangeStart: DateTimeOffset) (rangeEnd: DateTimeOf
 // ─── URL composition ────────────────────────────────────────────────
 
 /// Resolve a possibly-relative external calendar id against the
-/// effective base. An absolute id is used verbatim, so a deployment can
-/// mix servers across links if it has to.
+/// effective base; an absolute id is returned verbatim. This composes and
+/// does not judge: the bridge sends only to a URL on the base's own origin.
 let resolveCollectionUrl (settings: CalDAVSettings) (calendarId: ExternalCalendarId) : string =
     let baseUrl = CalDAVSettings.effectiveBase settings
 
@@ -177,6 +185,29 @@ let resolveCollectionUrl (settings: CalDAVSettings) (calendarId: ExternalCalenda
 let eventHref (collectionUrl: string) (bookingId: BookingId) : string =
     sprintf "%s/%s.ics" (collectionUrl.TrimEnd '/') (Uri.EscapeDataString bookingId)
 
+/// `resolveCollectionUrl` for a URL about to be sent the credential: refused
+/// unless it has the scheme, host and port of the effective base. Terminal,
+/// because the same id against the same settings is refused every time.
+let private resolveOnOrigin (settings: CalDAVSettings) (calendarId: ExternalCalendarId) : Result<string, BridgeError> =
+    let url = resolveCollectionUrl settings calendarId
+
+    let parse (value: string) =
+        match Uri.TryCreate(value, UriKind.Absolute) with
+        | true, uri when uri.Scheme = Uri.UriSchemeHttp || uri.Scheme = Uri.UriSchemeHttps -> Some uri
+        | _ -> None
+
+    match parse (CalDAVSettings.effectiveBase settings), parse url with
+    | Some origin, Some target when
+        origin.Scheme = target.Scheme
+        && origin.IdnHost.Equals(target.IdnHost, StringComparison.OrdinalIgnoreCase)
+        && origin.Port = target.Port
+        ->
+        Ok url
+    | _ ->
+        Error(
+            ExternalRejected(0, sprintf "'%s' is not on the configured CalDAV server; no request was sent" calendarId)
+        )
+
 // ─── Response classification ────────────────────────────────────────
 
 /// Map a transport status onto the seam's closed error vocabulary. The
@@ -192,6 +223,11 @@ let classifyStatus (status: HttpStatusCode) (body: string) : BridgeError =
     | s when s >= 500 -> Unreachable(sprintf "CalDAV returned %d: %s" s body)
     | s -> ExternalRejected(s, body)
 
+/// The largest response body the bridge reads. A pull is already bounded in
+/// time by `PullWindowDays`; this bounds what a server can make it hold.
+[<Literal>]
+let private MaxResponseBytes = 16777216L
+
 // ─── The bridge ─────────────────────────────────────────────────────
 
 /// Generic CalDAV `ICalendarBridge`. Construct one per deployment and
@@ -200,7 +236,9 @@ let classifyStatus (status: HttpStatusCode) (body: string) : BridgeError =
 /// `handler` is the transport. The parameterless-transport constructor
 /// builds the platform's own egress-policy-wrapped client, which is
 /// what a deployment wants; the explicit one exists so a test can serve
-/// canned CalDAV responses through the same code path.
+/// canned CalDAV responses through the same code path. Give it a handler
+/// constructed with `AllowAutoRedirect = false`: the egress policy follows
+/// redirects on behalf of one that does not, without the credential.
 type CalDAVCalendarBridge(secretStore: ISecretStore, settings: CalDAVSettings, handler: HttpMessageHandler) =
 
     /// The bridge's `ICalendarBridge.Kind`. Persisted on every link, so
@@ -208,37 +246,57 @@ type CalDAVCalendarBridge(secretStore: ISecretStore, settings: CalDAVSettings, h
     [<Literal>]
     static let KindName = "CalDAV"
 
-    let client = PlatformHttpClient.createWith EgressSurface.Other handler
+    // `HttpClient` buffers each body under its own timeout, so the limit set
+    // here is all it takes to bound a response in size as well as in time.
+    let client =
+        let client = PlatformHttpClient.createWith EgressSurface.Other handler
+        client.MaxResponseContentBufferSize <- MaxResponseBytes
+        client
 
     let authHeader (password: string) =
         let raw = sprintf "%s:%s" settings.Username password
         AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes raw))
 
-    /// Resolve the credential for the link's own scope. Read per call —
-    /// never cached — so a rotated app-password takes effect at once.
-    let withCredential (link: CalendarLinkRef) (act: AuthenticationHeaderValue -> Async<Result<'T, BridgeError>>) = async {
-        match! secretStore.GetSecret(link.ScopeId, CalDAVSettings.SecretKey) with
-        | None
-        | Some "" ->
-            return
-                Error(
-                    AuthenticationFailed(
-                        sprintf
-                            "no '%s' secret in scope '%s' — the CalDAV bridge reads its password from ISecretStore per call"
-                            CalDAVSettings.SecretKey
-                            link.ScopeId
-                    )
-                )
-        | Some password -> return! act (authHeader password)
-    }
+    /// Resolve the link's collection URL and the credential for its own
+    /// scope. The secret is read per call — never cached — so a rotated
+    /// app-password takes effect at once, and only once the URL is known to
+    /// be on the configured origin.
+    let withCollection
+        (link: CalendarLinkRef)
+        (act: string -> AuthenticationHeaderValue -> Async<Result<'T, BridgeError>>)
+        =
+        async {
+            match resolveOnOrigin settings link.ExternalCalendarId with
+            | Error e -> return Error e
+            | Ok collection ->
+                match! secretStore.GetSecret(link.ScopeId, CalDAVSettings.SecretKey) with
+                | None
+                | Some "" ->
+                    return
+                        Error(
+                            AuthenticationFailed(
+                                sprintf
+                                    "no '%s' secret in scope '%s' — the CalDAV bridge reads its password from ISecretStore per call"
+                                    CalDAVSettings.SecretKey
+                                    link.ScopeId
+                            )
+                        )
+                | Some password -> return! act collection (authHeader password)
+        }
 
     let send (request: HttpRequestMessage) = async {
         try
-            let! response = client.SendAsync request |> Async.AwaitTask
+            use! response = client.SendAsync request |> Async.AwaitTask
             let! body = response.Content.ReadAsStringAsync() |> Async.AwaitTask
             return Ok(response.StatusCode, body)
         with
         | :? TaskCanceledException as ex -> return Error(Unreachable(sprintf "CalDAV request timed out: %s" ex.Message))
+        | ProviderException(ex: HttpRequestException) when
+            ex.HttpRequestError = HttpRequestError.ConfigurationLimitExceeded
+            ->
+            // Terminal, unlike the arm below: the same response would be
+            // refused again.
+            return Error(MalformedPayload(sprintf "CalDAV response is over the size limit: %s" ex.Message))
         | ProviderException(ex: HttpRequestException) -> return Error(Unreachable ex.Message)
     }
 
@@ -247,7 +305,7 @@ type CalDAVCalendarBridge(secretStore: ISecretStore, settings: CalDAVSettings, h
         (url: string)
         (auth: AuthenticationHeaderValue)
         (depth: string option)
-        (body: string option)
+        (content: HttpContent option)
         =
         let message = new HttpRequestMessage(HttpMethod method, url)
         message.Headers.Authorization <- auth
@@ -256,11 +314,11 @@ type CalDAVCalendarBridge(secretStore: ISecretStore, settings: CalDAVSettings, h
         | Some d -> message.Headers.TryAddWithoutValidation("Depth", d) |> ignore
         | None -> ()
 
-        match body with
-        | Some payload -> message.Content <- new StringContent(payload, Encoding.UTF8, "application/xml")
-        | None -> ()
-
+        content |> Option.iter (fun content -> message.Content <- content)
         message
+
+    let textContent (mediaType: string) (payload: string) : HttpContent option =
+        Some(new StringContent(payload, Encoding.UTF8, mediaType))
 
     /// Parse a `multistatus` into `(href, etag, lastModified, calendarData)`
     /// rows, keeping only the responses that carried calendar data.
@@ -268,7 +326,17 @@ type CalDAVCalendarBridge(secretStore: ISecretStore, settings: CalDAVSettings, h
         (xml: string)
         : Result<(string * string option * DateTimeOffset option * string) list, BridgeError> =
         try
-            let doc = XDocument.Parse xml
+            use reader =
+                XmlReader.Create(
+                    new StringReader(xml),
+                    XmlReaderSettings(
+                        DtdProcessing = DtdProcessing.Prohibit,
+                        XmlResolver = null,
+                        IgnoreWhitespace = true
+                    )
+                )
+
+            let doc = XDocument.Load reader
 
             let rows =
                 doc.Descendants(davNs + "response")
@@ -309,10 +377,11 @@ type CalDAVCalendarBridge(secretStore: ISecretStore, settings: CalDAVSettings, h
     /// optional constructor argument folds both shapes into one widened
     /// constructor and the approval gate reads the narrow one as removed.
     new(secretStore: ISecretStore, settings: CalDAVSettings) =
-        CalDAVCalendarBridge(secretStore, settings, new HttpClientHandler())
+        CalDAVCalendarBridge(secretStore, settings, new HttpClientHandler(AllowAutoRedirect = false))
 
     /// The collection URL a link resolves to — exposed so a health
-    /// probe and a diagnostic can name the same URL the bridge uses.
+    /// probe and a diagnostic can name the same URL the bridge uses. An id
+    /// on another origin is named as written, and every call refuses it.
     member _.CollectionUrl(calendarId: ExternalCalendarId) : string =
         resolveCollectionUrl settings calendarId
 
@@ -326,9 +395,9 @@ type CalDAVCalendarBridge(secretStore: ISecretStore, settings: CalDAVSettings, h
         member _.Capabilities = BridgeCapabilities.pollingOnly
 
         member _.LinkResource(link) =
-            withCredential link (fun auth -> async {
-                let url = resolveCollectionUrl settings link.ExternalCalendarId
-                use message = request "PROPFIND" url auth (Some "0") (Some propfindBody)
+            withCollection link (fun url auth -> async {
+                use message =
+                    request "PROPFIND" url auth (Some "0") (textContent "application/xml" propfindBody)
 
                 match! send message with
                 | Error e -> return Error e
@@ -349,58 +418,58 @@ type CalDAVCalendarBridge(secretStore: ISecretStore, settings: CalDAVSettings, h
         }
 
         member _.Push(link, booking, existing) =
-            withCredential link (fun auth -> async {
-                let collection = resolveCollectionUrl settings link.ExternalCalendarId
-
-                let href =
+            withCollection link (fun collection auth -> async {
+                // An event id is whatever a push returned or a pull reported,
+                // so it is held to the origin exactly as the link's own id is.
+                let target =
                     match existing with
-                    | Some id when id.Length > 0 -> resolveCollectionUrl settings id
-                    | _ -> eventHref collection booking.Id
+                    | Some id when id.Length > 0 -> resolveOnOrigin settings id
+                    | _ -> Ok(eventHref collection booking.Id)
 
-                if booking.Status = Cancelled then
-                    use message = request "DELETE" href auth None None
+                match target with
+                | Error e -> return Error e
+                | Ok href ->
+                    if booking.Status = Cancelled then
+                        use message = request "DELETE" href auth None None
 
-                    match! send message with
-                    | Error e -> return Error e
-                    | Ok(status, body) ->
-                        // A cancelled booking whose event is already gone
-                        // is the state we wanted; 404 is success, not a
-                        // failure to be retried.
-                        if (int status >= 200 && int status < 300) || int status = 404 then
-                            return Ok(existing |> Option.defaultValue href)
-                        else
-                            return Error(classifyStatus status body)
-                else
-                    let calendar: iCalendar.VCalendar = {
-                        Version = "2.0"
-                        ProdId = iCalendar.CanonicalProdId
-                        Events = [ iCalendar.bookingToVEvent booking ]
-                    }
+                        match! send message with
+                        | Error e -> return Error e
+                        | Ok(status, body) ->
+                            // A cancelled booking whose event is already gone
+                            // is the state we wanted; 404 is success, not a
+                            // failure to be retried.
+                            if (int status >= 200 && int status < 300) || int status = 404 then
+                                return Ok(existing |> Option.defaultValue href)
+                            else
+                                return Error(classifyStatus status body)
+                    else
+                        let calendar: iCalendar.VCalendar = {
+                            Version = "2.0"
+                            ProdId = iCalendar.CanonicalProdId
+                            Events = [ iCalendar.bookingToVEvent booking ]
+                        }
 
-                    use message = new HttpRequestMessage(HttpMethod "PUT", href)
-                    message.Headers.Authorization <- auth
+                        use message =
+                            request "PUT" href auth None (textContent "text/calendar" (iCalendar.emit calendar))
 
-                    message.Content <- new StringContent(iCalendar.emit calendar, Encoding.UTF8, "text/calendar")
-
-                    match! send message with
-                    | Error e -> return Error e
-                    | Ok(status, body) ->
-                        if int status >= 200 && int status < 300 then
-                            return Ok href
-                        elif int status = 404 then
-                            // The collection is gone, or the event we were
-                            // told to update is. The caller distinguishes:
-                            // with no `existing` there was nothing to miss.
-                            match existing with
-                            | Some id -> return Error(EventNotFound id)
-                            | None -> return Error(CalendarNotFound link.ExternalCalendarId)
-                        else
-                            return Error(classifyStatus status body)
+                        match! send message with
+                        | Error e -> return Error e
+                        | Ok(status, body) ->
+                            if int status >= 200 && int status < 300 then
+                                return Ok href
+                            elif int status = 404 then
+                                // The collection is gone, or the event we were
+                                // told to update is. The caller distinguishes:
+                                // with no `existing` there was nothing to miss.
+                                match existing with
+                                | Some id -> return Error(EventNotFound id)
+                                | None -> return Error(CalendarNotFound link.ExternalCalendarId)
+                            else
+                                return Error(classifyStatus status body)
             })
 
         member _.Pull(link, since, defaults) =
-            withCredential link (fun auth -> async {
-                let url = resolveCollectionUrl settings link.ExternalCalendarId
+            withCollection link (fun url auth -> async {
                 let now = DateTimeOffset.UtcNow
 
                 // `since` bounds event TIME here, not modification time —
@@ -413,7 +482,12 @@ type CalDAVCalendarBridge(secretStore: ISecretStore, settings: CalDAVSettings, h
                 let rangeEnd = now.AddDays(float settings.PullWindowDays)
 
                 use message =
-                    request "REPORT" url auth (Some "1") (Some(calendarQueryBody rangeStart rangeEnd))
+                    request
+                        "REPORT"
+                        url
+                        auth
+                        (Some "1")
+                        (textContent "application/xml" (calendarQueryBody rangeStart rangeEnd))
 
                 match! send message with
                 | Error e -> return Error e
