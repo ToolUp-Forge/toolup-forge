@@ -8566,6 +8566,50 @@ let private firstUseOfflineTests =
                 named "[PostgresModelledFactStore]" "a modelled write" published
         }
 
+        testCaseAsync "facts-migrate stops over an unreachable table before it reads or writes the blob store"
+        <| async {
+            use target =
+                PostgresFactStore.create
+                    Unreachable
+                    PostgresFactStoreOptions.defaults
+                    (InMemoryEventStore.InMemoryEventStore())
+                    None
+                    (fun () -> DateTime.UtcNow)
+
+            // Over no storage at all: touching it is another error than the
+            // one expected.
+            let untouched =
+                BlobFactStore(
+                    Unchecked.defaultof<IBlobStorage>,
+                    InMemoryEventStore.InMemoryEventStore(),
+                    None,
+                    (fun () -> DateTime.UtcNow)
+                )
+
+            for mode in
+                [
+                    FactsMigrateMode.Ids false
+                    FactsMigrateMode.Migrate
+                    FactsMigrateMode.DryRun
+                ] do
+                let request = {
+                    Mode = mode
+                    Scopes = FactsMigrateScopes.All
+                    Options = FactStoreMigrationOptions.defaults
+                }
+
+                let! outcome =
+                    FactsMigrateTask.run untouched (Some target) (InMemoryEventStore.InMemoryEventStore()) request [
+                        newScope ()
+                    ]
+                    |> Async.Catch
+
+                match outcome with
+                | Choice2Of2 ex ->
+                    Expect.stringContains ex.Message "[PostgresFactStore] Cannot reach" (sprintf "%A" mode)
+                | Choice1Of2 answered -> failtestf "%A ran: %A" mode answered
+        }
+
         testCaseAsync "readiness reports an unreachable store, by name"
         <| async {
             let _, sp = composed 1 (bothUnreachable PostgresSignIn.ConnectionString)
