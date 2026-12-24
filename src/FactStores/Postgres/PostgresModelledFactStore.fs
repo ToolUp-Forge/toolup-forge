@@ -19,10 +19,10 @@ open ToolUp.Platform.Compose
 // `toolup_modelled_facts` — never the observed fact store's table. No
 // statement of `PostgresFactStore` names this table and no statement here
 // names that one, so a query over observed facts cannot return a modelled
-// row, by construction rather than by a filter. Construction checks that the
-// table it is pointed at carries a `modelled_fact_id` column, so a store
-// configured with the observed table's name refuses to start rather than
-// writing into it.
+// row, by construction rather than by a filter. The boot preflight and the
+// store's first use check that the table it is pointed at carries a
+// `modelled_fact_id` column, so a store configured with the observed table's
+// name is refused rather than writing into it.
 //
 // **Content address is the primary key**, `(scope, modelled_fact_id)`: a
 // replayed record is a no-op by constraint. A publish is ONE transaction:
@@ -44,18 +44,18 @@ open ToolUp.Platform.Compose
 // source is a connection pool), ordering promised only within a scope.
 // Distributed-ready: any number of replicas may share one database.
 
-/// Raised for a failure at construction: option validation, connectivity,
-/// or the schema check. Store operations report failure as data.
+/// Raised at construction for options or a connection string no store can be
+/// built from. A store that is built reports every failure as data.
 exception PostgresModelledFactStoreException of message: string
 
 /// Configuration of the modelled fact store.
 type PostgresModelledFactStoreOptions = {
     /// Unqualified table name, validated as a plain SQL identifier (the
     /// observed store's rule, `PostgresFactStoreOptions.isSafeIdentifier`).
-    /// Never the observed store's table: construction refuses a table that
-    /// is not a modelled-fact table.
+    /// Never the observed store's table: a table that is not a modelled-fact
+    /// table is refused at start and at first use, untouched.
     Table: string
-    /// Schema reconciliation performed at construction.
+    /// Schema reconciliation performed at the store's first use.
     SchemaMode: PostgresFactSchemaMode
     /// Per-command timeout in seconds. `0` inherits the data source's.
     CommandTimeoutSeconds: int
@@ -216,10 +216,19 @@ type PostgresModelledFactStore
         options: PostgresModelledFactStoreOptions,
         events: IEventStore,
         clock: unit -> DateTime,
-        ownsDataSource: bool
+        ownsDataSource: bool,
+        ask: NpgsqlDataSource -> Async<Result<unit, string>>,
+        firstUse: FirstUse<unit>
     ) =
 
     let table = options.Table
+
+    // Every connection this store issues a statement on: opened once first
+    // use has reconciled the schema.
+    let connect () : Async<NpgsqlConnection> = async {
+        do! firstUse.Get()
+        return! PostgresSignIn.openConnection dataSource
+    }
 
     let command (sql: string) (conn: NpgsqlConnection) (tx: NpgsqlTransaction) : NpgsqlCommand =
         let cmd = new NpgsqlCommand(sql, conn, tx)
@@ -328,7 +337,7 @@ type PostgresModelledFactStore
     // One publish, one transaction. `Error` before the commit rolls back
     // everything this publish wrote.
     let publish (scopeId: string) (total: int) (prepared: ModelledFactPublish.Prepared list) = async {
-        use! conn = PostgresSignIn.openConnection dataSource
+        use! conn = connect ()
         use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
 
         let! stored = storedUnder conn tx scopeId (prepared |> List.map _.Fact.ModelledFactId)
@@ -375,6 +384,10 @@ type PostgresModelledFactStore
                 return Ok(written, matched @ racedMatched)
     }
 
+    /// What the store's readiness check answers.
+    member internal _.Readiness() : Async<HealthChecks.HealthResult> =
+        StoreStart.readiness (ask dataSource) (fun () -> firstUse.Failure)
+
     interface IDisposable with
         member _.Dispose() =
             if ownsDataSource then
@@ -405,7 +418,7 @@ type PostgresModelledFactStore
                 return Ok None
             else
                 try
-                    use! conn = PostgresSignIn.openConnection dataSource
+                    use! conn = connect ()
                     let! stored = storedUnder conn null scope.ScopeId [ modelledFactId ]
                     return Ok(List.tryHead stored)
                 with
@@ -415,7 +428,7 @@ type PostgresModelledFactStore
 
         member _.Query(scope: ResolvedScope, query: ModelledFactQuery) = async {
             try
-                use! conn = PostgresSignIn.openConnection dataSource
+                use! conn = connect ()
                 use cmd = command (ModelledFactSql.select table query) conn null
                 addText cmd "scope" scope.ScopeId
                 bindQuery cmd query
@@ -431,87 +444,99 @@ type PostgresModelledFactStore
 [<RequireQualifiedAccess>]
 module PostgresModelledFactStore =
 
-    let private fail (message: string) =
-        raise (PostgresModelledFactStoreException message)
+    let private orFail (built: Result<'T, string>) : 'T =
+        match built with
+        | Ok value -> value
+        | Error problem -> raise (PostgresModelledFactStoreException("[PostgresModelledFactStore] " + problem))
 
-    let private validateOrFail (options: PostgresModelledFactStoreOptions) =
+    let private validated (options: PostgresModelledFactStoreOptions) : Result<unit, string> =
         match PostgresModelledFactStoreOptions.validate options with
-        | [] -> ()
-        | problems -> fail ("[PostgresModelledFactStore] Invalid options: " + String.concat " " problems)
+        | [] -> Ok()
+        | problems -> Error("Invalid options: " + String.concat " " problems)
 
-    let private scalar (dataSource: NpgsqlDataSource) (sql: string) (table: string) : obj =
-        use cmd = dataSource.CreateCommand sql
+    // Whether `table` is a modelled-fact table, which a table that exists must
+    // be before any statement runs against it: the observed store's table is
+    // refused untouched.
+    let private ofItsShape (table: string) (dataSource: NpgsqlDataSource) : Async<Result<unit, string>> = async {
+        use cmd = dataSource.CreateCommand ModelledFactSql.shapeProbe
         cmd.Parameters.AddWithValue("table", table) |> ignore
-        cmd.ExecuteScalar()
+        let! columns = cmd.ExecuteScalarAsync() |> Async.AwaitTask
 
-    // Connectivity, schema reconciliation and the shape check, once, at
-    // construction — never a deferred failure on a live request. Synchronous
-    // because construction is: it runs once, when the store is composed or
-    // first resolved, and every store operation after it is asynchronous.
-    let private probeAndMigrate (dataSource: NpgsqlDataSource) (options: PostgresModelledFactStoreOptions) =
-        try
-            use cmd = dataSource.CreateCommand "SELECT 1"
-            cmd.ExecuteScalar() |> ignore
-        with ex ->
-            fail (
-                sprintf
-                    "[PostgresModelledFactStore] Cannot reach the configured PostgreSQL database: %s. The store is not composed — check the connection string, network reachability and credentials."
-                    ((PostgresSignIn.describe ex).TrimEnd '.')
-            )
-
-        // A table that exists is checked BEFORE any statement runs against it,
-        // so the observed store's table is refused untouched.
-        let checkShape () =
-            let columns = scalar dataSource ModelledFactSql.shapeProbe options.Table
-
-            if Convert.ToInt64 columns <> 1L then
-                fail (
+        if Convert.ToInt64 columns = 1L then
+            return Ok()
+        else
+            return
+                Error(
                     sprintf
                         "[PostgresModelledFactStore] Table '%s' is not a modelled-fact table (it has no modelled_fact_id column). Modelled facts are never kept in the observed fact store's table: name a table of their own."
-                        options.Table
+                        table
                 )
+    }
 
-        let exists = scalar dataSource Sql.tableRegclass options.Table
-        let absent = isNull exists || exists = box DBNull.Value
+    // What the store's first use needs of its database, asked without changing
+    // anything.
+    let private ask (options: PostgresModelledFactStoreOptions) (dataSource: NpgsqlDataSource) = async {
+        match! StoreDatabase.ask StoreIdentity.modelled options.SchemaMode options.Table dataSource with
+        | Error why -> return Error why
+        | Ok() ->
+            match! StoreDatabase.tableExists dataSource options.Table with
+            | true -> return! ofItsShape options.Table dataSource
+            | false -> return Ok()
+    }
 
-        if not absent then
-            checkShape ()
+    /// `ask` over a data source of its own, built as `createWithSignIn` builds
+    /// the store's: the boot preflight runs before the host's container
+    /// exists.
+    let internal preflight
+        (connectionString: string)
+        (signIn: PostgresSignIn)
+        (options: PostgresModelledFactStoreOptions)
+        : Async<Result<unit, string>> =
+        async {
+            match
+                validated options
+                |> Result.bind (fun () -> PostgresSignIn.dataSource connectionString signIn)
+            with
+            | Error problem -> return Error("[PostgresModelledFactStore] " + problem)
+            | Ok dataSource ->
+                use dataSource = dataSource
+                return! ask options dataSource
+        }
 
-        match options.SchemaMode with
-        | AutoMigrate ->
-            for statement in ModelledFactSql.migration options.Table do
-                try
-                    use cmd = Sql.schemaCommand dataSource statement
-                    cmd.ExecuteNonQuery() |> ignore
-                with ex ->
-                    fail (
-                        sprintf
-                            "[PostgresModelledFactStore] Schema migration failed on `%s`: %s. Grant this role DDL rights on the target schema, or provision the table out of band (ModelledFactSql.migration, also in the companion README) and set TOOLUP_FACT_STORE_SCHEMA=verify-only (or compose with SchemaMode = VerifyOnly)."
-                            (statement.Split '\n' |> Array.head)
-                            ex.Message
-                    )
-        | VerifyOnly when absent ->
-            fail (
-                sprintf
-                    "[PostgresModelledFactStore] Table '%s' does not exist and SchemaMode = VerifyOnly. Provision it with ModelledFactSql.migration (also in the companion README), or set TOOLUP_FACT_STORE_SCHEMA=auto-migrate (or compose with SchemaMode = AutoMigrate) for a role that may change the schema."
-                    options.Table
-            )
-        | VerifyOnly -> ()
+    // Connectivity, schema reconciliation and the shape check, at first use.
+    let private reconcile (dataSource: NpgsqlDataSource) (options: PostgresModelledFactStoreOptions) : Async<unit> = async {
+        let! usable = ask options dataSource
+        StoreDatabase.orRefuse usable
 
-        checkShape ()
+        if options.SchemaMode = AutoMigrate then
+            do! StoreDatabase.migrate StoreIdentity.modelled dataSource (ModelledFactSql.migration options.Table)
+            let! shaped = ofItsShape options.Table dataSource
+            StoreDatabase.orRefuse shaped
+    }
+
+    let private build
+        (dataSource: NpgsqlDataSource)
+        (ownsDataSource: bool)
+        (options: PostgresModelledFactStoreOptions)
+        (events: IEventStore)
+        (clock: unit -> DateTime)
+        : PostgresModelledFactStore =
+        let firstUse = FirstUse(fun () -> reconcile dataSource options)
+        new PostgresModelledFactStore(dataSource, options, events, clock, ownsDataSource, ask options, firstUse)
 
     /// Build a store over a data source the CALLER owns. Options are validated
-    /// and the database probed (or migrated) and its table checked before the
-    /// store is returned. `clock` stamps the audit row's time.
+    /// here and no connection is opened: the store's first use probes (or
+    /// migrates) the database and checks its table, once, and answers a
+    /// `StorageFault` where it cannot, which the next use tries again. `clock`
+    /// stamps the audit row's time.
     let createWithDataSource
         (dataSource: NpgsqlDataSource)
         (options: PostgresModelledFactStoreOptions)
         (events: IEventStore)
         (clock: unit -> DateTime)
         : PostgresModelledFactStore =
-        validateOrFail options
-        probeAndMigrate dataSource options
-        new PostgresModelledFactStore(dataSource, options, events, clock, false)
+        validated options |> orFail
+        build dataSource false options events clock
 
     /// Build a store from a connection string, signing in as `signIn` says.
     /// The store owns the pooled data source it creates and disposes it with
@@ -524,20 +549,9 @@ module PostgresModelledFactStore =
         (events: IEventStore)
         (clock: unit -> DateTime)
         : PostgresModelledFactStore =
-        validateOrFail options
-
-        let dataSource =
-            match PostgresSignIn.dataSource connectionString signIn with
-            | Ok dataSource -> dataSource
-            | Error problem -> fail ("[PostgresModelledFactStore] " + problem)
-
-        try
-            probeAndMigrate dataSource options
-        with _ ->
-            dataSource.Dispose()
-            reraise ()
-
-        new PostgresModelledFactStore(dataSource, options, events, clock, true)
+        validated options |> orFail
+        let dataSource = PostgresSignIn.dataSource connectionString signIn |> orFail
+        build dataSource true options events clock
 
     /// Build a store from a connection string, signing in as it says. The
     /// store owns the pooled data source it creates and disposes it with
@@ -557,11 +571,17 @@ module PostgresModelledFactStoreCompose =
     let private owner = ComponentId.forCompanionSlot "ToolUp.FactStores.Postgres"
 
     /// Compose a `PostgresModelledFactStore` over `connectionString` as the
-    /// app's `IModelledFactStore`, built on first use from the composed
+    /// app's `IModelledFactStore`, built when first resolved from the composed
     /// `IEventStore` with `DateTime.UtcNow` as the audit clock. It replaces the
     /// blob store `FactsCompose.withModelledFactStore` registers, whichever is
-    /// composed first. Construction probes (or migrates) and checks the table,
-    /// so a misconfigured database fails the first resolution loudly.
+    /// composed first.
+    ///
+    /// Neither composing nor resolving it opens a connection: its first use
+    /// probes (or migrates) and checks the table. A boot preflight asks the
+    /// database first and refuses the start, naming the store, when it cannot
+    /// be reached, when it holds no table under `VerifyOnly`, or when the table
+    /// is not a modelled-fact table; a readiness check asks the same while the
+    /// host runs.
     ///
     /// It is the modelled half of a Postgres-backed fact tier and pairs with
     /// `PostgresFactStoreCompose.withPostgresFactStore`, which backs only the
@@ -580,23 +600,40 @@ module PostgresModelledFactStoreCompose =
     /// reads the deployment's selection, the observed store's too. So does
     /// `PostgresFactSchemaMode.fromSetting`: where the deployment sets
     /// `TOOLUP_FACT_STORE_SCHEMA`, the store runs in the mode it selects, read
-    /// as the store is built, and otherwise in the one `options` names.
+    /// by the preflight and as the store is built, and otherwise in the one
+    /// `options` names.
     let withPostgresModelledFactStoreSignIn
         (connectionString: string)
         (signIn: PostgresSignIn)
         (options: PostgresModelledFactStoreOptions)
         (app: ServerApp)
         : ServerApp =
+        let deployed () =
+            PostgresFactSchemaMode.fromSetting options.SchemaMode
+            |> Result.map (fun mode -> { options with SchemaMode = mode })
+            |> Result.mapError (fun problem -> "[PostgresModelledFactStore] " + problem)
+
+        let ask () = async {
+            match deployed () with
+            | Error problem -> return Error problem
+            | Ok options -> return! PostgresModelledFactStore.preflight connectionString signIn options
+        }
+
+        let ready (sp: IServiceProvider) = async {
+            match sp.GetRequiredService<IModelledFactStore>() with
+            | :? PostgresModelledFactStore as store -> return! store.Readiness()
+            | _ -> return HealthChecks.Healthy
+        }
+
         let register (services: IServiceCollection) =
             services.RemoveAll<IModelledFactStore>() |> ignore
 
             services.AddSingleton<IModelledFactStore>(
                 Func<IServiceProvider, IModelledFactStore>(fun sp ->
                     let options =
-                        match PostgresFactSchemaMode.fromSetting options.SchemaMode with
-                        | Ok mode -> { options with SchemaMode = mode }
-                        | Error problem ->
-                            raise (PostgresModelledFactStoreException("[PostgresModelledFactStore] " + problem))
+                        match deployed () with
+                        | Ok options -> options
+                        | Error problem -> raise (PostgresModelledFactStoreException problem)
 
                     PostgresModelledFactStore.createWithSignIn
                         connectionString
@@ -606,6 +643,7 @@ module PostgresModelledFactStoreCompose =
                         (fun () -> DateTime.UtcNow)
                     :> IModelledFactStore)
             )
+            |> StoreStart.register<IModelledFactStore> StoreIdentity.modelled options.Table ask ready
 
         app |> ServerApp.addContribution (Contribution.service owner register)
 

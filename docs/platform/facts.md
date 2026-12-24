@@ -1273,6 +1273,30 @@ replaces the composed `IFactStore`, and every registration built over it —
 the evidence source, the disclosure gate, the resolver, the provenance
 graph, reactive recomputation, the fact tools — follows the replacement.
 
+**When it connects: at its first use.** Composing the store, building the host
+and resolving `IFactStore` open no connection. The first read or write connects
+and reconciles the schema, once, whatever number of calls arrive together; where
+it cannot, each call answers a `StorageFault` naming the store, and the next one
+tries again. A deployment without its database is told so at start instead: the
+compose step registers
+
+- a boot preflight, `postgres-fact-store (<table>)`, which connects and refuses
+  the start, naming the store, when the database does not answer or, under
+  `VerifyOnly`, holds no such table. It changes no schema.
+- a readiness check, `fact_store:postgres`, which asks the same on `/ready`:
+  `Unhealthy` while the database does not answer, and `Degraded`, with the
+  reason, while it answers but the store's last first use failed (a role that
+  may not make the table, say).
+
+`PostgresModelledFactStoreCompose` registers the same pair for the modelled
+store, `postgres-modelled-fact-store (<table>)` and
+`modelled_fact_store:postgres`, and its preflight also refuses a table that is
+not a modelled-fact table. A store composed and then replaced is asked nothing.
+To build a host in-process with no database in reach, set
+`ServerConfig.SkipPreflight`, which skips every preflight that probes a
+dependency and no other. `docs/migrations/1680-postgres-fact-store-connects-at-first-use.md`
+has what an upgrade changes.
+
 **What is keyed.** The content address is the primary key within a scope,
 so a replayed assert is a no-op by constraint. Point reads use
 (scope, subject, metric, period start); the lineage-head lookup uses a unique
@@ -1311,7 +1335,7 @@ pays for its longest: a daily series beside a yearly fact of the same metric
 reads up to a year of periods before its window. A read that names no metric
 is not bounded; no platform reader makes one. The store issues the bound only
 where `<table>_span_idx` is present and valid (`AutoMigrate` builds it
-`CONCURRENTLY`), and otherwise reads as before and says so at start-up. The
+`CONCURRENTLY`), and otherwise reads as before and says so at first use. The
 measurement and the decision: `docs/migrations/1577-a-windowed-fact-read-costs-its-window.md`.
 
 **What the database decides, and what the shared pipeline decides.** The
@@ -1381,7 +1405,7 @@ read from its payload, as is a head that is not a scalar (a table run's
 `Absent` gap, a category), so a deployed table reads correctly as it stands.
 A `VerifyOnly` deployment adds the columns with the DDL in the companion
 README; until it does, the store writes and reads as before, says so at
-start-up, and the browse reads facts. `PostgresFactStore.FactsDecoded` counts
+first use, and the browse reads facts. `PostgresFactStore.FactsDecoded` counts
 the stored facts a store has decoded, which is how a deployment sees which
 reads decode. The measurement and the decision:
 `docs/migrations/1579-the-fact-browse-reads-rows-on-postgresql.md`.

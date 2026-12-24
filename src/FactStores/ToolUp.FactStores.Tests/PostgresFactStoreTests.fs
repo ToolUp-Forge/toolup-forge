@@ -53,6 +53,26 @@ open ToolUp.Platform.Compose
 
 let private newScope () = "team-" + Guid.NewGuid().ToString("N")
 
+/// `PostgresFactStore.createWithDataSource` with the store's first use made: a
+/// read, so its schema is reconciled before a case reads the table itself or
+/// counts the statements of what follows.
+let private usedStore
+    (dataSource: NpgsqlDataSource)
+    (options: PostgresFactStoreOptions)
+    (events: IEventStore)
+    (registry: IMetricRegistry option)
+    (clock: unit -> DateTime)
+    : PostgresFactStore =
+    let store =
+        PostgresFactStore.createWithDataSource dataSource options events registry clock
+
+    (store :> IFactStore).Get(TestScope.resolved "first-use", "none")
+    |> TestScope.ok
+    |> Async.RunSynchronously
+    |> ignore
+
+    store
+
 let private q2: TemporalExtent =
     KernelFixtures.period
         (DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc))
@@ -1199,7 +1219,7 @@ let private hourEarlier (period: TemporalExtent) : TemporalExtent = {
 
 let private migrationLiveTests (dataSource: NpgsqlDataSource) =
     let targetOn (table: string) (events: IEventStore) =
-        PostgresFactStore.createWithDataSource
+        usedStore
             dataSource
             {
                 PostgresFactStoreOptions.defaults with
@@ -1278,14 +1298,9 @@ let private migrationLiveTests (dataSource: NpgsqlDataSource) =
             let later = ref (DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc))
 
             let asserted =
-                PostgresFactStore.createWithDataSource
-                    dataSource
-                    liveOptions
-                    (InMemoryEventStore.InMemoryEventStore())
-                    None
-                    (fun () ->
-                        later.Value <- later.Value.AddMinutes 1.0
-                        later.Value)
+                usedStore dataSource liveOptions (InMemoryEventStore.InMemoryEventStore()) None (fun () ->
+                    later.Value <- later.Value.AddMinutes 1.0
+                    later.Value)
 
             for f in byTransactionTime export.Facts do
                 match! (asserted :> IFactStore).Assert(TestScope.resolved scope, draftOf f) with
@@ -1936,7 +1951,7 @@ let private liveTests (conn: string) =
     let events () = InMemoryEventStore.InMemoryEventStore()
 
     let store (registry: IMetricRegistry option) (clock: unit -> DateTime) =
-        PostgresFactStore.createWithDataSource dataSource liveOptions (events ()) registry clock
+        usedStore dataSource liveOptions (events ()) registry clock
 
     let factory () : IFactStore * string * string =
         store None (fun () -> DateTime.UtcNow) :> IFactStore, newScope (), newScope ()
@@ -2014,12 +2029,7 @@ let private liveTests (conn: string) =
         do! execute (sprintf "DROP TABLE IF EXISTS %s, %s_taint CASCADE" table table)
 
         use _ =
-            PostgresFactStore.createWithDataSource
-                dataSource
-                { liveOptions with Table = table }
-                (events ())
-                None
-                (fun () -> DateTime.UtcNow)
+            usedStore dataSource { liveOptions with Table = table } (events ()) None (fun () -> DateTime.UtcNow)
 
         do! execute (sprintf "ALTER TABLE %s SET (autovacuum_enabled = false)" table)
     }
@@ -2179,12 +2189,7 @@ let private liveTests (conn: string) =
             let table = "toolup_facts_fault_" + Guid.NewGuid().ToString("N").Substring(0, 12)
 
             let target =
-                PostgresFactStore.createWithDataSource
-                    dataSource
-                    { liveOptions with Table = table }
-                    (events ())
-                    None
-                    (fun () -> DateTime.UtcNow)
+                usedStore dataSource { liveOptions with Table = table } (events ()) None (fun () -> DateTime.UtcNow)
 
             {
                 IFactStoreContract.Executor = target
@@ -2330,8 +2335,7 @@ let private liveTests (conn: string) =
                 let log = InMemoryEventStore.InMemoryEventStore()
 
                 let s =
-                    PostgresFactStore.createWithDataSource dataSource liveOptions log None (fun () -> DateTime.UtcNow)
-                    :> IFactStore
+                    usedStore dataSource liveOptions log None (fun () -> DateTime.UtcNow) :> IFactStore
 
                 let scope = newScope ()
 
@@ -2471,30 +2475,25 @@ let private liveTests (conn: string) =
                 | other -> failtestf "seed failed: %A" other
             }
 
-            testCase "VerifyOnly refuses a missing table by name, before any request"
-            <| fun _ ->
-                let ex =
-                    Expect.throwsC
-                        (fun () ->
-                            PostgresFactStore.createWithDataSource
-                                dataSource
-                                {
-                                    liveOptions with
-                                        Table = "toolup_facts_absent"
-                                        SchemaMode = VerifyOnly
-                                }
-                                (events ())
-                                None
-                                (fun () -> DateTime.UtcNow)
-                            |> ignore)
-                        id
+            testCaseAsync "VerifyOnly refuses a missing table by name, at first use"
+            <| async {
+                let absent =
+                    PostgresFactStore.createWithDataSource
+                        dataSource
+                        {
+                            liveOptions with
+                                Table = "toolup_facts_absent"
+                                SchemaMode = VerifyOnly
+                        }
+                        (events ())
+                        None
+                        (fun () -> DateTime.UtcNow)
 
-                let message =
-                    match ex with
-                    | PostgresFactStoreException m -> m
-                    | other -> other.Message
-
-                Expect.stringContains message "toolup_facts_absent" "the missing table is named"
+                match! (absent :> IFactStore).Query(TestScope.resolved (newScope ()), FactQuery.all) with
+                | Error(FactStoreError.StorageFault(_, reason)) ->
+                    Expect.stringContains reason "toolup_facts_absent" "the missing table is named"
+                | other -> failtestf "expected a typed storage fault, got %A" other
+            }
 
             // The VerifyOnly probe reads `to_regclass` back as
             // text, so a table that IS present is accepted. Run live with the
@@ -2503,13 +2502,10 @@ let private liveTests (conn: string) =
             testCase "VerifyOnly accepts a table that is present (Phase 968)"
             <| fun _ ->
                 // AutoMigrate first, so the table exists whatever ran before.
-                (PostgresFactStore.createWithDataSource dataSource liveOptions (events ()) None (fun () ->
-                    DateTime.UtcNow)
-                :> IDisposable)
-                    .Dispose()
+                (usedStore dataSource liveOptions (events ()) None (fun () -> DateTime.UtcNow) :> IDisposable).Dispose()
 
                 let verified =
-                    PostgresFactStore.createWithDataSource
+                    usedStore
                         dataSource
                         {
                             liveOptions with
@@ -2604,12 +2600,7 @@ let private liveTests (conn: string) =
                 let scope = "history-" + Guid.NewGuid().ToString("N").Substring(0, 12)
 
                 let s =
-                    PostgresFactStore.createWithDataSource
-                        dataSource
-                        { liveOptions with Table = table }
-                        (events ())
-                        None
-                        (fun () -> DateTime.UtcNow)
+                    usedStore dataSource { liveOptions with Table = table } (events ()) None (fun () -> DateTime.UtcNow)
 
                 let facts = s :> IFactStore
 
@@ -2707,7 +2698,7 @@ let private liveTests (conn: string) =
                 let scope = "window-" + Guid.NewGuid().ToString("N").Substring(0, 12)
 
                 let over (mode: PostgresFactSchemaMode) =
-                    PostgresFactStore.createWithDataSource
+                    usedStore
                         dataSource
                         {
                             liveOptions with
@@ -2877,7 +2868,7 @@ let private liveTests (conn: string) =
                 let scope = "spans-" + Guid.NewGuid().ToString("N").Substring(0, 12)
 
                 let over (mode: PostgresFactSchemaMode) =
-                    PostgresFactStore.createWithDataSource
+                    usedStore
                         dataSource
                         {
                             liveOptions with
@@ -3103,12 +3094,7 @@ let private liveTests (conn: string) =
                 let scope = "unanalysed-" + Guid.NewGuid().ToString("N").Substring(0, 12)
 
                 let s =
-                    PostgresFactStore.createWithDataSource
-                        dataSource
-                        { liveOptions with Table = table }
-                        (events ())
-                        None
-                        (fun () -> DateTime.UtcNow)
+                    usedStore dataSource { liveOptions with Table = table } (events ()) None (fun () -> DateTime.UtcNow)
 
                 let facts = s :> IFactStore
 
@@ -3295,7 +3281,7 @@ let private liveTests (conn: string) =
                 let options = { liveOptions with Table = table }
 
                 let build (source: NpgsqlDataSource) =
-                    PostgresFactStore.createWithDataSource source options (events ()) None (fun () -> DateTime.UtcNow)
+                    usedStore source options (events ()) None (fun () -> DateTime.UtcNow)
 
                 (build dataSource :> IDisposable).Dispose()
                 do! execute (sprintf "DROP INDEX %s_span_idx" table)
@@ -3846,8 +3832,7 @@ let private liveTests (conn: string) =
                 let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
 
                 let store =
-                    PostgresFactStore.createWithDataSource dataSource liveOptions events (Some dailyRegistry) (fun () ->
-                        DateTime.UtcNow)
+                    usedStore dataSource liveOptions events (Some dailyRegistry) (fun () -> DateTime.UtcNow)
 
                 Expect.isTrue (box store :? IFactSeriesRowRead) "the store answers the browse's series read as rows"
 
@@ -3918,18 +3903,13 @@ let private liveTests (conn: string) =
                 let plainTable = TestTable + "_norow"
                 do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" plainTable)
 
-                PostgresFactStore.createWithDataSource
-                    dataSource
-                    { liveOptions with Table = plainTable }
-                    events
-                    None
-                    (fun () -> DateTime.UtcNow)
+                usedStore dataSource { liveOptions with Table = plainTable } events None (fun () -> DateTime.UtcNow)
                 |> ignore
 
                 do! execute (sprintf "ALTER TABLE %s DROP COLUMN disclosure, DROP COLUMN period_label" plainTable)
 
                 let plain =
-                    PostgresFactStore.createWithDataSource
+                    usedStore
                         dataSource
                         {
                             liveOptions with
@@ -4015,7 +3995,7 @@ let private liveTests (conn: string) =
                 let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
 
                 let store =
-                    PostgresFactStore.createWithDataSource dataSource liveOptions events (Some dailyRegistry) (fun () ->
+                    usedStore dataSource liveOptions events (Some dailyRegistry) (fun () ->
                         match frozen with
                         | Some t -> t
                         | None ->
@@ -4184,12 +4164,7 @@ let private liveTests (conn: string) =
             testCaseAsync "Phase 1579 — rows an earlier release wrote read through the row read, and are not rewritten"
             <| async {
                 let store =
-                    PostgresFactStore.createWithDataSource
-                        dataSource
-                        liveOptions
-                        (events ())
-                        (Some dailyRegistry)
-                        (fun () -> DateTime.UtcNow)
+                    usedStore dataSource liveOptions (events ()) (Some dailyRegistry) (fun () -> DateTime.UtcNow)
 
                 let facts = store :> IFactStore
                 let source = TestScope.resolved (newScope ())
@@ -4262,8 +4237,7 @@ let private liveTests (conn: string) =
                 let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
 
                 let store =
-                    PostgresFactStore.createWithDataSource dataSource liveOptions events (Some dailyRegistry) (fun () ->
-                        DateTime.UtcNow)
+                    usedStore dataSource liveOptions events (Some dailyRegistry) (fun () -> DateTime.UtcNow)
 
                 let writer, deps = dailyDeps store events (fun () -> DateTime.UtcNow)
                 let scope = TestScope.resolved (newScope ())
@@ -4423,8 +4397,7 @@ let private liveTests (conn: string) =
 
                 let pgEvents = InMemoryEventStore.InMemoryEventStore() :> IEventStore
 
-                let pg =
-                    PostgresFactStore.createWithDataSource dataSource liveOptions pgEvents (Some registry) clock
+                let pg = usedStore dataSource liveOptions pgEvents (Some registry) clock
 
                 let pgTables = tablesTo DefaultFactTableWriter.Destination
 
@@ -4868,8 +4841,7 @@ let private sliceLiveTests (conn: string) =
     }
 
     let sliceStore (events: IEventStore) =
-        PostgresFactStore.createWithDataSource dataSource sliceOptions events (Some sliceRegistry) (fun () ->
-            DateTime.UtcNow)
+        usedStore dataSource sliceOptions events (Some sliceRegistry) (fun () -> DateTime.UtcNow)
 
     testList "the browse slice read over the PostgreSQL store (live)" [
 
@@ -5213,8 +5185,7 @@ let private bucketMeasureLive (conn: string) (brands: int) =
             let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
             let clock () = DateTime.UtcNow
 
-            let store =
-                PostgresFactStore.createWithDataSource dataSource options events (Some bucketRegistry) clock
+            let store = usedStore dataSource options events (Some bucketRegistry) clock
 
             let scope = TestScope.resolved (newScope ())
             let days = 7 * MeasuredWeeks
@@ -5868,8 +5839,7 @@ let private bucketLiveTests (conn: string) =
         let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
 
         let store =
-            PostgresFactStore.createWithDataSource dataSource options events (Some bucketRegistry) (fun () ->
-                DateTime.UtcNow)
+            usedStore dataSource options events (Some bucketRegistry) (fun () -> DateTime.UtcNow)
 
         // A team's scope, so a viewer-aware gate decides for the viewer.
         let teamId = "t" + Guid.NewGuid().ToString("N")
@@ -6636,8 +6606,7 @@ let private delegatedBucketLiveTests (conn: string) =
 
             let pgEvents = InMemoryEventStore.InMemoryEventStore() :> IEventStore
 
-            let pg =
-                PostgresFactStore.createWithDataSource dataSource options pgEvents (Some bucketRegistry) clock
+            let pg = usedStore dataSource options pgEvents (Some bucketRegistry) clock
 
             do!
                 commit (
@@ -6754,8 +6723,7 @@ let private delegatedBucketLiveTests (conn: string) =
             let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
 
             let pg =
-                PostgresFactStore.createWithDataSource dataSource options events (Some bucketRegistry) (fun () ->
-                    DateTime.UtcNow)
+                usedStore dataSource options events (Some bucketRegistry) (fun () -> DateTime.UtcNow)
 
             let scope = TestScope.resolved (newScope ())
             do! bucketCorpus pg scope
@@ -7181,8 +7149,7 @@ let private rollUpLiveTests (conn: string) =
         let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
 
         let store =
-            PostgresFactStore.createWithDataSource dataSource options events (Some bucketRegistry) (fun () ->
-                DateTime.UtcNow)
+            usedStore dataSource options events (Some bucketRegistry) (fun () -> DateTime.UtcNow)
 
         let teamId = "t" + Guid.NewGuid().ToString("N")
 
@@ -7689,8 +7656,7 @@ let private rollUpMeasureLive (conn: string) (skus: int) =
             let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
 
             let store =
-                PostgresFactStore.createWithDataSource dataSource options events (Some bucketRegistry) (fun () ->
-                    DateTime.UtcNow)
+                usedStore dataSource options events (Some bucketRegistry) (fun () -> DateTime.UtcNow)
 
             let scope = TestScope.resolved (newScope ())
             let writing = Diagnostics.Stopwatch.StartNew()
@@ -7850,12 +7816,7 @@ let private taintRekeyLive (conn: string) =
     let taintTable = TestTable + "_taint"
 
     let store () =
-        PostgresFactStore.createWithDataSource
-            dataSource
-            liveOptions
-            (InMemoryEventStore.InMemoryEventStore())
-            None
-            (fun () -> DateTime.UtcNow)
+        usedStore dataSource liveOptions (InMemoryEventStore.InMemoryEventStore()) None (fun () -> DateTime.UtcNow)
 
     let run (sql: string) (bind: (string * obj) list) = async {
         use cmd = dataSource.CreateCommand sql
@@ -8307,6 +8268,48 @@ let private auditOf (events: IEventStore) (scope: string) = async {
     return [ for e in observed @ modelled -> sprintf "%A" e ]
 }
 
+/// The composed PostgreSQL stores' boot preflights, run: each one's name and
+/// verdict.
+let private preflightOf (services: IServiceCollection) =
+    services
+    |> Seq.choose (fun d ->
+        match d.ImplementationInstance with
+        | :? ConfigValidation.IConfigValidator as v when v.Name.StartsWith "postgres-" -> Some v
+        | _ -> None)
+    |> Seq.map (fun v -> v.Name, v.Validate() |> Async.RunSynchronously)
+    |> List.ofSeq
+
+/// The composed PostgreSQL stores' readiness checks, run: each one's name and
+/// result.
+let private readinessOf (sp: IServiceProvider) = async {
+    let results = ResizeArray()
+
+    for check in sp.GetServices<HealthChecks.IHealthCheck>() do
+        if check.Name.EndsWith "fact_store:postgres" then
+            Expect.equal check.Kind HealthChecks.Readiness "it answers readiness, not liveness"
+            let! result = check.Check()
+            results.Add((check.Name, result))
+
+    return List.ofSeq results
+}
+
+let private storesOf (sp: IServiceProvider) =
+    sp.GetRequiredService<IFactStore>(), sp.GetRequiredService<IModelledFactStore>()
+
+/// One read through each store: each `Error` text, and how many records each
+/// read when both answered.
+let private firstReads (facts: IFactStore) (modelled: IModelledFactStore) (scope: string) = async {
+    let resolved = TestScope.resolved scope
+    let! read = facts.Query(resolved, FactQuery.all)
+    let! listed = modelled.Query(resolved, ModelledFactQuery.all)
+
+    return
+        [ errorText read; errorText listed ] |> List.choose id,
+        (match read, listed with
+         | Ok f, Ok m -> Some(f.Length, m.Length)
+         | _ -> None)
+}
+
 /// A connection string with a password beside it, for the cases no database
 /// is needed for: the refusal comes before anything is built.
 let private withPassword (password: string) =
@@ -8432,6 +8435,254 @@ let private signInOfflineTests =
                 match refused with
                 | Some message -> Expect.stringContains message named "the interval is named"
                 | None -> failtestf "%s was accepted" named
+    ]
+
+// ─── First use ───────────────────────────────────────────────────────
+//
+// Composing the stores opens no connection: a host with no database is built,
+// and is refused by the boot preflight instead. The host these cases name is a
+// socket directory that does not exist, which refuses a connection at once on
+// every platform, where a closed port is retried for seconds on some.
+
+[<Literal>]
+let private Unreachable =
+    "Host=/no-such-postgresql;Username=nobody;Database=none;Timeout=2"
+
+let private bothUnreachable (signIn: PostgresSignIn) =
+    PostgresFactStoreCompose.withPostgresFactStoreSignIn Unreachable signIn PostgresFactStoreOptions.defaults
+    >> PostgresModelledFactStoreCompose.withPostgresModelledFactStoreSignIn
+        Unreachable
+        signIn
+        PostgresModelledFactStoreOptions.defaults
+
+/// The host `ServerApp.run` would build over both unreachable stores, built
+/// and never started.
+let private hostOverUnreachable (skipPreflight: bool) : IServerHost =
+    let app =
+        {
+            ServerApp.empty with
+                Config = {
+                    ServerConfig.defaults with
+                        SkipPreflight = skipPreflight
+                        Stores = {
+                            ServerConfig.defaults.Stores with
+                                FactStore = FeatureMode.Enabled
+                        }
+                }
+        }
+        |> bothUnreachable PostgresSignIn.ConnectionString
+
+    use dir = TempDir.create "facts-first-use"
+    let saved = Environment.CurrentDirectory
+
+    try
+        Environment.CurrentDirectory <- dir.Path
+
+        Server.compose {
+            Server.CompositionPlan.ofConfig app.Config with
+                BlobStorage = Some(InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage)
+                Extensions = {
+                    ComposeExtensions.empty with
+                        ServiceConfig = ServerApp.serviceConfig app
+                }
+        }
+    finally
+        Environment.CurrentDirectory <- saved
+
+let private firstUseOfflineTests =
+    testList "the PostgreSQL fact stores connect at first use (no database)" [
+
+        testCaseAsync "a host over an unreachable database is built, and both its stores with it"
+        <| async {
+            let host = hostOverUnreachable true
+            let facts, modelled = storesOf host.Host.Services
+            Expect.isTrue (facts :? PostgresFactStore) "the composed fact store is the PostgreSQL store"
+            Expect.isTrue (modelled :? PostgresModelledFactStore) "and so is the modelled one"
+            do! host.App.Value.DisposeAsync().AsTask() |> Async.AwaitTask
+        }
+
+        testCase "the same host is refused by its boot preflight, naming both stores"
+        <| fun _ ->
+            let refusal =
+                Expect.throwsC (fun () -> hostOverUnreachable false |> ignore) (function
+                    | :? ConfigValidatorAggregator.ConfigPreflightFailedException as ex -> ex.Message
+                    | other -> failtestf "expected the preflight's refusal, got %O" other)
+
+            for named in [ "postgres-fact-store (toolup_facts)"; "[PostgresFactStore]" ] do
+                Expect.stringContains refusal named "the fact store, by name"
+
+            for named in
+                [
+                    "postgres-modelled-fact-store (toolup_modelled_facts)"
+                    "[PostgresModelledFactStore]"
+                ] do
+                Expect.stringContains refusal named "the modelled store, by name"
+
+        testCaseAsync "composing and building the stores asks the host for no credential"
+        <| async {
+            let host = HostCredential(Give "unused")
+            let _, sp = composed 1 (bothUnreachable (quickly host))
+            use _ = sp
+            storesOf sp |> ignore
+            Expect.equal host.Asked 0 "nothing has signed in"
+        }
+
+        testCaseAsync "the first read and write of an unreachable store fail typed, naming the store, every time"
+        <| async {
+            let _, sp = composed 1 (bothUnreachable PostgresSignIn.ConnectionString)
+            use _ = sp
+            let facts, modelled = storesOf sp
+            let scope = TestScope.resolved (newScope ())
+
+            let named (store: string) (what: string) (result: Result<'T, FactStoreError>) =
+                match result with
+                | Error(FactStoreError.StorageFault(_, reason)) -> Expect.stringContains reason store what
+                | other -> failtestf "%s: expected a typed storage fault, got %A" what other
+
+            for _ in 1..2 do
+                let! read = facts.Query(scope, FactQuery.all)
+                named "[PostgresFactStore]" "a read" read
+                let! written = facts.Assert(scope, draftFor "s1" "revenue" "h1" 10m)
+                named "[PostgresFactStore]" "a write" written
+
+                let! batch = facts.AssertBatch(scope, [ draftFor "s1" "revenue" "h1" 10m ])
+                named "[PostgresFactStore]" "a batch" batch
+                let! listed = modelled.Query(scope, ModelledFactQuery.all)
+                named "[PostgresModelledFactStore]" "a modelled read" listed
+
+                let! published =
+                    modelled.Publish(
+                        scope,
+                        [
+                            IModelledFactStoreContract.Fixtures.modelled
+                                "s1"
+                                "revenue"
+                                1
+                                10m
+                                IModelledFactStoreContract.Fixtures.shopModel
+                        ]
+                    )
+
+                named "[PostgresModelledFactStore]" "a modelled write" published
+        }
+
+        testCaseAsync "readiness reports an unreachable store, by name"
+        <| async {
+            let _, sp = composed 1 (bothUnreachable PostgresSignIn.ConnectionString)
+            use _ = sp
+            let! readiness = readinessOf sp
+
+            Expect.equal
+                (readiness |> List.map fst |> List.sort)
+                [ "fact_store:postgres"; "modelled_fact_store:postgres" ]
+                "one check for each store"
+
+            for name, result in readiness do
+                match result with
+                | HealthChecks.Unhealthy why -> Expect.stringContains why "Cannot reach" name
+                | other -> failtestf "%s: expected Unhealthy, got %A" name other
+        }
+
+        testCaseAsync "a store composed and then replaced is neither preflighted nor waited for"
+        <| async {
+            let replacement = (blobIndexed None (fun () -> DateTime.UtcNow)).Target
+
+            let modelled =
+                BlobModelledFactStore(
+                    InMemoryBlobStorage.InMemoryBlobStorage(),
+                    InMemoryEventStore.InMemoryEventStore(),
+                    (fun () -> DateTime.UtcNow)
+                )
+                :> IModelledFactStore
+
+            let byFactory =
+                FactsCompose.withOptions {
+                    FactsComposeOptions.defaults with
+                        StoreImplementation = Some(FactStoreReplacement.create "test" (fun _ -> replacement))
+                }
+
+            let byInstance =
+                ServerApp.addContribution (
+                    Contribution.service (ComponentId.forCompanionSlot "test.store") (fun services ->
+                        services.AddSingleton<IFactStore>(replacement))
+                )
+
+            let modelledReplaced =
+                ServerApp.addContribution (
+                    Contribution.service (ComponentId.forCompanionSlot "test.modelled") (fun services ->
+                        services.AddSingleton<IModelledFactStore>(modelled))
+                )
+
+            for replaced in [ byFactory; byInstance ] do
+                let services, sp =
+                    composed 1 (bothUnreachable PostgresSignIn.ConnectionString >> replaced >> modelledReplaced)
+
+                use _ = sp
+                let verdicts = preflightOf services
+                Expect.hasLength verdicts 2 "both preflights ran"
+
+                for name, verdict in verdicts do
+                    Expect.equal verdict ConfigValidation.ValidationResult.Ok name
+
+                let! readiness = readinessOf sp
+                Expect.hasLength readiness 2 "both readiness checks ran"
+
+                for name, result in readiness do
+                    Expect.equal result HealthChecks.Healthy name
+        }
+
+        testCase "a decorated store is still preflighted"
+        <| fun _ ->
+            let services, sp =
+                composed
+                    1
+                    (bothUnreachable PostgresSignIn.ConnectionString
+                     >> ServerApp.addContribution (
+                         Contribution.service (ComponentId.forCompanionSlot "test.decorator") (fun services ->
+                             match ServiceComposition.captureDescriptor<IFactStore> services with
+                             | None -> services
+                             | Some inner ->
+                                 services.AddSingleton<IFactStore>(
+                                     Func<IServiceProvider, IFactStore>(fun sp -> inner.Resolve sp)
+                                 ))
+                     ))
+
+            use _ = sp
+
+            Expect.equal
+                (preflightOf services
+                 |> List.map (snd >> ConfigValidation.ValidationResult.status))
+                [ "Error"; "Error" ]
+                "each asks its database, which nothing answers for"
+
+        testCaseAsync "composed twice, each store keeps one preflight and one readiness check, the last one's"
+        <| async {
+            let again =
+                PostgresFactStoreCompose.withPostgresFactStore Unreachable {
+                    PostgresFactStoreOptions.defaults with
+                        Table = "facts_again"
+                }
+                >> PostgresModelledFactStoreCompose.withPostgresModelledFactStore Unreachable {
+                    PostgresModelledFactStoreOptions.defaults with
+                        Table = "mfacts_again"
+                }
+
+            let services, sp =
+                composed 1 (bothUnreachable PostgresSignIn.ConnectionString >> again)
+
+            use _ = sp
+
+            Expect.equal
+                (preflightOf services |> List.map fst |> List.sort)
+                [
+                    "postgres-fact-store (facts_again)"
+                    "postgres-modelled-fact-store (mfacts_again)"
+                ]
+                "one preflight each"
+
+            let! readiness = readinessOf sp
+            Expect.hasLength readiness 2 "one readiness check each"
+        }
     ]
 
 let private signInLive (conn: string) =
@@ -8652,31 +8903,28 @@ let private signInLive (conn: string) =
                 asRole marker (fun connection _ -> async {
                     use canary = new Canary(marker)
 
-                    // A store whose construction fails: the error, whole.
-                    let construct (build: unit -> IDisposable) =
-                        try
-                            use _ = build ()
-                            failtest "the store was built"
-                        with
-                        | PostgresFactStoreException _
-                        | PostgresModelledFactStoreException _ as ex -> canary.Raised ex
-
-                    let constructBoth (signIn: PostgresSignIn) =
-                        construct (fun () -> observed connection signIn (fresh ()) :> IDisposable)
-                        construct (fun () -> modelledStore connection signIn (fresh ()) :> IDisposable)
+                    // Stores whose first use fails: each error, whole.
+                    let firstUse (signIn: PostgresSignIn) = async {
+                        use facts = observed connection signIn (fresh ())
+                        use modelled = modelledStore connection signIn (fresh ())
+                        let! errors, _ = writeAndRead facts modelled (newScope ()) 1
+                        Expect.hasLength errors 4 "every write and read is refused"
+                        errors |> List.iter canary.Saw
+                    }
 
                     // 1. The host's function fails at the first sign-in, its
                     //    error naming the credential.
-                    constructBoth (quickly (HostCredential(Fail(sprintf "no token: %s" marker))))
+                    do! firstUse (quickly (HostCredential(Fail(sprintf "no token: %s" marker))))
 
                     // 2. The host's function answers blank.
-                    constructBoth (quickly (HostCredential(Give " ")))
+                    do! firstUse (quickly (HostCredential(Give " ")))
 
                     // 3. The credential is wrong: the database refuses it.
-                    constructBoth (quickly (HostCredential(Give(marker + "-wrong"))))
+                    do! firstUse (quickly (HostCredential(Give(marker + "-wrong"))))
 
-                    // 4. The compose step's store fails at its first resolution.
-                    let _, sp =
+                    // 4. The compose step's store fails its preflight, its
+                    //    readiness check and its first use.
+                    let services, sp =
                         composed
                             1
                             (ServerApp.addContribution (
@@ -8693,14 +8941,31 @@ let private signInLive (conn: string) =
                                  (quickly (HostCredential(Fail marker)))
                                  (observedOptions ()))
 
-                    try
-                        try
-                            sp.GetRequiredService<IFactStore>() |> ignore
-                            failtest "the composed store was built"
-                        with ex ->
-                            canary.Raised ex
-                    finally
-                        sp.Dispose()
+                    do! async {
+                        use _ = sp
+
+                        for name, verdict in preflightOf services do
+                            match verdict with
+                            | ConfigValidation.ValidationResult.Error why ->
+                                canary.Saw(sprintf "%s: %s" name why)
+                                Expect.stringContains why PostgresSignIn.CredentialUnavailable "the fixed description"
+                            | other -> failtestf "%s passed its preflight: %A" name other
+
+                        let! readiness = readinessOf sp
+                        Expect.isNonEmpty readiness "the store has a readiness check"
+
+                        for name, result in readiness do
+                            match result with
+                            | HealthChecks.Unhealthy why -> canary.Saw(sprintf "%s: %s" name why)
+                            | other -> failtestf "%s is ready: %A" name other
+
+                        let! read =
+                            sp.GetRequiredService<IFactStore>().Query(TestScope.resolved (newScope ()), FactQuery.all)
+
+                        match errorText read with
+                        | Some error -> canary.Saw error
+                        | None -> failtest "the composed store answered"
+                    }
 
                     // 5. A renewal fails after the stores answered, its error
                     //    naming the credential, and every write and read after it.
@@ -8739,6 +9004,7 @@ let private signInLive (conn: string) =
 let signInTests =
     testList "PostgreSQL sign-in with a credential the host renews" [
         signInOfflineTests
+        firstUseOfflineTests
         match Environment.GetEnvironmentVariable "TOOLUP_TEST_POSTGRES" with
         | null
         | "" ->
@@ -8968,9 +9234,10 @@ let private schemaModeLive (conn: string) =
     let schemaChanges (log: StatementLog) (mark: int) =
         log.Since mark |> List.filter changesSchema
 
-    /// Starts both stores under `verify-only`, then uses, reads and writes
-    /// each, recording every statement of each step: none may change the
-    /// schema, and every step must have been recorded.
+    /// Builds both stores under `verify-only`, then uses, reads and writes
+    /// each, recording every statement of each step: building them issues
+    /// none, none may change the schema, and every step after it must have
+    /// been recorded.
     let verifyOnlyRecorded (signIn: SchemaSignIn) =
         testCaseAsync (
             sprintf
@@ -9009,7 +9276,7 @@ let private schemaModeLive (conn: string) =
                             use _ = sp
 
                             let! facts, modelledStore =
-                                step "start" (fun () -> async {
+                                step "building the stores" (fun () -> async {
                                     return
                                         sp.GetRequiredService<IFactStore>(),
                                         sp.GetRequiredService<IModelledFactStore>()
@@ -9074,7 +9341,9 @@ let private schemaModeLive (conn: string) =
                                 (Expect.wantOk modelledById "the modelled read by id answers")
                                 "it finds the record"
 
-                            for name, statements in steps do
+                            Expect.isEmpty (snd steps[0]) "building the stores issues no statement"
+
+                            for name, statements in Seq.skip 1 steps do
                                 Expect.isNonEmpty
                                     statements
                                     (sprintf "%s: the driver's statements were recorded" name)
@@ -9106,7 +9375,8 @@ let private schemaModeLive (conn: string) =
         verifyOnlyRecorded ByConnectionString
         verifyOnlyRecorded ByRenewedCredential
 
-        testCaseAsync "verify-only refuses each store's missing table at start, by name, and changes nothing"
+        testCaseAsync
+            "verify-only refuses each store's missing table at start and at first use, by name, and changes nothing"
         <| async {
             do!
                 asRole false (fun fixture -> async {
@@ -9117,27 +9387,42 @@ let private schemaModeLive (conn: string) =
                         underSetting SchemaSetting (Some "verify-only") (fun () -> async {
                             for signIn in [ ByConnectionString; ByRenewedCredential ] do
                                 let observed, modelled = tables ()
-                                let _, sp = composeBoth fixture signIn observed modelled
+                                let services, sp = composeBoth fixture signIn observed modelled
                                 use _ = sp
 
-                                let refused (resolve: unit -> obj) =
-                                    try
-                                        resolve () |> ignore
-                                        failtest "the store started"
-                                    with
-                                    | PostgresFactStoreException message
-                                    | PostgresModelledFactStoreException message -> message
-                                    | :? InvalidOperationException as ex when not (isNull ex.InnerException) ->
-                                        ex.InnerException.Message
+                                let refusals =
+                                    preflightOf services
+                                    |> List.map (fun (name, verdict) ->
+                                        match verdict with
+                                        | ConfigValidation.ValidationResult.Error why -> why
+                                        | other -> failtestf "%s passed over a missing table: %A" name other)
 
-                                let observedRefusal = refused (fun () -> box (sp.GetRequiredService<IFactStore>()))
+                                Expect.hasLength refusals 2 "each store's preflight ran"
 
-                                Expect.stringContains observedRefusal $"'{observed}'" "the observed table, by name"
+                                let! readiness = readinessOf sp
 
-                                let modelledRefusal =
-                                    refused (fun () -> box (sp.GetRequiredService<IModelledFactStore>()))
+                                for name, result in readiness do
+                                    Expect.equal
+                                        (HealthChecks.HealthResult.status result)
+                                        "Unhealthy"
+                                        (sprintf "%s is not ready" name)
 
-                                Expect.stringContains modelledRefusal $"'{modelled}'" "the modelled table, by name"
+                                let! errors, _ =
+                                    storesOf sp |> fun (facts, modelled) -> firstReads facts modelled (newScope ())
+
+                                Expect.hasLength errors 2 "each store refuses its first use"
+
+                                for said in
+                                    [
+                                        refusals
+                                        errors
+                                        readiness |> List.map (snd >> HealthChecks.HealthResult.message)
+                                    ] do
+                                    for table in [ observed; modelled ] do
+                                        Expect.exists
+                                            said
+                                            (fun text -> text.Contains $"'{table}'")
+                                            (sprintf "%s, by name" table)
 
                                 let! made = exists fixture observed
                                 Expect.isFalse made "no table was made"
@@ -9145,6 +9430,103 @@ let private schemaModeLive (conn: string) =
 
                     let changes = schemaChanges log mark
                     Expect.isEmpty changes (sprintf "no statement changes the schema: %A" changes)
+                })
+        }
+
+        testCaseAsync "the preflight and the readiness check pass over a reachable database and change nothing"
+        <| async {
+            do!
+                asRole true (fun fixture -> async {
+                    use log = new StatementLog(fixture.Role)
+                    let observed, modelled = tables ()
+
+                    for signIn in [ ByConnectionString; ByRenewedCredential ] do
+                        let services, sp = composeBoth fixture signIn observed modelled
+                        use _ = sp
+
+                        for name, verdict in preflightOf services do
+                            Expect.equal verdict ConfigValidation.ValidationResult.Ok name
+
+                        let! readiness = readinessOf sp
+                        Expect.hasLength readiness 2 "each store has a readiness check"
+
+                        for name, result in readiness do
+                            Expect.equal result HealthChecks.Healthy name
+
+                    Expect.isNonEmpty (log.Since 0) "they asked the database"
+                    let changes = schemaChanges log 0
+                    Expect.isEmpty changes (sprintf "the migration waits for first use: %A" changes)
+                    let! made = exists fixture observed
+                    Expect.isFalse made "no table was made"
+                })
+        }
+
+        testCaseAsync "concurrent first calls migrate each store's schema once"
+        <| async {
+            do!
+                asRole true (fun fixture -> async {
+                    let observed, modelled = tables ()
+                    let _, sp = composeBoth fixture ByConnectionString observed modelled
+                    use _ = sp
+                    use log = new StatementLog(fixture.Role)
+                    let facts, modelledStore = storesOf sp
+                    let scope = newScope ()
+
+                    let! answers = [ for _ in 1..12 -> firstReads facts modelledStore scope ] |> Async.Parallel
+
+                    for errors, counts in answers do
+                        Expect.isEmpty errors "every call is answered"
+                        Expect.equal counts (Some(0, 0)) "over the empty tables"
+
+                    for table in [ observed; modelled ] do
+                        let creations =
+                            log.Since 0
+                            |> List.filter (fun s -> s.Contains $"CREATE TABLE IF NOT EXISTS {table} (")
+
+                        Expect.hasLength creations 1 (sprintf "%s is created once" table)
+                })
+        }
+
+        testCaseAsync "a first use that fails is tried again, and readiness says why until one succeeds"
+        <| async {
+            do!
+                asRole false (fun fixture -> async {
+                    let observed, modelled = tables ()
+                    let services, sp = composeBoth fixture ByConnectionString observed modelled
+                    use _ = sp
+
+                    // The role may not make the tables: the database answers,
+                    // so the start is not refused, and first use is.
+                    for name, verdict in preflightOf services do
+                        Expect.equal verdict ConfigValidation.ValidationResult.Ok name
+
+                    let facts, modelledStore = storesOf sp
+                    let scope = newScope ()
+
+                    for attempt in 1..2 do
+                        let! errors, _ = firstReads facts modelledStore scope
+                        Expect.hasLength errors 2 (sprintf "attempt %d: each store refuses" attempt)
+
+                        for error in errors do
+                            Expect.stringContains error "Schema migration failed" "naming the failure"
+
+                    let! readiness = readinessOf sp
+
+                    for name, result in readiness do
+                        match result with
+                        | HealthChecks.Degraded why ->
+                            Expect.stringContains why "Schema migration failed" "readiness carries the failure"
+                        | other -> failtestf "%s: expected Degraded, got %A" name other
+
+                    do! execute (sprintf "GRANT CREATE ON SCHEMA %s TO %s" fixture.Schema fixture.Role)
+                    let! errors, counts = firstReads facts modelledStore scope
+                    Expect.isEmpty errors "the same stores answer once the role may make its tables"
+                    Expect.equal counts (Some(0, 0)) "over the empty tables"
+
+                    let! readiness = readinessOf sp
+
+                    for name, result in readiness do
+                        Expect.equal result HealthChecks.Healthy name
                 })
         }
 

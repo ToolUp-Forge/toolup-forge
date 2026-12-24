@@ -584,7 +584,7 @@ module FactStoreMigration =
         }
 
     let private readTargetRows (target: PostgresFactStore) (scope: string) : Async<TargetRow list> = async {
-        use! conn = target.DataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+        use! conn = target.OpenConnection()
         return! readRowsOn target scope conn null
     }
 
@@ -799,14 +799,14 @@ module FactStoreMigration =
     }
 
     let private ensureProgressTable (target: PostgresFactStore) = async {
-        use! conn = target.DataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+        use! conn = target.OpenConnection()
         use cmd = command target (MigrationSql.progressDdl target.Options.Table) conn null
         let! _ = exec cmd
         ()
     }
 
     let private readProgress (target: PostgresFactStore) (scope: string) = async {
-        use! conn = target.DataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+        use! conn = target.OpenConnection()
         use cmd = command target (MigrationSql.readProgress target.Options.Table) conn null
         add cmd "scope" NpgsqlDbType.Text scope
         use! reader = cmd.ExecuteReaderAsync() |> Async.AwaitTask
@@ -847,7 +847,7 @@ module FactStoreMigration =
         (detail: string)
         =
         async {
-            use! conn = target.DataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+            use! conn = target.OpenConnection()
             use cmd = command target (MigrationSql.saveProgress target.Options.Table) conn null
             bindProgress cmd options scope digest facts copied state detail
             let! _ = exec cmd
@@ -867,7 +867,7 @@ module FactStoreMigration =
         : Async<int> =
         async {
             let table = target.Options.Table
-            use! conn = target.DataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+            use! conn = target.OpenConnection()
             use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
 
             do! async {
@@ -1104,14 +1104,7 @@ module FactStoreMigration =
                                 copied.Value <- copied.Value + page.Length
                                 inserted.Value <- inserted.Value + n
                                 skipped.Value <- skipped.Value + (page.Length - n)
-                            | Choice2Of2 ex ->
-                                let message =
-                                    match ex with
-                                    | :? AggregateException as a when a.InnerExceptions.Count = 1 ->
-                                        a.InnerExceptions[0].Message
-                                    | _ -> ex.Message
-
-                                failure.Value <- Some message
+                            | Choice2Of2 ex -> failure.Value <- Some(PostgresSignIn.describe ex)
 
                     let written = {
                         report with
@@ -1468,7 +1461,7 @@ module FactStoreMigration =
                 else
                     let table = target.Options.Table
                     let held = HashSet<string>(facts |> List.map _.FactId, ordinal)
-                    use! conn = target.DataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+                    use! conn = target.OpenConnection()
                     use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
 
                     do! async {
@@ -1625,7 +1618,7 @@ module FactStoreMigration =
             | Error reason -> return refused reason
             | Ok moves when dryRun || List.isEmpty moves -> return Ok(report rows.Length moves)
             | Ok _ ->
-                use! conn = target.DataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+                use! conn = target.OpenConnection()
                 use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
 
                 do! async {
@@ -1901,6 +1894,13 @@ module FactsMigrateTask =
         : Async<string * int> =
         async {
             let head = header request scopes
+
+            // The table's store makes its first use before anything is read or
+            // written: `--ids` moves the blob store's ids first, and must not
+            // when the table cannot be reached.
+            match target with
+            | Some t -> do! t.Prepare()
+            | None -> ()
 
             match request.Mode, target with
             | FactsMigrateMode.Ids dryRun, _ ->

@@ -150,21 +150,28 @@ open ToolUp.Platform.Compose
 // `NpgsqlDataSource` is a connection pool, not per-call state), and
 // ordering promised only within a scope.
 //
+// **Building a store opens no connection.** The first use connects and
+// reconciles the schema, once, and a first use that fails is that call's
+// `StorageFault`; the next call tries again. A deployment without its database
+// is refused at start by the boot preflight the compose step registers.
+//
 // Distributed-readiness: **production-ready / distributed-ready**. Any
 // number of replicas may share one database.
 
-/// Raised for a companion-level failure at construction: option
-/// validation, connectivity, or the schema probe. Store operations report
-/// failure as data (`Result`), never through this.
+/// Raised at construction for options or a connection string no store can be
+/// built from. A store that is built reports every failure as data
+/// (`Result`), never through this: an unreachable database and a schema it
+/// cannot reconcile among them.
 exception PostgresFactStoreException of message: string
 
-/// How `create` reconciles the database schema.
+/// How a store reconciles the database schema at its first use.
 type PostgresFactSchemaMode =
     /// Issue the idempotent `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX
     /// IF NOT EXISTS` migration. Needs DDL rights.
     | AutoMigrate
-    /// Verify the table is present and refuse to start if not — for a role
-    /// with no DDL grant, whose schema a migration tool provisions.
+    /// Verify the table is present, and refuse the start and every use if
+    /// not — for a role with no DDL grant, whose schema a migration tool
+    /// provisions.
     | VerifyOnly
 
 /// The deployment's selection of a schema mode, which both stores' compose
@@ -215,7 +222,7 @@ type PostgresFactStoreOptions = {
     /// identifiers cannot be parameterised, so the guard is the injection
     /// boundary.
     Table: string
-    /// Schema reconciliation performed at `create` time.
+    /// Schema reconciliation performed at the store's first use.
     SchemaMode: PostgresFactSchemaMode
     /// Per-command timeout in seconds. `0` inherits the data source's.
     CommandTimeoutSeconds: int
@@ -413,12 +420,13 @@ module PostgresSignIn =
         | _ -> not (isNull ex.InnerException) && isUnavailable ex.InnerException
 
     /// What a store reports of `ex`: the fixed description when the
-    /// credential could not be had, else the exception's own message.
-    let internal describe (ex: exn) : string =
-        if isUnavailable ex then
-            CredentialUnavailable
-        else
-            ex.Message
+    /// credential could not be had, else the exception's own message, out of
+    /// the wrapping an awaited task gives it.
+    let rec internal describe (ex: exn) : string =
+        match ex with
+        | _ when isUnavailable ex -> CredentialUnavailable
+        | :? AggregateException as a when a.InnerExceptions.Count = 1 -> describe a.InnerExceptions[0]
+        | _ -> ex.Message
 
     /// Open a connection, raising a credential that cannot be had as
     /// `PostgresCredentialUnavailable` alone, out of the driver's wrapping.
@@ -541,7 +549,7 @@ module Sql =
     /// A migration statement, with no command timeout. An index build lasts
     /// as long as the table makes it and first waits for the transactions it
     /// must (a `CONCURRENTLY` build for every one already open), so a
-    /// start-up that builds one waits rather than failing at the data
+    /// first use that builds one waits rather than failing at the data
     /// source's timeout. Every other statement keeps that timeout.
     let internal schemaCommand (dataSource: NpgsqlDataSource) (statement: string) : NpgsqlCommand =
         let cmd = dataSource.CreateCommand statement
@@ -1272,12 +1280,272 @@ module internal FactRow =
     let writeWithRowColumns (importer: NpgsqlBinaryImporter) (scopeId: string) (f: Fact) (isHead: bool) =
         writeColumns importer scopeId f isHead true
 
+// ─── First use, the boot preflight and readiness ─────────────────────
+//
+// Both stores follow one rule. Building a store opens no connection, so an
+// application composed on it is hosted with no database in reach. What a
+// deployment without its database is told, it is told at start: the compose
+// step registers a preflight that asks the database what first use will need
+// of it and refuses the start by the store's name, and a readiness check that
+// asks the same while the host runs. Neither changes the schema; first use
+// does, under `AutoMigrate`.
+
+/// What names one of the stores, and its statements, to an operator.
+type internal StoreIdentity = {
+    /// The store's type, which leads each of its messages.
+    Store: string
+    /// The preflight's name, before the table's.
+    Preflight: string
+    /// The readiness check's name.
+    Readiness: string
+    /// Where an operator finds the store's DDL.
+    Ddl: string
+}
+
+module internal StoreIdentity =
+
+    let observed: StoreIdentity = {
+        Store = "PostgresFactStore"
+        Preflight = "postgres-fact-store"
+        Readiness = "fact_store:postgres"
+        Ddl = "the DDL in the companion README"
+    }
+
+    let modelled: StoreIdentity = {
+        Store = "PostgresModelledFactStore"
+        Preflight = "postgres-modelled-fact-store"
+        Readiness = "modelled_fact_store:postgres"
+        Ddl = "ModelledFactSql.migration (also in the companion README)"
+    }
+
+/// What a store asks of its database outside its reads and writes.
+module internal StoreDatabase =
+
+    let private refuse (reason: string) =
+        raise (FactStoreFault(FactStoreError.StorageFault("first use", reason)))
+
+    /// The answer a first use needs, or its failure raised as the store's
+    /// `StorageFault`.
+    let orRefuse (answer: Result<'T, string>) : 'T =
+        match answer with
+        | Ok value -> value
+        | Error reason -> refuse reason
+
+    /// Whether `table` exists.
+    let tableExists (dataSource: NpgsqlDataSource) (table: string) : Async<bool> = async {
+        let! cancel = Async.CancellationToken
+        use cmd = dataSource.CreateCommand Sql.tableRegclass
+        cmd.Parameters.AddWithValue("table", table) |> ignore
+        let! found = cmd.ExecuteScalarAsync cancel |> Async.AwaitTask
+        return not (isNull found || found = box DBNull.Value)
+    }
+
+    /// Whether the database answers and, under `VerifyOnly`, holds `table`;
+    /// `Error` names the store and what to do.
+    let ask
+        (identity: StoreIdentity)
+        (mode: PostgresFactSchemaMode)
+        (table: string)
+        (dataSource: NpgsqlDataSource)
+        : Async<Result<unit, string>> =
+        async {
+            try
+                let! cancel = Async.CancellationToken
+                use cmd = dataSource.CreateCommand "SELECT 1"
+                let! _ = cmd.ExecuteScalarAsync cancel |> Async.AwaitTask
+
+                let! usable =
+                    match mode with
+                    | AutoMigrate -> async.Return true
+                    | VerifyOnly -> tableExists dataSource table
+
+                if usable then
+                    return Ok()
+                else
+                    return
+                        Error(
+                            sprintf
+                                "[%s] Table '%s' does not exist and SchemaMode = VerifyOnly. Provision it with %s, or set TOOLUP_FACT_STORE_SCHEMA=auto-migrate (or compose with SchemaMode = AutoMigrate) for a role that may change the schema."
+                                identity.Store
+                                table
+                                identity.Ddl
+                        )
+            with ex ->
+                return
+                    Error(
+                        sprintf
+                            "[%s] Cannot reach the configured PostgreSQL database: %s. Check the connection string, network reachability and credentials."
+                            identity.Store
+                            ((PostgresSignIn.describe ex).TrimEnd '.')
+                    )
+        }
+
+    /// Issue `statements` in order, the first that fails refused by name.
+    let migrate (identity: StoreIdentity) (dataSource: NpgsqlDataSource) (statements: string list) : Async<unit> = async {
+        for statement in statements do
+            try
+                use cmd = Sql.schemaCommand dataSource statement
+                let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+                ()
+            with ex ->
+                refuse (
+                    sprintf
+                        "[%s] Schema migration failed on `%s`: %s. Grant this role DDL rights on the target schema, or provision it out of band with %s and set TOOLUP_FACT_STORE_SCHEMA=verify-only (or compose with SchemaMode = VerifyOnly)."
+                        identity.Store
+                        (statement.Split '\n' |> Array.head)
+                        (PostgresSignIn.describe ex)
+                        identity.Ddl
+                )
+    }
+
+/// What `prepare` finds, found once: concurrent first callers share one
+/// attempt, a success is kept for the store's life, and a failure is not, so
+/// the next caller tries again. An attempt runs under no caller's
+/// cancellation, so one caller giving up fails nobody else's call.
+type internal FirstUse<'T>(prepare: unit -> Async<'T>) =
+    let gate = obj ()
+    let mutable attempt: Task<Result<'T, FactStoreError>> = null
+
+    let failure () =
+        if isNull attempt || not attempt.IsCompleted then
+            None
+        else
+            match attempt.Result with
+            | Ok _ -> None
+            | Error why -> Some why
+
+    /// What `prepare` found, or its failure raised as `FactStoreFault`.
+    member _.Get() : Async<'T> = async {
+        let current =
+            lock gate (fun () ->
+                if isNull attempt || (failure ()).IsSome then
+                    attempt <-
+                        Async.StartAsTask(
+                            FactStoreResult.ofRead "first use" (prepare ()),
+                            cancellationToken = CancellationToken.None
+                        )
+
+                attempt)
+
+        let! found = Async.AwaitTask current
+        return FactStoreResult.orRaise found
+    }
+
+    /// Why the last attempt failed; `None` before the first, while one runs
+    /// and after a success.
+    member _.Failure: FactStoreError option = lock gate failure
+
+/// Refuses the start, by the store's name, when its database does not answer
+/// `ask`. It stands down when another store was composed in its place.
+type internal StorePreflight
+    (identity: StoreIdentity, table: string, served: unit -> bool, ask: unit -> Async<Result<unit, string>>) =
+
+    member _.Identity = identity
+
+    interface ConfigValidation.IConfigValidator with
+        member _.Name = sprintf "%s (%s)" identity.Preflight table
+
+        // The whole preflight budget: a database slow to accept its first
+        // connection is not a missing one.
+        member _.Timeout = ConfigValidatorAggregator.aggregatorBudget
+
+        member _.Validate() = async {
+            if not (served ()) then
+                return ConfigValidation.ValidationResult.Ok
+            else
+                match! ask () with
+                | Ok() -> return ConfigValidation.ValidationResult.Ok
+                | Error why -> return ConfigValidation.ValidationResult.Error why
+        }
+
+/// Registration of a store's preflight and readiness check, and what the
+/// check answers.
+module internal StoreStart =
+
+    /// A store's readiness: `Unhealthy` while the database does not answer
+    /// `ask`, and `Degraded`, which keeps the host in service, while it
+    /// answers and the store's last first use failed. A host taken out of
+    /// service would never make the use that clears it.
+    let readiness (ask: Async<Result<unit, string>>) (failure: unit -> FactStoreError option) = async {
+        match! ask with
+        | Error why -> return HealthChecks.Unhealthy why
+        | Ok() ->
+            match failure () with
+            | Some why -> return HealthChecks.Degraded(FactStoreError.describe why + " The next use tries again.")
+            | None -> return HealthChecks.Healthy
+    }
+
+    /// Register both for the store last registered as `'Service`. Composed
+    /// again, the later preflight replaces the earlier, and the one readiness
+    /// check asks the store the provider resolves.
+    let register<'Service>
+        (identity: StoreIdentity)
+        (table: string)
+        (ask: unit -> Async<Result<unit, string>>)
+        (ready: IServiceProvider -> Async<HealthChecks.HealthResult>)
+        (services: IServiceCollection)
+        : IServiceCollection =
+        let registered () =
+            services
+            |> Seq.filter (fun d -> d.ServiceType = typeof<'Service> && not d.IsKeyedService)
+            |> List.ofSeq
+
+        let own = List.last (registered ())
+
+        // A decorator leaves the registration it wraps in the collection. A
+        // replacement removes it, or registers an instance after it.
+        let served () =
+            let now = registered ()
+
+            now |> List.exists (fun d -> obj.ReferenceEquals(d, own))
+            && isNull (List.last now).ImplementationInstance
+
+        let earlier =
+            services
+            |> Seq.filter (fun d ->
+                not d.IsKeyedService
+                && (match d.ImplementationInstance with
+                    | :? StorePreflight as preflight -> preflight.Identity = identity
+                    | _ -> false))
+            |> List.ofSeq
+
+        for preflight in earlier do
+            services.Remove preflight |> ignore
+
+        if List.isEmpty earlier then
+            services.AddSingleton<HealthChecks.IHealthCheck>(
+                Func<IServiceProvider, HealthChecks.IHealthCheck>(fun sp ->
+                    { new HealthChecks.IHealthCheck with
+                        member _.Name = identity.Readiness
+                        member _.Kind = HealthChecks.Readiness
+                        member _.Timeout = HealthChecks.IHealthCheck.defaultTimeout
+                        member _.Check() = ready sp
+                    })
+            )
+            |> ignore
+
+        services.AddSingleton<ConfigValidation.IConfigValidator>(
+            StorePreflight(identity, table, served, ask) :> ConfigValidation.IConfigValidator
+        )
+
+/// What first use finds of the fact table's schema.
+type internal FactTableShape = {
+    /// Whether the period bound's index is present and valid: without it the
+    /// bound would scan the table for the longest period.
+    SpanBounded: bool
+    /// Whether the row read's columns are present: without them a write
+    /// cannot fill them.
+    RowColumns: bool
+    /// Whether the disclosure-taint table is present.
+    TaintTable: bool
+}
+
 /// A lost race inside a write transaction — retried, never reported.
 exception internal LostWriteRace of string
 
 /// The PostgreSQL-backed `IFactStore`. Construct through
 /// `PostgresFactStore.create` / `createWithDataSource`, which validate the
-/// options and probe (or migrate) the schema first.
+/// options and open no connection: the first use reconciles the schema.
 type PostgresFactStore
     internal
     (
@@ -1287,8 +1555,7 @@ type PostgresFactStore
         registry: Grounding.IMetricRegistry option,
         clock: unit -> DateTime,
         ownsDataSource: bool,
-        spanBounded: bool,
-        rowColumns: bool
+        firstUse: FirstUse<FactTableShape>
     ) =
 
     // A write touching at most this many lineages locks each one; a larger
@@ -1388,9 +1655,16 @@ type PostgresFactStore
             addNumeric cmd "t_high" high
         | None -> ()
 
+    // Every connection this store issues a statement on: opened once first
+    // use has reconciled the schema.
+    let connect () : Async<NpgsqlConnection> = async {
+        let! _ = firstUse.Get()
+        return! PostgresSignIn.openConnection dataSource
+    }
+
     // One read-only round trip on a pooled connection.
     let withConnection (work: NpgsqlConnection -> Async<'T>) : Async<'T> = async {
-        use! conn = PostgresSignIn.openConnection dataSource
+        use! conn = connect ()
         return! work conn
     }
 
@@ -1482,7 +1756,7 @@ type PostgresFactStore
     // filter; a subject branch fills it only alone. A query
     // naming both is answered here only when the subject lies in the branch
     // (`runQuery` answers nothing otherwise), so the branch adds nothing.
-    let pointFilter (query: FactQuery) : RowFilter =
+    let pointFilter (shape: FactTableShape) (query: FactQuery) : RowFilter =
         let subjectClauses =
             match query.Subject, query.SubjectBranch with
             | Some subject, _ -> {
@@ -1502,7 +1776,7 @@ type PostgresFactStore
             subjectClauses with
                 Metric = query.Metric |> Option.map _.Value
                 Period = query.PeriodOverlaps
-                SpanBounded = spanBounded
+                SpanBounded = shape.SpanBounded
         }
 
     let byContentAddress (facts: Fact list) =
@@ -1514,8 +1788,9 @@ type PostgresFactStore
     // listing — the history when asked, the named method's heads, or the
     // canonical selection.
     let runFiltered (scopeId: string) (query: FactQuery) : Async<Fact list * Fact list> = async {
+        let! shape = firstUse.Get()
         let t = query.AsOf |> Option.defaultValue (clock().ToUniversalTime())
-        let filter = pointFilter query
+        let filter = pointFilter shape query
 
         let! heads = queryPayloads (Sql.visibleAt table payloadColumns filter) (bindVisible scopeId t filter)
         let heads = byContentAddress heads
@@ -1555,6 +1830,16 @@ type PostgresFactStore
         | _ -> runFiltered scopeId query
 
     // ─── The series read answered from columns ────────────────────────
+
+    // The table's shape when it holds the row columns. `None` declines a row
+    // read, as a fault met reading does, and the caller reads facts.
+    let rowShape () : Async<FactTableShape option> = async {
+        try
+            let! shape = firstUse.Get()
+            return if shape.RowColumns then Some shape else None
+        with FactStoreFault _ ->
+            return None
+    }
 
     // Every row a series-row reader holds, in the `Sql.seriesRowColumns`
     // order, with its metric: from its columns, or, where the payload came
@@ -1613,8 +1898,10 @@ type PostgresFactStore
         (metrics: MetricRef list)
         : Async<(MetricRef * FactSurfaceRow list) list option> =
         async {
-            match query.Subject, query.Method, metrics with
-            | None, Some method, _ :: _ when rowColumns && not query.IncludeSuperseded ->
+            let! shape = rowShape ()
+
+            match shape, query.Subject, query.Method, metrics with
+            | Some shape, None, Some method, _ :: _ when not query.IncludeSuperseded ->
                 try
                     let t = query.AsOf |> Option.defaultValue (clock().ToUniversalTime())
 
@@ -1625,7 +1912,7 @@ type PostgresFactStore
                         | distinct -> None, Some distinct
 
                     let filter = {
-                        pointFilter query with
+                        pointFilter shape query with
                             Metric = one
                             MetricAnyOf = several
                             MethodIdentity = Some(Fact.methodIdentity method)
@@ -1837,10 +2124,11 @@ type PostgresFactStore
         (read: NpgsqlCommand -> Async<'T list option>)
         : Async<'T list option> =
         async {
-            match query.Subject, query.Method, metrics, Sql.bucketBounds grouping.Grain "v" with
-            | None, Some method, _ :: _, Some bounds when
-                rowColumns
-                && not query.IncludeSuperseded
+            let! shape = rowShape ()
+
+            match shape, query.Subject, query.Method, metrics, Sql.bucketBounds grouping.Grain "v" with
+            | Some shape, None, Some method, _ :: _, Some bounds when
+                not query.IncludeSuperseded
                 && (not (FactBucketGrouping.sums grouping) || List.forall declaredAdditive metrics)
                 ->
                 try
@@ -1848,7 +2136,7 @@ type PostgresFactStore
                     let distinct = metrics |> List.map _.Value |> List.distinct
 
                     let filter = {
-                        pointFilter query with
+                        pointFilter shape query with
                             Metric = None
                             MetricAnyOf = Some distinct
                             MethodIdentity = Some(Fact.methodIdentity method)
@@ -1941,7 +2229,7 @@ type PostgresFactStore
 
     // The population's row filter; the threshold only when the caller
     // has shown no canonical selection can run before it.
-    let populationFilter (query: PopulationQuery) (withThreshold: bool) : RowFilter = {
+    let populationFilter (shape: FactTableShape) (query: PopulationQuery) (withThreshold: bool) : RowFilter = {
         RowFilter.none with
             Hierarchy = Some query.Hierarchy
             Level = query.Level
@@ -1955,7 +2243,7 @@ type PostgresFactStore
                 | OneMethod m -> Some(Fact.methodIdentity m)
                 | _ -> None
             Threshold = if withThreshold then query.Threshold else None
-            SpanBounded = spanBounded
+            SpanBounded = shape.SpanBounded
     }
 
     // The transaction-time floor a fact must reach to be FRESH at `t` —
@@ -1996,6 +2284,7 @@ type PostgresFactStore
     /// canonical-method selection over competing methods, a sum `decimal`
     /// would round, or a freshness window at the edge of `DateTime`.
     let populationFromMembers
+        (shape: FactTableShape)
         (scopeId: string)
         (query: PopulationQuery)
         (direction: RankDirection)
@@ -2013,7 +2302,7 @@ type PostgresFactStore
                 | AllCompetingMethods
                 | OneMethod _ -> true
 
-            let filter = populationFilter query thresholdInDatabase
+            let filter = populationFilter shape query thresholdInDatabase
 
             let! heads = readMembers (Sql.visibleAt table (Sql.memberColumns "f") filter) (bindVisible scopeId t filter)
 
@@ -2072,6 +2361,7 @@ type PostgresFactStore
     /// the identity (its own first branch) and so cannot move the
     /// threshold; two identities decline.
     let populationFromAggregates
+        (shape: FactTableShape)
         (scopeId: string)
         (query: PopulationQuery)
         (direction: RankDirection)
@@ -2080,7 +2370,7 @@ type PostgresFactStore
         (t: DateTime)
         : Async<PopulationResult option> =
         withConnection (fun conn -> async {
-            let filter = populationFilter query true
+            let filter = populationFilter shape query true
             let k = PopulationQuery.effectiveTopK query
 
             use! tx =
@@ -2094,7 +2384,7 @@ type PostgresFactStore
 
             let! competing = async {
                 if requireSingleMethod then
-                    let unthresholded = populationFilter query false
+                    let unthresholded = populationFilter shape query false
                     use probe = command (Sql.populationMethodProbe table unthresholded) conn tx
                     bindVisible scopeId t unthresholded probe
                     use! reader = probe.ExecuteReaderAsync() |> Async.AwaitTask
@@ -2260,6 +2550,7 @@ type PostgresFactStore
         match PopulationOrdering.resolve query.Metric.Value query.Ordering (metricDef |> Option.map _.Direction) with
         | Error refusal -> return Error refusal
         | Ok direction ->
+            let! shape = firstUse.Get()
             let t = query.AsOf |> Option.defaultValue (clock().ToUniversalTime())
             let selector = metricDef |> Option.bind _.CanonicalMethod
             let policy = stalenessOf metricDef
@@ -2275,13 +2566,14 @@ type PostgresFactStore
 
             let! aggregated =
                 match freshFloor policy t with
-                | Some freshFrom -> populationFromAggregates scopeId query direction freshFrom requireSingleMethod t
+                | Some freshFrom ->
+                    populationFromAggregates shape scopeId query direction freshFrom requireSingleMethod t
                 | None -> async { return None }
 
             match aggregated with
             | Some result -> return Ok result
             | None ->
-                let! result = populationFromMembers scopeId query direction policy selector t
+                let! result = populationFromMembers shape scopeId query direction policy selector t
                 return Ok result
     }
 
@@ -2312,29 +2604,6 @@ type PostgresFactStore
 
     let taintIndexRebuilds: int64[] = Array.zeroCreate 1
 
-    let taintTableProbe =
-        lazy
-            (async {
-                use! conn = PostgresSignIn.openConnection dataSource
-                use cmd = command Sql.tableRegclass conn null
-                addText cmd "table" (table + "_taint")
-                let! result = cmd.ExecuteScalarAsync() |> Async.AwaitTask
-                let present = not (isNull result || result = box DBNull.Value)
-
-                if not present then
-                    Diagnostics.Trace.TraceWarning(
-                        sprintf
-                            "[PostgresFactStore] Table '%s_taint' does not exist: the disclosure gate lists the scope per check. Provision it with the DDL in Sql.migration."
-                            table
-                    )
-
-                return present
-             }
-             |> Async.StartAsTask)
-
-    let hasTaintTable () : Async<bool> =
-        taintTableProbe.Force() |> Async.AwaitTask
-
     let insertTaintNodes
         (conn: NpgsqlConnection)
         (tx: NpgsqlTransaction)
@@ -2357,16 +2626,16 @@ type PostgresFactStore
         }
 
     let readTaintIndex (scopeId: string) : Async<DisclosureTaintIndex> = async {
-        let! indexed = hasTaintTable ()
+        let! shape = firstUse.Get()
 
-        if not indexed then
+        if not shape.TaintTable then
             let! all = queryPayloads (Sql.scopePayloads table) (fun cmd -> addText cmd "scope" scopeId)
             return DisclosureTaintIndex.ofFacts all
         else
             let! unindexed = queryPayloads (Sql.factsWithoutTaintNode table) (fun cmd -> addText cmd "scope" scopeId)
 
             if not (List.isEmpty unindexed) then
-                use! conn = PostgresSignIn.openConnection dataSource
+                use! conn = connect ()
                 use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
                 do! insertTaintNodes conn tx scopeId (DisclosureTaintIndex.deltaOfFacts unindexed)
                 do! tx.CommitAsync() |> Async.AwaitTask
@@ -2409,7 +2678,8 @@ type PostgresFactStore
     // facts and applies its head moves (`IndexDeltas`); the derivation is
     // the plan's alone, so a batch settles here exactly as there.
     let attemptWrite (scopeId: string) (request: WriteRequest) : Async<WritePlan> = async {
-        use! conn = PostgresSignIn.openConnection dataSource
+        let! shape = firstUse.Get()
+        use! conn = connect ()
         use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
 
         let addressed = request.Drafts
@@ -2522,14 +2792,14 @@ type PostgresFactStore
             let! _ = async {
                 use importer =
                     conn.BeginBinaryImport(
-                        if rowColumns then
+                        if shape.RowColumns then
                             Sql.copyInWithRowColumns table
                         else
                             Sql.copyIn table
                     )
 
                 let write =
-                    if rowColumns then
+                    if shape.RowColumns then
                         FactRow.writeWithRowColumns
                     else
                         FactRow.write
@@ -2542,9 +2812,7 @@ type PostgresFactStore
 
             // The facts' disclosure-taint nodes, in the same transaction, so
             // the index never lacks a fact this write stored.
-            let! indexed = hasTaintTable ()
-
-            if indexed && not (List.isEmpty plan.Facts) then
+            if shape.TaintTable && not (List.isEmpty plan.Facts) then
                 do! insertTaintNodes conn tx scopeId (DisclosureTaintIndex.deltaOf plan)
 
             do! tx.CommitAsync() |> Async.AwaitTask
@@ -2568,12 +2836,13 @@ type PostgresFactStore
             | Choice2Of2(FactWriteCollision reason) -> return Error(FactStoreError.Refused reason)
             | Choice2Of2(FactStoreFault fault) -> return Error fault
             | Choice2Of2 ex ->
-                let message =
-                    match ex with
-                    | :? AggregateException as a when a.InnerExceptions.Count = 1 -> a.InnerExceptions[0].Message
-                    | _ -> ex.Message
-
-                return Error(FactStoreError.StorageFault(operation, sprintf "fact store write failed: %s" message))
+                return
+                    Error(
+                        FactStoreError.StorageFault(
+                            operation,
+                            sprintf "fact store write failed: %s" (PostgresSignIn.describe ex)
+                        )
+                    )
         }
 
         attempt 1
@@ -2592,22 +2861,23 @@ type PostgresFactStore
     /// An operator's answer to "which index did this read use, and how
     /// many rows did it touch" — the rows a read touches is the figure
     /// that survives a change of hardware.
-    member _.ExplainQuery(scopeId: string, query: FactQuery) : Async<string> =
+    member _.ExplainQuery(scopeId: string, query: FactQuery) : Async<string> = async {
+        let! shape = firstUse.Get()
         let t = query.AsOf |> Option.defaultValue (clock().ToUniversalTime())
-        let filter = pointFilter query
+        let filter = pointFilter shape query
+        use! conn = connect ()
 
-        withConnection (fun conn -> async {
-            use cmd =
-                command
-                    ("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "
-                     + Sql.visibleAt table payloadColumns filter)
-                    conn
-                    null
+        use cmd =
+            command
+                ("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "
+                 + Sql.visibleAt table payloadColumns filter)
+                conn
+                null
 
-            bindVisible scopeId t filter cmd
-            let! plan = cmd.ExecuteScalarAsync() |> Async.AwaitTask
-            return string plan
-        })
+        bindVisible scopeId t filter cmd
+        let! plan = cmd.ExecuteScalarAsync() |> Async.AwaitTask
+        return string plan
+    }
 
     /// The query plan PostgreSQL chose for `query`'s population
     /// summary (the statement that visits the whole selected population),
@@ -2617,24 +2887,22 @@ type PostgresFactStore
     /// touching the selected population rather than the table. A
     /// `VerifyOnly` deployment, which provisions its indexes out of band,
     /// confirms the index this way.
-    member _.ExplainPopulation(scopeId: string, query: PopulationQuery) : Async<string> =
+    member _.ExplainPopulation(scopeId: string, query: PopulationQuery) : Async<string> = async {
+        let! shape = firstUse.Get()
         let t = query.AsOf |> Option.defaultValue (clock().ToUniversalTime())
-        let filter = populationFilter query true
+        let filter = populationFilter shape query true
+        use! conn = connect ()
 
-        withConnection (fun conn -> async {
-            use cmd =
-                command ("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + Sql.populationSummary table filter) conn null
+        use cmd =
+            command ("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + Sql.populationSummary table filter) conn null
 
-            bindVisible scopeId t filter cmd
-            // The freshness floor changes a count, never the plan.
-            addBigint cmd "fresh_from" 0L
-            let! plan = cmd.ExecuteScalarAsync() |> Async.AwaitTask
-            return string plan
-        })
+        bindVisible scopeId t filter cmd
+        // The freshness floor changes a count, never the plan.
+        addBigint cmd "fresh_from" 0L
+        let! plan = cmd.ExecuteScalarAsync() |> Async.AwaitTask
+        return string plan
+    }
 
-    /// The pool and options this store reads and writes through — the
-    /// migration writes its rows into the same table, through
-    /// the same connection pool, as the store it verifies them with.
     /// The store's own answer to `query` in the shard `scopeId`, through the
     /// read path `IFactStore.Query` takes — for the migration's differential
     /// check, which compares two executors' read paths shard by shard.
@@ -2643,7 +2911,18 @@ type PostgresFactStore
         return listing
     }
 
-    member internal _.DataSource: NpgsqlDataSource = dataSource
+    /// A connection from the store's own pool, once first use has reconciled
+    /// the schema: the migration writes its rows into the same table, through
+    /// the same pool, as the store it verifies them with.
+    member internal _.OpenConnection() : Async<NpgsqlConnection> = connect ()
+
+    /// Make the store's first use now, raising its failure as `FactStoreFault`.
+    member internal _.Prepare() : Async<unit> = firstUse.Get() |> Async.Ignore
+
+    /// What the store's readiness check answers.
+    member internal _.Readiness() : Async<HealthChecks.HealthResult> =
+        StoreStart.readiness (StoreDatabase.ask StoreIdentity.observed options.SchemaMode table dataSource) (fun () ->
+            firstUse.Failure)
 
     member internal _.Options: PostgresFactStoreOptions = options
 
@@ -2836,58 +3115,49 @@ type PostgresFactStore
 /// Construction for `PostgresFactStore`.
 module PostgresFactStore =
 
-    let private fail (message: string) =
-        raise (PostgresFactStoreException message)
+    let private orFail (built: Result<'T, string>) : 'T =
+        match built with
+        | Ok value -> value
+        | Error problem -> raise (PostgresFactStoreException("[PostgresFactStore] " + problem))
 
-    let private validateOrFail (options: PostgresFactStoreOptions) =
+    let private validated (options: PostgresFactStoreOptions) : Result<unit, string> =
         match PostgresFactStoreOptions.validate options with
-        | [] -> ()
-        | problems -> fail ("[PostgresFactStore] Invalid options: " + String.concat " " problems)
+        | [] -> Ok()
+        | problems -> Error("Invalid options: " + String.concat " " problems)
 
-    // Connectivity + schema reconciliation, once, at construction — never a
-    // deferred failure on the first read of a live request. Answers whether
-    // the period bound's index is present and valid (without it the bound
-    // would scan the table for the longest period), and whether the row
-    // read's columns are present (without them a write cannot fill them).
-    // Where either is absent the store reads and writes as an earlier release
-    // did, and names what is missing here, once.
-    let private probeAndMigrate (dataSource: NpgsqlDataSource) (options: PostgresFactStoreOptions) = async {
-        try
-            use cmd = dataSource.CreateCommand "SELECT 1"
-            let! _ = cmd.ExecuteScalarAsync() |> Async.AwaitTask
-            ()
-        with ex ->
-            fail (
-                sprintf
-                    "[PostgresFactStore] Cannot reach the configured PostgreSQL database: %s. The store is not composed — check the connection string, network reachability and credentials."
-                    ((PostgresSignIn.describe ex).TrimEnd '.')
-            )
+    /// What the store's first use needs of its database, asked without
+    /// changing anything.
+    let internal ask (options: PostgresFactStoreOptions) (dataSource: NpgsqlDataSource) : Async<Result<unit, string>> =
+        StoreDatabase.ask StoreIdentity.observed options.SchemaMode options.Table dataSource
 
-        match options.SchemaMode with
-        | AutoMigrate ->
-            for statement in Sql.migration options.Table do
-                try
-                    use cmd = Sql.schemaCommand dataSource statement
-                    let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
-                    ()
-                with ex ->
-                    fail (
-                        sprintf
-                            "[PostgresFactStore] Schema migration failed on `%s`: %s. Grant this role DDL rights on the target schema, or provision the table out of band (the DDL is in the companion README) and set TOOLUP_FACT_STORE_SCHEMA=verify-only (or compose with SchemaMode = VerifyOnly)."
-                            (statement.Split '\n' |> Array.head)
-                            ex.Message
-                    )
-        | VerifyOnly ->
-            use cmd = dataSource.CreateCommand Sql.tableRegclass
-            cmd.Parameters.AddWithValue("table", options.Table) |> ignore
-            let! result = cmd.ExecuteScalarAsync() |> Async.AwaitTask
+    /// `ask` over a data source of its own, built as `createWithSignIn` builds
+    /// the store's: the boot preflight runs before the host's container
+    /// exists.
+    let internal preflight
+        (connectionString: string)
+        (signIn: PostgresSignIn)
+        (options: PostgresFactStoreOptions)
+        : Async<Result<unit, string>> =
+        async {
+            match
+                validated options
+                |> Result.bind (fun () -> PostgresSignIn.dataSource connectionString signIn)
+            with
+            | Error problem -> return Error("[PostgresFactStore] " + problem)
+            | Ok dataSource ->
+                use dataSource = dataSource
+                return! ask options dataSource
+        }
 
-            if isNull result || result = box DBNull.Value then
-                fail (
-                    sprintf
-                        "[PostgresFactStore] Table '%s' does not exist and SchemaMode = VerifyOnly. Provision it with the DDL in the companion README, or set TOOLUP_FACT_STORE_SCHEMA=auto-migrate (or compose with SchemaMode = AutoMigrate) for a role that may change the schema."
-                        options.Table
-                )
+    // Connectivity and schema reconciliation, at first use. Where an index, a
+    // pair of columns or the taint table is absent the store reads and writes
+    // as an earlier release did, and names what is missing here, once.
+    let private reconcile (dataSource: NpgsqlDataSource) (options: PostgresFactStoreOptions) : Async<FactTableShape> = async {
+        let! usable = ask options dataSource
+        StoreDatabase.orRefuse usable
+
+        if options.SchemaMode = AutoMigrate then
+            do! StoreDatabase.migrate StoreIdentity.observed dataSource (Sql.migration options.Table)
 
         let index = Sql.spanIndex options.Table
         use probe = dataSource.CreateCommand Sql.indexValid
@@ -2915,19 +3185,7 @@ module PostgresFactStore =
         let! present =
             match options.SchemaMode with
             | AutoMigrate when present < 2 -> async {
-                for statement in Sql.rowColumns options.Table do
-                    try
-                        use cmd = dataSource.CreateCommand statement
-                        let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
-                        ()
-                    with ex ->
-                        fail (
-                            sprintf
-                                "[PostgresFactStore] Schema migration failed on `%s`: %s. Grant this role DDL rights on the target schema, or add the columns out of band (the DDL is in the companion README) and set TOOLUP_FACT_STORE_SCHEMA=verify-only (or compose with SchemaMode = VerifyOnly)."
-                                statement
-                                ex.Message
-                        )
-
+                do! StoreDatabase.migrate StoreIdentity.observed dataSource (Sql.rowColumns options.Table)
                 return! rowColumnCount ()
               }
             | _ -> async.Return present
@@ -2955,13 +3213,38 @@ module PostgresFactStore =
                     options.Table
             )
 
-        return spanBounded, rowColumns
+        let! taintTable = StoreDatabase.tableExists dataSource (options.Table + "_taint")
+
+        if not taintTable then
+            Diagnostics.Trace.TraceWarning(
+                sprintf
+                    "[PostgresFactStore] Table '%s_taint' does not exist: the disclosure gate lists the scope per check. Provision it with the DDL in Sql.migration and restart."
+                    options.Table
+            )
+
+        return {
+            SpanBounded = spanBounded
+            RowColumns = rowColumns
+            TaintTable = taintTable
+        }
     }
+
+    let private build
+        (dataSource: NpgsqlDataSource)
+        (ownsDataSource: bool)
+        (options: PostgresFactStoreOptions)
+        (events: IEventStore)
+        (registry: Grounding.IMetricRegistry option)
+        (clock: unit -> DateTime)
+        : PostgresFactStore =
+        let firstUse = FirstUse(fun () -> reconcile dataSource options)
+        new PostgresFactStore(dataSource, options, events, registry, clock, ownsDataSource, firstUse)
 
     /// Build a store over a data source the CALLER owns (a shared pool).
     /// Disposing the store leaves the data source open. Options are
-    /// validated and the database probed (or migrated) before the store is
-    /// returned, so a store that is returned works.
+    /// validated here and no connection is opened: the store's first use
+    /// probes (or migrates) the schema, once, and answers a `StorageFault`
+    /// where it cannot, which the next use tries again.
     ///
     /// `registry` supplies the D19 canonical-method selection, the
     /// registry-directed population ordering and the staleness policy —
@@ -2974,12 +3257,8 @@ module PostgresFactStore =
         (registry: Grounding.IMetricRegistry option)
         (clock: unit -> DateTime)
         : PostgresFactStore =
-        validateOrFail options
-
-        let spanBounded, rowColumns =
-            probeAndMigrate dataSource options |> Async.RunSynchronously
-
-        new PostgresFactStore(dataSource, options, events, registry, clock, false, spanBounded, rowColumns)
+        validated options |> orFail
+        build dataSource false options events registry clock
 
     /// Build a store from a connection string, signing in as `signIn` says.
     /// The store owns the pooled `NpgsqlDataSource` it creates and disposes it
@@ -2993,21 +3272,9 @@ module PostgresFactStore =
         (registry: Grounding.IMetricRegistry option)
         (clock: unit -> DateTime)
         : PostgresFactStore =
-        validateOrFail options
-
-        let dataSource =
-            match PostgresSignIn.dataSource connectionString signIn with
-            | Ok dataSource -> dataSource
-            | Error problem -> fail ("[PostgresFactStore] " + problem)
-
-        let spanBounded, rowColumns =
-            try
-                probeAndMigrate dataSource options |> Async.RunSynchronously
-            with _ ->
-                dataSource.Dispose()
-                reraise ()
-
-        new PostgresFactStore(dataSource, options, events, registry, clock, true, spanBounded, rowColumns)
+        validated options |> orFail
+        let dataSource = PostgresSignIn.dataSource connectionString signIn |> orFail
+        build dataSource true options events registry clock
 
     /// Build a store from a connection string, signing in as it says. The
     /// store owns the pooled `NpgsqlDataSource` it creates and disposes it
@@ -3021,8 +3288,8 @@ module PostgresFactStore =
         : PostgresFactStore =
         createWithSignIn connectionString PostgresSignIn.ConnectionString options events registry clock
 
-/// The `PostgresFactStore` a composition composed, built on first use, and
-/// whether the composed fact store serves facts from it, whatever decorates
+/// The `PostgresFactStore` a composition composed, built when first resolved,
+/// and whether the composed fact store serves facts from it, whatever decorates
 /// it. A composition holding this whose store was never served composed
 /// PostgreSQL and serves its facts from another store.
 type internal PostgresFactStoreServed(build: unit -> PostgresFactStore) =
@@ -3043,14 +3310,19 @@ module PostgresFactStoreCompose =
 
     /// Replace the composed fact store with a `PostgresFactStore` over
     /// `connectionString` — `FactsComposeOptions.StoreImplementation` with
-    /// the store built on first use from the composed `IEventStore`, the
+    /// the store built when first resolved from the composed `IEventStore`, the
     /// metric registry when one is registered, and `DateTime.UtcNow` as the
     /// transaction-time clock. Every registration the fact tier builds over
     /// `IFactStore` (the evidence source, the disclosure gate, the resolver,
     /// the provenance graph, reactive recomputation, the fact tools) follows
-    /// the replacement. Construction probes (or migrates) the schema, so a
-    /// misconfigured database fails the first resolution loudly rather than
-    /// a later request.
+    /// the replacement.
+    ///
+    /// Neither composing nor resolving the store opens a connection: its first
+    /// use probes (or migrates) the schema. A boot preflight asks the database
+    /// first and refuses the start, naming the store, when it cannot be reached
+    /// or, under `VerifyOnly`, holds no table; a readiness check asks the same
+    /// while the host runs. `ServerConfig.SkipPreflight` builds the host with
+    /// no database in reach.
     ///
     /// Requires the fact tier (`ServerConfig.Stores.FactStore = FeatureMode.Enabled`);
     /// under `FeatureMode.Disabled` the app is returned unchanged. Compose it
@@ -3075,9 +3347,10 @@ module PostgresFactStoreCompose =
     /// reads the deployment's selection, so one composition signs in with a
     /// password in one deployment and with a renewed credential in another.
     /// Its schema mode is the one `TOOLUP_FACT_STORE_SCHEMA` selects where the
-    /// deployment sets it (`PostgresFactSchemaMode.fromSetting`), read as the
-    /// store is built, and otherwise the one `options` names; a value that
-    /// selects neither refuses the build before any statement is issued.
+    /// deployment sets it (`PostgresFactSchemaMode.fromSetting`), read by the
+    /// preflight and as the store is built, and otherwise the one `options`
+    /// names; a value that selects neither refuses both before any statement is
+    /// issued.
     let withPostgresFactStoreSignIn
         (connectionString: string)
         (signIn: PostgresSignIn)
@@ -3087,16 +3360,38 @@ module PostgresFactStoreCompose =
         let store (sp: IServiceProvider) =
             sp.GetRequiredService<PostgresFactStoreServed>().Serve() :> IFactStore
 
-        // The store, and the record an operator task reads to reach it
-        // through any decorator composed over it (`FactsMigrateTask`).
+        let deployed () =
+            PostgresFactSchemaMode.fromSetting options.SchemaMode
+            |> Result.map (fun mode -> { options with SchemaMode = mode })
+            |> Result.mapError (fun problem -> "[PostgresFactStore] " + problem)
+
+        let ask () = async {
+            match deployed () with
+            | Error problem -> return Error problem
+            | Ok options -> return! PostgresFactStore.preflight connectionString signIn options
+        }
+
+        // Resolving the composed store records the PostgreSQL store it serves
+        // from; one composed and then replaced is nothing to wait for.
+        let ready (sp: IServiceProvider) = async {
+            sp.GetRequiredService<IFactStore>() |> ignore
+
+            match sp.GetRequiredService<PostgresFactStoreServed>().Store with
+            | Some store -> return! store.Readiness()
+            | None -> return HealthChecks.Healthy
+        }
+
+        // The store, the record an operator task reads to reach it through any
+        // decorator composed over it (`FactsMigrateTask`), and what tells a
+        // deployment its database is missing.
         let register (services: IServiceCollection) =
             services.AddSingleton<PostgresFactStoreServed>(
                 Func<IServiceProvider, PostgresFactStoreServed>(fun sp ->
                     PostgresFactStoreServed(fun () ->
                         let options =
-                            match PostgresFactSchemaMode.fromSetting options.SchemaMode with
-                            | Ok mode -> { options with SchemaMode = mode }
-                            | Error problem -> raise (PostgresFactStoreException("[PostgresFactStore] " + problem))
+                            match deployed () with
+                            | Ok options -> options
+                            | Error problem -> raise (PostgresFactStoreException problem)
 
                         let registry =
                             match sp.GetService(typeof<Grounding.IMetricRegistry>) with
@@ -3111,6 +3406,7 @@ module PostgresFactStoreCompose =
                             registry
                             (fun () -> DateTime.UtcNow)))
             )
+            |> StoreStart.register<IFactStore> StoreIdentity.observed options.Table ask ready
 
         let composed =
             app
