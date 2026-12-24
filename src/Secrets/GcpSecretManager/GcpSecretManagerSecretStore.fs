@@ -5,11 +5,15 @@ open System.Collections.Generic
 open System.IO
 open System.Net.Http
 open System.Net.Http.Headers
+open System.Runtime.CompilerServices
 open System.Security.Cryptography
 open System.Text
 open System.Text.Json
 open System.Threading
 open ToolUp.Platform.Secrets
+
+[<assembly: InternalsVisibleTo("ToolUp.Secrets.Tests")>]
+do ()
 
 // ─── Configuration ───────────────────────────────────────────────────
 //
@@ -93,6 +97,9 @@ open ToolUp.Platform.Secrets
 // `latest` version (the canonical alias for the highest-numbered
 // enabled version). Callers that need a pinned version pass
 // `name@versionId` (e.g. `"db-password@3"` or `"db-password@latest"`).
+// Any other suffix is refused before a request is made, on every
+// operation: `GetSecret` raises `ArgumentException`, `SetSecret` and
+// `DeleteSecret` return `Error`.
 //
 // Deletion. `DeleteSecret` removes the secret resource AND every
 // version irreversibly. Unlike Azure Key Vault (soft-delete + purge)
@@ -125,7 +132,6 @@ module private Auth =
         "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
 
     type ServiceAccountKey = {
-        ``type``: string
         client_email: string
         private_key: string
         token_uri: string
@@ -190,7 +196,6 @@ module private Auth =
                 (sprintf "Service-account JSON at '%s' is missing 'private_key'." path)
 
         {
-            ``type`` = tryReadString root "type"
             client_email = clientEmail
             private_key = privateKey
             token_uri =
@@ -260,7 +265,7 @@ module private Auth =
     let private fetchServiceAccountToken (http: HttpClient) (key: ServiceAccountKey) = async {
         let jwt = buildJwt key
 
-        let form =
+        use form =
             new FormUrlEncodedContent(
                 [
                     KeyValuePair("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer")
@@ -268,7 +273,7 @@ module private Auth =
                 ]
             )
 
-        let! response = http.PostAsync(key.token_uri, form) |> Async.AwaitTask
+        use! response = http.PostAsync(key.token_uri, form) |> Async.AwaitTask
         let! body = response.Content.ReadAsStringAsync() |> Async.AwaitTask
 
         if not response.IsSuccessStatusCode then
@@ -280,7 +285,7 @@ module private Auth =
     let private fetchMetadataToken (http: HttpClient) = async {
         use request = new HttpRequestMessage(HttpMethod.Get, metadataTokenUrl)
         request.Headers.Add("Metadata-Flavor", "Google")
-        let! response = http.SendAsync request |> Async.AwaitTask
+        use! response = http.SendAsync request |> Async.AwaitTask
         let! body = response.Content.ReadAsStringAsync() |> Async.AwaitTask
 
         if not response.IsSuccessStatusCode then
@@ -364,13 +369,31 @@ module private Naming =
         else
             None
 
+    /// `latest`, or a positive decimal integer without leading zeros.
+    /// ASCII digits only: `Char.IsDigit` admits other scripts' digits.
+    let private isVersion (token: string) =
+        token = "latest"
+        || (token <> ""
+            && token[0] <> '0'
+            && token |> Seq.forall (fun c -> c >= '0' && c <= '9'))
+
     /// Split `"name@versionId"` into `(name, version)`, defaulting to
     /// `"latest"` when no `@` is present. GCP's `latest` alias
-    /// resolves to the highest-numbered enabled version.
+    /// resolves to the highest-numbered enabled version. The version
+    /// becomes a segment of the request path, so any other token is an
+    /// `Error`. The message quotes the sanitised name and never the
+    /// token, which is caller input that may end up in a log.
     let parseVersion (key: string) =
         match key.IndexOf '@' with
-        | -1 -> key, "latest"
-        | i -> key.Substring(0, i), key.Substring(i + 1)
+        | -1 -> Ok(key, "latest")
+        | i ->
+            let name, version = key.Substring(0, i), key.Substring(i + 1)
+
+            if isVersion version then
+                Ok(name, version)
+            else
+                Error
+                    $"The @version suffix of secret key '{sanitise name}' must be 'latest' or a positive decimal integer without leading zeros."
 
     /// Extract the trailing `{secretId}` from a resource name of the
     /// form `projects/{p}/secrets/{secretId}`. Defensive against
@@ -388,16 +411,14 @@ module private Naming =
 module private Rest =
     let baseUrl = "https://secretmanager.googleapis.com/v1"
 
-    let projectResource (projectId: string) = $"projects/{projectId}"
-
     let secretsCollection (projectId: string) =
-        $"{baseUrl}/{projectResource projectId}/secrets"
+        $"{baseUrl}/projects/{Uri.EscapeDataString projectId}/secrets"
 
     let secretResource (projectId: string) (secretId: string) =
-        $"{baseUrl}/{projectResource projectId}/secrets/{secretId}"
+        $"{secretsCollection projectId}/{Uri.EscapeDataString secretId}"
 
     let accessUrl (projectId: string) (secretId: string) (version: string) =
-        $"{baseUrl}/{projectResource projectId}/secrets/{secretId}/versions/{version}:access"
+        $"{secretResource projectId secretId}/versions/{Uri.EscapeDataString version}:access"
 
     let addVersionUrl (projectId: string) (secretId: string) =
         $"{secretResource projectId secretId}:addVersion"
@@ -499,6 +520,17 @@ module private Rest =
 
         names, nextToken
 
+// ─── Transport ───────────────────────────────────────────────────────
+
+module internal Transport =
+    /// Redirects are refused. No endpoint this companion calls answers
+    /// with one, and following it would hand the request to a host of the
+    /// responder's choosing: a 307 or 308 from the token endpoint replays
+    /// the signed assertion. The 3xx reaches the caller as any other
+    /// failed status.
+    let createHandler () : HttpMessageHandler =
+        new HttpClientHandler(AllowAutoRedirect = false)
+
 // ─── ISecretStore implementation ─────────────────────────────────────
 
 /// GCP Secret Manager implementation of `ISecretStore`. One
@@ -506,12 +538,12 @@ module private Rest =
 /// Microsoft's guidance for `HttpClient`. The token provider caches
 /// an in-process OAuth access token so steady-state per-call cost is
 /// one cached read plus one REST round-trip.
-type GcpSecretManagerSecretStore(config: GcpSecretManagerConfig) =
+type GcpSecretManagerSecretStore internal (config: GcpSecretManagerConfig, handler: HttpMessageHandler) =
     do
         if String.IsNullOrWhiteSpace config.ProjectId then
             invalidArg "ProjectId" "GcpSecretManagerConfig.ProjectId is required (read from TOOLUP_GCP_PROJECT_ID)."
 
-    let http = new HttpClient()
+    let http = new HttpClient(handler)
     let tokenProvider = Auth.TokenProvider http
 
     let withToken (build: unit -> HttpRequestMessage) = async {
@@ -520,7 +552,9 @@ type GcpSecretManagerSecretStore(config: GcpSecretManagerConfig) =
         return! Rest.send http token request
     }
 
-    /// Phase 457 — Secret Manager encrypts payloads at rest with
+    new(config: GcpSecretManagerConfig) = GcpSecretManagerSecretStore(config, Transport.createHandler ())
+
+    /// Secret Manager encrypts payloads at rest with
     /// Google-managed AES-256 keys (or a CMEK where the project configures
     /// one). Declared so the at-rest preflight passes on the composed
     /// store's own evidence rather than on the `TOOLUP_SECRET_STORE`
@@ -531,7 +565,11 @@ type GcpSecretManagerSecretStore(config: GcpSecretManagerConfig) =
 
     interface ISecretStore with
         member _.GetSecret(scopeId, key) = async {
-            let keyName, version = Naming.parseVersion key
+            let keyName, version =
+                match Naming.parseVersion key with
+                | Ok parsed -> parsed
+                | Error reason -> invalidArg (nameof key) reason
+
             let secretId = Naming.secretId scopeId keyName
             let url = Rest.accessUrl config.ProjectId secretId version
             use! response = withToken (fun () -> Rest.buildGet url)
@@ -550,67 +588,72 @@ type GcpSecretManagerSecretStore(config: GcpSecretManagerConfig) =
         member _.SetSecret(scopeId, key, value) = async {
             // Strip any `@version` suffix on writes — versions are
             // assigned by Secret Manager, not the caller.
-            let keyName, _ = Naming.parseVersion key
-            let secretId = Naming.secretId scopeId keyName
-            let projectId = config.ProjectId
-            let payloadBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes value)
+            match Naming.parseVersion key with
+            | Error reason -> return Error reason
+            | Ok(keyName, _) ->
+                let secretId = Naming.secretId scopeId keyName
+                let projectId = config.ProjectId
+                let payloadBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes value)
 
-            let addVersion () =
-                Rest.buildPost (Rest.addVersionUrl projectId secretId) {|
-                    payload = {| data = payloadBase64 |}
-                |}
+                let addVersion () =
+                    Rest.buildPost (Rest.addVersionUrl projectId secretId) {|
+                        payload = {| data = payloadBase64 |}
+                    |}
 
-            // AddSecretVersion is the hot path (the secret container
-            // already exists from a prior write). On 404, fall back
-            // to CreateSecret + AddSecretVersion. Cheaper than a
-            // probe + branch for the common idempotent-write case.
-            use! firstAttempt = withToken addVersion
-            let! firstBody = firstAttempt.Content.ReadAsStringAsync() |> Async.AwaitTask
+                // AddSecretVersion is the hot path (the secret container
+                // already exists from a prior write). On 404, fall back
+                // to CreateSecret + AddSecretVersion. Cheaper than a
+                // probe + branch for the common idempotent-write case.
+                use! firstAttempt = withToken addVersion
+                let! firstBody = firstAttempt.Content.ReadAsStringAsync() |> Async.AwaitTask
 
-            match int firstAttempt.StatusCode with
-            | code when code >= 200 && code < 300 -> return Ok()
-            | 404 ->
-                let createUrl =
-                    Rest.secretsCollection projectId + "?secretId=" + Uri.EscapeDataString secretId
+                match int firstAttempt.StatusCode with
+                | code when code >= 200 && code < 300 -> return Ok()
+                | 404 ->
+                    let createUrl =
+                        Rest.secretsCollection projectId + "?secretId=" + Uri.EscapeDataString secretId
 
-                use! createResponse =
-                    withToken (fun () ->
-                        Rest.buildPost createUrl {|
-                            replication = {| automatic = obj () |}
-                        |})
+                    use! createResponse =
+                        withToken (fun () ->
+                            Rest.buildPost createUrl {|
+                                replication = {| automatic = obj () |}
+                            |})
 
-                let! createBody = createResponse.Content.ReadAsStringAsync() |> Async.AwaitTask
+                    let! createBody = createResponse.Content.ReadAsStringAsync() |> Async.AwaitTask
 
-                if not createResponse.IsSuccessStatusCode then
-                    return Error(sprintf "GCP CreateSecret failed (%d): %s" (int createResponse.StatusCode) createBody)
-                else
-                    use! secondAttempt = withToken addVersion
-                    let! secondBody = secondAttempt.Content.ReadAsStringAsync() |> Async.AwaitTask
-
-                    if secondAttempt.IsSuccessStatusCode then
-                        return Ok()
-                    else
+                    if not createResponse.IsSuccessStatusCode then
                         return
-                            Error(
-                                sprintf
-                                    "GCP AddSecretVersion after CreateSecret failed (%d): %s"
-                                    (int secondAttempt.StatusCode)
-                                    secondBody
-                            )
-            | code -> return Error(sprintf "GCP AddSecretVersion failed (%d): %s" code firstBody)
+                            Error(sprintf "GCP CreateSecret failed (%d): %s" (int createResponse.StatusCode) createBody)
+                    else
+                        use! secondAttempt = withToken addVersion
+                        let! secondBody = secondAttempt.Content.ReadAsStringAsync() |> Async.AwaitTask
+
+                        if secondAttempt.IsSuccessStatusCode then
+                            return Ok()
+                        else
+                            return
+                                Error(
+                                    sprintf
+                                        "GCP AddSecretVersion after CreateSecret failed (%d): %s"
+                                        (int secondAttempt.StatusCode)
+                                        secondBody
+                                )
+                | code -> return Error(sprintf "GCP AddSecretVersion failed (%d): %s" code firstBody)
         }
 
         member _.DeleteSecret(scopeId, key) = async {
-            let keyName, _ = Naming.parseVersion key
-            let secretId = Naming.secretId scopeId keyName
-            let url = Rest.secretResource config.ProjectId secretId
-            use! response = withToken (fun () -> Rest.buildDelete url)
-            let! body = response.Content.ReadAsStringAsync() |> Async.AwaitTask
+            match Naming.parseVersion key with
+            | Error reason -> return Error reason
+            | Ok(keyName, _) ->
+                let secretId = Naming.secretId scopeId keyName
+                let url = Rest.secretResource config.ProjectId secretId
+                use! response = withToken (fun () -> Rest.buildDelete url)
+                let! body = response.Content.ReadAsStringAsync() |> Async.AwaitTask
 
-            match int response.StatusCode with
-            | code when code >= 200 && code < 300 -> return Ok()
-            | 404 -> return Ok()
-            | code -> return Error(sprintf "GCP DeleteSecret failed (%d): %s" code body)
+                match int response.StatusCode with
+                | code when code >= 200 && code < 300 -> return Ok()
+                | 404 -> return Ok()
+                | code -> return Error(sprintf "GCP DeleteSecret failed (%d): %s" code body)
         }
 
         member _.ListKeys(scopeId) = async {
@@ -682,7 +725,7 @@ let fromEnv () : ISecretStore option =
     | "" -> None
     | projectId -> Some(create { ProjectId = projectId })
 
-// ─── Phase 9c portability audit (six rules) ──────────────────────────
+// ─── Portability audit (six rules) ───────────────────────────────────
 //
 // 1. Identity by value — `ISecretStore` returns `string option` and
 //    `Result<unit, string>`; never an HttpClient handle or a cached
