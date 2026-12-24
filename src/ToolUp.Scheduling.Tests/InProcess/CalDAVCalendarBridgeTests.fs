@@ -30,7 +30,7 @@ open ToolUp.Platform.Compose
 //
 // A live case against a real server rides the same harness, gated on
 // `TOOLUP_CALDAV_URL` so a fresh checkout is green with no
-// credentials (the Phase 161 `TOOLUP_TIMESCALE_CONN` precedent).
+// credentials.
 
 [<Literal>]
 let private CollectionPath = "/dav/calendars/alice/work"
@@ -624,7 +624,7 @@ let tests =
             | Ok() -> failtest "a 401 reported success"
         }
 
-        // Phase 972 — `Async.AwaitTask` wraps the transport's exception in an
+        // `Async.AwaitTask` wraps the transport's exception in an
         // AggregateException; before the shared ProviderException pattern the
         // `HttpRequestException` arm never fired and the failure escaped.
         testAsync "a refused connection is Unreachable, not an escaped exception" {
