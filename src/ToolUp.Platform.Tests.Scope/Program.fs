@@ -68,6 +68,7 @@ let private registeredTests =
         FailClosedDispatchTests.tests
         Phase971PlatformTeamsTests.tests
         IdentityBytesAtRestTests.tests
+        ServiceAccountApiHandlerTests.tests
     ]
 
 /// The `[<Tests>]` bindings this pack deliberately does not run, each

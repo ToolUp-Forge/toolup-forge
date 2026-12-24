@@ -7,13 +7,14 @@ open Microsoft.AspNetCore.Http
 open ToolUp.Platform
 open ToolUp.Platform.Config.TeamManagement
 
-// ─── IServiceAccountApi handler (Phase 527) ──────────────────────────
+// ─── IServiceAccountApi handler ──────────────────────────────────────
 //
 // The admin surface behind `ServiceAccountUI`. Resolves
 // `IServiceAccountStore`, `ITeamStore` and `AccessContext` from
 // per-request DI, mirroring `WebhookApiHandler`.
 //
-// Three gates, applied in this order, on EVERY method:
+// Three gates, applied in this order, on EVERY method, and a fourth on the
+// two that grant permissions:
 //
 //   1. **Not a machine caller.** A `ClaimBearer` subject is refused
 //      outright — reads included. A validated service-account token
@@ -22,8 +23,8 @@ open ToolUp.Platform.Config.TeamManagement
 //      permissions, and a credential that can rewrite its own scope is
 //      not scoped. This is enforced here rather than by an attribute
 //      because no shipped auth attribute expresses "authenticated human
-//      only" — `[<TenantScoped>]` classifies the method for the Phase
-//      69d dispatcher and admits claim-bearers.
+//      only" — `[<TenantScoped>]` classifies the method for the
+//      remoting dispatcher and admits claim-bearers.
 //
 //      Share-link bearers are refused by the same rule, which is correct
 //      for a different reason: a share token's authority is bounded to
@@ -44,6 +45,15 @@ open ToolUp.Platform.Config.TeamManagement
 //      Outside team scope (a personal deployment) the caller owns the
 //      scope outright and the gate is a no-op, exactly as it is there.
 //
+//   4. **A grant stays within the caller's own permissions.** Creating an
+//      account and replacing its permissions refuse any permission the
+//      caller does not hold: a token acts with what its account declares,
+//      so an admin restricted from a module could otherwise reach it
+//      through an account of their own making. `notHeldBy` states what a
+//      caller holds. It bounds the whole requested set, not the change, so
+//      an admin who cannot reach a module cannot re-declare it either; they
+//      can still drop it, or disable the account.
+//
 // Errors are returned as `Result<_, string>` with operator-readable
 // messages. The store's typed `ServiceAccountError` is mapped at the
 // boundary rather than leaked: an admin needs "no such account", not a
@@ -63,6 +73,44 @@ let private describe (err: ServiceAccountError) : string =
         "A service account must declare at least one module permission — an empty set would grant unrestricted access."
     | ServiceAccountError.ScopeMismatch -> "No such service account in this scope."
     | ServiceAccountError.StorageFailed msg -> $"The service-account store could not complete the operation: {msg}"
+
+/// The requested permissions `access` does not hold, so may not grant.
+///
+/// A platform administrator is not bounded by a team's module permissions.
+/// Anyone else holds what `AccessContext.hasPermission` says: everything in a
+/// team that never configured permissions, otherwise what the team granted.
+///
+/// A name in the SDK's reserved `_` namespace is not a module: it is a write
+/// surface (`WriteGate.Surface` and its siblings), which a person writes
+/// through by team role, the role gate 3 has already required. Unless the
+/// caller's permissions name the surface, they hold `Write` on it.
+let private notHeldBy
+    (access: AccessContext)
+    (requested: Map<string, ModulePermission list>)
+    : (string * ModulePermission) list =
+    let holds (moduleName: string) (permission: ModulePermission) =
+        AccessContext.hasPermission moduleName permission access
+        || (moduleName.StartsWith '_'
+            && (ModulePermissions.tryFind moduleName access.ModulePermissions).IsNone
+            && ModulePermission.implies ModulePermission.Write permission)
+
+    if AccessContext.canModifyPlatformConfig access then
+        []
+    else
+        [
+            for KeyValue(moduleName, permissions) in requested do
+                for permission in permissions do
+                    if not (holds moduleName permission) then
+                        moduleName, permission
+        ]
+
+let private describeNotHeld (notHeld: (string * ModulePermission) list) : string =
+    let named =
+        notHeld
+        |> List.map (fun (moduleName, permission) -> $"{ModulePermission.toToken permission} on '{moduleName}'")
+        |> String.concat ", "
+
+    $"You can only grant a service account permissions you hold yourself. You do not hold {named}."
 
 let serviceAccountApi (ctx: HttpContext) : IServiceAccountApi =
     let store =
@@ -115,6 +163,16 @@ let serviceAccountApi (ctx: HttpContext) : IServiceAccountApi =
                         return! f s scope.ScopeId
     }
 
+    /// `authorised`, then gate 4 over the permissions the call would grant.
+    let authorisedToGrant
+        (permissions: Map<string, ModulePermission list>)
+        (f: IServiceAccountStore -> string -> Async<Result<'T, string>>)
+        : Async<Result<'T, string>> =
+        authorised (fun store scopeId ->
+            match notHeldBy accessContext permissions with
+            | [] -> f store scopeId
+            | notHeld -> async.Return(Error(describeNotHeld notHeld)))
+
     let actor = accessContext.UserId
 
     let toResult (mapper: 'a -> 'b) (r: Result<'a, ServiceAccountError>) : Result<'b, string> =
@@ -132,7 +190,7 @@ let serviceAccountApi (ctx: HttpContext) : IServiceAccountApi =
 
         CreateAccount =
             fun request ->
-                authorised (fun store scopeId -> async {
+                authorisedToGrant request.Permissions (fun store scopeId -> async {
                     let! result =
                         store.Create {
                             DisplayName = request.DisplayName
@@ -153,7 +211,7 @@ let serviceAccountApi (ctx: HttpContext) : IServiceAccountApi =
 
         SetAccountPermissions =
             fun (accountId, permissions) ->
-                authorised (fun store scopeId -> async {
+                authorisedToGrant permissions (fun store scopeId -> async {
                     let! result = store.SetPermissions(scopeId, accountId, permissions, UserId actor)
                     return toResult id result
                 })
