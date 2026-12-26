@@ -17,6 +17,7 @@
     <Compile Include="TaintFlow.fs" />
     <Compile Include="RetrievalAlgebra.fs" />
     <Compile Include="CitationIntegrity.fs" />
+    <Compile Include="TransitiveStaleness.fs" />
   </ItemGroup>
 </Project>
 
