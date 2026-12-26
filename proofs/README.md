@@ -5,8 +5,8 @@ Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
 
 # `proofs/` — the machine-checked theorems
 
-This directory holds six theorems and the machinery that keeps them honest. Each has its own
-claims ladder below, because the six say different things and a reader should not have to work
+This directory holds seven theorem models and the machinery that keeps them honest. Each has its own
+claims ladder below, because the seven say different things and a reader should not have to work
 out which rung a sentence about one belongs to by reading the others.
 
 **The decoder totality theorem (Phase 787).** Given a parsed `Value`, no combinator in
@@ -73,6 +73,22 @@ post-top-K filtering is constructively incomplete), and `score_normalisation_non
 constructively drops admitted chunks below `MinScore`). Its ladder is
 [below](#the-claims-ladder--the-retrieval-algebra).
 
+**The citation integrity theorems.** Over UTF-16 character sequences, `SourceSpan` bounds,
+citation-marker tokens, and SHA-256-pinned `knowledge:` references, the pure chunking, normaliser,
+and knowledge-citation resolution kernels (`Chunking.ChunkingKernel`,
+`CitationNormaliser.CitationNormaliserKernel`, and `KnowledgeCitation.KnowledgeCitationKernel`)
+satisfy three proved headline theorems: `chunker_terminates_and_slices_exact` (unconditional
+termination under `valid_chunking_config` even with overlap windowing, exact `[StartOffset, EndOffset)`
+UTF-16 substring slicing, and monotone `StartOffset` progression), `normaliser_eliminates_phantoms`
+(zero surviving out-of-range or unnormalised citation markers under `Strict` or `LenientNormalise`,
+including bracketed/parenthesised Unicode superscripts and deletion-coalesced markers, plus strict
+second-pass idempotence on both text and events), and `pinned_knowledge_citation_sound` (`Current`
+iff caller audience admission holds and a live uploaded file matches `Version = v`,
+`ContentHash = Some sha256`, and `0 <= loc < ChunkCount`, with byte/hash mutation at unchanged
+`Version` failing closed to `Unresolved`, newer live versions returning `Superseded`, and
+unadmitted readers receiving `Withheld` blind to the upload list). Its ladder is
+[below](#the-claims-ladder--citation-integrity).
+
 **The MVU runtime's evidence lives with the runtime.** The client tier's MVU runtime was forge's own
 until it moved to the published `Fuaran.MVU` package. The models of its ring buffer, subscription
 diff, dispatch loop and array ring, their extractions and both differential hosts left forge with it:
@@ -89,9 +105,10 @@ own repository, and no claim in [`../proofs.json`](../proofs.json) names it.
 | `ModelInput.fst` | the model-input model — the closed value, `tryAddFact`, `PassageFraming`, `AdmittedPassage`, `PassageVerdict`, `disclosePassage`, `passageText`, `tryAddChunk`, joint Fact+Chunk and fail-closed turn assembly, and `render` clause for clause, each definition naming its F# counterpart |
 | `TaintFlow.fst` | the taint-flow model — the label lattice, `AssemblyLabelling.contributedBy` / `label`, `DisclosureTaintConfig.routineClears` and the derivation walk clause for clause, each definition naming its F# counterpart |
 | `RetrievalAlgebra.fst` | the retrieval algebra model — exact rational scoring, `RetrievalFilter.admits`, `derivedChunkDisclosed`, doubling widening, `fuseRRF`, `normaliseWithinPool`, `boostUnitOf`, boosts, `MinScore`, `adaptiveCount`, and `mergeMatches` |
+| `CitationIntegrity.fst` | the citation integrity model — `ChunkingConfig.validate`, `.NET`-exact UTF-16 whitespace trimming, `splitByTokensWithSpans` with oversized-unit pre-expansion and overlap windowing, `CitationNormaliser.normalise` with deletion-coalescing fixpoint iteration, and `KnowledgeCitation.resolveUpload` / `KnowledgeCitation.resolve` over SHA-256-pinned and declared `knowledge:` references |
 | `fstar-pin.json` | the pinned prover (an F\* release, which bundles Z3), with its hash, and three flag sets: the check, the one extraction route (Custard's F# backend, one whole-program run split per module — since **Phase 957** the only route the release has), and `--quake` |
-| `check.ps1` | the whole proof leg, over a module list: resolve the pin; check each module; extract all six in ONE run of Custard's F# backend (`--codegen FSharp --custard_split`, every module a root); drop FS0025 from the `#nowarn` line Custard heads each module with; byte-diff every generated file against the committed copies; build Custard's project as generated and the .NET oracle; run each module's differential host (**Phase 957** — until it the first-order models went through the legacy printer and a layout normaliser, both retired) |
-| `oracle/custard/` | **generated, Phase 957** — the whole program Custard's F# backend writes for the six models in one run: one F# module per model under the model's own name (`RemotingDecode.fs` … `RetrievalAlgebra.fs`), the support library `FStarCustard.fs` every module opens, and `Custard.fsproj` listing them in compile order. Every file is byte-held by the leg and the project is built as generated; committed so the repository never needs a prover to build. The one edit the leg makes to Custard's output (**Phase 1037**) is to drop FS0025 from the `#nowarn` line Custard heads each module with, so every extraction is under the incomplete-match rule; the other ids on that line are Custard's and stay. Until Phase 957 the first-order models were committed one level up, as the legacy printer's output re-laid by the normaliser, and the array ring alone lived here with a project of its own |
+| `check.ps1` | the whole proof leg, over a module list: resolve the pin; check each module; extract all seven in ONE run of Custard's F# backend (`--codegen FSharp --custard_split`, every module a root); drop FS0025 from the `#nowarn` line Custard heads each module with; byte-diff every generated file against the committed copies; build Custard's project as generated and the .NET oracle; run each module's differential host (**Phase 957** — until it the first-order models went through the legacy printer and a layout normaliser, both retired) |
+| `oracle/custard/` | **generated, Phase 957** — the whole program Custard's F# backend writes for the seven models in one run: one F# module per model under the model's own name (`RemotingDecode.fs` … `CitationIntegrity.fs`), the support library `FStarCustard.fs` every module opens, and `Custard.fsproj` listing them in compile order. Every file is byte-held by the leg and the project is built as generated; committed so the repository never needs a prover to build. The one edit the leg makes to Custard's output (**Phase 1037**) is to drop FS0025 from the `#nowarn` line Custard heads each module with, so every extraction is under the incomplete-match rule; the other ids on that line are Custard's and stay. Until Phase 957 the first-order models were committed one level up, as the legacy printer's output re-laid by the normaliser, and the array ring alone lived here with a project of its own |
 | `oracle/ToolUp.Remoting.Proofs.Oracle.fsproj` | the .NET oracle the hosts reference: the same committed files Custard's project lists, in Custard's order (the leg asserts the two lists agree), compiled under `oracle/Directory.Build.props`, which states FS0025 as an error |
 | [`../proofs.json`](../proofs.json) | both ladders below, declared as **data** — hand-authored, never generated, so a registry can read what a human decided rather than parse this prose |
 
@@ -1033,6 +1050,114 @@ post-normalisation mutant oracle.
 * **Runtime `Int32.MaxValue / 2` widening cap and IEEE-754 projection** — not covered. Exact
   rationals flow through fused-pool normalisation and are projected to `float` on output; page
   doubling stops below `Int32.MaxValue / 2` to prevent signed integer overflow.
+
+---
+
+## The claims ladder — citation integrity
+
+The same four rungs are declared as data in [`../proofs.json`](../proofs.json) under the
+`citation-integrity-` prefix.
+
+### Rung 1 — Proved
+
+The words **formally verified** apply here solely to the three named theorems below
+(`chunker_terminates_and_slices_exact`, `normaliser_eliminates_phantoms`, and
+`pinned_knowledge_citation_sound`), checked on the pinned prover (`v2026.10.11`, Z3 `4.13.3`) with
+`--report_assumes error`, `--z3rlimit 60`, `--quake 3`, and zero `admit`:
+
+* **`chunker_terminates_and_slices_exact`** (with `overlap_seed_drops_head_when_tail_covers`,
+  `off_by_one_span_end_unsound_witness`, `pack_units_loop_sound`, `expand_oversized_sound`,
+  `split_sentences_sound`). Conditional on `valid_chunking_config cfg`
+  (`1 <= MinTokens <= MaxTokens` and `0 <= OverlapTokens < MaxTokens`) and any total token counter
+  `count_tokens: string -> nat`, `split_by_tokens_with_spans` is a total terminating function
+  (pre-expanding oversized units before windowing and strictly decreasing the unconsumed-unit list
+  on every step even when `OverlapTokens > 0` carries a non-empty overlap seed), and every emitted
+  `chunk_piece` carries `OSome sp` satisfying `0 <= sp.span_start < sp.span_end <= str_len source`,
+  exact UTF-16 slice equality
+  `slice_string (list_of_string source) sp.span_start sp.span_end == sp.span_text`,
+  `span_resolves_in source sp == true`, and monotone non-decreasing `span_start` progression across
+  emitted chunks. Off-by-one span ends are constructively refuted via
+  `off_by_one_span_end_unsound_witness`.
+* **`normaliser_eliminates_phantoms`** (with `fixpoint_sound_and_idempotent`,
+  `non_stripping_pass_sound_and_idempotent`, `scan_once_decreases_numeric`,
+  `canonical_marker_roundtrips`, `unverified_tag_roundtrips`,
+  `unstripped_superscript_phantom_witness`). For any retrieved `source_count: nat` and any input
+  string `text`, under `PolStrict` or `PolLenientNormalise`, `normalise_citations` leaves zero
+  phantom or unnormalised citation markers in `norm_text`
+  (`no_phantom_markers_in_chars source_count (list_of_string r1.norm_text) == true`: every
+  surviving bracketed marker is canonical `[¹]..[⁹]` or `[10]..` with `1 <= i <= source_count`,
+  and zero bare or parenthesised Unicode superscripts survive), and a second pass is strictly
+  idempotent on `norm_text` while emitting zero events (`norm_events == []`,
+  `norm_normalisations == 0`, `norm_strips == 0`, `norm_unverified_tags == 0`). Under `PolOff`,
+  `normalise_citations` is the exact identity. Unstripped bracketed superscript phantoms (`[⁴]`
+  over 3 sources) are constructively refuted via `unstripped_superscript_phantom_witness`.
+* **`pinned_knowledge_citation_sound`** (with `withheld_upload_blind_to_documents`,
+  `version_only_upload_check_unsound_witness`). For any collection-audience predicate
+  `admits_reader: string -> bool`, declared collection list, scoped upload list, and
+  `pinned_knowledge_ref` (`collection/doc@v~sha256#loc`), `resolve_pinned_upload` returns
+  `ResCurrent` iff `v >= 1`, `loc >= 0`, `sha256 <> ""`, the named collection declares an uploads
+  source whose audience admits the reader, and the scoped upload index holds a live `UploadedFile`
+  at `Version = v` with `ContentHash = Some sha256` and `loc < ChunkCount`. Byte/hash mutation at
+  unchanged `Version = v` returns `ResUnresolved` (constructively refuted against a version-only
+  mutant via `version_only_upload_check_unsound_witness`), `doc.Version > v` returns
+  `ResSuperseded` naming `knowledge:col/doc@v'~sha256'`, and an unadmitted reader receives
+  `ResWithheld` independently of the upload list (`withheld_upload_blind_to_documents`).
+
+**Solver headroom (`--query_stats`, `--z3rlimit 60`, `--quake 3`, 5,079 goal checks).** Headline
+theorems: `chunker_terminates_and_slices_exact` goal 15 used `0.228 / 60` (`0.38%`,
+**263× headroom**, `0.07 s`); `normaliser_eliminates_phantoms` goal 14 used `0.041 / 60` (`0.07%`,
+**1,463× headroom**, `0.01 s`); `pinned_knowledge_citation_sound` goal 14 used `0.077 / 60`
+(`0.13%`, **779× headroom**, `0.03 s`). Slowest supporting helper across the entire module:
+`scan_passes_ascii_digits_through` goal 7 used `14.629 / 60` (`24.4%`, **4.10× headroom**,
+`6.84 s`), followed by `non_strip_none_source_letter` goal 60 at `11.769 / 60` (`19.6%`,
+**5.10× headroom**, `8.31 s`).
+
+**Model parameters (explicit assumptions when instantiating the theorems):** `count_tokens:
+string -> nat` in `split_by_tokens_with_spans` (`heuristic_count_tokens` is also modelled
+concretely), and `admits_reader: string -> bool` in `resolve_pinned_upload` and
+`resolve_declared_file`; `normalise_citations` has zero opaque parameters.
+
+### Rung 2 — Differentially tested
+
+`src/ToolUp.Platform.Tests/InProcess/CitationIntegrityDifferentialTests.fs` runs production
+`Chunking.splitByTokensWithSpans` (`ChunkingKernel`), `CitationNormaliser.normalise`
+(`CitationNormaliserKernel` and `CitationNormaliserImpl`), and
+`KnowledgeCitation.resolveUpload` / `KnowledgeCitation.resolve` (`KnowledgeCitationKernel`) beside
+the committed Custard extraction across all 65,536 UTF-16 BMP code units, 120+ adversarial
+document × config chunking runs (CRLF, emoji surrogate pairs, CJK, Unicode whitespace, Markdown
+tables and nested code fences, and oversized sentences with `OverlapTokens > 0`), 140+ adversarial
+citation strings across `Strict`, `LenientNormalise`, and `Off` (`[0]`, `[k+1]`,
+`> Int32.MaxValue` digit runs, `[⁴]` and `(⁴)`, deletion-coalescing `[4(5)]`, and second-pass
+idempotence on text and events), and 100+ hash-pinned upload and declared-file resolution cases
+(content-hash mutation, supersession, audience withholding noninterference, and cross-scope upload
+isolation), plus three committed go-red mutants (off-by-one span end `EndOffset + 1`, pre-fix
+regex normaliser leaving `[⁴]` unstripped over 3 sources, and version-only upload resolver ignoring
+`~sha256` on mutated bytes at unchanged `Version`).
+
+### Rung 3 — Assumed and stated
+
+* Custom `ITokenCounter.CountTokens` implementations supplied via `ChunkingConfig.Counter`
+  terminate and return deterministic counts (clamped with `max 0` at the `ChunkingKernel`
+  boundary), and `KnowledgeCollection.admits` evaluates collection audience membership purely from
+  `AccessContext` and `KnowledgeCollectionAudience`.
+* The hand-written value bridge in `CitationIntegrityDifferentialTests.fs` maps production records
+  and unions faithfully to Custard's extracted types (comparing exact `bigint` digits on
+  `CitationNormaliserKernel` before clamping `> Int32.MaxValue` to `Int32.MaxValue` on public
+  `CitationEvent.Digit`).
+
+### Rung 4 — Not covered (policy exclusions)
+
+* **LLM semantic claim entailment** — not covered. The theorems prove structural `SourceSpan`
+  slicing, phantom-marker elimination, and hash-pinned `knowledge:` resolution, not natural-language
+  entailment between prose beside `[¹]` and the cited passage's meaning (`AnswerVerifier`'s
+  lexical/numeric overlap check remains heuristic).
+* **External mutable HTTP URLs** — not covered. Hash-pinned resolution applies to
+  composition-declared collection files and SHA-256-pinned scoped knowledge uploads, not external
+  web URLs whose remote bytes can change outside platform storage.
+* **Proprietary BPE token-count fidelity** — not covered. Termination and exact `SourceSpan`
+  slicing hold for every `count_tokens: string -> nat`; exact subword parity with a downstream
+  provider's BPE vocabulary requires supplying that provider's tokeniser via
+  `ChunkingConfig.Counter`.
 
 ## Method, and where it comes from
 

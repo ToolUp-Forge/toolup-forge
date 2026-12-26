@@ -1514,6 +1514,147 @@
         "document": "proofs/README.md"
       },
       "reason": "not covered: F* models unbounded nat widening and exact bigint rationals; RetrievalPipeline keeps exact rationals through fused-pool normalisation and projects to IEEE-754 float only when emitting VectorMatch.Score, and caps page doubling below Int32.MaxValue/2 to avoid signed integer overflow"
+    },
+    {
+      "id": "citation-integrity-chunker-terminates-and-slices-exact",
+      "level": "proved",
+      "claim": "Under any valid_chunking_config (1 <= MinTokens <= MaxTokens and 0 <= OverlapTokens < MaxTokens) and any total token counter count_tokens: string -> nat, split_by_tokens_with_spans terminates unconditionally (pre-expanding oversized units before windowing and advancing the remaining-unit measure strictly on every step even with non-zero OverlapTokens) and every emitted chunk_piece carries OSome sp satisfying 0 <= sp.span_start < sp.span_end <= str_len source, exact UTF-16 slice equality slice_string (list_of_string source) sp.span_start sp.span_end == sp.span_text, span_resolves_in source sp == true, and monotone non-decreasing span_start progression across emitted chunks. Off-by-one span bounds are constructively refuted by off_by_one_span_end_unsound_witness.",
+      "evidence": {
+        "theorem": "chunker_terminates_and_slices_exact",
+        "model": "proofs/CitationIntegrity.fst",
+        "prover": "proofs/fstar-pin.json",
+        "supporting": [
+          "overlap_seed_drops_head_when_tail_covers",
+          "off_by_one_span_end_unsound_witness",
+          "pack_units_loop_sound",
+          "expand_oversized_sound",
+          "split_sentences_sound"
+        ],
+        "headroom": "chunker_terminates_and_slices_exact goal 15 used 0.228/60 rlimit (0.38%, 263x headroom, 0.07s) and pack_units_loop_sound goal 38 used 0.256/60 rlimit (0.43%, 234x headroom, 0.09s); slowest query across all 5,079 goal checks in CitationIntegrity.fst under --quake 3: scan_passes_ascii_digits_through goal 7 used 14.629/60 rlimit (24.4%, 4.10x headroom, 6.84s)",
+        "premise": "conditional on valid_chunking_config cfg and total non-negative count_tokens: string -> nat"
+      }
+    },
+    {
+      "id": "citation-integrity-normaliser-eliminates-phantoms",
+      "level": "proved",
+      "claim": "For any retrieved source_count: nat and any input string text, under PolStrict or PolLenientNormalise, normalise_citations produces norm_text containing zero phantom or unnormalised citation markers (no_phantom_markers_in_chars source_count (list_of_string r1.norm_text) == true: every surviving bracketed marker is canonical [¹]..[⁹] or [10].. with 1 <= i <= source_count, and zero stray bare or parenthesised Unicode superscripts survive), and a second pass normalise_citations source_count policy r1.norm_text is strictly idempotent on norm_text while emitting zero events and zero normalisations/strips/unverified_tags. Under PolOff, normalise_citations is the exact identity. Unstripped bracketed superscript phantoms ([⁴] over 3 sources) are constructively refuted by unstripped_superscript_phantom_witness.",
+      "evidence": {
+        "theorem": "normaliser_eliminates_phantoms",
+        "model": "proofs/CitationIntegrity.fst",
+        "prover": "proofs/fstar-pin.json",
+        "supporting": [
+          "fixpoint_sound_and_idempotent",
+          "non_stripping_pass_sound_and_idempotent",
+          "scan_once_decreases_numeric",
+          "canonical_marker_roundtrips",
+          "unverified_tag_roundtrips",
+          "unstripped_superscript_phantom_witness"
+        ],
+        "headroom": "normaliser_eliminates_phantoms goal 14 used 0.041/60 rlimit (0.07%, 1463x headroom, 0.01s) and non_stripping_pass_sound_and_idempotent goal 22 used 2.073/60 rlimit (3.46%, 28.9x headroom, 0.93s) under --quake 3"
+      }
+    },
+    {
+      "id": "citation-integrity-pinned-knowledge-citation-sound",
+      "level": "proved",
+      "claim": "For any collection-audience predicate admits_reader: string -> bool, declared collection list, scoped upload list, and pinned_knowledge_ref (collection/doc@v~sha256#loc), resolve_pinned_upload returns ResCurrent iff v >= 1, loc >= 0, sha256 <> \"\", the named collection declares an uploads source whose audience admits the reader, and the scoped upload index holds a live UploadedFile document at Version = v with ContentHash = Some sha256 and loc < ChunkCount. Mutated document bytes at unchanged Version = v yield ResUnresolved (never ResCurrent and never ResSuperseded, constructively distinguishing hash-pinned resolution from version-only checking via version_only_upload_check_unsound_witness); a newer live upload (doc.Version > v) yields ResSuperseded naming knowledge:col/doc@v'~sha256'; and an unadmitted reader receives ResWithheld independently of the upload list (withheld_upload_blind_to_documents).",
+      "evidence": {
+        "theorem": "pinned_knowledge_citation_sound",
+        "model": "proofs/CitationIntegrity.fst",
+        "prover": "proofs/fstar-pin.json",
+        "supporting": [
+          "withheld_upload_blind_to_documents",
+          "version_only_upload_check_unsound_witness"
+        ],
+        "headroom": "pinned_knowledge_citation_sound goal 14 used 0.077/60 rlimit (0.13%, 779x headroom, 0.03s) under --quake 3",
+        "premise": "conditional on pure collection-audience predicate admits_reader: string -> bool and scoped uploads container isolation supplied by KnowledgeCitation"
+      }
+    },
+    {
+      "id": "citation-integrity-agrees-with-shipped-code",
+      "level": "tested",
+      "claim": "The committed CitationIntegrity Custard oracle and shipped production implementations (Chunking.splitByTokensWithSpans + ChunkingKernel, CitationNormaliser.normalise + CitationNormaliserKernel + CitationNormaliserImpl, and KnowledgeCitation.resolveUpload / KnowledgeCitation.resolve + KnowledgeCitationKernel) agree across all 65,536 UTF-16 BMP code units for whitespace classification, SourceSpan boundary helpers, 120+ adversarial document x config chunking runs (CRLF, emoji surrogate pairs, CJK, Unicode whitespace, Markdown tables and code fences, and oversized sentences with OverlapTokens > 0), 140+ adversarial citation inputs across Strict / LenientNormalise / Off (including [0], [k+1], >Int32.MaxValue digit runs, [⁴] and (⁴), deletion-coalescing [4(5)], and second-pass idempotence on text and events), and 100+ hash-pinned upload and declared-file resolution cases across content-hash mutation, supersession, audience withholding noninterference, and cross-scope upload isolation.",
+      "evidence": {
+        "family": "CitationIntegrity - the proved citation integrity model as oracle",
+        "host": "src/ToolUp.Platform.Tests/InProcess/CitationIntegrityDifferentialTests.fs",
+        "cases": [
+          "utf-16 whitespace predicate and SourceSpan helpers agree with the Custard oracle across all 65536 BMP code units",
+          "chunking config validation, sentence splitting, and oversized-overlap SourceSpan slicing agree with the Custard oracle over 120+ adversarial documents",
+          "citation normaliser agrees with the Custard oracle and ICitationNormaliser bridge over 140+ adversarial inputs, policies, and second-pass idempotence",
+          "hash-pinned upload and declared-file knowledge citation resolution agree with the Custard oracle over 100+ adversarial lifecycle, mutation, audience, and scope cases"
+        ],
+        "runner": "proofs/check.ps1 step 7, which reads this family's case names from this registry and fails by name on one that stops running"
+      }
+    },
+    {
+      "id": "citation-integrity-committed-extraction-is-what-the-prover-produced",
+      "level": "tested",
+      "claim": "The committed CitationIntegrity Custard oracle is byte-identical to a fresh Custard F# extraction from the checked CitationIntegrity.fst module with FS0025 enforced as a compiler error.",
+      "evidence": {
+        "family": "proofs/check.ps1",
+        "runner": "proofs/check.ps1 step 5",
+        "artifact": "proofs/oracle/custard/CitationIntegrity.fs"
+      }
+    },
+    {
+      "id": "citation-integrity-differentials-catch-go-red-mutants",
+      "level": "tested",
+      "claim": "Three committed go-red mutants pin that each differential fails when its invariant breaks: (1) an off-by-one span-end mutant (EndOffset + 1) is caught by SourceSpan.resolvesIn and the Custard chunker differential; (2) the pre-fix regex normaliser leaving out-of-range bracketed superscript [⁴] and (⁴) unstripped over 3 sources is caught by the Custard normaliser differential; and (3) a version-only upload resolver that ignores ~sha256 when document bytes mutate at unchanged Version is caught by the Custard resolution differential.",
+      "evidence": {
+        "family": "CitationIntegrity - the proved citation integrity model as oracle",
+        "host": "src/ToolUp.Platform.Tests/InProcess/CitationIntegrityDifferentialTests.fs",
+        "cases": [
+          "go-red mutant 1: off-by-one SourceSpan EndOffset + 1 is caught by SourceSpan.resolvesIn and the Custard span differential",
+          "go-red mutant 2: pre-fix regex normaliser leaving phantom [⁴] unstripped over 3 sources is caught by the Custard normaliser differential",
+          "go-red mutant 3: version-only upload resolver ignoring ~sha256 on mutated bytes at unchanged Version is caught by the Custard resolution differential"
+        ],
+        "runner": "proofs/check.ps1 step 7, which reads this family's case names from this registry and fails by name on one that stops running"
+      }
+    },
+    {
+      "id": "citation-integrity-token-counter-and-audience-predicates",
+      "level": "assumed",
+      "claim": "Custom ITokenCounter.CountTokens implementations supplied to ChunkingConfig.Counter are total functions clamped to non-negative integers at the ChunkingKernel boundary, and KnowledgeCollection.admits evaluated at a caller's AccessContext is a pure per-collection predicate independent of document contents.",
+      "evidence": {
+        "assumption": "ITokenCounter.CountTokens terminates and returns a deterministic token count per string, and KnowledgeCollection.admits evaluates collection audience membership purely from AccessContext and KnowledgeCollectionAudience",
+        "source": "src/ToolUp.RAG.Server/Server/Chunking.fs; src/ToolUp.KnowledgeBase.Server/Server/KnowledgeCitableReference.fs"
+      },
+      "mitigation": "Chunking.splitByTokensWithSpans clamps counter outputs with max 0 before entering ChunkingKernel, HeuristicTokenCounter is modelled concretely in CitationIntegrity.fst, and the differential suite tests both admitted and unadmitted AccessContext principals against KnowledgeCollection.admits"
+    },
+    {
+      "id": "citation-integrity-bridge-hand-written",
+      "level": "assumed",
+      "claim": "The bridge in CitationIntegrityDifferentialTests.fs mapping production ChunkPiece / SourceSpan / NormaliseResult / KnowledgeCollectionSet / KnowledgeDocument values to and from Custard's extracted records and unions is hand-written, and public CitationEvent.Digit clamps parsed digit values exceeding Int32.MaxValue to Int32.MaxValue while CitationNormaliserKernel and the F* model carry unbounded bigint / nat.",
+      "evidence": {
+        "assumption": "the differential host's hand-written value bridge maps each production record and union case to the Custard value it denotes"
+      },
+      "mitigation": "CitationNormaliserKernel is compared directly on exact bigint digits before clamping to public CitationEvent.Digit, and three committed go-red mutants verify that span, normaliser, and hash-pin divergences fail the comparison"
+    },
+    {
+      "id": "citation-integrity-llm-semantic-claim-support-not-covered",
+      "level": "policy",
+      "claim": "Whether the natural-language claim written beside an in-range canonical citation marker [¹] is semantically entailed by the cited passage is not covered by CitationIntegrity.fst.",
+      "evidence": {
+        "document": "proofs/README.md"
+      },
+      "reason": "not covered: CitationIntegrity.fst proves exact UTF-16 SourceSpan slicing, elimination of out-of-range or unnormalised citation markers, and SHA-256 hash-pinned knowledge: passage resolution; semantic entailment between model prose and passage meaning (and AnswerVerifier's lexical/numeric overlap heuristic) is outside structural citation integrity"
+    },
+    {
+      "id": "citation-integrity-external-mutable-urls-not-covered",
+      "level": "policy",
+      "claim": "External mutable HTTP URLs or unpinned third-party targets outside composition-declared files and SHA-256-pinned scoped knowledge uploads are not covered by CitationIntegrity.fst.",
+      "evidence": {
+        "document": "proofs/README.md"
+      },
+      "reason": "not covered: pinned_knowledge_citation_sound characterises knowledge: references backed by declared collection hashes or upload ContentHash digests in scoped blob storage, not arbitrary external web URLs whose remote bytes can mutate outside platform storage"
+    },
+    {
+      "id": "citation-integrity-bpe-tokeniser-count-fidelity-not-covered",
+      "level": "policy",
+      "claim": "Exact subword token-count agreement between HeuristicTokenCounter and a downstream embedding or chat provider's proprietary BPE tokeniser is not covered by CitationIntegrity.fst.",
+      "evidence": {
+        "document": "proofs/README.md"
+      },
+      "reason": "not covered: chunker_terminates_and_slices_exact proves termination, bounds, exact UTF-16 slicing, and monotone span ordering for every count_tokens: string -> nat; deployments requiring exact BPE token budgets supply a real tokeniser via ChunkingConfig.Counter"
     }
   ]
 }
