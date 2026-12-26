@@ -3,7 +3,8 @@
 .SYNOPSIS
     The whole proof leg for every model under proofs/ — the remoting
     decoder algebra, the disclosure fold, the tool gate, the model-input
-    admissibility, the taint flow and the retrieval algebra.
+    admissibility, the taint flow, the retrieval algebra and the citation
+    integrity.
 
 .DESCRIPTION
     Self-contained and runnable from the repository root:
@@ -12,7 +13,7 @@
 
     Seven steps, in this order, each refusing rather than warning. Step 2
     runs once PER MODULE in `$modules` below; steps 3–5 run once over the
-    WHOLE PROGRAM the six modules form; step 6 builds the projects every
+    WHOLE PROGRAM the seven modules form; step 6 builds the projects every
     extraction compiles into; step 7 runs the differential hosts.
 
       1. Resolve the pinned F* release named in `fstar-pin.json` — an
@@ -23,7 +24,7 @@
       2. CHECK each module on it, with `--report_assumes error` so an
          `assume` or an `admit` fails the leg rather than quietly
          weakening a theorem.
-      3. EXTRACT the six modules to F# in ONE run of Custard's F#
+      3. EXTRACT the seven modules to F# in ONE run of Custard's F#
          backend (`--codegen FSharp --custard_split`), from
          the cache step 2 populated. Custard is a whole-program
          compiler: every module is a root (`--custard_entry_module`),
@@ -42,7 +43,7 @@
          a committed extraction with an incomplete match fails the build
          by name rather than compiling with the check off.
       5. BYTE-DIFF every generated file against its committed copy under
-         `oracle/custard/` — the six modules, the support library and
+         `oracle/custard/` — the seven modules, the support library and
          the project. A file on one side with no
          counterpart on the other fails too: a model that came to reach
          a ulib definition would make Custard write a tenth module, and
@@ -170,6 +171,12 @@ $modules = @(
         Source       = "RetrievalAlgebra.fst"
         HostList     = "ToolUp.Platform.Tests.RetrievalAlgebra - the proved retrieval algebra as oracle"
         HostSubject  = "evaluation fixtures and adversarial multi-collection pools"
+    }
+    @{
+        Name         = "CitationIntegrity"
+        Source       = "CitationIntegrity.fst"
+        HostList     = "ToolUp.Platform.Tests.CitationIntegrity - the proved citation integrity model as oracle"
+        HostSubject  = "adversarial span, normaliser and hash-pinned knowledge cases plus go-red mutants"
     }
 )
 
@@ -465,7 +472,7 @@ $committedFiles = @(Get-ChildItem (Join-Path $PSScriptRoot $committedDir) -File 
 $freshFiles = @(Get-ChildItem $custardDir -File | ForEach-Object { $_.Name } | Sort-Object)
 
 foreach ($name in $freshFiles) {
-    if ($committedFiles -notcontains $name) { Fail "Custard wrote $name, which has no committed copy under $committedDir/. If a model now reaches a definition outside the six modules, say so in the README and commit the file:  Copy-Item '$(Join-Path $custardDir $name)' '$(Join-Path $PSScriptRoot $committedDir)/'" }
+    if ($committedFiles -notcontains $name) { Fail "Custard wrote $name, which has no committed copy under $committedDir/. If a model now reaches a definition outside the seven modules, say so in the README and commit the file:  Copy-Item '$(Join-Path $custardDir $name)' '$(Join-Path $PSScriptRoot $committedDir)/'" }
 }
 
 foreach ($name in $committedFiles) {
