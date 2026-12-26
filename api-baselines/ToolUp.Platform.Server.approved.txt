@@ -4120,7 +4120,24 @@ ToolUp.Platform.Compose.NarrativeSettingsModule.ofPairs(Microsoft.FSharp.Collect
 ToolUp.Platform.Compose.NarrativeSupersession (class)
 ToolUp.Platform.Compose.NarrativeSupersession.findStaleNarratives(ToolUp.Platform.Compose.INarrativeStore, System.String, System.Int32, Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String]]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.Compose.NarrativeEntryInfo, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+StaleNarrativeFlag]]]]
 ToolUp.Platform.Compose.NarrativeSupersession.flag(ToolUp.Platform.Compose.NarrativeNoteWording, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+StaleNarrativeFlag], ToolUp.Platform.Narrative.NarrativeDocument) : ToolUp.Platform.Narrative.NarrativeDocument
+ToolUp.Platform.Compose.NarrativeSupersession.restatementsIn(ToolUp.Platform.Compose.NarrativeSupersession+IBitemporalCitationInspector, ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset], Microsoft.FSharp.Collections.FSharpSet`1[System.String], ToolUp.Platform.Narrative.NarrativeDocument) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice]]
 ToolUp.Platform.Compose.NarrativeSupersession.staleIn(ToolUp.Platform.Compose.IFactLineageHeads, ToolUp.Platform.ResolvedScope, Microsoft.FSharp.Collections.FSharpSet`1[System.String], ToolUp.Platform.Narrative.NarrativeDocument) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+StaleNarrativeFlag]]
+ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationInspection (class)
+ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationInspection..ctor(Microsoft.FSharp.Collections.FSharpMap`2[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef, ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationVerdict], ToolUp.Platform.Narrative.NarrativeFacts+CitationStalenessSnapshot)
+ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationInspection.Snapshot : ToolUp.Platform.Narrative.NarrativeFacts+CitationStalenessSnapshot { get }
+ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationInspection.Verdicts : Microsoft.FSharp.Collections.FSharpMap`2[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef, ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationVerdict] { get }
+ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationVerdict (class)
+ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationVerdict.Admitted : ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationVerdict { get }
+ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationVerdict.IsAdmitted : System.Boolean { get }
+ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationVerdict.IsDenied : System.Boolean { get }
+ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationVerdict.Tag : System.Int32 { get }
+ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationVerdict+Denied (class)
+ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationVerdict+Denied.reason : System.String { get }
+ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationVerdict+Tags (class)
+ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationVerdict+Tags.Admitted : System.Int32 (literal)
+ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationVerdict+Tags.Denied : System.Int32 (literal)
+ToolUp.Platform.Compose.NarrativeSupersession+IBitemporalCitationInspector (interface)
+ToolUp.Platform.Compose.NarrativeSupersession+IBitemporalCitationInspector.Inspect(ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef]) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationInspection]
 ToolUp.Platform.Compose.NoOpHostedTreeUsageExport (class)
 ToolUp.Platform.Compose.NoOpHostedTreeUsageExport..ctor()
 ToolUp.Platform.Compose.NoPrivacyBudgetLedger (class)

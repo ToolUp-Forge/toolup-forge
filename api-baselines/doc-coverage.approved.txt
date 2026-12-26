@@ -9,7 +9,7 @@ Feliz.AgGrid 66/695
 Feliz.AgGrid.Enterprise 45/667
 InterPlatform 1708/3097
 ToolUp.AI.Client 198/802
-ToolUp.AI.Core 553/1166
+ToolUp.AI.Core 557/1170
 ToolUp.AI.McpHost 142/245
 ToolUp.AI.SampleClientTool.Client 1/2
 ToolUp.AI.SampleClientTool.Core 4/12
@@ -117,8 +117,8 @@ ToolUp.IngestionQueues.Redis 27/39
 ToolUp.JobSchedulers.Quartz 34/43
 ToolUp.KnowledgeBase.Client 63/404
 ToolUp.KnowledgeBase.Core 216/497
-ToolUp.KnowledgeBase.Server 387/664
-ToolUp.KnowledgeStores.Postgres 400/693
+ToolUp.KnowledgeBase.Server 395/674
+ToolUp.KnowledgeStores.Postgres 408/701
 ToolUp.Media.CloudTranscode 2/3
 ToolUp.Media.FFmpeg 13/33
 ToolUp.MediaLibrary 279/658
@@ -141,11 +141,11 @@ ToolUp.OpenXml.Spreadsheet 49/141
 ToolUp.OpenXml.SvgRasterizer.Skia 3/3
 ToolUp.Platform.Build 600/1080
 ToolUp.Platform.Client 2241/5593
-ToolUp.Platform.Core 8471/17503
-ToolUp.Platform.Server 3256/5777
+ToolUp.Platform.Core 8531/17585
+ToolUp.Platform.Server 3265/5794
 ToolUp.Platform.Server.Audit 403/727
 ToolUp.Platform.Server.Config 440/733
-ToolUp.Platform.Server.Infra 2446/4288
+ToolUp.Platform.Server.Infra 2476/4319
 ToolUp.Platform.Server.Jobs 1003/1841
 ToolUp.Platform.Server.Remoting 360/1027
 ToolUp.Platform.Server.Scope 467/837
@@ -154,7 +154,7 @@ ToolUp.Platform.Transport 48/96
 ToolUp.Platform.UI 158/328
 ToolUp.PublicRendering 705/1197
 ToolUp.RAG.Core 107/157
-ToolUp.RAG.Server 388/681
+ToolUp.RAG.Server 391/684
 ToolUp.RAG.StaticCorpus.Build 23/40
 ToolUp.RAG.StaticCorpus.Core 5/19
 ToolUp.RAG.StaticCorpus.Server 7/9

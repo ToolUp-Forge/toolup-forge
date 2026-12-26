@@ -1038,6 +1038,7 @@ let private derivedChunkDisclosed (verdicts: Map<NarrativeFacts.CitationRef, Cit
 /// the stages before decided that a later stage or the trace reads.
 type private Turn = {
     Request: RetrievalRequest
+    Temporal: RetrievalTemporalBounds
     Access: AccessContext
     Clock: System.Diagnostics.Stopwatch
     Permitted: VectorScope list
@@ -1063,6 +1064,7 @@ type private Turn = {
 module private Turn =
     let start (request: RetrievalRequest) (access: AccessContext) (space: RetrievalScoreSpace) : Turn = {
         Request = request
+        Temporal = RetrievalTemporal.ofRequest request
         Access = access
         Clock = System.Diagnostics.Stopwatch.StartNew()
         Permitted = []
@@ -1247,9 +1249,19 @@ type RetrievalPipeline
     /// One search of `scopes` for `count` candidates by `vector`, inside
     /// `filter`'s slice when the store evaluates filters itself.
     let searchDense (filter: RetrievalFilter) (scopes: VectorScope list) (vector: float32 array) (count: int) =
+        let temporal = RetrievalTemporal.ofFilter filter
+
+        let scopedFilter =
+            RetrievalTemporal.withFilterBounds temporal { filter with SearchScopes = scopes }
+
         match box store with
+        | :? IBitemporalFilteredRetrievalStore as bitemporal -> async {
+            match! bitemporal.SearchFilteredTemporal scopedFilter temporal (FilteredQuery.Dense vector) count with
+            | Some matches -> return matches
+            | None -> return! store.Search scopes vector count
+          }
         | :? IFilteredRetrievalStore as filtered -> async {
-            match! filtered.SearchFiltered { filter with SearchScopes = scopes } (FilteredQuery.Dense vector) count with
+            match! filtered.SearchFiltered scopedFilter (FilteredQuery.Dense vector) count with
             | Some matches -> return matches
             | None -> return! store.Search scopes vector count
           }
@@ -1258,7 +1270,14 @@ type RetrievalPipeline
     /// One keyword search for `count` candidates, inside `filter`'s slice
     /// when the index evaluates filters itself.
     let searchSparse (index: ISparseIndex) (filter: RetrievalFilter) (query: string) (count: int) =
+        let temporal = RetrievalTemporal.ofFilter filter
+
         match box index with
+        | :? IBitemporalFilteredRetrievalStore as bitemporal -> async {
+            match! bitemporal.SearchFilteredTemporal filter temporal (FilteredQuery.Keyword query) count with
+            | Some matches -> return matches
+            | None -> return! index.Search filter.SearchScopes query count
+          }
         | :? IFilteredRetrievalStore as filtered -> async {
             match! filtered.SearchFiltered filter (FilteredQuery.Keyword query) count with
             | Some matches -> return matches
@@ -1525,31 +1544,85 @@ type RetrievalPipeline
             let request = turn.Request
             let metadataFilter = activeFilters request.Filters
 
-            let poolSize =
-                match needsHybridPool, metadataFilter with
-                | false, None -> request.TopK
-                | true, None -> inflateForHybridOrRerank request.TopK
-                | false, Some _ -> inflateForMetadataFilter request.TopK
-                | true, Some _ -> max (inflateForHybridOrRerank request.TopK) (inflateForMetadataFilter request.TopK)
+            let hasInProcessTemporalFilter =
+                not (RetrievalTemporalBounds.isUnbounded turn.Temporal)
+                && not (box store :? IBitemporalFilteredRetrievalStore)
 
-            let filter = {
-                RetrievalFilter.ofScopes turn.Permitted with
-                    RequiredMetadata = defaultArg metadataFilter Map.empty
-                    AllowedOrigins = request.OriginFilter
-            }
+            let poolSize =
+                match needsHybridPool, (metadataFilter.IsSome || hasInProcessTemporalFilter) with
+                | false, false -> request.TopK
+                | true, false -> inflateForHybridOrRerank request.TopK
+                | false, true -> inflateForMetadataFilter request.TopK
+                | true, true -> max (inflateForHybridOrRerank request.TopK) (inflateForMetadataFilter request.TopK)
+
+            let filter =
+                {
+                    RetrievalFilter.ofScopes turn.Permitted with
+                        RequiredMetadata = defaultArg metadataFilter Map.empty
+                        AllowedOrigins = request.OriginFilter
+                }
+                |> RetrievalTemporal.withFilterBounds turn.Temporal
 
             // What the rounds decided, read once they are done. One round
             // runs at a time, so nothing here is written from two threads.
             let eligible = Dictionary<VectorScope * string, bool>()
+
+            let restatements =
+                Dictionary<VectorScope * string, NarrativeFacts.RestatementNotice list>()
+
             let inSlice = HashSet<VectorScope * string>()
             let withheld = ref 0
             let disclosureFault = ref None
             let disclosureMs = ref None
 
             let key (m: VectorMatch) = m.Scope, m.ChunkId
+            let asOfTicks = RetrievalTemporalBounds.asOfTicks turn.Temporal
+
+            let fallbackNoticeForSuperseded (c: NarrativeFacts.CitationRef) : NarrativeFacts.RestatementNotice =
+                let rendered = NarrativeFacts.CitationRef.render c
+
+                match c with
+                | NarrativeFacts.CitationRef.Fact _ -> NarrativeFacts.RestatementNotice.FactRestatementWithheld 1
+                | NarrativeFacts.CitationRef.Knowledge _ ->
+                    NarrativeFacts.RestatementNotice.KnowledgeSuperseded(rendered, None)
+                | NarrativeFacts.CitationRef.View _
+                | NarrativeFacts.CitationRef.Calc _
+                | NarrativeFacts.CitationRef.Forecast _ -> NarrativeFacts.RestatementNotice.ViewMoved(rendered, None)
+                | NarrativeFacts.CitationRef.ModelledFact _
+                | NarrativeFacts.CitationRef.Session _ -> NarrativeFacts.RestatementNotice.ViewMoved(rendered, None)
+
+            let judgedPlain (verdicts: Map<NarrativeFacts.CitationRef, CitationVerdict>) (batch: VectorMatch list) =
+                batch
+                |> List.filter (fun m ->
+                    let decoded = citationsOf m
+
+                    let ok =
+                        decoded
+                        |> List.forall (function
+                            | Ok citation ->
+                                match CitationDisclosure.verdictFor verdicts citation with
+                                | CitationVerdict.Disclosable
+                                | CitationVerdict.Superseded -> true
+                                | _ -> false
+                            | Error _ -> false)
+
+                    if ok then
+                        let supNotices =
+                            decoded
+                            |> List.choose (function
+                                | Ok citation when
+                                    CitationDisclosure.verdictFor verdicts citation = CitationVerdict.Superseded
+                                    ->
+                                    Some(fallbackNoticeForSuperseded citation)
+                                | _ -> None)
+
+                        if not supNotices.IsEmpty then
+                            restatements[key m] <- supNotices
+
+                    ok)
 
             /// The candidates of `batch` that carry no citation, or whose
-            /// every citation is disclosable.
+            /// every citation is disclosable (or superseded-and-annotated per D5/Q2).
             let disclose (batch: VectorMatch list) = async {
                 let carrying = batch |> List.filter (citationsOf >> List.isEmpty >> not)
 
@@ -1558,14 +1631,57 @@ type RetrievalPipeline
                     |> List.collect (citationsOf >> List.choose Result.toOption)
                     |> List.distinct
 
-                let judged verdicts =
-                    batch |> List.filter (derivedChunkDisclosed verdicts)
-
                 match carrying, citationGate with
                 | [], _ -> return batch
                 | _, None ->
                     let! verdicts = CitationDisclosure.judge None turn.Access.UserId FactRetrieval cited
-                    return judged verdicts
+                    return judgedPlain verdicts batch
+                | _, Some(:? NarrativeSupersession.IBitemporalCitationInspector as inspector) ->
+                    let check =
+                        inspector.Inspect(
+                            request.FactScope,
+                            turn.Access.UserId,
+                            FactRetrieval,
+                            turn.Temporal.AsOf,
+                            cited
+                        )
+
+                    let! outcome, (_, ms) = timed "DerivedDisclosure" (Bounded.run factBudgetMs check)
+                    disclosureMs.Value <- Some(defaultArg disclosureMs.Value 0.0 + ms)
+
+                    match outcome with
+                    | Ok inspection ->
+                        return
+                            batch
+                            |> List.filter (fun m ->
+                                let decoded = citationsOf m
+
+                                let ok =
+                                    decoded
+                                    |> List.forall (function
+                                        | Ok citation ->
+                                            inspection.Verdicts.TryFind citation = Some
+                                                NarrativeSupersession.BitemporalCitationVerdict.Admitted
+                                        | Error _ -> false)
+
+                                if ok && not decoded.IsEmpty then
+                                    let validCitations = decoded |> List.choose Result.toOption
+
+                                    let notices =
+                                        NarrativeFacts.CitationStaleness.evaluateCitations
+                                            asOfTicks
+                                            inspection.Snapshot
+                                            validCitations
+
+                                    if not notices.IsEmpty then
+                                        restatements[key m] <- notices
+
+                                ok)
+                    | Error fault ->
+                        if disclosureFault.Value.IsNone then
+                            disclosureFault.Value <- Some fault
+
+                        return batch |> List.filter (citationsOf >> List.isEmpty)
                 | _, Some gate ->
                     let check =
                         CitationDisclosure.judge (Some(gate, request.FactScope)) turn.Access.UserId FactRetrieval cited
@@ -1574,14 +1690,14 @@ type RetrievalPipeline
                     disclosureMs.Value <- Some(defaultArg disclosureMs.Value 0.0 + ms)
 
                     match verdicts with
-                    | Ok v -> return judged v
+                    | Ok v -> return judgedPlain v batch
                     | Error fault ->
                         // Nothing judged: every chunk carrying a citation
                         // is dropped (default-deny).
                         if disclosureFault.Value.IsNone then
                             disclosureFault.Value <- Some fault
 
-                        return judged Map.empty
+                        return judgedPlain Map.empty batch
             }
 
             /// Judge every candidate of `batch` not judged before.
@@ -1591,7 +1707,7 @@ type RetrievalPipeline
                     |> List.filter (fun m -> not (eligible.ContainsKey(key m)))
                     |> List.distinctBy key
 
-                let inside, outside =
+                let structurallyInside, outside =
                     fresh
                     |> List.partition (fun m ->
                         ToolUp.RAG.IngestionTypes.ChunkStructure.isSearchableMetadata m.Metadata
@@ -1600,6 +1716,22 @@ type RetrievalPipeline
                 for m in outside do
                     eligible[key m] <- false
 
+                let! temporalDecisions =
+                    structurallyInside
+                    |> List.map (fun m -> async {
+                        let! vis =
+                            BitemporalVersionRegistry.isChunkVisible (VectorScope.key m.Scope) turn.Temporal m.Metadata
+
+                        return m, vis
+                    })
+                    |> Async.Sequential
+
+                let inside = ResizeArray<VectorMatch>()
+
+                for m, vis in temporalDecisions do
+                    if vis then inside.Add m else eligible[key m] <- false
+
+                let inside = List.ofSeq inside
                 let! disclosed = disclose inside
 
                 let! admitted =
@@ -1616,8 +1748,16 @@ type RetrievalPipeline
                 withheld.Value <- withheld.Value + inside.Length - disclosed.Length
             }
 
+            let withAttachedRestatements (m: VectorMatch) : VectorMatch =
+                match restatements.TryGetValue(key m) with
+                | true, computed when not computed.IsEmpty ->
+                    let existing = RetrievalRestatements.ofMatch m
+                    RetrievalRestatements.attach (List.distinct (existing @ computed)) m
+                | _ -> m
+
             let eligibleOf (raw: VectorMatch list) =
                 RetrievalAlgebraKernel.eligibleOf poolSize (fun m -> eligible[key m]) raw
+                |> List.map withAttachedRestatements
 
             /// Widen every leg that needs it, one round at a time. Each leg
             /// is its search, the count it last asked for and what came back.
@@ -2095,10 +2235,47 @@ type RetrievalPipeline
                     NarrativeFacts.CitationRef.decodeMetadata raw |> List.choose Result.toOption)
                 |> List.distinct
 
-            let! extraVerdicts =
+            let! extraAdmitted, extraSnapshotOpt =
                 match extraParentRefs, citationGate with
-                | [], _ -> async.Return Map.empty
-                | refs, None -> CitationDisclosure.judge None turn.Access.UserId FactRetrieval refs
+                | [], _ -> async.Return(Set.empty, None)
+                | refs, None -> async {
+                    let! v = CitationDisclosure.judge None turn.Access.UserId FactRetrieval refs
+
+                    let ok =
+                        refs
+                        |> List.filter (fun r ->
+                            match CitationDisclosure.verdictFor v r with
+                            | CitationVerdict.Disclosable
+                            | CitationVerdict.Superseded -> true
+                            | _ -> false)
+                        |> Set.ofList
+
+                    return ok, None
+                  }
+                | refs, Some(:? NarrativeSupersession.IBitemporalCitationInspector as inspector) -> async {
+                    let check =
+                        inspector.Inspect(
+                            turn.Request.FactScope,
+                            turn.Access.UserId,
+                            FactRetrieval,
+                            turn.Temporal.AsOf,
+                            refs
+                        )
+
+                    let! res = Bounded.run factBudgetMs check
+
+                    match res with
+                    | Ok inspection ->
+                        let ok =
+                            refs
+                            |> List.filter (fun r ->
+                                inspection.Verdicts.TryFind r = Some
+                                    NarrativeSupersession.BitemporalCitationVerdict.Admitted)
+                            |> Set.ofList
+
+                        return ok, Some inspection.Snapshot
+                    | Error _ -> return Set.empty, None
+                  }
                 | refs, Some gate -> async {
                     let check =
                         CitationDisclosure.judge
@@ -2109,10 +2286,19 @@ type RetrievalPipeline
 
                     let! res = Bounded.run factBudgetMs check
 
-                    return
-                        match res with
-                        | Ok v -> v
-                        | Error _ -> Map.empty
+                    match res with
+                    | Ok v ->
+                        let ok =
+                            refs
+                            |> List.filter (fun r ->
+                                match CitationDisclosure.verdictFor v r with
+                                | CitationVerdict.Disclosable
+                                | CitationVerdict.Superseded -> true
+                                | _ -> false)
+                            |> Set.ofList
+
+                        return ok, None
+                    | Error _ -> return Set.empty, None
                   }
 
             let parentDisclosed (childMeta: Map<string, string>) (pRefsOpt: string option) : bool =
@@ -2120,21 +2306,28 @@ type RetrievalPipeline
                 | None -> true
                 | Some pRefs when childMeta.TryFind ChunkMetadata.FactRefsKey = Some pRefs -> true
                 | Some pRefs ->
-                    let probe = {
-                        ChunkId = ""
-                        Content = ""
-                        Score = 0.0
-                        Scope = Deployment
-                        Metadata = Map.ofList [ ChunkMetadata.FactRefsKey, pRefs ]
-                    }
+                    NarrativeFacts.CitationRef.decodeMetadata pRefs
+                    |> List.forall (function
+                        | Ok c -> extraAdmitted.Contains c
+                        | Error _ -> false)
 
-                    derivedChunkDisclosed extraVerdicts probe
+            let parentExtraNotices (childMeta: Map<string, string>) (pRefsOpt: string option) =
+                match pRefsOpt, extraSnapshotOpt with
+                | Some pRefs, Some snapshot when childMeta.TryFind ChunkMetadata.FactRefsKey <> Some pRefs ->
+                    let cits =
+                        NarrativeFacts.CitationRef.decodeMetadata pRefs |> List.choose Result.toOption
+
+                    NarrativeFacts.CitationStaleness.evaluateCitations
+                        (RetrievalTemporalBounds.asOfTicks turn.Temporal)
+                        snapshot
+                        cits
+                | _ -> []
 
             let grouped =
                 System.Collections.Generic.Dictionary<VectorScope * string, ResizeArray<VectorMatch>>()
 
             let ordered =
-                ResizeArray<Choice<VectorMatch, VectorScope * string * string * string list option>>()
+                ResizeArray<Choice<VectorMatch, VectorScope * string * string * string option * string list option>>()
 
             for (m, pOpt) in resolved do
                 let cleanedMeta =
@@ -2152,7 +2345,7 @@ type RetrievalPipeline
                         let list = ResizeArray<VectorMatch>()
                         list.Add cleaned
                         grouped[key] <- list
-                        ordered.Add(Choice2Of2(cleaned.Scope, pId, pContent, pHeadings))
+                        ordered.Add(Choice2Of2(cleaned.Scope, pId, pContent, pRefsOpt, pHeadings))
                 | _ ->
                     ordered.Add(
                         Choice1Of2 {
@@ -2167,9 +2360,14 @@ type RetrievalPipeline
                 for item in ordered do
                     match item with
                     | Choice1Of2 flat -> yield flat
-                    | Choice2Of2(sc, pId, pContent, pHeadings) ->
+                    | Choice2Of2(sc, pId, pContent, pRefsOpt, pHeadings) ->
                         let siblings = grouped[sc, pId] |> Seq.toList
                         let primary = siblings.Head
+
+                        let mergedNotices =
+                            (siblings |> List.collect RetrievalRestatements.ofMatch)
+                            @ (parentExtraNotices primary.Metadata pRefsOpt)
+                            |> List.distinct
 
                         let allSpans =
                             siblings
@@ -2184,6 +2382,15 @@ type RetrievalPipeline
                             |> Map.add
                                 ToolUp.RAG.IngestionTypes.ChunkStructure.MatchedChildIdsKey
                                 (ToolUp.RAG.IngestionTypes.ChunkStructure.encodeStringList childIds)
+
+                        let meta =
+                            match mergedNotices with
+                            | [] -> meta.Remove NarrativeFacts.RestatementNotice.MetadataKey
+                            | notices ->
+                                meta.Add(
+                                    NarrativeFacts.RestatementNotice.MetadataKey,
+                                    NarrativeFacts.RestatementNotice.encodeMetadata notices
+                                )
 
                         let meta =
                             match pHeadings with

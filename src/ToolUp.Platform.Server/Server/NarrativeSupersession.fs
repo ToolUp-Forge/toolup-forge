@@ -309,3 +309,66 @@ module NarrativeSupersession =
                 marked with
                     Sections = marked.Sections @ [ restatedNote wording flags ]
             }
+
+    /// Retrieval-time admission decision for one cited reference at transaction
+    /// time `AsOf`, separated from supersession/restatement notices.
+    [<RequireQualifiedAccess>]
+    type BitemporalCitationVerdict =
+        /// The originally cited reference resolves and is disclosable to the
+        /// caller; if superseded at or before `AsOf`, the passage is kept and
+        /// annotated via `CitationStalenessSnapshot`.
+        | Admitted
+        /// The reference is withheld, unresolved, or of an uncomposed kind, so
+        /// any passage citing it must be dropped.
+        | Denied of reason: string
+
+    /// Batched result of bitemporal citation disclosure and supersession
+    /// inspection at optional transaction time `AsOf`.
+    type BitemporalCitationInspection = {
+        /// Per-citation admission decision for the retrieving caller.
+        Verdicts: Map<NarrativeFacts.CitationRef, BitemporalCitationVerdict>
+        /// Pure seven-kind DAG snapshot at `AsOf` for computing per-chunk or
+        /// per-document `NarrativeFacts.RestatementNotice` annotations.
+        Snapshot: NarrativeFacts.CitationStalenessSnapshot
+    }
+
+    /// Additive capability interface implemented alongside
+    /// `ICitationDisclosureGate` (for example by `FactNarrativeGroundingGate`)
+    /// to resolve bitemporal Fact supersession chains, disclosure-gated head
+    /// renderings, and transitive `Calc`/`Forecast`/`View`/`Knowledge` staleness.
+    type IBitemporalCitationInspector =
+        /// Inspect `citations` for `principal` in `scope` at `surface` and
+        /// optional transaction timestamp `asOf`.
+        abstract Inspect:
+            scope: ResolvedScope *
+            principal: string *
+            surface: VectorKnowledgeTypes.FactEgressSurface *
+            asOf: DateTimeOffset option *
+            citations: NarrativeFacts.CitationRef list ->
+                Async<BitemporalCitationInspection>
+
+    /// Evaluate structured `RestatementNotice` annotations for `document` at
+    /// optional transaction timestamp `asOf` using `inspector`, skipping any
+    /// reference in `withheld`.
+    let restatementsIn
+        (inspector: IBitemporalCitationInspector)
+        (scope: ResolvedScope)
+        (principal: string)
+        (surface: VectorKnowledgeTypes.FactEgressSurface)
+        (asOf: DateTimeOffset option)
+        (withheld: Set<string>)
+        (document: NarrativeDocument)
+        : Async<NarrativeFacts.RestatementNotice list> =
+        async {
+            let citations =
+                NarrativeFacts.CitationStaleness.citationsInDocument document
+                |> List.filter (fun c -> not (withheld.Contains(NarrativeFacts.CitationRef.render c)))
+
+            if citations.IsEmpty then
+                return []
+            else
+                let! inspection = inspector.Inspect(scope, principal, surface, asOf, citations)
+                let asOfTicks = asOf |> Option.map (fun d -> d.ToUniversalTime().Ticks)
+
+                return NarrativeFacts.CitationStaleness.evaluateCitations asOfTicks inspection.Snapshot citations
+        }
