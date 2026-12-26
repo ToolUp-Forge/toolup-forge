@@ -335,7 +335,7 @@ module NarrativeSupersession =
     /// Additive capability interface implemented alongside
     /// `ICitationDisclosureGate` (for example by `FactNarrativeGroundingGate`)
     /// to resolve bitemporal Fact supersession chains, disclosure-gated head
-    /// renderings, and transitive `Calc`/`Forecast`/`View`/`Knowledge` staleness.
+    /// renderings, and transitive `Calc`/`Forecast`/`ModelledFact`/`View`/`Knowledge`/`Session` staleness.
     type IBitemporalCitationInspector =
         /// Inspect `citations` for `principal` in `scope` at `surface` and
         /// optional transaction timestamp `asOf`.
@@ -372,3 +372,45 @@ module NarrativeSupersession =
 
                 return NarrativeFacts.CitationStaleness.evaluateCitations asOfTicks inspection.Snapshot citations
         }
+
+    /// Internal differential-testing bridge forwarding `NarrativeFacts.TransitiveStalenessKernel`
+    /// and pure `withheld`-filtered document restatement evaluation to `ToolUp.Platform.Tests`
+    /// without altering the public API surface.
+    module internal TransitiveStalenessBridge =
+
+        open NarrativeFacts.TransitiveStalenessKernel
+
+        let toClosedDocument = toClosedDocument
+        let ofClosedDocument = ofClosedDocument
+        let toClosedSnapshot = toClosedSnapshot
+        let toDeniedEntries = toDeniedEntries
+        let isBmpWhitespace = isBmpWhitespace
+        let isComponentSeparator = isComponentSeparator
+        let componentReferencesKernel = componentReferencesKernel
+        let tryParseCitationRefKernel = tryParseCitationRefKernel
+        let renderCitationRefKernel = renderCitationRefKernel
+        let factRefsInDocumentKernel = factRefsInDocumentKernel
+        let componentRefsInDocumentKernel = componentRefsInDocumentKernel
+        let unmaskedRefsInDocumentKernel = unmaskedRefsInDocumentKernel
+        let citationsInDocumentKernel = citationsInDocumentKernel
+        let reachableFactIdsKernel = reachableFactIdsKernel
+        let resolveEffectiveHeadKernel = resolveEffectiveHeadKernel
+        let evaluateCitationsKernel = evaluateCitationsKernel
+        let isStaleAtKernel = isStaleAtKernel
+        let evaluateDocumentKernel = evaluateDocumentKernel
+        let redactDeniedFactsKernel = redactDeniedFactsKernel
+
+        let restatementsInKernel
+            (withheld: string list)
+            (asOfTicks: int64 option)
+            (snapshot: ClosedStalenessSnapshot)
+            (doc: ClosedDocument)
+            : NarrativeFacts.RestatementNotice list =
+            let citations =
+                citationsInDocumentKernel doc
+                |> List.filter (fun c -> not (List.contains (renderCitationRefKernel c) withheld))
+
+            if List.isEmpty citations then
+                []
+            else
+                evaluateCitationsKernel asOfTicks snapshot citations

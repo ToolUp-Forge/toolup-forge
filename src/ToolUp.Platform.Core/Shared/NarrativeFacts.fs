@@ -758,16 +758,16 @@ module NarrativeTemporal =
 [<RequireQualifiedAccess>]
 type RestatementNotice =
     /// A cited Fact (directly, via a chart `Component`'s `factRefs`, or
-    /// transitively via `Calc`, `Forecast`, or `View` inputs) was superseded at
-    /// or before the query's `AsOf` and the caller's disclosure gate admits the
-    /// superseding head Fact.
+    /// transitively via `Calc`, `Forecast`, `ModelledFact`, `View`, or `Session`
+    /// inputs) was superseded at or before the query's `AsOf` and the caller's
+    /// disclosure gate admits the superseding head Fact.
     | FactSuperseded of supersededFactId: string * currentHeadFactId: string * currentRendering: string option
     /// One or more cited Facts were superseded at or before `AsOf`, but their
     /// superseding head Facts are withheld from the caller (or unresolvable):
     /// reports only the count so neither the restricted figure nor its head id leaks.
     | FactRestatementWithheld of count: int
-    /// A cited declared view, calculation/forecast definition, or table-run
-    /// Merkle watermark moved at or before `AsOf`.
+    /// A cited declared view, calculation/forecast definition, modelled-fact /
+    /// table-run Merkle watermark, or session query commitment moved at or before `AsOf`.
     | ViewMoved of reference: string * detail: string option
     /// A cited knowledge collection passage moved to a later document version
     /// or content hash at or before `AsOf`.
@@ -867,9 +867,9 @@ module RestatementNotice =
             |> sprintf "[Restatement notice: %s]"
             |> Some
 
-/// One bitemporal Fact node in a pure supersession lineage snapshot (`L1–L4`),
-/// keyed by `FactId` with integer UTC ticks (`AsOfTicks`) so the evaluator is
-/// pure, total, and directly extractable in F* (`TransitiveStaleness.fst`).
+/// One bitemporal Fact node in a pure supersession lineage snapshot, keyed by
+/// `FactId` with integer UTC ticks (`AsOfTicks`) so the evaluator is pure,
+/// total, and directly extractable in F* (`TransitiveStaleness.fst`).
 type BitemporalFactNode = {
     /// Content-addressed Fact identifier.
     FactId: string
@@ -883,8 +883,9 @@ type BitemporalFactNode = {
     Disclosable: bool
 }
 
-/// A moved view, calculation/forecast definition, table-run watermark, or
-/// superseded knowledge reference with the transaction tick when it moved.
+/// A moved view, calculation/forecast definition, modelled-fact / table-run
+/// watermark, session commitment, or superseded knowledge reference with the
+/// transaction tick when it moved.
 type BitemporalMovedSource = {
     /// Transaction timestamp (UTC ticks) when the source moved or was superseded,
     /// or `0L` when known moved at all observed instants.
@@ -898,9 +899,9 @@ type BitemporalMovedSource = {
 type CitationStalenessSnapshot = {
     /// Fact lineage nodes indexed by `FactId`.
     Facts: Map<string, BitemporalFactNode>
-    /// Transitive underlying input `FactId`s for derived citations (`calc:`, `fcst:`, `view:`).
+    /// Transitive underlying input `FactId`s for derived citations (`calc:`, `fcst:`, `mfact:`, `view:`, `session:`).
     DerivedInputs: Map<CitationRef, string list>
-    /// Moved `view:` / `calc:` / `fcst:` / table-run watermark citations keyed by rendered reference.
+    /// Moved `view:` / `calc:` / `fcst:` / `mfact:` / `session:` or table-run watermark citations keyed by rendered reference.
     MovedViews: Map<string, BitemporalMovedSource>
     /// Superseded `knowledge:` citations keyed by rendered reference.
     SupersededKnowledge: Map<string, BitemporalMovedSource>
@@ -929,7 +930,7 @@ module CitationStaleness =
         |> List.distinct
 
     /// Return all distinct underlying `FactId`s reachable directly (`Fact`) or
-    /// transitively (`Calc`, `Forecast`, `View`) from `citations`.
+    /// transitively (`Calc`, `Forecast`, `ModelledFact`, `View`, `Session`) from `citations`.
     let reachableFactIds (derivedInputs: Map<CitationRef, string list>) (citations: CitationRef list) : string list =
         citations
         |> List.collect (fun citation ->
@@ -937,26 +938,30 @@ module CitationStaleness =
             | CitationRef.Fact factId -> [ factId ]
             | CitationRef.Calc _
             | CitationRef.Forecast _
-            | CitationRef.View _ -> derivedInputs.TryFind citation |> Option.defaultValue []
             | CitationRef.ModelledFact _
-            | CitationRef.Knowledge _
-            | CitationRef.Session _ -> [])
+            | CitationRef.View _
+            | CitationRef.Session _ -> derivedInputs.TryFind citation |> Option.defaultValue []
+            | CitationRef.Knowledge _ -> [])
         |> List.distinct
 
     /// Walk `facts` forward from `startFactId` along `SupersededBy` edges whose
     /// successor has `AsOfTicks <= cutoff` (or unconditionally when `asOfTicks = None`),
-    /// terminating on cycles via `visited`.
+    /// normalising each looked-up node's `FactId` to its map key and terminating
+    /// on cycles via `visited`.
     let resolveEffectiveHead
         (asOfTicks: int64 option)
         (facts: Map<string, BitemporalFactNode>)
         (startFactId: string)
         : BitemporalFactNode option =
+        let tryFindFact (factId: string) =
+            facts.TryFind factId |> Option.map (fun node -> { node with FactId = factId })
+
         let rec loop (visited: Set<string>) (current: BitemporalFactNode) =
             match current.SupersededBy with
             | None -> current
             | Some nextId when visited.Contains nextId -> current
             | Some nextId ->
-                match facts.TryFind nextId with
+                match tryFindFact nextId with
                 | Some nextNode ->
                     let activeAtQuery =
                         match asOfTicks with
@@ -978,7 +983,7 @@ module CitationStaleness =
                       }
                     | Some _ -> current
 
-        facts.TryFind startFactId
+        tryFindFact startFactId
         |> Option.map (fun start -> loop (Set.singleton startFactId) start)
 
     /// Compute structured `RestatementNotice`s at `asOfTicks` for `citations`
@@ -993,17 +998,20 @@ module CitationStaleness =
         let distinctCitations = List.distinct citations
         let reachableFacts = reachableFactIds snapshot.DerivedInputs distinctCitations
 
-        let disclosedFactNotices = ResizeArray<RestatementNotice>()
-        let mutable withheldCount = 0
+        let disclosedRev, withheldCount =
+            reachableFacts
+            |> List.fold
+                (fun (acc, withheld) factId ->
+                    match resolveEffectiveHead asOfTicks snapshot.Facts factId with
+                    | Some head when head.FactId <> factId ->
+                        if head.Disclosable then
+                            RestatementNotice.FactSuperseded(factId, head.FactId, head.Rendering) :: acc, withheld
+                        else
+                            acc, withheld + 1
+                    | _ -> acc, withheld)
+                ([], 0)
 
-        for factId in reachableFacts do
-            match resolveEffectiveHead asOfTicks snapshot.Facts factId with
-            | Some head when head.FactId <> factId ->
-                if head.Disclosable then
-                    disclosedFactNotices.Add(RestatementNotice.FactSuperseded(factId, head.FactId, head.Rendering))
-                else
-                    withheldCount <- withheldCount + 1
-            | _ -> ()
+        let disclosedFactNotices = List.rev disclosedRev
 
         let withheldNotices =
             if withheldCount > 0 then
@@ -1022,13 +1030,16 @@ module CitationStaleness =
                 match c with
                 | CitationRef.View _
                 | CitationRef.Calc _
-                | CitationRef.Forecast _ ->
+                | CitationRef.Forecast _
+                | CitationRef.ModelledFact _
+                | CitationRef.Session _ ->
                     let rendered = CitationRef.render c
 
                     match snapshot.MovedViews.TryFind rendered with
                     | Some moved when movedActive moved -> Some(RestatementNotice.ViewMoved(rendered, moved.Detail))
                     | _ -> None
-                | _ -> None)
+                | CitationRef.Fact _
+                | CitationRef.Knowledge _ -> None)
 
         let knowledgeNotices =
             distinctCitations
@@ -1043,10 +1054,7 @@ module CitationStaleness =
                     | _ -> None
                 | _ -> None)
 
-        List.ofSeq disclosedFactNotices
-        @ withheldNotices
-        @ viewNotices
-        @ knowledgeNotices
+        disclosedFactNotices @ withheldNotices @ viewNotices @ knowledgeNotices
 
     /// Whether `citations` carry at least one active supersession or moved-source
     /// edge at `asOfTicks`.
@@ -1061,3 +1069,788 @@ module CitationStaleness =
         (document: NarrativeDocument)
         : RestatementNotice list =
         citationsInDocument document |> evaluateCitations asOfTicks snapshot
+
+// ─── Closed-type F*-aligned staleness and redaction kernel ───────────────────
+//
+// Pure, Fable-safe, zero-I/O closed-type mirror of `proofs/TransitiveStaleness.fst`
+// (`Type0` lists, records, and single-inductive unions with `CardSpec` fields
+// folded onto `ElCard` so Custard extracts zero mutual `and` type blocks).
+
+module internal TransitiveStalenessKernel =
+
+    type PropEntry = { Key: string; Value: string }
+
+    type ClosedMediaSource = { Src: string; Type: string option }
+
+    type ClosedMediaTrack = {
+        Src: string
+        Kind: string
+        Label: string
+        SrcLang: string option
+        IsDefault: bool
+    }
+
+    type ClosedVideoSpec = {
+        Sources: ClosedMediaSource list
+        Poster: string option
+        Tracks: ClosedMediaTrack list
+        Caption: string option
+    }
+
+    type ClosedAudioSpec = {
+        Sources: ClosedMediaSource list
+        Tracks: ClosedMediaTrack list
+        Caption: string option
+    }
+
+    type ClosedImageSpec = {
+        Src: string
+        Alt: string
+        Caption: string option
+        Href: string option
+    }
+
+    type ClosedEmbedSpec = {
+        Url: string
+        Title: string
+        AspectRatio: string option
+    }
+
+    type ClosedInlineSpan =
+        | SpText of string
+        | SpEmphasis of string
+        | SpStrong of string
+        | SpMetric of label: string * value: string * factRef: string option
+        | SpCode of string
+        | SpLink of href: string * spans: ClosedInlineSpan list
+        | SpImage of src: string * alt: string * title: string option
+        | SpBr
+
+    type ClosedNarrativeElement =
+        | ElParagraph of ClosedInlineSpan list
+        | ElHeading of level: int * spans: ClosedInlineSpan list
+        | ElBulletList of ClosedInlineSpan list list
+        | ElOrderedList of ClosedInlineSpan list list
+        | ElKeyValueGrid of (string * ClosedInlineSpan list) list
+        | ElTable of columns: (string * TableAlignment) list * rows: ClosedInlineSpan list list list
+        | ElCallout of Severity * ClosedInlineSpan list
+        | ElCodeBlock of language: string option * content: string
+        | ElBlockquote of citation: string option * spans: ClosedInlineSpan list
+        | ElDivider
+        | ElVideo of ClosedVideoSpec
+        | ElAudio of ClosedAudioSpec
+        | ElImageGallery of ClosedImageSpec list
+        | ElEmbed of ClosedEmbedSpec
+        | ElCard of heading: string option * image: ClosedImageSpec option * body: ClosedNarrativeElement list
+        | ElAccordion of (string * ClosedNarrativeElement list) list
+        | ElTabs of (string * ClosedNarrativeElement list) list
+        | ElComponent of name: string * props: PropEntry list
+
+    type ClosedProvenance = {
+        ModuleId: string
+        PageRoute: string option
+        GeneratedAtTicks: int64
+        SettingsKey: string
+        SettingsDisplay: PropEntry list
+    }
+
+    type ClosedSection = {
+        Id: string
+        Heading: string
+        Subheading: string option
+        Elements: ClosedNarrativeElement list
+    }
+
+    type ClosedDocument = {
+        Title: string
+        Subtitle: string option
+        Sections: ClosedSection list
+        Provenance: ClosedProvenance option
+        Lang: string option
+        CanonicalUrl: string option
+    }
+
+    type DerivedInputEntry = {
+        Citation: CitationRef
+        FactIds: string list
+    }
+
+    type MovedSourceEntry = {
+        Reference: string
+        Moved: BitemporalMovedSource
+    }
+
+    type ClosedStalenessSnapshot = {
+        Facts: BitemporalFactNode list
+        DerivedInputs: DerivedInputEntry list
+        MovedViews: MovedSourceEntry list
+        SupersededKnowledge: MovedSourceEntry list
+    }
+
+    let private charsOf (s: string) : char list =
+        if isNull s then [] else s.ToCharArray() |> Array.toList
+
+    let private stringOfChars (cs: char list) : string =
+        cs |> List.map string |> String.concat ""
+
+    let isBmpWhitespace (c: char) : bool =
+        let n = int c
+
+        (n >= 9 && n <= 13)
+        || n = 32
+        || n = 133
+        || n = 160
+        || n = 5760
+        || (n >= 8192 && n <= 8202)
+        || n = 8232
+        || n = 8233
+        || n = 8239
+        || n = 8287
+        || n = 12288
+
+    let isComponentSeparator (c: char) : bool =
+        let n = int c
+        n = 44 || n = 32 || n = 59 || n = 10 || n = 13 || n = 9
+
+    let rec private takeNonSep (cs: char list) : char list =
+        match cs with
+        | [] -> []
+        | c :: rest -> if isComponentSeparator c then [] else c :: takeNonSep rest
+
+    let rec private dropNonSep (cs: char list) : char list =
+        match cs with
+        | [] -> []
+        | c :: rest ->
+            if isComponentSeparator c then
+                c :: rest
+            else
+                dropNonSep rest
+
+    let rec private splitComponentChars (cs: char list) : string list =
+        match cs with
+        | [] -> []
+        | c :: rest ->
+            if isComponentSeparator c then
+                splitComponentChars rest
+            else
+                let tok = stringOfChars (c :: takeNonSep rest)
+                tok :: splitComponentChars (dropNonSep rest)
+
+    let componentReferencesKernel (value: string) : string list = splitComponentChars (charsOf value)
+
+    let rec private splitFirstColon (cs: char list) : (char list * char list) option =
+        match cs with
+        | [] -> None
+        | c :: rest ->
+            if int c = 58 then
+                Some([], rest)
+            else
+                match splitFirstColon rest with
+                | None -> None
+                | Some(prefix, suffix) -> Some(c :: prefix, suffix)
+
+    let tryParseCitationRefKernel (reference: string) : CitationRef option =
+        let cs = charsOf reference
+
+        if cs |> List.forall isBmpWhitespace then
+            None
+        else
+            match splitFirstColon cs with
+            | None -> Some(CitationRef.Fact reference)
+            | Some(prefix, suffix) ->
+                if List.isEmpty prefix || List.isEmpty suffix then
+                    None
+                else
+                    let kindStr = stringOfChars prefix
+                    let idStr = stringOfChars suffix
+
+                    match kindStr with
+                    | CitationRef.CalcKind -> Some(CitationRef.Calc idStr)
+                    | CitationRef.ForecastKind -> Some(CitationRef.Forecast idStr)
+                    | CitationRef.ModelledFactKind -> Some(CitationRef.ModelledFact idStr)
+                    | CitationRef.ViewKind -> Some(CitationRef.View idStr)
+                    | CitationRef.KnowledgeKind -> Some(CitationRef.Knowledge idStr)
+                    | CitationRef.SessionKind ->
+                        match splitFirstColon suffix with
+                        | Some(sessCs, commCs) when not (List.isEmpty sessCs) && not (List.isEmpty commCs) ->
+                            Some(CitationRef.Session(stringOfChars sessCs, stringOfChars commCs))
+                        | _ -> None
+                    | _ -> None
+
+    let renderCitationRefKernel (citation: CitationRef) : string = CitationRef.render citation
+
+    let rec assocLookup (key: string) (entries: PropEntry list) : string option =
+        match entries with
+        | [] -> None
+        | e :: rest -> if e.Key = key then Some e.Value else assocLookup key rest
+
+    let rec assocRemove (key: string) (entries: PropEntry list) : PropEntry list =
+        match entries with
+        | [] -> []
+        | e :: rest ->
+            if e.Key = key then
+                assocRemove key rest
+            else
+                e :: assocRemove key rest
+
+    let rec assocUpsert (key: string) (value: string) (entries: PropEntry list) : PropEntry list =
+        match entries with
+        | [] -> [ { Key = key; Value = value } ]
+        | e :: rest ->
+            if e.Key = key then
+                { Key = key; Value = value } :: assocRemove key rest
+            else
+                e :: assocUpsert key value rest
+
+    let rec private dedupAcc (seen: 'a list) (xs: 'a list) : 'a list =
+        match xs with
+        | [] -> []
+        | x :: rest ->
+            if List.contains x seen then
+                dedupAcc seen rest
+            else
+                x :: dedupAcc (x :: seen) rest
+
+    let dedup<'a when 'a: equality> (xs: 'a list) : 'a list = dedupAcc [] xs
+
+    let rec factRefsInSpanKernel (span: ClosedInlineSpan) : string list =
+        match span with
+        | SpMetric(_, _, Some factRef) -> [ factRef ]
+        | SpLink(_, spans) -> spans |> List.collect factRefsInSpanKernel
+        | SpMetric(_, _, None)
+        | SpText _
+        | SpEmphasis _
+        | SpStrong _
+        | SpCode _
+        | SpImage _
+        | SpBr -> []
+
+    let rec factRefsInElementKernel (element: ClosedNarrativeElement) : string list =
+        match element with
+        | ElParagraph spans
+        | ElHeading(_, spans)
+        | ElCallout(_, spans)
+        | ElBlockquote(_, spans) -> spans |> List.collect factRefsInSpanKernel
+        | ElBulletList items
+        | ElOrderedList items -> items |> List.collect (List.collect factRefsInSpanKernel)
+        | ElKeyValueGrid pairs ->
+            pairs
+            |> List.collect (fun (_, spans) -> spans |> List.collect factRefsInSpanKernel)
+        | ElTable(_, rows) -> rows |> List.collect (List.collect (List.collect factRefsInSpanKernel))
+        | ElCard(_, _, body) -> body |> List.collect factRefsInElementKernel
+        | ElAccordion panels
+        | ElTabs panels ->
+            panels
+            |> List.collect (fun (_, body) -> body |> List.collect factRefsInElementKernel)
+        | ElCodeBlock _
+        | ElDivider
+        | ElVideo _
+        | ElAudio _
+        | ElImageGallery _
+        | ElEmbed _ -> []
+        | ElComponent(_, props) ->
+            match assocLookup FactRefsProp props with
+            | Some value -> componentReferencesKernel value
+            | None -> []
+
+    let factRefsInDocumentKernel (doc: ClosedDocument) : string list =
+        doc.Sections
+        |> List.collect (fun s -> s.Elements |> List.collect factRefsInElementKernel)
+
+    let rec componentRefsInElementKernel (element: ClosedNarrativeElement) : string list =
+        match element with
+        | ElCard(_, _, body) -> body |> List.collect componentRefsInElementKernel
+        | ElAccordion panels
+        | ElTabs panels ->
+            panels
+            |> List.collect (fun (_, body) -> body |> List.collect componentRefsInElementKernel)
+        | ElComponent(_, props) ->
+            match assocLookup FactRefsProp props with
+            | Some value -> componentReferencesKernel value
+            | None -> []
+        | _ -> []
+
+    let componentRefsInDocumentKernel (doc: ClosedDocument) : string list =
+        doc.Sections
+        |> List.collect (fun s -> s.Elements |> List.collect componentRefsInElementKernel)
+
+    let private isMaskedFor (denied: PropEntry list) (factRef: string) (value: string) : bool =
+        match assocLookup factRef denied with
+        | Some policyRef -> value = notDisclosableMarker policyRef
+        | None -> false
+
+    let rec unmaskedRefsInSpanKernel (denied: PropEntry list) (span: ClosedInlineSpan) : string list =
+        match span with
+        | SpMetric(_, value, Some factRef) -> if isMaskedFor denied factRef value then [] else [ factRef ]
+        | SpLink(_, spans) -> spans |> List.collect (unmaskedRefsInSpanKernel denied)
+        | _ -> []
+
+    let rec unmaskedRefsInElementKernel (denied: PropEntry list) (element: ClosedNarrativeElement) : string list =
+        match element with
+        | ElParagraph spans
+        | ElHeading(_, spans)
+        | ElCallout(_, spans)
+        | ElBlockquote(_, spans) -> spans |> List.collect (unmaskedRefsInSpanKernel denied)
+        | ElBulletList items
+        | ElOrderedList items -> items |> List.collect (List.collect (unmaskedRefsInSpanKernel denied))
+        | ElKeyValueGrid pairs ->
+            pairs
+            |> List.collect (fun (_, spans) -> spans |> List.collect (unmaskedRefsInSpanKernel denied))
+        | ElTable(_, rows) ->
+            rows
+            |> List.collect (List.collect (List.collect (unmaskedRefsInSpanKernel denied)))
+        | ElCard(_, _, body) -> body |> List.collect (unmaskedRefsInElementKernel denied)
+        | ElAccordion panels
+        | ElTabs panels ->
+            panels
+            |> List.collect (fun (_, body) -> body |> List.collect (unmaskedRefsInElementKernel denied))
+        | ElComponent(_, props) ->
+            match assocLookup FactRefsProp props with
+            | Some value -> componentReferencesKernel value
+            | None -> []
+        | _ -> []
+
+    let unmaskedRefsInDocumentKernel (denied: PropEntry list) (doc: ClosedDocument) : string list =
+        doc.Sections
+        |> List.collect (fun s -> s.Elements |> List.collect (unmaskedRefsInElementKernel denied))
+
+    let rec redactSpanKernel (denied: PropEntry list) (span: ClosedInlineSpan) : ClosedInlineSpan =
+        match span with
+        | SpMetric(label, _, Some factRef) ->
+            match assocLookup factRef denied with
+            | Some policyRef -> SpMetric(label, notDisclosableMarker policyRef, Some factRef)
+            | None -> span
+        | SpLink(href, spans) -> SpLink(href, spans |> List.map (redactSpanKernel denied))
+        | _ -> span
+
+    let rec redactElementKernel (denied: PropEntry list) (element: ClosedNarrativeElement) : ClosedNarrativeElement =
+        let spans = List.map (redactSpanKernel denied)
+
+        match element with
+        | ElParagraph s -> ElParagraph(spans s)
+        | ElHeading(level, s) -> ElHeading(level, spans s)
+        | ElBulletList items -> ElBulletList(items |> List.map spans)
+        | ElOrderedList items -> ElOrderedList(items |> List.map spans)
+        | ElKeyValueGrid pairs -> ElKeyValueGrid(pairs |> List.map (fun (k, s) -> k, spans s))
+        | ElTable(cols, rows) -> ElTable(cols, rows |> List.map (List.map spans))
+        | ElCallout(sev, s) -> ElCallout(sev, spans s)
+        | ElBlockquote(cite, s) -> ElBlockquote(cite, spans s)
+        | ElCard(heading, image, body) -> ElCard(heading, image, body |> List.map (redactElementKernel denied))
+        | ElAccordion panels ->
+            ElAccordion(
+                panels
+                |> List.map (fun (t, body) -> t, body |> List.map (redactElementKernel denied))
+            )
+        | ElTabs panels ->
+            ElTabs(
+                panels
+                |> List.map (fun (t, body) -> t, body |> List.map (redactElementKernel denied))
+            )
+        | ElCodeBlock _
+        | ElDivider
+        | ElVideo _
+        | ElAudio _
+        | ElImageGallery _
+        | ElEmbed _ -> element
+        | ElComponent(name, props) ->
+            match assocLookup FactRefsProp props with
+            | None -> element
+            | Some value ->
+                let bound = componentReferencesKernel value
+                let refused = bound |> List.choose (fun r -> assocLookup r denied) |> dedup
+
+                match refused with
+                | [] -> element
+                | refused ->
+                    let kept = bound |> List.filter (fun r -> (assocLookup r denied).IsNone)
+
+                    let props1 =
+                        match kept with
+                        | [] -> assocRemove FactRefsProp props
+                        | kept -> assocUpsert FactRefsProp (String.concat "," kept) props
+
+                    let withheldVal = refused |> List.map notDisclosableMarker |> String.concat " "
+                    ElComponent(name, assocUpsert WithheldProp withheldVal props1)
+
+    let redactDeniedFactsKernel (denied: PropEntry list) (doc: ClosedDocument) : ClosedDocument =
+        if List.isEmpty denied then
+            doc
+        else
+            {
+                doc with
+                    Sections =
+                        doc.Sections
+                        |> List.map (fun s -> {
+                            s with
+                                Elements = s.Elements |> List.map (redactElementKernel denied)
+                        })
+            }
+
+    let citationsInDocumentKernel (doc: ClosedDocument) : CitationRef list =
+        factRefsInDocumentKernel doc |> List.choose tryParseCitationRefKernel |> dedup
+
+    let rec private lookupDerivedInputs (citation: CitationRef) (entries: DerivedInputEntry list) : string list =
+        match entries with
+        | [] -> []
+        | e :: rest ->
+            if e.Citation = citation then
+                e.FactIds
+            else
+                lookupDerivedInputs citation rest
+
+    let reachableFactIdsKernel (derivedInputs: DerivedInputEntry list) (citations: CitationRef list) : string list =
+        citations
+        |> List.collect (fun c ->
+            match c with
+            | CitationRef.Fact fid -> [ fid ]
+            | CitationRef.Calc _
+            | CitationRef.Forecast _
+            | CitationRef.ModelledFact _
+            | CitationRef.View _
+            | CitationRef.Session _ -> lookupDerivedInputs c derivedInputs
+            | CitationRef.Knowledge _ -> [])
+        |> dedup
+
+    let rec findFactKernel (factId: string) (facts: BitemporalFactNode list) : BitemporalFactNode option =
+        match facts with
+        | [] -> None
+        | n :: rest ->
+            if n.FactId = factId then
+                Some n
+            else
+                findFactKernel factId rest
+
+    let resolveEffectiveHeadKernel
+        (asOfTicks: int64 option)
+        (facts: BitemporalFactNode list)
+        (startFactId: string)
+        : BitemporalFactNode option =
+        let rec loop (visited: string list) (current: BitemporalFactNode) =
+            match current.SupersededBy with
+            | None -> current
+            | Some nextId when List.contains nextId visited -> current
+            | Some nextId ->
+                match findFactKernel nextId facts with
+                | Some nextNode ->
+                    let activeAtQuery =
+                        match asOfTicks with
+                        | None -> true
+                        | Some cutoff -> nextNode.AsOfTicks <= cutoff
+
+                    if activeAtQuery then
+                        loop (nextId :: visited) nextNode
+                    else
+                        current
+                | None ->
+                    match asOfTicks with
+                    | None -> {
+                        FactId = nextId
+                        AsOfTicks = current.AsOfTicks
+                        SupersededBy = None
+                        Rendering = None
+                        Disclosable = false
+                      }
+                    | Some _ -> current
+
+        findFactKernel startFactId facts
+        |> Option.map (fun start -> loop [ startFactId ] start)
+
+    let rec private findMovedSource
+        (reference: string)
+        (entries: MovedSourceEntry list)
+        : BitemporalMovedSource option =
+        match entries with
+        | [] -> None
+        | e :: rest ->
+            if e.Reference = reference then
+                Some e.Moved
+            else
+                findMovedSource reference rest
+
+    let evaluateCitationsKernel
+        (asOfTicks: int64 option)
+        (snapshot: ClosedStalenessSnapshot)
+        (citations: CitationRef list)
+        : RestatementNotice list =
+        let distinctCitations = dedup citations
+        let reachableFacts = reachableFactIdsKernel snapshot.DerivedInputs distinctCitations
+
+        let disclosedRev, withheldCount =
+            reachableFacts
+            |> List.fold
+                (fun (acc, withheld) factId ->
+                    match resolveEffectiveHeadKernel asOfTicks snapshot.Facts factId with
+                    | Some head when head.FactId <> factId ->
+                        if head.Disclosable then
+                            RestatementNotice.FactSuperseded(factId, head.FactId, head.Rendering) :: acc, withheld
+                        else
+                            acc, withheld + 1
+                    | _ -> acc, withheld)
+                ([], 0)
+
+        let disclosedFactNotices = List.rev disclosedRev
+
+        let withheldNotices =
+            if withheldCount > 0 then
+                [ RestatementNotice.FactRestatementWithheld withheldCount ]
+            else
+                []
+
+        let movedActive (m: BitemporalMovedSource) =
+            match asOfTicks with
+            | None -> true
+            | Some cutoff -> m.MovedAtTicks <= cutoff
+
+        let viewNotices =
+            distinctCitations
+            |> List.choose (fun c ->
+                match c with
+                | CitationRef.View _
+                | CitationRef.Calc _
+                | CitationRef.Forecast _
+                | CitationRef.ModelledFact _
+                | CitationRef.Session _ ->
+                    let rendered = renderCitationRefKernel c
+
+                    match findMovedSource rendered snapshot.MovedViews with
+                    | Some moved when movedActive moved -> Some(RestatementNotice.ViewMoved(rendered, moved.Detail))
+                    | _ -> None
+                | CitationRef.Fact _
+                | CitationRef.Knowledge _ -> None)
+
+        let knowledgeNotices =
+            distinctCitations
+            |> List.choose (fun c ->
+                match c with
+                | CitationRef.Knowledge _ ->
+                    let rendered = renderCitationRefKernel c
+
+                    match findMovedSource rendered snapshot.SupersededKnowledge with
+                    | Some sup when movedActive sup ->
+                        Some(RestatementNotice.KnowledgeSuperseded(rendered, sup.Detail))
+                    | _ -> None
+                | _ -> None)
+
+        disclosedFactNotices @ withheldNotices @ viewNotices @ knowledgeNotices
+
+    let isStaleAtKernel
+        (asOfTicks: int64 option)
+        (snapshot: ClosedStalenessSnapshot)
+        (citations: CitationRef list)
+        : bool =
+        not (List.isEmpty (evaluateCitationsKernel asOfTicks snapshot citations))
+
+    let evaluateDocumentKernel
+        (asOfTicks: int64 option)
+        (snapshot: ClosedStalenessSnapshot)
+        (doc: ClosedDocument)
+        : RestatementNotice list =
+        citationsInDocumentKernel doc |> evaluateCitationsKernel asOfTicks snapshot
+
+    // ─── Lossless bridges between public Narrative types and ClosedKernel types ──
+
+    let toDeniedEntries (denied: Map<string, string>) : PropEntry list =
+        denied |> Map.toList |> List.map (fun (k, v) -> { Key = k; Value = v })
+
+    let private toClosedMediaSource (s: MediaSource) : ClosedMediaSource = { Src = s.Src; Type = s.Type }
+    let private ofClosedMediaSource (s: ClosedMediaSource) : MediaSource = { Src = s.Src; Type = s.Type }
+
+    let private toClosedMediaTrack (t: MediaTrack) : ClosedMediaTrack = {
+        Src = t.Src
+        Kind = t.Kind
+        Label = t.Label
+        SrcLang = t.SrcLang
+        IsDefault = t.IsDefault
+    }
+
+    let private ofClosedMediaTrack (t: ClosedMediaTrack) : MediaTrack = {
+        Src = t.Src
+        Kind = t.Kind
+        Label = t.Label
+        SrcLang = t.SrcLang
+        IsDefault = t.IsDefault
+    }
+
+    let private toClosedImage (img: ImageSpec) : ClosedImageSpec = {
+        Src = img.Src
+        Alt = img.Alt
+        Caption = img.Caption
+        Href = img.Href
+    }
+
+    let private ofClosedImage (img: ClosedImageSpec) : ImageSpec = {
+        Src = img.Src
+        Alt = img.Alt
+        Caption = img.Caption
+        Href = img.Href
+    }
+
+    let rec toClosedSpan (span: InlineSpan) : ClosedInlineSpan =
+        match span with
+        | Text t -> SpText t
+        | Emphasis t -> SpEmphasis t
+        | Strong t -> SpStrong t
+        | Metric(l, v, r) -> SpMetric(l, v, r)
+        | Code t -> SpCode t
+        | Link(href, spans) -> SpLink(href, spans |> List.map toClosedSpan)
+        | Image(src, alt, title) -> SpImage(src, alt, title)
+        | Br -> SpBr
+
+    let rec ofClosedSpan (span: ClosedInlineSpan) : InlineSpan =
+        match span with
+        | SpText t -> Text t
+        | SpEmphasis t -> Emphasis t
+        | SpStrong t -> Strong t
+        | SpMetric(l, v, r) -> Metric(l, v, r)
+        | SpCode t -> Code t
+        | SpLink(href, spans) -> Link(href, spans |> List.map ofClosedSpan)
+        | SpImage(src, alt, title) -> Image(src, alt, title)
+        | SpBr -> Br
+
+    let rec toClosedElement (el: NarrativeElement) : ClosedNarrativeElement =
+        match el with
+        | Paragraph spans -> ElParagraph(spans |> List.map toClosedSpan)
+        | Heading(lvl, spans) -> ElHeading(lvl, spans |> List.map toClosedSpan)
+        | BulletList items -> ElBulletList(items |> List.map (List.map toClosedSpan))
+        | OrderedList items -> ElOrderedList(items |> List.map (List.map toClosedSpan))
+        | KeyValueGrid pairs -> ElKeyValueGrid(pairs |> List.map (fun (k, s) -> k, s |> List.map toClosedSpan))
+        | Table(cols, rows) -> ElTable(cols, rows |> List.map (List.map (List.map toClosedSpan)))
+        | Callout(sev, spans) -> ElCallout(sev, spans |> List.map toClosedSpan)
+        | CodeBlock(lang, code) -> ElCodeBlock(lang, code)
+        | Blockquote(cite, spans) -> ElBlockquote(cite, spans |> List.map toClosedSpan)
+        | Divider -> ElDivider
+        | Video v ->
+            ElVideo {
+                Sources = v.Sources |> List.map toClosedMediaSource
+                Poster = v.Poster
+                Tracks = v.Tracks |> List.map toClosedMediaTrack
+                Caption = v.Caption
+            }
+        | Audio a ->
+            ElAudio {
+                Sources = a.Sources |> List.map toClosedMediaSource
+                Tracks = a.Tracks |> List.map toClosedMediaTrack
+                Caption = a.Caption
+            }
+        | ImageGallery imgs -> ElImageGallery(imgs |> List.map toClosedImage)
+        | Embed e ->
+            ElEmbed {
+                Url = e.Url
+                Title = e.Title
+                AspectRatio = e.AspectRatio
+            }
+        | Card spec ->
+            ElCard(spec.Heading, spec.Image |> Option.map toClosedImage, spec.Body |> List.map toClosedElement)
+        | Accordion panels -> ElAccordion(panels |> List.map (fun (t, body) -> t, body |> List.map toClosedElement))
+        | Tabs panels -> ElTabs(panels |> List.map (fun (t, body) -> t, body |> List.map toClosedElement))
+        | Component(name, props) ->
+            ElComponent(name, props |> Map.toList |> List.map (fun (k, v) -> { Key = k; Value = v }))
+
+    let rec ofClosedElement (el: ClosedNarrativeElement) : NarrativeElement =
+        match el with
+        | ElParagraph spans -> Paragraph(spans |> List.map ofClosedSpan)
+        | ElHeading(lvl, spans) -> Heading(lvl, spans |> List.map ofClosedSpan)
+        | ElBulletList items -> BulletList(items |> List.map (List.map ofClosedSpan))
+        | ElOrderedList items -> OrderedList(items |> List.map (List.map ofClosedSpan))
+        | ElKeyValueGrid pairs -> KeyValueGrid(pairs |> List.map (fun (k, s) -> k, s |> List.map ofClosedSpan))
+        | ElTable(cols, rows) -> Table(cols, rows |> List.map (List.map (List.map ofClosedSpan)))
+        | ElCallout(sev, spans) -> Callout(sev, spans |> List.map ofClosedSpan)
+        | ElCodeBlock(lang, code) -> CodeBlock(lang, code)
+        | ElBlockquote(cite, spans) -> Blockquote(cite, spans |> List.map ofClosedSpan)
+        | ElDivider -> Divider
+        | ElVideo v ->
+            Video {
+                Sources = v.Sources |> List.map ofClosedMediaSource
+                Poster = v.Poster
+                Tracks = v.Tracks |> List.map ofClosedMediaTrack
+                Caption = v.Caption
+            }
+        | ElAudio a ->
+            Audio {
+                Sources = a.Sources |> List.map ofClosedMediaSource
+                Tracks = a.Tracks |> List.map ofClosedMediaTrack
+                Caption = a.Caption
+            }
+        | ElImageGallery imgs -> ImageGallery(imgs |> List.map ofClosedImage)
+        | ElEmbed e ->
+            Embed {
+                Url = e.Url
+                Title = e.Title
+                AspectRatio = e.AspectRatio
+            }
+        | ElCard(heading, image, body) ->
+            Card {
+                Heading = heading
+                Image = image |> Option.map ofClosedImage
+                Body = body |> List.map ofClosedElement
+            }
+        | ElAccordion panels -> Accordion(panels |> List.map (fun (t, body) -> t, body |> List.map ofClosedElement))
+        | ElTabs panels -> Tabs(panels |> List.map (fun (t, body) -> t, body |> List.map ofClosedElement))
+        | ElComponent(name, props) -> Component(name, props |> List.map (fun e -> e.Key, e.Value) |> Map.ofList)
+
+    let toClosedDocument (doc: NarrativeDocument) : ClosedDocument = {
+        Title = doc.Title
+        Subtitle = doc.Subtitle
+        Sections =
+            doc.Sections
+            |> List.map (fun s -> {
+                Id = s.Id
+                Heading = s.Heading
+                Subheading = s.Subheading
+                Elements = s.Elements |> List.map toClosedElement
+            })
+        Provenance =
+            doc.Provenance
+            |> Option.map (fun p -> {
+                ModuleId = p.ModuleId
+                PageRoute = p.PageRoute
+                GeneratedAtTicks = p.GeneratedAt.UtcTicks
+                SettingsKey = p.SettingsKey
+                SettingsDisplay = p.SettingsDisplay |> List.map (fun (k, v) -> { Key = k; Value = v })
+            })
+        Lang = doc.Lang
+        CanonicalUrl = doc.CanonicalUrl
+    }
+
+    let ofClosedDocument (doc: ClosedDocument) : NarrativeDocument = {
+        Title = doc.Title
+        Subtitle = doc.Subtitle
+        Sections =
+            doc.Sections
+            |> List.map (fun s -> {
+                Id = s.Id
+                Heading = s.Heading
+                Subheading = s.Subheading
+                Elements = s.Elements |> List.map ofClosedElement
+            })
+        Provenance =
+            doc.Provenance
+            |> Option.map (fun p -> {
+                ModuleId = p.ModuleId
+                PageRoute = p.PageRoute
+                GeneratedAt = System.DateTimeOffset(p.GeneratedAtTicks, System.TimeSpan.Zero)
+                SettingsKey = p.SettingsKey
+                SettingsDisplay = p.SettingsDisplay |> List.map (fun e -> e.Key, e.Value)
+            })
+        Lang = doc.Lang
+        CanonicalUrl = doc.CanonicalUrl
+    }
+
+    let toClosedSnapshot (snapshot: CitationStalenessSnapshot) : ClosedStalenessSnapshot = {
+        Facts =
+            snapshot.Facts
+            |> Map.toList
+            |> List.map (fun (k, node) -> { node with FactId = k })
+        DerivedInputs =
+            snapshot.DerivedInputs
+            |> Map.toList
+            |> List.map (fun (c, fids) -> { Citation = c; FactIds = fids })
+        MovedViews =
+            snapshot.MovedViews
+            |> Map.toList
+            |> List.map (fun (r, m) -> { Reference = r; Moved = m })
+        SupersededKnowledge =
+            snapshot.SupersededKnowledge
+            |> Map.toList
+            |> List.map (fun (r, m) -> { Reference = r; Moved = m })
+    }
