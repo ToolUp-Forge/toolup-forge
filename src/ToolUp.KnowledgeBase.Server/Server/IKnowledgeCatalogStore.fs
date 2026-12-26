@@ -7,6 +7,8 @@ open System
 open Microsoft.Extensions.DependencyInjection
 open SharedTypes
 open ToolUp.Platform.Compose
+open ToolUp.Platform.Infra.IRetrievalPipeline
+open ToolUp.Platform.Narrative
 
 /// Why a scope's knowledge catalog could not be read. Absence is not an error:
 /// a scope that has never held a document reads as empty.
@@ -181,3 +183,118 @@ let withKnowledgeCatalogStore (store: IKnowledgeCatalogStore) (app: ServerApp) :
         services.AddSingleton<IKnowledgeCatalogStore>(store)
 
     app |> ServerApp.addServiceConfig register
+
+/// An immutable version ledger record paired with its bitemporal window
+/// (`AsOf`, `ValidFrom`, `ValidTo`, `SupersededAt`).
+type TemporalDocumentVersion = {
+    /// The version ledger entry.
+    Version: KnowledgeDocumentVersion
+    /// The bitemporal transaction-time and valid-time window recorded for `Version`.
+    Temporal: CatalogTemporalWindow
+}
+
+/// Additive bitemporal query helpers over any `IKnowledgeCatalogStore`
+/// implementation without adding abstract members to `IKnowledgeCatalogStore`.
+[<RequireQualifiedAccess>]
+module KnowledgeCatalogTemporal =
+
+    type private TemporalReader = string -> string -> Async<TemporalDocumentVersion list>
+
+    let private readers =
+        System.Runtime.CompilerServices.ConditionalWeakTable<IKnowledgeCatalogStore, TemporalReader>()
+
+    /// Convert `(version, temporalOpt)` into its canonical `CatalogTemporalWindow`.
+    let windowOf (version: KnowledgeDocumentVersion) (temporal: CatalogTemporalWindow option) : CatalogTemporalWindow =
+        match temporal with
+        | Some w -> {
+            AsOf = w.AsOf.ToUniversalTime()
+            ValidFrom = w.ValidFrom |> Option.map _.ToUniversalTime()
+            ValidTo = w.ValidTo |> Option.map _.ToUniversalTime()
+            SupersededAt =
+                w.SupersededAt
+                |> Option.orElse version.SupersededAt
+                |> Option.map _.ToUniversalTime()
+          }
+        | None -> {
+            AsOf = version.UploadedAt.ToUniversalTime()
+            ValidFrom = None
+            ValidTo = None
+            SupersededAt = version.SupersededAt |> Option.map _.ToUniversalTime()
+          }
+
+    /// Convert a `TemporalDocumentVersion` into the pure tick-based
+    /// `NarrativeFacts.BitemporalVersionWindow`.
+    let toTickWindow (entry: TemporalDocumentVersion) : NarrativeFacts.BitemporalVersionWindow = {
+        Version = entry.Version.Version
+        AsOfTicks = entry.Temporal.AsOf.ToUniversalTime().Ticks
+        ValidFromTicks = entry.Temporal.ValidFrom |> Option.map (fun d -> d.ToUniversalTime().Ticks)
+        ValidToTicks = entry.Temporal.ValidTo |> Option.map (fun d -> d.ToUniversalTime().Ticks)
+        SupersededAtTicks = entry.Temporal.SupersededAt |> Option.map (fun d -> d.ToUniversalTime().Ticks)
+    }
+
+    /// Bind a backend-native temporal version reader to `store` and wire it
+    /// into `BitemporalVersionRegistry` for retrieval-time version visibility.
+    let register
+        (store: IKnowledgeCatalogStore)
+        (reader: string -> string -> Async<TemporalDocumentVersion list>)
+        : unit =
+        readers.Remove store |> ignore
+        readers.Add(store, reader)
+
+        BitemporalVersionRegistry.registerReader (box store) (fun scope docId -> async {
+            let! entries = reader scope docId
+
+            if entries.IsEmpty then
+                return None
+            else
+                return Some(entries |> List.map toTickWindow)
+        })
+
+    /// Return all recorded version entries for `(scope, docId)` paired with
+    /// their `CatalogTemporalWindow`, ordered by `Version` ascending. Falls
+    /// back to `store.ListVersions` when a custom store registered no reader.
+    let listTemporalVersions
+        (store: IKnowledgeCatalogStore)
+        (scope: string)
+        (docId: string)
+        : Async<TemporalDocumentVersion list> =
+        match readers.TryGetValue store with
+        | true, reader -> reader scope docId
+        | false, _ -> async {
+            let! plain = store.ListVersions(scope, docId)
+
+            return
+                plain
+                |> List.map (fun v -> {
+                    Version = v
+                    Temporal = windowOf v None
+                })
+          }
+
+    /// Return the version entry visible in `(scope, docId)` under `bounds`
+    /// (`AsOf = None` selects the unsuperseded head; `AsOf = Some t` selects
+    /// the version active at `t`), choosing the highest visible version when
+    /// multiple match.
+    let tryResolveVersion
+        (bounds: RetrievalTemporalBounds)
+        (store: IKnowledgeCatalogStore)
+        (scope: string)
+        (docId: string)
+        : Async<TemporalDocumentVersion option> =
+        async {
+            let! entries = listTemporalVersions store scope docId
+            let asOfTicks = RetrievalTemporalBounds.asOfTicks bounds
+            let validFromTicks = RetrievalTemporalBounds.validFromTicks bounds
+            let validToTicks = RetrievalTemporalBounds.validToTicks bounds
+
+            return
+                entries
+                |> List.filter (fun e ->
+                    NarrativeFacts.BitemporalVersionWindow.isVisibleAt
+                        asOfTicks
+                        validFromTicks
+                        validToTicks
+                        (toTickWindow e))
+                |> List.sortByDescending (fun e -> e.Version.Version)
+                |> List.tryHead
+        }

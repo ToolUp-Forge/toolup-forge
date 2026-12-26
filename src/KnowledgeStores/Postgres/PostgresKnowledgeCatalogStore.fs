@@ -18,6 +18,8 @@ open Npgsql
 open NpgsqlTypes
 open SharedTypes
 open ToolUp.Platform.Infra
+open ToolUp.Platform.Infra.IRetrievalPipeline
+open ToolUp.Platform.Narrative
 open ToolUp.Remoting.Json.SystemTextJson
 open KnowledgeBase.ServerKnowledgeCatalogStore
 open ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema
@@ -55,12 +57,12 @@ module Sql =
     scope, doc_id, current_version, file_name, file_type, source_kind,
     provenance_module, provenance_key, tags, status, status_detail,
     content_sha256, size_bytes, chunk_count, uploaded_by, uploaded_at_ticks,
-    source_metadata, deleted_at
+    valid_from_ticks, valid_to_ticks, source_metadata, deleted_at
 ) VALUES (
     @scope, @doc_id, @current_version, @file_name, @file_type, @source_kind,
     @provenance_module, @provenance_key, @tags, @status, @status_detail,
     @content_sha256, @size_bytes, @chunk_count, @uploaded_by, @uploaded_at_ticks,
-    @source_metadata::jsonb, NULL
+    @valid_from_ticks, @valid_to_ticks, @source_metadata::jsonb, NULL
 )
 ON CONFLICT (scope, doc_id) DO UPDATE SET
     current_version = EXCLUDED.current_version,
@@ -77,6 +79,8 @@ ON CONFLICT (scope, doc_id) DO UPDATE SET
     chunk_count = EXCLUDED.chunk_count,
     uploaded_by = EXCLUDED.uploaded_by,
     uploaded_at_ticks = EXCLUDED.uploaded_at_ticks,
+    valid_from_ticks = EXCLUDED.valid_from_ticks,
+    valid_to_ticks = EXCLUDED.valid_to_ticks,
     source_metadata = EXCLUDED.source_metadata,
     deleted_at = NULL"""
 
@@ -87,12 +91,12 @@ ON CONFLICT (scope, doc_id) DO UPDATE SET
     scope, doc_id, current_version, file_name, file_type, source_kind,
     provenance_module, provenance_key, tags, status, status_detail,
     content_sha256, size_bytes, chunk_count, uploaded_by, uploaded_at_ticks,
-    source_metadata, deleted_at
+    valid_from_ticks, valid_to_ticks, source_metadata, deleted_at
 ) VALUES (
     @scope, @doc_id, @current_version, @file_name, @file_type, @source_kind,
     @provenance_module, @provenance_key, @tags, @status, @status_detail,
     @content_sha256, @size_bytes, @chunk_count, @uploaded_by, @uploaded_at_ticks,
-    @source_metadata::jsonb, NULL
+    @valid_from_ticks, @valid_to_ticks, @source_metadata::jsonb, NULL
 )
 ON CONFLICT (scope, provenance_module, provenance_key)
     WHERE provenance_module IS NOT NULL AND deleted_at IS NULL
@@ -116,6 +120,8 @@ SET current_version = @current_version,
     chunk_count = @chunk_count,
     uploaded_by = @uploaded_by,
     uploaded_at_ticks = @uploaded_at_ticks,
+    valid_from_ticks = @valid_from_ticks,
+    valid_to_ticks = @valid_to_ticks,
     source_metadata = @source_metadata::jsonb
 WHERE scope = @scope
   AND doc_id = @doc_id
@@ -177,6 +183,13 @@ ON CONFLICT (scope, doc_id, version) DO UPDATE SET
     /// List immutable version ledger entries for one document, ascending by version.
     let listVersions (o: PostgresKnowledgeCatalogOptions) =
         $"""SELECT doc_id, version, file_name, file_type, size_bytes, chunk_count, content_sha256, uploaded_at_ticks, created_by, raw_blob_path, superseded_at_ticks
+FROM {o.VersionTable}
+WHERE scope = @scope AND doc_id = @doc_id
+ORDER BY version ASC"""
+
+    /// List immutable version ledger entries with full bitemporal window columns, ascending by version.
+    let listTemporalVersions (o: PostgresKnowledgeCatalogOptions) =
+        $"""SELECT doc_id, version, file_name, file_type, size_bytes, chunk_count, content_sha256, uploaded_at_ticks, created_by, raw_blob_path, as_of_ticks, valid_from_ticks, valid_to_ticks, superseded_at_ticks
 FROM {o.VersionTable}
 WHERE scope = @scope AND doc_id = @doc_id
 ORDER BY version ASC"""
@@ -280,7 +293,7 @@ let private decodeSource (sourceKind: string) (sourceMetadataJson: string) : Kno
 /// PostgreSQL-backed `IKnowledgeCatalogStore`. Holds no per-scope mutable state
 /// and is safe across concurrent tasks and multiple replicas.
 type PostgresKnowledgeCatalogStore
-    internal (dataSource: NpgsqlDataSource, options: PostgresKnowledgeCatalogOptions, ownsDataSource: bool) =
+    internal (dataSource: NpgsqlDataSource, options: PostgresKnowledgeCatalogOptions, ownsDataSource: bool) as this =
 
     let add (cmd: NpgsqlCommand) (name: string) (value: obj) =
         cmd.Parameters.AddWithValue(name, value) |> ignore
@@ -379,6 +392,22 @@ type PostgresKnowledgeCatalogStore
             | Some(m, k) -> Some m, Some k
             | None -> provMod, provKey
 
+        let validFromTicks, validToTicks =
+            match doc.Source with
+            | FromNarrative n ->
+                let vf, vt =
+                    NarrativeFacts.NarrativeTemporal.tryValidPeriod {
+                        ModuleId = n.ModuleId
+                        PageRoute = n.PageRoute
+                        GeneratedAt = n.GeneratedAt
+                        SettingsKey = n.SettingsKey
+                        SettingsDisplay = n.SettingsDisplay
+                    }
+
+                vf |> Option.map (fun d -> d.ToUniversalTime().Ticks),
+                vt |> Option.map (fun d -> d.ToUniversalTime().Ticks)
+            | _ -> None, None
+
         let statusStr, statusDetail = encodeStatus doc.Status
         add cmd "scope" scope
         add cmd "doc_id" doc.Id
@@ -396,6 +425,8 @@ type PostgresKnowledgeCatalogStore
         add cmd "chunk_count" doc.ChunkCount
         add cmd "uploaded_by" doc.UploadedBy
         add cmd "uploaded_at_ticks" doc.UploadedAt.UtcTicks
+        addTyped cmd "valid_from_ticks" NpgsqlDbType.Bigint (optional validFromTicks)
+        addTyped cmd "valid_to_ticks" NpgsqlDbType.Bigint (optional validToTicks)
         add cmd "source_metadata" sourceMeta
 
     let checkVersionOrNotFound
@@ -496,7 +527,7 @@ type PostgresKnowledgeCatalogStore
         (scope: string)
         (version: KnowledgeDocumentVersion)
         (temporal: CatalogTemporalWindow option)
-        : Async<unit> =
+        : Async<NarrativeFacts.BitemporalVersionWindow> =
         async {
             let asOfTicks =
                 temporal
@@ -529,7 +560,16 @@ type PostgresKnowledgeCatalogStore
             addTyped cmd "valid_to_ticks" NpgsqlDbType.Bigint (optional validToTicks)
             addTyped cmd "superseded_at_ticks" NpgsqlDbType.Bigint (optional supersededAtTicks)
             let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
-            return ()
+
+            BitemporalVersionRegistry.evictDocument scope version.DocumentId
+
+            return {
+                NarrativeFacts.BitemporalVersionWindow.Version = version.Version
+                AsOfTicks = asOfTicks
+                ValidFromTicks = validFromTicks
+                ValidToTicks = validToTicks
+                SupersededAtTicks = supersededAtTicks
+            }
         }
 
     let saveChunkHashesInTx
@@ -547,6 +587,66 @@ type PostgresKnowledgeCatalogStore
             let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
             return ()
         }
+
+    let listTemporalVersions (scope: string) (docId: string) : Async<TemporalDocumentVersion list> =
+        inTransaction (fun conn tx -> async {
+            use cmd = command conn tx (Sql.listTemporalVersions options)
+            add cmd "scope" scope
+            add cmd "doc_id" docId
+
+            return!
+                readAll cmd (fun r ->
+                    let contentHash = if r.IsDBNull 6 then None else Some(r.GetString 6)
+                    let rawBlob = if r.IsDBNull 9 then "" else r.GetString 9
+                    let asOf = DateTimeOffset(r.GetInt64 10, TimeSpan.Zero)
+
+                    let validFrom =
+                        if r.IsDBNull 11 then
+                            None
+                        else
+                            Some(DateTimeOffset(r.GetInt64 11, TimeSpan.Zero))
+
+                    let validTo =
+                        if r.IsDBNull 12 then
+                            None
+                        else
+                            Some(DateTimeOffset(r.GetInt64 12, TimeSpan.Zero))
+
+                    let supersededAt =
+                        if r.IsDBNull 13 then
+                            None
+                        else
+                            Some(DateTimeOffset(r.GetInt64 13, TimeSpan.Zero))
+
+                    {
+                        Version = {
+                            DocumentId = r.GetString 0
+                            Version = r.GetInt32 1
+                            FileName = r.GetString 2
+                            FileType = r.GetString 3
+                            SizeBytes = r.GetInt64 4
+                            ChunkCount = r.GetInt32 5
+                            ContentHash = contentHash
+                            UploadedAt = DateTimeOffset(r.GetInt64 7, TimeSpan.Zero)
+                            UploadedBy = r.GetString 8
+                            OriginalBlobName = rawBlob
+                            SupersededAt = supersededAt
+                        }
+                        Temporal = {
+                            AsOf = asOf
+                            ValidFrom = validFrom
+                            ValidTo = validTo
+                            SupersededAt = supersededAt
+                        }
+                    })
+        })
+
+    do KnowledgeCatalogTemporal.register (this :> IKnowledgeCatalogStore) listTemporalVersions
+
+    /// Return all recorded version ledger entries for `(scope, docId)` paired
+    /// with their bitemporal `AsOf` / `ValidFrom` / `ValidTo` / `SupersededAt` windows.
+    member _.ListTemporalVersions(scope: string, docId: string) : Async<TemporalDocumentVersion list> =
+        listTemporalVersions scope docId
 
     /// The options this store was built with.
     member _.Options = options
@@ -578,7 +678,10 @@ type PostgresKnowledgeCatalogStore
             version: KnowledgeDocumentVersion,
             temporal: CatalogTemporalWindow option
         ) : Async<unit> =
-        appendVersionInTx conn tx scope version temporal
+        async {
+            let! _ = appendVersionInTx conn tx scope version temporal
+            return ()
+        }
 
     member internal _.SaveChunkHashesInTransaction
         (conn: NpgsqlConnection, tx: NpgsqlTransaction, scope: string, docId: string, hashes: string list)
@@ -731,8 +834,10 @@ type PostgresKnowledgeCatalogStore
                 | None, None -> return NotFound
             })
 
-        member _.AppendVersion(scope, version, temporal) =
-            inTransaction (fun conn tx -> appendVersionInTx conn tx scope version temporal)
+        member _.AppendVersion(scope, version, temporal) = async {
+            let! window = inTransaction (fun conn tx -> appendVersionInTx conn tx scope version temporal)
+            BitemporalVersionRegistry.recordWindow scope version.DocumentId window
+        }
 
         member _.ListVersions(scope, docId) =
             inTransaction (fun conn tx -> async {
@@ -787,7 +892,12 @@ type PostgresKnowledgeCatalogStore
                     add cmd "scope" scope
                     add cmd "doc_ids" (Array.ofList docIds)
                     add cmd "deleted_at" deletedAt.UtcDateTime
-                    return! cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+                    let! count = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+
+                    for id in docIds do
+                        BitemporalVersionRegistry.evictDocument scope id
+
+                    return count
                 })
 
         member _.PurgeDocuments(scope, docIds) =
@@ -803,7 +913,12 @@ type PostgresKnowledgeCatalogStore
                     use docCmd = command conn tx (Sql.purgeDocuments options)
                     add docCmd "scope" scope
                     add docCmd "doc_ids" (Array.ofList docIds)
-                    return! docCmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+                    let! count = docCmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+
+                    for id in docIds do
+                        BitemporalVersionRegistry.evictDocument scope id
+
+                    return count
                 })
 
         member _.PurgeSoftDeletedBefore(scope, cutoff) =
@@ -811,11 +926,19 @@ type PostgresKnowledgeCatalogStore
                 use cmd = command conn tx (Sql.purgeSoftDeletedBefore options)
                 add cmd "scope" scope
                 add cmd "cutoff" cutoff.UtcDateTime
-                return! readAll cmd (fun r -> r.GetString 0)
+                let! purged = readAll cmd (fun r -> r.GetString 0)
+
+                for id in purged do
+                    BitemporalVersionRegistry.evictDocument scope id
+
+                return purged
             })
 
-        member this.EraseScope(scope) =
-            inTransaction (fun conn tx -> this.EraseScopeInTransaction(conn, tx, scope))
+        member this.EraseScope(scope) = async {
+            let! count = inTransaction (fun conn tx -> this.EraseScopeInTransaction(conn, tx, scope))
+            BitemporalVersionRegistry.evictScope scope
+            return count
+        }
 
     interface IDisposable with
         member _.Dispose() =

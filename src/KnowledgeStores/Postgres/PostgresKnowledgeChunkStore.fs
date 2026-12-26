@@ -45,6 +45,7 @@ open System.Text.Json
 open Npgsql
 open ToolUp.Platform
 open ToolUp.Platform.Compose
+open ToolUp.Platform.Infra.IRetrievalPipeline
 open ToolUp.Platform.Infra.IVectorStore
 open ToolUp.Platform.Infra.ISparseIndex
 open ToolUp.Platform.Narrative
@@ -177,6 +178,200 @@ module CitationAdmission =
             return
                 hits
                 |> List.filter (fun h -> h.Citations |> List.forall (withheld.Contains >> not))
+        }
+
+    /// Bitemporal retrieval-time admission: keeps hits
+    /// whose citations existed and were disclosable to `principal` even when
+    /// superseded at or before `asOf`, while dropping hits carrying any
+    /// withheld/unresolved citation and annotating kept hits with structured
+    /// `RestatementNotice` lists (`FactSuperseded`, `FactRestatementWithheld`,
+    /// `ViewMoved` including table-run watermark revisions, and
+    /// `KnowledgeSuperseded`).
+    let admitWithRestatements
+        (gate: (ICitationDisclosureGate * ResolvedScope) option)
+        (principal: string)
+        (surface: FactEgressSurface)
+        (readable: Set<string>)
+        (asOf: DateTimeOffset option)
+        (sqlFactSnapshot: NarrativeFacts.CitationStalenessSnapshot)
+        (currentWatermarks: Map<string, string * string>)
+        (hits: HybridHit list)
+        : Async<HybridHit list> =
+        async {
+            let allCitations = hits |> List.collect _.Citations
+
+            let watermarkAllowed (c: ChunkCitation) =
+                match c.Watermark with
+                | Some w -> Set.isSubset w.Classifications readable
+                | None -> true
+
+            let nonWatermarkRefs =
+                allCitations
+                |> List.filter (fun c -> c.Watermark.IsNone && c.Fact <> CitedFactRow.Absent)
+                |> List.map _.Reference
+                |> List.distinct
+
+            let! inspectedOpt, plainVerdicts =
+                match gate, nonWatermarkRefs with
+                | _, [] -> async.Return(None, Map.empty)
+                | Some((:? NarrativeSupersession.IBitemporalCitationInspector as inspector), scope), refs -> async {
+                    let! inspection = inspector.Inspect(scope, principal, surface, asOf, refs)
+                    return Some inspection, Map.empty
+                  }
+                | gateOpt, refs -> async {
+                    let! judged = CitationDisclosure.judge gateOpt principal surface refs
+                    return None, judged
+                  }
+
+            let mergedSnapshot =
+                match inspectedOpt with
+                | None -> sqlFactSnapshot
+                | Some inspection -> {
+                    Facts =
+                        Map.fold
+                            (fun (acc: Map<string, NarrativeFacts.BitemporalFactNode>) k v -> acc.Add(k, v))
+                            sqlFactSnapshot.Facts
+                            inspection.Snapshot.Facts
+                    DerivedInputs =
+                        Map.fold
+                            (fun (acc: Map<NarrativeFacts.CitationRef, string list>) k v -> acc.Add(k, v))
+                            sqlFactSnapshot.DerivedInputs
+                            inspection.Snapshot.DerivedInputs
+                    MovedViews =
+                        Map.fold
+                            (fun (acc: Map<string, NarrativeFacts.BitemporalMovedSource>) k v -> acc.Add(k, v))
+                            sqlFactSnapshot.MovedViews
+                            inspection.Snapshot.MovedViews
+                    SupersededKnowledge =
+                        Map.fold
+                            (fun (acc: Map<string, NarrativeFacts.BitemporalMovedSource>) k v -> acc.Add(k, v))
+                            sqlFactSnapshot.SupersededKnowledge
+                            inspection.Snapshot.SupersededKnowledge
+                  }
+
+            let citationAdmitted (c: ChunkCitation) : bool =
+                if not (watermarkAllowed c) then
+                    false
+                elif c.Watermark.IsSome then
+                    true
+                elif c.Fact = CitedFactRow.Absent then
+                    false
+                else
+                    match inspectedOpt, gate with
+                    | Some inspection, _ ->
+                        inspection.Verdicts.TryFind c.Reference = Some
+                            NarrativeSupersession.BitemporalCitationVerdict.Admitted
+                    | None, Some _ ->
+                        match CitationDisclosure.verdictFor plainVerdicts c.Reference with
+                        | CitationVerdict.Disclosable
+                        | CitationVerdict.Superseded -> true
+                        | _ -> false
+                    | None, None ->
+                        match c.Reference, c.Fact with
+                        | NarrativeFacts.CitationRef.Fact fid, CitedFactRow.Present(_, Some cls) ->
+                            readable.Contains cls
+                        | NarrativeFacts.CitationRef.Fact fid, CitedFactRow.Present(_, None) ->
+                            mergedSnapshot.Facts.TryFind fid
+                            |> Option.map _.Disclosable
+                            |> Option.defaultValue false
+                        | _ -> false
+
+            let asOfTicks = asOf |> Option.map (fun d -> d.ToUniversalTime().Ticks)
+
+            return
+                hits
+                |> List.choose (fun hit ->
+                    if not (hit.Citations |> List.forall citationAdmitted) then
+                        None
+                    elif hit.Citations.IsEmpty then
+                        Some hit
+                    else
+                        let watermarkNotices =
+                            hit.Citations
+                            |> List.choose (fun c ->
+                                match c.Watermark with
+                                | Some w ->
+                                    match currentWatermarks.TryFind w.TableId with
+                                    | Some(curRunId, curRoot) when curRunId <> w.RunId || curRoot <> w.RootHash ->
+                                        Some(
+                                            NarrativeFacts.RestatementNotice.ViewMoved(
+                                                NarrativeFacts.CitationRef.render c.Reference,
+                                                Some(
+                                                    sprintf
+                                                        "table %s moved from run %s to %s"
+                                                        w.TableId
+                                                        w.RunId
+                                                        curRunId
+                                                )
+                                            )
+                                        )
+                                    | _ -> None
+                                | None -> None)
+
+                        let dagNotices =
+                            hit.Citations
+                            |> List.filter (fun c -> c.Watermark.IsNone)
+                            |> List.map _.Reference
+                            |> NarrativeFacts.CitationStaleness.evaluateCitations asOfTicks mergedSnapshot
+
+                        let fallbackPlainNotices =
+                            match inspectedOpt with
+                            | Some _ -> []
+                            | None ->
+                                let nonFactNotices =
+                                    hit.Citations
+                                    |> List.choose (fun c ->
+                                        if c.Watermark.IsSome then
+                                            None
+                                        elif
+                                            CitationDisclosure.verdictFor plainVerdicts c.Reference = CitationVerdict.Superseded
+                                        then
+                                            let rendered = NarrativeFacts.CitationRef.render c.Reference
+
+                                            match c.Reference with
+                                            | NarrativeFacts.CitationRef.Knowledge _ ->
+                                                Some(
+                                                    NarrativeFacts.RestatementNotice.KnowledgeSuperseded(
+                                                        rendered,
+                                                        None
+                                                    )
+                                                )
+                                            | NarrativeFacts.CitationRef.View _
+                                            | NarrativeFacts.CitationRef.Calc _
+                                            | NarrativeFacts.CitationRef.Forecast _ ->
+                                                Some(NarrativeFacts.RestatementNotice.ViewMoved(rendered, None))
+                                            | _ -> None
+                                        else
+                                            None)
+
+                                let unresolvedChainSupersededCount =
+                                    if asOfTicks.IsSome then
+                                        0
+                                    else
+                                        hit.Citations
+                                        |> List.filter (fun c ->
+                                            match c.Reference, c.Fact with
+                                            | NarrativeFacts.CitationRef.Fact fid, CitedFactRow.Present(false, _) ->
+                                                not (mergedSnapshot.Facts.ContainsKey fid)
+                                            | _ -> false)
+                                        |> List.length
+
+                                if unresolvedChainSupersededCount > 0 then
+                                    nonFactNotices
+                                    @ [
+                                        NarrativeFacts.RestatementNotice.FactRestatementWithheld
+                                            unresolvedChainSupersededCount
+                                    ]
+                                else
+                                    nonFactNotices
+
+                        let allNotices =
+                            (dagNotices @ watermarkNotices @ fallbackPlainNotices) |> List.distinct
+
+                        Some {
+                            hit with
+                                Match = RetrievalRestatements.attach allNotices hit.Match
+                        })
         }
 
 /// The edge row a reference is stored as: its kind and its id without the
@@ -326,21 +521,34 @@ type internal Slice = {
     Required: string option
     Collection: string option
     Origins: string array option
+    VersionTable: string option
+    Temporal: RetrievalTemporalBounds
 }
 
 [<RequireQualifiedAccess>]
 module internal Slice =
 
-    let ofFilter (options: KnowledgeStoreOptions) (filter: RetrievalFilter) : Slice = {
-        Scopes = filter.SearchScopes |> List.distinct |> List.map VectorScope.key |> Array.ofList
-        Required =
-            if filter.RequiredMetadata.IsEmpty then
-                None
-            else
-                Some(Metadata.toJson filter.RequiredMetadata)
-        Collection = options.CollectionKey |> Option.bind filter.RequiredMetadata.TryFind
-        Origins = filter.AllowedOrigins |> Option.map (originStamps >> Array.ofList)
-    }
+    let ofTemporalFilter
+        (versionTable: string option)
+        (options: KnowledgeStoreOptions)
+        (temporal: RetrievalTemporalBounds)
+        (filter: RetrievalFilter)
+        : Slice =
+        {
+            Scopes = filter.SearchScopes |> List.distinct |> List.map VectorScope.key |> Array.ofList
+            Required =
+                if filter.RequiredMetadata.IsEmpty then
+                    None
+                else
+                    Some(Metadata.toJson filter.RequiredMetadata)
+            Collection = options.CollectionKey |> Option.bind filter.RequiredMetadata.TryFind
+            Origins = filter.AllowedOrigins |> Option.map (originStamps >> Array.ofList)
+            VersionTable = versionTable
+            Temporal = temporal
+        }
+
+    let ofFilter (options: KnowledgeStoreOptions) (filter: RetrievalFilter) : Slice =
+        ofTemporalFilter None options (RetrievalTemporal.ofFilter filter) filter
 
     let bind (slice: Slice) (cmd: NpgsqlCommand) =
         cmd.Parameters.AddWithValue("scopes", slice.Scopes) |> ignore
@@ -353,6 +561,15 @@ module internal Slice =
 
         slice.Origins
         |> Option.iter (fun o -> cmd.Parameters.AddWithValue("origins", o) |> ignore)
+
+        RetrievalTemporalBounds.asOfTicks slice.Temporal
+        |> Option.iter (fun t -> cmd.Parameters.AddWithValue("as_of", t) |> ignore)
+
+        RetrievalTemporalBounds.validFromTicks slice.Temporal
+        |> Option.iter (fun vf -> cmd.Parameters.AddWithValue("valid_from", vf) |> ignore)
+
+        RetrievalTemporalBounds.validToTicks slice.Temporal
+        |> Option.iter (fun vt -> cmd.Parameters.AddWithValue("valid_to", vt) |> ignore)
 
 /// Every statement the store issues, as a function of the options.
 [<RequireQualifiedAccess>]
@@ -378,6 +595,74 @@ module Sql =
 
         if slice.Origins.IsSome then
             sb.Append(" AND (c.origin IS NULL OR c.origin = ANY(@origins))") |> ignore
+
+        let hasAsOf = slice.Temporal.AsOf.IsSome
+        let hasValidFrom = slice.Temporal.ValidFrom.IsSome
+        let hasValidTo = slice.Temporal.ValidTo.IsSome
+
+        let metadataTemporalPredicate () =
+            let parts = ResizeArray<string>()
+
+            if hasAsOf then
+                parts.Add(
+                    "(NOT (c.metadata ? '_asOfTicks') OR ((c.metadata->>'_asOfTicks')::bigint <= @as_of AND (NOT (c.metadata ? '_supersededAtTicks') OR (c.metadata->>'_supersededAtTicks')::bigint > @as_of)))"
+                )
+            else
+                parts.Add("(NOT (c.metadata ? '_supersededAtTicks'))")
+
+            if hasValidFrom || hasValidTo then
+                parts.Add("((c.metadata ? '_validFromTicks') OR (c.metadata ? '_validToTicks'))")
+
+                if hasValidFrom then
+                    parts.Add(
+                        "(CASE WHEN c.metadata ? '_validToTicks' THEN (c.metadata->>'_validToTicks')::bigint >= @valid_from ELSE (c.metadata->>'_validFromTicks')::bigint >= @valid_from END)"
+                    )
+
+                if hasValidTo then
+                    parts.Add(
+                        "(CASE WHEN c.metadata ? '_validFromTicks' THEN (c.metadata->>'_validFromTicks')::bigint <= @valid_to ELSE (c.metadata->>'_validToTicks')::bigint <= @valid_to END)"
+                    )
+
+            String.Join(" AND ", parts)
+
+        match slice.VersionTable with
+        | Some vt ->
+            let txClause =
+                if hasAsOf then
+                    "v.as_of_ticks <= @as_of AND (v.superseded_at_ticks IS NULL OR v.superseded_at_ticks > @as_of)"
+                else
+                    "v.superseded_at_ticks IS NULL"
+
+            let validClause =
+                let vp = ResizeArray<string>()
+
+                if hasValidFrom || hasValidTo then
+                    vp.Add("(v.valid_from_ticks IS NOT NULL OR v.valid_to_ticks IS NOT NULL)")
+
+                    if hasValidFrom then
+                        vp.Add(
+                            "(CASE WHEN v.valid_to_ticks IS NOT NULL THEN v.valid_to_ticks >= @valid_from ELSE v.valid_from_ticks >= @valid_from END)"
+                        )
+
+                    if hasValidTo then
+                        vp.Add(
+                            "(CASE WHEN v.valid_from_ticks IS NOT NULL THEN v.valid_from_ticks <= @valid_to ELSE v.valid_to_ticks <= @valid_to END)"
+                        )
+
+                if vp.Count = 0 then
+                    ""
+                else
+                    " AND " + String.Join(" AND ", vp)
+
+            let fallbackSql = metadataTemporalPredicate ()
+
+            sb.Append(
+                $" AND (CASE WHEN c.metadata ? '_docVersion' THEN EXISTS (SELECT 1 FROM {vt} v WHERE v.scope = coalesce(c.metadata->>'_kbScope', c.scope) AND v.doc_id = coalesce(c.metadata->>'_docId', c.doc_id) AND v.version = (c.metadata->>'_docVersion')::int AND {txClause}{validClause}) ELSE {fallbackSql} END)"
+            )
+            |> ignore
+        | None when not (RetrievalTemporalBounds.isUnbounded slice.Temporal) ->
+            sb.Append($" AND {metadataTemporalPredicate ()}") |> ignore
+        | None -> ()
 
         sb.ToString()
 
@@ -662,6 +947,16 @@ WHERE scope = @scope AND chunk_id = @chunk_id AND deleted_at IS NOT NULL"""
     let SetIterativeScan =
         "SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)"
 
+    /// Read full bitemporal supersession lineages in `factsTable` for `@fact_ids`
+    /// inside `@fact_scope` so retrieval resolves effective heads at `@as_of`
+    /// in a single indexed SQL query over `(scope, lineage_hash)`.
+    let factLineageForIds (factsTable: string) =
+        $"""SELECT DISTINCT f.fact_id, f.as_of_ticks, f.supersedes, f.magnitude::text, f.disclosure
+FROM {factsTable} cited
+JOIN {factsTable} f ON f.scope = cited.scope AND f.lineage_hash = cited.lineage_hash
+WHERE cited.scope = @fact_scope AND cited.fact_id = ANY(@fact_ids)
+ORDER BY f.as_of_ticks ASC, f.fact_id ASC"""
+
 /// The binary `COPY` row a staged chunk is written as (`Sql.CopyStage`).
 let internal stageRow (storage: EmbeddingStorage) (pos: int) (row: ChunkRow) : CopyField list =
     let text =
@@ -699,6 +994,14 @@ let internal stageRow (storage: EmbeddingStorage) (pos: int) (row: ChunkRow) : C
 /// schema before returning.
 type PostgresKnowledgeChunkStore
     internal (dataSource: NpgsqlDataSource, options: KnowledgeStoreOptions, schema: SchemaState, ownsDataSource: bool) =
+
+    let mutable attachedVersionTable: string option = None
+
+    let validSqlIdentifier (name: string) =
+        not (String.IsNullOrWhiteSpace name)
+        && name.Length <= 63
+        && (Char.IsLetter name[0] || name[0] = '_')
+        && name |> Seq.forall (fun ch -> Char.IsLetterOrDigit ch || ch = '_')
 
     let checkWidth (vector: float32 array) =
         if isNull vector || vector.Length <> options.Dimensions then
@@ -854,23 +1157,32 @@ type PostgresKnowledgeChunkStore
             return! readAll cmd readMatch
         })
 
-    let densePage (filter: RetrievalFilter) (vector: float32 array) (topK: int) = async {
-        checkWidth vector
-        let slice = Slice.ofFilter options filter
+    let densePageTemporal
+        (temporal: RetrievalTemporalBounds)
+        (filter: RetrievalFilter)
+        (vector: float32 array)
+        (topK: int)
+        =
+        async {
+            checkWidth vector
+            let slice = Slice.ofTemporalFilter attachedVersionTable options temporal filter
 
-        if topK <= 0 || slice.Scopes.Length = 0 then
-            return []
-        else
-            let! page = densePageOnce slice vector topK false
-
-            if options.ExactFallbackOnShortPage && page.Length < topK then
-                return! densePageOnce slice vector topK true
+            if topK <= 0 || slice.Scopes.Length = 0 then
+                return []
             else
-                return page
-    }
+                let! page = densePageOnce slice vector topK false
 
-    let sparsePage (filter: RetrievalFilter) (query: string) (topK: int) = async {
-        let slice = Slice.ofFilter options filter
+                if options.ExactFallbackOnShortPage && page.Length < topK then
+                    return! densePageOnce slice vector topK true
+                else
+                    return page
+        }
+
+    let densePage (filter: RetrievalFilter) (vector: float32 array) (topK: int) =
+        densePageTemporal (RetrievalTemporal.ofFilter filter) filter vector topK
+
+    let sparsePageTemporal (temporal: RetrievalTemporalBounds) (filter: RetrievalFilter) (query: string) (topK: int) = async {
+        let slice = Slice.ofTemporalFilter attachedVersionTable options temporal filter
 
         if topK <= 0 || slice.Scopes.Length = 0 || String.IsNullOrWhiteSpace query then
             return []
@@ -883,6 +1195,9 @@ type PostgresKnowledgeChunkStore
                     return! readAll cmd readMatch
                 })
     }
+
+    let sparsePage (filter: RetrievalFilter) (query: string) (topK: int) =
+        sparsePageTemporal (RetrievalTemporal.ofFilter filter) filter query topK
 
     let sorted (matches: VectorMatch list) =
         matches |> List.sortBy (fun m -> -m.Score, m.Scope, m.ChunkId)
@@ -1263,6 +1578,135 @@ type PostgresKnowledgeChunkStore
     /// What schema reconciliation found at construction.
     member _.Schema = schema
 
+    /// Optional `toolup_kb_document_version` table joined in SQL for head and
+    /// historical `AsOf` / valid-time pushdown.
+    member _.VersionTable = attachedVersionTable
+
+    /// Bind a PostgreSQL `toolup_kb_document_version` table name so candidate
+    /// CTEs evaluate `v.as_of_ticks <= @as_of AND (v.superseded_at_ticks IS NULL OR v.superseded_at_ticks > @as_of)`
+    /// (and `v.superseded_at_ticks IS NULL` for head queries) directly in SQL.
+    member _.AttachVersionTable(versionTableName: string) : unit =
+        if not (validSqlIdentifier versionTableName) then
+            invalidArg
+                "versionTableName"
+                (sprintf "[KnowledgeStore] Invalid version table identifier '%s'." versionTableName)
+
+        attachedVersionTable <- Some versionTableName
+
+    /// Resolve a pure `CitationStalenessSnapshot` from the colocated PostgreSQL
+    /// `toolup_facts` table in one batched indexed query over `(scope, lineage_hash)`,
+    /// gating each fact's disclosure through `factDisclosure` (when composed)
+    /// or `readableClassifications`.
+    member _.ResolveFactLineageSnapshot
+        (
+            factScope: string,
+            factIds: string list,
+            principal: string,
+            surface: FactEgressSurface,
+            factDisclosure: (IFactDisclosureGate * ResolvedScope) option,
+            readableClassifications: Set<string>
+        ) : Async<NarrativeFacts.CitationStalenessSnapshot> =
+        async {
+            let distinctIds = factIds |> List.distinct
+
+            match options.FactsTable with
+            | None -> return NarrativeFacts.CitationStaleness.emptySnapshot
+            | Some _ when
+                not schema.FactsJoined
+                || distinctIds.IsEmpty
+                || String.IsNullOrWhiteSpace factScope
+                ->
+                return NarrativeFacts.CitationStaleness.emptySnapshot
+            | Some factsTable ->
+                let! rawRows =
+                    inTransaction true (fun conn tx -> async {
+                        use cmd = command conn tx (Sql.factLineageForIds factsTable)
+                        add cmd "fact_scope" factScope
+                        add cmd "fact_ids" (Array.ofList distinctIds)
+
+                        return!
+                            readAll cmd (fun r ->
+                                let fid = r.GetString 0
+                                let asOfTicks = r.GetInt64 1
+                                let supersedes = if r.IsDBNull 2 then None else Some(r.GetString 2)
+                                let mag = if r.IsDBNull 3 then None else Some(r.GetString 3)
+                                let disc = if r.IsDBNull 4 then None else Some(r.GetString 4)
+                                fid, asOfTicks, supersedes, mag, disc)
+                    })
+
+                if rawRows.IsEmpty then
+                    return NarrativeFacts.CitationStaleness.emptySnapshot
+                else
+                    let allIds = rawRows |> List.map (fun (fid, _, _, _, _) -> fid) |> List.distinct
+
+                    let! gateVerdicts =
+                        match factDisclosure with
+                        | Some(fg, resolvedScope) -> async {
+                            let! map = fg.Check(resolvedScope, principal, surface, allIds)
+                            return Some map
+                          }
+                        | None -> async.Return None
+
+                    let successorMap =
+                        rawRows
+                        |> List.choose (fun (fid, _, supOpt, _, _) -> supOpt |> Option.map (fun pred -> pred, fid))
+                        |> Map.ofList
+
+                    let nodes =
+                        rawRows
+                        |> List.map (fun (fid, asOfTicks, _, mag, discOpt) ->
+                            let disclosable =
+                                match gateVerdicts with
+                                | Some m -> m.TryFind fid = Some FactDisclosable
+                                | None ->
+                                    match discOpt with
+                                    | None -> true
+                                    | Some d -> readableClassifications.Contains d
+
+                            let node: NarrativeFacts.BitemporalFactNode = {
+                                NarrativeFacts.BitemporalFactNode.FactId = fid
+                                AsOfTicks = asOfTicks
+                                SupersededBy = successorMap.TryFind fid
+                                Rendering = mag
+                                Disclosable = disclosable
+                            }
+
+                            fid, node)
+                        |> Map.ofList
+
+                    return {
+                        NarrativeFacts.CitationStaleness.emptySnapshot with
+                            Facts = nodes
+                    }
+        }
+
+    /// Execute `HybridSearch` pushing bitemporal `temporal` (`AsOf` and
+    /// valid-time bounds) directly into SQL candidate selection.
+    member _.HybridSearchTemporal(query: HybridQuery, temporal: RetrievalTemporalBounds) : Async<HybridHit list> = async {
+        checkWidth query.Vector
+
+        let slice =
+            Slice.ofTemporalFilter attachedVersionTable options temporal query.Filter
+
+        if query.TopK <= 0 || slice.Scopes.Length = 0 then
+            return []
+        else
+            let! page = hybridOnce query slice false
+
+            let denseShort =
+                match page with
+                | [] -> true
+                | (_, denseCount) :: _ -> denseCount < poolFor query.TopK
+
+            let! page =
+                if options.ExactFallbackOnShortPage && page.Length < query.TopK && denseShort then
+                    hybridOnce query slice true
+                else
+                    async.Return page
+
+            return page |> List.map fst |> expandAndDeduplicateHybridHits
+    }
+
     /// A cheap reachability round-trip against the chunk table.
     member _.Probe() : Async<unit> = async {
         use cmd = dataSource.CreateCommand($"SELECT 1 FROM {options.ChunkTable} LIMIT 1")
@@ -1516,12 +1960,25 @@ type PostgresKnowledgeChunkStore
 
     interface IFilteredRetrievalStore with
         member _.SearchFiltered filter query topK = async {
+            let temporal = RetrievalTemporal.ofFilter filter
+
             match query with
             | FilteredQuery.Dense vector ->
-                let! page = densePage filter vector topK
+                let! page = densePageTemporal temporal filter vector topK
                 return Some(sorted page)
             | FilteredQuery.Keyword text ->
-                let! page = sparsePage filter text topK
+                let! page = sparsePageTemporal temporal filter text topK
+                return Some(sorted page)
+        }
+
+    interface IBitemporalFilteredRetrievalStore with
+        member _.SearchFilteredTemporal filter temporal query topK = async {
+            match query with
+            | FilteredQuery.Dense vector ->
+                let! page = densePageTemporal temporal filter vector topK
+                return Some(sorted page)
+            | FilteredQuery.Keyword text ->
+                let! page = sparsePageTemporal temporal filter text topK
                 return Some(sorted page)
         }
 

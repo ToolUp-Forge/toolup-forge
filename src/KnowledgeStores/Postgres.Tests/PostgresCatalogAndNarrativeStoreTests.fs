@@ -28,6 +28,7 @@ open ToolUp.Platform.Audit
 open ToolUp.Platform.BlobStorage
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Infra
+open ToolUp.Platform.Infra.IRetrievalPipeline
 open ToolUp.Platform.Infra.IVectorStore
 open ToolUp.Platform.Narrative
 open ToolUp.Platform.VectorKnowledgeTypes
@@ -294,6 +295,198 @@ let private structuralTests =
             Expect.equal indexedCalls 1 "indexed query invoked once"
             Expect.equal listCalls 0 "List never called"
             Expect.equal getCalls 0 "Get never called"
+        }
+
+        testCase "Bitemporal SQL slicePredicate pushes AsOf and valid-time bounds against toolup_kb_document_version"
+        <| fun _ ->
+            let opts = KnowledgeStoreOptions.forDimensions 8
+
+            let filter: RetrievalFilter = {
+                SearchScopes = [ VectorScope.Team "t-1634" ]
+                RequiredMetadata = Map.empty
+                AllowedOrigins = None
+            }
+
+            let defaultSlice =
+                PostgresKnowledgeChunkStore.Slice.ofTemporalFilter
+                    (Some "toolup_kb_document_version")
+                    opts
+                    RetrievalTemporalBounds.current
+                    filter
+
+            let defaultSql = PostgresKnowledgeChunkStore.Sql.slicePredicate defaultSlice
+            Expect.stringContains defaultSql "v.superseded_at_ticks IS NULL" "head query excludes superseded versions"
+
+            let temporalBounds = {
+                AsOf = Some(DateTimeOffset(2026, 7, 10, 0, 0, 0, TimeSpan.Zero))
+                ValidFrom = Some(DateTimeOffset(2026, 4, 1, 0, 0, 0, TimeSpan.Zero))
+                ValidTo = Some(DateTimeOffset(2026, 7, 1, 0, 0, 0, TimeSpan.Zero))
+            }
+
+            let temporalSlice =
+                PostgresKnowledgeChunkStore.Slice.ofTemporalFilter
+                    (Some "toolup_kb_document_version")
+                    opts
+                    temporalBounds
+                    filter
+
+            let temporalSql = PostgresKnowledgeChunkStore.Sql.slicePredicate temporalSlice
+
+            Expect.stringContains
+                temporalSql
+                "v.as_of_ticks <= @as_of AND (v.superseded_at_ticks IS NULL OR v.superseded_at_ticks > @as_of)"
+                "AsOf bitemporal SQL predicate pushed to version table"
+
+            Expect.stringContains temporalSql "@valid_from" "valid_from parameter bound"
+            Expect.stringContains temporalSql "@valid_to" "valid_to parameter bound"
+
+        testCaseAsync
+            "CitationAdmission.admitWithRestatements keeps superseded Facts with head disclosure gating and flags moved table-run watermarks"
+        <| async {
+            let mkHit
+                (id: string)
+                (citations: PostgresKnowledgeChunkStore.ChunkCitation list)
+                : PostgresKnowledgeChunkStore.HybridHit =
+                {
+                    Match = {
+                        Scope = VectorScope.Team "t1"
+                        ChunkId = id
+                        Content = "chunk " + id
+                        Metadata = Map.empty
+                        Score = 0.9
+                    }
+                    DenseRank = Some 1
+                    SparseRank = Some 1
+                    Citations = citations
+                }
+
+            let snapshot: NarrativeFacts.CitationStalenessSnapshot = {
+                Facts =
+                    Map.ofList [
+                        "f1",
+                        {
+                            FactId = "f1"
+                            AsOfTicks = 100L
+                            SupersededBy = Some "f2"
+                            Rendering = Some "1000"
+                            Disclosable = true
+                        }
+                        "f2",
+                        {
+                            FactId = "f2"
+                            AsOfTicks = 200L
+                            SupersededBy = Some "f3"
+                            Rendering = Some "1200"
+                            Disclosable = true
+                        }
+                        "f3",
+                        {
+                            FactId = "f3"
+                            AsOfTicks = 300L
+                            SupersededBy = None
+                            Rendering = Some "9999"
+                            Disclosable = false
+                        }
+                    ]
+                DerivedInputs = Map.empty
+                MovedViews = Map.empty
+                SupersededKnowledge = Map.empty
+            }
+
+            let hitSuperseded =
+                mkHit "c-sup" [
+                    {
+                        Reference = NarrativeFacts.CitationRef.Fact "f1"
+                        Watermark = None
+                        Fact = PostgresKnowledgeChunkStore.CitedFactRow.Present(false, Some "public")
+                    }
+                ]
+
+            let hitWithheldOrigin =
+                mkHit "c-secret" [
+                    {
+                        Reference = NarrativeFacts.CitationRef.Fact "f-denied"
+                        Watermark = None
+                        Fact = PostgresKnowledgeChunkStore.CitedFactRow.Present(true, Some "restricted")
+                    }
+                ]
+
+            let hitWatermarkMoved =
+                mkHit "c-wm" [
+                    {
+                        Reference = NarrativeFacts.CitationRef.View "trade_rev@1.0.0/rev"
+                        Watermark =
+                            Some {
+                                TableId = "tbl-sales"
+                                RunId = "run-1"
+                                RootHash = "root-1"
+                                Classifications = Set.ofList [ "public" ]
+                            }
+                        Fact = PostgresKnowledgeChunkStore.CitedFactRow.NotRead
+                    }
+                ]
+
+            let readable = Set.ofList [ "public" ]
+            let currentWatermarks = Map.ofList [ "tbl-sales", ("run-2", "root-2") ]
+
+            // 1. At AsOf = 150 ticks (before f2 at 200): f1 is NOT stale; restricted chunk dropped; moved watermark flagged.
+            let! at150 =
+                PostgresKnowledgeChunkStore.CitationAdmission.admitWithRestatements
+                    None
+                    "analyst"
+                    FactRetrieval
+                    readable
+                    (Some(DateTimeOffset(150L, TimeSpan.Zero)))
+                    snapshot
+                    currentWatermarks
+                    [ hitSuperseded; hitWithheldOrigin; hitWatermarkMoved ]
+
+            Expect.equal (at150 |> List.map (fun h -> h.Match.ChunkId)) [ "c-sup"; "c-wm" ] "restricted-origin dropped"
+            Expect.isEmpty (RetrievalRestatements.ofMatch at150[0].Match) "not stale at t = 150"
+
+            Expect.equal
+                (RetrievalRestatements.ofMatch at150[1].Match)
+                [
+                    NarrativeFacts.RestatementNotice.ViewMoved(
+                        "view:trade_rev@1.0.0/rev",
+                        Some "table tbl-sales moved from run run-1 to run-2"
+                    )
+                ]
+                "moved table-run watermark emits ViewMoved"
+
+            // 2. At AsOf = 250 ticks (after f2, before withheld f3): discloses f2 rendering!
+            let! at250 =
+                PostgresKnowledgeChunkStore.CitationAdmission.admitWithRestatements
+                    None
+                    "analyst"
+                    FactRetrieval
+                    readable
+                    (Some(DateTimeOffset(250L, TimeSpan.Zero)))
+                    snapshot
+                    Map.empty
+                    [ hitSuperseded ]
+
+            Expect.equal
+                (RetrievalRestatements.ofMatch at250.Head.Match)
+                [ NarrativeFacts.RestatementNotice.FactSuperseded("f1", "f2", Some "1200") ]
+                "at t = 250 effective head f2 is disclosable"
+
+            // 3. At head (AsOf = None, where effective head f3 is withheld): count-only FactRestatementWithheld 1!
+            let! atHead =
+                PostgresKnowledgeChunkStore.CitationAdmission.admitWithRestatements
+                    None
+                    "analyst"
+                    FactRetrieval
+                    readable
+                    None
+                    snapshot
+                    Map.empty
+                    [ hitSuperseded ]
+
+            Expect.equal
+                (RetrievalRestatements.ofMatch atHead.Head.Match)
+                [ NarrativeFacts.RestatementNotice.FactRestatementWithheld 1 ]
+                "withheld head f3 emits count-only FactRestatementWithheld 1 without leaking 9999 or f3"
         }
     ]
 
@@ -1060,6 +1253,332 @@ let private liveTests (connectionString: string) =
                     "other scope catalog preserved"
             finally
                 dropTables ds [ citeTable; chunkTable; verTable; docTable; narTable ]
+        }
+
+        testCaseAsync
+            "Live bitemporal catalog + chunk store AsOf/valid-time SQL pushdown and toolup_facts lineage restatements"
+        <| async {
+            let ds = dataSource.Force()
+            let docTable = uniqueTable "kbb_doc"
+            let verTable = uniqueTable "kbb_ver"
+            let chunkTable = uniqueTable "kbb_chk"
+            let citeTable = uniqueTable "kbb_cit"
+            let factTable = uniqueTable "kbb_fct"
+
+            let catOpts = {
+                PostgresKnowledgeCatalogOptions.defaults with
+                    DocumentTable = docTable
+                    VersionTable = verTable
+            }
+
+            let chunkOpts = {
+                KnowledgeStoreOptions.forDimensions 4 with
+                    ChunkTable = chunkTable
+                    CitationTable = citeTable
+                    FactsTable = Some factTable
+            }
+
+            try
+                for stmt in ToolUp.FactStores.Postgres.Sql.migration factTable do
+                    use cmd = ds.CreateCommand stmt
+                    cmd.ExecuteNonQuery() |> ignore
+
+                for stmt in ToolUp.FactStores.Postgres.Sql.rowColumns factTable do
+                    use cmd = ds.CreateCommand stmt
+                    cmd.ExecuteNonQuery() |> ignore
+
+                do
+                    use idxCmd =
+                        ds.CreateCommand(ToolUp.FactStores.Postgres.Sql.citationIndex factTable)
+
+                    idxCmd.ExecuteNonQuery() |> ignore
+
+                use catStore = PostgresKnowledgeCatalogStore.createWithDataSource ds catOpts
+                use chunkStore = PostgresKnowledgeChunkStore.createWithDataSource ds chunkOpts
+                chunkStore.AttachVersionTable verTable
+
+                let kbScope = "kb-bitemp-" + Guid.NewGuid().ToString("N").Substring(0, 8)
+                let factScope = "team-bitemp-" + Guid.NewGuid().ToString("N").Substring(0, 8)
+                let vecScope = VectorScope.Team factScope
+                let docId = "nar-quarterly"
+
+                let insertFact
+                    (factId: string)
+                    (lineage: string)
+                    (asOfTicks: int64)
+                    (supersedes: string option)
+                    (isHead: bool)
+                    (magnitude: decimal)
+                    (disclosure: string)
+                    =
+                    use cmd =
+                        ds.CreateCommand(
+                            $"""INSERT INTO {factTable} (scope, fact_id, hierarchy, path, metric, period_from_ticks, period_to_ticks, method_identity, lineage_hash, as_of_ticks, as_of, supersedes, is_head, magnitude, payload, disclosure)
+VALUES (@scope, @id, 'segment', ARRAY['north'], 'revenue', 0, 1, 'analyst', @lineage, @as_of_ticks, now(), @supersedes, @head, @mag, '{{}}', @disclosure)"""
+                        )
+
+                    cmd.Parameters.AddWithValue("scope", factScope) |> ignore
+                    cmd.Parameters.AddWithValue("id", factId) |> ignore
+                    cmd.Parameters.AddWithValue("lineage", lineage) |> ignore
+                    cmd.Parameters.AddWithValue("as_of_ticks", asOfTicks) |> ignore
+
+                    let supParam = cmd.Parameters.Add("supersedes", NpgsqlTypes.NpgsqlDbType.Text)
+
+                    supParam.Value <-
+                        match supersedes with
+                        | Some s -> box s
+                        | None -> box DBNull.Value
+
+                    cmd.Parameters.AddWithValue("head", isHead) |> ignore
+                    cmd.Parameters.AddWithValue("mag", magnitude) |> ignore
+                    cmd.Parameters.AddWithValue("disclosure", disclosure) |> ignore
+                    cmd.ExecuteNonQuery() |> ignore
+
+                let q1From = DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)
+                let q1To = DateTimeOffset(2026, 4, 1, 0, 0, 0, TimeSpan.Zero)
+                let q2From = DateTimeOffset(2026, 4, 1, 0, 0, 0, TimeSpan.Zero)
+                let q2To = DateTimeOffset(2026, 7, 1, 0, 0, 0, TimeSpan.Zero)
+
+                let t1 = DateTimeOffset(2026, 4, 5, 0, 0, 0, TimeSpan.Zero)
+                let t2 = DateTimeOffset(2026, 5, 1, 0, 0, 0, TimeSpan.Zero)
+                let t3 = DateTimeOffset(2026, 7, 5, 0, 0, 0, TimeSpan.Zero)
+                let t4 = DateTimeOffset(2026, 8, 1, 0, 0, 0, TimeSpan.Zero)
+
+                // Lineage: f1 (t1, public, 1000) -> f2 (t2, public, 1250) -> f3 (t4, internal, 9999).
+                insertFact "f1" "lin-rev" t1.UtcTicks None false 1000m "public"
+                insertFact "f2" "lin-rev" t2.UtcTicks (Some "f1") false 1250m "public"
+                insertFact "f3" "lin-rev" t4.UtcTicks (Some "f2") true 9999m "internal"
+
+                // Record v1 [t1, t3) valid Q1 and v2 [t3, None) valid Q2 in PostgresKnowledgeCatalogStore.
+                let mkVer ver uploadedAt supAt = {
+                    DocumentId = docId
+                    Version = ver
+                    FileName = "Quarterly.md"
+                    FileType = "md"
+                    SizeBytes = 128L
+                    ChunkCount = 1
+                    ContentHash = Some(sprintf "sha-v%d" ver)
+                    UploadedAt = uploadedAt
+                    UploadedBy = "analyst"
+                    OriginalBlobName = sprintf "knowledge/%s/versions/%d/Quarterly.md" docId ver
+                    SupersededAt = supAt
+                }
+
+                do!
+                    (catStore :> IKnowledgeCatalogStore)
+                        .AppendVersion(
+                            kbScope,
+                            mkVer 1 t1 (Some t3),
+                            Some {
+                                AsOf = t1
+                                ValidFrom = Some q1From
+                                ValidTo = Some q1To
+                                SupersededAt = Some t3
+                            }
+                        )
+
+                do!
+                    (catStore :> IKnowledgeCatalogStore)
+                        .AppendVersion(
+                            kbScope,
+                            mkVer 2 t3 None,
+                            Some {
+                                AsOf = t3
+                                ValidFrom = Some q2From
+                                ValidTo = Some q2To
+                                SupersededAt = None
+                            }
+                        )
+
+                let! temporalList = catStore.ListTemporalVersions(kbScope, docId)
+
+                Expect.equal
+                    (temporalList |> List.map (fun x -> x.Version.Version))
+                    [ 1; 2 ]
+                    "two temporal versions stored"
+
+                Expect.equal temporalList[0].Temporal.SupersededAt (Some t3) "v1 SupersededAt = t3"
+                Expect.isNone temporalList[1].Temporal.SupersededAt "v2 is head"
+
+                let v1ChunkId = sprintf "%s:v:1:chunk:0" docId
+                let v2ChunkId = sprintf "%s:v:2:chunk:0" docId
+
+                let v1Meta =
+                    Map.ofList [ ChunkMetadata.FactRefsKey, "f1" ]
+                    |> NarrativeFacts.NarrativeTemporal.stampVersionMetadata
+                        kbScope
+                        docId
+                        1
+                        t1
+                        (Some q1From)
+                        (Some q1To)
+                        (Some t3)
+
+                let v2Meta =
+                    Map.ofList [ ChunkMetadata.FactRefsKey, "f2" ]
+                    |> NarrativeFacts.NarrativeTemporal.stampVersionMetadata
+                        kbScope
+                        docId
+                        2
+                        t3
+                        (Some q2From)
+                        (Some q2To)
+                        None
+
+                do!
+                    (chunkStore :> IVectorStore).Upsert vecScope v1ChunkId (unitVector 4 0) {
+                        Content = "Q1 regional review prose"
+                        Metadata = v1Meta
+                    }
+
+                do!
+                    (chunkStore :> IVectorStore).Upsert vecScope v2ChunkId (unitVector 4 0) {
+                        Content = "Q2 regional review prose"
+                        Metadata = v2Meta
+                    }
+
+                do! chunkStore.WriteCitations(vecScope, v1ChunkId, [ NarrativeFacts.CitationRef.Fact "f1", None ])
+                do! chunkStore.WriteCitations(vecScope, v2ChunkId, [ NarrativeFacts.CitationRef.Fact "f2", None ])
+
+                let filter: RetrievalFilter = {
+                    SearchScopes = [ vecScope ]
+                    RequiredMetadata = Map.empty
+                    AllowedOrigins = None
+                }
+
+                let bitemporalStore = chunkStore :> IBitemporalFilteredRetrievalStore
+                let qVec = FilteredQuery.Dense(unitVector 4 0)
+
+                // 1. Head query (AsOf = None): SQL pushdown returns ONLY v2.
+                let! headDense = bitemporalStore.SearchFilteredTemporal filter RetrievalTemporalBounds.current qVec 10
+                Expect.equal (headDense.Value |> List.map _.ChunkId) [ v2ChunkId ] "head SQL pushdown returns only v2"
+
+                // 2. Historical AsOf = t1 + 1 day: SQL pushdown returns ONLY v1.
+                let boundsAtT1 = {
+                    RetrievalTemporalBounds.current with
+                        AsOf = Some(t1.AddDays 1.0)
+                }
+
+                let! atT1Dense = bitemporalStore.SearchFilteredTemporal filter boundsAtT1 qVec 10
+                Expect.equal (atT1Dense.Value |> List.map _.ChunkId) [ v1ChunkId ] "AsOf = t1 + 1d returns only v1"
+
+                // 3. Valid-time SQL pushdown: Q1 valid window matches v1 at t1 + 1d; Q2 valid window excludes v1 at t1 + 1d.
+                let! q2AtT1 =
+                    bitemporalStore.SearchFilteredTemporal
+                        filter
+                        {
+                            AsOf = Some(t1.AddDays 1.0)
+                            ValidFrom = Some(DateTimeOffset(2026, 5, 1, 0, 0, 0, TimeSpan.Zero))
+                            ValidTo = Some(DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero))
+                        }
+                        qVec
+                        10
+
+                Expect.isEmpty q2AtT1.Value "SQL valid-time pushdown excludes Q1 v1 for May-Jun query"
+
+                // 4. HybridSearchTemporal + ResolveFactLineageSnapshot + CitationAdmission.admitWithRestatements:
+                let mkHybridQuery () : PostgresKnowledgeChunkStore.HybridQuery = {
+                    Filter = filter
+                    Vector = unitVector 4 0
+                    Text = "regional review"
+                    TopK = 10
+                    FactScope = Some factScope
+                }
+
+                let readablePublic = Set.ofList [ "public" ]
+
+                // 4a. At t1 + 1d (before f2 at t2): v1 returned, f1 NOT yet superseded -> zero notices!
+                let! hitsAtT1 = chunkStore.HybridSearchTemporal(mkHybridQuery (), boundsAtT1)
+
+                let! snapAtT1 =
+                    chunkStore.ResolveFactLineageSnapshot(
+                        factScope,
+                        [ "f1" ],
+                        "analyst",
+                        FactRetrieval,
+                        None,
+                        readablePublic
+                    )
+
+                let! admittedAtT1 =
+                    PostgresKnowledgeChunkStore.CitationAdmission.admitWithRestatements
+                        None
+                        "analyst"
+                        FactRetrieval
+                        readablePublic
+                        boundsAtT1.AsOf
+                        snapAtT1
+                        Map.empty
+                        hitsAtT1
+
+                Expect.equal
+                    (admittedAtT1 |> List.map (fun h -> h.Match.ChunkId))
+                    [ v1ChunkId ]
+                    "v1 admitted at t1 + 1d"
+
+                Expect.isEmpty (RetrievalRestatements.ofMatch admittedAtT1.Head.Match) "f1 not stale at t1 + 1d"
+
+                // 4b. At t2 + 1d (f2 superseded f1, before v2 at t3 and before internal f3 at t4): v1 carries FactSuperseded(f1, f2, 1250)!
+                let boundsAtT2 = {
+                    RetrievalTemporalBounds.current with
+                        AsOf = Some(t2.AddDays 1.0)
+                }
+
+                let! hitsAtT2 = chunkStore.HybridSearchTemporal(mkHybridQuery (), boundsAtT2)
+
+                let! admittedAtT2 =
+                    PostgresKnowledgeChunkStore.CitationAdmission.admitWithRestatements
+                        None
+                        "analyst"
+                        FactRetrieval
+                        readablePublic
+                        boundsAtT2.AsOf
+                        snapAtT1
+                        Map.empty
+                        hitsAtT2
+
+                Expect.equal
+                    (admittedAtT2 |> List.map (fun h -> h.Match.ChunkId))
+                    [ v1ChunkId ]
+                    "v1 still head narrative at t2 + 1d"
+
+                Expect.equal
+                    (RetrievalRestatements.ofMatch admittedAtT2.Head.Match)
+                    [ NarrativeFacts.RestatementNotice.FactSuperseded("f1", "f2", Some "1250") ]
+                    "SQL lineage snapshot resolves f2 at t2 + 1d"
+
+                // 4c. At current head (after internal f3 superseded f2 at t4): v2 kept, count-only FactRestatementWithheld 1!
+                let! hitsAtHead = chunkStore.HybridSearchTemporal(mkHybridQuery (), RetrievalTemporalBounds.current)
+
+                let! snapAtHead =
+                    chunkStore.ResolveFactLineageSnapshot(
+                        factScope,
+                        [ "f2" ],
+                        "analyst",
+                        FactRetrieval,
+                        None,
+                        readablePublic
+                    )
+
+                let! admittedAtHead =
+                    PostgresKnowledgeChunkStore.CitationAdmission.admitWithRestatements
+                        None
+                        "analyst"
+                        FactRetrieval
+                        readablePublic
+                        None
+                        snapAtHead
+                        Map.empty
+                        hitsAtHead
+
+                Expect.equal (admittedAtHead |> List.map (fun h -> h.Match.ChunkId)) [ v2ChunkId ] "v2 admitted at head"
+
+                Expect.equal
+                    (RetrievalRestatements.ofMatch admittedAtHead.Head.Match)
+                    [ NarrativeFacts.RestatementNotice.FactRestatementWithheld 1 ]
+                    "internal f3 head emits count-only FactRestatementWithheld 1"
+            finally
+                dropTables ds [ citeTable; chunkTable; verTable; docTable; factTable + "_taint"; factTable ]
         }
     ]
 
