@@ -1655,6 +1655,122 @@
         "document": "proofs/README.md"
       },
       "reason": "not covered: chunker_terminates_and_slices_exact proves termination, bounds, exact UTF-16 slicing, and monotone span ordering for every count_tokens: string -> nat; deployments requiring exact BPE token budgets supply a real tokeniser via ChunkingConfig.Counter"
+    },
+    {
+      "id": "transitive-staleness-iff-transitive-superseder",
+      "level": "proved",
+      "claim": "For any optional transaction-time cutoff as_of_ticks, any seven-kind citation_staleness_snapshot (Fact, Calc, Forecast, ModelledFact, View, Knowledge, Session), any citation_ref list, and any 18-element / 8-span narrative_document, is_stale_at returns true (and evaluate_citations / evaluate_document emit a non-empty restatement_notice list) if and only if at least one cited reference either reaches (directly or via DerivedInputs across Calc, Forecast, ModelledFact, View, or Session) a Fact node actively superseded at or before as_of_ticks, cites a Calc / Forecast / ModelledFact / View / Session source in MovedViews with MovedAtTicks <= cutoff, or cites a Knowledge source in SupersededKnowledge with MovedAtTicks <= cutoff. Furthermore, every RNFactSuperseded notice names an actively reachable cycle-stopped terminal head with Disclosable == true (effective_head_is_active_reachable_terminal), restatement edges strictly after as_of_ticks are invisible (future_restatement_replay_invariant), withheld terminal heads (Disclosable == false) contribute solely to RNFactRestatementWithheld count without leaking their Rendering (withheld_head_noninterference), and Defect F1 omitted-Component traversal is constructively refuted by omitted_component_misses_staleness_witness.",
+      "evidence": {
+        "theorem": "staleness_iff_transitive_superseder",
+        "model": "proofs/TransitiveStaleness.fst",
+        "prover": "proofs/fstar-pin.json",
+        "supporting": [
+          "effective_head_is_active_reachable_terminal",
+          "future_restatement_edge_invisible_at_cutoff",
+          "future_restatement_replay_invariant",
+          "withheld_head_noninterference",
+          "omitted_component_misses_staleness_witness",
+          "citation_ref_parse_render_roundtrip"
+        ],
+        "headroom": "staleness_iff_transitive_superseder goal 2 used 0.200/60 rlimit (0.33%, 300x headroom, 0.08s); slowest query across all 3,537 goal checks in TransitiveStaleness.fst under --quake 3: redact_component_properties goal 33 used 0.917/60 rlimit (1.53%, 65.4x headroom, 0.45s)",
+        "premise": "pure over any citation_staleness_snapshot (facts, seven-kind derived_inputs, moved_views, superseded_knowledge), optional as_of_ticks cutoff, and citation_ref list or narrative_document"
+      }
+    },
+    {
+      "id": "transitive-staleness-redaction-complete-and-shape-preserving",
+      "level": "proved",
+      "claim": "For any denied policy map and any narrative_document spanning all 18 NarrativeElement constructors (including recursively nested Card, Accordion, Tabs, and Component factRefs) and all 8 InlineSpan constructors (including nested Link -> Metric), redact_denied_facts leaves zero denied references in unmasked_refs_in_document, component_refs_in_document, or extract_active_citations, preserves all non-denied Component factRefs bindings in exact order (component_references_join_roundtrip), masks every denied InlineSpan.Metric value to [not disclosable under policy <ref>] while preserving its label and opaque Some r reference ID, preserves document metadata, sections, containers, media leaves, and non-binding Component props verbatim (same_doc_shape == true), acts as the exact identity when zero cited references are denied, and is strictly idempotent on a second pass. Defect F1 omitted-Component redaction is constructively refuted by omitted_component_leaks_denied_binding_witness.",
+      "evidence": {
+        "theorem": "redaction_complete_and_shape_preserving",
+        "model": "proofs/TransitiveStaleness.fst",
+        "prover": "proofs/fstar-pin.json",
+        "supporting": [
+          "component_references_join_roundtrip",
+          "citation_ref_parse_render_roundtrip",
+          "omitted_component_leaks_denied_binding_witness",
+          "redact_sections_properties",
+          "redact_element_properties",
+          "redact_component_properties"
+        ],
+        "headroom": "redaction_complete_and_shape_preserving goal 19 used 0.019/60 rlimit (0.03%, 3158x headroom, 0.01s) and redact_component_properties goal 33 used 0.917/60 rlimit (1.53%, 65.4x headroom, 0.45s) under --quake 3"
+      }
+    },
+    {
+      "id": "transitive-staleness-agrees-with-shipped-code",
+      "level": "tested",
+      "claim": "The committed TransitiveStaleness Custard oracle and shipped production implementations (NarrativeFacts.componentReferences, NarrativeFacts.CitationRef.tryParse / render, NarrativeFacts.factRefs, NarrativeFacts.redactDeniedFacts, NarrativeFacts.CitationStaleness, NarrativeSupersession.restatementsIn, and TransitiveStalenessKernel / TransitiveStalenessBridge) agree across all 65,536 UTF-16 BMP code units for whitespace and component delimiter classification, 280+ seven-kind CitationRef parse/render and componentReferences inputs, 320+ deeply nested 18-element and 8-span NarrativeDocument trees under empty, disjoint, partial, multi-policy, and total denial maps (including zero-denied identity and second-pass idempotence), 180+ seven-kind bitemporal DAG snapshots (covering multi-hop restatement chains, historical AsOf cutoffs, future restatement replay invariance, cycles, self-loops, dangling edges, map-key vs FactId mismatch normalisation, and withheld-head secret-rendering noninterference), and 42 async IBitemporalCitationInspector x withheld-set x AsOf runs.",
+      "evidence": {
+        "family": "TransitiveStaleness - the proved transitive staleness and redaction model as oracle",
+        "host": "src/ToolUp.Platform.Tests/InProcess/TransitiveStalenessDifferentialTests.fs",
+        "cases": [
+          "utf-16 whitespace and component separator predicates and seven-kind CitationRef parse/render agree with the Custard oracle across all 65536 BMP code units",
+          "factRefs extraction and shape-preserving redactDeniedFacts agree with the Custard oracle over 320+ nested 18-element and 8-span NarrativeDocument trees",
+          "seven-kind CitationStaleness DAG evaluation, bitemporal AsOf cutoffs, cycles, and withheld heads agree with the Custard oracle over 180+ adversarial snapshots",
+          "NarrativeSupersession.restatementsIn with IBitemporalCitationInspector agrees with the Custard oracle across withheld sets, AsOf timestamps, and all seven citation kinds"
+        ],
+        "runner": "proofs/check.ps1 step 7, which reads this family's case names from this registry and fails by name on one that stops running"
+      }
+    },
+    {
+      "id": "transitive-staleness-committed-extraction-is-what-the-prover-produced",
+      "level": "tested",
+      "claim": "The committed TransitiveStaleness Custard oracle is byte-identical to a fresh Custard F# extraction from the checked TransitiveStaleness.fst module with FS0025 enforced as a compiler error.",
+      "evidence": {
+        "family": "proofs/check.ps1",
+        "runner": "proofs/check.ps1 step 5",
+        "artifact": "proofs/oracle/custard/TransitiveStaleness.fs"
+      }
+    },
+    {
+      "id": "transitive-staleness-differentials-catch-defect-f1-mutants",
+      "level": "tested",
+      "claim": "Two committed Defect F1 go-red mutants pin that omitting NarrativeElement.Component traversal fails both differentials: (1) an omitted-Component staleness evaluator falsely reports a document fresh when a chart Component nested inside Card -> Accordion -> Tabs cites superseded direct and ModelledFact inputs, and is caught by the Custard staleness differential; and (2) an omitted-Component redactor masks inline Metric values yet leaves denied direct and Session bindings intact inside nested Component factRefs, and is caught by the Custard redaction differential.",
+      "evidence": {
+        "family": "TransitiveStaleness - the proved transitive staleness and redaction model as oracle",
+        "host": "src/ToolUp.Platform.Tests/InProcess/TransitiveStalenessDifferentialTests.fs",
+        "cases": [
+          "go-red mutant 1: Defect F1 staleness evaluator omitting Component traversal misses nested chart supersession and is caught by the Custard staleness differential",
+          "go-red mutant 2: Defect F1 redactor omitting Component traversal leaks denied factRefs bindings inside nested containers and is caught by the Custard redaction differential"
+        ],
+        "runner": "proofs/check.ps1 step 7, which reads this family's case names from this registry and fails by name on one that stops running"
+      }
+    },
+    {
+      "id": "transitive-staleness-bridge-and-tick-width-hand-written",
+      "level": "assumed",
+      "claim": "The value bridge in TransitiveStalenessDifferentialTests.fs mapping production NarrativeDocument, CitationRef, CitationStalenessSnapshot, and RestatementNotice values to and from Custard's extracted records and unions is hand-written, IBitemporalCitationInspector implementations assemble CitationStalenessSnapshot faithfully from underlying fact, derived-computation, and knowledge stores, and runtime DateTimeOffset.UtcTicks values sit within signed 64-bit int64 range while the F* model uses unbounded int.",
+      "evidence": {
+        "assumption": "the differential host's hand-written AST and snapshot bridge maps each production value to the Custard value it denotes, IBitemporalCitationInspector implementations populate CitationStalenessSnapshot faithfully from store state, and runtime UTC tick timestamps fit within signed int64",
+        "source": "src/ToolUp.Platform.Core/Shared/NarrativeFacts.fs; src/ToolUp.Platform.Server/Server/NarrativeSupersession.fs"
+      },
+      "mitigation": "TransitiveStalenessBridge compares both public NarrativeFacts / NarrativeSupersession functions and internal TransitiveStalenessKernel directly against Custard with bidirectional AST round-trip assertions, DateTimeOffset.UtcTicks is bounded to [0, 3155378975999999999] well within int64, and two committed Defect F1 go-red mutants verify that omitted-Component divergences fail both staleness and redaction comparisons"
+    },
+    {
+      "id": "transitive-staleness-prose-rewriting-not-covered",
+      "level": "policy",
+      "claim": "Rewriting or scrubbing free-text natural-language numbers embedded directly inside InlineSpan.Text, Emphasis, Strong, Code, or CodeBlock prose strings is not covered by TransitiveStaleness.fst.",
+      "evidence": {
+        "document": "proofs/README.md"
+      },
+      "reason": "not covered: redactDeniedFacts masks structured InlineSpan.Metric values and filters Component factRefs bindings; free-text prose figures are governed by commit-time authorship validation (NarrativeFacts.validate) and retrieval-time chunk suppression rather than post-hoc prose rewriting"
+    },
+    {
+      "id": "transitive-staleness-unstructured-component-props-not-covered",
+      "level": "policy",
+      "claim": "Arbitrary unparsed numbers or custom property keys outside NarrativeFacts.FactRefsProp (factRefs) and WithheldProp (withheld) on NarrativeElement.Component are not covered by TransitiveStaleness.fst.",
+      "evidence": {
+        "document": "proofs/README.md"
+      },
+      "reason": "not covered: Component is the sanctioned Fable-safe string-map extension seam, and NarrativeFacts binds citations on Component exclusively through FactRefsProp and records redactions on WithheldProp while preserving non-binding presentation properties verbatim"
+    },
+    {
+      "id": "transitive-staleness-external-store-io-not-covered",
+      "level": "policy",
+      "claim": "Database SQL queries, blob-storage reads, and network transport executed by IBitemporalCitationInspector or IFactLineageHeads implementations before constructing a CitationStalenessSnapshot are not covered by TransitiveStaleness.fst.",
+      "evidence": {
+        "document": "proofs/README.md"
+      },
+      "reason": "not covered: TransitiveStaleness.fst proves pure seven-kind DAG staleness evaluation and 18-element selective redaction over an assembled CitationStalenessSnapshot and denied policy map; store I/O and persistence adapters are verified by the bitemporal retrieval and store contract test packs"
     }
   ]
 }

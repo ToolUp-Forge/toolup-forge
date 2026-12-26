@@ -3,8 +3,8 @@
 .SYNOPSIS
     The whole proof leg for every model under proofs/ — the remoting
     decoder algebra, the disclosure fold, the tool gate, the model-input
-    admissibility, the taint flow, the retrieval algebra and the citation
-    integrity.
+    admissibility, the taint flow, the retrieval algebra, the citation
+    integrity and the transitive staleness and selective redaction.
 
 .DESCRIPTION
     Self-contained and runnable from the repository root:
@@ -13,7 +13,7 @@
 
     Seven steps, in this order, each refusing rather than warning. Step 2
     runs once PER MODULE in `$modules` below; steps 3–5 run once over the
-    WHOLE PROGRAM the seven modules form; step 6 builds the projects every
+    WHOLE PROGRAM the eight modules form; step 6 builds the projects every
     extraction compiles into; step 7 runs the differential hosts.
 
       1. Resolve the pinned F* release named in `fstar-pin.json` — an
@@ -24,7 +24,7 @@
       2. CHECK each module on it, with `--report_assumes error` so an
          `assume` or an `admit` fails the leg rather than quietly
          weakening a theorem.
-      3. EXTRACT the seven modules to F# in ONE run of Custard's F#
+      3. EXTRACT the eight modules to F# in ONE run of Custard's F#
          backend (`--codegen FSharp --custard_split`), from
          the cache step 2 populated. Custard is a whole-program
          compiler: every module is a root (`--custard_entry_module`),
@@ -43,10 +43,10 @@
          a committed extraction with an incomplete match fails the build
          by name rather than compiling with the check off.
       5. BYTE-DIFF every generated file against its committed copy under
-         `oracle/custard/` — the seven modules, the support library and
+         `oracle/custard/` — the eight modules, the support library and
          the project. A file on one side with no
          counterpart on the other fails too: a model that came to reach
-         a ulib definition would make Custard write a tenth module, and
+         a ulib definition would make Custard write an eleventh module, and
          a byte-diff over a fixed list would not see it. This is the
          step that makes the committed files trustworthy: the repository
          builds and tests against copies, and this says the copies are
@@ -177,6 +177,12 @@ $modules = @(
         Source       = "CitationIntegrity.fst"
         HostList     = "ToolUp.Platform.Tests.CitationIntegrity - the proved citation integrity model as oracle"
         HostSubject  = "adversarial span, normaliser and hash-pinned knowledge cases plus go-red mutants"
+    }
+    @{
+        Name         = "TransitiveStaleness"
+        Source       = "TransitiveStaleness.fst"
+        HostList     = "ToolUp.Platform.Tests.TransitiveStaleness - the proved transitive staleness and redaction model as oracle"
+        HostSubject  = "nested NarrativeDocument trees, seven-kind bitemporal CitationRef DAGs, and Defect F1 omitted-Component mutants"
     }
 )
 
