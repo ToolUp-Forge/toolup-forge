@@ -144,9 +144,9 @@ module ChunkingConfig =
 //     from. The span's `Text` is always the true source slice — that is
 //     what a highlight has to line up with.
 //   * **A span is optional, and its absence preserves chunk-granular
-//     citations exactly (GP 11).** A producer that does not know its offsets emits
+//     citations exactly.** A producer that does not know its offsets emits
 //     `Span = None`, the metadata key is never stamped, and the citation
-//     stays chunk-granular. Nothing is guessed to fill the gap (GP 9).
+//     stays chunk-granular. Nothing is guessed to fill the gap.
 //
 // The `*WithSpans` functions are the implementations; the original
 // `splitByTokens` / `chunkSpreadsheet` remain as text-only projections of
@@ -166,18 +166,21 @@ module ChunkPiece =
 
 /// Tighten a `[s, e)` slice of `text` past leading / trailing whitespace,
 /// returning the narrowed bounds — the offset-preserving equivalent of
-/// `String.Trim()`. `None` when the slice is entirely whitespace.
+/// `String.Trim()`. `None` when the slice is out of bounds or entirely whitespace.
 let private tightenBounds (text: string) (s: int) (e: int) : (int * int) option =
-    let mutable a = s
-    let mutable b = e
+    if isNull text || s < 0 || e <= s || e > text.Length then
+        None
+    else
+        let mutable a = s
+        let mutable b = e
 
-    while a < b && Char.IsWhiteSpace text[a] do
-        a <- a + 1
+        while a < b && Char.IsWhiteSpace text[a] do
+            a <- a + 1
 
-    while b > a && Char.IsWhiteSpace text[b - 1] do
-        b <- b - 1
+        while b > a && Char.IsWhiteSpace text[b - 1] do
+            b <- b - 1
 
-    if a < b then Some(a, b) else None
+        if a < b then Some(a, b) else None
 
 /// Offset-preserving equivalent of
 /// `slice.Split(separators, StringSplitOptions.RemoveEmptyEntries)` over
@@ -189,59 +192,302 @@ let private wordsWithOffsets
     (fromIdx: int)
     (untilIdx: int)
     : (string * int * int) list =
-    let out = ResizeArray<string * int * int>()
-    let mutable i = fromIdx
+    if isNull text || fromIdx < 0 || untilIdx <= fromIdx || untilIdx > text.Length then
+        []
+    else
+        let out = ResizeArray<string * int * int>()
+        let mutable i = fromIdx
 
-    while i < untilIdx do
-        if Array.contains text[i] separators then
-            i <- i + 1
+        while i < untilIdx do
+            if Array.contains text[i] separators then
+                i <- i + 1
+            else
+                let start = i
+
+                while i < untilIdx && not (Array.contains text[i] separators) do
+                    i <- i + 1
+
+                out.Add(text.Substring(start, i - start), start, i)
+
+        List.ofSeq out
+
+// ─── Pure span-slicing and windowing kernel ───────────────────────
+
+module internal ChunkingKernel =
+    type PureChunkingConfig = {
+        MaxTokens: int
+        OverlapTokens: int
+        MinTokens: int
+    }
+
+    type TextUnit = { Text: string; Start: int; End: int }
+
+    type OverlapSeed = { Units: TextUnit list; Tokens: int }
+
+    let validConfig (cfg: PureChunkingConfig) : bool =
+        1 <= cfg.MinTokens
+        && cfg.MinTokens <= cfg.MaxTokens
+        && 0 <= cfg.OverlapTokens
+        && cfg.OverlapTokens < cfg.MaxTokens
+
+    /// Exact `.NET` `System.Char.IsWhiteSpace` predicate across all 65,536
+    /// UTF-16 code units (the 25 Unicode whitespace code points in BMP).
+    let isWs (c: char) : bool =
+        let n = int c
+
+        (n >= 9 && n <= 13)
+        || n = 32
+        || n = 133
+        || n = 160
+        || n = 5760
+        || (n >= 8192 && n <= 8202)
+        || n = 8232
+        || n = 8233
+        || n = 8239
+        || n = 8287
+        || n = 12288
+
+    let isNullOrWhiteSpace (text: string) : bool =
+        if isNull text then
+            true
         else
-            let start = i
+            let mutable i = 0
+            let mutable allWs = true
 
-            while i < untilIdx && not (Array.contains text[i] separators) do
+            while i < text.Length && allWs do
+                if not (isWs text[i]) then
+                    allWs <- false
+
                 i <- i + 1
 
-            out.Add(text.Substring(start, i - start), start, i)
+            allWs
 
-    List.ofSeq out
+    let tightenBounds (text: string) (s: int) (e: int) : (int * int) option =
+        if isNull text || s < 0 || e <= s || e > text.Length then
+            None
+        else
+            let mutable a = s
+            let mutable b = e
+
+            while a < b && isWs text[a] do
+                a <- a + 1
+
+            while b > a && isWs text[b - 1] do
+                b <- b - 1
+
+            if a < b then Some(a, b) else None
+
+    let trimWs (text: string) : string =
+        if isNull text then
+            ""
+        else
+            match tightenBounds text 0 text.Length with
+            | None -> ""
+            | Some(s, e) -> text.Substring(s, e - s)
+
+    let private isWordSep (c: char) : bool =
+        c = ' ' || c = '\t' || c = '\r' || c = '\n'
+
+    let wordsWithOffsets (text: string) (fromIdx: int) (untilIdx: int) : TextUnit list =
+        if isNull text || fromIdx < 0 || untilIdx <= fromIdx || untilIdx > text.Length then
+            []
+        else
+            let out = ResizeArray<TextUnit>()
+            let mutable i = fromIdx
+
+            while i < untilIdx do
+                if isWordSep text[i] then
+                    i <- i + 1
+                else
+                    let start = i
+
+                    while i < untilIdx && not (isWordSep text[i]) do
+                        i <- i + 1
+
+                    out.Add {
+                        Text = text.Substring(start, i - start)
+                        Start = start
+                        End = i
+                    }
+
+            List.ofSeq out
+
+    let private isSentTerm (c: char) : bool = c = '.' || c = '!' || c = '?'
+
+    let private isSentStarter (c: char) : bool =
+        let n = int c
+        (n >= 65 && n <= 90) || c = '"' || c = '\'' || c = '(' || c = '['
+
+    /// Character-level equivalent of `(?<=[.!?])\s+(?=[A-Z"'\(\[])`, returning
+    /// trimmed `[Start, End)` sentence units in source order.
+    let splitSentencesWithOffsets (text: string) : TextUnit list =
+        if isNullOrWhiteSpace text then
+            []
+        else
+            let len = text.Length
+            let gaps = ResizeArray<int * int>()
+            let mutable idx = 0
+            let mutable prevTerm = false
+            let mutable cursor = 0
+
+            while idx < len do
+                let c = text[idx]
+
+                if prevTerm && isWs c then
+                    let gapEnd = idx
+                    idx <- idx + 1
+
+                    while idx < len && isWs text[idx] do
+                        idx <- idx + 1
+
+                    if idx < len && isSentStarter text[idx] then
+                        gaps.Add(cursor, gapEnd)
+                        cursor <- idx
+
+                    prevTerm <- false
+                else
+                    prevTerm <- isSentTerm c
+                    idx <- idx + 1
+
+            gaps.Add(cursor, len)
+
+            gaps
+            |> Seq.choose (fun (s, e) -> if e <= s || e > len then None else tightenBounds text s e)
+            |> Seq.map (fun (s, e) -> {
+                Text = text.Substring(s, e - s)
+                Start = s
+                End = e
+            })
+            |> List.ofSeq
+
+    /// Pre-expand any unit exceeding `maxTokens` into whitespace-delimited words
+    /// so overlap windowing always operates over contiguous source-ordered units.
+    let rec expandOversizedUnits
+        (maxTokens: int)
+        (countTokens: string -> int)
+        (text: string)
+        (units: TextUnit list)
+        : TextUnit list =
+        match units with
+        | [] -> []
+        | u :: rest ->
+            if countTokens u.Text > maxTokens then
+                let ws = wordsWithOffsets text u.Start u.End
+                let pieces = if ws.IsEmpty then [ u ] else ws
+                pieces @ expandOversizedUnits maxTokens countTokens text rest
+            else
+                u :: expandOversizedUnits maxTokens countTokens text rest
+
+    let pieceOfNonemptyUnits (text: string) (u0: TextUnit) (rest: TextUnit list) : ChunkPiece =
+        let all = u0 :: rest
+
+        let s =
+            (u0.Start, rest)
+            ||> List.fold (fun cur u -> if u.Start < cur then u.Start else cur)
+
+        let e =
+            (u0.End, rest) ||> List.fold (fun cur u -> if u.End > cur then u.End else cur)
+
+        let body = all |> List.map _.Text |> String.concat " " |> trimWs
+
+        {
+            Text = body
+            Span = SourceSpan.create text s e
+        }
+
+    let rec collectSeedRev
+        (overlapBudget: int)
+        (countTokens: string -> int)
+        (revCur: TextUnit list)
+        (acc: TextUnit list)
+        (accTokens: int)
+        : OverlapSeed =
+        if accTokens >= overlapBudget then
+            { Units = acc; Tokens = accTokens }
+        else
+            match revCur with
+            | [] -> { Units = acc; Tokens = accTokens }
+            | u :: rest -> collectSeedRev overlapBudget countTokens rest (u :: acc) (accTokens + countTokens u.Text)
+
+    let rec packUnitsLoop
+        (cfg: PureChunkingConfig)
+        (countTokens: string -> int)
+        (text: string)
+        (cur: TextUnit list)
+        (curTokens: int)
+        (rem: TextUnit list)
+        : ChunkPiece list =
+        match rem with
+        | [] ->
+            match cur with
+            | [] -> []
+            | u0 :: crest -> [ pieceOfNonemptyUnits text u0 crest ]
+        | u :: rest ->
+            let ut = countTokens u.Text
+
+            match cur with
+            | [] -> packUnitsLoop cfg countTokens text [ u ] ut rest
+            | u0 :: crest ->
+                if curTokens + ut > cfg.MaxTokens then
+                    let emitted = pieceOfNonemptyUnits text u0 crest
+
+                    let seed =
+                        if cfg.OverlapTokens > 0 then
+                            collectSeedRev cfg.OverlapTokens countTokens (List.rev cur) [] 0
+                        else
+                            { Units = []; Tokens = 0 }
+
+                    emitted
+                    :: packUnitsLoop cfg countTokens text (seed.Units @ [ u ]) (seed.Tokens + ut) rest
+                else
+                    packUnitsLoop cfg countTokens text (cur @ [ u ]) (curTokens + ut) rest
+
+    let splitByTokensWithSpans (cfg: PureChunkingConfig) (countTokens: string -> int) (text: string) : ChunkPiece list =
+        if isNullOrWhiteSpace text then
+            []
+        else
+            let totalTokens = countTokens text
+
+            if totalTokens < cfg.MinTokens then
+                []
+            elif totalTokens <= cfg.MaxTokens then
+                match tightenBounds text 0 text.Length with
+                | None -> []
+                | Some(s, e) -> [
+                    {
+                        Text = text.Substring(s, e - s)
+                        Span = SourceSpan.create text s e
+                    }
+                  ]
+            else
+                let sentences = splitSentencesWithOffsets text
+
+                let baseUnits =
+                    if sentences.IsEmpty then
+                        wordsWithOffsets text 0 text.Length
+                    else
+                        sentences
+
+                let expanded = expandOversizedUnits cfg.MaxTokens countTokens text baseUnits
+                let rawChunks = packUnitsLoop cfg countTokens text [] 0 expanded
+                let nRaw = rawChunks.Length
+
+                rawChunks
+                |> List.filter (fun c -> countTokens c.Text >= cfg.MinTokens || nRaw = 1)
 
 // ─── Sentence segmentation ────────────────────────────────────────
 //
-// Regex-based, no NLP dependency. Splits on `.`, `!`, `?` followed by
-// whitespace, preserving the terminator with the preceding sentence.
-// Imperfect on edge cases (Mr., e.g., decimals like 3.14) but cheap and
-// good enough for chunk-boundary selection — token-level packing within
-// the boundary still applies.
-
-let private sentenceSplitter =
-    Regex(@"(?<=[.!?])\s+(?=[A-Z""'\(\[])", RegexOptions.Compiled)
+// Terminator-based heuristic without an NLP dependency. Splits on `.`, `!`, `?`
+// followed by whitespace and a sentence starter (`A-Z`, `"`, `'`, `(`, `[`),
+// preserving the terminator with the preceding sentence.
 
 /// Sentence segmentation that keeps each sentence's absolute `[start, end)`
 /// offsets in `text`. Offsets are what the chunk spans are
-/// ultimately built from, so the split has to be done positionally rather
-/// than by `Regex.Split` (which discards where each piece came from).
-///
-/// The regex matches the *separator* between sentences, so the sentences
-/// are the gaps between successive matches; each gap is then tightened past
-/// its whitespace so `text.Substring(start, end - start)` is exactly the
-/// returned sentence.
+/// ultimately built from, so the split is done positionally so
+/// `text.Substring(start, end - start)` is exactly the returned sentence.
 let splitBySentenceWithOffsets (text: string) : (string * int * int) list =
-    if String.IsNullOrWhiteSpace text then
-        []
-    else
-        let gaps = ResizeArray<int * int>()
-        let mutable cursor = 0
-
-        for m in sentenceSplitter.Matches text do
-            gaps.Add(cursor, m.Index)
-            cursor <- m.Index + m.Length
-
-        gaps.Add(cursor, text.Length)
-
-        gaps
-        |> Seq.choose (fun (s, e) -> tightenBounds text s e)
-        |> Seq.map (fun (s, e) -> text.Substring(s, e - s), s, e)
-        |> List.ofSeq
+    ChunkingKernel.splitSentencesWithOffsets text
+    |> List.map (fun u -> u.Text, u.Start, u.End)
 
 /// Split text into sentences using a simple terminator-based heuristic.
 /// Each returned sentence retains its trailing punctuation. Empty inputs
@@ -254,9 +500,9 @@ let splitBySentence (text: string) : string list =
 
 /// Split a single block of text into chunks each within `config.MaxTokens`,
 /// breaking at sentence boundaries when possible. Sentences longer than
-/// `MaxTokens` are themselves split mid-text at a whitespace boundary —
-/// pathological input (single-token sentences) hits a hard character split.
-/// Adjacent chunks share `config.OverlapTokens` of trailing context.
+/// `MaxTokens` are pre-expanded at whitespace boundaries before windowing so
+/// adjacent chunks sharing `config.OverlapTokens` of trailing context always
+/// cover a contiguous `[StartOffset, EndOffset)` slice of `text`.
 ///
 /// Returns an empty list when the input is shorter than `MinTokens` (the
 /// caller can decide whether to merge it with a sibling chunk or drop).
@@ -268,123 +514,14 @@ let splitBySentence (text: string) : string list =
 /// joined chunk text normalised away. `splitByTokens` is the text-only
 /// projection of this function, so the two can never disagree.
 let splitByTokensWithSpans (config: ChunkingConfig) (text: string) : ChunkPiece list =
-    if String.IsNullOrWhiteSpace text then
-        []
-    else
-        let counter = config.Counter
-        let totalTokens = counter.CountTokens text
+    let pureCfg: ChunkingKernel.PureChunkingConfig = {
+        MaxTokens = config.MaxTokens
+        OverlapTokens = config.OverlapTokens
+        MinTokens = config.MinTokens
+    }
 
-        if totalTokens < config.MinTokens then
-            []
-        elif totalTokens <= config.MaxTokens then
-            match tightenBounds text 0 text.Length with
-            | None -> []
-            | Some(s, e) -> [
-                {
-                    Text = text.Substring(s, e - s)
-                    Span = SourceSpan.create text s e
-                }
-              ]
-        else
-            let sentences = splitBySentenceWithOffsets text
-
-            // If sentence split returned nothing useful, fall back to a
-            // word-boundary split — guarantees we make progress even on
-            // input with no punctuation.
-            let units =
-                if sentences.IsEmpty then
-                    wordsWithOffsets [| ' '; '\t'; '\r'; '\n' |] text 0 text.Length
-                else
-                    sentences
-
-            let chunks = ResizeArray<ChunkPiece>()
-            let current = ResizeArray<string * int * int>()
-            let mutable currentTokens = 0
-
-            // Build one chunk out of a run of offset-carrying units: the
-            // text is the units re-joined with single spaces, and
-            // the span is the source range from the first unit's start to the last unit's end.
-            // from the first unit's start to the last unit's end.
-            let pieceOf (units: (string * int * int) seq) : ChunkPiece =
-                let arr = Array.ofSeq units
-                let body = arr |> Array.map (fun (t, _, _) -> t) |> String.concat " "
-                let s = arr |> Array.map (fun (_, a, _) -> a) |> Array.min
-                let e = arr |> Array.map (fun (_, _, b) -> b) |> Array.max
-
-                {
-                    Text = body.Trim()
-                    Span = SourceSpan.create text s e
-                }
-
-            // Flush the current accumulator into a chunk and seed the next
-            // chunk with `OverlapTokens` worth of trailing units.
-            let flush () =
-                if current.Count > 0 then
-                    chunks.Add(pieceOf current)
-
-                    // Build the overlap seed by walking backwards from the
-                    // last unit until we have at least OverlapTokens.
-                    if config.OverlapTokens > 0 then
-                        let seed = ResizeArray<string * int * int>()
-                        let mutable seedTokens = 0
-                        let mutable i = current.Count - 1
-
-                        while i >= 0 && seedTokens < config.OverlapTokens do
-                            let (unitText, _, _) as u = current[i]
-                            seed.Insert(0, u)
-                            seedTokens <- seedTokens + counter.CountTokens unitText
-                            i <- i - 1
-
-                        current.Clear()
-                        current.AddRange(seed)
-                        currentTokens <- seedTokens
-                    else
-                        current.Clear()
-                        currentTokens <- 0
-
-            for (unitText, unitStart, unitEnd) as unit in units do
-                let unitTokens = counter.CountTokens unitText
-
-                if unitTokens > config.MaxTokens then
-                    // The unit itself is bigger than a whole chunk. Flush
-                    // what we have, then split the unit at whitespace.
-                    flush ()
-
-                    let words = wordsWithOffsets [| ' '; '\t'; '\r'; '\n' |] text unitStart unitEnd
-
-                    let inner = ResizeArray<string * int * int>()
-                    let mutable innerTokens = 0
-
-                    for (wordText, _, _) as w in words do
-                        let wt = counter.CountTokens wordText
-
-                        if innerTokens + wt > config.MaxTokens && inner.Count > 0 then
-                            chunks.Add(pieceOf inner)
-                            inner.Clear()
-                            innerTokens <- 0
-
-                        inner.Add w
-                        innerTokens <- innerTokens + wt
-
-                    if inner.Count > 0 then
-                        // Push remainder back into the accumulator so the
-                        // next sentence can join it (and pick up overlap).
-                        current.AddRange(inner)
-                        currentTokens <- innerTokens
-
-                elif currentTokens + unitTokens > config.MaxTokens then
-                    flush ()
-                    current.Add unit
-                    currentTokens <- currentTokens + unitTokens
-                else
-                    current.Add unit
-                    currentTokens <- currentTokens + unitTokens
-
-            flush ()
-
-            chunks
-            |> Seq.filter (fun c -> counter.CountTokens c.Text >= config.MinTokens || chunks.Count = 1)
-            |> Seq.toList
+    let countTokens (s: string) = max 0 (config.Counter.CountTokens s)
+    ChunkingKernel.splitByTokensWithSpans pureCfg countTokens text
 
 /// Text-only projection of `splitByTokensWithSpans`,
 /// preserved verbatim for every existing caller.
@@ -430,7 +567,7 @@ let formatRow (headers: string array) (values: string array) =
 /// So this is a capability the producer either has or does not, and the
 /// answer is honest either way: supply a context and the row-group chunks
 /// carry real spans into the real source; supply `None` and they carry no
-/// span, preserving chunk-granular citations exactly (GP 11). No
+/// span, preserving chunk-granular citations exactly. No
 /// third option where the chunker invents offsets into its own rendering.
 type SpanContext = {
     /// The raw source text the offsets index into.
