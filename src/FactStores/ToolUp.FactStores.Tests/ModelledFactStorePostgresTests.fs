@@ -125,6 +125,19 @@ let private liveTests (conn: string) =
     let uniqueTable (stem: string) =
         stem + "_" + Guid.NewGuid().ToString("N").Substring(0, 12)
 
+    // A store whose first use is made, a read, so its table exists before a
+    // case writes to it.
+    let usedStore dataSource options events clock =
+        let store =
+            PostgresModelledFactStore.createWithDataSource dataSource options events clock
+
+        (store :> IModelledFactStore).Get(TestScope.resolved "first-use", String.replicate 64 "0")
+        |> TestScope.ok
+        |> Async.RunSynchronously
+        |> ignore
+
+        store
+
     let modelledTable = uniqueTable "toolup_mfacts_test"
 
     let modelledOptions = {
@@ -136,10 +149,7 @@ let private liveTests (conn: string) =
         let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
 
         {
-            Store =
-                PostgresModelledFactStore.createWithDataSource dataSource modelledOptions events (fun () ->
-                    DateTime.UtcNow)
-                :> IModelledFactStore
+            Store = usedStore dataSource modelledOptions events (fun () -> DateTime.UtcNow) :> IModelledFactStore
             Events = events
         }
 
@@ -187,7 +197,7 @@ let private liveTests (conn: string) =
                         |> Async.RunSynchronously
             }
 
-        testCaseAsync "the modelled store refuses to start over the observed store's table, leaving it untouched"
+        testCaseAsync "the modelled store refuses the observed store's table at first use, leaving it untouched"
         <| async {
             let observedTable = uniqueTable "toolup_facts_mtest"
             let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
@@ -206,18 +216,20 @@ let private liveTests (conn: string) =
             let scope = TestScope.resolved (newScope ())
             let! asserted = TestScope.ok ((facts :> IFactStore).Assert(scope, observed "s1" "revenue" 0 10m))
 
-            Expect.throwsT<PostgresModelledFactStoreException>
-                (fun () ->
-                    PostgresModelledFactStore.createWithDataSource
-                        dataSource
-                        {
-                            PostgresModelledFactStoreOptions.defaults with
-                                Table = observedTable
-                        }
-                        events
-                        (fun () -> DateTime.UtcNow)
-                    |> ignore)
-                "an observed table is not a modelled-fact table"
+            use overObserved =
+                PostgresModelledFactStore.createWithDataSource
+                    dataSource
+                    {
+                        PostgresModelledFactStoreOptions.defaults with
+                            Table = observedTable
+                    }
+                    events
+                    (fun () -> DateTime.UtcNow)
+
+            match! (overObserved :> IModelledFactStore).Publish(scope, [ modelled "s1" "revenue" 0 10m shopModel ]) with
+            | Error(FactStoreError.StorageFault(_, reason)) ->
+                Expect.stringContains reason "is not a modelled-fact table" "an observed table is refused by name"
+            | other -> failtestf "expected a typed storage fault, got %A" other
 
             let! after = TestScope.ok ((facts :> IFactStore).Query(scope, FactQuery.all))
             Expect.equal (after |> List.map _.FactId) [ asserted.FactId ] "the observed table is untouched"
@@ -270,7 +282,7 @@ let private liveTests (conn: string) =
             let scope = newScope ()
 
             use _ =
-                PostgresModelledFactStore.createWithDataSource
+                usedStore
                     dataSource
                     { modelledOptions with Table = table }
                     (InMemoryEventStore.InMemoryEventStore())
@@ -376,7 +388,7 @@ let private liveTests (conn: string) =
             let table = uniqueTable "toolup_mfacts_unseen"
 
             use _ =
-                PostgresModelledFactStore.createWithDataSource
+                usedStore
                     dataSource
                     { modelledOptions with Table = table }
                     (InMemoryEventStore.InMemoryEventStore())
@@ -432,11 +444,7 @@ let private liveTests (conn: string) =
             let options = { modelledOptions with Table = table }
 
             let build (source: NpgsqlDataSource) =
-                PostgresModelledFactStore.createWithDataSource
-                    source
-                    options
-                    (InMemoryEventStore.InMemoryEventStore())
-                    (fun () -> DateTime.UtcNow)
+                usedStore source options (InMemoryEventStore.InMemoryEventStore()) (fun () -> DateTime.UtcNow)
 
             (build dataSource :> IDisposable).Dispose()
             do! execute (sprintf "DROP INDEX %s_model_idx" table)
