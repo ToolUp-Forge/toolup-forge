@@ -23,7 +23,7 @@ bindings:
 
 ## Version pinning
 
-`GetSecret name` resolves the `latest` version (the canonical alias for the highest-numbered enabled version). Callers that need a pinned version pass `name@versionId`:
+`GetSecret name` resolves the `latest` version (the canonical alias for the highest-numbered enabled version). Callers that need a pinned version pass `name@versionId`, where `versionId` is `latest` or a positive decimal integer without leading zeros. Every operation that takes a key refuses any other suffix before it makes a request: `GetSecret` raises `ArgumentException`, and `SetSecret` and `DeleteSecret` return `Error`.
 
 ```fsharp skip=fragment
 // Latest version (default)
@@ -34,7 +34,7 @@ let! current = secretStore.GetSecret("_platform", "db-password")
 let! previous = secretStore.GetSecret("_platform", "db-password@3")
 ```
 
-`SetSecret` always creates a new version; the `@version` suffix is stripped on write because version IDs are assigned by Secret Manager, not the caller.
+`SetSecret` always creates a new version; a valid `@version` suffix is stripped on write because version IDs are assigned by Secret Manager, not the caller.
 
 ## Activation
 
