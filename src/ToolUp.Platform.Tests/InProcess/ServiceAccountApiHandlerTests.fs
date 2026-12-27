@@ -182,6 +182,19 @@ let private cases = [
     [ "_something", [ ModulePermission.Write ] ],
     None
 
+    // Names are compared exactly, so a variant spelling is a different module.
+    for variant in [ "payroll"; "Payroll " ] do
+        $"Read on '{variant}', a variant spelling of a module the caller holds",
+        adminHolding [ "Payroll", everything ],
+        [ variant, [ ModulePermission.Read ] ],
+        Some variant
+
+    for variant in [ "_Platform.Jobs"; WriteGate.Surface.Jobs + " " ] do
+        $"Write on '{variant}', a variant spelling of a platform write surface",
+        adminHolding [ "Reports", [ ModulePermission.Read ] ],
+        [ variant, [ ModulePermission.Write ] ],
+        Some variant
+
     for surface in
         [
             WriteGate.Surface.Configuration
@@ -336,6 +349,51 @@ let private orderTests =
             match result with
             | Ok _ -> failtest "an account declaring nothing would be unrestricted"
             | Error e -> Expect.stringContains e "at least one module permission" "the store's own refusal"
+        }
+
+        testCaseAsync "a module with an empty permission list passes the bound and is refused by the store"
+        <| async {
+            let store = freshStore ()
+            let! account = seed store [ "Reports", [ ModulePermission.Read ] ]
+            let api = apiAs store TeamRole.Admin (adminHolding [])
+            let! created = api.CreateAccount(request [ "Payroll", [] ])
+            let! updated = api.SetAccountPermissions(account.AccountId, Map.ofList [ "Payroll", [] ])
+
+            for answer in [ created; updated ] do
+                match answer with
+                | Ok _ -> failtest "a module mapped to no permission is not a declaration"
+                | Error e -> Expect.stringContains e "at least one module permission" "the store's own refusal"
+
+            let! stored = store.List teamId
+            Expect.equal stored [ account ] "nothing was created and the account is unchanged"
+        }
+
+        testCaseAsync "a user in their personal scope, which nothing restricts, may declare and use anything"
+        <| async {
+            let store = freshStore ()
+            let alice = AccessContexts.user "alice"
+            // The team role is one that manages nothing: a personal scope has no
+            // team, so it is never read.
+            let api = apiAs store TeamRole.Member alice
+            let! created = api.CreateAccount(request [ "Payroll", everything ])
+            let account = expectOk "the user owns the scope" created
+
+            Expect.equal
+                (Some account.ScopeId)
+                (AccessContext.configScope alice |> Option.map _.ScopeId)
+                "the account is in the user's own scope"
+
+            let wider = Map.ofList [ "Payroll", everything; WriteGate.Surface.Jobs, everything ]
+            let! updated = api.SetAccountPermissions(account.AccountId, wider)
+            Expect.equal (expectOk "permissions replaced" updated).Permissions wider "declares what was asked for"
+
+            let! minted = api.MintToken(mintOn account.AccountId)
+
+            Expect.equal (expectOk "minted" minted).Token.AccountId account.AccountId "a token of that account"
+
+            let! _ = api.SetAccountStatus(account.AccountId, ServiceAccountStatus.Disabled)
+            let! enabled = api.SetAccountStatus(account.AccountId, ServiceAccountStatus.Active)
+            Expect.equal (expectOk "enabled" enabled).Status ServiceAccountStatus.Active "re-enabled"
         }
 
         testCaseAsync "disabling an account that declares more than the caller holds is allowed"
