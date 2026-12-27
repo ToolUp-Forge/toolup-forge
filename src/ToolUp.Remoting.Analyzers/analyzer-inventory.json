@@ -345,13 +345,6 @@
     },
     {
       "rule": "TUA003",
-      "reason": "Compose-time factories probe and migrate the schema once before the store is handed out; no request has started.",
-      "sites": {
-        "src/FactStores/Postgres/PostgresFactStore.fs": 2
-      }
-    },
-    {
-      "rule": "TUA003",
       "reason": "Entry point of the isolated child process: the whole process exists to run this one call.",
       "sites": {
         "src/OcrProviders/Tesseract/TesseractOcrIsolation.fs": 1
