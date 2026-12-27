@@ -70,6 +70,15 @@ module NarrativeExportHandler =
         let cleaned = slug.Replace('/', '-').Trim('-')
         if cleaned = "" then "export" else cleaned
 
+    /// Whether a page may be exported to any caller: published, past its
+    /// publish date and readable by everyone. A page that is not declines
+    /// the export, and the page handler answers the request with its own
+    /// visibility filter and audience gate.
+    let private exportable (page: PublicPage) : bool =
+        match page.Audience with
+        | PageAudience.Public -> PublicPage.isPubliclyVisible System.DateTimeOffset.UtcNow page
+        | _ -> false
+
     let handler (api: IPublicContentApi) : HttpHandler =
         fun _next (ctx: HttpContext) -> task {
             let format =
@@ -94,6 +103,7 @@ module NarrativeExportHandler =
                 let! pageOpt = api.GetPage slugOrIndex
 
                 match pageOpt with
+                | Some page when not (exportable page) -> return None
                 | None ->
                     ctx.Response.StatusCode <- 404
                     return! ctx.WriteStringAsync(sprintf "No page at '%s'" slugOrIndex)
