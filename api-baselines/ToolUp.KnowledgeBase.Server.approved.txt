@@ -375,6 +375,12 @@ KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore.TryGetDocument(
 KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore.UpdateTags(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.Int32]) : Microsoft.FSharp.Control.FSharpAsync`1[KnowledgeBase.ServerKnowledgeCatalogStore+CatalogConcurrencyOutcome]
 KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore.UpsertByProvenance(System.String, System.String, System.String, SharedTypes+KnowledgeDocument, System.Boolean) : Microsoft.FSharp.Control.FSharpAsync`1[KnowledgeBase.ServerKnowledgeCatalogStore+ProvenanceUpsertOutcome]
 KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore.UpsertDocument(System.String, SharedTypes+KnowledgeDocument) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
+KnowledgeBase.ServerKnowledgeCatalogStore+KnowledgeCatalogTemporal (class)
+KnowledgeBase.ServerKnowledgeCatalogStore+KnowledgeCatalogTemporal.listTemporalVersions(KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[KnowledgeBase.ServerKnowledgeCatalogStore+TemporalDocumentVersion]]
+KnowledgeBase.ServerKnowledgeCatalogStore+KnowledgeCatalogTemporal.register(KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[KnowledgeBase.ServerKnowledgeCatalogStore+TemporalDocumentVersion]]]]) : System.Void
+KnowledgeBase.ServerKnowledgeCatalogStore+KnowledgeCatalogTemporal.toTickWindow(KnowledgeBase.ServerKnowledgeCatalogStore+TemporalDocumentVersion) : ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindow
+KnowledgeBase.ServerKnowledgeCatalogStore+KnowledgeCatalogTemporal.tryResolveVersion(ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds, KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[KnowledgeBase.ServerKnowledgeCatalogStore+TemporalDocumentVersion]]
+KnowledgeBase.ServerKnowledgeCatalogStore+KnowledgeCatalogTemporal.windowOf(SharedTypes+KnowledgeDocumentVersion, Microsoft.FSharp.Core.FSharpOption`1[KnowledgeBase.ServerKnowledgeCatalogStore+CatalogTemporalWindow]) : KnowledgeBase.ServerKnowledgeCatalogStore+CatalogTemporalWindow
 KnowledgeBase.ServerKnowledgeCatalogStore+ProvenanceUpsertOutcome (class)
 KnowledgeBase.ServerKnowledgeCatalogStore+ProvenanceUpsertOutcome.IsProvenanceConflict : System.Boolean { get }
 KnowledgeBase.ServerKnowledgeCatalogStore+ProvenanceUpsertOutcome.IsUpserted : System.Boolean { get }
@@ -386,6 +392,10 @@ KnowledgeBase.ServerKnowledgeCatalogStore+ProvenanceUpsertOutcome+Tags.Provenanc
 KnowledgeBase.ServerKnowledgeCatalogStore+ProvenanceUpsertOutcome+Tags.Upserted : System.Int32 (literal)
 KnowledgeBase.ServerKnowledgeCatalogStore+ProvenanceUpsertOutcome+Upserted (class)
 KnowledgeBase.ServerKnowledgeCatalogStore+ProvenanceUpsertOutcome+Upserted.document : SharedTypes+KnowledgeDocument { get }
+KnowledgeBase.ServerKnowledgeCatalogStore+TemporalDocumentVersion (class)
+KnowledgeBase.ServerKnowledgeCatalogStore+TemporalDocumentVersion..ctor(SharedTypes+KnowledgeDocumentVersion, KnowledgeBase.ServerKnowledgeCatalogStore+CatalogTemporalWindow)
+KnowledgeBase.ServerKnowledgeCatalogStore+TemporalDocumentVersion.Temporal : KnowledgeBase.ServerKnowledgeCatalogStore+CatalogTemporalWindow { get }
+KnowledgeBase.ServerKnowledgeCatalogStore+TemporalDocumentVersion.Version : SharedTypes+KnowledgeDocumentVersion { get }
 KnowledgeBase.ServerNotes (class)
 KnowledgeBase.ServerNotes.buildNoteChunk(System.String, System.String, System.String, System.Int32, System.Int32, System.String) : System.Tuple`2[ToolUp.Platform.VectorKnowledgeTypes+TextChunk, SharedTypes+SourceReference]
 KnowledgeBase.ServerNotes.chunkNoteBody(System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.String]

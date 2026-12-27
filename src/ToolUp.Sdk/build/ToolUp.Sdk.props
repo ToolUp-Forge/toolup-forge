@@ -152,7 +152,7 @@
     <ToolUpHostsVersion Condition="'$(ToolUpHostsVersion)' == ''">0.39.17</ToolUpHostsVersion>
     <ToolUpIngestionQueuesVersion Condition="'$(ToolUpIngestionQueuesVersion)' == ''">0.39.16</ToolUpIngestionQueuesVersion>
     <ToolUpJobSchedulersVersion Condition="'$(ToolUpJobSchedulersVersion)' == ''">0.40.9</ToolUpJobSchedulersVersion>
-    <ToolUpKnowledgeStoresVersion Condition="'$(ToolUpKnowledgeStoresVersion)' == ''">0.1.2-alpha</ToolUpKnowledgeStoresVersion>
+    <ToolUpKnowledgeStoresVersion Condition="'$(ToolUpKnowledgeStoresVersion)' == ''">0.1.3-alpha</ToolUpKnowledgeStoresVersion>
     <ToolUpMediaVersion Condition="'$(ToolUpMediaVersion)' == ''">0.39.16</ToolUpMediaVersion>
     <ToolUpMetricsVersion Condition="'$(ToolUpMetricsVersion)' == ''">0.39.16</ToolUpMetricsVersion>
     <ToolUpModelProvidersVersion Condition="'$(ToolUpModelProvidersVersion)' == ''">0.39.16</ToolUpModelProvidersVersion>

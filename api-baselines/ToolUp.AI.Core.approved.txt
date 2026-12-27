@@ -603,18 +603,22 @@ ToolUp.AI.ModelInputModule.addBlock(ToolUp.AI.PromptBlock, ToolUp.AI.ModelInput)
 ToolUp.AI.ModelInputModule.addChunk(ToolUp.AI.Chunk, ToolUp.AI.ModelInput) : ToolUp.AI.ModelInput
 ToolUp.AI.ModelInputModule.addFact(ToolUp.AI.DisclosedFact, ToolUp.AI.ModelInput) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.AI.ModelInput, System.String]
 ToolUp.AI.ModelInputModule.addToolResult(ToolUp.AI.ToolResult, ToolUp.AI.ModelInput) : ToolUp.AI.ModelInput
+ToolUp.AI.ModelInputModule.chunkRestatements(ToolUp.AI.Chunk) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice]
 ToolUp.AI.ModelInputModule.disclose(ToolUp.Platform.ResolvedScope, System.String, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict) : ToolUp.AI.DisclosedFact
 ToolUp.AI.ModelInputModule.disclosePassage(ToolUp.Platform.ResolvedScope, System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.AI.PassageFraming) : ToolUp.AI.PassageVerdict
+ToolUp.AI.ModelInputModule.disclosePassageWithRestatements(ToolUp.Platform.ResolvedScope, System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.AI.PassageFraming, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice]) : ToolUp.AI.PassageVerdict
 ToolUp.AI.ModelInputModule.disclosedFactIds(ToolUp.AI.ModelInput) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.AI.ModelInputModule.empty : ToolUp.AI.ModelInput { get }
 ToolUp.AI.ModelInputModule.hasFailedGates(ToolUp.AI.ModelInput) : System.Boolean
 ToolUp.AI.ModelInputModule.leakedFactIds(Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.AI.ModelInput) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.AI.ModelInputModule.ofSystemPrompt(System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.AI.AIProviderMessage]) : ToolUp.AI.ModelInput
+ToolUp.AI.ModelInputModule.passageRestatements(ToolUp.AI.AdmittedPassage) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice]
 ToolUp.AI.ModelInputModule.passageText(ToolUp.AI.AdmittedPassage) : System.String
 ToolUp.AI.ModelInputModule.render(ToolUp.AI.ModelInput) : ToolUp.AI.ProviderMessages
 ToolUp.AI.ModelInputModule.renderedText(ToolUp.AI.ModelInput) : System.String
 ToolUp.AI.ModelInputModule.tryAddChunk(ToolUp.Platform.ResolvedScope, ToolUp.AI.PassageVerdict, ToolUp.AI.ModelInput) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.AI.ModelInput, System.String]
 ToolUp.AI.ModelInputModule.tryAddFact(ToolUp.AI.DisclosedFact) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.AI.DisclosedFact, System.String]
+ToolUp.AI.ModelInputModule.withChunkRestatements(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice], ToolUp.AI.Chunk) : ToolUp.AI.Chunk
 ToolUp.AI.ModelInputModule.withMessages(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.AI.AIProviderMessage], ToolUp.AI.ModelInput) : ToolUp.AI.ModelInput
 ToolUp.AI.ModelInputProviderExtensions (class)
 ToolUp.AI.ModelInputProviderExtensions.IAIProvider.SendMessage(ToolUp.Platform.AI.IAIProvider, ToolUp.AI.ModelInput, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.AI.AIProviderToolDef], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.Unit]], ToolUp.Platform.Transport.RetryPolicy) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.AI.AIProviderResponse, ToolUp.Platform.AI.AIProviderError]]

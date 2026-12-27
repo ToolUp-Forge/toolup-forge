@@ -5,8 +5,8 @@ Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
 
 # `proofs/` — the machine-checked theorems
 
-This directory holds six theorems and the machinery that keeps them honest. Each has its own
-claims ladder below, because the six say different things and a reader should not have to work
+This directory holds eight theorem models and the machinery that keeps them honest. Each has its own
+claims ladder below, because the eight say different things and a reader should not have to work
 out which rung a sentence about one belongs to by reading the others.
 
 **The decoder totality theorem (Phase 787).** Given a parsed `Value`, no combinator in
@@ -73,6 +73,47 @@ post-top-K filtering is constructively incomplete), and `score_normalisation_non
 constructively drops admitted chunks below `MinScore`). Its ladder is
 [below](#the-claims-ladder--the-retrieval-algebra).
 
+**The citation integrity theorems.** Over UTF-16 character sequences, `SourceSpan` bounds,
+citation-marker tokens, and SHA-256-pinned `knowledge:` references, the pure chunking, normaliser,
+and knowledge-citation resolution kernels (`Chunking.ChunkingKernel`,
+`CitationNormaliser.CitationNormaliserKernel`, and `KnowledgeCitation.KnowledgeCitationKernel`)
+satisfy three proved headline theorems: `chunker_terminates_and_slices_exact` (unconditional
+termination under `valid_chunking_config` even with overlap windowing, exact `[StartOffset, EndOffset)`
+UTF-16 substring slicing, and monotone `StartOffset` progression), `normaliser_eliminates_phantoms`
+(zero surviving out-of-range or unnormalised citation markers under `Strict` or `LenientNormalise`,
+including bracketed/parenthesised Unicode superscripts and deletion-coalesced markers, plus strict
+second-pass idempotence on both text and events), and `pinned_knowledge_citation_sound` (`Current`
+iff caller audience admission holds and a live uploaded file matches `Version = v`,
+`ContentHash = Some sha256`, and `0 <= loc < ChunkCount`, with byte/hash mutation at unchanged
+`Version` failing closed to `Unresolved`, newer live versions returning `Superseded`, and
+unadmitted readers receiving `Withheld` blind to the upload list). Its ladder is
+[below](#the-claims-ladder--citation-integrity).
+
+**The transitive staleness and selective redaction theorems.** Over the closed seven-kind
+`CitationRef` union (`Fact`, `Calc`, `Forecast`, `ModelledFact`, `View`, `Knowledge`, `Session`),
+all 18 `NarrativeElement` constructors (including recursively nested `Card`, `Accordion`, `Tabs`,
+and `Component` `"factRefs"` bindings), and all 8 `InlineSpan` constructors (including nested
+`Link` -> `Metric`), the pure bitemporal staleness and selective redaction kernel
+(`NarrativeFacts.TransitiveStalenessKernel` and `NarrativeSupersession.TransitiveStalenessBridge`)
+satisfies two formally verified headline theorems: `staleness_iff_transitive_superseder` (for any
+optional transaction-time cutoff `as_of_ticks`, snapshot, and citation list or document,
+`is_stale_at` returns `true` and `evaluate_citations` / `evaluate_document` emit a non-empty
+`RestatementNotice` list iff at least one cited reference directly or transitively reaches a `Fact`
+actively superseded at or before `as_of_ticks`, or cites a moved `Calc` / `Forecast` /
+`ModelledFact` / `View` / `Session` or superseded `Knowledge` source at or before `as_of_ticks`,
+with cycle-stopped active terminal head resolution, historical replay invariance under future
+restatements, and non-disclosive `FactRestatementWithheld count` noninterference on secret head
+renderings) and `redaction_complete_and_shape_preserving` (for any `denied` policy map and any
+`NarrativeDocument`, `redact_denied_facts` leaves zero denied references in
+`unmasked_refs_in_document`, `component_refs_in_document`, or `extract_active_citations`, retains
+all non-denied `Component` `"factRefs"` bindings in exact order, masks every denied
+`InlineSpan.Metric` value to `[not disclosable under policy <ref>]` while keeping its label and
+opaque `Some r` provenance ID, preserves document containers and non-binding `Component` props
+verbatim, acts as the identity when zero cited references are denied, and is strictly idempotent on
+a second pass). Defect F1 (omitting `NarrativeElement.Component` traversal) is constructively
+refuted on both surfaces. Its ladder is
+[below](#the-claims-ladder--transitive-staleness-and-selective-redaction).
+
 **The MVU runtime's evidence lives with the runtime.** The client tier's MVU runtime was forge's own
 until it moved to the published `Fuaran.MVU` package. The models of its ring buffer, subscription
 diff, dispatch loop and array ring, their extractions and both differential hosts left forge with it:
@@ -89,11 +130,13 @@ own repository, and no claim in [`../proofs.json`](../proofs.json) names it.
 | `ModelInput.fst` | the model-input model — the closed value, `tryAddFact`, `PassageFraming`, `AdmittedPassage`, `PassageVerdict`, `disclosePassage`, `passageText`, `tryAddChunk`, joint Fact+Chunk and fail-closed turn assembly, and `render` clause for clause, each definition naming its F# counterpart |
 | `TaintFlow.fst` | the taint-flow model — the label lattice, `AssemblyLabelling.contributedBy` / `label`, `DisclosureTaintConfig.routineClears` and the derivation walk clause for clause, each definition naming its F# counterpart |
 | `RetrievalAlgebra.fst` | the retrieval algebra model — exact rational scoring, `RetrievalFilter.admits`, `derivedChunkDisclosed`, doubling widening, `fuseRRF`, `normaliseWithinPool`, `boostUnitOf`, boosts, `MinScore`, `adaptiveCount`, and `mergeMatches` |
+| `CitationIntegrity.fst` | the citation integrity model — `ChunkingConfig.validate`, `.NET`-exact UTF-16 whitespace trimming, `splitByTokensWithSpans` with oversized-unit pre-expansion and overlap windowing, `CitationNormaliser.normalise` with deletion-coalescing fixpoint iteration, and `KnowledgeCitation.resolveUpload` / `KnowledgeCitation.resolve` over SHA-256-pinned and declared `knowledge:` references |
+| `TransitiveStaleness.fst` | the transitive staleness and selective redaction model — `.NET`-exact UTF-16 whitespace and 6-delimiter `componentReferences`, seven-kind `CitationRef.tryParse` / `render`, full 18-constructor `NarrativeElement` and 8-constructor `InlineSpan` citation extraction, `CitationStaleness` (`reachableFactIds`, cycle-safe `resolveEffectiveHead`, `evaluateCitations`, `isStaleAt`, `evaluateDocument`), `NarrativeSupersession.restatementsIn`, `NarrativeFacts.redactDeniedFacts`, and constructive Defect F1 omitted-`Component` refutation witnesses |
 | `fstar-pin.json` | the pinned prover (an F\* release, which bundles Z3), with its hash, and three flag sets: the check, the one extraction route (Custard's F# backend, one whole-program run split per module — since **Phase 957** the only route the release has), and `--quake` |
-| `check.ps1` | the whole proof leg, over a module list: resolve the pin; check each module; extract all six in ONE run of Custard's F# backend (`--codegen FSharp --custard_split`, every module a root); drop FS0025 from the `#nowarn` line Custard heads each module with; byte-diff every generated file against the committed copies; build Custard's project as generated and the .NET oracle; run each module's differential host (**Phase 957** — until it the first-order models went through the legacy printer and a layout normaliser, both retired) |
-| `oracle/custard/` | **generated, Phase 957** — the whole program Custard's F# backend writes for the six models in one run: one F# module per model under the model's own name (`RemotingDecode.fs` … `RetrievalAlgebra.fs`), the support library `FStarCustard.fs` every module opens, and `Custard.fsproj` listing them in compile order. Every file is byte-held by the leg and the project is built as generated; committed so the repository never needs a prover to build. The one edit the leg makes to Custard's output (**Phase 1037**) is to drop FS0025 from the `#nowarn` line Custard heads each module with, so every extraction is under the incomplete-match rule; the other ids on that line are Custard's and stay. Until Phase 957 the first-order models were committed one level up, as the legacy printer's output re-laid by the normaliser, and the array ring alone lived here with a project of its own |
+| `check.ps1` | the whole proof leg, over a module list: resolve the pin; check each module; extract all eight in ONE run of Custard's F# backend (`--codegen FSharp --custard_split`, every module a root); drop FS0025 from the `#nowarn` line Custard heads each module with; byte-diff every generated file against the committed copies; build Custard's project as generated and the .NET oracle; run each module's differential host (**Phase 957** — until it the first-order models went through the legacy printer and a layout normaliser, both retired) |
+| `oracle/custard/` | **generated, Phase 957** — the whole program Custard's F# backend writes for the eight models in one run: one F# module per model under the model's own name (`RemotingDecode.fs` … `TransitiveStaleness.fs`), the support library `FStarCustard.fs` every module opens, and `Custard.fsproj` listing them in compile order. Every file is byte-held by the leg and the project is built as generated; committed so the repository never needs a prover to build. The one edit the leg makes to Custard's output (**Phase 1037**) is to drop FS0025 from the `#nowarn` line Custard heads each module with, so every extraction is under the incomplete-match rule; the other ids on that line are Custard's and stay. Until Phase 957 the first-order models were committed one level up, as the legacy printer's output re-laid by the normaliser, and the array ring alone lived here with a project of its own |
 | `oracle/ToolUp.Remoting.Proofs.Oracle.fsproj` | the .NET oracle the hosts reference: the same committed files Custard's project lists, in Custard's order (the leg asserts the two lists agree), compiled under `oracle/Directory.Build.props`, which states FS0025 as an error |
-| [`../proofs.json`](../proofs.json) | both ladders below, declared as **data** — hand-authored, never generated, so a registry can read what a human decided rather than parse this prose |
+| [`../proofs.json`](../proofs.json) | every ladder below, declared as **data** — hand-authored, never generated, so a registry can read what a human decided rather than parse this prose |
 
 ```powershell
 pwsh ./proofs/check.ps1            # the whole leg, once
@@ -1034,6 +1077,219 @@ post-normalisation mutant oracle.
   rationals flow through fused-pool normalisation and are projected to `float` on output; page
   doubling stops below `Int32.MaxValue / 2` to prevent signed integer overflow.
 
+---
+
+## The claims ladder — citation integrity
+
+The same four rungs are declared as data in [`../proofs.json`](../proofs.json) under the
+`citation-integrity-` prefix.
+
+### Rung 1 — Proved
+
+The words **formally verified** apply here solely to the three named theorems below
+(`chunker_terminates_and_slices_exact`, `normaliser_eliminates_phantoms`, and
+`pinned_knowledge_citation_sound`), checked on the pinned prover (`v2026.10.11`, Z3 `4.13.3`) with
+`--report_assumes error`, `--z3rlimit 60`, `--quake 3`, and zero `admit`:
+
+* **`chunker_terminates_and_slices_exact`** (with `overlap_seed_drops_head_when_tail_covers`,
+  `off_by_one_span_end_unsound_witness`, `pack_units_loop_sound`, `expand_oversized_sound`,
+  `split_sentences_sound`). Conditional on `valid_chunking_config cfg`
+  (`1 <= MinTokens <= MaxTokens` and `0 <= OverlapTokens < MaxTokens`) and any total token counter
+  `count_tokens: string -> nat`, `split_by_tokens_with_spans` is a total terminating function
+  (pre-expanding oversized units before windowing and strictly decreasing the unconsumed-unit list
+  on every step even when `OverlapTokens > 0` carries a non-empty overlap seed), and every emitted
+  `chunk_piece` carries `OSome sp` satisfying `0 <= sp.span_start < sp.span_end <= str_len source`,
+  exact UTF-16 slice equality
+  `slice_string (list_of_string source) sp.span_start sp.span_end == sp.span_text`,
+  `span_resolves_in source sp == true`, and monotone non-decreasing `span_start` progression across
+  emitted chunks. Off-by-one span ends are constructively refuted via
+  `off_by_one_span_end_unsound_witness`.
+* **`normaliser_eliminates_phantoms`** (with `fixpoint_sound_and_idempotent`,
+  `non_stripping_pass_sound_and_idempotent`, `scan_once_decreases_numeric`,
+  `canonical_marker_roundtrips`, `unverified_tag_roundtrips`,
+  `unstripped_superscript_phantom_witness`). For any retrieved `source_count: nat` and any input
+  string `text`, under `PolStrict` or `PolLenientNormalise`, `normalise_citations` leaves zero
+  phantom or unnormalised citation markers in `norm_text`
+  (`no_phantom_markers_in_chars source_count (list_of_string r1.norm_text) == true`: every
+  surviving bracketed marker is canonical `[¹]..[⁹]` or `[10]..` with `1 <= i <= source_count`,
+  and zero bare or parenthesised Unicode superscripts survive), and a second pass is strictly
+  idempotent on `norm_text` while emitting zero events (`norm_events == []`,
+  `norm_normalisations == 0`, `norm_strips == 0`, `norm_unverified_tags == 0`). Under `PolOff`,
+  `normalise_citations` is the exact identity. Unstripped bracketed superscript phantoms (`[⁴]`
+  over 3 sources) are constructively refuted via `unstripped_superscript_phantom_witness`.
+* **`pinned_knowledge_citation_sound`** (with `withheld_upload_blind_to_documents`,
+  `version_only_upload_check_unsound_witness`). For any collection-audience predicate
+  `admits_reader: string -> bool`, declared collection list, scoped upload list, and
+  `pinned_knowledge_ref` (`collection/doc@v~sha256#loc`), `resolve_pinned_upload` returns
+  `ResCurrent` iff `v >= 1`, `loc >= 0`, `sha256 <> ""`, the named collection declares an uploads
+  source whose audience admits the reader, and the scoped upload index holds a live `UploadedFile`
+  at `Version = v` with `ContentHash = Some sha256` and `loc < ChunkCount`. Byte/hash mutation at
+  unchanged `Version = v` returns `ResUnresolved` (constructively refuted against a version-only
+  mutant via `version_only_upload_check_unsound_witness`), `doc.Version > v` returns
+  `ResSuperseded` naming `knowledge:col/doc@v'~sha256'`, and an unadmitted reader receives
+  `ResWithheld` independently of the upload list (`withheld_upload_blind_to_documents`).
+
+**Solver headroom (`--query_stats`, `--z3rlimit 60`, `--quake 3`, 5,079 goal checks).** Headline
+theorems: `chunker_terminates_and_slices_exact` goal 15 used `0.228 / 60` (`0.38%`,
+**263× headroom**, `0.07 s`); `normaliser_eliminates_phantoms` goal 14 used `0.041 / 60` (`0.07%`,
+**1,463× headroom**, `0.01 s`); `pinned_knowledge_citation_sound` goal 14 used `0.077 / 60`
+(`0.13%`, **779× headroom**, `0.03 s`). Slowest supporting helper across the entire module:
+`scan_passes_ascii_digits_through` goal 7 used `14.629 / 60` (`24.4%`, **4.10× headroom**,
+`6.84 s`), followed by `non_strip_none_source_letter` goal 60 at `11.769 / 60` (`19.6%`,
+**5.10× headroom**, `8.31 s`).
+
+**Model parameters (explicit assumptions when instantiating the theorems):** `count_tokens:
+string -> nat` in `split_by_tokens_with_spans` (`heuristic_count_tokens` is also modelled
+concretely), and `admits_reader: string -> bool` in `resolve_pinned_upload` and
+`resolve_declared_file`; `normalise_citations` has zero opaque parameters.
+
+### Rung 2 — Differentially tested
+
+`src/ToolUp.Platform.Tests/InProcess/CitationIntegrityDifferentialTests.fs` runs production
+`Chunking.splitByTokensWithSpans` (`ChunkingKernel`), `CitationNormaliser.normalise`
+(`CitationNormaliserKernel` and `CitationNormaliserImpl`), and
+`KnowledgeCitation.resolveUpload` / `KnowledgeCitation.resolve` (`KnowledgeCitationKernel`) beside
+the committed Custard extraction across all 65,536 UTF-16 BMP code units, 120+ adversarial
+document × config chunking runs (CRLF, emoji surrogate pairs, CJK, Unicode whitespace, Markdown
+tables and nested code fences, and oversized sentences with `OverlapTokens > 0`), 140+ adversarial
+citation strings across `Strict`, `LenientNormalise`, and `Off` (`[0]`, `[k+1]`,
+`> Int32.MaxValue` digit runs, `[⁴]` and `(⁴)`, deletion-coalescing `[4(5)]`, and second-pass
+idempotence on text and events), and 100+ hash-pinned upload and declared-file resolution cases
+(content-hash mutation, supersession, audience withholding noninterference, and cross-scope upload
+isolation), plus three committed go-red mutants (off-by-one span end `EndOffset + 1`, pre-fix
+regex normaliser leaving `[⁴]` unstripped over 3 sources, and version-only upload resolver ignoring
+`~sha256` on mutated bytes at unchanged `Version`).
+
+### Rung 3 — Assumed and stated
+
+* Custom `ITokenCounter.CountTokens` implementations supplied via `ChunkingConfig.Counter`
+  terminate and return deterministic counts (clamped with `max 0` at the `ChunkingKernel`
+  boundary), and `KnowledgeCollection.admits` evaluates collection audience membership purely from
+  `AccessContext` and `KnowledgeCollectionAudience`.
+* The hand-written value bridge in `CitationIntegrityDifferentialTests.fs` maps production records
+  and unions faithfully to Custard's extracted types (comparing exact `bigint` digits on
+  `CitationNormaliserKernel` before clamping `> Int32.MaxValue` to `Int32.MaxValue` on public
+  `CitationEvent.Digit`).
+
+### Rung 4 — Not covered (policy exclusions)
+
+* **LLM semantic claim entailment** — not covered. The theorems prove structural `SourceSpan`
+  slicing, phantom-marker elimination, and hash-pinned `knowledge:` resolution, not natural-language
+  entailment between prose beside `[¹]` and the cited passage's meaning (`AnswerVerifier`'s
+  lexical/numeric overlap check remains heuristic).
+* **External mutable HTTP URLs** — not covered. Hash-pinned resolution applies to
+  composition-declared collection files and SHA-256-pinned scoped knowledge uploads, not external
+  web URLs whose remote bytes can change outside platform storage.
+* **Proprietary BPE token-count fidelity** — not covered. Termination and exact `SourceSpan`
+  slicing hold for every `count_tokens: string -> nat`; exact subword parity with a downstream
+  provider's BPE vocabulary requires supplying that provider's tokeniser via
+  `ChunkingConfig.Counter`.
+
+---
+
+## The claims ladder — transitive staleness and selective redaction
+
+The same four rungs are declared as data in [`../proofs.json`](../proofs.json) under the
+`transitive-staleness-` prefix.
+
+### Rung 1 — Proved
+
+The words **formally verified** apply here solely to the two named theorems below
+(`staleness_iff_transitive_superseder` and `redaction_complete_and_shape_preserving`), checked on
+the pinned prover (`v2026.10.11`, Z3 `4.13.3`) with `--report_assumes error`, `--z3rlimit 60`,
+`--quake 3`, and zero `admit`:
+
+* **`staleness_iff_transitive_superseder`** (with `effective_head_is_active_reachable_terminal`,
+  `future_restatement_edge_invisible_at_cutoff`, `future_restatement_replay_invariant`,
+  `withheld_head_noninterference`, `omitted_component_misses_staleness_witness`, and
+  `citation_ref_parse_render_roundtrip`). For any optional transaction-time cutoff `as_of_ticks`,
+  any seven-kind `citation_staleness_snapshot` (`Fact`, `Calc`, `Forecast`, `ModelledFact`, `View`,
+  `Knowledge`, `Session`), any `citation_ref` list, and any 18-element / 8-span
+  `narrative_document`, `is_stale_at` returns `true` (and `evaluate_citations` /
+  `evaluate_document` emit a non-empty `restatement_notice` list) if and only if at least one cited
+  reference either reaches (directly or via `DerivedInputs` across `Calc`, `Forecast`,
+  `ModelledFact`, `View`, or `Session`) a `Fact` node actively superseded at or before
+  `as_of_ticks`, cites a `Calc` / `Forecast` / `ModelledFact` / `View` / `Session` source in
+  `MovedViews` with `MovedAtTicks <= cutoff`, or cites a `Knowledge` source in
+  `SupersededKnowledge` with `MovedAtTicks <= cutoff`. Every `RNFactSuperseded` notice names an
+  actively reachable cycle-stopped terminal head with `Disclosable == true`
+  (`effective_head_is_active_reachable_terminal`); restatement edges strictly after `as_of_ticks`
+  are invisible (`future_restatement_replay_invariant`); withheld terminal heads
+  (`Disclosable == false`) contribute solely to `RNFactRestatementWithheld count` and their
+  `Rendering` never influences the emitted notices (`withheld_head_noninterference`); and Defect F1
+  omitted-`Component` staleness traversal is constructively refuted via
+  `omitted_component_misses_staleness_witness`.
+* **`redaction_complete_and_shape_preserving`** (with `component_references_join_roundtrip`,
+  `citation_ref_parse_render_roundtrip`, `omitted_component_leaks_denied_binding_witness`,
+  `redact_sections_properties`, `redact_element_properties`, and `redact_component_properties`).
+  For any `denied` policy map and any `narrative_document` spanning all 18 `NarrativeElement`
+  constructors (including recursively nested `Card`, `Accordion`, `Tabs`, and `Component`
+  `"factRefs"`) and all 8 `InlineSpan` constructors (including nested `Link` -> `Metric`),
+  `redact_denied_facts` leaves zero denied references in `unmasked_refs_in_document`,
+  `component_refs_in_document`, or `extract_active_citations`, preserves all non-denied `Component`
+  `"factRefs"` bindings in exact order (`component_references_join_roundtrip`), masks every denied
+  `InlineSpan.Metric` value to `[not disclosable under policy <ref>]` while preserving its label
+  and opaque `Some r` reference ID, preserves document metadata, sections, containers, media
+  leaves, and non-binding `Component` props verbatim (`same_doc_shape == true`), acts as the exact
+  identity when zero cited references are denied, and is strictly idempotent on a second pass.
+  Defect F1 omitted-`Component` redaction is constructively refuted via
+  `omitted_component_leaks_denied_binding_witness`.
+
+**Solver headroom (`--query_stats`, `--z3rlimit 60`, `--quake 3`, 3,537 goal checks).** Headline
+theorems: `staleness_iff_transitive_superseder` goal 2 used `0.200 / 60` (`0.33%`,
+**300× headroom**, `0.08 s`); `redaction_complete_and_shape_preserving` goal 19 used `0.019 / 60`
+(`0.03%`, **3,158× headroom**, `0.01 s`). Slowest supporting helper across the entire module:
+`redact_component_properties` goal 33 used `0.917 / 60` (`1.53%`, **65.4× headroom**, `0.45 s`).
+
+**Model parameters (explicit assumptions when instantiating the theorems):** Zero opaque function
+parameters — both `evaluate_citations` / `evaluate_document` and `redact_denied_facts` are pure
+first-order total functions over closed `citation_staleness_snapshot`, `prop_entry list`, and
+`narrative_document` data structures.
+
+### Rung 2 — Differentially tested
+
+`src/ToolUp.Platform.Tests/InProcess/TransitiveStalenessDifferentialTests.fs` runs production
+`NarrativeFacts.componentReferences`, `NarrativeFacts.CitationRef.tryParse` / `render`,
+`NarrativeFacts.factRefs`, `NarrativeFacts.redactDeniedFacts`, `NarrativeFacts.CitationStaleness`,
+and `NarrativeSupersession.restatementsIn` (`TransitiveStalenessBridge` /
+`TransitiveStalenessKernel`) beside the committed Custard extraction across all 65,536 UTF-16 BMP
+code units, 280+ seven-kind `CitationRef` and `componentReferences` inputs, 320+ deeply nested
+18-element and 8-span `NarrativeDocument` trees across empty, disjoint, partial, multi-policy, and
+total denial maps (asserting `same_doc_shape`, `all_denied_metrics_masked`, zero-denied identity,
+and second-pass idempotence), 180+ seven-kind bitemporal DAG snapshots (multi-hop chains,
+historical `AsOf` cutoffs, future restatement replay invariance, cycles, self-loops, dangling
+edges, map-key vs `FactId` normalisation, and withheld-head secret-rendering noninterference), and
+42 async `IBitemporalCitationInspector` × `withheld` × `AsOf` runs, plus two committed Defect F1
+omitted-`Component` go-red mutants (one caught on staleness, one caught on redaction completeness).
+
+### Rung 3 — Assumed and stated
+
+* The hand-written value bridge in `TransitiveStalenessDifferentialTests.fs` maps production
+  `NarrativeDocument`, `CitationRef`, `CitationStalenessSnapshot`, and `RestatementNotice` values
+  faithfully to Custard's extracted types (with bidirectional AST round-trip checks and direct
+  `TransitiveStalenessBridge` kernel comparisons).
+* `IBitemporalCitationInspector` implementations populate `CitationStalenessSnapshot` faithfully
+  from underlying fact, derived-computation, and knowledge stores, and runtime
+  `DateTimeOffset.UtcTicks` values fit within signed 64-bit `int64` (`[0, 3155378975999999999]`)
+  while the F\* model uses unbounded `int`.
+
+### Rung 4 — Not covered (policy exclusions)
+
+* **Free-text prose rewriting** — not covered. `redactDeniedFacts` masks structured
+  `InlineSpan.Metric` values and scrubs `Component` `"factRefs"` bindings; raw numbers typed inside
+  `InlineSpan.Text`, `Emphasis`, `Strong`, `Code`, or `CodeBlock` prose strings are governed by
+  commit-time authorship validation (`NarrativeFacts.validate`) and retrieval-time chunk
+  suppression rather than post-hoc prose rewriting.
+* **Unstructured custom `Component` properties** — not covered. `Component` is the sanctioned
+  Fable-safe string-map extension seam; `NarrativeFacts` binds citations on `Component` exclusively
+  through `FactRefsProp` (`"factRefs"`) and records redactions on `WithheldProp` (`"withheld"`),
+  preserving non-binding presentation properties verbatim.
+* **External store SQL, blob I/O, and network transport** — not covered. `TransitiveStaleness.fst`
+  proves pure DAG staleness evaluation and 18-element selective redaction over an assembled
+  `CitationStalenessSnapshot` and `denied` policy map; database queries and blob reads inside
+  `IBitemporalCitationInspector` and `IFactLineageHeads` are covered by the bitemporal retrieval
+  and store contract test packs.
+
 ## Method, and where it comes from
 
 The method is not new. An open-source F# wire decoder whose combinators were proved total in F\*
@@ -1076,9 +1332,11 @@ the first to find out what the leg had assumed about there being one, and the to
   with nothing to say why). The model calls it `tool_effect`; the F# side keeps `ToolEffect`.
 * **Nothing in the leg should name a module twice.** The first version of `check.ps1` carried the
   module name in the pin's `extract` flags *and* in the script's steps; the second module would have
-  meant a second flag set. The pin now carries only `--codegen FSharp`, and the script appends
-  `--extract <module>` per entry of one `$modules` list — source, committed oracle, host list and
-  case floor — so a third model is one entry and no other edit.
+  meant a second flag set. A module is now one entry in the `$modules` list, naming its source and
+  its differential host's Expecto list; the script derives the extraction root and the committed copy
+  from it, and reads the host's cases from [`../proofs.json`](../proofs.json). Step 7 holds each host
+  to exactly the cases recorded there, so a case that stops running, or a test added to a host
+  without a row, fails the leg by name.
 
 And two from the model-input model (Phase 792), which confirmed the sentence above — one `$modules` entry, no flag change, no other edit to the leg:
 
@@ -1205,7 +1463,7 @@ not what the prover produces from the current `.fst` files. That is the expected
 model edit, and the fix is to copy the fresh file over the committed one and commit the two together
 — `check.ps1` prints the exact command and the first forty lines of the diff. A file Custard wrote
 that has no committed counterpart is reported the same way, and means a model now reaches a
-definition outside the five; say so here before committing it. It is *not* a state to resolve by editing the
+definition outside those modules; say so here before committing it. It is *not* a state to resolve by editing the
 extraction: the next run would simply report it again.
 
 ## Licence

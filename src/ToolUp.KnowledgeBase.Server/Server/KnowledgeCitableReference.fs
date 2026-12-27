@@ -149,6 +149,142 @@ module PinnedKnowledgeReference =
         |> Option.map (fun hash -> sprintf "%s~%s" (KnowledgeReference.version collectionId document) hash)
 
 [<RequireQualifiedAccess>]
+module internal KnowledgeCitationKernel =
+
+    type ClosedCollectionDecl = {
+        Id: string
+        HasFiles: bool
+        HasUploads: bool
+        DeclaredHashes: string list
+    }
+
+    type ClosedKnowledgeDoc = {
+        Id: string
+        FileName: string
+        Version: int
+        ChunkCount: int
+        ContentHash: string option
+        IsLive: bool
+        IsUploadedFile: bool
+        HasCollectionTag: bool
+    }
+
+    let collectionPolicyOf (collectionId: string) : string = "knowledge-collection:" + collectionId
+
+    let renderDocVersion (collectionId: string) (doc: ClosedKnowledgeDoc) : string =
+        sprintf "%s:%s/%s@%d" NarrativeCitation.KnowledgeKind collectionId doc.Id doc.Version
+
+    let renderPinnedDocVersion (collectionId: string) (doc: ClosedKnowledgeDoc) : string option =
+        doc.ContentHash
+        |> Option.map (fun h -> sprintf "%s~%s" (renderDocVersion collectionId doc) h)
+
+    let findCollection (collections: ClosedCollectionDecl list) (collectionId: string) : ClosedCollectionDecl option =
+        collections |> List.tryFind (fun c -> c.Id = collectionId)
+
+    let isCitableUpload (col: ClosedCollectionDecl) (doc: ClosedKnowledgeDoc) : bool =
+        col.HasUploads && doc.IsLive && doc.ContentHash.IsSome && doc.IsUploadedFile
+
+    let findUploadDoc
+        (col: ClosedCollectionDecl)
+        (uploads: ClosedKnowledgeDoc list)
+        (docId: string)
+        : ClosedKnowledgeDoc option =
+        uploads |> List.tryFind (fun d -> d.Id = docId && isCitableUpload col d)
+
+    let isDeclaredCurrent (col: ClosedCollectionDecl) (doc: ClosedKnowledgeDoc) : bool =
+        doc.IsLive
+        && doc.HasCollectionTag
+        && (match doc.ContentHash with
+            | None -> false
+            | Some h -> List.contains h col.DeclaredHashes)
+
+    let findDeclaredDoc (docs: ClosedKnowledgeDoc list) (docId: string) : ClosedKnowledgeDoc option =
+        docs |> List.tryFind (fun d -> d.Id = docId && d.IsLive && d.HasCollectionTag)
+
+    let resolveDeclaredFile
+        (admitsReader: string -> bool)
+        (collections: ClosedCollectionDecl list)
+        (documents: ClosedKnowledgeDoc list)
+        (parsed: KnowledgeReference option)
+        : CitableReferenceResolution =
+        match parsed with
+        | None -> CitableReferenceUnresolved
+        | Some r ->
+            if r.Version < 1 || r.Locator < 0 then
+                CitableReferenceUnresolved
+            else
+                match findCollection collections r.CollectionId with
+                | None -> CitableReferenceUnresolved
+                | Some col ->
+                    if not col.HasFiles then
+                        CitableReferenceUnresolved
+                    elif not (admitsReader col.Id) then
+                        CitableReferenceWithheld(collectionPolicyOf col.Id)
+                    else
+                        match findDeclaredDoc documents r.DocumentId with
+                        | None -> CitableReferenceUnresolved
+                        | Some doc ->
+                            let isCur = isDeclaredCurrent col doc
+
+                            if r.Version > doc.Version then
+                                CitableReferenceUnresolved
+                            elif isCur && r.Version = doc.Version then
+                                if r.Locator < doc.ChunkCount then
+                                    CitableReferenceCurrent([ doc.FileName ], None)
+                                else
+                                    CitableReferenceUnresolved
+                            else
+                                let successor =
+                                    if isCur then
+                                        Some doc
+                                    else
+                                        match
+                                            documents
+                                            |> List.filter (fun d ->
+                                                d.FileName = doc.FileName && isDeclaredCurrent col d)
+                                        with
+                                        | [ only ] -> Some only
+                                        | _ -> None
+
+                                CitableReferenceSuperseded(successor |> Option.map (renderDocVersion col.Id))
+
+    let resolvePinnedUpload
+        (admitsReader: string -> bool)
+        (collections: ClosedCollectionDecl list)
+        (uploads: ClosedKnowledgeDoc list)
+        (parsed: PinnedKnowledgeReference option)
+        : CitableReferenceResolution =
+        match parsed with
+        | None -> CitableReferenceUnresolved
+        | Some pinned ->
+            let r = pinned.Reference
+
+            if r.Version < 1 || r.Locator < 0 || String.IsNullOrEmpty pinned.ContentHash then
+                CitableReferenceUnresolved
+            else
+                match findCollection collections r.CollectionId with
+                | None -> CitableReferenceUnresolved
+                | Some col ->
+                    if not col.HasUploads then
+                        CitableReferenceUnresolved
+                    elif not (admitsReader col.Id) then
+                        CitableReferenceWithheld(collectionPolicyOf col.Id)
+                    else
+                        match findUploadDoc col uploads r.DocumentId with
+                        | None -> CitableReferenceUnresolved
+                        | Some doc ->
+                            if r.Version < doc.Version then
+                                CitableReferenceSuperseded(renderPinnedDocVersion col.Id doc)
+                            elif
+                                r.Version = doc.Version
+                                && doc.ContentHash = Some pinned.ContentHash
+                                && r.Locator < doc.ChunkCount
+                            then
+                                CitableReferenceCurrent([ doc.FileName ], None)
+                            else
+                                CitableReferenceUnresolved
+
+[<RequireQualifiedAccess>]
 module KnowledgeCitation =
 
     /// The policy a withheld passage names: its collection's audience.
@@ -197,6 +333,61 @@ module KnowledgeCitation =
     let citable (set: KnowledgeCollectionSet) (collectionId: string) : KnowledgeCollection option =
         set.Collections |> List.tryFind (fun c -> c.Id = collectionId)
 
+    let private stripSha256Prefix (contentHash: string) : string =
+        if
+            not (isNull contentHash)
+            && contentHash.StartsWith("sha256:", StringComparison.Ordinal)
+        then
+            contentHash.Substring("sha256:".Length)
+        else
+            contentHash
+
+    let private projectCollections (set: KnowledgeCollectionSet) : KnowledgeCitationKernel.ClosedCollectionDecl list =
+        set.Collections
+        |> List.map (fun c ->
+            let declared =
+                set.Files
+                |> List.filter (fun f -> f.CollectionId = c.Id)
+                |> List.map (fun f -> stripSha256Prefix f.File.ContentHash)
+
+            {
+                Id = c.Id
+                HasFiles = KnowledgeCollection.hasFiles c
+                HasUploads = KnowledgeCollection.hasUploads c
+                DeclaredHashes = declared
+            })
+
+    let private projectDocument
+        (collectionIdOpt: string option)
+        (d: KnowledgeDocument)
+        : KnowledgeCitationKernel.ClosedKnowledgeDoc =
+        let isUploadedFile =
+            match d.Source with
+            | UploadedFile -> true
+            | FromNarrative _
+            | Note _ -> false
+
+        let hasTag =
+            match collectionIdOpt with
+            | None -> false
+            | Some colId -> List.contains (KnowledgeCollection.tagOf colId) d.Tags
+
+        {
+            Id = d.Id
+            FileName = d.FileName
+            Version = d.Version
+            ChunkCount = d.ChunkCount
+            ContentHash = d.ContentHash
+            IsLive = live d
+            IsUploadedFile = isUploadedFile
+            HasCollectionTag = hasTag
+        }
+
+    let private admitsInSet (set: KnowledgeCollectionSet) (reader: AccessContext) (collectionId: string) : bool =
+        match citable set collectionId with
+        | None -> false
+        | Some collection -> KnowledgeCollection.admits reader collection.Audience
+
     /// What the reference id `id` resolves to for `reader`, against the
     /// deployment-wide container's `documents`:
     ///
@@ -218,44 +409,11 @@ module KnowledgeCitation =
         (reader: AccessContext)
         (id: string)
         : CitableReferenceResolution =
-        match KnowledgeReference.tryParse id with
-        | None -> CitableReferenceUnresolved
-        | Some reference ->
-            match citable set reference.CollectionId |> Option.filter KnowledgeCollection.hasFiles with
-            | None -> CitableReferenceUnresolved
-            | Some collection when not (KnowledgeCollection.admits reader collection.Audience) ->
-                CitableReferenceWithheld(policyOf collection.Id)
-            | Some collection ->
-                let tag = KnowledgeCollection.tagOf collection.Id
-
-                match
-                    documents
-                    |> List.tryFind (fun d -> d.Id = reference.DocumentId && live d && List.contains tag d.Tags)
-                with
-                | None -> CitableReferenceUnresolved
-                | Some document ->
-                    let isCurrent = current set collection document
-
-                    if reference.Version > document.Version then
-                        CitableReferenceUnresolved
-                    elif isCurrent && reference.Version = document.Version then
-                        if reference.Locator < document.ChunkCount then
-                            CitableReferenceCurrent([ document.FileName ], None)
-                        else
-                            CitableReferenceUnresolved
-                    else
-                        let successor =
-                            if isCurrent then
-                                Some document
-                            else
-                                match
-                                    documents
-                                    |> List.filter (fun d -> d.FileName = document.FileName && current set collection d)
-                                with
-                                | [ only ] -> Some only
-                                | _ -> None
-
-                        CitableReferenceSuperseded(successor |> Option.map (KnowledgeReference.version collection.Id))
+        let parsed = KnowledgeReference.tryParse id
+        let colOpt = parsed |> Option.map _.CollectionId
+        let cols = projectCollections set
+        let docs = documents |> List.map (projectDocument colOpt)
+        KnowledgeCitationKernel.resolveDeclaredFile (admitsInSet set reader) cols docs parsed
 
     /// What the pinned reference id `id` resolves to for `reader`, against
     /// `uploads`, the documents of the scope the narrative runs in:
@@ -276,33 +434,10 @@ module KnowledgeCitation =
         (reader: AccessContext)
         (id: string)
         : CitableReferenceResolution =
-        match PinnedKnowledgeReference.tryParse id with
-        | None -> CitableReferenceUnresolved
-        | Some pinned ->
-            let reference = pinned.Reference
-
-            match
-                citable set reference.CollectionId
-                |> Option.filter KnowledgeCollection.hasUploads
-            with
-            | None -> CitableReferenceUnresolved
-            | Some collection when not (KnowledgeCollection.admits reader collection.Audience) ->
-                CitableReferenceWithheld(policyOf collection.Id)
-            | Some collection ->
-                match
-                    uploads
-                    |> List.tryFind (fun d -> d.Id = reference.DocumentId && uploaded collection d)
-                with
-                | None -> CitableReferenceUnresolved
-                | Some document when reference.Version < document.Version ->
-                    CitableReferenceSuperseded(PinnedKnowledgeReference.version collection.Id document)
-                | Some document when
-                    reference.Version = document.Version
-                    && document.ContentHash = Some pinned.ContentHash
-                    && reference.Locator < document.ChunkCount
-                    ->
-                    CitableReferenceCurrent([ document.FileName ], None)
-                | Some _ -> CitableReferenceUnresolved
+        let parsed = PinnedKnowledgeReference.tryParse id
+        let cols = projectCollections set
+        let docs = uploads |> List.map (projectDocument None)
+        KnowledgeCitationKernel.resolvePinnedUpload (admitsInSet set reader) cols docs parsed
 
     let private indexIn (storage: IBlobStorage) (container: string) : Async<KnowledgeDocument list> = async {
         match! loadIndex storage container with

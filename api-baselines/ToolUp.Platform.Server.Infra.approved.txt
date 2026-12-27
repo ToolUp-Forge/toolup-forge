@@ -2125,12 +2125,24 @@ ToolUp.Platform.Infra.IResultStore.GetLatest(System.String, System.String, Syste
 ToolUp.Platform.Infra.IResultStore.ListResults(System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[System.DateTime, System.DateTime]]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DataObject]]
 ToolUp.Platform.Infra.IResultStore.SaveResult(System.String, System.String, System.String, System.Byte[], System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.DataObject, ToolUp.Platform.DataObjectError]]
 ToolUp.Platform.Infra.IRetrievalPipeline (class)
+ToolUp.Platform.Infra.IRetrievalPipeline+BitemporalVersionRegistry (class)
+ToolUp.Platform.Infra.IRetrievalPipeline+BitemporalVersionRegistry.evictDocument(System.String, System.String) : System.Void
+ToolUp.Platform.Infra.IRetrievalPipeline+BitemporalVersionRegistry.evictScope(System.String) : System.Void
+ToolUp.Platform.Infra.IRetrievalPipeline+BitemporalVersionRegistry.isChunkVisible(System.String, ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds, Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[System.Boolean]
+ToolUp.Platform.Infra.IRetrievalPipeline+BitemporalVersionRegistry.recordWindow(System.String, System.String, ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindow) : System.Void
+ToolUp.Platform.Infra.IRetrievalPipeline+BitemporalVersionRegistry.registerReader(System.Object, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindow]]]]]) : System.Void
+ToolUp.Platform.Infra.IRetrievalPipeline+BitemporalVersionRegistry.tryResolveWindows(System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindow]]]
+ToolUp.Platform.Infra.IRetrievalPipeline+IBitemporalFilteredRetrievalStore (interface)
+ToolUp.Platform.Infra.IRetrievalPipeline+IBitemporalFilteredRetrievalStore.SearchFilteredTemporal(ToolUp.Platform.Infra.IVectorStore+RetrievalFilter, ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds, ToolUp.Platform.Infra.IVectorStore+FilteredQuery, System.Int32) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VectorKnowledgeTypes+VectorMatch]]]
 ToolUp.Platform.Infra.IRetrievalPipeline+IRetrievalPipeline (interface)
 ToolUp.Platform.Infra.IRetrievalPipeline+IRetrievalPipeline.DeleteByScope(ToolUp.Platform.VectorKnowledgeTypes+VectorScope) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
 ToolUp.Platform.Infra.IRetrievalPipeline+IRetrievalPipeline.Index(System.String, ToolUp.Platform.VectorKnowledgeTypes+TextChunk, ToolUp.Platform.VectorKnowledgeTypes+VectorScope) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
 ToolUp.Platform.Infra.IRetrievalPipeline+IRetrievalPipeline.Retrieve(ToolUp.Platform.VectorKnowledgeTypes+RetrievalRequest, ToolUp.Platform.AccessContext) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VectorKnowledgeTypes+VectorMatch]]
 ToolUp.Platform.Infra.IRetrievalPipeline+IScoredRetrievalPipeline (interface)
 ToolUp.Platform.Infra.IRetrievalPipeline+IScoredRetrievalPipeline.RetrieveScored(ToolUp.Platform.VectorKnowledgeTypes+RetrievalRequest, ToolUp.Platform.AccessContext) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.Infra.IRetrievalPipeline+ScoredPool]
+ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalRestatements (class)
+ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalRestatements.attach(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice], ToolUp.Platform.VectorKnowledgeTypes+VectorMatch) : ToolUp.Platform.VectorKnowledgeTypes+VectorMatch
+ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalRestatements.ofMatch(ToolUp.Platform.VectorKnowledgeTypes+VectorMatch) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice]
 ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalScoreSpace (class)
 ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalScoreSpace.Cosine : ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalScoreSpace { get }
 ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalScoreSpace.Fused : ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalScoreSpace { get }
@@ -2145,6 +2157,25 @@ ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalScoreSpace+Tags.Fused : System
 ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalScoreSpace+Tags.Reranked : System.Int32 (literal)
 ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalScoreSpaceModule (class)
 ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalScoreSpaceModule.admits(ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalScoreSpace, Microsoft.FSharp.Core.FSharpOption`1[System.Double], System.Double) : System.Boolean
+ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporal (class)
+ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporal.admitsMetadata(ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds, Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]) : System.Boolean
+ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporal.ofFilter(ToolUp.Platform.Infra.IVectorStore+RetrievalFilter) : ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds
+ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporal.ofRequest(ToolUp.Platform.VectorKnowledgeTypes+RetrievalRequest) : ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds
+ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporal.withAsOf(System.DateTimeOffset, ToolUp.Platform.VectorKnowledgeTypes+RetrievalRequest) : ToolUp.Platform.VectorKnowledgeTypes+RetrievalRequest
+ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporal.withBounds(ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds, ToolUp.Platform.VectorKnowledgeTypes+RetrievalRequest) : ToolUp.Platform.VectorKnowledgeTypes+RetrievalRequest
+ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporal.withFilterBounds(ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds, ToolUp.Platform.Infra.IVectorStore+RetrievalFilter) : ToolUp.Platform.Infra.IVectorStore+RetrievalFilter
+ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporal.withValidPeriod(Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset], Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset], ToolUp.Platform.VectorKnowledgeTypes+RetrievalRequest) : ToolUp.Platform.VectorKnowledgeTypes+RetrievalRequest
+ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds (class)
+ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds..ctor(Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset], Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset], Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset])
+ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds.AsOf : Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset] { get }
+ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds.ValidFrom : Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset] { get }
+ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds.ValidTo : Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset] { get }
+ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBoundsModule (class)
+ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBoundsModule.asOfTicks(ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds) : Microsoft.FSharp.Core.FSharpOption`1[System.Int64]
+ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBoundsModule.current : ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds { get }
+ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBoundsModule.isUnbounded(ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds) : System.Boolean
+ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBoundsModule.validFromTicks(ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds) : Microsoft.FSharp.Core.FSharpOption`1[System.Int64]
+ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBoundsModule.validToTicks(ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds) : Microsoft.FSharp.Core.FSharpOption`1[System.Int64]
 ToolUp.Platform.Infra.IRetrievalPipeline+ScoredPool (class)
 ToolUp.Platform.Infra.IRetrievalPipeline+ScoredPool..ctor(ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalScoreSpace, System.Double, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VectorKnowledgeTypes+VectorMatch], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VectorKnowledgeTypes+VectorMatch]], Microsoft.FSharp.Core.FSharpOption`1[System.Double])
 ToolUp.Platform.Infra.IRetrievalPipeline+ScoredPool.DenseSimilarity : Microsoft.FSharp.Core.FSharpOption`1[System.Double] { get }

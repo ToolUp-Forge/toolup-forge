@@ -6,6 +6,7 @@ namespace ToolUp.AI
 open ToolUp.Platform.Transport
 open ToolUp.Platform
 open ToolUp.Platform.AI
+open ToolUp.Platform.Narrative
 open ToolUp.Platform.VectorKnowledgeTypes
 
 // ─── One closed value for everything a provider sees ──────────────────
@@ -238,6 +239,72 @@ module ModelInput =
             Chunks = input.Chunks @ [ chunk ]
     }
 
+#if !FABLE_COMPILER
+    let private passageRestatementTable =
+        System.Runtime.CompilerServices.ConditionalWeakTable<AdmittedPassage, NarrativeFacts.RestatementNotice list ref>()
+
+    let private chunkRestatementTable =
+        System.Runtime.CompilerServices.ConditionalWeakTable<Chunk, NarrativeFacts.RestatementNotice list ref>()
+#endif
+
+    let private recordPassageRestatements
+        (passage: AdmittedPassage)
+        (notices: NarrativeFacts.RestatementNotice list)
+        : unit =
+#if FABLE_COMPILER
+        ignore passage
+        ignore notices
+#else
+        if not notices.IsEmpty then
+            let cell = passageRestatementTable.GetValue(passage, (fun _ -> ref []))
+            lock cell (fun () -> cell.Value <- notices)
+#endif
+
+    let private recordChunkRestatements (chunk: Chunk) (notices: NarrativeFacts.RestatementNotice list) : unit =
+#if FABLE_COMPILER
+        ignore chunk
+        ignore notices
+#else
+        if not notices.IsEmpty then
+            let cell = chunkRestatementTable.GetValue(chunk, (fun _ -> ref []))
+            lock cell (fun () -> cell.Value <- notices)
+#endif
+
+    /// Return the structured `RestatementNotice` annotations carried alongside
+    /// `passage` (empty when the passage cites only current figures).
+    let passageRestatements (passage: AdmittedPassage) : NarrativeFacts.RestatementNotice list =
+#if FABLE_COMPILER
+        ignore passage
+        []
+#else
+        match passageRestatementTable.TryGetValue passage with
+        | true, cell -> lock cell (fun () -> cell.Value)
+        | false, _ -> []
+#endif
+
+    /// Return the structured `RestatementNotice` annotations carried alongside
+    /// `chunk` without mutating `chunk.Text` (empty when the chunk cites only
+    /// current figures).
+    let chunkRestatements (chunk: Chunk) : NarrativeFacts.RestatementNotice list =
+#if FABLE_COMPILER
+        ignore chunk
+        []
+#else
+        match chunkRestatementTable.TryGetValue chunk with
+        | true, cell -> lock cell (fun () -> cell.Value)
+        | false, _ -> []
+#endif
+
+    /// Return a copy of `chunk` carrying structured `notices` alongside its
+    /// unmutated `Text`.
+    let withChunkRestatements (notices: NarrativeFacts.RestatementNotice list) (chunk: Chunk) : Chunk =
+        if notices.IsEmpty then
+            chunk
+        else
+            let copy = { chunk with ChunkId = chunk.ChunkId }
+            recordChunkRestatements copy notices
+            copy
+
     /// The witness for a passage the retrieval admission released for
     /// `scope`: the one sanctioned construction of `PassageAdmitted`
     /// outside tests, called by the component holding the admission's
@@ -263,6 +330,22 @@ module ModelInput =
                 Scope = ResolvedScope.scopeId scope
             }
 
+    /// Mint an admitted `PassageVerdict` for `scope` carrying structured
+    /// bitemporal `notices` alongside the passage's unmutated `text`.
+    let disclosePassageWithRestatements
+        (scope: ResolvedScope)
+        (chunkId: string)
+        (text: string)
+        (source: string option)
+        (framing: PassageFraming)
+        (notices: NarrativeFacts.RestatementNotice list)
+        : PassageVerdict =
+        match disclosePassage scope chunkId text source framing with
+        | PassageAdmitted passage as verdict ->
+            recordPassageRestatements passage notices
+            verdict
+        | PassageRefused _ as refused -> refused
+
     /// The text the model is shown for an admitted passage: its full text
     /// under its framing.
     let passageText (passage: AdmittedPassage) : string =
@@ -284,16 +367,19 @@ module ModelInput =
         | PassageAdmitted passage when passage.Scope <> scopeId ->
             Error $"Passage {passage.ChunkId} refused: admitted for scope '{passage.Scope}', not '{scopeId}'"
         | PassageAdmitted passage ->
-            Ok(
-                addChunk
-                    {
-                        ChunkId = passage.ChunkId
-                        Text = passageText passage
-                        GateResult = GatePassed
-                        Source = passage.Source
-                    }
-                    input
-            )
+            let chunk = {
+                ChunkId = passage.ChunkId
+                Text = passageText passage
+                GateResult = GatePassed
+                Source = passage.Source
+            }
+
+            let notices = passageRestatements passage
+
+            if not notices.IsEmpty then
+                recordChunkRestatements chunk notices
+
+            Ok(addChunk chunk input)
 
     /// Append a builder's contribution to the system prompt.
     let addBlock (block: PromptBlock) (input: ModelInput) : ModelInput = {

@@ -1,6 +1,7 @@
 module ToolUp.RAG.RAGPromptBuilder
 
 open ToolUp.Platform
+open ToolUp.Platform.Narrative
 // Before the vector types, so their `User` / `Team` scope cases win.
 open ToolUp.AI
 open ToolUp.Platform.VectorKnowledgeTypes
@@ -145,6 +146,29 @@ let private scopeOriginLabel (scope: VectorScope) =
 /// The body is the admitted passage's text as the model is shown it
 /// (`ModelInput.passageText`), the same text the turn's `ModelInput`
 /// records for the chunk.
+/// Additive side-data binding for historical `AsOf` and valid-time bounds on
+/// a `PromptContext` turn, keyed to `context.RetrievedSources` (mirroring
+/// `PromptGrounding`) so `PromptContext` gains no record field.
+[<RequireQualifiedAccess>]
+module PromptTemporal =
+
+    let private cells =
+        System.Runtime.CompilerServices.ConditionalWeakTable<RetrievedSource list ref, RetrievalTemporalBounds ref>()
+
+    /// Attach `bounds` to the turn `context` belongs to.
+    let bind (context: PromptContext) (bounds: RetrievalTemporalBounds) : unit =
+        let cell =
+            cells.GetValue(context.RetrievedSources, (fun _ -> ref RetrievalTemporalBounds.current))
+
+        lock cell (fun () -> cell.Value <- bounds)
+
+    /// Read any `RetrievalTemporalBounds` attached to `context`, defaulting to
+    /// `RetrievalTemporalBounds.current`.
+    let ofContext (context: PromptContext) : RetrievalTemporalBounds =
+        match cells.TryGetValue context.RetrievedSources with
+        | true, cell -> lock cell (fun () -> cell.Value)
+        | false, _ -> RetrievalTemporalBounds.current
+
 let private formatMatch (index: int) (m: VectorMatch, passage: AdmittedPassage) =
     let originLabel = scopeOriginLabel m.Scope
 
@@ -153,7 +177,9 @@ let private formatMatch (index: int) (m: VectorMatch, passage: AdmittedPassage) 
         | Some src -> $"{citationMarker index} {src.DocumentName} ({originLabel})"
         | None -> $"{citationMarker index} {originLabel}"
 
-    $"{header}\n{ModelInput.passageText passage}"
+    match NarrativeFacts.RestatementNotice.formatBlock (ModelInput.passageRestatements passage) with
+    | None -> $"{header}\n{ModelInput.passageText passage}"
+    | Some noticeBlock -> $"{header}\n{noticeBlock}\n{ModelInput.passageText passage}"
 
 // ─── Typed grounding ──────────────────────────────────────────────
 
@@ -176,7 +202,13 @@ let private framingOf (m: VectorMatch) : PassageFraming =
 /// readable by this caller; a returned chunk is that verdict, recorded
 /// against the scope the request resolved to, never judged again here.
 let private passageOf (scope: ResolvedScope) (m: VectorMatch) : PassageVerdict =
-    ModelInput.disclosePassage scope m.ChunkId m.Content (trySource m |> Option.map _.DocumentName) (framingOf m)
+    ModelInput.disclosePassageWithRestatements
+        scope
+        m.ChunkId
+        m.Content
+        (trySource m |> Option.map _.DocumentName)
+        (framingOf m)
+        (RetrievalRestatements.ofMatch m)
 
 /// The disclosed record of a fact the pipeline returned: the pipeline's
 /// fact stage released only facts the disclosure gate admitted, in the
@@ -571,6 +603,14 @@ and withRetrievalPlanned
                         | [] -> None
                         | turns -> Some turns
             }
+
+            let temporal = PromptTemporal.ofContext ctx
+
+            let request =
+                if RetrievalTemporalBounds.isUnbounded temporal then
+                    request
+                else
+                    RetrievalTemporal.withBounds temporal request
 
             // The pool carries the space its scores are in; a pipeline that
             // declares none is read in the default composition's space.

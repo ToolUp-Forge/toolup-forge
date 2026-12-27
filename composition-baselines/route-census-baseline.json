@@ -1,0 +1,2898 @@
+[
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "AIAssistantApi.DeleteConversation",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "AIAssistantApi.GetAvailableTools",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "AIAssistantApi.GetConversation",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "AIAssistantApi.GetTaskStatus",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "AIAssistantApi.ListConversations",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "AIAssistantApi.ListConversationsPage",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "AIAssistantApi.SetConversationOverride",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "AIAssistantApi.SubmitMessage",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "AISettingsApi.DeleteInstance",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "AISettingsApi.GetMyConfig",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "AISettingsApi.GetPlatformDescriptors",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "AISettingsApi.ListAvailable",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "AISettingsApi.SaveInstance",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "AISettingsApi.SetActive",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "AISettingsApi.SetPlatformModelOverride",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "AISettingsApi.SetPlatformProviderOverride",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "AISettingsApi.TestConnection",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "NarrativePromptApi.ApproveProposal",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "NarrativePromptApi.DismissProposal",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "NarrativePromptApi.GetNarrative",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "NarrativePromptApi.ListNarratives",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "NarrativePromptApi.ListProposals",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "NarrativePromptApi.ListVersions",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "NarrativePromptApi.Regenerate",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "NarrativePromptApi.ResetPrompt",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "NarrativePromptApi.SavePrompt",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "PlatformAIKeysApi.DeletePlatformKey",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "PlatformAIKeysApi.DeleteTeamKey",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "PlatformAIKeysApi.ListPlatformDescriptors",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "PlatformAIKeysApi.ListPlatformKeyStatuses",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "PlatformAIKeysApi.ListTeamKeyStatuses",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "PlatformAIKeysApi.ListTeams",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "PlatformAIKeysApi.SetPlatformKey",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "PlatformAIKeysApi.SetTeamKey",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "PlatformAIKeysApi.TestPlatformKey",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "PlatformAIKeysApi.TestTeamKey",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "TeamConversationVisibilityApi.GetConversationVisibility",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "TeamConversationVisibilityApi.SetConversationVisibility",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AI.Server",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "AIStreamingApi.StreamChatV2",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Algorithms.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IAlgorithmCatalogApi.GetAlgorithm",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Algorithms.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IAlgorithmCatalogApi.ListAlgorithms",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Algorithms.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IAlgorithmCatalogApi.ListByKind",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AssetStore",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IAssetApi.DeleteAsset",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AssetStore",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IAssetApi.GetAsset",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AssetStore",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IAssetApi.GetDerivative",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.AssetStore",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IAssetApi.ListAssets",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.ContentAuthoring",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IContentAdminApi.GetPage",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.ContentAuthoring",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IContentAdminApi.ListPages",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.ContentAuthoring",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IContentAdminApi.ListRevisions",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.ContentAuthoring",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IContentAdminApi.RestoreRevision",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.ContentAuthoring",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IContentAdminApi.SavePage",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.ContentAuthoring",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IContentAdminApi.SetStatus",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Facts.Presentation",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPipelineBlockApi.Evaluate",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Facts.Shared",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFactBrowseApi.GetFact",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Facts.Shared",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFactBrowseApi.GetRunMovers",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Facts.Shared",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFactBrowseApi.GetTable",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Facts.Shared",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFactBrowseApi.GetTableAsOf",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Facts.Shared",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFactBrowseApi.ListRuns",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Facts.Shared",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFactBrowseApi.ListTables",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Facts.Shared",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFactBrowseApi.QueryCoverage",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Facts.Shared",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFactBrowseApi.QueryRows",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Facts.Shared",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFactBrowseApi.QuerySeries",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Facts.Shared",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFactBrowseApi.QuerySlice",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Forms.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFormApi.ApplyTransition",
+    "Requirements": ["allow-anonymous","gate:in-handler=handler forwards the resolved AccessContext to IWorkflowEngine.Apply, which authorises the transition against the workflow definition"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Forms.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFormApi.CloseSurvey",
+    "Requirements": ["allow-anonymous","gate:in-handler=FormApiHandler.withWriteGate — Owner/Admin (TeamRoles.canWriteTeamConfig) in team modes, ungated in single-user modes where the caller owns the scope; every store call is scoped to the resolved StorageScope (GP 4)"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Forms.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFormApi.DeleteSchema",
+    "Requirements": ["allow-anonymous","gate:in-handler=FormApiHandler.withWriteGate — Owner/Admin (TeamRoles.canWriteTeamConfig) in team modes, ungated in single-user modes where the caller owns the scope; every store call is scoped to the resolved StorageScope (GP 4)"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Forms.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFormApi.DispatchInvitationsByEmail",
+    "Requirements": ["allow-anonymous","gate:in-handler=FormApiHandler.withWriteGate — Owner/Admin (TeamRoles.canWriteTeamConfig) in team modes, ungated in single-user modes where the caller owns the scope; every store call is scoped to the resolved StorageScope (GP 4)"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Forms.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFormApi.GetAggregations",
+    "Requirements": ["allow-anonymous","gate:in-handler=FormApiHandler.withWriteGate — Owner/Admin (TeamRoles.canWriteTeamConfig) in team modes, ungated in single-user modes where the caller owns the scope; every store call is scoped to the resolved StorageScope (GP 4)"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Forms.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFormApi.GetSchema",
+    "Requirements": ["allow-anonymous","gate:in-handler=gated by StorageScope isolation alone — the handler resolves scopeId from the request and every store call takes it, so a caller cannot reach another scope (GP 4); no role check, deliberately, because the surface serves anonymous-session survey modes"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Forms.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFormApi.GetSubmission",
+    "Requirements": ["allow-anonymous","gate:in-handler=handler returns the submission to its Author, and otherwise only to a caller the write gate admits; scope-bounded read first (GP 4)"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Forms.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFormApi.IssueTokens",
+    "Requirements": ["allow-anonymous","gate:in-handler=FormApiHandler.withWriteGate — Owner/Admin (TeamRoles.canWriteTeamConfig) in team modes, ungated in single-user modes where the caller owns the scope; every store call is scoped to the resolved StorageScope (GP 4)"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Forms.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFormApi.ListPossibleTransitions",
+    "Requirements": ["allow-anonymous","gate:in-handler=gated by StorageScope isolation alone — the handler resolves scopeId from the request and every store call takes it, so a caller cannot reach another scope (GP 4); no role check, deliberately, because the surface serves anonymous-session survey modes"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Forms.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFormApi.ListSchemas",
+    "Requirements": ["allow-anonymous","gate:in-handler=gated by StorageScope isolation alone — the handler resolves scopeId from the request and every store call takes it, so a caller cannot reach another scope (GP 4); no role check, deliberately, because the surface serves anonymous-session survey modes"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Forms.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFormApi.ListSchemasOverview",
+    "Requirements": ["allow-anonymous","gate:in-handler=gated by StorageScope isolation alone — the handler resolves scopeId from the request and every store call takes it, so a caller cannot reach another scope (GP 4); no role check, deliberately, because the surface serves anonymous-session survey modes"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Forms.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFormApi.ListSubmissions",
+    "Requirements": ["allow-anonymous","gate:in-handler=handler intersects the caller-supplied query with a visibility predicate before it reaches the store (members see their own, Owner/Admin see the scope)"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Forms.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFormApi.RebuildAnalyserOutputs",
+    "Requirements": ["allow-anonymous","gate:in-handler=FormApiHandler.withWriteGate — Owner/Admin (TeamRoles.canWriteTeamConfig) in team modes, ungated in single-user modes where the caller owns the scope; every store call is scoped to the resolved StorageScope (GP 4)"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Forms.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFormApi.SaveSchema",
+    "Requirements": ["allow-anonymous","gate:in-handler=FormApiHandler.withWriteGate — Owner/Admin (TeamRoles.canWriteTeamConfig) in team modes, ungated in single-user modes where the caller owns the scope; every store call is scoped to the resolved StorageScope (GP 4)"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Forms.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFormApi.Submit",
+    "Requirements": ["allow-anonymous","gate:in-handler=gated by StorageScope isolation alone — the handler resolves scopeId from the request and every store call takes it, so a caller cannot reach another scope (GP 4); no role check, deliberately, because the surface serves anonymous-session survey modes"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Forms.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFormApi.UpdateDraft",
+    "Requirements": ["allow-anonymous","gate:in-handler=handler refuses unless the submission's Author is the resolved caller; scope-bounded read first (GP 4)"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Forms.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPublicFormApi.GetSchemaByToken",
+    "Requirements": ["public-endpoint"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Forms.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPublicFormApi.SubmitWithToken",
+    "Requirements": ["public-endpoint"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.KnowledgeBase.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPlatformKnowledgeApi.DeletePlatformDocument",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.KnowledgeBase.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPlatformKnowledgeApi.ListPlatformDocuments",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.KnowledgeBase.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPlatformKnowledgeApi.PromoteTeamDocumentToPlatform",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.KnowledgeBase.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPlatformKnowledgeApi.UploadPlatformDocument",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.KnowledgeBase.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "KnowledgeApi.AddNote",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.KnowledgeBase.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "KnowledgeApi.DeleteDocument",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.KnowledgeBase.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "KnowledgeApi.GetAIContext",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.KnowledgeBase.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "KnowledgeApi.GetDocumentVersions",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.KnowledgeBase.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "KnowledgeApi.GetDocuments",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.KnowledgeBase.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "KnowledgeApi.GetOriginalDelivery",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.KnowledgeBase.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "KnowledgeApi.GetOriginalDocument",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.KnowledgeBase.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "KnowledgeApi.GetScopeUsage",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.KnowledgeBase.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "KnowledgeApi.GetStatus",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.KnowledgeBase.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "KnowledgeApi.GetSuggestedQuestions",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.KnowledgeBase.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "KnowledgeApi.ImportBatch",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.KnowledgeBase.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "KnowledgeApi.IngestNarrative",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.KnowledgeBase.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "KnowledgeApi.RefreshAIContext",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.KnowledgeBase.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "KnowledgeApi.ResetIndex",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.KnowledgeBase.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "KnowledgeApi.SetAIContext",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.KnowledgeBase.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "KnowledgeApi.SetDocumentTags",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.KnowledgeBase.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "KnowledgeApi.UpdateNote",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.KnowledgeBase.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "KnowledgeApi.UploadDocument",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.MediaLibrary",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IMediaApi.AbortUpload",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.MediaLibrary",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IMediaApi.AppendChunk",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.MediaLibrary",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IMediaApi.BeginUpload",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.MediaLibrary",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IMediaApi.CommitUpload",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.MediaLibrary",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IMediaApi.DeleteMedia",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.MediaLibrary",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IMediaApi.GetMedia",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.MediaLibrary",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IMediaApi.GetSignedUrl",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.MediaLibrary",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IMediaApi.ListMedia",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Offline.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IOfflineSyncApi.Apply",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Offline.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IOfflineSyncApi.ApplyBatch",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Offline.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IOfflineSyncApi.FetchCurrent",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "AccessibilityApi.GetAccessibleModules",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "DataCatalogApi.GetDataCatalog",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "FileManagementApi.DeleteFile",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "FileManagementApi.GetFileContent",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "FileManagementApi.GetSessionInfo",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "FileManagementApi.ListFiles",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "FileManagementApi.ReprocessFile",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "FileManagementApi.ResetDataStore",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "FileManagementApi.RetryIngestion",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "FileManagementApi.UploadFile",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IAuditViewApi.ExportCsv",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IAuditViewApi.ListEventTypes",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IAuditViewApi.Query",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ICompositionInspectorApi.ExportPanel",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ICompositionInspectorApi.GetComposition",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ICompositionInspectorApi.GetDisclosure",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ICompositionInspectorApi.GetProvenance",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ICompositionInspectorApi.GetRules",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ICompositionInspectorApi.GetSurfaces",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IConfigApi.ClearModuleConfig",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IConfigApi.GetAllModuleConfigs",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IConfigApi.GetModuleConfig",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IConfigApi.ListModules",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IConfigApi.SaveModuleConfig",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IConversionApi.DeleteConversion",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IConversionApi.GetConversions",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IConversionApi.ListConversionRecords",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IConversionApi.ListConversions",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IConversionApi.RecordConversion",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IConversionApi.SaveConversion",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IConversionApi.ValidateConversion",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IDataIngestionApi.BeginOAuth",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IDataIngestionApi.DeleteDataSource",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IDataIngestionApi.Disconnect",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IDataIngestionApi.GetCredentialStatus",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IDataIngestionApi.GetDataSource",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IDataIngestionApi.GetTokenStatus",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IDataIngestionApi.ListDataSources",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IDataIngestionApi.ListRecentRuns",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IDataIngestionApi.SaveDataSource",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IDataIngestionApi.TriggerRefresh",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IDataMigrationApi.ListAllStatuses",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IDataMigrationApi.ListDataTypes",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IDataMigrationApi.ListStatuses",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IDataMigrationApi.TriggerMigration",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IDataSubjectRequestApi.CancelExport",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IDataSubjectRequestApi.ConfirmErasure",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IDataSubjectRequestApi.DownloadExport",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IDataSubjectRequestApi.DownloadSignedExport",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IDataSubjectRequestApi.GetExportStatus",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IDataSubjectRequestApi.PreviewErasure",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IDataSubjectRequestApi.RequestExport",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IDataSubjectRequestApi.RequestExportAsync",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IDeploymentReadinessApi.GetReadinessReport",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IDeploymentVerificationApi.GetVerificationReport",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IExternalContactApi.CreateContact",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IExternalContactApi.DeleteContact",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IExternalContactApi.GetContact",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IExternalContactApi.ListContacts",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IExternalContactApi.RecordInbound",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IExternalContactApi.RecordOptIn",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IExternalContactApi.UpdateContact",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IExternalContactApi.WithdrawOptIn",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFeatureFlagApi.ClearOverride",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFeatureFlagApi.GetOverrides",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFeatureFlagApi.GetResolvedFlags",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFeatureFlagApi.ListDeclared",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFeatureFlagApi.SetOverride",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IHealthMonitorApi.GetAIDenialRollup",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IHealthMonitorApi.GetCurrentHealth",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IHealthMonitorApi.GetDegradedCapabilities",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IHealthMonitorApi.GetJobSchedulerTelemetry",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IHealthMonitorApi.GetPreflightSnapshot",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IHomeOverviewApi.GetOverview",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IHomeOverviewApi.GetPinning",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IHomeOverviewApi.RecordVisit",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IHomeOverviewApi.SetPinned",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IModuleQueryBusApi.Ask",
+    "Requirements": ["allow-anonymous","gate:in-handler=IModuleQueryBus.Ask performs the RBAC check against the AccessContext the server resolved for the request; denial returns a typed PermissionDenied"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IModuleVisibilityApi.ClearProfile",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IModuleVisibilityApi.GetProfile",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IModuleVisibilityApi.GetResolvedVisibility",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IModuleVisibilityApi.ListRegisteredModules",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IModuleVisibilityApi.SetProfile",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "INotificationPreferenceApi.GetMyPreferences",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "INotificationPreferenceApi.SaveMyPreferences",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPlatformTenantApi.CancelScheduledDeprovision",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPlatformTenantApi.DeprovisionTenant",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPlatformTenantApi.DeprovisionTenantAsync",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPlatformTenantApi.DeprovisionTenantConfirmed",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPlatformTenantApi.DeprovisionTenantSync",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPlatformTenantApi.ExportThenDeprovision",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPlatformTenantApi.GetLifecycleSummary",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPlatformTenantApi.GetScheduledDeprovision",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPlatformTenantApi.ListPrincipals",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPlatformTenantApi.PreviewDeprovision",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPlatformTenantApi.ProvisionTenant",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPlatformTenantApi.RequestDeprovisionToken",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPlatformTenantApi.ScheduleDeprovision",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPresenceApi.AcquireLock",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPresenceApi.Heartbeat",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPresenceApi.Leave",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPresenceApi.LockHolder",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPresenceApi.ReleaseLock",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPresenceApi.RenewLock",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPresenceApi.Roster",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IProvenanceQueryApi.GetCaps",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IProvenanceQueryApi.GetChain",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IProvenanceQueryApi.GetEdges",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IProvenanceQueryApi.GetNode",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IProviderProfileApi.ClearRoute",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IProviderProfileApi.GetHealth",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IProviderProfileApi.GetProfile",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IProviderProfileApi.RecordVerification",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IProviderProfileApi.RemoveEntry",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IProviderProfileApi.SaveEntry",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IProviderProfileApi.SetFallback",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IProviderProfileApi.SetRoute",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPublicationReaderApi.GrantReader",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPublicationReaderApi.ListReaders",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IPublicationReaderApi.RevokeReader",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IServiceAccountApi.CreateAccount",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IServiceAccountApi.ListAccounts",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IServiceAccountApi.ListTokens",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IServiceAccountApi.MintToken",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IServiceAccountApi.RevokeToken",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IServiceAccountApi.SetAccountPermissions",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IServiceAccountApi.SetAccountStatus",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IServiceStatusBoardApi.GetSnapshot",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IServiceStatusBoardApi.RefreshDrift",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IServiceStatusBoardApi.RefreshHealth",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IServiceStatusBoardApi.RefreshJobQueue",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IServiceStatusBoardApi.RefreshPreflight",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IServiceStatusBoardApi.RefreshRateLimit",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IServiceStatusBoardApi.RefreshSmokeTest",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ISessionApi.ListMySessions",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ISessionApi.RevokeAllForUser",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ISessionApi.RevokeAllMySessions",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ISessionApi.RevokeSession",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ITeamInviteApi.AcceptInvite",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ITeamInviteApi.CheckMyInvites",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ITeamInviteApi.IssueInvite",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ITeamInviteApi.IssuePendingInviteByEmail",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ITeamInviteApi.ListPendingInvites",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ITeamInviteApi.ListPendingInvitesByEmail",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ITeamInviteApi.ListRecentlyExpiredInvites",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ITeamInviteApi.RevokeInvite",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ITeamInviteApi.RevokePendingInviteByEmail",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IUsageQueryApi.Aggregate",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IUsageQueryApi.ExportCsv",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IUsageQueryApi.Query",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IUserDirectoryApi.ResolveUsers",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IUserDirectoryApi.SearchUsers",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IUserSchemaApi.DeleteSchema",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IUserSchemaApi.GetSchema",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IUserSchemaApi.GetSchemaHistory",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IUserSchemaApi.GetSchemaVersion",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IUserSchemaApi.ListSchemas",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IUserSchemaApi.MigrateSchema",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IUserSchemaApi.SaveSchema",
+    "Requirements": ["tenant"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IWebhookApi.CreateSubscription",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IWebhookApi.DeleteSubscription",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IWebhookApi.GetSubscription",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IWebhookApi.ListDeliveries",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IWebhookApi.ListSubscriptions",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IWebhookApi.RotateSecret",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IWebhookApi.TestFire",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IWebhookApi.UpdateStatus",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "JobApi.Cancel",
+    "Requirements": ["allow-anonymous","gate:in-handler=handler applies the Owner/Admin write gate (TeamRoles.canWriteTeamConfig) in team modes, plus scope resolution from the caller's AccessContext"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "JobApi.Disable",
+    "Requirements": ["allow-anonymous","gate:in-handler=handler applies the Owner/Admin write gate (TeamRoles.canWriteTeamConfig) in team modes, plus scope resolution from the caller's AccessContext"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "JobApi.Enable",
+    "Requirements": ["allow-anonymous","gate:in-handler=handler applies the Owner/Admin write gate (TeamRoles.canWriteTeamConfig) in team modes, plus scope resolution from the caller's AccessContext"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "JobApi.GetJob",
+    "Requirements": ["allow-anonymous","gate:in-handler=handler resolves scopeId from the caller's AccessContext; a caller cannot name another team's scope (GP 4)"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "JobApi.GetRecentRuns",
+    "Requirements": ["allow-anonymous","gate:in-handler=handler resolves scopeId from the caller's AccessContext; a caller cannot name another team's scope (GP 4)"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "JobApi.ListJobs",
+    "Requirements": ["allow-anonymous","gate:in-handler=handler resolves scopeId from the caller's AccessContext; a caller cannot name another team's scope (GP 4)"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "JobApi.Schedule",
+    "Requirements": ["allow-anonymous","gate:in-handler=handler applies the Owner/Admin write gate (TeamRoles.canWriteTeamConfig) in team modes, plus scope resolution from the caller's AccessContext"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "JobApi.TriggerOnce",
+    "Requirements": ["allow-anonymous","gate:in-handler=handler applies the Owner/Admin write gate (TeamRoles.canWriteTeamConfig) in team modes, plus scope resolution from the caller's AccessContext"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "MaintenanceApi.RebuildEventIndexes",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "MaintenanceApi.RebuildJobIndexes",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ModelExecutionApi.GetOutcome",
+    "Requirements": ["allow-anonymous","gate:in-handler=handler resolves the scope from the caller's AccessContext and reads only within it (GP 4); the submitter identity is audited (GP 6)"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ModelExecutionApi.QueryOutcomes",
+    "Requirements": ["allow-anonymous","gate:in-handler=handler resolves the scope from the caller's AccessContext and reads only within it (GP 4); the submitter identity is audited (GP 6)"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ModelExecutionApi.RequestScore",
+    "Requirements": ["allow-anonymous","gate:in-handler=handler applies the Owner/Admin write gate in team modes on top of AccessContext scope resolution (GP 4), and audits the submitter identity (GP 6)"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ModelExecutionApi.ResolveDatasetVersion",
+    "Requirements": ["allow-anonymous","gate:in-handler=handler resolves the scope from the caller's AccessContext and reads only within it (GP 4); the submitter identity is audited (GP 6)"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ModelExecutionApi.ResolveLatestDatasetVersion",
+    "Requirements": ["allow-anonymous","gate:in-handler=handler resolves the scope from the caller's AccessContext and reads only within it (GP 4); the submitter identity is audited (GP 6)"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ModelExecutionApi.SubmitFit",
+    "Requirements": ["allow-anonymous","gate:in-handler=handler applies the Owner/Admin write gate in team modes on top of AccessContext scope resolution (GP 4), and audits the submitter identity (GP 6)"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ModelExecutionApi.SubmitFitBatch",
+    "Requirements": ["allow-anonymous","gate:in-handler=handler applies the Owner/Admin write gate in team modes on top of AccessContext scope resolution (GP 4), and audits the submitter identity (GP 6)"
+    ],
+    "Classification": "gated-in-handler"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "PermissionApi.GetTeamPermissions",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "PermissionApi.SetMemberPermissions",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "PermissionApi.SetModuleExposure",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "PermissionApi.SetTeamDefaults",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "PlatformAdminApi.AssignPlatformAdmin",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "PlatformAdminApi.GetPlatformKnowledgeBase",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "PlatformAdminApi.IsPlatformAdmin",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "PlatformAdminApi.ListPlatformAdmins",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "PlatformAdminApi.RevokePlatformAdmin",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "PlatformAdminApi.SetPlatformKnowledgeBase",
+    "Requirements": ["role:PlatformAdmin"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "PlatformInfoApi.GetPlatformInfo",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "TeamApi.AddTeamMember",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "TeamApi.ArchiveTeam",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "TeamApi.ChangeMemberRole",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "TeamApi.CreateTeam",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "TeamApi.CreateTeamWithOwner",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "TeamApi.DeleteTeamHard",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "TeamApi.GetActiveTeam",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "TeamApi.GetMyTeams",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "TeamApi.GetTeamCreationPolicy",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "TeamApi.GetTeamMembers",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "TeamApi.ListAllTeams",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "TeamApi.RemoveTeamMember",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "TeamApi.RestoreTeam",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "TeamApi.SetActiveTeam",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "TeamApi.TransferOwnership",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "TeamOutputVisibilityApi.GetOutputVisibility",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Platform.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "TeamOutputVisibilityApi.SetOutputVisibility",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Reporting.Server",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IReportApi.DeleteTemplate",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Reporting.Server",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IReportApi.ListTemplates",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Reporting.Server",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IReportApi.Render",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Reporting.Server",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IReportApi.SaveTemplate",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Reporting.Server",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IReportSubscriptionApi.CreateSubscription",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Reporting.Server",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IReportSubscriptionApi.DeleteSubscription",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Reporting.Server",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IReportSubscriptionApi.ListProducers",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Reporting.Server",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IReportSubscriptionApi.ListSubscriptions",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Reporting.Server",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IReportSubscriptionApi.RunSubscriptionNow",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Reporting.Server",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IReportSubscriptionApi.SetSubscriptionEnabled",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Reporting.Server",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IReportSubscriptionApi.UpdateSubscription",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Scheduling.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ISchedulingApi.AddAvailabilityException",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Scheduling.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ISchedulingApi.Book",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Scheduling.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ISchedulingApi.Cancel",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Scheduling.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ISchedulingApi.DetectConflicts",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Scheduling.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ISchedulingApi.ExpandRecurrence",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Scheduling.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ISchedulingApi.FindAvailableSlots",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Scheduling.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ISchedulingApi.GetBooking",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Scheduling.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ISchedulingApi.GetResource",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Scheduling.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ISchedulingApi.ListAvailabilityExceptions",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Scheduling.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ISchedulingApi.ListBookings",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Scheduling.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ISchedulingApi.ListResources",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Scheduling.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ISchedulingApi.MarkNoShow",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Scheduling.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ISchedulingApi.RegisterResource",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Scheduling.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ISchedulingApi.RemoveAvailabilityException",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Scheduling.Core",
+    "KindLabel": "remoting-endpoint",
+    "EndpointPath": "ISchedulingApi.Reschedule",
+    "Requirements": ["allow-anonymous"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:_platform.module-declared",
+    "KindLabel": "route",
+    "EndpointPath": "POST /api/public/forms/getschemabytoken",
+    "Requirements": ["subject:ClaimBearerKind"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:_platform.module-declared",
+    "KindLabel": "route",
+    "EndpointPath": "POST /api/public/forms/submitwithtoken",
+    "Requirements": ["subject:ClaimBearerKind"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:_platform.sdk-built-in",
+    "KindLabel": "route",
+    "EndpointPath": "GET /api/ai/events",
+    "Requirements": ["subject:AnonymousKind","subject:ClaimBearerKind","subject:TeamMemberKind","subject:UserKind"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:_platform.sdk-built-in",
+    "KindLabel": "route",
+    "EndpointPath": "GET /api/csrf-token",
+    "Requirements": ["subject:AnonymousKind","subject:ClaimBearerKind","subject:TeamMemberKind","subject:UserKind"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:_platform.sdk-built-in",
+    "KindLabel": "route",
+    "EndpointPath": "GET /api/notifications",
+    "Requirements": ["subject:AnonymousKind","subject:ClaimBearerKind","subject:TeamMemberKind","subject:UserKind"
+    ],
+    "Classification": "anonymous-reachable"
+  },
+  {
+    "ComponentIdentity": "module:_platform.sdk-built-in",
+    "KindLabel": "route",
+    "EndpointPath": "POST /api/teamapi/addteammember",
+    "Requirements": ["subject:TeamMemberKind"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:_platform.sdk-built-in",
+    "KindLabel": "route",
+    "EndpointPath": "POST /api/teamapi/changememberrole",
+    "Requirements": ["subject:TeamMemberKind"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:_platform.sdk-built-in",
+    "KindLabel": "route",
+    "EndpointPath": "POST /api/teamapi/getteammembers",
+    "Requirements": ["subject:TeamMemberKind","subject:UserKind"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:_platform.sdk-built-in",
+    "KindLabel": "route",
+    "EndpointPath": "POST /api/teamapi/removeteammember",
+    "Requirements": ["subject:TeamMemberKind"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:_platform.sdk-built-in",
+    "KindLabel": "route",
+    "EndpointPath": "POST /api/teamapi/setactiveteam",
+    "Requirements": ["subject:TeamMemberKind","subject:UserKind"
+    ],
+    "Classification": "explicit-requirement"
+  }
+]

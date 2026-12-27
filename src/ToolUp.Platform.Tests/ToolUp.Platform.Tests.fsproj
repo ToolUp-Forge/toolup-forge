@@ -164,6 +164,10 @@
         <ProjectReference Include="..\ToolUp.Platform.Build\ToolUp.Platform.Build.fsproj" />
         <ProjectReference Include="..\InterPlatform\InterPlatform.fsproj" />
         <ProjectReference Include="..\ExternalCompute\ToolUp.ExternalCompute.Http\ToolUp.ExternalCompute.Http.fsproj" />
+        <ProjectReference Include="..\ToolUp.Offline.Core\ToolUp.Offline.Core.fsproj" />
+        <ProjectReference Include="..\ToolUp.Algorithms.Core\ToolUp.Algorithms.Core.fsproj" />
+        <ProjectReference Include="..\ToolUp.Scheduling.Core\ToolUp.Scheduling.Core.fsproj" />
+        <ProjectReference Include="..\Media\MediaLibrary\ToolUp.MediaLibrary.fsproj" />
     </ItemGroup>
     <!-- Retrieval fixtures kept in the RAG.Evaluation project, copied to
          the output so their loaders find them at run time. -->

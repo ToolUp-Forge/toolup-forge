@@ -3,7 +3,8 @@
 .SYNOPSIS
     The whole proof leg for every model under proofs/ — the remoting
     decoder algebra, the disclosure fold, the tool gate, the model-input
-    admissibility, the taint flow and the retrieval algebra.
+    admissibility, the taint flow, the retrieval algebra, the citation
+    integrity and the transitive staleness and selective redaction.
 
 .DESCRIPTION
     Self-contained and runnable from the repository root:
@@ -12,7 +13,7 @@
 
     Seven steps, in this order, each refusing rather than warning. Step 2
     runs once PER MODULE in `$modules` below; steps 3–5 run once over the
-    WHOLE PROGRAM the six modules form; step 6 builds the projects every
+    WHOLE PROGRAM the eight modules form; step 6 builds the projects every
     extraction compiles into; step 7 runs the differential hosts.
 
       1. Resolve the pinned F* release named in `fstar-pin.json` — an
@@ -23,7 +24,7 @@
       2. CHECK each module on it, with `--report_assumes error` so an
          `assume` or an `admit` fails the leg rather than quietly
          weakening a theorem.
-      3. EXTRACT the six modules to F# in ONE run of Custard's F#
+      3. EXTRACT the eight modules to F# in ONE run of Custard's F#
          backend (`--codegen FSharp --custard_split`), from
          the cache step 2 populated. Custard is a whole-program
          compiler: every module is a root (`--custard_entry_module`),
@@ -42,10 +43,10 @@
          a committed extraction with an incomplete match fails the build
          by name rather than compiling with the check off.
       5. BYTE-DIFF every generated file against its committed copy under
-         `oracle/custard/` — the six modules, the support library and
+         `oracle/custard/` — the eight modules, the support library and
          the project. A file on one side with no
          counterpart on the other fails too: a model that came to reach
-         a ulib definition would make Custard write a tenth module, and
+         a ulib definition would make Custard write an eleventh module, and
          a byte-diff over a fixed list would not see it. This is the
          step that makes the committed files trustworthy: the repository
          builds and tests against copies, and this says the copies are
@@ -83,9 +84,9 @@
     with no interest in proofs never installs a prover. This script is
     the only thing that does.
 
-    **Adding a module** is one entry in `$modules`: its source, the
-    Expecto list that is its differential host, and the case-count floor
-    that list declares. Nothing else in this file names a module. The
+    **Adding a module** is one entry in `$modules` — its source and the
+    Expecto list that is its differential host — plus the host's cases in
+    `../proofs.json`. Nothing else in this file names a module. The
     LIST ORDER is load-bearing twice over: step 2 checks in list order
     into one cache per run, which is how a module that opens another
     resolves the import; and Custard orders the files it writes by the
@@ -124,15 +125,15 @@ $pin = Get-Content (Join-Path $PSScriptRoot "fstar-pin.json") -Raw | ConvertFrom
 # One entry per proved model, in the order they landed. `HostList` is
 # the Expecto list's FULL path (the pack's root list name, a dot, the
 # list name — Expecto joins with `.`, and a slash-shaped filter matches
-# nothing and reports success). The host's case floor and case NAMES
-# are read from the claims registry, proofs.json (the gate manifest's
-# `Proofs` row carries `Floor = FromRegistry "proofs.json"`): every
-# `tested` claim whose `family` names the list contributes its cases,
-# and step 7 fails BY NAME on a registry case that no longer runs — a
-# case that stops running is a claim that failed, not a smaller count.
-# A later proof phase APPENDS its entry here — AFTER any module it
-# opens, for the two reasons the header gives — and its cases to the
-# registry.
+# nothing and reports success). The host's cases are read from the
+# claims registry, proofs.json (the gate manifest's `Proofs` row carries
+# `Floor = FromRegistry "proofs.json"`): every `tested` claim whose
+# `family` names the list contributes its cases, and step 7 holds the
+# host to exactly that set, failing BY NAME in both directions — a
+# registry case that no longer runs is a claim that failed, and a test
+# the registry does not name could stop running unnoticed. A later proof
+# phase APPENDS its entry here — AFTER any module it opens, for the two
+# reasons the header gives — and its cases to the registry.
 
 $modules = @(
     @{
@@ -170,6 +171,18 @@ $modules = @(
         Source       = "RetrievalAlgebra.fst"
         HostList     = "ToolUp.Platform.Tests.RetrievalAlgebra - the proved retrieval algebra as oracle"
         HostSubject  = "evaluation fixtures and adversarial multi-collection pools"
+    }
+    @{
+        Name         = "CitationIntegrity"
+        Source       = "CitationIntegrity.fst"
+        HostList     = "ToolUp.Platform.Tests.CitationIntegrity - the proved citation integrity model as oracle"
+        HostSubject  = "adversarial span, normaliser and hash-pinned knowledge cases plus go-red mutants"
+    }
+    @{
+        Name         = "TransitiveStaleness"
+        Source       = "TransitiveStaleness.fst"
+        HostList     = "ToolUp.Platform.Tests.TransitiveStaleness - the proved transitive staleness and redaction model as oracle"
+        HostSubject  = "nested NarrativeDocument trees, seven-kind bitemporal CitationRef DAGs, and Defect F1 omitted-Component mutants"
     }
 )
 
@@ -465,7 +478,7 @@ $committedFiles = @(Get-ChildItem (Join-Path $PSScriptRoot $committedDir) -File 
 $freshFiles = @(Get-ChildItem $custardDir -File | ForEach-Object { $_.Name } | Sort-Object)
 
 foreach ($name in $freshFiles) {
-    if ($committedFiles -notcontains $name) { Fail "Custard wrote $name, which has no committed copy under $committedDir/. If a model now reaches a definition outside the six modules, say so in the README and commit the file:  Copy-Item '$(Join-Path $custardDir $name)' '$(Join-Path $PSScriptRoot $committedDir)/'" }
+    if ($committedFiles -notcontains $name) { Fail "Custard wrote $name, which has no committed copy under $committedDir/. If a model now reaches a definition outside the seven modules, say so in the README and commit the file:  Copy-Item '$(Join-Path $custardDir $name)' '$(Join-Path $PSScriptRoot $committedDir)/'" }
 }
 
 foreach ($name in $committedFiles) {
@@ -615,6 +628,15 @@ else {
                 Fail "the $($module.Name) differential host no longer runs `"$case`", which proofs.json records as evidence under `"$($module.HostList)`". A case that stops running is a claim that failed: restore it, or retire the claim in the registry in the same commit."
             }
         }
+        # And the other way, or a test added without a row is held by
+        # nothing. A case in a nested list is recorded by its own name, so
+        # this matches by suffix, as above; the count below catches a second
+        # test that shares a recorded name.
+        foreach ($test in $underList) {
+            if (-not ($cases | Where-Object { $test.EndsWith("." + $_) })) {
+                Fail "the $($module.Name) differential host runs `"$($test.Substring($listPath.Length + 1))`", which proofs.json does not name under `"$($module.HostList)`". Record it in the cases of the claim it is evidence for, in the same commit."
+            }
+        }
 
         # Through the driver, as the gate starts every pack, so a case that
         # never returns ends the pack by name within the time limit. The
@@ -631,8 +653,9 @@ else {
         # A filter that matches nothing prints `0 tests run ... Success!`
         # and exits 0. So the COUNT is asserted, never the exit code alone
         # — the one shape in which this whole leg could report a green
-        # over a suite that did not run. (The floor is the registry's case
-        # count for the list, resolved above; the names were checked first.)
+        # over a suite that did not run. (The count expected is the
+        # registry's for the list, resolved above; the names were checked
+        # first.)
         #
         # **Strip ANSI first, and the reason is the same trap one level
         # down.** Expecto colourises the count, so the bytes are
@@ -649,7 +672,7 @@ else {
         if ($ran -lt 0) { Fail "could not read a case count out of the $($module.Name) host's output." }
 
         if ($exit -ne 0) { Fail "the $($module.Name) differential host reported failures (exit $exit)." }
-        if ($ran -lt $cases.Count) { Fail "the $($module.Name) differential host ran $ran case(s); proofs.json records $($cases.Count) under its list. A filter that matches nothing reports success, so this is checked rather than trusted." }
+        if ($ran -ne $cases.Count) { Fail "the $($module.Name) differential host ran $ran case(s); proofs.json records $($cases.Count) under its list. A filter that matches nothing reports success, so this is checked rather than trusted." }
 
         Write-Host "    $ran case(s) ran, all green" -ForegroundColor Green
     }

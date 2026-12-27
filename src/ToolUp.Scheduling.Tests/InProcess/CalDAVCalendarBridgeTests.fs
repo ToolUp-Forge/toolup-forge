@@ -30,7 +30,7 @@ open ToolUp.Platform.Compose
 //
 // A live case against a real server rides the same harness, gated on
 // `TOOLUP_CALDAV_URL` so a fresh checkout is green with no
-// credentials (the Phase 161 `TOOLUP_TIMESCALE_CONN` precedent).
+// credentials.
 
 [<Literal>]
 let private CollectionPath = "/dav/calendars/alice/work"
@@ -325,6 +325,220 @@ let private liveTests =
             <| fun _ -> ()
         ]
 
+/// Serves one canned response to every request, counting the requests, the
+/// responses disposed and the body bytes the client pulled.
+type private CannedHandler(contentLength: int64, body: byte[] option) =
+    inherit HttpMessageHandler()
+
+    member val Requests = 0 with get, set
+    member val Disposed = 0 with get, set
+    member val Served = 0L with get, set
+
+    override this.SendAsync(_request, _ct) =
+        this.Requests <- this.Requests + 1
+
+        // Chunk by chunk, with no declared length, so nothing but the reader's
+        // own limit can stop an oversized body.
+        let content =
+            { new HttpContent() with
+                override _.SerializeToStreamAsync(stream, _context) = task {
+                    match body with
+                    | Some bytes ->
+                        this.Served <- int64 bytes.Length
+                        do! stream.WriteAsync(bytes, 0, bytes.Length)
+                    | None ->
+                        let chunk = Array.create 65536 (byte ' ')
+
+                        while this.Served < contentLength do
+                            do! stream.WriteAsync(chunk, 0, chunk.Length)
+                            this.Served <- this.Served + int64 chunk.Length
+                }
+
+                override _.TryComputeLength(length: byref<int64>) =
+                    length <- 0L
+                    false
+
+                override _.Dispose(disposing: bool) =
+                    if disposing then
+                        this.Disposed <- this.Disposed + 1
+            }
+
+        Task.FromResult(new HttpResponseMessage(enum<HttpStatusCode> 207, Content = content))
+
+let private linkTo (calendarId: ExternalCalendarId) : CalendarLinkRef = {
+    ScopeId = "team-containment"
+    ResourceId = "room-101"
+    ExternalCalendarId = calendarId
+    UserId = UserId "alice"
+}
+
+let private someBooking =
+    ICalendarBridgeContract.makeBooking "bk-pin" "room-101" (DateTimeOffset(2026, 10, 1, 9, 0, 0, TimeSpan.Zero))
+
+let private bridgeOver (handler: HttpMessageHandler) =
+    CalDAVCalendarBridge(FixedSecretStore(Some Password), settings, handler) :> ICalendarBridge
+
+/// Every bridge verb that sends a request, against one calendar id.
+let private everyVerb (bridge: ICalendarBridge) (calendarId: ExternalCalendarId) = [
+    "link", bridge.LinkResource(linkTo calendarId)
+    "pull",
+    async {
+        let! pulled = bridge.Pull(linkTo calendarId, None, someBooking)
+        return Result.map ignore pulled
+    }
+    "push",
+    async {
+        let! pushed = bridge.Push(linkTo calendarId, someBooking, None)
+        return Result.map ignore pushed
+    }
+    "cancel",
+    async {
+        let! cancelled = bridge.Push(linkTo calendarId, { someBooking with Status = Cancelled }, None)
+        return Result.map ignore cancelled
+    }
+]
+
+/// A loopback HTTP server on a free port answering every request through
+/// `respond`; the caller disposes it.
+let private loopback (respond: HttpListenerContext -> unit) =
+    let probe = new Sockets.TcpListener(IPAddress.Loopback, 0)
+    probe.Start()
+    let port = (probe.LocalEndpoint :?> IPEndPoint).Port
+    probe.Stop()
+
+    let listener = new HttpListener()
+    listener.Prefixes.Add(sprintf "http://localhost:%d/" port)
+    listener.Start()
+
+    let serve = async {
+        try
+            while listener.IsListening do
+                let! context = listener.GetContextAsync() |> Async.AwaitTask
+                respond context
+                context.Response.Close()
+        with _ ->
+            ()
+    }
+
+    Async.Start serve
+    listener, sprintf "http://localhost:%d" port
+
+let private containmentTests =
+    testList "containment" [
+        for calendarId in
+            [
+                "https://attacker.invalid/dav/calendars/alice/work"
+                "https://caldav.invalid.attacker.invalid/work"
+                "https://caldav.invalid@attacker.invalid/work"
+                "http://caldav.invalid/dav/calendars/alice/work"
+                "https://caldav.invalid:8443/dav/calendars/alice/work"
+            ] do
+            testAsync (sprintf "an off-origin calendar id is refused before any request: %s" calendarId) {
+                let handler = new CannedHandler(0L, Some [||])
+
+                for verb, call in everyVerb (bridgeOver handler) calendarId do
+                    match! call with
+                    | Error(ExternalRejected(0, _)) -> ()
+                    | other -> failtestf "%s: expected a refusal, got %A" verb other
+
+                Expect.equal handler.Requests 0 "no request, so no credential, left the bridge"
+            }
+
+        testAsync "an off-origin stored event id is refused before any request" {
+            let handler = new CannedHandler(0L, Some [||])
+            let bridge = bridgeOver handler
+            let existing = Some "https://attacker.invalid/bk-pin.ics"
+
+            for booking in [ someBooking; { someBooking with Status = Cancelled } ] do
+                match! bridge.Push(linkTo CollectionPath, booking, existing) with
+                | Error(ExternalRejected(0, _)) -> ()
+                | other -> failtestf "expected a refusal, got %A" other
+
+            Expect.equal handler.Requests 0 "no request, so no credential, left the bridge"
+        }
+
+        testAsync "an absolute calendar id on the configured origin is accepted however it is spelled" {
+            for origin in [ BaseUrl; "https://CALDAV.invalid"; "https://caldav.invalid:443" ] do
+                match!
+                    (bridgeOver (new StubHandler(StubCalDAVServer()))).LinkResource(linkTo (origin + CollectionPath))
+                with
+                | Ok() -> ()
+                | Error e -> failtestf "%s was refused: %s" origin (BridgeError.message e)
+        }
+
+        testAsync "a redirect is handed back, not followed to another origin" {
+            let mutable elsewhereRequests = 0
+
+            let elsewhere, elsewhereUrl =
+                loopback (fun context ->
+                    elsewhereRequests <- elsewhereRequests + 1
+                    context.Response.StatusCode <- 207)
+
+            use _ = elsewhere
+
+            let configured, configuredUrl =
+                loopback (fun context ->
+                    context.Response.StatusCode <- 307
+                    context.Response.RedirectLocation <- elsewhereUrl + CollectionPath)
+
+            use _ = configured
+
+            // The production constructor: the transport it builds is the subject.
+            let bridge =
+                CalDAVCalendarBridge(
+                    FixedSecretStore(Some Password),
+                    {
+                        settings with
+                            BaseUrl = configuredUrl
+                    }
+                )
+                :> ICalendarBridge
+
+            match! bridge.LinkResource(linkTo CollectionPath) with
+            | Error(ExternalRejected(307, _)) -> ()
+            | other -> failtestf "expected the 307 itself, got %A" other
+
+            Expect.equal elsewhereRequests 0 "the redirect target was never contacted"
+        }
+
+        testAsync "a multistatus carrying a DTD is malformed, and its entities are never expanded" {
+            let payload =
+                """<?xml version="1.0"?><!DOCTYPE m [<!ENTITY e "BEGIN:VCALENDAR">]><D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:response><D:href>/x.ics</D:href><C:calendar-data>&e;</C:calendar-data></D:response></D:multistatus>"""
+
+            let handler = new CannedHandler(0L, Some(Encoding.UTF8.GetBytes payload))
+
+            match! (bridgeOver handler).Pull(linkTo CollectionPath, None, someBooking) with
+            | Error(MalformedPayload message) ->
+                Expect.stringContains message "multistatus could not be parsed" "refused by the XML reader"
+            | other -> failtestf "expected MalformedPayload, got %A" other
+        }
+
+        testAsync "a response past the byte limit is refused, terminally, without reading the rest" {
+            let offered = 256L * 1024L * 1024L
+            let handler = new CannedHandler(offered, None)
+
+            match! (bridgeOver handler).Pull(linkTo CollectionPath, None, someBooking) with
+            | Error(MalformedPayload _) -> ()
+            | other -> failtestf "expected MalformedPayload, got %A" other
+
+            Expect.isLessThan handler.Served (offered / 4L) "reading stopped at the limit"
+            Expect.equal handler.Disposed 1 "the refused response was disposed"
+        }
+
+        testAsync "every verb disposes its response" {
+            let handler =
+                new CannedHandler(0L, Some(Encoding.UTF8.GetBytes """<D:multistatus xmlns:D="DAV:"/>"""))
+
+            for verb, call in everyVerb (bridgeOver handler) CollectionPath do
+                match! call with
+                | Ok() -> ()
+                | Error e -> failtestf "%s failed: %s" verb (BridgeError.message e)
+
+            Expect.equal handler.Requests 4 "each verb sent one request"
+            Expect.equal handler.Disposed 4 "and disposed its response"
+        }
+    ]
+
 let tests =
     testList "CalDAVCalendarBridge" [
         ICalendarBridgeContract.tests "CalDAV over a stub server" harness
@@ -410,7 +624,7 @@ let tests =
             | Ok() -> failtest "a 401 reported success"
         }
 
-        // Phase 972 — `Async.AwaitTask` wraps the transport's exception in an
+        // `Async.AwaitTask` wraps the transport's exception in an
         // AggregateException; before the shared ProviderException pattern the
         // `HttpRequestException` arm never fired and the failure escaped.
         testAsync "a refused connection is Unreachable, not an escaped exception" {
@@ -437,5 +651,6 @@ let tests =
             | Choice2Of2 escaped -> failtestf "the failure ESCAPED as %s" (escaped.GetType().Name)
         }
 
+        containmentTests
         liveTests
     ]

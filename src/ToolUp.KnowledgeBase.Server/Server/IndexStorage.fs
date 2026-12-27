@@ -10,6 +10,7 @@ open SharedTypes
 open KnowledgeBase.ServerJsonHelpers
 open KnowledgeBase.ServerKnowledgeCatalogStore
 open ToolUp.Platform.Infra
+open ToolUp.Platform.Infra.IRetrievalPipeline
 open ToolUp.Platform.Config
 
 // ─── Document index persistence ───────────────────────────────────
@@ -239,6 +240,9 @@ let indexWritesAreConditional (storage: IBlobStorage) (container: string) : Asyn
 let versionsBlobName (docId: string) =
     sprintf "knowledge/%s/versions.json" docId
 
+let private temporalVersionsBlobName (docId: string) =
+    sprintf "knowledge/%s/versions-temporal.json" docId
+
 /// Index-ordered content hashes of the chunks the CURRENT version
 /// indexed. Read at re-ingest to decide which chunk positions actually
 /// changed; absent (first ingest, legacy document, versioning never
@@ -419,32 +423,159 @@ let private versionStoreFor (storage: IBlobStorage) =
 /// history raises `KnowledgeIndexWriteFailed` instead of being replaced by
 /// a one-record list, and on a conditional backend a concurrent writer on
 /// another replica cannot drop this record.
-let appendVersion (storage: IBlobStorage) (container: string) (record: KnowledgeDocumentVersion) = async {
-    let lock = acquireContainerLock container
-    do! lock.WaitAsync() |> Async.AwaitTask
-
-    try
-        let! result =
-            (versionStoreFor storage)
-                .Update(
-                    container,
-                    versionsBlobName record.DocumentId,
-                    fun current ->
-                        // Idempotent on version number: a retried supersede
-                        // must not double-record the same version.
-                        let updated =
-                            (Option.defaultValue [] current
-                             |> List.filter (fun v -> v.Version <> record.Version))
-                            @ [ record ]
-                            |> List.sortBy _.Version
-
-                        BlobUpdate.Write(updated, ())
-                )
-
-        raiseOnFailure result
-    finally
-        lock.Release() |> ignore
+type private StoredTemporalWindow = {
+    Version: int
+    AsOfTicks: int64
+    ValidFromTicks: int64 option
+    ValidToTicks: int64 option
+    SupersededAtTicks: int64 option
 }
+
+let private temporalWindowCodec: BlobCodec<StoredTemporalWindow list> = {
+    Encode = fun windows -> (toJson windows: string) |> Encoding.UTF8.GetBytes
+    Decode =
+        fun content ->
+            try
+                match fromJson<StoredTemporalWindow list> (Encoding.UTF8.GetString content) with
+                | windows when isNull (box windows) -> Error "temporal version history decoded to null"
+                | windows -> Ok windows
+            with ex ->
+                Error ex.Message
+}
+
+let private temporalVersionStores =
+    System.Runtime.CompilerServices.ConditionalWeakTable<IBlobStorage, BlobMapStore<StoredTemporalWindow list>>()
+
+let private temporalVersionStoreFor (storage: IBlobStorage) =
+    temporalVersionStores.GetValue(
+        storage,
+        fun s -> BlobMapStore<StoredTemporalWindow list>(s, temporalWindowCodec, indexLogger)
+    )
+
+let private toStoredTemporalWindow (ver: int) (w: CatalogTemporalWindow) : StoredTemporalWindow = {
+    Version = ver
+    AsOfTicks = w.AsOf.ToUniversalTime().Ticks
+    ValidFromTicks = w.ValidFrom |> Option.map (fun d -> d.ToUniversalTime().Ticks)
+    ValidToTicks = w.ValidTo |> Option.map (fun d -> d.ToUniversalTime().Ticks)
+    SupersededAtTicks = w.SupersededAt |> Option.map (fun d -> d.ToUniversalTime().Ticks)
+}
+
+let private ofStoredTemporalWindow (s: StoredTemporalWindow) : CatalogTemporalWindow = {
+    AsOf = DateTimeOffset(s.AsOfTicks, TimeSpan.Zero)
+    ValidFrom = s.ValidFromTicks |> Option.map (fun t -> DateTimeOffset(t, TimeSpan.Zero))
+    ValidTo = s.ValidToTicks |> Option.map (fun t -> DateTimeOffset(t, TimeSpan.Zero))
+    SupersededAt = s.SupersededAtTicks |> Option.map (fun t -> DateTimeOffset(t, TimeSpan.Zero))
+}
+
+let private loadTemporalVersions
+    (storage: IBlobStorage)
+    (container: string)
+    (docId: string)
+    : Async<TemporalDocumentVersion list> =
+    async {
+        let! versions = loadVersions storage container docId
+
+        if versions.IsEmpty then
+            return []
+        else
+            let! storedMap = async {
+                match! storage.Download(container, temporalVersionsBlobName docId) with
+                | Ok bytes ->
+                    try
+                        let parsed = fromJson<StoredTemporalWindow list> (Encoding.UTF8.GetString bytes)
+
+                        if isNull (box parsed) then
+                            return Map.empty
+                        else
+                            return parsed |> List.map (fun w -> w.Version, ofStoredTemporalWindow w) |> Map.ofList
+                    with _ ->
+                        return Map.empty
+                | Error _ -> return Map.empty
+            }
+
+            return
+                versions
+                |> List.sortBy _.Version
+                |> List.map (fun v ->
+                    let window =
+                        match storedMap.TryFind v.Version with
+                        | Some w -> {
+                            w with
+                                SupersededAt =
+                                    w.SupersededAt
+                                    |> Option.orElse (v.SupersededAt |> Option.map _.ToUniversalTime())
+                          }
+                        | None -> KnowledgeCatalogTemporal.windowOf v None
+
+                    { Version = v; Temporal = window })
+    }
+
+let private appendTemporalVersion
+    (storage: IBlobStorage)
+    (container: string)
+    (record: KnowledgeDocumentVersion)
+    (temporal: CatalogTemporalWindow option)
+    : Async<unit> =
+    async {
+        let window = KnowledgeCatalogTemporal.windowOf record temporal
+
+        let normalisedRecord = {
+            record with
+                SupersededAt = record.SupersededAt |> Option.orElse window.SupersededAt
+        }
+
+        let storedWindow = toStoredTemporalWindow normalisedRecord.Version window
+        let lock = acquireContainerLock container
+        do! lock.WaitAsync() |> Async.AwaitTask
+
+        try
+            let! result =
+                (versionStoreFor storage)
+                    .Update(
+                        container,
+                        versionsBlobName normalisedRecord.DocumentId,
+                        fun current ->
+                            let updated =
+                                (Option.defaultValue [] current
+                                 |> List.filter (fun v -> v.Version <> normalisedRecord.Version))
+                                @ [ normalisedRecord ]
+                                |> List.sortBy _.Version
+
+                            BlobUpdate.Write(updated, ())
+                    )
+
+            raiseOnFailure result
+
+            let! temporalResult =
+                (temporalVersionStoreFor storage)
+                    .Update(
+                        container,
+                        temporalVersionsBlobName normalisedRecord.DocumentId,
+                        fun current ->
+                            let updated =
+                                (Option.defaultValue [] current
+                                 |> List.filter (fun w -> w.Version <> storedWindow.Version))
+                                @ [ storedWindow ]
+                                |> List.sortBy _.Version
+
+                            BlobUpdate.Write(updated, ())
+                    )
+
+            raiseOnFailure temporalResult
+
+            BitemporalVersionRegistry.recordWindow
+                container
+                normalisedRecord.DocumentId
+                (KnowledgeCatalogTemporal.toTickWindow {
+                    Version = normalisedRecord
+                    Temporal = window
+                })
+        finally
+            lock.Release() |> ignore
+    }
+
+let appendVersion (storage: IBlobStorage) (container: string) (record: KnowledgeDocumentVersion) =
+    appendTemporalVersion storage container record None
 
 /// atomic add-or-replace of a single document in the index,
 /// under the container lock. Loads, drops any existing entry with the
@@ -635,19 +766,27 @@ let private deleteSidecarsFor (storage: IBlobStorage) (container: string) (docId
                 sprintf "[KnowledgeBase] could not delete versions sidecar for %s in '%s': %s" docId container err
             )
 
+        match! storage.Delete(container, temporalVersionsBlobName docId) with
+        | Ok() -> ()
+        | Error _ -> ()
+
         match! storage.Delete(container, chunkHashesBlobName docId) with
         | Ok() -> ()
         | Error err ->
             indexLogger.Warn(
                 sprintf "[KnowledgeBase] could not delete chunk-hashes sidecar for %s in '%s': %s" docId container err
             )
+
+        BitemporalVersionRegistry.evictDocument container docId
 }
 
 /// Default JSON-blob `IKnowledgeCatalogStore` over `IBlobStorage` (`knowledge/index.json`,
 /// `knowledge/{docId}/versions.json`, `knowledge/{docId}/chunk-hashes.json`, and
 /// `knowledge/_tombstones.json`). Raw uploaded binary originals remain in `IBlobStorage`
 /// untouched by catalog purges and scope erasures.
-type BlobKnowledgeCatalogStore(storage: IBlobStorage) =
+type BlobKnowledgeCatalogStore(storage: IBlobStorage) as this =
+
+    do KnowledgeCatalogTemporal.register (this :> IKnowledgeCatalogStore) (loadTemporalVersions storage)
 
     let matchesProvenance (provModule: string) (provKey: string) (doc: KnowledgeDocument) =
         match doc.Source with
@@ -826,7 +965,8 @@ type BlobKnowledgeCatalogStore(storage: IBlobStorage) =
                                 BlobUpdate.Write(updated, Applied updatedDoc))
                 })
 
-        member _.AppendVersion(scope, version, _temporal) = appendVersion storage scope version
+        member _.AppendVersion(scope, version, temporal) =
+            appendTemporalVersion storage scope version temporal
 
         member _.ListVersions(scope, docId) = loadVersions storage scope docId
 
@@ -866,6 +1006,9 @@ type BlobKnowledgeCatalogStore(storage: IBlobStorage) =
                                    }))
 
                             do! saveTombstones storage scope nextTombstones
+
+                            for removedId in removedIds do
+                                BitemporalVersionRegistry.evictDocument scope removedId
 
                         return removedIds.Length
                     })
@@ -954,6 +1097,7 @@ type BlobKnowledgeCatalogStore(storage: IBlobStorage) =
                     for b in blobs do
                         if
                             b.EndsWith("/versions.json", StringComparison.Ordinal)
+                            || b.EndsWith("/versions-temporal.json", StringComparison.Ordinal)
                             || b.EndsWith("/chunk-hashes.json", StringComparison.Ordinal)
                         then
                             match! storage.Delete(scope, b) with
@@ -967,6 +1111,7 @@ type BlobKnowledgeCatalogStore(storage: IBlobStorage) =
                                         err
                                 )
 
+                    BitemporalVersionRegistry.evictScope scope
                     return (Set.union liveIds tombIds).Count
                 })
 

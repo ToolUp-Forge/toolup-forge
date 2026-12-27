@@ -1873,6 +1873,457 @@ type FactNarrativeGroundingGate
             |> Result.mapError CertificateError.describe
     }
 
+    let movedSource (movedAtTicks: int64) (detail: string option) : NarrativeFacts.BitemporalMovedSource = {
+        NarrativeFacts.BitemporalMovedSource.MovedAtTicks = movedAtTicks
+        NarrativeFacts.BitemporalMovedSource.Detail = detail
+    }
+
+    let inspectBitemporal
+        (scope: ResolvedScope)
+        (principal: string)
+        (surface: FactEgressSurface)
+        (_asOf: DateTimeOffset option)
+        (citations: NarrativeFacts.CitationRef list)
+        : Async<NarrativeSupersession.BitemporalCitationInspection> =
+        async {
+            let distinctCitations = List.distinct citations
+
+            let directFactRefs, nonFactRefs =
+                distinctCitations
+                |> List.partition (function
+                    | NarrativeFacts.CitationRef.Fact _ -> true
+                    | _ -> false)
+
+            let directFactIds =
+                directFactRefs
+                |> List.choose (function
+                    | NarrativeFacts.CitationRef.Fact id -> Some id
+                    | _ -> None)
+
+            let rewriteViewVersion (referenceId: string) (newVersion: string) : string option =
+                let atIdx = referenceId.IndexOf('@')
+
+                if atIdx <= 0 then
+                    None
+                else
+                    let slashIdx = referenceId.IndexOf('/', atIdx + 1)
+
+                    if slashIdx > atIdx + 1 then
+                        Some(
+                            referenceId.Substring(0, atIdx + 1)
+                            + newVersion
+                            + referenceId.Substring slashIdx
+                        )
+                    else
+                        None
+
+            let! nonFactOutcomes =
+                nonFactRefs
+                |> List.map (fun citation -> async {
+                    let rendered = NarrativeFacts.CitationRef.render citation
+
+                    match citation with
+                    | NarrativeFacts.CitationRef.Calc calcRefId when isCalculation rendered ->
+                        let! check =
+                            NarrativeCalculations.rederive
+                                calculations
+                                store
+                                disclosure
+                                registry
+                                scope
+                                principal
+                                surface
+                                calcRefId
+
+                        let parsedInputs, declMoved =
+                            match CalculationDeclaration.parseReference calcRefId with
+                            | Some(name, ver, ids, _) ->
+                                let movedVer =
+                                    calculations.Declarations
+                                    |> List.tryFind (fun d -> d.Name = name)
+                                    |> Option.exists (fun d -> d.Version <> ver)
+
+                                ids, movedVer
+                            | None -> [], false
+
+                        match check with
+                        | CalculationWithheld policyRef ->
+                            return
+                                citation,
+                                NarrativeSupersession.BitemporalCitationVerdict.Denied("policy " + policyRef),
+                                [],
+                                None,
+                                None
+                        | CalculationRefused _ ->
+                            return
+                                citation,
+                                NarrativeSupersession.BitemporalCitationVerdict.Denied "unresolved",
+                                [],
+                                None,
+                                None
+                        | CalculationHolds _ ->
+                            return
+                                citation,
+                                NarrativeSupersession.BitemporalCitationVerdict.Admitted,
+                                parsedInputs,
+                                None,
+                                None
+                        | CalculationMoved successor ->
+                            let moved =
+                                if declMoved || parsedInputs.IsEmpty then
+                                    Some(rendered, movedSource 0L successor)
+                                else
+                                    None
+
+                            return
+                                citation,
+                                NarrativeSupersession.BitemporalCitationVerdict.Admitted,
+                                parsedInputs,
+                                moved,
+                                None
+
+                    | NarrativeFacts.CitationRef.Forecast _ when isModelForecast rendered ->
+                        let! _, resolution, _ = resolveModelForecast scope principal surface rendered
+
+                        match resolution with
+                        | GroundingWithheld policyRef ->
+                            return
+                                citation,
+                                NarrativeSupersession.BitemporalCitationVerdict.Denied("policy " + policyRef),
+                                [],
+                                None,
+                                None
+                        | GroundingForecast _
+                        | GroundingCurrent _ ->
+                            return citation, NarrativeSupersession.BitemporalCitationVerdict.Admitted, [], None, None
+                        | GroundingSuperseded successor ->
+                            return
+                                citation,
+                                NarrativeSupersession.BitemporalCitationVerdict.Admitted,
+                                [],
+                                Some(rendered, movedSource 0L successor),
+                                None
+                        | _ ->
+                            return
+                                citation,
+                                NarrativeSupersession.BitemporalCitationVerdict.Denied "unresolved",
+                                [],
+                                None,
+                                None
+
+                    | NarrativeFacts.CitationRef.Forecast fcstRefId when isForecast rendered ->
+                        let! check =
+                            NarrativeForecasts.rederive
+                                forecasts
+                                store
+                                disclosure
+                                registry
+                                scope
+                                principal
+                                surface
+                                fcstRefId
+
+                        match check with
+                        | ForecastWithheld policyRef ->
+                            return
+                                citation,
+                                NarrativeSupersession.BitemporalCitationVerdict.Denied("policy " + policyRef),
+                                [],
+                                None,
+                                None
+                        | ForecastRefused _ ->
+                            return
+                                citation,
+                                NarrativeSupersession.BitemporalCitationVerdict.Denied "unresolved",
+                                [],
+                                None,
+                                None
+                        | ForecastHolds record ->
+                            return
+                                citation,
+                                NarrativeSupersession.BitemporalCitationVerdict.Admitted,
+                                record.Inputs,
+                                None,
+                                None
+                        | ForecastMoved successor ->
+                            let rawId = fcstRefId.Split('?')[0]
+
+                            let! seriesInputs, declMoved, extensionMovedTicks =
+                                match ForecastDeclaration.parseReference rawId with
+                                | Some(name, ver, series, _, _, _, citedTicks, _) -> async {
+                                    let movedVer =
+                                        NarrativeForecasts.tryFind name forecasts
+                                        |> Option.exists (fun d -> d.Version <> ver)
+
+                                    let baseQuery = FactQuery.forSubjectMetric series.Subject (MetricRef series.Metric)
+
+                                    let citedQuery =
+                                        if
+                                            citedTicks >= DateTime.MinValue.Ticks
+                                            && citedTicks <= DateTime.MaxValue.Ticks
+                                        then
+                                            FactQuery.asOf (DateTime(citedTicks, DateTimeKind.Utc)) baseQuery
+                                        else
+                                            baseQuery
+
+                                    let! factsAtCite = store.Query(scope, citedQuery) |> FactStoreResult.orRaiseAsync
+                                    let! currentSeries = store.Query(scope, baseQuery) |> FactStoreResult.orRaiseAsync
+                                    let citedIds = factsAtCite |> List.map _.FactId |> Set.ofList
+
+                                    let addedTicks =
+                                        currentSeries
+                                        |> List.choose (fun f ->
+                                            if
+                                                citedIds.Contains f.FactId
+                                                || (f.Supersedes |> Option.exists citedIds.Contains)
+                                            then
+                                                None
+                                            else
+                                                Some(
+                                                    DateTimeOffset(Instant.toDateTime f.AsOf, TimeSpan.Zero).UtcTicks
+                                                ))
+
+                                    let extTicks =
+                                        if addedTicks.IsEmpty then
+                                            None
+                                        else
+                                            Some(List.min addedTicks)
+
+                                    return factsAtCite |> List.map _.FactId |> List.distinct, movedVer, extTicks
+                                  }
+                                | None -> async.Return([], true, None)
+
+                            let moved =
+                                if declMoved || seriesInputs.IsEmpty then
+                                    Some(rendered, movedSource 0L successor)
+                                else
+                                    match extensionMovedTicks with
+                                    | Some ticks -> Some(rendered, movedSource ticks successor)
+                                    | None -> None
+
+                            return
+                                citation,
+                                NarrativeSupersession.BitemporalCitationVerdict.Admitted,
+                                seriesInputs,
+                                moved,
+                                None
+
+                    | NarrativeFacts.CitationRef.View viewRefId when isView rendered ->
+                        let views = viewKind.Value
+                        let! check = views.Recheck(scope, principal, surface, viewRefId)
+
+                        match check with
+                        | ViewCitationWithheld policyRef ->
+                            return
+                                citation,
+                                NarrativeSupersession.BitemporalCitationVerdict.Denied("policy " + policyRef),
+                                [],
+                                None,
+                                None
+                        | ViewCitationRefused _ ->
+                            return
+                                citation,
+                                NarrativeSupersession.BitemporalCitationVerdict.Denied "unresolved",
+                                [],
+                                None,
+                                None
+                        | ViewCitationHolds record ->
+                            return
+                                citation,
+                                NarrativeSupersession.BitemporalCitationVerdict.Admitted,
+                                record.Inputs,
+                                None,
+                                None
+                        | ViewCitationMoved newVer ->
+                            let! withheldAtNew, movedInputs =
+                                match rewriteViewVersion viewRefId newVer with
+                                | Some candidateId -> async {
+                                    let! rechecked = views.Recheck(scope, principal, surface, candidateId)
+
+                                    match rechecked with
+                                    | ViewCitationWithheld policyRef -> return Some policyRef, []
+                                    | ViewCitationHolds recAtNew -> return None, recAtNew.Inputs
+                                    | _ -> return None, []
+                                  }
+                                | None -> async.Return(None, [])
+
+                            match withheldAtNew with
+                            | Some policyRef ->
+                                return
+                                    citation,
+                                    NarrativeSupersession.BitemporalCitationVerdict.Denied("policy " + policyRef),
+                                    [],
+                                    None,
+                                    None
+                            | None ->
+                                return
+                                    citation,
+                                    NarrativeSupersession.BitemporalCitationVerdict.Admitted,
+                                    movedInputs,
+                                    Some(rendered, movedSource 0L (Some("version " + newVer))),
+                                    None
+
+                    | NarrativeFacts.CitationRef.ModelledFact _ when isModelledFact rendered ->
+                        let! _, resolution, _ = resolveModelledFact scope principal surface rendered
+
+                        match resolution with
+                        | GroundingCurrent _ ->
+                            return citation, NarrativeSupersession.BitemporalCitationVerdict.Admitted, [], None, None
+                        | GroundingWithheld policyRef ->
+                            return
+                                citation,
+                                NarrativeSupersession.BitemporalCitationVerdict.Denied("policy " + policyRef),
+                                [],
+                                None,
+                                None
+                        | _ ->
+                            return
+                                citation,
+                                NarrativeSupersession.BitemporalCitationVerdict.Denied "unresolved",
+                                [],
+                                None,
+                                None
+
+                    | NarrativeFacts.CitationRef.Knowledge _ when
+                        kindsByName.ContainsKey NarrativeFacts.CitationRef.KnowledgeKind
+                        ->
+                        let! _, resolution = resolveDeclared scope.ScopeId principal rendered
+
+                        match resolution with
+                        | GroundingCurrent _ ->
+                            return citation, NarrativeSupersession.BitemporalCitationVerdict.Admitted, [], None, None
+                        | GroundingWithheld policyRef ->
+                            return
+                                citation,
+                                NarrativeSupersession.BitemporalCitationVerdict.Denied("policy " + policyRef),
+                                [],
+                                None,
+                                None
+                        | GroundingSuperseded successor ->
+                            return
+                                citation,
+                                NarrativeSupersession.BitemporalCitationVerdict.Admitted,
+                                [],
+                                None,
+                                Some(rendered, movedSource 0L successor)
+                        | _ ->
+                            return
+                                citation,
+                                NarrativeSupersession.BitemporalCitationVerdict.Denied "unresolved",
+                                [],
+                                None,
+                                None
+
+                    | other ->
+                        return
+                            citation,
+                            NarrativeSupersession.BitemporalCitationVerdict.Denied(
+                                CitationDisclosure.describe other (CitationDisclosure.uncomposed other)
+                            ),
+                            [],
+                            None,
+                            None
+                })
+                |> Async.Sequential
+
+            let derivedInputsMap =
+                nonFactOutcomes
+                |> Array.choose (fun (c, _, inputs, _, _) -> if List.isEmpty inputs then None else Some(c, inputs))
+                |> Map.ofArray
+
+            let movedViewsMap =
+                nonFactOutcomes |> Array.choose (fun (_, _, _, mv, _) -> mv) |> Map.ofArray
+
+            let supersededKnowledgeMap =
+                nonFactOutcomes |> Array.choose (fun (_, _, _, _, sk) -> sk) |> Map.ofArray
+
+            let allRootFactIds =
+                directFactIds
+                @ (nonFactOutcomes
+                   |> Array.toList
+                   |> List.collect (fun (_, _, inputs, _, _) -> inputs))
+                |> List.distinct
+
+            let! chains =
+                allRootFactIds
+                |> List.map (fun fid -> async {
+                    let! chain = store.QuerySupersessionChain(scope, fid) |> FactStoreResult.orRaiseAsync
+                    return fid, chain
+                })
+                |> Async.Sequential
+
+            let allChainFacts =
+                chains |> Array.toList |> List.collect snd |> List.distinctBy _.FactId
+
+            let factIdsToCheck =
+                (directFactIds @ (allChainFacts |> List.map _.FactId)) |> List.distinct
+
+            let! checkedVerdicts =
+                if factIdsToCheck.IsEmpty then
+                    async.Return Map.empty
+                else
+                    disclosure.Check(scope, principal, surface, factIdsToCheck)
+
+            let successorMap =
+                let explicitEdges =
+                    allChainFacts
+                    |> List.choose (fun f -> f.Supersedes |> Option.map (fun pred -> pred, f.FactId))
+
+                let adjacentEdges =
+                    chains
+                    |> Array.toList
+                    |> List.collect (fun (_, ch) -> ch |> List.pairwise |> List.map (fun (a, b) -> a.FactId, b.FactId))
+
+                (adjacentEdges @ explicitEdges) |> Map.ofList
+
+            let factNodes =
+                allChainFacts
+                |> List.map (fun f ->
+                    let rendering, _, _ = figureOf f.Metric f.Value
+
+                    let node: NarrativeFacts.BitemporalFactNode = {
+                        NarrativeFacts.BitemporalFactNode.FactId = f.FactId
+                        AsOfTicks = DateTimeOffset(Instant.toDateTime f.AsOf, TimeSpan.Zero).UtcTicks
+                        SupersededBy = successorMap.TryFind f.FactId
+                        Rendering = Some rendering
+                        Disclosable = (checkedVerdicts.TryFind f.FactId = Some FactDisclosable)
+                    }
+
+                    f.FactId, node)
+                |> Map.ofList
+
+            let factVerdicts =
+                directFactRefs
+                |> List.map (fun citation ->
+                    match citation with
+                    | NarrativeFacts.CitationRef.Fact fid ->
+                        match checkedVerdicts.TryFind fid with
+                        | Some FactDisclosable -> citation, NarrativeSupersession.BitemporalCitationVerdict.Admitted
+                        | Some(FactNotDisclosable policyRef) ->
+                            citation, NarrativeSupersession.BitemporalCitationVerdict.Denied("policy " + policyRef)
+                        | None -> citation, NarrativeSupersession.BitemporalCitationVerdict.Denied "unresolved"
+                    | _ -> citation, NarrativeSupersession.BitemporalCitationVerdict.Denied "unresolved")
+
+            let allVerdicts =
+                (nonFactOutcomes |> Array.toList |> List.map (fun (c, v, _, _, _) -> c, v))
+                @ factVerdicts
+                |> Map.ofList
+
+            let snapshot: NarrativeFacts.CitationStalenessSnapshot = {
+                NarrativeFacts.CitationStalenessSnapshot.Facts = factNodes
+                DerivedInputs = derivedInputsMap
+                MovedViews = movedViewsMap
+                SupersededKnowledge = supersededKnowledgeMap
+            }
+
+            let inspection: NarrativeSupersession.BitemporalCitationInspection = {
+                NarrativeSupersession.BitemporalCitationInspection.Verdicts = allVerdicts
+                Snapshot = snapshot
+            }
+
+            return inspection
+        }
+
     /// The certificate chain depth — deep enough to reach a Fact's input
     /// data from the narrative at the root.
     static member CertificateDepth = 8
@@ -2009,6 +2460,10 @@ type FactNarrativeGroundingGate
                             citedFactIds
                             (AdmittedNarrativeCertificate(narrativeId, citedFactIds, admissions))
         }
+
+    interface NarrativeSupersession.IBitemporalCitationInspector with
+        member _.Inspect(scope, principal, surface, asOf, citations) =
+            inspectBitemporal scope principal surface asOf citations
 
     interface ICitationDisclosureGate with
         member _.Disclose(scope, principal, surface, citations) =

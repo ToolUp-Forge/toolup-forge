@@ -10706,6 +10706,27 @@ ToolUp.Platform.Narrative.NarrativeFacts.redactDeniedFacts(Microsoft.FSharp.Coll
 ToolUp.Platform.Narrative.NarrativeFacts.redactElement(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], ToolUp.Platform.Narrative.NarrativeElement) : ToolUp.Platform.Narrative.NarrativeElement
 ToolUp.Platform.Narrative.NarrativeFacts.redactSpan(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], ToolUp.Platform.Narrative.InlineSpan) : ToolUp.Platform.Narrative.InlineSpan
 ToolUp.Platform.Narrative.NarrativeFacts.staleFlags(Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String]], ToolUp.Platform.Narrative.NarrativeDocument) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+StaleNarrativeFlag]
+ToolUp.Platform.Narrative.NarrativeFacts+BitemporalFactNode (class)
+ToolUp.Platform.Narrative.NarrativeFacts+BitemporalFactNode..ctor(System.String, System.Int64, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], System.Boolean)
+ToolUp.Platform.Narrative.NarrativeFacts+BitemporalFactNode.AsOfTicks : System.Int64 { get }
+ToolUp.Platform.Narrative.NarrativeFacts+BitemporalFactNode.Disclosable : System.Boolean { get }
+ToolUp.Platform.Narrative.NarrativeFacts+BitemporalFactNode.FactId : System.String { get }
+ToolUp.Platform.Narrative.NarrativeFacts+BitemporalFactNode.Rendering : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Platform.Narrative.NarrativeFacts+BitemporalFactNode.SupersededBy : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Platform.Narrative.NarrativeFacts+BitemporalMovedSource (class)
+ToolUp.Platform.Narrative.NarrativeFacts+BitemporalMovedSource..ctor(System.Int64, Microsoft.FSharp.Core.FSharpOption`1[System.String])
+ToolUp.Platform.Narrative.NarrativeFacts+BitemporalMovedSource.Detail : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Platform.Narrative.NarrativeFacts+BitemporalMovedSource.MovedAtTicks : System.Int64 { get }
+ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindow (class)
+ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindow..ctor(System.Int32, System.Int64, Microsoft.FSharp.Core.FSharpOption`1[System.Int64], Microsoft.FSharp.Core.FSharpOption`1[System.Int64], Microsoft.FSharp.Core.FSharpOption`1[System.Int64])
+ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindow.AsOfTicks : System.Int64 { get }
+ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindow.SupersededAtTicks : Microsoft.FSharp.Core.FSharpOption`1[System.Int64] { get }
+ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindow.ValidFromTicks : Microsoft.FSharp.Core.FSharpOption`1[System.Int64] { get }
+ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindow.ValidToTicks : Microsoft.FSharp.Core.FSharpOption`1[System.Int64] { get }
+ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindow.Version : System.Int32 { get }
+ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindowModule (class)
+ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindowModule.isVisibleAt(Microsoft.FSharp.Core.FSharpOption`1[System.Int64], Microsoft.FSharp.Core.FSharpOption`1[System.Int64], Microsoft.FSharp.Core.FSharpOption`1[System.Int64], ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindow) : System.Boolean
+ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindowModule.validTimeMatches(Microsoft.FSharp.Core.FSharpOption`1[System.Int64], Microsoft.FSharp.Core.FSharpOption`1[System.Int64], Microsoft.FSharp.Core.FSharpOption`1[System.Int64], Microsoft.FSharp.Core.FSharpOption`1[System.Int64]) : System.Boolean
 ToolUp.Platform.Narrative.NarrativeFacts+CitationRef (class)
 ToolUp.Platform.Narrative.NarrativeFacts+CitationRef.IsCalc : System.Boolean { get }
 ToolUp.Platform.Narrative.NarrativeFacts+CitationRef.IsFact : System.Boolean { get }
@@ -10752,6 +10773,67 @@ ToolUp.Platform.Narrative.NarrativeFacts+CitationRefModule.kind(ToolUp.Platform.
 ToolUp.Platform.Narrative.NarrativeFacts+CitationRefModule.parseAll(System.Collections.Generic.IEnumerable`1[System.String]) : System.Tuple`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef], Microsoft.FSharp.Collections.FSharpList`1[System.String]]
 ToolUp.Platform.Narrative.NarrativeFacts+CitationRefModule.render(ToolUp.Platform.Narrative.NarrativeFacts+CitationRef) : System.String
 ToolUp.Platform.Narrative.NarrativeFacts+CitationRefModule.tryParse(System.String) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef]
+ToolUp.Platform.Narrative.NarrativeFacts+CitationStaleness (class)
+ToolUp.Platform.Narrative.NarrativeFacts+CitationStaleness.citationsInDocument(ToolUp.Platform.Narrative.NarrativeDocument) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef]
+ToolUp.Platform.Narrative.NarrativeFacts+CitationStaleness.emptySnapshot : ToolUp.Platform.Narrative.NarrativeFacts+CitationStalenessSnapshot { get }
+ToolUp.Platform.Narrative.NarrativeFacts+CitationStaleness.evaluateCitations(Microsoft.FSharp.Core.FSharpOption`1[System.Int64], ToolUp.Platform.Narrative.NarrativeFacts+CitationStalenessSnapshot, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef]) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice]
+ToolUp.Platform.Narrative.NarrativeFacts+CitationStaleness.evaluateDocument(Microsoft.FSharp.Core.FSharpOption`1[System.Int64], ToolUp.Platform.Narrative.NarrativeFacts+CitationStalenessSnapshot, ToolUp.Platform.Narrative.NarrativeDocument) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice]
+ToolUp.Platform.Narrative.NarrativeFacts+CitationStaleness.isStaleAt(Microsoft.FSharp.Core.FSharpOption`1[System.Int64], ToolUp.Platform.Narrative.NarrativeFacts+CitationStalenessSnapshot, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef]) : System.Boolean
+ToolUp.Platform.Narrative.NarrativeFacts+CitationStaleness.reachableFactIds(Microsoft.FSharp.Collections.FSharpMap`2[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef, Microsoft.FSharp.Collections.FSharpList`1[System.String]], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef]) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.Platform.Narrative.NarrativeFacts+CitationStaleness.resolveEffectiveHead(Microsoft.FSharp.Core.FSharpOption`1[System.Int64], Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.Narrative.NarrativeFacts+BitemporalFactNode], System.String) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Narrative.NarrativeFacts+BitemporalFactNode]
+ToolUp.Platform.Narrative.NarrativeFacts+CitationStalenessSnapshot (class)
+ToolUp.Platform.Narrative.NarrativeFacts+CitationStalenessSnapshot..ctor(Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.Narrative.NarrativeFacts+BitemporalFactNode], Microsoft.FSharp.Collections.FSharpMap`2[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef, Microsoft.FSharp.Collections.FSharpList`1[System.String]], Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.Narrative.NarrativeFacts+BitemporalMovedSource], Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.Narrative.NarrativeFacts+BitemporalMovedSource])
+ToolUp.Platform.Narrative.NarrativeFacts+CitationStalenessSnapshot.DerivedInputs : Microsoft.FSharp.Collections.FSharpMap`2[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef, Microsoft.FSharp.Collections.FSharpList`1[System.String]] { get }
+ToolUp.Platform.Narrative.NarrativeFacts+CitationStalenessSnapshot.Facts : Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.Narrative.NarrativeFacts+BitemporalFactNode] { get }
+ToolUp.Platform.Narrative.NarrativeFacts+CitationStalenessSnapshot.MovedViews : Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.Narrative.NarrativeFacts+BitemporalMovedSource] { get }
+ToolUp.Platform.Narrative.NarrativeFacts+CitationStalenessSnapshot.SupersededKnowledge : Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.Narrative.NarrativeFacts+BitemporalMovedSource] { get }
+ToolUp.Platform.Narrative.NarrativeFacts+NarrativeTemporal (class)
+ToolUp.Platform.Narrative.NarrativeFacts+NarrativeTemporal.AsOfTicksKey : System.String (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+NarrativeTemporal.DocIdKey : System.String (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+NarrativeTemporal.DocVersionKey : System.String (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+NarrativeTemporal.KbScopeKey : System.String (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+NarrativeTemporal.SupersededAtTicksKey : System.String (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+NarrativeTemporal.ValidFromDisplayKey : System.String (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+NarrativeTemporal.ValidFromTicksKey : System.String (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+NarrativeTemporal.ValidToDisplayKey : System.String (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+NarrativeTemporal.ValidToTicksKey : System.String (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+NarrativeTemporal.metadataAdmits(Microsoft.FSharp.Core.FSharpOption`1[System.Int64], Microsoft.FSharp.Core.FSharpOption`1[System.Int64], Microsoft.FSharp.Core.FSharpOption`1[System.Int64], Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]) : System.Boolean
+ToolUp.Platform.Narrative.NarrativeFacts+NarrativeTemporal.stampVersionMetadata(System.String, System.String, System.Int32, System.DateTimeOffset, Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset], Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset], Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset], Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]) : Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]
+ToolUp.Platform.Narrative.NarrativeFacts+NarrativeTemporal.tryReadChunkVersion(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]) : Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`4[Microsoft.FSharp.Core.FSharpOption`1[System.String], System.String, System.Int32, ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindow]]
+ToolUp.Platform.Narrative.NarrativeFacts+NarrativeTemporal.trySplitVersionedDocumentId(System.String) : System.Tuple`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[System.Int32]]
+ToolUp.Platform.Narrative.NarrativeFacts+NarrativeTemporal.tryValidPeriod(ToolUp.Platform.Narrative.NarrativeProvenance) : System.Tuple`2[Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset], Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset]]
+ToolUp.Platform.Narrative.NarrativeFacts+NarrativeTemporal.versionedDocumentId(System.String, System.Int32) : System.String
+ToolUp.Platform.Narrative.NarrativeFacts+NarrativeTemporal.windowOf(ToolUp.Platform.Narrative.NarrativeProvenance) : System.Tuple`3[System.DateTimeOffset, Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset], Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset]]
+ToolUp.Platform.Narrative.NarrativeFacts+NarrativeTemporal.withValidPeriod(Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset], Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset], ToolUp.Platform.Narrative.NarrativeProvenance) : ToolUp.Platform.Narrative.NarrativeProvenance
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice (class)
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice.IsFactRestatementWithheld : System.Boolean { get }
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice.IsFactSuperseded : System.Boolean { get }
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice.IsKnowledgeSuperseded : System.Boolean { get }
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice.IsViewMoved : System.Boolean { get }
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice.Tag : System.Int32 { get }
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice+FactRestatementWithheld (class)
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice+FactRestatementWithheld.count : System.Int32 { get }
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice+FactSuperseded (class)
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice+FactSuperseded.currentHeadFactId : System.String { get }
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice+FactSuperseded.currentRendering : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice+FactSuperseded.supersededFactId : System.String { get }
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice+KnowledgeSuperseded (class)
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice+KnowledgeSuperseded.citedReference : System.String { get }
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice+KnowledgeSuperseded.currentReference : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice+Tags (class)
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice+Tags.FactRestatementWithheld : System.Int32 (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice+Tags.FactSuperseded : System.Int32 (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice+Tags.KnowledgeSuperseded : System.Int32 (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice+Tags.ViewMoved : System.Int32 (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice+ViewMoved (class)
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice+ViewMoved.detail : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice+ViewMoved.reference : System.String { get }
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNoticeModule (class)
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNoticeModule.MetadataKey : System.String (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNoticeModule.decodeMetadata(System.String) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice]
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNoticeModule.encodeMetadata(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice]) : System.String
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNoticeModule.formatBlock(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice]) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
+ToolUp.Platform.Narrative.NarrativeFacts+RestatementNoticeModule.formatClause(ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice) : System.String
 ToolUp.Platform.Narrative.NarrativeFacts+StaleNarrativeFlag (class)
 ToolUp.Platform.Narrative.NarrativeFacts+StaleNarrativeFlag..ctor(System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String])
 ToolUp.Platform.Narrative.NarrativeFacts+StaleNarrativeFlag.SupersededByFactId : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }

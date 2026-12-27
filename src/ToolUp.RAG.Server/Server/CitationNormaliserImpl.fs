@@ -8,7 +8,7 @@ open System.Collections.Generic
 open ToolUp.Platform.VectorKnowledgeTypes
 open ToolUp.AI
 
-// ─── Phase 6q follow-up — RAG-side ICitationNormaliser bridge ────────
+// ─── RAG-side ICitationNormaliser bridge ─────────────────────────────
 //
 // Bridges the RAG-private `CitationNormaliser.normalise` substrate
 // to the AI-side `ICitationNormaliser` seam (declared in

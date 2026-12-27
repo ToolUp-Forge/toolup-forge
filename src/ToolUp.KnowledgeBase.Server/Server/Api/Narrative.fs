@@ -532,14 +532,45 @@ let ingestNarrative
                     let fileName =
                         sprintf "%s.narrative.md" (KnowledgeBase.ServerNotes.sanitiseTitle request.Document.Title)
 
-                    let fullMarkdown, chunks = buildNarrativeChunks docId fileName request.Document
-                    let sizeBytes = int64 (Encoding.UTF8.GetByteCount fullMarkdown)
+                    let fullMarkdown, rawChunks = buildNarrativeChunks docId fileName request.Document
+                    let markdownBytes = Encoding.UTF8.GetBytes fullMarkdown
+                    let sizeBytes = int64 markdownBytes.Length
+                    let uploadedAt = DateTimeOffset.UtcNow
+
+                    let version =
+                        match duplicate with
+                        | Some existingDoc -> existingDoc.Version + 1
+                        | None -> 1
+
+                    let rawAsOf, validFrom, validTo = NarrativeFacts.NarrativeTemporal.windowOf prov
+
+                    let effectiveAsOf =
+                        if rawAsOf <= DateTimeOffset.MinValue then
+                            uploadedAt
+                        else
+                            rawAsOf
+
+                    let chunks =
+                        rawChunks
+                        |> List.map (fun c -> {
+                            c with
+                                Metadata =
+                                    NarrativeFacts.NarrativeTemporal.stampVersionMetadata
+                                        deps.Scope.Container
+                                        docId
+                                        version
+                                        effectiveAsOf
+                                        validFrom
+                                        validTo
+                                        None
+                                        c.Metadata
+                        })
 
                     let doc: KnowledgeDocument = {
                         Id = docId
                         FileName = fileName
                         FileType = "narrative"
-                        UploadedAt = DateTimeOffset.UtcNow
+                        UploadedAt = uploadedAt
                         UploadedBy = deps.UserId.Value
                         Status = Queued
                         SizeBytes = sizeBytes
@@ -555,16 +586,7 @@ let ingestNarrative
                         // Narratives dedup by provenance
                         // (`DuplicateExists` + `Overwrite`), not content hash.
                         ContentHash = None
-                        // Narrative overwrite is an in-place
-                        // regeneration under an unchanged provenance key, not
-                        // a revision of an authored document, so it advances
-                        // no version lineage. (The orphan-tail cleanup this
-                        // path runs is the one uploads run — see the block
-                        // below.)
-                        Version =
-                            match duplicate with
-                            | Some existingDoc -> existingDoc.Version
-                            | None -> 1
+                        Version = version
                         // Narrative documents carry no tags.
                         // `SetDocumentTags` refuses them outright rather than
                         // writing a tag that could never reach a retrieval
@@ -573,119 +595,213 @@ let ingestNarrative
                         Tags = []
                     }
 
-                    // Persist rendered markdown so the document can be re-read
-                    // even if the embedding/store is rebuilt. FIRST,
-                    // ahead of the tail cleanup, the index entry and the enqueue, so a
-                    // refused write fails the commit with nothing else moved.
                     let rawBlobName = sprintf "knowledge/%s/%s" docId fileName
+                    let versionArchiveBlobName = versionedOriginalBlobName docId version fileName
 
-                    match!
-                        deps.Storage.Upload(deps.Scope.Container, rawBlobName, Encoding.UTF8.GetBytes fullMarkdown)
-                    with
+                    // If superseding a pre-bitemporal narrative that had no version-ledger row yet,
+                    // preserve its live markdown before overwriting the live blob path.
+                    let! priorHistory =
+                        match duplicate with
+                        | Some existingDoc ->
+                            KnowledgeCatalogTemporal.listTemporalVersions catalog deps.Scope.Container existingDoc.Id
+                        | None -> async.Return []
+
+                    let existingLedgerEntry =
+                        match duplicate with
+                        | Some existingDoc ->
+                            priorHistory |> List.tryFind (fun e -> e.Version.Version = existingDoc.Version)
+                        | None -> None
+
+                    let! legacyArchiveOk = async {
+                        match duplicate, existingLedgerEntry with
+                        | Some existingDoc, None ->
+                            let legacyBlob =
+                                versionedOriginalBlobName existingDoc.Id existingDoc.Version existingDoc.FileName
+
+                            match! deps.Storage.Download(deps.Scope.Container, rawBlobName) with
+                            | Ok priorBytes ->
+                                match! deps.Storage.Upload(deps.Scope.Container, legacyBlob, priorBytes) with
+                                | Ok _ -> return Ok()
+                                | Error err -> return Error err
+                            | Error _ -> return Ok()
+                        | _ -> return Ok()
+                    }
+
+                    match legacyArchiveOk with
                     | Error storageError ->
-                        return Error(IngestFailed(sprintf "The narrative could not be stored: %s" storageError))
-                    | Ok _ ->
-                        // Vector-chunk cleanup on overwrite. When the regenerated
-                        // narrative has fewer sections than the prior version,
-                        // trailing chunks (indices chunks.Length..oldN-1) would
-                        // orphan in the vector store — the re-ingestion's
-                        // Upsert paths cover 0..N-1 but leave the tail untouched,
-                        // so RAG retrieval keeps surfacing stale section content
-                        // under the live document id. Delete the tail now while
-                        // we still know the old chunk count from the prior
-                        // KnowledgeDocument; falls through silently when no
-                        // vector store is wired (test harnesses) or when the
-                        // new section count meets or exceeds the old.
-                        //
-                        // 0.4.3 — per-chunk DeleteChunk failures are caught,
-                        // counted, and surfaced as a single summary log line.
-                        // Previously they were swallowed silently; a partial
-                        // failure left orphans in the store and RAG kept
-                        // surfacing them under the live document id with no
-                        // operator signal.
-                        //
-                        // The tail delete routes through the unified
-                        // lifecycle seam so the sparse index sheds the stale
-                        // sections alongside the dense store. The
-                        // seam carries the per-chunk failure isolation + survivor
-                        // reporting.
-                        match duplicate, deps.IndexLifecycle with
-                        | Some existingDoc, Some lifecycle when chunks.Length < existingDoc.ChunkCount ->
-                            let mutable orphanIds: string list = []
+                        return
+                            Error(
+                                IngestFailed(
+                                    sprintf "The superseded narrative version could not be archived: %s" storageError
+                                )
+                            )
+                    | Ok() ->
+                        match! deps.Storage.Upload(deps.Scope.Container, versionArchiveBlobName, markdownBytes) with
+                        | Error storageError ->
+                            return Error(IngestFailed(sprintf "The narrative could not be stored: %s" storageError))
+                        | Ok _ ->
+                            match! deps.Storage.Upload(deps.Scope.Container, rawBlobName, markdownBytes) with
+                            | Error storageError ->
+                                return Error(IngestFailed(sprintf "The narrative could not be stored: %s" storageError))
+                            | Ok _ ->
+                                // Clean up unversioned `{docId}:chunk:{i}` chunks only when upgrading a
+                                // legacy narrative that had no bitemporal version-ledger record yet;
+                                // versioned `{docId}:v:{v}:chunk:{i}` chunks remain stored for `AsOf` replay.
+                                match duplicate, existingLedgerEntry, deps.IndexLifecycle with
+                                | Some existingDoc, None, Some lifecycle when existingDoc.ChunkCount > 0 ->
+                                    let! report =
+                                        lifecycle.DeleteDocument deps.VectorScope existingDoc.Id existingDoc.ChunkCount
 
-                            for i in chunks.Length .. existingDoc.ChunkCount - 1 do
-                                let chunkId = ChunkId.render { DocumentId = docId; Ordinal = i }
-                                let! report = lifecycle.DeleteChunk deps.VectorScope chunkId
+                                    if
+                                        not (ToolUp.Platform.Infra.IIndexLifecycle.IndexLifecycleReport.isClean report)
+                                    then
+                                        deps.Logger.Warn(
+                                            sprintf
+                                                "[KnowledgeBase] Legacy unversioned narrative chunk cleanup incomplete for docId=%s (scope=%s): %s"
+                                                docId
+                                                deps.Scope.ScopeId
+                                                (ToolUp.Platform.Infra.IIndexLifecycle.IndexLifecycleReport.summarise
+                                                    report)
+                                        )
+                                | _ -> ()
 
-                                if not (ToolUp.Platform.Infra.IIndexLifecycle.IndexLifecycleReport.isClean report) then
-                                    orphanIds <- chunkId :: orphanIds
-
-                                    deps.Logger.Warn(
-                                        sprintf
-                                            "[KnowledgeBase] Orphan-chunk delete failed for %s (docId=%s scope=%s): %s"
-                                            chunkId
-                                            docId
-                                            deps.Scope.ScopeId
-                                            (ToolUp.Platform.Infra.IIndexLifecycle.IndexLifecycleReport.summarise report)
+                                // Atomic provenance-keyed catalog upsert; enforces uniqueness
+                                // under concurrent same-provenance writers too.
+                                let! upsertOutcome =
+                                    catalog.UpsertByProvenance(
+                                        deps.Scope.Container,
+                                        prov.ModuleId,
+                                        prov.SettingsKey,
+                                        doc,
+                                        request.Overwrite
                                     )
 
-                            if not (List.isEmpty orphanIds) then
-                                deps.Logger.Warn(
-                                    sprintf
-                                        "[KnowledgeBase] %d orphan chunk(s) remain in the retrieval indexes for docId=%s after narrative overwrite; RAG may surface stale section content. Surviving chunk ids: %s"
-                                        orphanIds.Length
-                                        docId
-                                        (orphanIds |> List.rev |> String.concat "; ")
-                                )
-                        | _ -> ()
+                                match upsertOutcome with
+                                | ProvenanceConflict existingDoc -> return Error(DuplicateExists existingDoc)
+                                | Upserted _ ->
+                                    // Mark the outgoing head version superseded at `effectiveAsOf`.
+                                    match duplicate, existingLedgerEntry with
+                                    | Some _, Some priorEntry ->
+                                        let supVer = {
+                                            priorEntry.Version with
+                                                SupersededAt = Some effectiveAsOf
+                                        }
 
-                        // Atomic provenance-keyed catalog upsert; enforces uniqueness
-                        // under concurrent same-provenance writers too.
-                        let! upsertOutcome =
-                            catalog.UpsertByProvenance(
-                                deps.Scope.Container,
-                                prov.ModuleId,
-                                prov.SettingsKey,
-                                doc,
-                                request.Overwrite
-                            )
+                                        let supWindow = {
+                                            priorEntry.Temporal with
+                                                SupersededAt = Some effectiveAsOf
+                                        }
 
-                        match upsertOutcome with
-                        | ProvenanceConflict existingDoc -> return Error(DuplicateExists existingDoc)
-                        | Upserted _ ->
-                            let chunkPairs =
-                                chunks
-                                |> List.mapi (fun i chunk -> ChunkId.render { DocumentId = docId; Ordinal = i }, chunk)
+                                        do! catalog.AppendVersion(deps.Scope.Container, supVer, Some supWindow)
+                                    | Some existingDoc, None ->
+                                        let priorAsOf, priorValidFrom, priorValidTo =
+                                            match existingDoc.Source with
+                                            | FromNarrative n ->
+                                                let vf, vt =
+                                                    NarrativeFacts.NarrativeTemporal.tryValidPeriod {
+                                                        ModuleId = n.ModuleId
+                                                        PageRoute = n.PageRoute
+                                                        GeneratedAt = n.GeneratedAt
+                                                        SettingsKey = n.SettingsKey
+                                                        SettingsDisplay = n.SettingsDisplay
+                                                    }
 
-                            let! enqueued = KnowledgeIngest.enqueue deps doc chunkPairs
+                                                n.GeneratedAt.ToUniversalTime(), vf, vt
+                                            | _ -> existingDoc.UploadedAt.ToUniversalTime(), None, None
 
-                            let returnedDoc =
-                                match enqueued with
-                                | Ok _ -> doc
-                                | Error refused -> {
-                                    doc with
-                                        Status = IngestionStatus.Failed(EnqueueRefused.describe refused)
-                                  }
+                                        let supVer: KnowledgeDocumentVersion = {
+                                            DocumentId = existingDoc.Id
+                                            Version = existingDoc.Version
+                                            FileName = existingDoc.FileName
+                                            FileType = existingDoc.FileType
+                                            SizeBytes = existingDoc.SizeBytes
+                                            ChunkCount = existingDoc.ChunkCount
+                                            ContentHash = existingDoc.ContentHash
+                                            UploadedAt = existingDoc.UploadedAt
+                                            UploadedBy = existingDoc.UploadedBy
+                                            OriginalBlobName =
+                                                versionedOriginalBlobName
+                                                    existingDoc.Id
+                                                    existingDoc.Version
+                                                    existingDoc.FileName
+                                            SupersededAt = Some effectiveAsOf
+                                        }
 
-                            // Nothing to index, so no chunk callback will settle the
-                            // document: settle and announce it here.
-                            if chunks.IsEmpty then
-                                do! KnowledgeIngest.settle deps docId (Complete 0)
+                                        let supWindow: CatalogTemporalWindow = {
+                                            AsOf = priorAsOf
+                                            ValidFrom = priorValidFrom
+                                            ValidTo = priorValidTo
+                                            SupersededAt = Some effectiveAsOf
+                                        }
 
-                            // Nudge the KB client to reload its document list.
-                            // The notification scope is the user id (matches the
-                            // SSE subscription filter); the payload's `scopeId`
-                            // carries the storage scope for downstream consumers
-                            // that need it.
-                            do!
-                                deps.Notifications.Publish(
-                                    deps.UserId.Value,
-                                    DataRefreshed("KnowledgeBase", deps.Scope.ScopeId)
-                                )
+                                        do! catalog.AppendVersion(deps.Scope.Container, supVer, Some supWindow)
+                                    | None, _ -> ()
 
-                            do! deps.PublishInventory()
+                                    // Record the newly committed head version in the bitemporal version ledger.
+                                    let headVersionRecord: KnowledgeDocumentVersion = {
+                                        DocumentId = docId
+                                        Version = version
+                                        FileName = fileName
+                                        FileType = "narrative"
+                                        SizeBytes = sizeBytes
+                                        ChunkCount = chunks.Length
+                                        ContentHash = None
+                                        UploadedAt = uploadedAt
+                                        UploadedBy = deps.UserId.Value
+                                        OriginalBlobName = versionArchiveBlobName
+                                        SupersededAt = None
+                                    }
 
-                            return Ok returnedDoc
+                                    let headWindow: CatalogTemporalWindow = {
+                                        AsOf = effectiveAsOf
+                                        ValidFrom = validFrom
+                                        ValidTo = validTo
+                                        SupersededAt = None
+                                    }
+
+                                    do! catalog.AppendVersion(deps.Scope.Container, headVersionRecord, Some headWindow)
+
+                                    let versionedDocId =
+                                        NarrativeFacts.NarrativeTemporal.versionedDocumentId docId version
+
+                                    let chunkPairs =
+                                        chunks
+                                        |> List.mapi (fun i chunk ->
+                                            ChunkId.render {
+                                                DocumentId = versionedDocId
+                                                Ordinal = i
+                                            },
+                                            chunk)
+
+                                    let! enqueued = KnowledgeIngest.enqueue deps doc chunkPairs
+
+                                    let returnedDoc =
+                                        match enqueued with
+                                        | Ok _ -> doc
+                                        | Error refused -> {
+                                            doc with
+                                                Status = IngestionStatus.Failed(EnqueueRefused.describe refused)
+                                          }
+
+                                    // Nothing to index, so no chunk callback will settle the
+                                    // document: settle and announce it here.
+                                    if chunks.IsEmpty then
+                                        do! KnowledgeIngest.settle deps docId (Complete 0)
+
+                                    // Nudge the KB client to reload its document list.
+                                    // The notification scope is the user id (matches the
+                                    // SSE subscription filter); the payload's `scopeId`
+                                    // carries the storage scope for downstream consumers
+                                    // that need it.
+                                    do!
+                                        deps.Notifications.Publish(
+                                            deps.UserId.Value,
+                                            DataRefreshed("KnowledgeBase", deps.Scope.ScopeId)
+                                        )
+
+                                    do! deps.PublishInventory()
+
+                                    return Ok returnedDoc
     }
 
 /// Wipe body for `resetIndex`. Authorization (owner/admin in Team /
@@ -742,6 +858,22 @@ let private performReset (deps: KnowledgeApiDeps) : Async<Result<unit, string>> 
                 []
 
         documentCount <- priorDocs.Length
+
+        // Capture narrative version ledgers BEFORE raw blob deletion wipes
+        // `versions.json`, so every version's `{docId}:v:{ver}:chunk:{i}` chunks
+        // are deleted alongside unversioned `{docId}:chunk:{i}` entries.
+        let! priorVersionsByDoc =
+            priorDocs
+            |> List.map (fun d -> async {
+                match d.Source with
+                | FromNarrative _ ->
+                    let! vers = catalog.ListVersions(deps.Scope.Container, d.Id)
+                    return d.Id, vers
+                | _ -> return d.Id, []
+            })
+            |> Async.Sequential
+
+        let priorVersionsMap = Map.ofArray priorVersionsByDoc
 
         // Every delete is attempted and every refusal
         // collected. The index blob is what lists the scope's documents,
@@ -803,30 +935,44 @@ let private performReset (deps: KnowledgeApiDeps) : Async<Result<unit, string>> 
         // can be the shared `Deployment` scope, where a scope-level
         // delete would wipe other containers' chunks as collateral.
         //
-        // 0.4.3 — per-chunk failures caught, counted, and surfaced
-        // as a single summary log line per ResetIndex call. Without
-        // this, a partial-failure reset left RAG quoting wiped docs
-        // with no operator signal. The seam now carries the per-chunk
-        // isolation; this block aggregates its survivor reports.
+        // Per-chunk failures are caught, counted, and surfaced as a single
+        // summary log line per ResetIndex call.
         match deps.IndexLifecycle with
         | Some lifecycle ->
             let mutable orphanIds: string list = []
 
+            let collectDelete docPrefix count = async {
+                if count > 0 then
+                    let! report = lifecycle.DeleteDocument deps.VectorScope docPrefix count
+
+                    if not (ToolUp.Platform.Infra.IIndexLifecycle.IndexLifecycleReport.isClean report) then
+                        let survivors = report.SurvivingChunkIds |> List.map snd |> List.distinct
+                        orphanIds <- survivors @ orphanIds
+
+                        deps.Logger.Warn(
+                            sprintf
+                                "[KnowledgeBase] ResetIndex chunk delete completed partially for docId=%s (scope=%s): %s"
+                                docPrefix
+                                deps.Scope.ScopeId
+                                (ToolUp.Platform.Infra.IIndexLifecycle.IndexLifecycleReport.summarise report)
+                        )
+            }
+
             for doc in priorDocs do
-                let! report = lifecycle.DeleteDocument deps.VectorScope doc.Id doc.ChunkCount
+                do! collectDelete doc.Id doc.ChunkCount
 
-                if not (ToolUp.Platform.Infra.IIndexLifecycle.IndexLifecycleReport.isClean report) then
-                    let survivors = report.SurvivingChunkIds |> List.map snd |> List.distinct
+                match doc.Source with
+                | FromNarrative _ ->
+                    let recordedVersions = priorVersionsMap.TryFind doc.Id |> Option.defaultValue []
 
-                    orphanIds <- survivors @ orphanIds
+                    let versionCounts =
+                        ((doc.Version, doc.ChunkCount)
+                         :: (recordedVersions |> List.map (fun v -> v.Version, v.ChunkCount)))
+                        |> List.distinctBy fst
 
-                    deps.Logger.Warn(
-                        sprintf
-                            "[KnowledgeBase] ResetIndex chunk delete completed partially for docId=%s (scope=%s): %s"
-                            doc.Id
-                            deps.Scope.ScopeId
-                            (ToolUp.Platform.Infra.IIndexLifecycle.IndexLifecycleReport.summarise report)
-                    )
+                    for ver, cnt in versionCounts do
+                        do! collectDelete (NarrativeFacts.NarrativeTemporal.versionedDocumentId doc.Id ver) cnt
+                | _ -> ()
 
             orphanChunkCount <- (orphanIds |> List.distinct |> List.length)
 
