@@ -812,18 +812,22 @@ let buildRouteHandlers
             Api.make (PlatformTenantApiHandler.platformTenantApi, routeBuilder = PlatformTenantApi.routeBuilder)
           ]
 
-    // Phase 527 — the service-account management API. Mounted only when
+    // The service-account management API. Mounted only when
     // the substrate is opted in, so an unconfigured deployment gains no
-    // route (GP 13). Owner/Admin gating, the claim-bearer refusal and
-    // the server-side scope resolution are all enforced inside the
-    // handler. Route shape: `/api/IServiceAccountApi/*` via
+    // route (GP 13). Every gate is enforced inside the handler; the error
+    // handler answers its refusal of permissions the caller does not hold
+    // with 403. Route shape: `/api/IServiceAccountApi/*` via
     // `ServiceAccountApi.routeBuilder`.
     let serviceAccountApiHandler: HttpHandler list =
         match config.Stores.ServiceAccounts with
         | NoServiceAccounts -> []
         | EnabledServiceAccounts
         | CustomServiceAccountStore -> [
-            Api.make (ServiceAccountApiHandler.serviceAccountApi, routeBuilder = ServiceAccountApi.routeBuilder)
+            Api.make (
+                ServiceAccountApiHandler.serviceAccountApi,
+                routeBuilder = ServiceAccountApi.routeBuilder,
+                errorHandler = ServiceAccountApiHandler.answerRefusal
+            )
           ]
 
     // Phase 1107 — `IPublicationReaderApi`: a publishing team's Owner or

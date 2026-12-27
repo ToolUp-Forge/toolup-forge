@@ -3,9 +3,13 @@
 
 module ToolUp.Platform.Tests.InProcess.ServiceAccountApiHandlerTests
 
+open System.IO
+open System.Text
+open System.Text.Json
+open System.Threading.Tasks
+open Expecto
 open Microsoft.AspNetCore.Http
 open Microsoft.Extensions.DependencyInjection
-open Expecto
 open ToolUp.Platform
 open ToolUp.Platform.BlobStorage
 open ToolUp.Platform.Config
@@ -19,8 +23,10 @@ open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
 //
 // A service account's token acts with the permissions the account declares,
 // so an admin who could declare more than they hold would hold it one mint
-// later. These tests drive the handler over the real blob-backed store: a
-// refused grant is refused AND leaves the store as it was.
+// later. The same holds for minting on, or re-enabling, an account somebody
+// else declared. These tests drive the handler over the real blob-backed
+// store: a refused call is refused AND leaves the store as it was. The last
+// list goes through the remoting pipeline, where the refusal becomes a 403.
 
 let private teamId = "acme"
 
@@ -46,8 +52,8 @@ let private teamStoreWith (role: TeamRole) : ITeamStore =
 let private freshStore () : IServiceAccountStore =
     ServiceAccountStore.create (InMemoryBlobStorage() :> IBlobStorage) (NoOpAuditLog()) Logger.silent
 
-/// The API as `access` reaches it, holding `role` on the team.
-let private apiAs (store: IServiceAccountStore) (role: TeamRole) (access: AccessContext) : IServiceAccountApi =
+/// A request from `access`, holding `role` on the team.
+let private requestFrom (store: IServiceAccountStore) (role: TeamRole) (access: AccessContext) : HttpContext =
     let services =
         ServiceCollection()
             .AddSingleton<IServiceAccountStore>(store)
@@ -55,7 +61,11 @@ let private apiAs (store: IServiceAccountStore) (role: TeamRole) (access: Access
             .AddSingleton<AccessContext>(access)
             .BuildServiceProvider()
 
-    ServiceAccountApiHandler.serviceAccountApi (DefaultHttpContext(RequestServices = services))
+    DefaultHttpContext(RequestServices = services)
+
+/// The API as `access` reaches it, holding `role` on the team.
+let private apiAs store role access : IServiceAccountApi =
+    ServiceAccountApiHandler.serviceAccountApi (requestFrom store role access)
 
 let private admin = AccessContexts.teamMember "alice" teamId
 
@@ -75,13 +85,15 @@ let private expectOk message (result: Result<'T, string>) : 'T =
     | Ok value -> value
     | Error e -> failtestf "%s: %s" message e
 
-/// Refused by the grant bound, naming `moduleName`.
-let private expectRefused (moduleName: string) (result: Result<ServiceAccount, string>) =
-    match result with
-    | Ok account -> failtestf "the grant must be refused; the account now declares %A" account.Permissions
-    | Error e ->
-        Expect.stringContains e "permissions you hold yourself" "refused by the grant bound"
-        Expect.stringContains e $"'{moduleName}'" "names the module"
+/// Refused by the bound, naming `moduleName`: raised to the mount, which
+/// answers it 403, and never returned as the contract's `Error` (a 200).
+let private expectRefused (moduleName: string) (call: Async<Result<'T, string>>) : Async<unit> = async {
+    match! Async.Catch call with
+    | Choice1Of2 answer -> failtestf "the call must be refused; it answered %A" answer
+    | Choice2Of2 refusal ->
+        Expect.stringContains refusal.Message "permissions you hold yourself" "refused by the bound"
+        Expect.stringContains refusal.Message $"'{moduleName}'" "names the module"
+}
 
 /// One row per rule: what the caller holds, what it asks for, and the module
 /// the refusal names (`None` where the grant is allowed).
@@ -148,7 +160,52 @@ let private cases = [
     adminHolding [ WriteGate.Surface.Jobs, [ ModulePermission.Read ] ],
     [ WriteGate.Surface.Jobs, [ ModulePermission.Write ] ],
     Some WriteGate.Surface.Jobs
+
+    // Only the known surfaces are reserved. Anything else that starts with an
+    // underscore is a module like any other.
+    "Write on a consumer module named with a leading underscore",
+    adminHolding [ "Reports", [ ModulePermission.Read ] ],
+    [ "_something", [ ModulePermission.Write ] ],
+    Some "_something"
+
+    "Write on a name in the platform's namespace that is no known surface",
+    adminHolding [ "Reports", [ ModulePermission.Read ] ],
+    [ "_platform.something", [ ModulePermission.Write ] ],
+    Some "_platform.something"
+
+    "a consumer module named with a leading underscore, which the caller holds",
+    adminHolding [ "_something", [ ModulePermission.Write ] ],
+    [ "_something", [ ModulePermission.Write ] ],
+    None
+
+    for surface in
+        [
+            WriteGate.Surface.Configuration
+            WriteGate.Surface.DataSources
+            WriteGate.Surface.DataMigrations
+            WriteGate.Surface.FeatureFlags
+            WriteGate.Surface.Maintenance
+            WriteGate.Surface.ModelExecution
+            WriteGate.Surface.ModuleVisibility
+            WriteGate.Surface.UserSchemas
+        ] do
+        $"Write on '{surface}', a platform write surface",
+        adminHolding [],
+        [ surface, [ ModulePermission.Write ] ],
+        None
 ]
+
+/// An account declaring `permissions`, made by an admin nothing restricts.
+let private seed (store: IServiceAccountStore) permissions : Async<ServiceAccount> = async {
+    let! created = (apiAs store TeamRole.Admin admin).CreateAccount(request permissions)
+    return expectOk "an unrestricted admin seeds the account" created
+}
+
+let private mintOn (accountId: string) : MintServiceAccountTokenRequest = {
+    AccountId = accountId
+    DisplayName = "ci-token"
+    ExpiresAt = None
+}
 
 let private createTests =
     testList "CreateAccount" [
@@ -156,16 +213,18 @@ let private createTests =
             testCaseAsync name
             <| async {
                 let store = freshStore ()
-                let! result = (apiAs store TeamRole.Admin caller).CreateAccount(request requested)
-                let! stored = store.List teamId
+                let call = (apiAs store TeamRole.Admin caller).CreateAccount(request requested)
 
                 match refusedOn with
                 | None ->
+                    let! result = call
                     let account = expectOk "the grant is within the caller's own" result
                     Expect.equal account.Permissions (Map.ofList requested) "declares what was asked for"
+                    let! stored = store.List teamId
                     Expect.equal stored [ account ] "stored"
                 | Some moduleName ->
-                    expectRefused moduleName result
+                    do! expectRefused moduleName call
+                    let! stored = store.List teamId
                     Expect.isEmpty stored "no account was created"
             }
     ]
@@ -176,23 +235,80 @@ let private updateTests =
             testCaseAsync name
             <| async {
                 let store = freshStore ()
+                let! account = seed store [ "Seed", everything ]
 
-                let! created = (apiAs store TeamRole.Admin admin).CreateAccount(request [ "Seed", everything ])
-                let account = expectOk "an unrestricted admin seeds the account" created
-
-                let! result =
+                let call =
                     (apiAs store TeamRole.Admin caller).SetAccountPermissions(account.AccountId, Map.ofList requested)
-
-                let! stored = store.Get(teamId, account.AccountId)
 
                 match refusedOn with
                 | None ->
+                    let! result = call
                     let updated = expectOk "the grant is within the caller's own" result
                     Expect.equal updated.Permissions (Map.ofList requested) "declares what was asked for"
+                    let! stored = store.Get(teamId, account.AccountId)
                     Expect.equal stored (Ok updated) "stored"
                 | Some moduleName ->
-                    expectRefused moduleName result
+                    do! expectRefused moduleName call
+                    let! stored = store.Get(teamId, account.AccountId)
                     Expect.equal stored (Ok account) "the account is unchanged"
+            }
+    ]
+
+let private mintTests =
+    testList "MintToken" [
+        for name, caller, declared, refusedOn in cases do
+            testCaseAsync $"on an account declaring {name}"
+            <| async {
+                let store = freshStore ()
+                let! account = seed store declared
+                let call = (apiAs store TeamRole.Admin caller).MintToken(mintOn account.AccountId)
+
+                match refusedOn with
+                | None ->
+                    let! result = call
+                    let minted = expectOk "the account is within the caller's own" result
+                    Expect.equal minted.Token.AccountId account.AccountId "a token of that account"
+                | Some moduleName ->
+                    do! expectRefused moduleName call
+                    let! tokens = store.ListTokens(teamId, account.AccountId)
+                    Expect.isEmpty tokens "no token was minted"
+            }
+
+        testCaseAsync "on an account that does not exist is still answered by the store's words"
+        <| async {
+            let! result = (apiAs (freshStore ()) TeamRole.Admin (adminHolding [])).MintToken(mintOn "sa-none")
+
+            match result with
+            | Ok _ -> failtest "there is no account to mint on"
+            | Error e -> Expect.stringContains e "No such service account" "the store's own refusal"
+        }
+    ]
+
+let private enableTests =
+    testList "SetAccountStatus to Active" [
+        for name, caller, declared, refusedOn in cases do
+            testCaseAsync $"on an account declaring {name}"
+            <| async {
+                let store = freshStore ()
+                let! account = seed store declared
+                let! _ = store.SetStatus(teamId, account.AccountId, ServiceAccountStatus.Disabled, UserId "bob")
+
+                let call =
+                    (apiAs store TeamRole.Admin caller).SetAccountStatus(account.AccountId, ServiceAccountStatus.Active)
+
+                match refusedOn with
+                | None ->
+                    let! result = call
+                    let enabled = expectOk "the account is within the caller's own" result
+                    Expect.equal enabled.Status ServiceAccountStatus.Active "re-enabled"
+                | Some moduleName ->
+                    do! expectRefused moduleName call
+                    let! stored = store.Get(teamId, account.AccountId)
+
+                    Expect.equal
+                        (stored |> Result.map _.Status)
+                        (Ok ServiceAccountStatus.Disabled)
+                        "the account stays disabled"
             }
     ]
 
@@ -221,8 +337,7 @@ let private orderTests =
         testCaseAsync "disabling an account that declares more than the caller holds is allowed"
         <| async {
             let store = freshStore ()
-            let! created = (apiAs store TeamRole.Admin admin).CreateAccount(request [ "Payroll", everything ])
-            let account = expectOk "seeded" created
+            let! account = seed store [ "Payroll", everything ]
 
             let! disabled =
                 (apiAs store TeamRole.Admin (adminHolding []))
@@ -235,9 +350,112 @@ let private orderTests =
         }
     ]
 
+/// POST one method through the remoting pipeline, mounted as the composition
+/// mounts it, as `access` in the role of a team Admin. Returns the status and
+/// the body.
+let private post (store: IServiceAccountStore) (access: AccessContext) (methodName: string) (body: string) = async {
+    let ctx = requestFrom store TeamRole.Admin access
+
+    AccessContext.stamp ctx.Items {
+        access with
+            User = {
+                Auth.AuthenticatedUser.anonymous with
+                    UserId = UserId access.UserId
+            }
+    }
+
+    ctx.Request.Method <- "POST"
+    ctx.Request.Path <- PathString(ServiceAccountApi.routeBuilder "IServiceAccountApi" methodName)
+    ctx.Request.ContentType <- "application/json"
+    ctx.Request.Body <- new MemoryStream(Encoding.UTF8.GetBytes body)
+    use answer = new MemoryStream()
+    ctx.Response.Body <- answer
+
+    let mount =
+        Api.make (
+            ServiceAccountApiHandler.serviceAccountApi,
+            routeBuilder = ServiceAccountApi.routeBuilder,
+            errorHandler = ServiceAccountApiHandler.answerRefusal
+        )
+
+    let! handled = mount (Some >> Task.FromResult) ctx |> Async.AwaitTask
+    Expect.isSome handled "the mount serves the route"
+    return ctx.Response.StatusCode, Encoding.UTF8.GetString(answer.ToArray())
+}
+
+/// Each bounded method with its request body over a disabled-or-active
+/// account declaring `Write` on `Payroll`.
+let private boundedCalls = [
+    "CreateAccount",
+    ServiceAccountStatus.Active,
+    fun (_: string) -> """[{"DisplayName":"ci","Permissions":{"Payroll":["Write"]}}]"""
+
+    "SetAccountPermissions",
+    ServiceAccountStatus.Active,
+    fun accountId -> $"""[["{accountId}",{{"Payroll":["Write"]}}]]"""
+
+    "MintToken",
+    ServiceAccountStatus.Active,
+    fun accountId -> $"""[{{"AccountId":"{accountId}","DisplayName":"ci-token","ExpiresAt":null}}]"""
+
+    "SetAccountStatus", ServiceAccountStatus.Disabled, fun accountId -> $"""[["{accountId}","Active"]]"""
+]
+
+let private statusTests =
+    testList "through the remoting pipeline" [
+        for methodName, status, body in boundedCalls do
+            let call caller = async {
+                let store = freshStore ()
+                let! account = seed store [ "Payroll", [ ModulePermission.Write ] ]
+                let! _ = store.SetStatus(teamId, account.AccountId, status, UserId "bob")
+                return! post store caller methodName (body account.AccountId)
+            }
+
+            testCaseAsync $"{methodName} beyond the caller's permissions is 403"
+            <| async {
+                let! status, answer = call (adminHolding [ "Payroll", [ ModulePermission.Read ] ])
+                Expect.equal status StatusCodes.Status403Forbidden "a refused grant is 403"
+                use doc = JsonDocument.Parse answer
+                let error = doc.RootElement.GetProperty("error").GetString()
+                Expect.stringContains error "You do not hold Write on 'Payroll'" "the body says what is missing"
+            }
+
+            testCaseAsync $"{methodName} within the caller's permissions is 200"
+            <| async {
+                let! status, answer = call (adminHolding [ "Payroll", [ ModulePermission.Write ] ])
+                Expect.equal status StatusCodes.Status200OK "answered"
+                Expect.stringContains answer "Ok" "the contract's Ok"
+            }
+
+        testCaseAsync "a fault is still 500, with nothing of the exception, not a refusal"
+        <| async {
+            let faulting =
+                { new IServiceAccountStore with
+                    member _.List _ =
+                        raise (System.UnauthorizedAccessException "secret path")
+
+                    member _.Create _ = failwith "not used"
+                    member _.Get(_, _) = failwith "not used"
+                    member _.SetStatus(_, _, _, _) = failwith "not used"
+                    member _.SetPermissions(_, _, _, _) = failwith "not used"
+                    member _.MintToken _ = failwith "not used"
+                    member _.ListTokens(_, _) = failwith "not used"
+                    member _.RevokeToken(_, _, _) = failwith "not used"
+                    member _.ValidateToken _ = failwith "not used"
+                }
+
+            let! status, answer = post faulting admin "ListAccounts" "[]"
+            Expect.equal status StatusCodes.Status500InternalServerError "a store fault is the server's"
+            Expect.isFalse (answer.Contains "secret path") "and says nothing of itself"
+        }
+    ]
+
 let tests =
-    testList "ServiceAccountApiHandler — grants within the caller's own permissions" [
+    testList "ServiceAccountApiHandler — bounded by the caller's own permissions" [
         createTests
         updateTests
+        mintTests
+        enableTests
         orderTests
+        statusTests
     ]
