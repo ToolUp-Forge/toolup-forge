@@ -452,8 +452,8 @@ module GroundedNarrativeProducer =
 
                 match outcome with
                 | GroundedNarrativePublished(narrativeId = narrativeId; document = document) ->
-                    // Published with claims withheld: the narrative job's own
-                    // warning, carried to the subscription's job.
+                    // Published with claims withheld, or with an audit row not
+                    // written: the narrative job's own warning, carried on.
                     match GroundedNarrativeOutcome.toJobResult outcome with
                     | SuccessWithWarning warning -> ReportProducerWarning.report warning
                     | _ -> ()
