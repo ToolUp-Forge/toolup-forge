@@ -930,6 +930,29 @@ below): `GroundedNarrativePublished`,
 `GroundedNarrativeRefused` (naming each offence) or `GroundedNarrativeFailed` (whose outcome field
 also tells `unfunded` and `over-budget` apart).
 
+**A row that cannot be written is reported, and ends nothing.** When the event store refuses a row, raises, or is not
+composed, the run logs a Warning naming the run key, the narrative and the cause, and its outcome says which rows are
+missing:
+
+- a published and a refused outcome carry it as `audit`: `Ok ()` when every row of the run was written, otherwise
+  `Error` naming the lost outcome row and each lost repair round;
+- a failed, unfunded or over-budget outcome says it in its `reason`.
+
+The outcome never carries the store's own error text, which stays in the log. A published narrative stays published:
+the row records the narrative's id and certificate, so it is written after the publication. Its job is a success with a
+warning, never retried, since another attempt would publish a second narrative. A deployment that must not act on an
+unrecorded narrative refuses it from the outcome:
+
+```fsharp
+open ToolUp.Platform
+
+let requireRecord (outcome: GroundedNarrativeOutcome) : Result<GroundedNarrativeOutcome, string> =
+    match outcome with
+    | GroundedNarrativePublished(narrativeId = narrativeId; audit = Error lost) ->
+        Error $"narrative {narrativeId} has no complete audit record: {lost}"
+    | outcome -> Ok outcome
+```
+
 **What ends a run without a retry.** A triggered run is a job, and a job is attempted again only when
 another attempt could end differently (`GroundedNarrativeOutcome.toJobResult`). These end it once:
 
@@ -1106,7 +1129,8 @@ cost the day's report. Each definition carries a `GroundedRepairPolicy` (`Repair
 `JobResult.SuccessWithWarning`: the run row is `Succeeded` with `JobRun.Warning`, the definition's
 `LastRunWarning` is set, and the jobs view (`JobsAdminUI`) shows the warning — the count of withheld
 claims, the rounds taken and each claim with its reason — beside the status, listing failed jobs
-first and warned jobs next. A report published whole is a plain `Success`, which clears the warning.
+first and warned jobs next. A publication whose [audit row was not written](#the-run) is mapped the same way, and its
+warning says so. A report published whole, with its rows written, is a plain `Success`, which clears the warning.
 
 **The old behaviour.** `GroundedRepairPolicy.refuseOnOffence` (`MaxRepairRounds = 0`,
 `PublishGroundedRemainder = false`) refuses on the first offence and writes the single refusal row a
