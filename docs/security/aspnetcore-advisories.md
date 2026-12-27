@@ -80,7 +80,7 @@ setting, a test (named by its list and case), or none.
 
 | Advisory | Published | What it allows | Affected on 10.0 (fixed in) | Exposed (at `10.0.7`) | Check |
 |---|---|---|---|---|---|
-| CVE-2025-55315 · GHSA-5rrx-jjjq-q2r5 | 2025-10-14 | Request smuggling through Kestrel's inconsistent parsing | `10.0.0-rc.1` (`10.0.0-rc.2`) | No: every `10.0` release carries the fix | pinned version (`global.json` admits no pre-release SDK) |
+| CVE-2025-55315 · GHSA-5rrx-jjjq-q2r5 | 2025-10-14 | Request smuggling through Kestrel's inconsistent parsing | `10.0.0-rc.1` (`10.0.0-rc.2`) | No: every `10.0` GA release carries the fix | pinned version (`global.json` admits no SDK below `10.0.203`, so no release-candidate SDK or runtime) |
 | CVE-2026-26130 · GHSA-4vgm-c2wm-63mw | 2026-03-10 | A crafted SignalR message exhausts a buffer | `10.0.0`–`10.0.3` (`10.0.4`) | No: fixed before `10.0.7`; and no SignalR is registered | test: CompositionBaseline, default service descriptors |
 | CVE-2026-40372 · GHSA-9mv3-2cwr-p262 | 2026-04-21 | Forged authentication cookies and decryption of protected payloads, in the `Microsoft.AspNetCore.DataProtection` NuGet package | package `10.0.0`–`10.0.6` (`10.0.7`) | No: data protection comes from the shared framework; no project references the package | pinned version: no `Directory.Packages.props` row, so a reference fails restore |
 | CVE-2026-42899 · GHSA-9v76-4qcc-frgh | 2026-05-12 | An infinite loop an unauthenticated client can trigger; the component is not named | `10.0.0`–`10.0.7` (`10.0.8`) | **Yes**: the component is unstated, so nothing in forge's configuration rules it out | none |
@@ -165,7 +165,7 @@ deployment can still run an older runtime; only an assertion at start-up or in t
 | CVE-2026-133302, CVE-2026-136572, CVE-2026-136580, CVE-2026-118748, CVE-2026-118749, CVE-2026-114150, CVE-2026-114156, CVE-2026-109481 | Affect `11.0` only. CVE-2026-114156 (`PathString.StartsWithSegments` and an encoded backslash) is the reason the pin carries an "encoded backslash" case |
 | CVE-2026-109478 | Affects `8.0` and early `9.0` previews only |
 | CVE-2026-118750 | Affects `Microsoft.AspNetCore.WebUtilities` `2.3.x` only; the `8.0.23` row in `Directory.Packages.props` is not on that line, and no project references it |
-| The 27 advisories in the repository's list dated before 2025-10 | Affect `8.0` and earlier only |
+| The 20 advisories in the repository's list dated before 2025-10 | Affect `8.0` and earlier only |
 | CVE-2026-45646, CVE-2026-50506, CVE-2026-57099 | OData for ASP.NET Core, on its own `9.x` version line; not referenced by forge |
 | CVE-2026-48509 | MessagePack for C#, a third-party library; forge pins MessagePack `3.1.12`, after the `3.1.7` fix |
 | CVE-2026-111497 and the other `.NET` runtime advisories | Runtime advisories, not ASP.NET Core ones. The Brotli decoder advisory names ASP.NET Core request decompression, which forge does not add |
