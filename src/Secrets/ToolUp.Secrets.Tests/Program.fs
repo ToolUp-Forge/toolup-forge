@@ -26,7 +26,7 @@ let allTests =
     TestRegistrationGuard.withGuard (Assembly.GetExecutingAssembly()) 0 registeredTests
 
 // Sequenced by default - Expecto deadlocks when parallel tests write to
-// the console. `--parallel` still overrides.
+// the console. `--parallel` still overrides (Phase 617).
 [<EntryPoint>]
 let main argv =
     runTestsWithCLIArgs [ CLIArguments.Sequenced ] argv allTests

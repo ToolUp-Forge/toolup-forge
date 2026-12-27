@@ -554,7 +554,7 @@ type GcpSecretManagerSecretStore internal (config: GcpSecretManagerConfig, handl
 
     new(config: GcpSecretManagerConfig) = GcpSecretManagerSecretStore(config, Transport.createHandler ())
 
-    /// Secret Manager encrypts payloads at rest with
+    /// Phase 457 — Secret Manager encrypts payloads at rest with
     /// Google-managed AES-256 keys (or a CMEK where the project configures
     /// one). Declared so the at-rest preflight passes on the composed
     /// store's own evidence rather than on the `TOOLUP_SECRET_STORE`
@@ -725,7 +725,7 @@ let fromEnv () : ISecretStore option =
     | "" -> None
     | projectId -> Some(create { ProjectId = projectId })
 
-// ─── Portability audit (six rules) ───────────────────────────────────
+// ─── Phase 9c portability audit (six rules) ──────────────────────────
 //
 // 1. Identity by value — `ISecretStore` returns `string option` and
 //    `Result<unit, string>`; never an HttpClient handle or a cached
