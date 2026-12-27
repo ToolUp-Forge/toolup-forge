@@ -5,15 +5,18 @@ module ToolUp.Platform.Scope.ServiceAccountApiHandler
 
 open Microsoft.AspNetCore.Http
 open ToolUp.Platform
+open ToolUp.Platform.Config
 open ToolUp.Platform.Config.TeamManagement
+open ToolUp.Remoting.Server
 
-// ─── IServiceAccountApi handler (Phase 527) ──────────────────────────
+// ─── IServiceAccountApi handler ──────────────────────────────────────
 //
 // The admin surface behind `ServiceAccountUI`. Resolves
 // `IServiceAccountStore`, `ITeamStore` and `AccessContext` from
 // per-request DI, mirroring `WebhookApiHandler`.
 //
-// Three gates, applied in this order, on EVERY method:
+// Three gates, applied in this order, on EVERY method, and a fourth on the
+// four that put permissions into use:
 //
 //   1. **Not a machine caller.** A `ClaimBearer` subject is refused
 //      outright — reads included. A validated service-account token
@@ -22,8 +25,8 @@ open ToolUp.Platform.Config.TeamManagement
 //      permissions, and a credential that can rewrite its own scope is
 //      not scoped. This is enforced here rather than by an attribute
 //      because no shipped auth attribute expresses "authenticated human
-//      only" — `[<TenantScoped>]` classifies the method for the Phase
-//      69d dispatcher and admits claim-bearers.
+//      only" — `[<TenantScoped>]` classifies the method for the
+//      remoting dispatcher and admits claim-bearers.
 //
 //      Share-link bearers are refused by the same rule, which is correct
 //      for a different reason: a share token's authority is bounded to
@@ -44,11 +47,23 @@ open ToolUp.Platform.Config.TeamManagement
 //      Outside team scope (a personal deployment) the caller owns the
 //      scope outright and the gate is a no-op, exactly as it is there.
 //
-// Errors are returned as `Result<_, string>` with operator-readable
-// messages. The store's typed `ServiceAccountError` is mapped at the
-// boundary rather than leaked: an admin needs "no such account", not a
-// DU case name, and the token-path cases never reach this API at all
-// (they belong to the middleware).
+//   4. **An account stays within the caller's own permissions.** A token
+//      acts with what its account declares, so an admin restricted from a
+//      module could otherwise reach it through an account. Creating an
+//      account and replacing its permissions are bounded by the set the
+//      call names; minting a token and re-enabling an account, by the set
+//      the account already declares. `notHeldBy` states what a caller
+//      holds. The whole set is bounded, not the change, so an admin who
+//      cannot reach a module cannot re-declare it either; they can still
+//      drop it, revoke a token, or disable the account.
+//
+// Gate 4 refuses with HTTP 403: it raises `PermissionsNotHeldException`,
+// which `answerRefusal`, the error handler on this API's mount, answers.
+// Every other error is returned as `Result<_, string>` with an
+// operator-readable message. The store's typed `ServiceAccountError` is
+// mapped at the boundary rather than leaked: an admin needs "no such
+// account", not a DU case name, and the token-path cases never reach this
+// API at all (they belong to the middleware).
 
 let private describe (err: ServiceAccountError) : string =
     match err with
@@ -63,6 +78,67 @@ let private describe (err: ServiceAccountError) : string =
         "A service account must declare at least one module permission — an empty set would grant unrestricted access."
     | ServiceAccountError.ScopeMismatch -> "No such service account in this scope."
     | ServiceAccountError.StorageFailed msg -> $"The service-account store could not complete the operation: {msg}"
+
+/// The platform's write surfaces (`WriteGate.Surface`), read off the module
+/// that declares them, so a surface added there is known here without a second
+/// list to keep.
+let private platformSurfaces: Set<string> =
+    typeof<WriteGate.Refusal>.DeclaringType.GetNestedType(nameof WriteGate.Surface).GetFields()
+    |> Array.filter _.IsLiteral
+    |> Array.map (fun surface -> string (surface.GetRawConstantValue()))
+    |> Set.ofArray
+
+/// The permissions in `requested` that `access` does not hold.
+///
+/// A platform administrator is not bounded by a team's module permissions.
+/// Anyone else holds what `AccessContext.hasPermission` says: everything in a
+/// team that never configured permissions, otherwise what the team granted.
+///
+/// A platform write surface is not a module: a person writes through it by team
+/// role, the role gate 3 has already required. Unless the caller's permissions
+/// name the surface, they hold `Write` on it. Every other name is a module,
+/// whatever it starts with.
+let private notHeldBy
+    (access: AccessContext)
+    (requested: Map<string, ModulePermission list>)
+    : (string * ModulePermission) list =
+    let holds (moduleName: string) (permission: ModulePermission) =
+        AccessContext.hasPermission moduleName permission access
+        || (platformSurfaces.Contains moduleName
+            && (ModulePermissions.tryFind moduleName access.ModulePermissions).IsNone
+            && ModulePermission.implies ModulePermission.Write permission)
+
+    if AccessContext.canModifyPlatformConfig access then
+        []
+    else
+        [
+            for KeyValue(moduleName, permissions) in requested do
+                for permission in permissions do
+                    if not (holds moduleName permission) then
+                        moduleName, permission
+        ]
+
+/// Gate 4's refusal. `act` completes "You can only … permissions you hold
+/// yourself"; `notHeld` is what the caller lacks. Its own type, so the mount
+/// answers 403 to this refusal and never to a fault that merely looks like one.
+type internal PermissionsNotHeldException(act: string, notHeld: (string * ModulePermission) list) =
+    inherit
+        System.Exception(
+            let named =
+                notHeld
+                |> List.map (fun (moduleName, permission) -> $"{ModulePermission.toToken permission} on '{moduleName}'")
+                |> String.concat ", "
+
+            $"You can only {act} permissions you hold yourself. You do not hold {named}."
+        )
+
+/// The error handler this API is mounted with: gate 4's refusal is a 403
+/// carrying its message, and anything else is a fault, answered 500 with
+/// nothing of the exception.
+let internal answerRefusal (ex: exn) (_: RouteInfo<HttpContext>) : ErrorResult =
+    match ex with
+    | :? PermissionsNotHeldException -> ErrorResult.Propagate(Errors.refusal StatusCodes.Status403Forbidden ex.Message)
+    | _ -> ErrorResult.Ignore
 
 let serviceAccountApi (ctx: HttpContext) : IServiceAccountApi =
     let store =
@@ -115,6 +191,35 @@ let serviceAccountApi (ctx: HttpContext) : IServiceAccountApi =
                         return! f s scope.ScopeId
     }
 
+    /// Gate 4 over `permissions`.
+    let requireHeld (act: string) (permissions: Map<string, ModulePermission list>) : unit =
+        match notHeldBy accessContext permissions with
+        | [] -> ()
+        | notHeld -> raise (PermissionsNotHeldException(act, notHeld))
+
+    /// `authorised`, then gate 4 over the permissions the call would grant.
+    let authorisedToGrant
+        (permissions: Map<string, ModulePermission list>)
+        (f: IServiceAccountStore -> string -> Async<Result<'T, string>>)
+        : Async<Result<'T, string>> =
+        authorised (fun store scopeId ->
+            requireHeld "grant a service account" permissions
+            f store scopeId)
+
+    /// `authorised`, then gate 4 over the permissions the account declares.
+    let authorisedToUse
+        (act: string)
+        (accountId: string)
+        (f: IServiceAccountStore -> string -> Async<Result<'T, string>>)
+        : Async<Result<'T, string>> =
+        authorised (fun store scopeId -> async {
+            match! store.Get(scopeId, accountId) with
+            | Error e -> return Error(describe e)
+            | Ok account ->
+                requireHeld act account.Permissions
+                return! f store scopeId
+        })
+
     let actor = accessContext.UserId
 
     let toResult (mapper: 'a -> 'b) (r: Result<'a, ServiceAccountError>) : Result<'b, string> =
@@ -132,7 +237,7 @@ let serviceAccountApi (ctx: HttpContext) : IServiceAccountApi =
 
         CreateAccount =
             fun request ->
-                authorised (fun store scopeId -> async {
+                authorisedToGrant request.Permissions (fun store scopeId -> async {
                     let! result =
                         store.Create {
                             DisplayName = request.DisplayName
@@ -146,14 +251,19 @@ let serviceAccountApi (ctx: HttpContext) : IServiceAccountApi =
 
         SetAccountStatus =
             fun (accountId, status) ->
-                authorised (fun store scopeId -> async {
+                let setStatus (store: IServiceAccountStore) scopeId = async {
                     let! result = store.SetStatus(scopeId, accountId, status, UserId actor)
                     return toResult id result
-                })
+                }
+
+                match status with
+                | ServiceAccountStatus.Active ->
+                    authorisedToUse "enable a service account that declares" accountId setStatus
+                | ServiceAccountStatus.Disabled -> authorised setStatus
 
         SetAccountPermissions =
             fun (accountId, permissions) ->
-                authorised (fun store scopeId -> async {
+                authorisedToGrant permissions (fun store scopeId -> async {
                     let! result = store.SetPermissions(scopeId, accountId, permissions, UserId actor)
                     return toResult id result
                 })
@@ -175,23 +285,26 @@ let serviceAccountApi (ctx: HttpContext) : IServiceAccountApi =
 
         MintToken =
             fun request ->
-                authorised (fun store scopeId -> async {
-                    let! result =
-                        store.MintToken {
-                            AccountId = request.AccountId
-                            ScopeId = scopeId
-                            DisplayName = request.DisplayName
-                            IssuedBy = actor
-                            ExpiresAt = request.ExpiresAt
-                        }
+                authorisedToUse
+                    "mint a token for a service account that declares"
+                    request.AccountId
+                    (fun store scopeId -> async {
+                        let! result =
+                            store.MintToken {
+                                AccountId = request.AccountId
+                                ScopeId = scopeId
+                                DisplayName = request.DisplayName
+                                IssuedBy = actor
+                                ExpiresAt = request.ExpiresAt
+                            }
 
-                    return
-                        result
-                        |> toResult (fun minted -> {
-                            Secret = minted.Secret
-                            Token = ServiceAccountTokenView.ofRecord minted.Record
-                        })
-                })
+                        return
+                            result
+                            |> toResult (fun minted -> {
+                                Secret = minted.Secret
+                                Token = ServiceAccountTokenView.ofRecord minted.Record
+                            })
+                    })
 
         RevokeToken =
             fun tokenId ->
