@@ -8,10 +8,12 @@ open System.Text
 open System.Text.Json
 open System.Threading.Tasks
 open Expecto
+open Giraffe
 open Microsoft.AspNetCore.Http
 open Microsoft.Extensions.DependencyInjection
 open ToolUp.Platform
 open ToolUp.Platform.BlobStorage
+open ToolUp.Platform.Compose
 open ToolUp.Platform.Config
 open ToolUp.Platform.Config.TeamManagement
 open ToolUp.Platform.Infra
@@ -26,7 +28,7 @@ open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
 // later. The same holds for minting on, or re-enabling, an account somebody
 // else declared. These tests drive the handler over the real blob-backed
 // store: a refused call is refused AND leaves the store as it was. The last
-// list goes through the remoting pipeline, where the refusal becomes a 403.
+// list posts to the composed router, whose mount answers the refusal 403.
 
 let private teamId = "acme"
 
@@ -59,6 +61,8 @@ let private requestFrom (store: IServiceAccountStore) (role: TeamRole) (access: 
             .AddSingleton<IServiceAccountStore>(store)
             .AddSingleton<ITeamStore>(teamStoreWith role)
             .AddSingleton<AccessContext>(access)
+            .AddSingleton<ILogger>(Logger.silent)
+            .AddGiraffe()
             .BuildServiceProvider()
 
     DefaultHttpContext(RequestServices = services)
@@ -350,9 +354,24 @@ let private orderTests =
         }
     ]
 
-/// POST one method through the remoting pipeline, mounted as the composition
-/// mounts it, as `access` in the role of a team Admin. Returns the status and
-/// the body.
+/// The routes a deployment with service accounts on serves, as `compose`
+/// builds them.
+let private composedRouter: HttpHandler =
+    let config = {
+        ServerConfig.defaults with
+            Stores = {
+                ServerConfig.defaults.Stores with
+                    ServiceAccounts = EnabledServiceAccounts
+            }
+    }
+
+    let built =
+        BuildRouteHandlers.buildRouteHandlers config [] [] ComposeExtensions.empty [] None NoNotifications None None
+
+    built.Router []
+
+/// POST one method to the composed router, as `access` in the role of a team
+/// Admin. Returns the status and the body.
 let private post (store: IServiceAccountStore) (access: AccessContext) (methodName: string) (body: string) = async {
     let ctx = requestFrom store TeamRole.Admin access
 
@@ -371,15 +390,8 @@ let private post (store: IServiceAccountStore) (access: AccessContext) (methodNa
     use answer = new MemoryStream()
     ctx.Response.Body <- answer
 
-    let mount =
-        Api.make (
-            ServiceAccountApiHandler.serviceAccountApi,
-            routeBuilder = ServiceAccountApi.routeBuilder,
-            errorHandler = ServiceAccountApiHandler.answerRefusal
-        )
-
-    let! handled = mount (Some >> Task.FromResult) ctx |> Async.AwaitTask
-    Expect.isSome handled "the mount serves the route"
+    let! handled = composedRouter (Some >> Task.FromResult) ctx |> Async.AwaitTask
+    Expect.isSome handled "the composition serves the route"
     return ctx.Response.StatusCode, Encoding.UTF8.GetString(answer.ToArray())
 }
 
@@ -402,7 +414,7 @@ let private boundedCalls = [
 ]
 
 let private statusTests =
-    testList "through the remoting pipeline" [
+    testList "over HTTP, through the composed router" [
         for methodName, status, body in boundedCalls do
             let call caller = async {
                 let store = freshStore ()
@@ -450,6 +462,7 @@ let private statusTests =
         }
     ]
 
+[<Tests>]
 let tests =
     testList "ServiceAccountApiHandler — bounded by the caller's own permissions" [
         createTests
