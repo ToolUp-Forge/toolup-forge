@@ -8,6 +8,8 @@ open System
 open Feliz
 open Toolup.UIToolkit
 open ToolUp.Platform
+open ToolUp.Remoting.Client
+open ToolUp.Remoting.Json
 
 // ─── Service-account admin ───────────────────────────────────────────
 //
@@ -85,13 +87,38 @@ let private serviceAccountApi: IServiceAccountApi =
         customOptions = UserSession.withRequestHeaders
     )
 
+/// The sentence a refused act is answered with, read from the body of its 403:
+/// the `handled` envelope the handler's own refusal writes. `None` for a 403
+/// that stopped the request before the handler, whose body carries a code and no
+/// `handled` member.
+let private refusalSentence (body: string) : string option =
+    match JsonText.tryParse body with
+    | Ok envelope ->
+        match
+            JsonDecode.field "handled" JsonDecode.asBool envelope, JsonDecode.field "error" JsonDecode.asString envelope
+        with
+        | Ok true, Ok sentence -> Some sentence
+        | _ -> None
+    | Error _ -> None
+
+/// The reply of a call, as `RemoteEffect.flatten` gives it, except that a
+/// refusal reads as its own sentence: it names the permissions the caller lacks,
+/// where the exception's message names only the status and the URL.
+let private answered (reply: Result<Result<'t, string>, exn>) : Result<'t, string> =
+    match reply with
+    | Error(:? ProxyRequestException as refused) when refused.StatusCode = 403 ->
+        refusalSentence refused.ResponseText
+        |> Option.defaultValue refused.Message
+        |> Error
+    | _ -> RemoteEffect.flatten reply
+
 let internal loadAccounts () : Step<Msg, RemoteEffect<Msg>> list = [
     Do(
         RemoteEffect.call
             "IServiceAccountApi.ListAccounts"
             serviceAccountApi.ListAccounts
             ()
-            (RemoteEffect.flatten >> AccountsLoaded)
+            (answered >> AccountsLoaded)
     )
 ]
 
@@ -101,7 +128,7 @@ let internal loadTokens (accountId: string) : Step<Msg, RemoteEffect<Msg>> list 
             "IServiceAccountApi.ListTokens"
             serviceAccountApi.ListTokens
             accountId
-            (RemoteEffect.flatten >> TokensLoaded)
+            (answered >> TokensLoaded)
     )
 ]
 
@@ -111,7 +138,7 @@ let internal createAccount (request: CreateServiceAccountRequest) : Step<Msg, Re
             "IServiceAccountApi.CreateAccount"
             serviceAccountApi.CreateAccount
             request
-            (RemoteEffect.flatten >> AccountCreated)
+            (answered >> AccountCreated)
     )
 ]
 
@@ -121,18 +148,12 @@ let internal setStatus (accountId: string) (status: ServiceAccountStatus) : Step
             "IServiceAccountApi.SetAccountStatus"
             serviceAccountApi.SetAccountStatus
             (accountId, status)
-            (RemoteEffect.flatten >> StatusSet)
+            (answered >> StatusSet)
     )
 ]
 
 let internal mintToken (request: MintServiceAccountTokenRequest) : Step<Msg, RemoteEffect<Msg>> list = [
-    Do(
-        RemoteEffect.call
-            "IServiceAccountApi.MintToken"
-            serviceAccountApi.MintToken
-            request
-            (RemoteEffect.flatten >> TokenMinted)
-    )
+    Do(RemoteEffect.call "IServiceAccountApi.MintToken" serviceAccountApi.MintToken request (answered >> TokenMinted))
 ]
 
 let internal revokeToken (tokenId: string) : Step<Msg, RemoteEffect<Msg>> list = [
@@ -141,7 +162,7 @@ let internal revokeToken (tokenId: string) : Step<Msg, RemoteEffect<Msg>> list =
             "IServiceAccountApi.RevokeToken"
             serviceAccountApi.RevokeToken
             tokenId
-            (RemoteEffect.flatten >> TokenRevoked)
+            (answered >> TokenRevoked)
     )
 ]
 
