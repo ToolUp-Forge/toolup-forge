@@ -348,7 +348,7 @@
       "default": "disabled"
     },
     "TOOLUP_FACT_STORE_SCHEMA": {
-      "description": "How the PostgreSQL fact stores reconcile their schema as they start. 'auto-migrate' issues the idempotent migration, which needs a role with the right to change the schema; 'verify-only' checks that the provisioned tables are present and issues no statement that changes the schema, for a role that holds no schema rights. Unset, each store keeps the mode its options name, auto-migrate by default. Read by PostgresFactSchemaMode.fromSetting. An unrecognised value refuses startup.",
+      "description": "How the PostgreSQL fact stores reconcile their schema at their first use. 'auto-migrate' issues the idempotent migration, which needs a role with the right to change the schema; 'verify-only' checks that the provisioned tables are present and issues no statement that changes the schema, for a role that holds no schema rights. Unset, each store keeps the mode its options name, auto-migrate by default. Read by PostgresFactSchemaMode.fromSetting. An unrecognised value refuses startup.",
       "type": "string",
       "enum": [ "auto-migrate", "verify-only" ],
       "default": "auto-migrate"

@@ -4941,7 +4941,7 @@ credential is used for its renewal interval and never after it; and a renewal th
 by one fixed description, which never carries the credential, until a later attempt succeeds. One composition
 therefore signs in with a password in one deployment and without one in another.
 
-`TOOLUP_FACT_STORE_SCHEMA` (8.22) says how the same two stores reconcile their schema as they start: `auto-migrate`
+`TOOLUP_FACT_STORE_SCHEMA` (8.22) says how the same two stores reconcile their schema at their first use: `auto-migrate`
 issues the idempotent migration, which needs a role with the right to change the schema, and `verify-only` checks that
 the tables the deployment provisioned are present, refuses a missing one at start by name, and issues no statement that
 changes the schema on any path, so the role needs no schema rights. Set, it is the mode of both stores whatever options
@@ -5047,7 +5047,7 @@ and test tooling read, and a running host does not, are not settings of a host a
 | `TOOLUP_EXTERNAL_COMPUTE` | none | none | Selects the external-compute companion. |
 | `TOOLUP_EXTERNAL_COMPUTE_HTTP_` | none | none | Prefix for the HTTP external-compute companion settings; the suffix names the setting. Not read as a variable in its own right. |
 | `TOOLUP_EXTERNAL_CONTACT_STORE` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the external address book: recipients with no platform account, each reachable only on the channels they have consented to. Requires TOOLUP_ENTITY_STORE=enabled. |
-| `TOOLUP_FACT_STORE_SCHEMA` | none | `auto-migrate`, `verify-only` | How the PostgreSQL fact stores reconcile their schema as they start. 'auto-migrate' issues the idempotent migration, which needs a role with the right to change the schema; 'verify-only' checks that the provisioned tables are present and issues no statement that changes the schema, for a role that holds no schema rights. Unset, each store keeps the mode its options name, auto-migrate by default. Read by PostgresFactSchemaMode.fromSetting. An unrecognised value refuses startup. |
+| `TOOLUP_FACT_STORE_SCHEMA` | none | `auto-migrate`, `verify-only` | How the PostgreSQL fact stores reconcile their schema at their first use. 'auto-migrate' issues the idempotent migration, which needs a role with the right to change the schema; 'verify-only' checks that the provisioned tables are present and issues no statement that changes the schema, for a role that holds no schema rights. Unset, each store keeps the mode its options name, auto-migrate by default. Read by PostgresFactSchemaMode.fromSetting. An unrecognised value refuses startup. |
 | `TOOLUP_FACT_STORE_SIGN_IN` | none | `connection-string`, `renewed-credential` | How the PostgreSQL fact stores sign in to their database. 'connection-string' signs in as the connection string says, with its password where it carries one; 'renewed-credential' signs in with a short-lived credential the host obtains and renews, and refuses a connection string that carries a password. Read by PostgresSignIn.fromSetting. An unrecognised value refuses startup. |
 | `TOOLUP_GCP_PROJECT_ID` | none | none | GCP project id for the Secret Manager and Cloud Storage companions. |
 | `TOOLUP_GCS_BUCKET` | none | none | Target Google Cloud Storage bucket name used when TOOLUP_BLOB_STORAGE=gcs. |
