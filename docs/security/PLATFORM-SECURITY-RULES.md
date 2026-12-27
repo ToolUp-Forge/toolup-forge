@@ -1267,6 +1267,49 @@ section eliminates structurally.
 > a public endpoint refused by a deny-all egress policy) ·
 > `docs/migrations/1320-the-egress-policy-judges-every-hop-and-every-outbound-client.md` (Phase 1320)
 
+> **AZ-15 — A team administrator cannot use a service account to reach what
+> their own permissions withhold.**
+> *Enablement:* Always on wherever service accounts are enabled
+> (`ServerConfig.Stores.ServiceAccounts`, off by default); there is no setting
+> that weakens it.
+> A service account's token acts with the permissions its account declares. An
+> `Owner` or `Admin` of a team may therefore create an account, replace its
+> permissions, mint a token on it or re-enable it only when they hold every
+> permission concerned: the set the call names when creating or replacing, the
+> set the account already declares when minting or re-enabling. The whole set is
+> judged, not the change. A caller holds what the team granted them, under the
+> `Read` / `Write` / `Admin` hierarchy, and a team that never configured
+> permissions restricts nobody. A platform write surface (`WriteGate.Surface`)
+> that the caller's own permissions do not name is held at `Write`, which the
+> team role confers, and never at `Admin`. Every other name is a module name,
+> compared exactly, so a variant in case or spacing is a module the caller does
+> not hold. Anything not held is refused with HTTP 403, naming the permission and
+> the module, and nothing is stored.
+> *Not bounded:* a platform administrator, whom module permissions do not
+> restrict, though in a team they still need the `Owner` or `Admin` role; a user
+> in their own personal scope, which they own outright; and disabling an account
+> or revoking a token, which grant nothing.
+> *Not covered:* the check and the mint or re-enable are two steps, so if another
+> administrator widens the account between them, the caller's mint or re-enable
+> applies to the wider set. A write surface declared outside `WriteGate.Surface`
+> (`_platform.forms`, `_platform.ai_settings` and `_scheduling` in this release)
+> is treated as a module name: an administrator restricted by module permissions
+> must hold it explicitly to grant it, even where their team role lets them write
+> to it.
+> **Evidence:**
+> `src/ToolUp.Platform.Server/Server/ServiceAccountApiHandler.fs` (`notHeldBy`,
+> `authorisedToGrant`, `authorisedToUse`, `answerRefusal`) ·
+> `src/ToolUp.Platform.Server/Server/Compose/BuildRouteHandlers.fs`
+> (`serviceAccountApiHandler`, the mount that answers the refusal 403) ·
+> `src/ToolUp.Platform.Server/Server/MaintenanceApiHandler.fs`
+> (`WriteGate.Surface`) ·
+> `src/ToolUp.Platform.Core/Shared/Types/AccessContext.fs`
+> (`ModulePermissions.grants`, `hasPermission`) ·
+> `src/ToolUp.Platform.Tests/InProcess/ServiceAccountApiHandlerTests.fs` (what a
+> caller holds against what is declared, for each of the four calls over the real
+> store; the personal scope; an empty permission list; and the 403 through the
+> composed router)
+
 ---
 
 ## 4. Encryption
