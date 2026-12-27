@@ -36,9 +36,15 @@ tier builds over the store — the evidence source, the disclosure gate, the
 resolver, the provenance graph, reactive recomputation, the fact tools —
 follows it. Place it before the root's `FactsCompose.withOptions` when that declares `DelegateFacts` or
 `CoverageNarratives`: both decorate the store it replaces, and composed after them it is refused, naming them,
-because it would discard that store. A root that declares neither may place it before or after. The store is built on
-first use with the composed `IEventStore`, the metric registry when one is
+because it would discard that store. A root that declares neither may place it before or after. The store is built when
+first resolved, with the composed `IEventStore`, the metric registry when one is
 registered, and `DateTime.UtcNow` as the transaction-time clock.
+
+**It connects at its first use.** Composing it, building the host and resolving it open no connection. The compose step
+registers a boot preflight, `postgres-fact-store (<table>)`, which refuses the start by the store's name when the
+database does not answer or, under `VerifyOnly`, holds no such table, and a readiness check, `fact_store:postgres`,
+which reports the same while the host runs and is `Degraded` when the store's last first use failed. The modelled
+store's step registers its own pair. `ServerConfig.SkipPreflight` builds the host with no database in reach.
 
 To build one directly (a test, a tool, a shared pool):
 
@@ -49,15 +55,17 @@ let store =
 
 `create` takes a connection string and owns the pooled `NpgsqlDataSource`
 it builds; `createWithDataSource` uses a pool the caller owns. Both validate
-the options and probe (or migrate) the schema before returning, and raise
-`PostgresFactStoreException` naming the operator action on failure — never a
-deferred failure on the first read of a live request.
+the options, raising `PostgresFactStoreException` where they cannot be used, and
+open no connection. The store's first read or write probes (or migrates) the
+schema, once under concurrent first calls, and answers a `StorageFault` naming
+the operator action where it cannot; the next call tries again. A store built
+directly has no preflight: make one call on it to find a missing database early.
 
 | Option | Default | Meaning |
 |---|---|---|
 | `Table` | `toolup_facts` | Plain SQL identifier, at most 48 characters |
 | `SchemaMode` | `AutoMigrate` | `AutoMigrate` issues the idempotent DDL; `VerifyOnly` refuses a missing table and changes no schema. In the compose steps `TOOLUP_FACT_STORE_SCHEMA`, where set, decides it ([The schema mode](#the-schema-mode)) |
-| `CommandTimeoutSeconds` | `0` | `0` inherits the data source's timeout; the start-up migration runs with none |
+| `CommandTimeoutSeconds` | `0` | `0` inherits the data source's timeout; the first use's migration runs with none |
 | `MaxWriteAttempts` | `5` | Attempts for a write that loses a race to a concurrent writer |
 
 ## Signing in with a credential the host renews
@@ -114,7 +122,7 @@ when you build a store directly; the store owns the data source it builds and di
   Every new connection is refused until an attempt made after `FailureInterval` succeeds, and every operation it
   refuses reports one fixed description, `PostgresSignIn.CredentialUnavailable`. That description never carries the
   credential or what the host's function raised, so no log, error, metric or audit record can repeat either. A first
-  sign-in that fails refuses construction with the same description.
+  sign-in that fails refuses the start, in the boot preflight, with the same description.
 - A connection string that carries a password or a password file beside the credential is refused at construction,
   by name, before anything is built: the two are never combined.
 - Both intervals must be positive. Set `RenewalInterval` comfortably inside the credential's life, so that a
@@ -125,7 +133,7 @@ credential it obtained, which is the fallback this package refuses.
 
 ## The schema mode
 
-`AutoMigrate` issues the migration below as each store starts, which needs a role with the right to change the schema.
+`AutoMigrate` issues the migration below at each store's first use, which needs a role with the right to change the schema.
 `VerifyOnly` checks that the tables are present, refuses a missing one at start by name, and issues no statement that
 changes the schema, at start or later, so the role needs only to read and write the tables (`SELECT`, `INSERT`,
 `UPDATE`, `DELETE`) and to use their schema.
@@ -208,7 +216,7 @@ column.
 
 - **Adding them rewrites no row.** They are nullable with no default, so
   PostgreSQL records them in the catalogue only. `AutoMigrate` adds them at
-  start-up when its probe finds them absent, and only then, since the
+  first use when its probe finds them absent, and only then, since the
   statement takes the table's exclusive lock for that moment even when they
   are present.
 - **A row stored before them is read from its payload.** It keeps both columns
@@ -217,7 +225,7 @@ column.
   row answers from its columns once a later write supersedes it.
 - **`VerifyOnly` adds them out of band** with the two statements above. Until
   it does, the store writes the original columns, reports the missing columns
-  through `Trace` at start-up, and the browse reads facts. Restart after
+  through `Trace` at first use, and the browse reads facts. Restart after
   adding them.
 - **A migration from `BlobFactStore` leaves them null** (it stages the original
   columns), so a migrated row reads from its payload like any row stored before.
@@ -278,22 +286,22 @@ table any release wrote reads correctly.
 - **`AutoMigrate` builds it `CONCURRENTLY`**, which does not block writes: 351 ms
   over 175,200 rows on PostgreSQL 17.12. It waits for transactions already
   open on the database to finish first, so a long-running transaction delays
-  the start-up that builds it. Every migration statement runs with no command
+  the first use that builds it. Every migration statement runs with no command
   timeout (an index build took 75 s at 46.8M rows, against Npgsql's default
-  of 30), so a start-up that builds an index waits for it, and for the
+  of 30), so a first use that builds an index waits for it, and for the
   transactions it waits on, rather than failing; the build of any index waits
   for writes already open on the table. Only the migration's statements are
   unbounded: the reachability probe and every read and write keep the data
   source's timeout, or `CommandTimeoutSeconds`. A deployment that will not
-  have a start-up wait provisions the index out of band first, with the
+  have a first use wait provisions the index out of band first, with the
   statement above, and composes with `SchemaMode = VerifyOnly`.
 - **The store issues the bound only where the index is present and valid.**
   Without it the longest period would be a scan of the table, so the store
-  reads as an earlier release did, and its start-up check reports the missing
+  reads as an earlier release did, and its first-use check reports the missing
   index through `Trace`, naming it and the table. A `VerifyOnly` deployment
   therefore takes the release unchanged, and gains the bound once it builds
   the index and restarts. A `CONCURRENTLY` build that fails leaves an INVALID
-  index the migration's `IF NOT EXISTS` skips, and the start-up check reports
+  index the migration's `IF NOT EXISTS` skips, and the first-use check reports
   it the same way: drop it, build it again and restart.
 - **It costs a write nothing measurable** and the table 0.4% (1.2 MB over
   175,200 rows, because B-tree deduplication stores each scope, metric and
@@ -305,7 +313,7 @@ of a cited fact, so the join (`ToolUp.KnowledgeStores.Postgres`'s hybrid
 search) is an index-only scan with no heap fetch. It names the row read's
 `disclosure` column, so `AutoMigrate` builds it after adding that column, and
 `CONCURRENTLY`, so a populated table keeps taking writes while it builds. A
-build that fails is reported through `Trace` and the store starts: the join
+build that fails is reported through `Trace` and the store answers: the join
 then reads each cited fact from the heap. A `VerifyOnly` deployment builds it
 out of band with the statement above; the knowledge store builds the same
 index under the same name when it is composed over the fact table, so
@@ -507,9 +515,10 @@ measurable change per assert. The performance document has the full tables.
 `PostgresModelledFactStore` is the package's `IModelledFactStore`: published
 model outputs (`Fuaran.Facts.ModelledFact`) kept in a table of their own,
 never the observed store's. No statement of either store names the other's
-table, so an observed read cannot return a modelled row. Construction checks
-that the configured table has a `modelled_fact_id` column, so a store pointed
-at the observed table refuses to start and leaves it untouched.
+table, so an observed read cannot return a modelled row. The boot preflight and
+the store's first use check that the configured table has a `modelled_fact_id`
+column, so a store pointed at the observed table is refused and leaves it
+untouched.
 
 ```fsharp skip=fragment
 app

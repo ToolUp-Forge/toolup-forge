@@ -42,6 +42,54 @@ let private expectAwait (name: string) (arg: 'a) : Step<'msg, RemoteEffect<'msg>
 /// The expected value of code that answers nothing: compared by its site.
 let private expectSignal (site: string) : Step<'msg, RemoteEffect<'msg>> = Do(RemoteEffect.signal site ignore)
 
+/// The message a screen's one remote call answers `outcome` with, read from
+/// the call as a value: nothing is sent.
+let private answeredWith (outcome: Result<obj, exn>) (steps: Step<'msg, RemoteEffect<'msg>> list) : 'msg =
+    match steps with
+    | [ Do(Invoke call) ] -> call.Answer outcome
+    | other -> failwithf "expected one remote call, got %A" other
+
+/// Each request the service-account screen sends, by the message that sends it.
+let private serviceAccountRequests: (string * ServiceAccountUI.Msg) list = [
+    "ListAccounts", ServiceAccountUI.LoadAccounts
+    "ListTokens", ServiceAccountUI.SelectAccount "sa-1"
+    "CreateAccount",
+    ServiceAccountUI.CreateAccount {
+        DisplayName = "importer"
+        Permissions = Map.empty
+    }
+    "SetAccountStatus", ServiceAccountUI.SetStatus("sa-1", ServiceAccountStatus.Active)
+    "MintToken",
+    ServiceAccountUI.MintToken {
+        AccountId = "sa-1"
+        DisplayName = "ci"
+        ExpiresAt = None
+    }
+    "RevokeToken", ServiceAccountUI.RevokeToken "tok-1"
+]
+
+/// The notice the service-account screen shows once `request` is answered
+/// with `outcome`.
+let private serviceAccountNotice (outcome: Result<obj, exn>) (request: ServiceAccountUI.Msg) : Notice option =
+    let m0, _ = ServiceAccountUI.init ()
+    let m1, steps = ServiceAccountUI.update request m0
+    let m2, _ = ServiceAccountUI.update (answeredWith outcome steps) m1
+    m2.Error
+
+/// A response the proxy raises for: its status, the proxy's own text for it,
+/// and its body.
+let private raised (status: int) (text: string) (body: string) : Result<obj, exn> =
+    Error(
+        ToolUp.Remoting.Client.ProxyRequestException(
+            {
+                StatusCode = status
+                ResponseBody = body
+            },
+            text,
+            body
+        )
+    )
+
 let private ctx = ClientModuleContext.empty
 
 let tests =
@@ -281,6 +329,48 @@ let tests =
             let m0, _ = ServiceAccountUI.init ()
             let _, steps = ServiceAccountUI.update (ServiceAccountUI.SelectAccount "sa-1") m0
             same steps [ expectCall "IServiceAccountApi.ListTokens" "sa-1" ] "one call")
+
+        testCase "ServiceAccountUI: a refused grant shows the refusal's own sentence" (fun () ->
+            // The body as the server writes it, with a double quote in a
+            // module's name, which the server's JSON writer escapes.
+            let refused =
+                raised
+                    403
+                    "Http error (403) from server occured while making request to /api/IServiceAccountApi"
+                    """{"error":"You can only mint a token for a service account that declares permissions you hold yourself. You do not hold Write on 'Payroll \"EU\"'.","ignored":false,"handled":true}"""
+
+            for name, request in serviceAccountRequests do
+                Expect.equal
+                    (serviceAccountNotice refused request)
+                    (Some(
+                        Notice.Problem
+                            "You can only mint a token for a service account that declares permissions you hold yourself. You do not hold Write on 'Payroll \"EU\"'."
+                    ))
+                    name)
+
+        testCase "ServiceAccountUI: every other failure reads as the call reported it" (fun () ->
+            let failures = [
+                "the contract's own error", Ok(box (Error "Not found": Result<unit, string>)), "Not found"
+                "a transport failure", Error(exn "network down"), "network down"
+                "a fault, whatever its body",
+                raised 500 "Internal server error (500)" """{"error":"secret","ignored":false,"handled":true}""",
+                "Internal server error (500)"
+                "a 403 the request never got past",
+                raised 403 "Http error (403)" """{"error":"user_subject_not_admitted","status":403}""",
+                "Http error (403)"
+                "a 403 with no body", raised 403 "Http error (403)" "", "Http error (403)"
+                "a 403 whose body is not JSON", raised 403 "Http error (403)" "<html>", "Http error (403)"
+                "a 403 whose error is not a sentence",
+                raised 403 "Http error (403)" """{"error":{"code":1},"ignored":false,"handled":true}""",
+                "Http error (403)"
+            ]
+
+            for failure, outcome, shown in failures do
+                for name, request in serviceAccountRequests do
+                    Expect.equal
+                        (serviceAccountNotice outcome request)
+                        (Some(Notice.Problem shown))
+                        (failure + ": " + name))
 
         testCase "ServiceStatusBoardUI: a section refresh names its method; an unknown one answers at once" (fun () ->
             let m0, _ = ServiceStatusBoardUI.init ctx
