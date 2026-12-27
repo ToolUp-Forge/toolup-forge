@@ -1411,13 +1411,21 @@ type private GenerationShortfall =
     | GenerationOverBudget of string
 
 /// What a run's audit row counts of its conjectures and
-/// requested projections, and the address the run computed when it started.
+/// requested projections, the address the run computed when it started, and
+/// what `recordRound` said of each repair round whose row was not written.
 type private RunMarks = {
     Conjectures: int
     Projections: int
     ProjectionRefusals: string list
     Address: string option
+    LostRounds: string list
 }
+
+/// `reason`, saying which of the run's audit rows were not written.
+let private withLost (lost: string list) (reason: string) : string =
+    match lost with
+    | [] -> reason
+    | lost -> sprintf "%s (%s)" reason (String.concat "; " lost)
 
 /// What the gate is asked to admit for a run under `wording`: the numbers
 /// the wording in force asks for, always; at the late stage, the numbers
@@ -1501,11 +1509,22 @@ type GroundedNarrativeRunner
 
         write scopeId eventType row.RunKey about row
 
-    /// A lost round row is a Warning alone: the outcome row beside it still
-    /// counts the rounds, and the run's result does not rest on it.
-    let recordRound (scopeId: string) (row: GroundedNarrativeRepairRow) : Async<unit> =
-        write scopeId GroundedNarrativeEvents.RepairRoundType row.RunKey (sprintf "repair round %d" row.Round) row
-        |> Async.Ignore
+    /// Answers the lost row, for the run's outcome to name; none when written.
+    let recordRound (scopeId: string) (row: GroundedNarrativeRepairRow) : Async<string list> = async {
+        let round = sprintf "repair round %d" row.Round
+
+        match! write scopeId GroundedNarrativeEvents.RepairRoundType row.RunKey round row with
+        | Ok() -> return []
+        | Error _ -> return [ sprintf "the audit row of %s was not written" round ]
+    }
+
+    /// The run's audit, as its outcome carries it: the outcome row's write,
+    /// and the repair rounds lost before it.
+    let auditOf (lostRounds: string list) (outcomeRow: Result<unit, string>) : Result<unit, string> =
+        match outcomeRow, lostRounds with
+        | Ok(), [] -> Ok()
+        | Ok(), lost -> Error(String.concat "; " lost)
+        | Error row, lost -> Error(String.concat "; " (lost @ [ row ]))
 
     /// Which wording a row's run used: the version and any
     /// fallback reason. A run that fails before its wording is resolved
@@ -1550,7 +1569,7 @@ type GroundedNarrativeRunner
             return
                 match recorded with
                 | Ok() -> result reason
-                | Error unrecorded -> result (sprintf "%s (%s)" reason unrecorded)
+                | Error lost -> result (withLost [ lost ] reason)
         }
 
     let failed = failedAs "failed" GroundedNarrativeFailed
@@ -1819,9 +1838,10 @@ type GroundedNarrativeRunner
     /// Repair `document`, which the gate refused for `offences`, while the
     /// repair makes progress (`GroundedRepairPolicy`), recording every
     /// round. Answers the best document reached with the gate's verdict over
-    /// it, the rounds taken and why the loop stopped. A round that made no
-    /// progress is not kept: the next round starts from the best document,
-    /// in the conversation as it now stands.
+    /// it, the rounds taken, why the loop stopped, and the rounds whose audit
+    /// row was not written. A round that made no progress is not kept: the
+    /// next round starts from the best document, in the conversation as it
+    /// now stands.
     let repair
         (request: GroundedNarrativeRequest)
         (check: NarrativeDocument -> Async<NarrativeGroundingVerdict>)
@@ -1831,15 +1851,15 @@ type GroundedNarrativeRunner
         (document: NarrativeDocument)
         (offences: GroundingOffence list)
         (conversation: AIProviderMessage list)
-        : Async<NarrativeDocument * NarrativeGroundingVerdict * int * GroundedRepair.Stop> =
+        : Async<NarrativeDocument * NarrativeGroundingVerdict * int * GroundedRepair.Stop * string list> =
         let policy = definition.RepairPolicy
 
-        let rec loop document offences conversation (progress: GroundedRepair.Progress) = async {
+        let rec loop document offences conversation (progress: GroundedRepair.Progress) lost = async {
             match GroundedRepair.shouldStop policy { progress with Tokens = tally.Tokens } with
-            | Some stop -> return document, Ungrounded offences, progress.Rounds, stop
+            | Some stop -> return document, Ungrounded offences, progress.Rounds, stop, lost
             | None ->
                 match GroundedRepair.instruction document offences with
-                | None -> return document, Ungrounded offences, progress.Rounds, GroundedRepair.Unrepairable
+                | None -> return document, Ungrounded offences, progress.Rounds, GroundedRepair.Unrepairable, lost
                 | Some instruction ->
                     let round = progress.Rounds + 1
                     let described = offences |> List.map GroundingOffence.describe
@@ -1866,8 +1886,9 @@ type GroundedNarrativeRunner
                     with
                     | Error(GenerationFailed reason)
                     | Error(GenerationOverBudget reason) ->
-                        do! recordRound request.Scope.ScopeId (roundRow described false (Some reason))
-                        return document, Ungrounded offences, round, GroundedRepair.ModelFailed reason
+                        let! unwritten = recordRound request.Scope.ScopeId (roundRow described false (Some reason))
+
+                        return document, Ungrounded offences, round, GroundedRepair.ModelFailed reason, lost @ unwritten
                     | Ok(content, answered) ->
                         let repaired, detail =
                             match GroundedRepair.parseRepairs content with
@@ -1883,20 +1904,21 @@ type GroundedNarrativeRunner
 
                         let made = GroundedRepair.isProgress offences after
 
-                        do!
+                        let! unwritten =
                             recordRound
                                 request.Scope.ScopeId
                                 (roundRow (after |> List.map GroundingOffence.describe) made detail)
 
                         let next = GroundedRepair.advance made tally.Tokens progress
+                        let lost = lost @ unwritten
 
                         match verdict with
-                        | Grounded _ -> return repaired, verdict, round, GroundedRepair.Settled
-                        | Ungrounded _ when made -> return! loop repaired after answered next
-                        | Ungrounded _ -> return! loop document offences answered next
+                        | Grounded _ -> return repaired, verdict, round, GroundedRepair.Settled, lost
+                        | Ungrounded _ when made -> return! loop repaired after answered next lost
+                        | Ungrounded _ -> return! loop document offences answered next lost
         }
 
-        loop document offences conversation GroundedRepair.start
+        loop document offences conversation GroundedRepair.start []
 
     let publish
         (request: GroundedNarrativeRequest)
@@ -1928,7 +1950,9 @@ type GroundedNarrativeRunner
                     failed
                         (Some wording)
                         request
-                        "no narrative store is composed; the grounded narrative passed the gate and was not published"
+                        (withLost
+                            marks.LostRounds
+                            "no narrative store is composed; the grounded narrative passed the gate and was not published")
             | Some narrativeId ->
                 let! indexed = async {
                     match tryService<INarrativeIngestor> services with
@@ -1953,9 +1977,8 @@ type GroundedNarrativeRunner
                         citations
 
                 // The narrative is already published, so a lost row cannot
-                // withhold it, and `GroundedNarrativePublished` has no member
-                // that says so: `write`'s Warning is the report.
-                let! _ =
+                // withhold it: the outcome says so.
+                let! recorded =
                     record request.Scope.ScopeId GroundedNarrativeEvents.PublishedType {
                         RunKey = request.RunKey
                         Trigger = request.Trigger
@@ -1985,7 +2008,16 @@ type GroundedNarrativeRunner
                         Overtaken = overtaken request.Moves
                     }
 
-                return GroundedNarrativePublished(narrativeId, document, citations, indexed, certificate, repairSummary)
+                return
+                    GroundedNarrativePublished(
+                        narrativeId,
+                        document,
+                        citations,
+                        indexed,
+                        certificate,
+                        repairSummary,
+                        auditOf marks.LostRounds recorded
+                    )
         }
 
     /// The refusal: nothing is published, and the trail says why — every
@@ -1999,9 +2031,7 @@ type GroundedNarrativeRunner
         (detail: string option)
         : Async<GroundedNarrativeOutcome> =
         async {
-            // `GroundedNarrativeRefused` carries its offences and nothing else:
-            // `write`'s Warning reports a lost row.
-            let! _ =
+            let! recorded =
                 record request.Scope.ScopeId GroundedNarrativeEvents.RefusedType {
                     RunKey = request.RunKey
                     Trigger = request.Trigger
@@ -2021,7 +2051,7 @@ type GroundedNarrativeRunner
                     Overtaken = overtaken request.Moves
                 }
 
-            return GroundedNarrativeRefused offences
+            return GroundedNarrativeRefused(offences, auditOf marks.LostRounds recorded)
         }
 
     /// After the repair loop: publish the document whole when it passed;
@@ -2252,6 +2282,7 @@ type GroundedNarrativeRunner
                             Projections = requested |> List.length
                             ProjectionRefusals = projectionRefusals
                             Address = address
+                            LostRounds = []
                         }
 
                         match assemble definition drafts projections requested provenance with
@@ -2278,10 +2309,20 @@ type GroundedNarrativeRunner
                                         citations
                                         (GroundedRepairSummary.complete 0)
                             | Ungrounded offences ->
-                                let! best, verdict, rounds, stop =
+                                let! best, verdict, rounds, stop, lost =
                                     repair request draftCheck definition scope tally document offences conversation
 
-                                return! settle request wording gate scope marks best verdict rounds stop
+                                return!
+                                    settle
+                                        request
+                                        wording
+                                        gate
+                                        scope
+                                        { marks with LostRounds = lost }
+                                        best
+                                        verdict
+                                        rounds
+                                        stop
         }
 
     /// A run that gives every narrative exactly the composition's tools.

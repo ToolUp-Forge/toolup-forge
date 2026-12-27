@@ -800,9 +800,9 @@ type internal NarrativeOffenceLearningRun
     let learn (request: GroundedNarrativeRequest) (started: DateTime) (outcome: GroundedNarrativeOutcome) = async {
         let final, narrativeId =
             match outcome with
-            | GroundedNarrativePublished(narrativeId, _, _, _, _, repair) ->
+            | GroundedNarrativePublished(narrativeId = narrativeId; repair = repair) ->
                 Some repair.Withheld, Some(string narrativeId)
-            | GroundedNarrativeRefused offences -> Some offences, None
+            | GroundedNarrativeRefused(offences = offences) -> Some offences, None
             | _ -> None, None
 
         match final, request.Scope.Storage, services.Events, NarrativeLearningStore.Over(services.Storage, logger) with

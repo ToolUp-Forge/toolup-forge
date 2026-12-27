@@ -934,7 +934,7 @@ let private refusedWith
         facts.Value <- Some(head, old, hidden)
 
         match run deployment with
-        | GroundedNarrativeRefused offences ->
+        | GroundedNarrativeRefused(offences = offences) ->
             Expect.contains (offences |> List.map _.Reason) (expected head old hidden) "refused for the right reason"
             Expect.isEmpty (published deployment) "and NOTHING was published"
             Expect.isEmpty deployment.Ingestor.Ingested "or indexed"
@@ -960,7 +960,7 @@ let runTests =
                 assertOk deployment.Store deployment.TeamId (assertedDraft "revenue" 1250m Surfaceable)
 
             match run deployment with
-            | GroundedNarrativePublished(narrativeId, document, citations, indexed, certificate, _) ->
+            | GroundedNarrativePublished(narrativeId, document, citations, indexed, certificate, _, _) ->
                 Expect.equal (citations |> List.map _.Reference) [ fact.FactId ] "cites the fact it read"
 
                 Expect.equal
@@ -1032,7 +1032,7 @@ let runTests =
                 |> List.map _.Id
 
             match run deployment with
-            | GroundedNarrativePublished(first, _, _, _, _, _) ->
+            | GroundedNarrativePublished(narrativeId = first) ->
                 Expect.equal
                     (published deployment).Head.Tags
                     [
@@ -1043,7 +1043,7 @@ let runTests =
                     "the run's tag and the day it started for, not the day delivered while it drafted"
 
                 match run deployment with
-                | GroundedNarrativePublished(second, _, _, _, _, _) ->
+                | GroundedNarrativePublished(narrativeId = second) ->
                     Expect.equal
                         (tagged (GroundedNarrativeTags.addressed summaryRun.Key "2026-11-30"))
                         [ first ]
@@ -1214,7 +1214,8 @@ let triggerTests =
                             [],
                             None,
                             Error "no signer",
-                            GroundedRepairSummary.complete 0
+                            GroundedRepairSummary.complete 0,
+                            Ok()
                         ))
                         seen)
                     "monthly-brand-summary"
@@ -1251,7 +1252,7 @@ let triggerTests =
                 GroundedNarrativeProducer.create
                     "grounded-monthly"
                     "Monthly"
-                    (stubRun (GroundedNarrativeRefused [ offence ]) (ConcurrentQueue()))
+                    (stubRun (GroundedNarrativeRefused([ offence ], Ok())) (ConcurrentQueue()))
                     "monthly-brand-summary"
                     "monthly-template"
                     "body"
@@ -1289,7 +1290,8 @@ let triggerTests =
                                 [],
                                 None,
                                 Error "no signer",
-                                repair
+                                repair,
+                                Ok()
                             ))
                             (ConcurrentQueue()))
                         "monthly-brand-summary"
@@ -1470,7 +1472,8 @@ let triggerTests =
                             [],
                             None,
                             Error "-",
-                            GroundedRepairSummary.complete 0
+                            GroundedRepairSummary.complete 0,
+                            Ok()
                         ))
                         seen
                 )
@@ -2545,7 +2548,7 @@ let wordingTests =
 
             let document =
                 match run deployment with
-                | GroundedNarrativePublished(_, document, _, _, _, _) -> document
+                | GroundedNarrativePublished(document = document) -> document
                 | other -> failtestf "the reworded run must publish, got %s" (GroundedNarrativeOutcome.describe other)
 
             let overridden = recording.Prompts |> List.last
@@ -2699,7 +2702,7 @@ let wordingTests =
             |> ignore
 
             match run deployment with
-            | GroundedNarrativeRefused offences ->
+            | GroundedNarrativeRefused(offences = offences) ->
                 Expect.contains (offences |> List.map _.Reason) UnreferencedNumber "refused for the uncited figure"
             | other -> failtestf "the gate must refuse, got %s" (GroundedNarrativeOutcome.describe other)
 
@@ -3248,7 +3251,7 @@ let private deployFor (definition: GroundedNarrativeDefinition) (write: Writer) 
 
 let private publishedDocument (outcome: GroundedNarrativeOutcome) : NarrativeDocument * NarrativeCitation list =
     match outcome with
-    | GroundedNarrativePublished(_, document, citations, _, _, _) -> document, citations
+    | GroundedNarrativePublished(document = document; citations = citations) -> document, citations
     | other -> failtestf "expected a publication, got %s" (GroundedNarrativeOutcome.describe other)
 
 let private summaryElements (document: NarrativeDocument) : NarrativeElement list =
@@ -3414,7 +3417,7 @@ let projectionTests =
                         answerWith [ citing id rendering; conjecture ] [])
 
                 match run deployment with
-                | GroundedNarrativeRefused offences ->
+                | GroundedNarrativeRefused(offences = offences) ->
                     Expect.contains
                         (offences |> List.map _.Reason)
                         UnreferencedNumber
@@ -3551,9 +3554,10 @@ let private everyOutcome: GroundedNarrativeOutcome list = [
         [],
         None,
         Error "no signer",
-        GroundedRepairSummary.complete 0
+        GroundedRepairSummary.complete 0,
+        Ok()
     )
-    GroundedNarrativeRefused []
+    GroundedNarrativeRefused([], Ok())
     GroundedNarrativeFailed "provider outage"
     GroundedNarrativeUnfunded "no key"
     GroundedNarrativeOverBudget "budget reached"
@@ -3608,7 +3612,8 @@ let private recordedTrigger (job: Trigger) (source: TriggerSource) (attempt: int
                     [],
                     None,
                     Error "-",
-                    GroundedRepairSummary.complete 0
+                    GroundedRepairSummary.complete 0,
+                    Ok()
                 ))
                 seen
         )
@@ -3720,7 +3725,8 @@ let triggerNameTests =
                             [],
                             None,
                             Error "-",
-                            GroundedRepairSummary.complete 0
+                            GroundedRepairSummary.complete 0,
+                            Ok()
                         ))
                         seen
                 )
@@ -4176,13 +4182,19 @@ let repairTests =
 
 // ── An audit row that cannot be written ──────────────────────────
 
-/// An event store whose every write fails: by answering `Error`, or by raising.
-type private UnwritableEventStore(raises: bool) =
+/// An event store that loses the rows of the event types `loses` names: by
+/// answering `Error`, or by raising.
+type private UnwritableEventStore(raises: bool, loses: string -> bool) =
     let inner = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+    /// One that loses every row.
+    new(raises) = UnwritableEventStore(raises, (fun _ -> true))
 
     interface IEventStore with
         member _.Write evt = async {
-            if raises then
+            if not (loses evt.EventType) then
+                return! inner.Write evt
+            elif raises then
                 return failwith "the trail raised"
             else
                 return Error(EventStoreError.WriteFailed(evt.ScopeId, evt.Id, "trail", "the trail refused"))
@@ -4236,6 +4248,18 @@ let private trailRequest (deployment: Deployment) (runKey: string) : GroundedNar
     Moves = []
 }
 
+/// The outcome says which rows the trail lost, in its member and in its
+/// description, and leaves the store's own account to the log.
+let private expectLost (rows: string list) (cause: string) (audit: Result<unit, string>) outcome =
+    match audit with
+    | Ok() -> failtest "the outcome must carry the lost row"
+    | Error lost ->
+        for row in rows do
+            Expect.stringContains lost row "the member names the missing row"
+
+        Expect.isFalse (lost.Contains cause) "the store's own account stays in the log"
+        Expect.stringContains (GroundedNarrativeOutcome.describe outcome) lost "and the description says it"
+
 let private failingTrails = [
     "a store that answers Error", Some(UnwritableEventStore false :> IEventStore), "the trail refused"
     "a store that raises", Some(UnwritableEventStore true :> IEventStore), "the trail raised"
@@ -4254,8 +4278,14 @@ let unwrittenAuditTests =
                 let run, warnings = runOverTrail deployment trail
 
                 match run.Run(trailRequest deployment summaryRun.Key) |> Async.RunSynchronously with
-                | GroundedNarrativePublished(narrativeId = narrativeId) ->
+                | GroundedNarrativePublished(narrativeId = narrativeId; audit = audit) as outcome ->
                     Expect.equal (published deployment |> List.map _.Id) [ narrativeId ] "published all the same"
+                    expectLost [ GroundedNarrativeEvents.PublishedType ] cause audit outcome
+
+                    match GroundedNarrativeOutcome.toJobResult outcome with
+                    | SuccessWithWarning warning ->
+                        Expect.stringContains warning "audit row was not written" "the job's row warns of it"
+                    | other -> failtestf "a published narrative is a success with a warning, got %A" other
 
                     match warnings () with
                     | [ warning ] ->
@@ -4293,24 +4323,91 @@ let unwrittenAuditTests =
                 | other -> failtestf "expected a failure, got %s" (GroundedNarrativeOutcome.describe other)
             }
 
-        test "a refused run is still refused, with a Warning for its lost row" {
-            let deployment = deploy (fun _ _ -> answer "Acme revenue was [[Revenue|1250]].")
-            withRevenueFact deployment
+        for name, trail, cause in failingTrails do
+            test $"a refused run is still refused, and says on its outcome that its row was not written: {name}" {
+                let deployment = deploy (fun _ _ -> answer "Acme revenue was [[Revenue|1250]].")
+                withRevenueFact deployment
+                let run, warnings = runOverTrail deployment trail
 
-            let run, warnings =
-                runOverTrail deployment (Some(UnwritableEventStore false :> IEventStore))
+                match run.Run(trailRequest deployment summaryRun.Key) |> Async.RunSynchronously with
+                | GroundedNarrativeRefused(offences, audit) as outcome ->
+                    Expect.isNonEmpty offences "the offences are named as ever"
+                    expectLost [ GroundedNarrativeEvents.RefusedType ] cause audit outcome
 
-            match run.Run(trailRequest deployment summaryRun.Key) |> Async.RunSynchronously with
-            | GroundedNarrativeRefused offences ->
-                Expect.isNonEmpty offences "the offences are named as ever"
+                    match GroundedNarrativeOutcome.toJobResult outcome with
+                    | PermanentFailure reason ->
+                        Expect.stringContains reason "audit row was not written" "the job's row says so"
+                    | other -> failtestf "a refusal is a permanent failure, got %A" other
 
-                match warnings () with
-                | [ warning ] ->
-                    Expect.stringContains warning summaryRun.Key "the Warning names the run key"
-                    Expect.stringContains warning GroundedNarrativeEvents.RefusedType "and the row that is missing"
-                | other -> failtestf "one lost row is one Warning, got %A" other
-            | other -> failtestf "expected a refusal, got %s" (GroundedNarrativeOutcome.describe other)
+                    match warnings () with
+                    | [ warning ] ->
+                        Expect.stringContains warning summaryRun.Key "the Warning names the run key"
+                        Expect.stringContains warning GroundedNarrativeEvents.RefusedType "and the row that is missing"
+                        Expect.stringContains warning cause "and why"
+                    | other -> failtestf "one lost row is one Warning, got %A" other
+                | other -> failtestf "expected a refusal, got %s" (GroundedNarrativeOutcome.describe other)
+            }
+
+        test "published and refused runs whose rows are written carry no lost row" {
+            let publishing =
+                deploy (fun id rendering -> answer $"Acme revenue was [[Revenue|{rendering}|{id}]] in September.")
+
+            let refusing = deploy (fun _ _ -> answer "Acme revenue was [[Revenue|1250]].")
+
+            for deployment in [ publishing; refusing ] do
+                withRevenueFact deployment
+                let run, warnings = runOverTrail deployment (Some deployment.Events)
+
+                let outcome =
+                    run.Run(trailRequest deployment summaryRun.Key) |> Async.RunSynchronously
+
+                match outcome with
+                | GroundedNarrativePublished(audit = audit)
+                | GroundedNarrativeRefused(audit = audit) -> Expect.equal audit (Ok()) "every row was written"
+                | other -> failtestf "expected a verdict, got %s" (GroundedNarrativeOutcome.describe other)
+
+                Expect.isFalse ((GroundedNarrativeOutcome.describe outcome).Contains "audit row") "nothing is added"
+                Expect.isEmpty (warnings ()) "and nothing is warned about"
         }
+
+        for remainder, ending in [ true, "published"; false, "refused" ] do
+            test $"a {ending} run that lost only its repair rounds names each round on its outcome" {
+                let deployment =
+                    deployShaped
+                        (summaryRun
+                         |> GroundedNarrativeDefinition.withRepairPolicy {
+                             GroundedRepairPolicy.defaults with
+                                 PublishGroundedRemainder = remainder
+                         })
+                        []
+                        (GroundedNarrativeRunOptions.create NarrativeGrounding.factTools)
+                        (fun model -> ScriptedFactory(model) :> IAIProviderFactory)
+                        (repairingWriter ())
+
+                withRevenueFact deployment
+
+                let trail =
+                    UnwritableEventStore(false, (fun eventType -> eventType = GroundedNarrativeEvents.RepairRoundType))
+                    :> IEventStore
+
+                let run, warnings = runOverTrail deployment (Some trail)
+
+                let outcome =
+                    run.Run(trailRequest deployment summaryRun.Key) |> Async.RunSynchronously
+
+                let audit =
+                    match outcome with
+                    | GroundedNarrativePublished(audit = audit) when remainder -> audit
+                    | GroundedNarrativeRefused(audit = audit) when not remainder -> audit
+                    | other -> failtestf "expected %s, got %s" ending (GroundedNarrativeOutcome.describe other)
+
+                let lost = (warnings ()).Length
+                Expect.isGreaterThan lost 0 "the draft was repaired, and its rounds were lost"
+                expectLost [ for round in 1..lost -> $"repair round {round}" ] "the trail refused" audit outcome
+
+                let rows = trail.ReadAll deployment.Scope.ScopeId |> Async.RunSynchronously
+                Expect.equal rows.Length 1 "the outcome row is on the trail"
+            }
 
         test "a lost repair round is a Warning of its own, naming the round" {
             let deployment =
@@ -4357,11 +4454,21 @@ let unwrittenAuditTests =
             | other -> failtestf "expected a failure, got %s" (GroundedNarrativeOutcome.describe other)
         }
 
-        let contractDeployment = lazy (deploy (fun _ _ -> "not the narrative format"))
+        let contractTeam = "unwritable-trail"
+
+        let contractDeployment =
+            lazy
+                (let deployment = deploy (fun _ _ -> answer "Acme revenue was [[Revenue|1250]].")
+
+                 assertOk deployment.Store contractTeam (assertedDraft "revenue" 1250m Surfaceable)
+                 |> ignore
+
+                 deployment)
 
         ToolUp.Platform.Tests.Contracts.IGroundedNarrativeRunContract.unwritableTrail
             "GroundedNarratives.create"
-            (ScopeResolution.ofStorageScope (storageFor "unwritable-trail"))
+            summaryRun.Key
+            (ScopeResolution.ofStorageScope (storageFor contractTeam))
             (fun () ->
                 runOverTrail contractDeployment.Value (Some(UnwritableEventStore false :> IEventStore))
                 |> fst)
@@ -4896,7 +5003,7 @@ let admissionTests =
                     assertOk deployment.Store deployment.TeamId (assertedDraft "revenue" 1250m Surfaceable)
 
                 match run deployment with
-                | GroundedNarrativePublished(_, _, citations, _, certificate, repair) ->
+                | GroundedNarrativePublished(citations = citations; certificate = certificate; repair = repair) ->
                     Expect.equal repair.Rounds 0 "no repair round was needed"
 
                     Expect.equal
@@ -4974,7 +5081,7 @@ let admissionTests =
                 |> ignore
 
                 match run unrepaired with
-                | GroundedNarrativeRefused offences ->
+                | GroundedNarrativeRefused(offences = offences) ->
                     Expect.equal
                         (offences |> List.map _.Reason)
                         [ UnreferencedNumber ]
@@ -4995,7 +5102,8 @@ let admissionTests =
                 |> ignore
 
                 match run repaired with
-                | GroundedNarrativePublished(_, document, citations, _, certificate, repair) ->
+                | GroundedNarrativePublished(
+                    document = document; citations = citations; certificate = certificate; repair = repair) ->
                     Expect.isTrue (GroundedRepairSummary.isComplete repair) "published whole, nothing withheld"
                     Expect.isTrue (repair.Rounds > 0) "after the repair loop stopped"
 

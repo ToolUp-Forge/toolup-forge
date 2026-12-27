@@ -16,8 +16,8 @@ open ToolUp.Platform.Compose
 // produce a narrative to check answers `GroundedNarrativeFailed` with its
 // reason; it never raises and never publishes. And it holds no state
 // between invocations (GP 12 rule 4): the same request answers alike.
-// A run whose audit trail cannot be written still answers, and an answer that
-// carries a reason says there that its row was not written (`unwritableTrail`).
+// A run whose audit trail cannot be written still answers, and whatever it
+// answers says that its row was not written (`unwritableTrail`).
 //
 // `factory` builds the run over a composition that registers
 // `registeredKey`, with a gate and a provider composed.
@@ -62,8 +62,14 @@ let tests (name: string) (registeredKey: string) (scope: ResolvedScope) (factory
     ]
 
 /// The laws of a run over an audit trail that takes no row. `factory` builds
-/// the run over a composition whose event store fails every write.
-let unwritableTrail (name: string) (scope: ResolvedScope) (factory: unit -> IGroundedNarrativeRun) =
+/// the run over a composition that registers `registeredKey`, whose event store
+/// fails every write.
+let unwritableTrail
+    (name: string)
+    (registeredKey: string)
+    (scope: ResolvedScope)
+    (factory: unit -> IGroundedNarrativeRun)
+    =
     testList $"{name} — IGroundedNarrativeRun over an unwritable audit trail" [
 
         test "a failed run answers its own reason, says its audit row was not written, and does not raise" {
@@ -74,5 +80,15 @@ let unwritableTrail (name: string) (scope: ResolvedScope) (factory: unit -> IGro
                 Expect.stringContains reason unknown "the reason still names what ended the run"
                 Expect.stringContains reason "audit row was not written" "and says the trail has no record of it"
             | None -> failtest "an unregistered run key must answer GroundedNarrativeFailed"
+        }
+
+        test "a registered run's outcome, whichever it is, says its audit row was not written" {
+            let outcome =
+                (factory ()).Run(request registeredKey scope) |> Async.RunSynchronously
+
+            Expect.stringContains
+                (GroundedNarrativeOutcome.describe outcome)
+                "audit row was not written"
+                "the outcome says the trail has no record of it"
         }
     ]

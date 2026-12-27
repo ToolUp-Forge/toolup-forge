@@ -2988,6 +2988,7 @@ ToolUp.Platform.Compose.GroundedNarrativeOutcome+GroundedNarrativeFailed.reason 
 ToolUp.Platform.Compose.GroundedNarrativeOutcome+GroundedNarrativeOverBudget (class)
 ToolUp.Platform.Compose.GroundedNarrativeOutcome+GroundedNarrativeOverBudget.reason : System.String { get }
 ToolUp.Platform.Compose.GroundedNarrativeOutcome+GroundedNarrativePublished (class)
+ToolUp.Platform.Compose.GroundedNarrativeOutcome+GroundedNarrativePublished.audit : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String] { get }
 ToolUp.Platform.Compose.GroundedNarrativeOutcome+GroundedNarrativePublished.certificate : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Compose.NarrativeGroundingCertificate, System.String] { get }
 ToolUp.Platform.Compose.GroundedNarrativeOutcome+GroundedNarrativePublished.citations : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeCitation] { get }
 ToolUp.Platform.Compose.GroundedNarrativeOutcome+GroundedNarrativePublished.document : ToolUp.Platform.Narrative.NarrativeDocument { get }
@@ -2995,6 +2996,7 @@ ToolUp.Platform.Compose.GroundedNarrativeOutcome+GroundedNarrativePublished.inde
 ToolUp.Platform.Compose.GroundedNarrativeOutcome+GroundedNarrativePublished.narrativeId : System.Guid { get }
 ToolUp.Platform.Compose.GroundedNarrativeOutcome+GroundedNarrativePublished.repair : ToolUp.Platform.Compose.GroundedRepairSummary { get }
 ToolUp.Platform.Compose.GroundedNarrativeOutcome+GroundedNarrativeRefused (class)
+ToolUp.Platform.Compose.GroundedNarrativeOutcome+GroundedNarrativeRefused.audit : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String] { get }
 ToolUp.Platform.Compose.GroundedNarrativeOutcome+GroundedNarrativeRefused.offences : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.GroundingOffence] { get }
 ToolUp.Platform.Compose.GroundedNarrativeOutcome+GroundedNarrativeUnfunded (class)
 ToolUp.Platform.Compose.GroundedNarrativeOutcome+GroundedNarrativeUnfunded.reason : System.String { get }

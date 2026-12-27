@@ -1755,8 +1755,8 @@ let private completedRun (world: World) (scopeId: string) : JobRun * JobDefiniti
     | Some run -> run
     | None -> failtest "the subscription job's run row was never recorded"
 
-/// A grounded narrative run that publishes with `repair`, whatever it is asked.
-let private publishing (repair: GroundedRepairSummary) =
+/// A grounded narrative run that publishes with `repair` and `audit`, whatever it is asked.
+let private publishing (repair: GroundedRepairSummary) (audit: Result<unit, string>) =
     { new IGroundedNarrativeRun with
         member _.Run _ = async {
             let document: NarrativeDocument = {
@@ -1768,12 +1768,14 @@ let private publishing (repair: GroundedRepairSummary) =
                 CanonicalUrl = None
             }
 
-            return GroundedNarrativePublished(Guid.NewGuid(), document, [], None, Error "no signer", repair)
+            return GroundedNarrativePublished(Guid.NewGuid(), document, [], None, Error "no signer", repair, audit)
         }
     }
 
-let private groundedOver (repair: GroundedRepairSummary) =
-    GroundedNarrativeProducer.create "test.grounded" "Grounded" (publishing repair) "monthly" templateId "body"
+let private groundedWith (repair: GroundedRepairSummary) (audit: Result<unit, string>) =
+    GroundedNarrativeProducer.create "test.grounded" "Grounded" (publishing repair audit) "monthly" templateId "body"
+
+let private groundedOver (repair: GroundedRepairSummary) = groundedWith repair (Ok())
 
 let private withheldClaim = {
     Location = "part of a paragraph in the section \"Summary\""
@@ -1810,6 +1812,35 @@ let producerWarningTests =
 
             Expect.equal job.LastRunWarning row.Warning "the definition carries it too"
             Expect.equal (world.Sink.Sent |> List.map fst) [ team ] "and the grounded remainder was delivered"
+        }
+
+        test "a report whose narrative lost its audit row is delivered, and the run row's warning says so" {
+            let team = newTeam ()
+            let scope = ScopeResolution.ofStorageScope (storageFor team)
+            let lost = "the run's audit row was not written"
+
+            let world =
+                worldWith (
+                    groundedWith
+                        {
+                            Rounds = 2
+                            Withheld = [ withheldClaim ]
+                        }
+                        (Error lost)
+                )
+
+            createAndRun world (world.ApiUnder scope team) team "test.grounded"
+            |> expectSucceeded
+
+            let row, _ = completedRun world team
+
+            match row.Warning with
+            | Some warning ->
+                Expect.stringContains warning lost "the warning says the row is missing"
+                Expect.stringContains warning "1 claim(s) withheld" "beside the claims withheld"
+            | None -> failtest "expected the run row to carry the lost audit row"
+
+            Expect.equal (world.Sink.Sent |> List.map fst) [ team ] "and the report was delivered"
         }
 
         test "a clean grounded report leaves no warning" {

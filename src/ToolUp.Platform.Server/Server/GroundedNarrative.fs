@@ -1491,16 +1491,22 @@ type GroundedNarrativeOutcome =
     /// could be issued. `Repair` says whether it was published whole or
     /// with claims withheld, and how many repair rounds it took; the
     /// document is what was published, withheld-claims note included.
+    /// `Audit` is `Ok` when every audit row of the run was written;
+    /// otherwise it says which were not. A narrative whose row is missing is
+    /// published all the same, so a caller that requires the record reads
+    /// this member.
     | GroundedNarrativePublished of
         narrativeId: NarrativeId *
         document: NarrativeDocument *
         citations: NarrativeCitation list *
         indexed: NarrativeIngestOutcome option *
         certificate: Result<NarrativeGroundingCertificate, string> *
-        repair: GroundedRepairSummary
+        repair: GroundedRepairSummary *
+        audit: Result<unit, string>
     /// The narrative failed the gate and was NOT published. Every offending
-    /// claim is named, and the refusal is on the audit trail.
-    | GroundedNarrativeRefused of offences: GroundingOffence list
+    /// claim is named, and the refusal is on the audit trail unless `Audit`
+    /// says which of the run's rows were not written.
+    | GroundedNarrativeRefused of offences: GroundingOffence list * audit: Result<unit, string>
     /// The run could not produce a narrative to check — no such run, no
     /// gate, no provider, no scope, or model output that is not the
     /// narrative format. Nothing was published; this is on the audit trail
@@ -1527,11 +1533,17 @@ type GroundedNarrativeOutcome =
     | GroundedNarrativeOverBudget of reason: string
 
 module GroundedNarrativeOutcome =
+    /// What a description adds when the run's audit is incomplete.
+    let private unrecorded (audit: Result<unit, string>) : string =
+        match audit with
+        | Ok() -> ""
+        | Error lost -> "; " + lost
+
     /// One-paragraph description, for a subscription's last-run outcome or
     /// a log line.
     let describe (outcome: GroundedNarrativeOutcome) : string =
         match outcome with
-        | GroundedNarrativePublished(id, _, citations, _, certificate, repair) ->
+        | GroundedNarrativePublished(id, _, citations, _, certificate, repair, audit) ->
             let cert =
                 match certificate with
                 | Ok c -> sprintf "certificate %s" c.Digest
@@ -1546,12 +1558,16 @@ module GroundedNarrativeOutcome =
                         (List.length repair.Withheld)
                         repair.Rounds
 
-            sprintf "published narrative %O citing %d reference(s); %s%s" id (List.length citations) cert withheld
-        | GroundedNarrativeRefused offences ->
-            offences
-            |> List.map GroundingOffence.describe
-            |> String.concat "; "
-            |> sprintf "refused, %d ungrounded claim(s): %s" (List.length offences)
+            sprintf
+                "published narrative %O citing %d reference(s); %s%s%s"
+                id
+                (List.length citations)
+                cert
+                withheld
+                (unrecorded audit)
+        | GroundedNarrativeRefused(offences, audit) ->
+            let claims = offences |> List.map GroundingOffence.describe |> String.concat "; "
+            sprintf "refused, %d ungrounded claim(s): %s%s" (List.length offences) claims (unrecorded audit)
         | GroundedNarrativeFailed reason -> sprintf "failed: %s" reason
         | GroundedNarrativeUnfunded reason -> sprintf "unfunded: no usable AI provider for the run's scope: %s" reason
         | GroundedNarrativeOverBudget reason -> sprintf "over budget: %s" reason
@@ -1561,10 +1577,22 @@ module GroundedNarrativeOutcome =
     /// data-arrival and the regeneration handlers cannot disagree.
     let toJobResult (outcome: GroundedNarrativeOutcome) : JobResult =
         match outcome with
-        | GroundedNarrativePublished(repair = repair) when GroundedRepairSummary.isComplete repair -> Success
-        // Published with claims withheld: the job did its work, and the
-        // withheld claims are a warning the jobs view shows, not a failure.
-        | GroundedNarrativePublished(repair = repair) -> SuccessWithWarning(GroundedRepairSummary.warning repair)
+        // Published with claims withheld, or with an audit row missing: the
+        // job did its work, and either is a warning the jobs view shows, not
+        // a failure. A retry would publish a second narrative.
+        | GroundedNarrativePublished(repair = repair; audit = audit) ->
+            let warnings = [
+                if not (GroundedRepairSummary.isComplete repair) then
+                    GroundedRepairSummary.warning repair
+                match audit with
+                | Ok() -> ()
+                | Error lost -> lost
+            ]
+
+            if List.isEmpty warnings then
+                Success
+            else
+                SuccessWithWarning(String.concat "; " warnings)
         // A refusal is a decision, recorded on the audit trail by the run;
         // another attempt over the same facts would refuse again.
         | GroundedNarrativeRefused _ -> PermanentFailure(describe outcome)
@@ -1596,9 +1624,10 @@ type IGroundedNarrativeRun =
 /// funded ends before any fact is read. A run that does not implement it is
 /// asked nothing early and runs as before.
 type IGroundedNarrativeStart =
-    /// `Error` is the outcome of a run that ended before reading a fact,
-    /// its audit row already written (`GroundedNarrativeUnfunded` when the
-    /// scope holds no provider the funding policy admits). `Ok` finishes the
+    /// `Error` is the outcome of a run that ended before reading a fact, its
+    /// audit row written unless its reason says otherwise
+    /// (`GroundedNarrativeUnfunded` when the scope holds no provider the
+    /// funding policy admits). `Ok` finishes the
     /// run, on the provider just resolved, with the moves it is given; the
     /// rest of the request is `request`. `Start` then the moves is `Run`.
     abstract Start:
