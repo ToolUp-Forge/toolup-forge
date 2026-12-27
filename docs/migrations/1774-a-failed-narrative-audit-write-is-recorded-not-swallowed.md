@@ -29,16 +29,20 @@ The compiler names every site.
 | Either case constructed | Add `Ok()` as the last argument, or the failure your own run met |
 | A pattern of `_` alone (`GroundedNarrativeRefused _`) | Nothing |
 
-To refuse a narrative that has no complete audit record, read the field:
+To refuse a run that has no complete audit record, read the field on the two cases that carry it. The other three have
+no such field: a lost row is named at the end of `reason`, in brackets that close with `was not written)`, and a
+reason that does not end so had its rows written.
 
 ```fsharp
-open ToolUp.Platform
+open ToolUp.Platform.Compose
 
 let hasCompleteRecord (outcome: GroundedNarrativeOutcome) : bool =
     match outcome with
     | GroundedNarrativePublished(audit = audit)
     | GroundedNarrativeRefused(audit = audit) -> Result.isOk audit
-    | _ -> true
+    | GroundedNarrativeFailed reason
+    | GroundedNarrativeUnfunded reason
+    | GroundedNarrativeOverBudget reason -> not (reason.EndsWith "was not written)")
 ```
 
 ## Verification

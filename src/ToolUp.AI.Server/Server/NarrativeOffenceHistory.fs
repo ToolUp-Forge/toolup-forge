@@ -612,6 +612,10 @@ type internal NarrativeOffenceLearningRun
                 JsonSerializer.Deserialize<GroundedNarrativeRepairRow>(payload, jsonOptions)
 
             if isNull (box row) then None else Some row
+        // Discarding is right here: this reads the trail back after the run
+        // has answered, and changes neither the run nor the trail. A round
+        // row that does not parse adds no offences to what is learned; the
+        // run's own outcome row and final offences are still recorded.
         with _ ->
             None
 

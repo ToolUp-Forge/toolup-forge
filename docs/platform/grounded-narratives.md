@@ -936,7 +936,8 @@ missing:
 
 - a published and a refused outcome carry it as `audit`: `Ok ()` when every row of the run was written, otherwise
   `Error` naming the lost outcome row and each lost repair round;
-- a failed, unfunded or over-budget outcome says it in its `reason`.
+- a failed, unfunded or over-budget outcome has no such member and says it at the end of its `reason`, in brackets
+  that close with `was not written)`.
 
 The outcome never carries the store's own error text, which stays in the log. A published narrative stays published:
 the row records the narrative's id and certificate, so it is written after the publication. Its job is a success with a
@@ -944,7 +945,7 @@ warning, never retried, since another attempt would publish a second narrative. 
 unrecorded narrative refuses it from the outcome:
 
 ```fsharp
-open ToolUp.Platform
+open ToolUp.Platform.Compose
 
 let requireRecord (outcome: GroundedNarrativeOutcome) : Result<GroundedNarrativeOutcome, string> =
     match outcome with

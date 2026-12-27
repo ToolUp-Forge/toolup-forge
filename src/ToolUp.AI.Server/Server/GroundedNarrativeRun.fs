@@ -1421,7 +1421,10 @@ type private RunMarks = {
     LostRounds: string list
 }
 
-/// `reason`, saying which of the run's audit rows were not written.
+/// `reason`, saying which of the run's audit rows were not written. The
+/// brackets are what a consumer reads to tell
+/// (`docs/platform/grounded-narratives.md`), so they stay at the end and keep
+/// their last words.
 let private withLost (lost: string list) (reason: string) : string =
     match lost with
     | [] -> reason

@@ -4210,7 +4210,11 @@ type private UnwritableEventStore(raises: bool, loses: string -> bool) =
 
 /// The deployment's own run, over its services with the event store replaced
 /// (`None`: none composed), and the warnings that run logged.
-let private runOverTrail (deployment: Deployment) (trail: IEventStore option) =
+let private runOverTrailWith
+    (options: GroundedNarrativeRunOptions)
+    (deployment: Deployment)
+    (trail: IEventStore option)
+    =
     let warnings = ConcurrentQueue<string>()
 
     let logger =
@@ -4233,12 +4237,12 @@ let private runOverTrail (deployment: Deployment) (trail: IEventStore option) =
         }
 
     let run =
-        GroundedNarratives.create
-            services
-            (deployment.Services.GetRequiredService<GroundedNarrativeRegistry>())
-            (GroundedNarrativeRunOptions.create NarrativeGrounding.factTools)
+        GroundedNarratives.create services (deployment.Services.GetRequiredService<GroundedNarrativeRegistry>()) options
 
     run, (fun () -> List.ofSeq warnings)
+
+let private runOverTrail =
+    runOverTrailWith (GroundedNarrativeRunOptions.create NarrativeGrounding.factTools)
 
 let private trailRequest (deployment: Deployment) (runKey: string) : GroundedNarrativeRequest = {
     RunKey = runKey
@@ -4264,6 +4268,53 @@ let private failingTrails = [
     "a store that answers Error", Some(UnwritableEventStore false :> IEventStore), "the trail refused"
     "a store that raises", Some(UnwritableEventStore true :> IEventStore), "the trail raised"
     "no store composed", None, "no event store is composed"
+]
+
+/// The example of the migration page
+/// `docs/migrations/1774-a-failed-narrative-audit-write-is-recorded-not-swallowed.md`,
+/// as a consumer pastes it: the tests hold the wording it reads.
+let private hasCompleteRecord (outcome: GroundedNarrativeOutcome) : bool =
+    match outcome with
+    | GroundedNarrativePublished(audit = audit)
+    | GroundedNarrativeRefused(audit = audit) -> Result.isOk audit
+    | GroundedNarrativeFailed reason
+    | GroundedNarrativeUnfunded reason
+    | GroundedNarrativeOverBudget reason -> not (reason.EndsWith "was not written)")
+
+/// The outcomes that say a lost row in their reason: how each is reached, its
+/// reason, and what of the reason is not about the row.
+let private reasonedEndings = [
+    let options = GroundedNarrativeRunOptions.create NarrativeGrounding.factTools
+
+    "a failed",
+    (fun () -> deploy (fun _ _ -> "not the narrative format"), options),
+    (function
+    | GroundedNarrativeFailed reason -> Some reason
+    | _ -> None),
+    "not a JSON object"
+
+    "an unfunded",
+    (fun () -> deployWith (Funding(StrictBYOK, None).FactoryFor) citingWriter, options),
+    (function
+    | GroundedNarrativeUnfunded reason -> Some reason
+    | _ -> None),
+    "No AI provider configured"
+
+    "an over-budget",
+    (fun () ->
+        let options =
+            options
+            |> GroundedNarrativeRunOptions.withCallBudget {
+                CallTimeout = TimeSpan.FromSeconds 1.0
+                MaxTokens = Some 2048
+                RaiseWith = None
+            }
+
+        fst (deployStreaming options seventySeconds), options),
+    (function
+    | GroundedNarrativeOverBudget reason -> Some reason
+    | _ -> None),
+    "a call budget of 1 s"
 ]
 
 let unwrittenAuditTests =
@@ -4302,25 +4353,44 @@ let unwrittenAuditTests =
                 | other -> failtestf "expected publication, got %s" (GroundedNarrativeOutcome.describe other)
             }
 
-        for name, trail, cause in failingTrails do
-            test $"a failed run says on its outcome that its row was not written: {name}" {
-                let deployment = deploy (fun _ _ -> "not the narrative format")
+        for ending, arrange, reasonOf, kept in reasonedEndings do
+            for name, trail, cause in failingTrails do
+                test $"{ending} run says on its outcome that its row was not written: {name}" {
+                    let deployment, options = arrange ()
+                    withRevenueFact deployment
+                    let run, warnings = runOverTrailWith options deployment trail
+
+                    let outcome =
+                        run.Run(trailRequest deployment summaryRun.Key) |> Async.RunSynchronously
+
+                    match reasonOf outcome with
+                    | Some(reason: string) ->
+                        Expect.stringContains reason kept "the reason that ended the run is kept"
+                        Expect.stringContains reason "audit row was not written" "and the lost row is on the outcome"
+                        Expect.isFalse (reason.Contains cause) "the store's own account stays in the log"
+                        Expect.isFalse (hasCompleteRecord outcome) "and the documented check reads it"
+
+                        match warnings () with
+                        | [ warning ] ->
+                            Expect.stringContains warning summaryRun.Key "the Warning names the run key"
+                            Expect.stringContains warning "no narrative published" "and that there is no narrative"
+                            Expect.stringContains warning cause "and why"
+                        | other -> failtestf "one lost row is one Warning, got %A" other
+                    | None -> failtestf "expected %s run, got %s" ending (GroundedNarrativeOutcome.describe outcome)
+                }
+
+        for ending, arrange, reasonOf, _ in reasonedEndings do
+            test $"{ending} run whose row is written has a complete record" {
+                let deployment, options = arrange ()
                 withRevenueFact deployment
-                let run, warnings = runOverTrail deployment trail
+                let run, warnings = runOverTrailWith options deployment (Some deployment.Events)
 
-                match run.Run(trailRequest deployment summaryRun.Key) |> Async.RunSynchronously with
-                | GroundedNarrativeFailed reason ->
-                    Expect.stringContains reason "not a JSON object" "the reason that ended the run is kept"
-                    Expect.stringContains reason "audit row was not written" "and the lost row is on the outcome"
-                    Expect.isFalse (reason.Contains cause) "the store's own account stays in the log"
+                let outcome =
+                    run.Run(trailRequest deployment summaryRun.Key) |> Async.RunSynchronously
 
-                    match warnings () with
-                    | [ warning ] ->
-                        Expect.stringContains warning summaryRun.Key "the Warning names the run key"
-                        Expect.stringContains warning "no narrative published" "and that there is no narrative"
-                        Expect.stringContains warning cause "and why"
-                    | other -> failtestf "one lost row is one Warning, got %A" other
-                | other -> failtestf "expected a failure, got %s" (GroundedNarrativeOutcome.describe other)
+                Expect.isSome (reasonOf outcome) "the run ended as arranged"
+                Expect.isTrue (hasCompleteRecord outcome) "the documented check reads no lost row"
+                Expect.isEmpty (warnings ()) "and nothing is warned about"
             }
 
         for name, trail, cause in failingTrails do
@@ -4366,6 +4436,7 @@ let unwrittenAuditTests =
                 | GroundedNarrativeRefused(audit = audit) -> Expect.equal audit (Ok()) "every row was written"
                 | other -> failtestf "expected a verdict, got %s" (GroundedNarrativeOutcome.describe other)
 
+                Expect.isTrue (hasCompleteRecord outcome) "the documented check agrees"
                 Expect.isFalse ((GroundedNarrativeOutcome.describe outcome).Contains "audit row") "nothing is added"
                 Expect.isEmpty (warnings ()) "and nothing is warned about"
         }
