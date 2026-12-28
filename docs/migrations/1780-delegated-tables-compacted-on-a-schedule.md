@@ -29,8 +29,9 @@ a few reads a day of history until the host wrote its own job.
 
 ## Adopting it
 
-A full record construction of the options adds the field; prefer copying the default. A composition with delegated
-tables declares one of the three. For tables loaded by deliveries, declare `AfterCommit`:
+Code that copies `FactsComposeOptions.defaults` compiles unchanged. A full record construction adds
+`DelegateCompaction = None`, which keeps today's behaviour. A composition with delegated tables then declares one of
+the three. For tables loaded by deliveries, declare `AfterCommit`:
 
 ```fsharp skip=fragment
 FactsCompose.withOptions {
@@ -79,9 +80,9 @@ blank reason, and a second declaration by a later `withOptions`.
 
 ## How it works
 
-**How the after-commit job is asked for.** When a delegated table's commit has landed, the writer
-that holds it asks for a compaction of the commit's scope: once when the delivery or the request the commit belongs to
-completes, and at once for a commit outside both. A commit answered again asks again. A history load asks as a delivery does. The commit's
+**How the after-commit job is asked for.** When a delegated table's commit has landed, the writer that holds it asks for
+a compaction of the commit's scope: once when the delivery or the request the commit belongs to completes, and at once
+for a commit outside both. A commit answered again asks again, and a history load asks as a delivery does. The commit's
 result is what the writer returned, whatever happens to the ask: a refusal is logged at Warning.
 
 **How it is bounded.** A scope has one compaction job, reused, and at most one run of it pending. The ask keeps a
@@ -100,8 +101,8 @@ for, and a table whose compaction failed reads as it did before one was asked fo
 the source module `_facts` in its scope, with the job's id and the `DelegateCompactionReport`. A run that found nothing
 to do writes no event and no block.
 
-**What a timer costs a scope with nothing new.** Per delegated table, at most three storage operations: the table's head, its
-period index root, and one listing of its blocks. No write. The scheduler keeps its own record of the run beside that.
+**What a timer costs a scope with nothing new.** Per delegated table, at most three storage operations: the table's
+head, its period index root, and one listing of its blocks. No write. The scheduler keeps its own record of the run beside that.
 
 **When a compaction and a commit overlap.** The rules are those the blocks already have. A commit neither reads nor
 writes a block. A run copies the state of the head it read. If a commit rewrites a range while the run copies it, the
