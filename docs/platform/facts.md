@@ -1834,7 +1834,7 @@ How each store keeps it, read through `IDisclosureTaintIndexSource`:
 | Store | Kept as | A check reads | Rebuild |
 |---|---|---|---|
 | `BlobFactStore` | one blob per scope, `_disclosuretaint/index.json`, written under its ETag where the storage offers one | the `_facts/` listing and the index blob; a listed fact the index lacks is read and recorded, a node of a fact no longer listed dropped | a scope with no index blob: built from its facts once, written, counted (`TaintIndexRebuilds`) and logged |
-| `PostgresFactStore` | the `<table>_taint` table, one row per fact, inserted in the fact's own transaction | the ancestry of what it judges (below); where that cannot be answered, the facts with no node (an anti-join, empty once current), then the scope's nodes | stored facts with no node (every fact on the first read after the upgrade, or rows a bulk path wrote) recorded in one transaction, logged through `Trace` |
+| `PostgresFactStore` | the `<table>_taint` table, one row per fact, inserted in the fact's own transaction | the ancestry of what it judges (below); where that cannot be answered, the scope's nodes with, in the same statement, whether a stored fact has none (an anti-join, empty once current) | stored facts with no node (every fact on the first read after the upgrade, or rows a bulk path wrote) recorded in one transaction, logged through `Trace`, and the nodes read again |
 
 A schema provisioned without `<table>_taint` (`VerifyOnly`) and any store that
 does not offer the index are listed per check, as before. The contract pack
@@ -1855,9 +1855,13 @@ does not, since its index is one blob. The contract's first law is that **for an
 set of ids, the walk over the ancestry is the walk over the whole index**, and the
 gate's taint packs run over both reads. PostgreSQL finds a fact's producers by an
 index over the stored rows themselves, so a row a bulk path wrote is found like any
-other, and one without a node sends the check to the whole index, which records it. A
-check whose ancestry is most of a large scope takes longer than the whole-index read
-would. The indexes, the measurement and what a `VerifyOnly` deployment builds are on the
+other, and one without a node sends the check to the whole index, which records it. An
+ancestry longer than 10,000 rows (facts and versions) is left to the whole index too,
+since a long walk is the slower read. One difference is known: a row altered outside the
+store, so that its content no longer gives its id, and without a node, makes the
+whole-index read raise and stop every check of its scope, where the ancestry read raises
+only for a check that reaches it. The indexes, the measurement and what a `VerifyOnly`
+deployment builds are on the
 [migration page](../migrations/1778-the-gate-reads-taint-ancestry.md).
 
 ### The gate judges facts the caller already holds (Phase 1125)

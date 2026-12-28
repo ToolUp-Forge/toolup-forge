@@ -205,7 +205,7 @@ let private isAncestryIn whole factIds inputs (ancestry: DisclosureTaintIndex) (
         $"{label}: nothing upstream is missing"
 
 /// `inner` offering its whole index and no ancestry.
-type private WholeIndexStore(inner: IFactStore, source: IDisclosureTaintIndexSource) =
+type WholeIndexStore(inner: IFactStore, source: IDisclosureTaintIndexSource) =
     interface IFactStore with
         member _.Assert(scope, draft) = inner.Assert(scope, draft)
         member _.AssertBatch(scope, drafts) = inner.AssertBatch(scope, drafts)
@@ -225,7 +225,7 @@ type private WholeIndexStore(inner: IFactStore, source: IDisclosureTaintIndexSou
 
 /// What a gate over `store` decides of `ids`, each alone, together and as the
 /// inputs of a figure, at two surfaces, and every audit row it writes.
-let private decided (store: IFactStore) (scope: string) (ids: string list) = async {
+let decided (store: IFactStore) (scope: string) (ids: string list) = async {
     let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
 
     let gate = FactDisclosureGate.createWithTaint walkConfig store events

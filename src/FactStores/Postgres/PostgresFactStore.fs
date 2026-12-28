@@ -246,7 +246,7 @@ module PostgresFactStoreOptions =
     }
 
     /// The longest table name accepted. Index names append a suffix of at
-    /// most thirteen characters, and PostgreSQL truncates identifiers at
+    /// most fifteen characters, and PostgreSQL truncates identifiers at
     /// 63 bytes — a truncated index name could collide with another's.
     [<Literal>]
     let MaxTableNameLength = 48
@@ -696,8 +696,11 @@ module Sql =
     [<Literal>]
     let private ProducedKeyLength = 500
 
-    /// The key a version is looked up by.
-    let private producedKey (version: string) = $"left({version}, {ProducedKeyLength})"
+    /// The key a version is looked up by. In byte order, since the default
+    /// collation's can change under an index with the operating system, and a
+    /// probe that then missed would hide a producer.
+    let private producedKey (version: string) =
+        $"left({version}, {ProducedKeyLength}) COLLATE \"C\""
 
     // One text of a JSON string that escapes nothing.
     let private plainText = @"""([^""\\]*)"""
@@ -1248,12 +1251,27 @@ GROUP BY {grouping}"""
     /// (`scopeOnce`): bound as `@scope`, a scope written since the last
     /// `ANALYZE` was costed at a row or so, and the check read the scope's
     /// every node once per fact (148M index rows, 31 s, at 20,000 facts).
-    let internal factsWithoutTaintNode (table: string) =
-        $"SELECT f.payload, f.fact_id FROM {table} f WHERE f.scope = @scope AND NOT EXISTS (SELECT 1 FROM {table}_taint t WHERE t.scope = {scopeOnce} AND t.fact_id = f.fact_id)"
+    let private withoutTaintNode (columns: string) (table: string) =
+        $"SELECT {columns} FROM {table} f WHERE f.scope = @scope AND NOT EXISTS (SELECT 1 FROM {table}_taint t WHERE t.scope = {scopeOnce} AND t.fact_id = f.fact_id)"
+
+    let internal factsWithoutTaintNode = withoutTaintNode "f.payload, f.fact_id"
 
     /// Every node of the scope.
     let internal taintNodes (table: string) =
         $"SELECT fact_id, node FROM {table}_taint WHERE scope = @scope"
+
+    /// Every node of the scope, and one row with no node where a stored fact
+    /// has none. One statement, so the nodes are every fact's or say they are not.
+    let internal taintNodesOfEveryFact (table: string) =
+        let lacking = withoutTaintNode "f.fact_id, NULL" table
+        $"{taintNodes table} UNION ALL ({lacking} LIMIT 1)"
+
+    /// The most rows, facts and versions together, an ancestry is answered in.
+    /// A row of the walk costs about what a fact costs the whole-index read, so
+    /// a long walk is the slower of the two. This is a fifth of where they met on
+    /// a scope of 60,000 facts, and about 55 ms of walking lost where it is passed.
+    [<Literal>]
+    let internal TaintAncestryRows = 10_000
 
     /// The disclosure-taint ancestry of the facts `@ids`, and of the producers
     /// of `@versions`: a row for each version met, and one for each fact
@@ -1269,6 +1287,9 @@ GROUP BY {grouping}"""
     /// Every step is a probe by key whatever the statistics say (`scopeOnce`;
     /// the `OFFSET 0` keeps each inside its own lateral). The last column is not
     /// asked with `EXISTS`, which may be answered by hashing the whole scope.
+    ///
+    /// The walk goes no further than its reader asks, so `LIMIT` ends it. The row
+    /// beyond `TaintAncestryRows` says that the rest are a part of the ancestry.
     let internal taintAncestryOf (table: string) =
         let producers (scope: string) (key: string) =
             [
@@ -1306,7 +1327,8 @@ GROUP BY {grouping}"""
 )
 SELECT r.is_fact, r.key, n.node, r.is_fact AND n.node IS NULL
         AND (SELECT true FROM {table} WHERE scope = {scopeOnce} AND fact_id = r.key LIMIT 1) IS NOT NULL
-    FROM reached r LEFT JOIN LATERAL ({nodeOf}) n ON r.is_fact"""
+    FROM reached r LEFT JOIN LATERAL ({nodeOf}) n ON r.is_fact
+    LIMIT {TaintAncestryRows + 1}"""
 
     /// Every fact of the scope, whatever its transaction time: the listing
     /// a store without the index table reads per check.
@@ -1357,6 +1379,7 @@ SELECT r.is_fact, r.key, n.node, r.is_fact AND n.node IS NULL
         clearHeads table
         factsWithoutTaintNode table
         taintNodes table
+        taintNodesOfEveryFact table
         scopePayloads table
         taintAncestryOf table
     ]
@@ -2769,17 +2792,19 @@ type PostgresFactStore
     // ─── The disclosure-taint index ──────────────────────────────────
     //
     // One node per stored fact in `<table>_taint`, written in the fact's own
-    // transaction. A read first records a node for every stored fact that
-    // has none (every fact before the first read after an upgrade, or one a
-    // bulk path wrote without a node), then reads the scope's nodes. A
-    // schema provisioned without the table (`VerifyOnly`) is listed per
-    // check instead, as before the index.
+    // transaction. A read takes the scope's nodes and, in the same snapshot,
+    // whether a stored fact has none (every fact before the first read after an
+    // upgrade, one a bulk path wrote, or one whose node was deleted). It then
+    // records those and reads again, and never answers from nodes that are
+    // short of a fact. A schema provisioned without the table (`VerifyOnly`) is
+    // listed per check instead, as before the index.
     //
     // A check does not need the scope's every node, only those upstream of
     // what it judges, and reads them in one statement (`Sql.taintAncestryOf`).
     // It answers `None`, and the gate reads the whole index, where a fact it
-    // reached is stored without a node, which that read then records, or where
-    // it did not meet an input that one of the nodes holds.
+    // reached is stored without a node, which that read then records, where it
+    // did not meet an input that one of the nodes holds, or where the ancestry is
+    // longer than `Sql.TaintAncestryRows`. A part of an ancestry is never given.
 
     static let taintJson = PlatformJson.options
 
@@ -2816,40 +2841,75 @@ type PostgresFactStore
             let! all = queryPayloads (Sql.scopePayloads table) (fun cmd -> addText cmd "scope" scopeId)
             return DisclosureTaintIndex.ofFacts all
         else
-            let! unindexed = queryPayloads (Sql.factsWithoutTaintNode table) (fun cmd -> addText cmd "scope" scopeId)
+            let recordMissing = async {
+                let! unindexed =
+                    queryPayloads (Sql.factsWithoutTaintNode table) (fun cmd -> addText cmd "scope" scopeId)
 
-            if not (List.isEmpty unindexed) then
-                use! conn = connect ()
-                use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
-                do! insertTaintNodes conn tx scopeId (DisclosureTaintIndex.deltaOfFacts unindexed)
-                do! tx.CommitAsync() |> Async.AwaitTask
-                Threading.Interlocked.Increment(&taintIndexRebuilds[0]) |> ignore
+                if not (List.isEmpty unindexed) then
+                    use! conn = connect ()
+                    use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
+                    do! insertTaintNodes conn tx scopeId (DisclosureTaintIndex.deltaOfFacts unindexed)
+                    do! tx.CommitAsync() |> Async.AwaitTask
+                    Threading.Interlocked.Increment(&taintIndexRebuilds[0]) |> ignore
 
-                Diagnostics.Trace.TraceInformation(
-                    sprintf
-                        "[PostgresFactStore] disclosure-taint index of scope %s: recorded %d stored facts that had no node"
-                        scopeId
-                        unindexed.Length
-                )
+                    Diagnostics.Trace.TraceInformation(
+                        sprintf
+                            "[PostgresFactStore] disclosure-taint index of scope %s: recorded %d stored facts that had no node"
+                            scopeId
+                            unindexed.Length
+                    )
+            }
 
-            return!
+            // The scope's nodes, or `None` where a stored fact has none.
+            let readNodes =
                 withConnection (fun conn -> async {
-                    use cmd = command (Sql.taintNodes table) conn null
+                    use cmd = command (Sql.taintNodesOfEveryFact table) conn null
                     addText cmd "scope" scopeId
                     use! reader = cmd.ExecuteReaderAsync() |> Async.AwaitTask
                     let entries = ResizeArray<string * DisclosureTaintNode>()
+                    let mutable complete = true
+
+                    let take () =
+                        if reader.IsDBNull 1 then
+                            complete <- false
+                        else
+                            entries.Add((reader.GetString 0, taintNodeOf (reader.GetString 1)))
 
                     let rec loop () = async {
                         let! more = reader.ReadAsync() |> Async.AwaitTask
 
                         if more then
-                            entries.Add((reader.GetString 0, taintNodeOf (reader.GetString 1)))
+                            take ()
                             return! loop ()
                     }
 
                     do! loop ()
-                    return DisclosureTaintIndex.ofEntries (List.ofSeq entries)
+                    return if complete then Some(List.ofSeq entries) else None
                 })
+
+            let rec attempt (n: int) = async {
+                match! readNodes with
+                | Some entries -> return DisclosureTaintIndex.ofEntries entries
+                | None when n > options.MaxWriteAttempts ->
+                    return
+                        raise (
+                            FactStoreFault(
+                                FactStoreError.StorageFault(
+                                    "disclosure-taint index read",
+                                    sprintf
+                                        "a stored fact of scope %s still had no node in %s_taint after %d attempts to record it"
+                                        scopeId
+                                        table
+                                        options.MaxWriteAttempts
+                                )
+                            )
+                        )
+                | None ->
+                    do! recordMissing
+                    return! attempt (n + 1)
+            }
+
+            return! attempt 1
     }
 
     // `text` as a `text` column can hold it: a lone surrogate replaced, and
@@ -2866,9 +2926,13 @@ type PostgresFactStore
         (inputs: string list)
         : Async<DisclosureTaintIndex option> =
         async {
+            let factIds, inputs = List.distinct factIds, List.distinct inputs
+
+            // Each is a row of the walk, so no walk is begun that cannot be answered.
+            let within = factIds.Length + inputs.Length <= Sql.TaintAncestryRows
             let! shape = firstUse.Get()
 
-            if not shape.TaintAncestry then
+            if not (within && shape.TaintAncestry) then
                 return None
             else
                 try
@@ -2881,19 +2945,24 @@ type PostgresFactStore
                             use! reader = cmd.ExecuteReaderAsync() |> Async.AwaitTask
                             let entries = ResizeArray<string * DisclosureTaintNode>()
                             let met = Collections.Generic.HashSet<string>(StringComparer.Ordinal)
+                            let mutable rows = 0
                             let mutable complete = true
+
+                            let take () =
+                                rows <- rows + 1
+
+                                if not (reader.GetBoolean 0) then
+                                    met.Add(reader.GetString 1) |> ignore
+                                elif reader.IsDBNull 2 then
+                                    complete <- complete && not (reader.GetBoolean 3)
+                                else
+                                    entries.Add((reader.GetString 1, taintNodeOf (reader.GetString 2)))
 
                             let rec loop () = async {
                                 let! more = reader.ReadAsync() |> Async.AwaitTask
 
                                 if more then
-                                    if not (reader.GetBoolean 0) then
-                                        met.Add(reader.GetString 1) |> ignore
-                                    elif reader.IsDBNull 2 then
-                                        complete <- complete && not (reader.GetBoolean 3)
-                                    else
-                                        entries.Add((reader.GetString 1, taintNodeOf (reader.GetString 2)))
-
+                                    take ()
                                     return! loop ()
                             }
 
@@ -2901,6 +2970,7 @@ type PostgresFactStore
 
                             let complete =
                                 complete
+                                && rows <= Sql.TaintAncestryRows
                                 && entries |> Seq.forall (fun (_, node) -> node.Inputs |> List.forall met.Contains)
 
                             return
