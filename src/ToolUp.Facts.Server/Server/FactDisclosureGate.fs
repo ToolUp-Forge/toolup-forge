@@ -1145,8 +1145,8 @@ type FactDisclosureGate
     // One decision procedure over every way of naming the shard and the
     // heads: `getHead` is the store read or the caller's held row,
     // `readTaintIndex` the index a walk from the given facts reads, and
-    // `scopeId` only the audit row's shard key. The four stages decide each fact; the audit step follows
-    // the composition.
+    // `scopeId` only the audit row's shard key. The four stages decide each
+    // fact; the audit step follows the composition.
     let read
         (getHead: string -> Async<HeldFactRow option>)
         (readTaintIndex: string list -> Async<DisclosureTaintIndex>)
