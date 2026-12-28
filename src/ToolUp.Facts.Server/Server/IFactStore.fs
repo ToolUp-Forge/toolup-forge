@@ -578,9 +578,14 @@ module internal PopulationUnderJudgement =
         |> Option.bind (fun members -> members.Facts.TryFind factId)
 
     /// A read of the disclosure-taint index, given a node for each member of
-    /// the population judged here. The population is bound by this call, not
-    /// after the read: the read's completion may carry nothing of the caller's
-    /// context, and what the judgement does next is still over that population.
+    /// the population judged here that it holds none for. A node it holds is
+    /// left as it is, as quoting a fact already held leaves it: one stored
+    /// before nodes recorded versions is cleared by no routine that names them,
+    /// and joining the member's version to it would clear it.
+    ///
+    /// The population is bound by this call, not after the read: the read's
+    /// completion may carry nothing of the caller's context, and what the
+    /// judgement does next is still over that population.
     let indexed (scope: ResolvedScope) : Async<DisclosureTaintIndex> -> Async<DisclosureTaintIndex> =
         let running = judging.Value
 
@@ -590,7 +595,12 @@ module internal PopulationUnderJudgement =
             fun read -> async {
                 let! index = read
                 judging.Value <- running
-                return DisclosureTaintIndex.apply members.Nodes index
+
+                let unheld =
+                    members.Nodes.Entries
+                    |> List.filter (fun (factId, _) -> not (index.Nodes.ContainsKey factId))
+
+                return DisclosureTaintIndex.apply { Entries = unheld } index
             }
 
 /// A population read to be judged rather than shown.

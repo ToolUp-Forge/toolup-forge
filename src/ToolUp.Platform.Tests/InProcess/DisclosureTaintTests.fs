@@ -3082,10 +3082,8 @@ let private coverageOptions =
 let private quietLogger =
     ToolUp.Platform.Config.ConsoleLogger.ConsoleLogger() :> ILogger
 
-/// `inner`, keeping a taint index whose read completes on a thread that
-/// carries nothing of its caller's execution context, as a reply from a store's
-/// own thread does.
-type private DetachedIndexStore(inner: IFactStore) =
+/// `inner`, its taint index read as `reading` makes it.
+type private IndexReadStore(inner: IFactStore, reading: Async<DisclosureTaintIndex> -> Async<DisclosureTaintIndex>) =
     interface IFactStore with
         member _.Assert(scope, draft) = inner.Assert(scope, draft)
         member _.AssertBatch(scope, drafts) = inner.AssertBatch(scope, drafts)
@@ -3102,14 +3100,39 @@ type private DetachedIndexStore(inner: IFactStore) =
 
     interface IDisclosureTaintIndexSource with
         member _.ReadTaintIndex scope =
-            Async.FromContinuations(fun (reply, _, _) ->
-                let answer () =
-                    (inner :?> IDisclosureTaintIndexSource).ReadTaintIndex scope
-                    |> Async.RunSynchronously
-                    |> reply
+            reading ((inner :?> IDisclosureTaintIndexSource).ReadTaintIndex scope)
 
-                use _ = Threading.ExecutionContext.SuppressFlow()
-                Threading.Thread(answer).Start())
+/// `read`, completing on a thread that carries nothing of its caller's
+/// execution context, as a reply from a store's own thread does.
+let private detached (read: Async<DisclosureTaintIndex>) : Async<DisclosureTaintIndex> =
+    Async.FromContinuations(fun (reply, _, _) ->
+        let answer () = read |> Async.RunSynchronously |> reply
+        use _ = Threading.ExecutionContext.SuppressFlow()
+        Threading.Thread(answer).Start())
+
+/// `read`, each node as a store wrote it before nodes recorded versions.
+let private versionless (read: Async<DisclosureTaintIndex>) : Async<DisclosureTaintIndex> = async {
+    let! index = read
+
+    return {
+        Nodes = index.Nodes |> Map.map (fun _ node -> { node with Versions = [] })
+    }
+}
+
+/// `w`'s delegated store, over its inner store with the index read as `reading`
+/// makes it.
+let private delegatedReading reading (w: Delegated.World) =
+    DelegatedFactStore.create
+        (IndexReadStore(w.Inner, reading))
+        w.Storage
+        (Expect.wantOk
+            (DelegateFacts.resolve
+                (Delegated.tablesFor ToolUp.Platform.Grounding.FactTableHistoryMode.Replace DelegateFact.Destination)
+                (Some Delegated.registry)
+                [ "sku-sales" ])
+            "the delegate resolves")
+        (Some Delegated.registry)
+        (fun () -> DateTime.UtcNow)
 
 let private populationCheckTests =
     let replace = ToolUp.Platform.Grounding.FactTableHistoryMode.Replace
@@ -3414,19 +3437,7 @@ let private populationCheckTests =
             let w, run = inheritingWorld replace
             run 0m |> ignore
 
-            let store =
-                DelegatedFactStore.create
-                    (DetachedIndexStore w.Inner)
-                    w.Storage
-                    (Expect.wantOk
-                        (DelegateFacts.resolve
-                            (Delegated.tablesFor replace DelegateFact.Destination)
-                            (Some Delegated.registry)
-                            [ "sku-sales" ])
-                        "the delegate resolves")
-                    (Some Delegated.registry)
-                    (fun () -> DateTime.UtcNow)
-
+            let store = delegatedReading detached w
             let gate = FactDisclosureGate.createWithTaint taintCfg store w.Events
             let indexed = ref Set.empty
 
@@ -3447,6 +3458,53 @@ let private populationCheckTests =
 
             for form, judge in bothForms do
                 Expect.equal (judgementOf (judge gate store w.Scope (revenueTop 3))) everyMemberInherits form
+        }
+
+        test "a member the index already holds is judged by the node it holds" {
+            let w, run = inheritingWorld replace
+            run 0m |> ignore
+            quoteAll w (revenueTop 3)
+            let members = Delegated.held w "revenue"
+
+            let operation, version =
+                match members |> List.map _.Method |> List.distinct with
+                | [ Computed(operation, version, _) ] -> operation, version
+                | other -> failtestf "the table's rows share one computed method, not %A" other
+
+            // A routine entitled to clear the restriction at the version the
+            // members were computed at, and at no other.
+            let clearing =
+                DisclosureTaintConfig.ofLists (taintCfg.Policies |> Map.toList |> List.map snd) [
+                    {
+                        OperationId = operation
+                        Rationale = "the table's rows are totals"
+                        AcceptingScopes = []
+                        Versions = [ version ]
+                    }
+                ]
+
+            let judgements reading =
+                let store = delegatedReading reading w :> IFactStore
+                let gate = FactDisclosureGate.createWithTaint clearing store w.Events
+
+                let byId =
+                    gate.Check(w.Scope, "reader", FactToolResult, members |> List.map _.FactId)
+                    |> Async.RunSynchronously
+
+                byId |> Map.toList |> List.map snd |> List.distinct,
+                bothForms
+                |> List.map (fun (form, judge) -> form, judgementOf (judge gate store w.Scope (revenueTop 3)))
+
+            Expect.equal
+                (judgements id)
+                ([ FactDisclosable ], [ "the id form", WholePopulation []; "the held form", WholePopulation [] ])
+                "a node that records the version is cleared at it"
+
+            Expect.equal
+                (judgements versionless)
+                ([ FactNotDisclosable "licensed" ],
+                 [ "the id form", everyMemberInherits; "the held form", everyMemberInherits ])
+                "one that records none is not, by a population check or by any other"
         }
 
         test "a population read as of an instant inherits as it does once it is quoted" {
