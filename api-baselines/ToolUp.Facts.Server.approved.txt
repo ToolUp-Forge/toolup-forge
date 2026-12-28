@@ -1995,7 +1995,6 @@ ToolUp.Facts.FactsOperatorTasks.AttributeDelegateRows : System.String (literal)
 ToolUp.Facts.FactsOperatorTasks.CompactDelegateTables : System.String (literal)
 ToolUp.Facts.FactsOperatorTasks.ReissueJobs : System.String (literal)
 ToolUp.Facts.FactsOperatorTasks.attributeDelegateRowsTask : ToolUp.Platform.Compose.StartupModes+OperatorTask { get }
-ToolUp.Facts.FactsOperatorTasks.compactDelegateTablesTask : ToolUp.Platform.Compose.StartupModes+OperatorTask { get }
 ToolUp.Facts.FactsOperatorTasks.reissueJobsTask : ToolUp.Platform.Compose.StartupModes+OperatorTask { get }
 ToolUp.Facts.FitInputRange (class)
 ToolUp.Facts.FitInputRange.IsLevels : System.Boolean { get }

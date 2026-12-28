@@ -79,9 +79,9 @@ blank reason, and a second declaration by a later `withOptions`.
 
 ## How it works
 
-**How the after-commit job is asked for.** The composition decorates the table writer. When a delegated table's commit
-has landed, the decorator asks for a compaction of the commit's scope: once when the delivery or the request the commit
-belongs to completes, and at once for a commit outside both. A history load asks as a delivery does. The commit's
+**How the after-commit job is asked for.** When a delegated table's commit has landed, the writer
+that holds it asks for a compaction of the commit's scope: once when the delivery or the request the commit belongs to
+completes, and at once for a commit outside both. A commit answered again asks again. A history load asks as a delivery does. The commit's
 result is what the writer returned, whatever happens to the ask: a refusal is logged at Warning.
 
 **How it is bounded.** A scope has one compaction job, reused, and at most one run of it pending. The ask keeps a

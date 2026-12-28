@@ -656,12 +656,14 @@ module FactsOperatorTasks =
             | Error e -> return sprintf "%s: %s\n" AttributeDelegateRows e, 1
         })
 
-    let private runCompact (sp: IServiceProvider) (args: string list) : Async<string * int> =
+    let private runCompact
+        (storage: unit -> IBlobStorage)
+        (tableIds: unit -> string list)
+        (sp: IServiceProvider)
+        (args: string list)
+        : Async<string * int> =
         overScopes CompactDelegateTables sp args (fun dryRun scopes -> async {
-            let tableIds =
-                sp.GetRequiredService<DelegatedFactStore>().Delegates |> List.map _.TableId
-
-            let! report = DelegateCompactionRun.compact (sp.GetRequiredService<IBlobStorage>()) dryRun tableIds scopes
+            let! report = DelegateCompactionRun.compact (storage ()) dryRun (tableIds ()) scopes
             return DelegateCompactionRun.render report, DelegateCompactionRun.exitCode report
         })
 
@@ -714,12 +716,16 @@ module FactsOperatorTasks =
         )
 
     /// The delegate compaction task, which `FactsComposeOptions.DelegateFacts`
-    /// composes with the tables it compacts.
-    let compactDelegateTablesTask: StartupModes.OperatorTask =
+    /// composes with the tables it compacts, held in `storage`. Both are read
+    /// when the task runs, not when it is listed.
+    let internal compactDelegateTablesTask
+        (storage: unit -> IBlobStorage)
+        (tableIds: unit -> string list)
+        : StartupModes.OperatorTask =
         StartupModes.OperatorTask(
             CompactDelegateTables,
             "copy the current ranges of every delegated table into the blocks a series read reads",
-            runCompact
+            (runCompact storage tableIds)
         )
 
 /// Composition for the fact tier's operator tasks.

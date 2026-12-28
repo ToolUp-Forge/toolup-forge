@@ -3789,6 +3789,9 @@ type internal DelegateSettleRefresh =
 /// not a failed commit — the table has moved, and the read path re-mints
 /// and retires on its own (a stale head is never served) — so the commit
 /// reports success and the refresh is retried by the next commit.
+///
+/// `committed` is told the scope of every commit this writer answers as
+/// landed, a repeated one included; it must not raise.
 type DelegateTableWriter
     internal
     (
@@ -3799,7 +3802,8 @@ type DelegateTableWriter
         registry: IMetricRegistry option,
         delegates: DelegateFact list,
         store: unit -> IFactStore option,
-        clock: unit -> DateTime
+        clock: unit -> DateTime,
+        committed: ResolvedScope -> Async<unit>
     ) =
 
     let storage = tables.Storage
@@ -5424,7 +5428,9 @@ type DelegateTableWriter
                     do! commits.Complete scopeId table run
 
                     match run.Status with
-                    | FactTableRunStatus.Committed c -> return Ok c
+                    | FactTableRunStatus.Committed c ->
+                        do! committed scope
+                        return Ok c
                     | _ -> return Error(FactTableWriteError.ofTransition refused)
                 | Error refused, _ -> return Error(FactTableWriteError.ofTransition refused)
                 | Ok _, None -> return Error(FactTableUndeclared run.TableId)
@@ -5432,7 +5438,12 @@ type DelegateTableWriter
                     if not (isDelegated table.Id) then
                         return passOn table.Id
                     else
-                        return! commit scope opened known table
+                        let! landed = commit scope opened known table
+
+                        if Result.isOk landed then
+                            do! committed scope
+
+                        return landed
         }
 
         member _.Abandon(scope: ResolvedScope, runId, reason) = async {
@@ -5637,6 +5648,31 @@ module DelegatedFactStore =
         : DelegatedFactStore =
         DelegatedFactStore(inner, DelegateTableStore storage, delegates, registry, clock)
 
+    /// `writer`, telling `committed` the scope of every delegated commit.
+    let internal writerSignalling
+        (committed: ResolvedScope -> Async<unit>)
+        (inner: IFactTableWriter option)
+        (storage: IBlobStorage)
+        (events: IEventStore)
+        (tables: IFactTableRegistry)
+        (registry: IMetricRegistry option)
+        (delegates: DelegateFact list)
+        (store: unit -> IFactStore option)
+        (clock: unit -> DateTime)
+        : IFactTableWriter =
+        DelegateTableWriter(
+            inner,
+            DelegateTableStore storage,
+            events,
+            tables,
+            registry,
+            delegates,
+            store,
+            clock,
+            committed
+        )
+        :> IFactTableWriter
+
     /// The writer holding delegated tables in `storage`, handing every other
     /// table to `inner`. `store` resolves the composed fact store at commit
     /// time for the refresh (`None` skips the refresh — the read path still
@@ -5651,5 +5687,4 @@ module DelegatedFactStore =
         (store: unit -> IFactStore option)
         (clock: unit -> DateTime)
         : IFactTableWriter =
-        DelegateTableWriter(inner, DelegateTableStore storage, events, tables, registry, delegates, store, clock)
-        :> IFactTableWriter
+        writerSignalling (fun _ -> async.Return()) inner storage events tables registry delegates store clock

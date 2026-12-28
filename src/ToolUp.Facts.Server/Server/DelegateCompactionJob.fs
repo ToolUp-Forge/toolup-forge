@@ -296,33 +296,27 @@ module DelegateCompactionJob =
     /// declared principal. What cannot be scheduled is logged at Warning.
     let internal hostedService
         (schedule: DelegateCompactionSchedule)
-        (resolve: IServiceProvider -> DeclaredPrincipal -> Async<Result<ResolvedScope, string>>)
-        (sp: IServiceProvider)
+        (resolve: DeclaredPrincipal -> Async<Result<ResolvedScope, string>>)
+        (scheduler: IJobScheduler option)
+        (storage: IBlobStorage)
+        (events: IEventStore)
+        (compact: ResolvedScope -> Async<DelegateCompactionReport>)
+        (logger: ILogger)
         : Microsoft.Extensions.Hosting.IHostedService =
         let start = async {
-            let logger = sp.GetRequiredService<ILogger>()
-
-            match ServiceComposition.tryService<IJobScheduler> sp with
+            match scheduler with
             | None ->
                 logger.Warn "[DelegateCompaction] no IJobScheduler is composed, so no delegated table is compacted"
             | Some scheduler ->
-                let store = sp.GetRequiredService<DelegatedFactStore>()
-
                 scheduler.RegisterHandler(
                     HandlerName,
-                    handler
-                        schedule
-                        (sp.GetRequiredService<IBlobStorage>())
-                        (sp.GetRequiredService<IEventStore>())
-                        store.Compact
-                        (fun () -> DateTime.UtcNow)
-                        logger
+                    handler schedule storage events compact (fun () -> DateTime.UtcNow) logger
                 )
 
                 match schedule with
                 | DelegateCompactionSchedule.OnCadence(cadence, principals) ->
                     for principal in principals do
-                        match! resolve sp principal with
+                        match! resolve principal with
                         | Error reason -> logger.Warn(sprintf "[DelegateCompaction] not scheduled: %s" reason)
                         | Ok scope ->
                             match! scheduler.Schedule(scope, cadenceRegistration scope.ScopeId cadence) with
@@ -342,19 +336,17 @@ module DelegateCompactionJob =
             member _.StopAsync _ = Threading.Tasks.Task.CompletedTask
         }
 
-    /// `inner`, asking for one compaction of the scope a table in `tableIds`
-    /// committed in: when the delivery or the request in progress completes,
-    /// else at once. The commit has landed by then and its result is `inner`'s;
-    /// a refusal on the path is logged at Warning and goes no further.
-    let internal decorate
-        (tableIds: Set<string>)
+    /// What the delegate writer calls when a delegated table has committed in a
+    /// scope: asks for one compaction of the scope, when the delivery or the
+    /// request in progress completes, else at once. The commit has landed by
+    /// then; a refusal on the path is logged at Warning and never raised.
+    let internal onCommitted
         (storage: IBlobStorage)
         (scheduler: unit -> IJobScheduler option)
         (accessor: unit -> Microsoft.AspNetCore.Http.IHttpContextAccessor option)
         (clock: unit -> DateTime)
         (logger: ILogger)
-        (inner: IFactTableWriter)
-        : IFactTableWriter =
+        : ResolvedScope -> Async<unit> =
 
         /// Fires the scope's job. A job an earlier commit scheduled is fired
         /// again: the request, not the key, is what bounds the runs.
@@ -413,23 +405,11 @@ module DelegateCompactionJob =
 
         let pendingOfUnit = CommitUnit.pendingOfUnit accessor logger flush
 
-        { new FactTableWriterDecorator(inner) with
-            override _.Commit(scope, runId) = async {
-                let! result = inner.Commit(scope, runId)
-
-                match result with
-                | Ok commit when tableIds.Contains commit.Watermark.TableId ->
-                    do!
-                        guarded
-                            scope
-                            (async {
-                                match pendingOfUnit () with
-                                | Some pending -> pending.Add(scope.ScopeId, scope)
-                                | None -> do! ask scope
-                            })
-                | _ -> ()
-
-                return result
-            }
-        }
-        :> IFactTableWriter
+        fun scope ->
+            guarded
+                scope
+                (async {
+                    match pendingOfUnit () with
+                    | Some pending -> pending.Add(scope.ScopeId, scope)
+                    | None -> do! ask scope
+                })

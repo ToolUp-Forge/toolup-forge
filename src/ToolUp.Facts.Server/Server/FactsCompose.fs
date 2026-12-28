@@ -1933,7 +1933,12 @@ module FactsCompose =
             )
             |> ignore
 
-            services.AddSingleton<StartupModes.OperatorTask>(FactsOperatorTasks.compactDelegateTablesTask)
+            services.AddSingleton<StartupModes.OperatorTask>(
+                Func<IServiceProvider, StartupModes.OperatorTask>(fun sp ->
+                    FactsOperatorTasks.compactDelegateTablesTask
+                        (fun () -> sp.GetRequiredService<IBlobStorage>())
+                        (fun () -> sp.GetRequiredService<DelegatedFactStore>().Delegates |> List.map _.TableId))
+            )
             |> ignore
 
             services.AddSingleton<DelegatedFactStore>(
@@ -1962,7 +1967,19 @@ module FactsCompose =
                 Func<IServiceProvider, IFactTableWriter>(fun sp ->
                     let delegated = sp.GetRequiredService<DelegatedFactStore>()
 
-                    DelegatedFactStore.writer
+                    let committed =
+                        match tryService<DelegateCompactionSchedule> sp with
+                        | Some DelegateCompactionSchedule.AfterCommit ->
+                            DelegateCompactionJob.onCommitted
+                                (sp.GetRequiredService<IBlobStorage>())
+                                (fun () -> tryService<IJobScheduler> sp)
+                                (fun () -> tryService<Microsoft.AspNetCore.Http.IHttpContextAccessor> sp)
+                                (fun () -> DateTime.UtcNow)
+                                (sp.GetRequiredService<ILogger>())
+                        | _ -> fun _ -> async.Return()
+
+                    DelegatedFactStore.writerSignalling
+                        committed
                         (resolveWriter |> Option.map (fun resolve -> resolve sp))
                         (sp.GetRequiredService<IBlobStorage>())
                         (sp.GetRequiredService<IEventStore>())
@@ -2009,18 +2026,23 @@ module FactsCompose =
 
     /// When the delegated tables are compacted: the declaration itself, which
     /// quiets the startup warning, and for a schedule the job, registered with
-    /// the scheduler at startup and declared protected. After a commit it is
-    /// asked for by a decoration of the writer.
+    /// the scheduler at startup and declared protected. After a commit the
+    /// delegate writer asks for it, having read the declaration.
     let private applyDelegateCompaction (schedule: DelegateCompactionSchedule) (app: ServerApp) =
         let withJob (app: ServerApp) =
             app
             |> contribute (fun services ->
                 Hosting.register
                     (JobApiHandler.declareProtected DelegateCompactionJob.HandlerName services)
-                    (BackgroundUnit.create
-                        "fact-delegate-compaction-scheduling"
-                        OnceAtStart
-                        (DelegateCompactionJob.hostedService schedule resolveDeclared))
+                    (BackgroundUnit.create "fact-delegate-compaction-scheduling" OnceAtStart (fun sp ->
+                        DelegateCompactionJob.hostedService
+                            schedule
+                            (resolveDeclared sp)
+                            (tryService<IJobScheduler> sp)
+                            (sp.GetRequiredService<IBlobStorage>())
+                            (sp.GetRequiredService<IEventStore>())
+                            (sp.GetRequiredService<DelegatedFactStore>().Compact)
+                            (sp.GetRequiredService<ILogger>())))
                 |> ignore
 
                 services)
@@ -2034,21 +2056,8 @@ module FactsCompose =
 
         match schedule with
         | DelegateCompactionSchedule.NotScheduled _ -> declared
-        | DelegateCompactionSchedule.OnCadence _ -> withJob declared
-        | DelegateCompactionSchedule.AfterCommit ->
-            withJob declared
-            |> decorateWriter "DelegateCompaction" (fun services captured ->
-                services.AddSingleton<IFactTableWriter>(
-                    Func<IServiceProvider, IFactTableWriter>(fun sp ->
-                        DelegateCompactionJob.decorate
-                            (delegatedIn app)
-                            (sp.GetRequiredService<IBlobStorage>())
-                            (fun () -> tryService<IJobScheduler> sp)
-                            (fun () -> tryService<Microsoft.AspNetCore.Http.IHttpContextAccessor> sp)
-                            (fun () -> DateTime.UtcNow)
-                            (sp.GetRequiredService<ILogger>())
-                            (captured.Resolve sp))
-                ))
+        | DelegateCompactionSchedule.OnCadence _
+        | DelegateCompactionSchedule.AfterCommit -> withJob declared
 
     // ─── Team output visibility (opt-in) ──────────────────
     //

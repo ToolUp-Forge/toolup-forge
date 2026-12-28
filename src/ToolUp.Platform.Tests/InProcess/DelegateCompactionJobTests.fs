@@ -60,6 +60,7 @@ type private QueuedScheduler() =
         |> Async.RunSynchronously
 
     member val RefuseTriggers = false with get, set
+    member val Throws = false with get, set
     member _.Handlers = List.ofSeq handlers.Keys
     member _.Jobs = [ for KeyValue(id, (scope, registration)) in jobs -> id, scope, registration ]
     member _.Queued = queued.Count
@@ -98,6 +99,9 @@ type private QueuedScheduler() =
         member _.Schedule(_: JobRegistration) = async { return Ok(Scheduled(Guid.NewGuid())) }
 
         member this.TriggerOnce(_, jobId, _) = async {
+            if this.Throws then
+                failwith "scheduler down"
+
             if this.RefuseTriggers then
                 return Error TriggerError.SchedulerStopping
             else
@@ -374,6 +378,26 @@ let private afterCommitTests =
             Expect.equal queuedMeanwhile.Value 2 "the commit the run may not have read asked for another"
         }
 
+        test "a commit answered again asks again, so a process that stopped before asking is made good" {
+            let storage = InMemoryBlobStorage() :> IBlobStorage
+            let scheduler = QueuedScheduler()
+            let c = compose storage (Some scheduler) quiet afterCommit
+            let commit = commitDay c 1
+            scheduler.Drain() |> ignore
+
+            let runId =
+                match c.Writer.Runs(c.Scope, TableId) |> Async.RunSynchronously with
+                | Ok [ run ] -> run.RunId
+                | other -> failtestf "expected one run, got %A" other
+
+            Expect.equal
+                (c.Writer.Commit(c.Scope, runId) |> Async.RunSynchronously)
+                (Ok commit)
+                "the same commit answers"
+
+            Expect.equal scheduler.Queued 1 "and a run for it"
+        }
+
         test "a run a stopped process never began is asked for again once its request lapses" {
             let storage = InMemoryBlobStorage() :> IBlobStorage
             let scope = "team-lapse"
@@ -522,18 +546,10 @@ let private failureTests =
             commitDay c 2 |> ignore
             Expect.equal scheduler.Queued 1 "the refused ask left nothing in the way"
 
-            let throwing =
-                DelegateCompactionJob.decorate
-                    (Set.singleton TableId)
-                    storage
-                    (fun () -> failwith "no container")
-                    (fun () -> None)
-                    (fun () -> DateTime.UtcNow)
-                    warnings
-                    c.Writer
-
-            Expect.equal (commitDay { c with Writer = throwing } 3).Watermark.Sequence 3L "landed"
-            Expect.exists warnings.All (_.Contains("no container")) "and the throw is logged"
+            scheduler.Drain() |> ignore
+            scheduler.Throws <- true
+            Expect.equal (commitDay c 3).Watermark.Sequence 3L "landed"
+            Expect.exists warnings.All (_.Contains("scheduler down")) "and the throw is logged"
         }
     ]
 
