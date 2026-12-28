@@ -998,7 +998,10 @@ a `FactSeriesQuery` naming `Metrics`, a list, in place of `Metric`, and its answ
 refusal.
 
 ```fsharp
-let! answer =
+open ToolUp.Facts
+
+/// Three columns over what `query` reads, in one call.
+let threeColumns (api: IFactBrowseApi) (query: FactSeriesQuery) =
     api.QuerySeriesColumns(FactSeriesColumnsQuery.ofSingle [ "units"; "revenue"; "returns" ] query)
 ```
 
