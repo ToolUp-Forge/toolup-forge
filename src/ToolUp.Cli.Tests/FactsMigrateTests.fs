@@ -92,7 +92,7 @@ let private verbTests =
                 ]
                 "dotnet run --project .")
 
-        testCase "each repair selects its own task and forwards the rest, and the two are exclusive" (fun _ ->
+        testCase "each task selector names its own task and forwards the rest, and they are exclusive" (fun _ ->
             let taskOf (args: string list) =
                 let _, invoked = FactsMigrateCommand.invocation (parsed args) "o"
                 invoked |> List.skipWhile ((<>) "--operator-task") |> List.tail
@@ -114,11 +114,20 @@ let private verbTests =
                 [ "facts-attribute-delegate-rows"; "--all-scopes" ]
                 "the attribution task"
 
+            Expect.equal
+                (taskOf [ "--compact-delegate-tables"; "--scope"; "team-a"; "--dry-run" ])
+                [ "facts-compact-delegate-tables"; "--scope"; "team-a"; "--dry-run" ]
+                "the compaction task"
+
             Expect.equal (taskOf [ "--all-scopes" ]) [ "facts-migrate"; "--all-scopes" ] "and a migration by default"
 
             Expect.isError
                 (FactsMigrateCommand.parse [ "--reissue-jobs"; "--attribute-delegate-rows"; "--all-scopes" ])
                 "two repairs at once"
+
+            Expect.isError
+                (FactsMigrateCommand.parse [ "--compact-delegate-tables"; "--reissue-jobs"; "--all-scopes" ])
+                "a repair and a compaction at once"
 
             Expect.isError (FactsMigrateCommand.parse [ "--reissue-jobs"; "--dry-run" ]) "a re-issue names its scope")
 
