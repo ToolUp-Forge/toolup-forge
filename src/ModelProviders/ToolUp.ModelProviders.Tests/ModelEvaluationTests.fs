@@ -2138,6 +2138,22 @@ let tests =
             Expect.equal comparison.MissingMetric [ hash ] "part of a family is a missing metric, never a mean"
         }
 
+        testCaseAsync "reading a run's folds leaves out one that cannot be read and returns the others in order"
+        <| async {
+            let stack = freshStack ()
+            let! holdout = seedWideVintage stack.Datasets "team-1" "holdout" 12
+            let! artifact = fitAndRegister stack "team-1" 1L holdout
+            let hash = artifact.CompositeKey.Hash
+            let! run = evaluateUnderOk stack "team-1" hash holdout threeWindowRolling
+            let! _, whole = readRunAndFolds stack "team-1" hash
+
+            let! deleted = stack.DataObjects.Delete("team-1", EvaluationFoldOutcome.id run.RunId "fold-1")
+            Expect.isOk deleted "the fold object is deleted"
+
+            let! _, remaining = readRunAndFolds stack "team-1" hash
+            Expect.equal remaining [ whole[0]; whole[2] ] "the first and the third fold, as they were"
+        }
+
         testCase "a record written BEFORE the plan fields existed deserialises to the old meaning — no migration"
         <| fun _ ->
             // The no-migration claim is only worth as much as the
