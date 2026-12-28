@@ -9602,6 +9602,7 @@ let private schemaModeLive (conn: string) =
             Sql.migration observed
             @ Sql.rowColumns observed
             @ [ Sql.citationIndex observed ]
+            @ Sql.taintAncestry observed
             @ ModelledFactSql.migration modelled do
             use cmd = ds.CreateCommand statement
             cmd.CommandTimeout <- 0
@@ -9713,7 +9714,14 @@ let private schemaModeLive (conn: string) =
                                 step "the taint index read" (fun () ->
                                     (facts :?> IDisclosureTaintIndexSource).ReadTaintIndex scope)
 
-                            ignore taint
+                            Expect.isTrue (taint.Nodes.ContainsKey fact.FactId) "it holds the fact's node"
+
+                            let! ancestry =
+                                step "the taint ancestry read" (fun () ->
+                                    (facts :?> IDisclosureTaintAncestrySource)
+                                        .ReadTaintAncestry(scope, [ fact.FactId ], []))
+
+                            Expect.equal ancestry (Some taint) "the provisioned edges answer it"
 
                             let! second =
                                 step "a second write" (fun () ->
@@ -9759,7 +9767,14 @@ let private schemaModeLive (conn: string) =
 
                             let all = steps |> Seq.collect snd |> List.ofSeq
 
-                            for table in [ observed; observed + "_taint"; modelled ] do
+                            for table in
+                                [
+                                    observed
+                                    observed + "_taint"
+                                    observed + "_taint_edge"
+                                    observed + "_taint_scope"
+                                    modelled
+                                ] do
                                 Expect.isTrue
                                     (all
                                      |> List.exists (fun s ->
@@ -9783,6 +9798,40 @@ let private schemaModeLive (conn: string) =
 
         verifyOnlyRecorded ByConnectionString
         verifyOnlyRecorded ByRenewedCredential
+
+        testCaseAsync "a role not granted the taint edges writes, and reads the whole index, as before them"
+        <| async {
+            do!
+                asRole false (fun fixture -> async {
+                    let observed, modelled = tables ()
+                    do! provision fixture observed modelled
+                    do! execute $"REVOKE INSERT ON {fixture.Schema}.{observed}_taint_edge FROM {fixture.Role}"
+                    use source = NpgsqlDataSource.Create fixture.WithPassword
+
+                    let target =
+                        usedStore
+                            source
+                            {
+                                liveOptions with
+                                    Table = observed
+                                    SchemaMode = VerifyOnly
+                            }
+                            (InMemoryEventStore.InMemoryEventStore())
+                            None
+                            (fun () -> DateTime.UtcNow)
+
+                    let scope = TestScope.resolved (newScope ())
+                    let! written = (target :> IFactStore).Assert(scope, draftFor "s1" "revenue" "h1" 10m)
+                    let fact = Expect.wantOk written "the write is stored"
+                    let! whole = (target :> IDisclosureTaintIndexSource).ReadTaintIndex scope
+                    Expect.isTrue (whole.Nodes.ContainsKey fact.FactId) "the whole index answers"
+
+                    let! ancestry =
+                        (target :> IDisclosureTaintAncestrySource).ReadTaintAncestry(scope, [ fact.FactId ], [])
+
+                    Expect.isNone ancestry "and the ancestry does not"
+                })
+        }
 
         testCaseAsync
             "verify-only refuses each store's missing table at start and at first use, by name, and changes nothing"
@@ -9989,7 +10038,14 @@ let private schemaModeLive (conn: string) =
                                 Expect.isOk listed "the modelled read answers"
                             })
 
-                        for table in [ observed; observed + "_taint"; modelled ] do
+                        for table in
+                            [
+                                observed
+                                observed + "_taint"
+                                observed + "_taint_edge"
+                                observed + "_taint_scope"
+                                modelled
+                            ] do
                             let! made = exists fixture table
                             Expect.isTrue made (sprintf "%A, %A: the store made %s" signIn value table)
                     })

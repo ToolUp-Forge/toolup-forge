@@ -65,6 +65,22 @@ that finds another filling the same scope does not wait for it. Rows written lat
 by `toolup facts migrate`, read `false` and are filled the same way, on their own. `toolup facts migrate --ids` removes
 the scope's mark in the transaction that moves its nodes.
 
+## What it costs and saves
+
+Measured on one workstation against a local PostgreSQL 17, one scope of 60,061 facts, half of them derived from one
+restricted source, three evidence inputs each:
+
+| | Before | After |
+|---|---|---|
+| A check of one fact, median of 21 | 402 ms, 169 MB allocated | 3.0 ms, 0.05 MB |
+| A check of twenty facts, median of 21 | 385 ms, 169 MB | 5.9 ms, 0.63 MB |
+| The scope's first check, which records its edges once | 893 ms | 4.9 s |
+| 60,000 facts written in batches of 5,000 | 8.7 s | 12.4 s |
+| One fact written, median of 60 | 2.7 ms | 3.0 ms |
+| Beside a fact table of 125 MB and 29 MB of nodes | | 57 MB of edges |
+
+A scope written by this release from its start pays the first check too: only a whole-index read marks a scope.
+
 ## A `VerifyOnly` deployment
 
 Without the relations the store writes and reads as it did, and names what is missing once, at first use, through
