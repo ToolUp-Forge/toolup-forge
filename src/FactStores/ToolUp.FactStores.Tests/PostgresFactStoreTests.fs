@@ -2369,7 +2369,6 @@ let private taintAncestryLive (dataSource: NpgsqlDataSource) =
                     ] [])
                     store
                     world.Events
-                :> IFactDisclosureGate
 
             let judged () =
                 JudgedPopulation.read

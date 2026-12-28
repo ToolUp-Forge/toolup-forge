@@ -228,8 +228,7 @@ type private WholeIndexStore(inner: IFactStore, source: IDisclosureTaintIndexSou
 let private decided (store: IFactStore) (scope: string) (ids: string list) = async {
     let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
 
-    let gate =
-        FactDisclosureGate.createWithTaint walkConfig store events :> IFactDisclosureGate
+    let gate = FactDisclosureGate.createWithTaint walkConfig store events
 
     let resolved = TestScope.resolved scope
     let verdicts = ResizeArray()
