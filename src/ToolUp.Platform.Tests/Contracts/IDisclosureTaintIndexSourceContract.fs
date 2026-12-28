@@ -143,18 +143,28 @@ let private walkConfig =
 let private walkFrom (index: DisclosureTaintIndex) : string -> TaintOutcome =
     DisclosureTaint.analyzeIndex walkConfig index (DisclosureTaintIndex.upstream index)
 
-/// Thirty facts over a dozen data-object versions, drawn from `seed`: a fact
-/// may take several versions, one nobody produced and one it produced itself;
-/// several facts may produce one version, and versions may go round in a
-/// circle.
-let private drawnDrafts (seed: int) : FactDraft list =
+/// Thirty facts over a dozen data-object versions, drawn from `seed`, each made
+/// from the ids written before it: a fact may take several versions, one nobody
+/// produced and one it produced itself, and may name earlier facts; several
+/// facts may produce one version, and versions may go round in a circle.
+let private drawnDrafts (seed: int) : (string list -> FactDraft) list =
     let rng = Random seed
     let version () = $"dov-{rng.Next 12}"
 
     [
         for i in 1..30 ->
-            {
-                draft "uk" $"drawn-{seed}-{i}" [ for _ in 1 .. rng.Next 4 -> version () ] (scalar (decimal i)) with
+            fun (written: string list) -> {
+                draft
+                    "uk"
+                    $"drawn-{seed}-{i}"
+                    [
+                        for _ in 1 .. rng.Next 4 do
+                            version ()
+
+                        if not written.IsEmpty && rng.Next 3 = 0 then
+                            FactInput.ofFactId written[rng.Next written.Length]
+                    ]
+                    (scalar (decimal i)) with
                     Method =
                         Computed((if rng.Next 4 = 0 then "aggregate" else "passthrough"), string (1 + rng.Next 2), "p0")
                     Value =
@@ -237,16 +247,19 @@ let private decided (store: IFactStore) (scope: string) (ids: string list) = asy
 /// The laws of `IDisclosureTaintAncestrySource`, for a harness whose source
 /// offers it.
 let ancestryTests (name: string) (harness: unit -> TaintIndexHarness) =
-    let seeded (h: TaintIndexHarness) (scope: string) (drafts: FactDraft list) = async {
+    let drawn (h: TaintIndexHarness) (scope: string) (drafts: (string list -> FactDraft) list) = async {
         let ids = ResizeArray<string>()
 
         for draft in drafts do
-            let! written = h.Store.Assert(TestScope.resolved scope, draft)
+            let! written = h.Store.Assert(TestScope.resolved scope, draft (List.ofSeq ids))
             ids.Add((ok "seed" written).FactId)
 
         let! whole = h.Source.ReadTaintIndex(TestScope.resolved scope)
         return List.ofSeq ids, whole
     }
+
+    let seeded h scope (drafts: FactDraft list) =
+        drawn h scope (drafts |> List.map (fun draft _ -> draft))
 
     testList $"{name} — IDisclosureTaintAncestrySource contract" [
 
@@ -254,7 +267,7 @@ let ancestryTests (name: string) (harness: unit -> TaintIndexHarness) =
         <| async {
             for seed in [ 1; 2; 3 ] do
                 let h = harness ()
-                let! ids, whole = seeded h h.ScopeA (drawnDrafts seed)
+                let! ids, whole = drawn h h.ScopeA (drawnDrafts seed)
                 let rng = Random seed
 
                 let sets =
@@ -282,7 +295,7 @@ let ancestryTests (name: string) (harness: unit -> TaintIndexHarness) =
         testCaseAsync "a gate decides, and audits, as one that reads the whole index"
         <| async {
             let h = harness ()
-            let! ids, _ = seeded h h.ScopeA (drawnDrafts 4)
+            let! ids, _ = drawn h h.ScopeA (drawnDrafts 4)
             let! narrow = decided h.Store h.ScopeA ids
             let! whole = decided (WholeIndexStore(h.Store, h.Source)) h.ScopeA ids
             Expect.equal narrow whole "every verdict, every figure and every audit row"

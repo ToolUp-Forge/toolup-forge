@@ -163,9 +163,9 @@ let observed =
 let modelled = ModelledFactSql.migration modelledOptions.Table
 ```
 
-Run them in that order, each on its own (three build an index `CONCURRENTLY`, which no transaction block admits), as a
+Run them in that order, each on its own (four build an index `CONCURRENTLY`, which no transaction block admits), as a
 role that may change the schema, then grant the store's role `USAGE` on the schema and `SELECT, INSERT, UPDATE, DELETE`
-on the five tables (the observed table, its `_taint`, `_taint_edge` and `_taint_scope` tables and the modelled table). These are the functions
+on the three tables (the observed table, its `_taint` table and the modelled table). These are the functions
 `AutoMigrate` itself runs, so what they provision is what `AutoMigrate` would have made, and the schema-mode tests of
 the test pack provision a schema from them and start both stores on it under `VerifyOnly`. The DDL in [Schema](#schema)
 and [Modelled facts](#modelled-facts) is a reading copy for the default table names; provision from the functions. Every
@@ -243,11 +243,11 @@ stored fact that has none. A `VerifyOnly` deployment provisions the table out of
 band; until it does, the store reports it through `Trace` and the gate lists
 the scope per check, as before.
 
-**The disclosure-taint ancestry.** `toolup_facts_taint_edge` holds what each node
-cites and produced, keyed, so a check reads only the ancestry of the facts it
-judges. `toolup_facts_taint_scope` marks a scope whose edges are complete, which
-the first whole-index read does. The DDL, the measurement and what a deployment
-without the two tables reads are in
+**The disclosure-taint ancestry.** Two indexes, `toolup_facts_prod_idx` and
+`toolup_facts_taint_prod_idx`, find the facts that produced a data-object
+version, so a check reads only the nodes upstream of the facts it judges. They
+are over expressions of the stored rows: build them from `Sql.taintAncestry`,
+not from a copy. Without them a check reads the scope's every node. See
 `docs/migrations/1778-the-gate-reads-taint-ancestry.md`.
 
 **The population index.** `toolup_facts_population_idx` covers the

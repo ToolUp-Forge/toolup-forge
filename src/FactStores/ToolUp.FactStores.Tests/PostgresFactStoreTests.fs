@@ -1945,9 +1945,26 @@ type private WithholdingGate(inner: FactDisclosureGate, withheld: string) =
             return overlay verdicts
         }
 
-/// The ancestry read over a table whose edges are missing, stale, half
-/// recorded or not provisioned. Each such state answers `None`, so the gate
-/// reads the whole index, and that read leaves the ancestry answerable.
+module Harness = ToolUp.Platform.Tests.InProcess.DelegateFactHarness
+
+/// The delegated `sku-sales` table of `storage`, over `inner`.
+let private delegatedOver (inner: IFactStore) (storage: IBlobStorage) : IFactStore =
+    DelegatedFactStore.create
+        inner
+        storage
+        (Expect.wantOk
+            (DelegateFacts.resolve
+                (Harness.tablesFor FactTableHistoryMode.Replace DelegateFact.Destination)
+                (Some Harness.registry)
+                [ "sku-sales" ])
+            "the delegate resolves")
+        (Some Harness.registry)
+        (fun () -> DateTime.UtcNow)
+
+/// The ancestry read over a schema without its indexes, over rows and nodes that
+/// other hands wrote, moved or deleted, and over text it cannot read. Each such
+/// state answers `None`, so the gate reads the whole index, or an ancestry with
+/// every producer in it.
 let private taintAncestryLive (dataSource: NpgsqlDataSource) =
     let table = TestTable + "_ancestry"
 
@@ -1975,8 +1992,7 @@ let private taintAncestryLive (dataSource: NpgsqlDataSource) =
             None
             (fun () -> DateTime.UtcNow)
 
-    let drop =
-        execute $"DROP TABLE IF EXISTS {table}, {table}_taint, {table}_taint_edge, {table}_taint_scope CASCADE"
+    let drop = execute $"DROP TABLE IF EXISTS {table}, {table}_taint CASCADE"
 
     let restricted: FactDraft = {
         draftFor "uk" "raw" "dov-in" 1m with
@@ -1986,6 +2002,27 @@ let private taintAncestryLive (dataSource: NpgsqlDataSource) =
 
     let derived = draftFor "uk" "derived" "dov-raw" 2m
     let further = draftFor "uk" "further" "dov-further" 3m
+
+    let producedIndexes = [ table + "_prod_idx"; table + "_taint_prod_idx" ]
+
+    /// The drafts written one by one, and the facts they became.
+    let writeAll (target: PostgresFactStore) (scope: string) (drafts: FactDraft list) =
+        drafts
+        |> List.map (fun draft -> async {
+            let! written = (target :> IFactStore).Assert(TestScope.resolved scope, draft)
+            return Expect.wantOk written "written"
+        })
+        |> Async.Sequential
+
+    /// A second producer of the version the first produced.
+    let second = {
+        restricted with
+            Subject = {
+                restricted.Subject with
+                    Path = [ "de" ]
+            }
+            Disclosure = Restricted "licensed-b"
+    }
 
     /// The three facts of one scope: a restricted producer, a fact derived
     /// from what it produced, and one derived from that fact by name.
@@ -2050,13 +2087,13 @@ let private taintAncestryLive (dataSource: NpgsqlDataSource) =
             do! drop
         }
 
-    testList "the taint ancestry over edges that cannot be relied on" [
+    testList "the taint ancestry over rows the store did not write as they are" [
 
-        testCaseAsync "a table an earlier release wrote answers as a fresh one, once its index has been read"
+        testCaseAsync "a table an earlier release wrote answers as a fresh one, without a whole-index read"
         <| async {
             do! drop
 
-            // The schema and the rows of the release before the edges.
+            // The schema and the rows of the release before the indexes.
             for statement in Sql.migration table @ Sql.rowColumns table do
                 do! execute statement
 
@@ -2064,66 +2101,302 @@ let private taintAncestryLive (dataSource: NpgsqlDataSource) =
             let scope = newScope ()
             let! _, _, last = seed old scope
             let! unprovisioned = ancestry old scope last
-            Expect.isNone unprovisioned "without the edges there is no ancestry to answer"
+            Expect.isNone unprovisioned "without the indexes the ancestry is not answered"
             let! wholeOld = whole old scope
             Expect.hasLength (Map.toList wholeOld.Nodes) 3 "and the whole index is read as before"
 
             let upgraded = opened AutoMigrate
-            let! unknown = count $"{table} WHERE taint_indexed IS NOT NULL"
-            Expect.equal unknown 0L "the column rewrote no row"
-            let! early = ancestry upgraded scope last
-            Expect.isNone early "the scope's edges are not recorded yet"
-
-            // A host still on the earlier shape writes on: its rows say so.
-            let! _ = (old :> IFactStore).Assert(TestScope.resolved scope, draftFor "fr" "raw" "dov-in" 9m)
-            let! foreign = count $"{table} WHERE NOT taint_indexed"
-            Expect.equal foreign 1L "a row from a writer that records no edges"
-
-            let! wholeNow = whole upgraded scope
             let! migrated = ancestry upgraded scope last
-            let! left = count $"{table} WHERE NOT taint_indexed"
-            Expect.equal left 0L "and its edges are recorded with the rest"
 
             let freshScope = newScope ()
             let! _, _, freshLast = seed upgraded freshScope
-            let! _ = whole upgraded freshScope
             let! fresh = ancestry upgraded freshScope freshLast
-
             Expect.equal freshLast last "the same facts"
             Expect.equal migrated fresh "the migrated scope and the fresh one answer the same"
 
             Expect.equal
                 migrated
-                (Some(DisclosureTaintIndex.ancestry [ last ] [] wholeNow))
+                (Some(DisclosureTaintIndex.ancestry [ last ] [] wholeOld))
                 "which is the ancestry in the whole index"
+
+            // A host still on the earlier release writes on.
+            let! late = (old :> IFactStore).Assert(TestScope.resolved scope, second)
+            let late = (Expect.wantOk late "late").FactId
+            let! after = ancestry upgraded scope last
+            Expect.isTrue ((heldIds after).Value.Contains late) "and what it wrote is found"
+
+            // Either index alone answers nothing.
+            for missing in producedIndexes do
+                do! execute $"DROP INDEX {missing}"
+                let! none = ancestry (opened VerifyOnly) scope last
+                Expect.isNone none $"without {missing}"
+                let! rebuilt = ancestry (opened AutoMigrate) scope last
+                Expect.equal rebuilt after "and the next start under auto-migrate builds it"
 
             do! drop
         }
 
-        testCaseAsync "a fill that is interrupted leaves nothing behind, and the next read starts it again"
+        testCaseAsync "the indexes hold the facts that produced a version, under it, in either encoding"
         <| async {
             do! drop
-
-            for statement in Sql.migration table @ Sql.rowColumns table do
-                do! execute statement
-
-            let scope = newScope ()
-            let! _, _, last = seed (opened VerifyOnly) scope
             let target = opened AutoMigrate
+            let scope = newScope ()
+            let odd = "a \"quoted\" \\ {\"value\":{\"kind\":\"scalar\" \u00e5"
 
-            // The fill's last statement fails, after every edge is inserted.
-            do! execute $"ALTER TABLE {table}_taint_scope ADD CONSTRAINT refuse CHECK (scope <> '{scope}')"
+            let value (name: string) (value: FactValue) = {
+                draftFor odd name "dov-in" 1m with
+                    Value = value
+            }
+
+            let named = "objects/weekly \u00e5+<b>@v14"
+            let content = "sha256:" + String('a', 64)
+
+            let producing = [
+                value "host key" (Series(HostKey named, None)), named
+                value "content" (Series(ContentAddress content, Some "at \"x\"")), content
+            ]
+
+            let others = [
+                value "scalar" (KernelFixtures.scalar 1m)
+                value "interval" (Interval(DecimalText.ofDecimal 1m, DecimalText.ofDecimal 2m))
+                value "distribution" (Distribution(Map [ odd, DecimalText.ofDecimal 1m ]))
+                value "categorical" (Categorical odd)
+                value "absent" (Absent "\"series\"")
+            ]
+
+            let! facts = writeAll target scope (List.map fst producing @ others)
+            let facts = List.ofArray facts
+
+            let keys (index: string) = async {
+                use cmd =
+                    dataSource.CreateCommand(
+                        $"SELECT format('SELECT fact_id, %%s FROM %%s WHERE %%s', pg_get_expr(i.indexprs, i.indrelid), i.indrelid::regclass, pg_get_expr(i.indpred, i.indrelid)) FROM pg_index i WHERE i.indexrelid = '{index}'::regclass"
+                    )
+
+                let! held = cmd.ExecuteScalarAsync() |> Async.AwaitTask
+                use cmd = dataSource.CreateCommand(string held)
+                use! reader = cmd.ExecuteReaderAsync() |> Async.AwaitTask
+
+                let rec loop acc = async {
+                    let! more = reader.ReadAsync() |> Async.AwaitTask
+
+                    if more then
+                        let key = if reader.IsDBNull 1 then None else Some(reader.GetString 1)
+                        return! loop ((reader.GetString 0, key) :: acc)
+                    else
+                        return Map.ofList acc
+                }
+
+                return! loop []
+            }
+
+            let expected =
+                List.zip (List.truncate 2 facts) producing
+                |> List.map (fun (fact, (_, version)) -> fact.FactId, Some version)
+                |> Map.ofList
+
+            let! ofRows = keys producedIndexes[0]
+            let! ofNodes = keys producedIndexes[1]
+            Expect.equal ofRows expected "the facts, in the specification's encoding"
+            Expect.equal ofNodes expected "and their nodes"
+
+            for fact in facts do
+                use cmd =
+                    dataSource.CreateCommand $"UPDATE {table} SET payload = @p WHERE fact_id = '{fact.FactId}'"
+
+                let saved =
+                    JsonSerializer.Serialize(
+                        {
+                            fact with
+                                Value =
+                                    match fact.Value with
+                                    | Series(address, _) -> Series(address, None)
+                                    | other -> other
+                        },
+                        FactStorageJson.options
+                    )
+
+                cmd.Parameters.AddWithValue("p", saved) |> ignore
+                let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+                ()
+
+            let! saved = keys producedIndexes[0]
+            Expect.equal saved expected "the facts, in the saved shape before it"
+            do! drop
+        }
+
+        testCaseAsync "a producer whose version cannot be told is in every answer"
+        <| async {
+            for what, change in
+                [
+                    "a payload laid out another way",
+                    fun (id: string) -> $"UPDATE {table} SET payload = (payload::jsonb)::text WHERE fact_id = '{id}'"
+                    "a payload whose version is escaped",
+                    fun id ->
+                        $"UPDATE {table} SET payload = replace(payload, 'dov-raw', E'dov\\\\u002draw') WHERE fact_id = '{id}'"
+                    "a node of two versions",
+                    fun id ->
+                        $"UPDATE {table}_taint SET node = replace(node, '\"dov-raw\"', '\"dov-raw\",\"dov-other\"') WHERE fact_id = '{id}'"
+                ] do
+                do! drop
+                let target = opened AutoMigrate
+                let scope = newScope ()
+                let! producer, _, last = seed target scope
+                do! execute (change producer)
+                // Whichever of its two rows was left alone is taken away.
+                if what.StartsWith "a node" then
+                    do! execute $"DELETE FROM {table} WHERE fact_id = '{producer}'"
+
+                    let! answered = ancestry target scope last
+                    Expect.isTrue ((heldIds answered).Value.Contains producer) what
+                else
+                    do! execute $"DELETE FROM {table}_taint WHERE fact_id = '{producer}'"
+                    let! none = ancestry target scope last
+                    Expect.isNone none $"{what}: found, and without a node"
+
+            do! drop
+        }
+
+        testCaseAsync "a producer whose row is gone and whose node is left is upstream, as in the whole index"
+        <| async {
+            do! drop
+            let target = opened AutoMigrate
+            let scope = newScope ()
+            let! producer, _, last = seed target scope
+            do! execute $"DELETE FROM {table} WHERE fact_id = '{producer}'"
             let! index = whole target scope
-            Expect.hasLength (Map.toList index.Nodes) 3 "the read that tried it answers the whole index"
-            let! edges = count $"{table}_taint_edge"
-            Expect.equal edges 0L "no edge of it is left"
-            let! none = ancestry target scope last
-            Expect.isNone none "and the ancestry is not answered"
-
-            do! execute $"ALTER TABLE {table}_taint_scope DROP CONSTRAINT refuse"
-            let! _ = whole target scope
             let! answered = ancestry target scope last
-            Expect.equal answered (Some index) "until a read completes it"
+
+            Expect.equal
+                answered
+                (Some(DisclosureTaintIndex.ancestry [ last ] [] index))
+                "the ancestry in the whole index"
+
+            Expect.isTrue ((heldIds answered).Value.Contains producer) "which holds it"
+            do! drop
+        }
+
+        testCaseAsync "versions alike for longer than a key, and one no column can hold"
+        <| async {
+            do! drop
+            let target = opened AutoMigrate
+            let scope = newScope ()
+            let long (ending: string) = String('v', 2000) + ending
+
+            let producing (path: string) (version: string) = {
+                restricted with
+                    Subject = {
+                        restricted.Subject with
+                            Path = [ path ]
+                    }
+                    Value = Series(HostKey version, None)
+            }
+
+            let! facts =
+                writeAll target scope [
+                    producing "one" (long "1")
+                    producing "two" (long "2")
+                    draftFor "uk" "citing" (long "1") 2m
+                ]
+
+            let ids = facts |> Array.map _.FactId
+            let! index = whole target scope
+            let! answered = ancestry target scope ids[2]
+            Expect.equal (heldIds answered) (Some(Set ids)) "both are in the answer"
+            let upstream = DisclosureTaintIndex.upstream answered.Value
+            Expect.equal (upstream ids[2]) [ ids[0] ] "and the walk takes the one that is cited"
+            Expect.equal (upstream ids[2]) (DisclosureTaintIndex.upstream index ids[2]) "as over the whole index"
+
+            // Text PostgreSQL cannot read out of a node: left out, or refused.
+            let cited = long "1"
+
+            for unreadable in [ @"dov\\u0000"; @"dov\\ud800" ] do
+                do!
+                    execute
+                        $"UPDATE {table}_taint SET node = replace(node, '{cited}', E'{unreadable}') WHERE fact_id = '{ids[2]}'"
+
+                let! none = ancestry target scope ids[2]
+                Expect.isNone none $"an input the walk did not meet: {unreadable}"
+
+                do!
+                    execute
+                        $"UPDATE {table}_taint SET node = replace(node, E'{unreadable}', '{cited}') WHERE fact_id = '{ids[2]}'"
+
+            do! drop
+        }
+
+        testCaseAsync "a check whose population nothing has quoted is refused for what its run was derived from"
+        <| async {
+            do! drop
+            let target = opened AutoMigrate
+            let world = Harness.delegatedWorldWith FactTableHistoryMode.Replace false
+            let source = "sha256:" + String('a', 64)
+
+            let run = async {
+                let options = FactTableRunOptions.none |> FactTableRunOptions.withInputs [ source ]
+
+                let! opened = world.Writer.OpenRun(world.Scope, "sku-sales", options = options)
+                let opened = Expect.wantOk opened "opened"
+
+                let rows = [ for i in 1..10 -> Harness.row "acme" $"sku-{i}" (decimal (90 + i)) ]
+
+                let! staged = world.Writer.WriteRows(world.Scope, opened.RunId, rows)
+                Expect.isOk staged "staged"
+                let! committed = world.Writer.Commit(world.Scope, opened.RunId)
+                Expect.isOk committed "committed"
+            }
+
+            do! run
+
+            let store = delegatedOver target world.Storage
+
+            let threshold = {
+                PopulationQuery.create (MetricRef "revenue") "products" with
+                    TopK = 3
+                    Ordering = Descending
+                    Threshold = Some(AtLeast 100m)
+            }
+
+            let gate =
+                FactDisclosureGate.createWithTaint
+                    (DisclosureTaintConfig.ofLists [
+                        {
+                            PolicyRef = "licensed"
+                            Mode = TaintPropagating
+                            PermitSurfaces = []
+                            ContributorScope = None
+                        }
+                    ] [])
+                    store
+                    world.Events
+                :> IFactDisclosureGate
+
+            let judged () =
+                JudgedPopulation.read
+                    store
+                    (fun facts -> gate.Check(world.Scope, "reader", FactToolResult, facts |> List.map _.FactId))
+                    world.Scope
+                    threshold
+
+            // Nothing in the scope produced the run's input: the threshold answers.
+            let! open' = judged ()
+            Expect.isOk open' "a population that inherits nothing"
+
+            let! producer =
+                (target :> IFactStore)
+                    .Assert(
+                        world.Scope,
+                        {
+                            restricted with
+                                Value = Series(HostKey source, None)
+                        }
+                    )
+
+            Expect.isOk producer "its input is now a restricted fact's"
+            let! refused = judged ()
+            Expect.isError refused "each member is walked through the run's inputs"
+            let! nodes = count $"{table}_taint WHERE scope = '{world.Scope.ScopeId}'"
+            Expect.equal nodes 2L "the store holds the producer and the one member that was quoted"
             do! drop
         }
 
@@ -2133,49 +2406,95 @@ let private taintAncestryLive (dataSource: NpgsqlDataSource) =
         refusesThenHeals "every node of the scope deleted" (fun scope _ ->
             execute $"DELETE FROM {table}_taint WHERE scope = '{scope}'")
 
-        refusesThenHeals "a judged fact's own edge deleted" (fun scope (_, _, last) ->
-            execute $"DELETE FROM {table}_taint_edge WHERE scope = '{scope}' AND fact_id = '{last}'")
+        refusesThenHeals "a fact's node between them deleted" (fun scope (_, middle, _) ->
+            execute $"DELETE FROM {table}_taint WHERE scope = '{scope}' AND fact_id = '{middle}'")
 
-        refusesThenHeals "an edge further up deleted" (fun scope (_, middle, _) ->
-            execute $"DELETE FROM {table}_taint_edge WHERE scope = '{scope}' AND fact_id = '{middle}'")
-
-        refusesThenHeals "the scope's mark missing" (fun scope _ ->
-            execute $"DELETE FROM {table}_taint_scope WHERE scope = '{scope}'")
-
-        testCaseAsync "a producer an old writer added is in the ancestry once healed"
+        testCaseAsync "nodes deleted while a whole-index read is under way hide no producer from a later check"
         <| async {
             do! drop
             let target = opened AutoMigrate
             let scope = newScope ()
-            let! _, _, last = seed target scope
-            let! _ = whole target scope
+            let! written = (target :> IFactStore).Assert(TestScope.resolved scope, restricted)
+            let producer = (Expect.wantOk written "producer").FactId
 
-            let second = {
-                restricted with
-                    Subject = {
-                        restricted.Subject with
-                            Path = [ "de" ]
-                    }
-                    Disclosure = Restricted "licensed-b"
+            // The scope's lock is held as a long write holds it, so a read that
+            // takes it waits here, after it has looked for facts with no node.
+            use! holder = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+
+            let hold (sql: string) = async {
+                use cmd = new NpgsqlCommand(sql, holder)
+                cmd.Parameters.AddWithValue("scope", scope) |> ignore
+                let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+                ()
             }
 
-            let! late = (target :> IFactStore).Assert(TestScope.resolved scope, second)
-            let late = (Expect.wantOk late "late").FactId
+            do! hold "SELECT pg_advisory_lock(888, hashtext(@scope))"
+            let reading = whole target scope |> Async.StartAsTask
 
-            // As the earlier release leaves it, the row and its node; then as a
-            // bulk copy does, the row alone.
-            for left in [ [ "_taint_edge" ]; [ "_taint_edge"; "_taint" ] ] do
-                for relation in left do
-                    do! execute $"DELETE FROM {table}{relation} WHERE fact_id = '{late}'"
+            let waiting () = async {
+                let! n = count "pg_locks WHERE locktype = 'advisory' AND classid = 888 AND NOT granted"
+                return n > 0L
+            }
 
-                do! execute $"UPDATE {table} SET taint_indexed = false WHERE fact_id = '{late}'"
+            let mutable tries = 0
+            let mutable stop = false
 
-                let! none = ancestry target scope last
-                Expect.isNone none "its edge is not there to be walked"
-                let! _ = whole target scope
-                let! answered = ancestry target scope last
-                Expect.isTrue ((heldIds answered).Value.Contains late) "and then it is"
+            while not stop do
+                let! blocked = waiting ()
+                tries <- tries + 1
+                stop <- reading.IsCompleted || blocked || tries > 200
 
+                if not stop then
+                    do! Async.Sleep 25
+
+            do! execute $"DELETE FROM {table}_taint WHERE scope = '{scope}'"
+            do! hold "SELECT pg_advisory_unlock(888, hashtext(@scope))"
+            let! _ = reading |> Async.AwaitTask
+
+            let! written = (target :> IFactStore).Assert(TestScope.resolved scope, derived)
+            let citing = (Expect.wantOk written "citing").FactId
+            let! answered = ancestry target scope citing
+
+            match answered with
+            | Some index -> Expect.isTrue (index.Nodes.ContainsKey producer) "an answer holds the producer"
+            | None -> ()
+
+            let! _ = whole target scope
+            let! healed = ancestry target scope citing
+            Expect.equal (heldIds healed) (Some(Set [ producer; citing ])) "and after a whole-index read it is answered"
+            do! drop
+        }
+
+        testCaseAsync "a producer copied in by SQL with every column is not hidden from a check of what cites it"
+        <| async {
+            do! drop
+            let target = opened AutoMigrate
+            let from, into = newScope (), newScope ()
+            let! written = (target :> IFactStore).Assert(TestScope.resolved from, restricted)
+            let producer = (Expect.wantOk written "producer").FactId
+            let! _ = whole target from
+
+            let! written = (target :> IFactStore).Assert(TestScope.resolved into, derived)
+            let citing = (Expect.wantOk written "citing").FactId
+            let! _ = whole target into
+            let! before = ancestry target into citing
+            Expect.equal (heldIds before) (Some(Set [ citing ])) "nothing produced it yet"
+
+            // A copy that names no column, and leaves the taint tables alone.
+            do! execute $"CREATE TABLE {table}_copy AS SELECT * FROM {table} WHERE scope = '{from}'"
+            do! execute $"UPDATE {table}_copy SET scope = '{into}'"
+            do! execute $"INSERT INTO {table} SELECT * FROM {table}_copy"
+            do! execute $"DROP TABLE {table}_copy"
+
+            let! answered = ancestry target into citing
+
+            match answered with
+            | Some index -> Expect.isTrue (index.Nodes.ContainsKey producer) "an answer holds the producer"
+            | None -> ()
+
+            let! _ = whole target into
+            let! healed = ancestry target into citing
+            Expect.equal (heldIds healed) (Some(Set [ producer; citing ])) "and after a whole-index read it is answered"
             do! drop
         }
 
@@ -2200,7 +2519,7 @@ let private taintAncestryLive (dataSource: NpgsqlDataSource) =
             let! _, _, last = seed target scope
             let! _ = whole target scope
             do! execute $"ANALYZE {table}"
-            do! execute $"ANALYZE {table}_taint_edge"
+            do! execute $"ANALYZE {table}_taint"
 
             // The statement as the store issues it, from its list.
             let walk = Sql.scopeBoundStatements table |> List.find _.Contains("WITH RECURSIVE")
@@ -2208,7 +2527,7 @@ let private taintAncestryLive (dataSource: NpgsqlDataSource) =
             let explained () =
                 explainBound dataSource scope walk (fun cmd ->
                     cmd.Parameters.AddWithValue("ids", [| last; "nobody-holds" |]) |> ignore
-                    cmd.Parameters.AddWithValue("keys", Array.empty<byte[]>) |> ignore)
+                    cmd.Parameters.AddWithValue("versions", [| "dov-nobody" |]) |> ignore)
 
             do! unrelated 51 8000
             let! many = explained ()
@@ -2217,8 +2536,10 @@ let private taintAncestryLive (dataSource: NpgsqlDataSource) =
                 planFigures "taint ancestry, 8,003 facts" many
 
             Expect.isFalse sequential "no sequential scan"
-            Expect.contains indexes (table + "_taint_prod_idx") "a producer is found by what it produced"
-            Expect.contains indexes (table + "_unindexed_idx") "and a row without its edges by its flag"
+
+            for index in producedIndexes do
+                Expect.contains indexes index "a producer is found by what it produced"
+
             Expect.isLessThanOrEqual rows 40L "a few index rows for each of the four facts reached"
             Expect.isLessThanOrEqual pages 200L "and a few pages"
             do! drop
@@ -2306,15 +2627,7 @@ let private liveTests (conn: string) =
 
     // An empty fact table, whose statistics are what a case gathers.
     let freshTable (table: string) = async {
-        do!
-            execute (
-                sprintf
-                    "DROP TABLE IF EXISTS %s, %s_taint, %s_taint_edge, %s_taint_scope CASCADE"
-                    table
-                    table
-                    table
-                    table
-            )
+        do! execute (sprintf "DROP TABLE IF EXISTS %s, %s_taint CASCADE" table table)
 
         use _ =
             usedStore dataSource { liveOptions with Table = table } (events ()) None (fun () -> DateTime.UtcNow)
@@ -2544,20 +2857,7 @@ let private liveTests (conn: string) =
             [
                 "PostgresFactStore", (fun (target: PostgresFactStore) -> target :> IFactStore)
                 "DelegatedFactStore over PostgresFactStore",
-                (fun target ->
-                    DelegatedFactStore.create
-                        target
-                        (InMemoryBlobStorage.InMemoryBlobStorage())
-                        (Expect.wantOk
-                            (DelegateFacts.resolve
-                                (ToolUp.Platform.Tests.InProcess.DelegateFactHarness.tablesFor
-                                    FactTableHistoryMode.Replace
-                                    DelegateFact.Destination)
-                                (Some ToolUp.Platform.Tests.InProcess.DelegateFactHarness.registry)
-                                [ "sku-sales" ])
-                            "the delegate resolves")
-                        (Some ToolUp.Platform.Tests.InProcess.DelegateFactHarness.registry)
-                        (fun () -> DateTime.UtcNow))
+                (fun target -> delegatedOver target (InMemoryBlobStorage.InMemoryBlobStorage()))
             ] do
             IDisclosureTaintIndexSourceContract.ancestryTests name (fun () ->
                 let composed = compose (store None (fun () -> DateTime.UtcNow))
@@ -2570,8 +2870,7 @@ let private liveTests (conn: string) =
                     Rebuilds = None
                 })
 
-        // What the ancestry read says of edges that are missing, stale or not
-        // yet recorded.
+        // The ancestry read over rows and nodes other hands wrote or removed.
         taintAncestryLive dataSource
 
         // One seeded fact base, every query shape, value for value.
@@ -4094,15 +4393,7 @@ let private liveTests (conn: string) =
                     20_000L
                     "the check is not a comparison of every fact with every taint node of the scope"
 
-                do!
-                    execute (
-                        sprintf
-                            "DROP TABLE IF EXISTS %s, %s_taint, %s_taint_edge, %s_taint_scope CASCADE"
-                            table
-                            table
-                            table
-                            table
-                    )
+                do! execute (sprintf "DROP TABLE IF EXISTS %s, %s_taint CASCADE" table table)
             }
 
             testCaseAsync
@@ -8393,38 +8684,25 @@ let private taintRekeyLive (conn: string) =
             Expect.equal (inheritedAt read derivedNow) [ RekeyPolicy ] "a gated check still carries the restriction"
         }
 
-        testCaseAsync "the ancestry follows the move, and edges an earlier release left behind it are not walked"
+        testCaseAsync "the ancestry follows the move"
         <| async {
-            for markLeft in [ false; true ] do
-                let! target, scope, at = seed ()
-                let! _ = (target :> IDisclosureTaintIndexSource).ReadTaintIndex(TestScope.resolved scope)
-                let! report = FactStoreMigration.migrateIds target scope false
-                migrated report |> ignore
+            let! target, scope, at = seed ()
+            let! report = FactStoreMigration.migrateIds target scope false
+            migrated report |> ignore
+            let derivedNow = Fact.computeFor at.Derived
 
-                // An earlier release moves the nodes and knows of no mark.
-                if markLeft then
-                    do!
-                        run (sprintf "INSERT INTO %s_taint_scope (scope) VALUES (@scope)" TestTable) [
-                            "scope", box scope
-                        ]
+            let! moved =
+                (target :> IDisclosureTaintAncestrySource)
+                    .ReadTaintAncestry(TestScope.resolved scope, [ derivedNow ], [])
 
-                let derivedNow = Fact.computeFor at.Derived
+            let! whole = (target :> IDisclosureTaintIndexSource).ReadTaintIndex(TestScope.resolved scope)
 
-                let ancestry () =
-                    (target :> IDisclosureTaintAncestrySource)
-                        .ReadTaintAncestry(TestScope.resolved scope, [ derivedNow ], [])
+            Expect.equal
+                moved
+                (Some(DisclosureTaintIndex.ancestry [ derivedNow ] [] whole))
+                "the ancestry of the ids it moved to"
 
-                let! moved = ancestry ()
-                Expect.isNone moved "the edges are of the ids before the move"
-                let! whole = (target :> IDisclosureTaintIndexSource).ReadTaintIndex(TestScope.resolved scope)
-                let! after = ancestry ()
-
-                Expect.equal
-                    after
-                    (Some(DisclosureTaintIndex.ancestry [ derivedNow ] [] whole))
-                    "and then of the ids it moved to"
-
-                Expect.equal (inheritedAt after.Value derivedNow) [ RekeyPolicy ] "which carry the restriction"
+            Expect.equal (inheritedAt moved.Value derivedNow) [ RekeyPolicy ] "which carry the restriction"
         }
 
         testCaseAsync "a dry run moves no node, and a second run changes nothing"
@@ -9721,7 +9999,7 @@ let private schemaModeLive (conn: string) =
                                     (facts :?> IDisclosureTaintAncestrySource)
                                         .ReadTaintAncestry(scope, [ fact.FactId ], []))
 
-                            Expect.equal ancestry (Some taint) "the provisioned edges answer it"
+                            Expect.equal ancestry (Some taint) "the provisioned indexes answer it"
 
                             let! second =
                                 step "a second write" (fun () ->
@@ -9767,14 +10045,7 @@ let private schemaModeLive (conn: string) =
 
                             let all = steps |> Seq.collect snd |> List.ofSeq
 
-                            for table in
-                                [
-                                    observed
-                                    observed + "_taint"
-                                    observed + "_taint_edge"
-                                    observed + "_taint_scope"
-                                    modelled
-                                ] do
+                            for table in [ observed; observed + "_taint"; modelled ] do
                                 Expect.isTrue
                                     (all
                                      |> List.exists (fun s ->
@@ -9798,40 +10069,6 @@ let private schemaModeLive (conn: string) =
 
         verifyOnlyRecorded ByConnectionString
         verifyOnlyRecorded ByRenewedCredential
-
-        testCaseAsync "a role not granted the taint edges writes, and reads the whole index, as before them"
-        <| async {
-            do!
-                asRole false (fun fixture -> async {
-                    let observed, modelled = tables ()
-                    do! provision fixture observed modelled
-                    do! execute $"REVOKE INSERT ON {fixture.Schema}.{observed}_taint_edge FROM {fixture.Role}"
-                    use source = NpgsqlDataSource.Create fixture.WithPassword
-
-                    let target =
-                        usedStore
-                            source
-                            {
-                                liveOptions with
-                                    Table = observed
-                                    SchemaMode = VerifyOnly
-                            }
-                            (InMemoryEventStore.InMemoryEventStore())
-                            None
-                            (fun () -> DateTime.UtcNow)
-
-                    let scope = TestScope.resolved (newScope ())
-                    let! written = (target :> IFactStore).Assert(scope, draftFor "s1" "revenue" "h1" 10m)
-                    let fact = Expect.wantOk written "the write is stored"
-                    let! whole = (target :> IDisclosureTaintIndexSource).ReadTaintIndex scope
-                    Expect.isTrue (whole.Nodes.ContainsKey fact.FactId) "the whole index answers"
-
-                    let! ancestry =
-                        (target :> IDisclosureTaintAncestrySource).ReadTaintAncestry(scope, [ fact.FactId ], [])
-
-                    Expect.isNone ancestry "and the ancestry does not"
-                })
-        }
 
         testCaseAsync
             "verify-only refuses each store's missing table at start and at first use, by name, and changes nothing"
@@ -10038,14 +10275,7 @@ let private schemaModeLive (conn: string) =
                                 Expect.isOk listed "the modelled read answers"
                             })
 
-                        for table in
-                            [
-                                observed
-                                observed + "_taint"
-                                observed + "_taint_edge"
-                                observed + "_taint_scope"
-                                modelled
-                            ] do
+                        for table in [ observed; observed + "_taint"; modelled ] do
                             let! made = exists fixture table
                             Expect.isTrue made (sprintf "%A, %A: the store made %s" signIn value table)
                     })

@@ -1834,7 +1834,7 @@ How each store keeps it, read through `IDisclosureTaintIndexSource`:
 | Store | Kept as | A check reads | Rebuild |
 |---|---|---|---|
 | `BlobFactStore` | one blob per scope, `_disclosuretaint/index.json`, written under its ETag where the storage offers one | the `_facts/` listing and the index blob; a listed fact the index lacks is read and recorded, a node of a fact no longer listed dropped | a scope with no index blob: built from its facts once, written, counted (`TaintIndexRebuilds`) and logged |
-| `PostgresFactStore` | the `<table>_taint` table, one row per fact, inserted in the fact's own transaction, and its edges in `<table>_taint_edge` | the ancestry of what it judges (below); where that cannot be answered, the facts with no node (an anti-join, empty once current), then the scope's nodes | stored facts with no node (every fact on the first read after the upgrade, or rows a bulk path wrote) recorded in one transaction, logged through `Trace` |
+| `PostgresFactStore` | the `<table>_taint` table, one row per fact, inserted in the fact's own transaction | the ancestry of what it judges (below); where that cannot be answered, the facts with no node (an anti-join, empty once current), then the scope's nodes | stored facts with no node (every fact on the first read after the upgrade, or rows a bulk path wrote) recorded in one transaction, logged through `Trace` |
 
 A schema provisioned without `<table>_taint` (`VerifyOnly`) and any store that
 does not offer the index are listed per check, as before. The contract pack
@@ -1853,8 +1853,11 @@ derived from nothing, and be disclosed. `PostgresFactStore` offers it, and
 `DelegatedFactStore` offers what the store beneath it answers; `BlobFactStore`
 does not, since its index is one blob. The contract's first law is that **for any
 set of ids, the walk over the ancestry is the walk over the whole index**, and the
-gate's taint packs run over both reads. How PostgreSQL records it, and what a
-`VerifyOnly` deployment provisions, is on the
+gate's taint packs run over both reads. PostgreSQL finds a fact's producers by an
+index over the stored rows themselves, so a row a bulk path wrote is found like any
+other, and one without a node sends the check to the whole index, which records it. A
+check whose ancestry is most of a large scope takes longer than the whole-index read
+would. The indexes, the measurement and what a `VerifyOnly` deployment builds are on the
 [migration page](../migrations/1778-the-gate-reads-taint-ancestry.md).
 
 ### The gate judges facts the caller already holds (Phase 1125)

@@ -1,10 +1,10 @@
 # Migration — Phase 1778: the disclosure gate reads only the taint ancestry of what it judges
 
 **Status:** additive. No signature or record changes. One interface and one function are added to `ToolUp.Facts.Core`,
-and `PostgresFactStore` gains two tables, a column and a partial index beside its fact table.
+and `PostgresFactStore` gains two indexes. No table, column or stored row changes.
 
 **Affected:** a deployment that composes a taint-walking disclosure policy over `PostgresFactStore`. Under `AutoMigrate`
-there is nothing to do. Under `VerifyOnly`, provision the relations below to get the faster check. A host that supplies
+there is nothing to do. Under `VerifyOnly`, build the two indexes below to get the faster check. A host that supplies
 its own fact store may offer the new read; one that does not is read as before.
 
 ## What changes
@@ -36,34 +36,39 @@ type IDisclosureTaintAncestrySource =
 does not, or answers `None`. A failure is raised as before and judges nothing. The capability inherits the whole-index
 read, so a store that offers the one always offers the other.
 
-## What PostgreSQL holds
+## How PostgreSQL answers
 
-| Relation | Holds |
-|---|---|
-| `<table>_taint_edge` | a row for each input of each node, and for each data-object version a node produced |
-| `<table>_taint_scope` | the scopes whose edges are complete for every fact stored before the column below existed |
-| `<table>.taint_indexed` | `true` where the writer recorded the fact's node and edges with it, `false` where the writer knew nothing of them, null for a fact stored before the column |
-| `<table>_unindexed_idx` | a partial index of the `false` rows, which is empty while every writer records edges |
+The read is one statement, so one snapshot. From a fact it goes to the inputs in the fact's node (`<table>_taint`), and
+from an input to the fact it names and to the facts that produced it. Each step is a probe by key.
 
-An input and a produced version are matched by the SHA-256 of their text, which bounds the key whatever its length. Two
-texts that met on one digest would add a node to an answer, never remove one.
+A producer is found through two indexes, each over an expression of the row itself:
 
-**The read is one statement, so one snapshot.** It walks upwards from the ids asked for: from a fact to the facts its
-inputs name, and to the facts that produced them. Each step probes an index by key. It answers `None`, and the check
-reads the whole index, when:
+| Index | Over | Finds |
+|---|---|---|
+| `<table>_prod_idx` | the fact table | the facts whose stored payload is a series of that version |
+| `<table>_taint_prod_idx` | `<table>_taint` | the nodes that record that version as produced, whose fact's row may be gone |
 
-- the scope is not marked complete, or holds a row whose `taint_indexed` is `false`;
-- a fact it reaches is stored, or has an edge, and has no node;
-- a node's recorded inputs are not the inputs in the node.
+**There is no separate record of who produced what, so there is none to be missing or stale.** PostgreSQL keeps an index
+for every row, whoever wrote it: this release, an earlier one, `toolup facts migrate`, or an operator's own `INSERT` or
+`COPY`, whatever columns it names. Nothing is filled in after an upgrade, and the first check of a scope is as short as
+the next.
 
-In the last two cases the scope's mark is removed as well, so its edges are rebuilt.
+- **A row whose version cannot be told is in every answer.** The expressions recognise the two encodings the store has
+  written, from the first character. A payload laid out another way, or a version holding a quote, a backslash or a
+  control character, is taken as a producer of whatever is asked for. That costs time in a scope that holds many such rows
+  and hides nothing.
+- **Versions are compared by their first 500 characters**, which bounds the key. Two alike that far add a fact to an
+  answer; the walk then compares them whole.
+- **The answer is `None`, and the check reads the whole index**, when a fact it reaches is stored and has no node, or when
+  one of the nodes holds an input the statement did not meet. The whole-index read records every missing node, as before.
+  `None` is also the answer while either index is missing or invalid.
 
-**Filling the edges.** The first whole-index read of a scope records them from its nodes, in one transaction that ends
-by marking the scope. There is no separate job. Until that transaction commits, checks read the whole index as before,
-so an interrupted migration leaves a slower check and never a wrong one, and the next read starts the fill again. A read
-that finds another filling the same scope does not wait for it. Rows written later by an earlier release, or copied in
-by `toolup facts migrate`, read `false` and are filled the same way, on their own. `toolup facts migrate --ids` removes
-the scope's mark in the transaction that moves its nodes.
+So nodes may be deleted to have them recorded again, as
+[the page on routine versions](1537-routine-version-narrowing.md) says to, while hosts run.
+
+**What the check rests on.** The ancestry is that of the whole index: no figure the whole index refuses is admitted
+through it. Both trust a node that is there. `<table>_taint` is the store's own: a node edited by hand is believed by
+either read.
 
 ## What it costs and saves
 
@@ -72,37 +77,26 @@ restricted source, three evidence inputs each:
 
 | | Before | After |
 |---|---|---|
-| A check of one fact, median of 21 | 402 ms, 169 MB allocated | 3.0 ms, 0.05 MB |
-| A check of twenty facts, median of 21 | 385 ms, 169 MB | 5.9 ms, 0.63 MB |
-| The scope's first check, which records its edges once | 893 ms | 4.9 s |
-| 60,000 facts written in batches of 5,000 | 8.7 s | 12.4 s |
-| One fact written, median of 60 | 2.7 ms | 3.0 ms |
-| Beside a fact table of 125 MB and 29 MB of nodes | | 57 MB of edges |
+| A check of one fact, median of 21 | 268 ms, 169 MB allocated | 4.2 ms, 0.08 MB |
+| A check of twenty facts, median of 21 | 271 ms, 169 MB | 7.9 ms, 0.64 MB |
+| The first check of a scope | 749 ms | 54 ms |
+| 60,000 facts written in batches of 5,000, two runs | 5.0 and 5.1 s | 5.1 and 6.0 s |
+| One fact written, median of 60, two runs | 1.1 and 1.1 ms | 1.3 and 1.1 ms |
 
-A scope written by this release from its start pays the first check too: only a whole-index read marks a scope.
+**A check whose ancestry is the whole scope is slower than it was**: over 60,000 facts that all lie upstream of the one
+judged, 1.36 s and 418 MB against 0.42 s and 269 MB. The walk probes by key for every fact, where the whole-index read
+scans once. The read pays while the ancestry is a small part of its scope.
+
+The first start under `AutoMigrate` builds both indexes, which took 1.1 s on that table. Writes continue meanwhile.
 
 ## A `VerifyOnly` deployment
 
-Without the relations the store writes and reads as it did, and names what is missing once, at first use, through
-`Trace`. To provision them, run the statements `Sql.migration` and `Sql.taintAncestry` give for the fact table, and
-grant the application's role `SELECT, INSERT, DELETE` on the two new tables:
-
-```sql
-CREATE TABLE IF NOT EXISTS toolup_facts_taint_edge (
-    scope text NOT NULL, fact_id text NOT NULL, produces boolean NOT NULL, key bytea NOT NULL, named text NULL,
-    PRIMARY KEY (scope, fact_id, produces, key));
-CREATE INDEX IF NOT EXISTS toolup_facts_taint_prod_idx
-    ON toolup_facts_taint_edge (scope, key, fact_id) WHERE produces;
-CREATE TABLE IF NOT EXISTS toolup_facts_taint_scope (scope text NOT NULL PRIMARY KEY);
-ALTER TABLE toolup_facts ADD COLUMN IF NOT EXISTS taint_indexed boolean NULL, ALTER COLUMN taint_indexed SET DEFAULT false;
-CREATE INDEX CONCURRENTLY IF NOT EXISTS toolup_facts_unindexed_idx ON toolup_facts (scope) WHERE NOT taint_indexed;
-```
-
-The `ALTER TABLE` rewrites no row. Give the column its default in the same statement, as here: the store ignores the
-column without it, because rows from a writer that does not know the column would then read as already covered.
+Without the indexes the store writes and reads as it did, and names what is missing once, at first use, through `Trace`.
+To build them, run the two statements `Sql.taintAncestry` gives for the fact table, after `Sql.migration`, each on its
+own and outside a transaction block. Take them from the function and not from a copy: a check uses an index only when its
+expression is the one the store asks with. The application's role needs no new grant. Restart the hosts afterwards.
 
 ## Rolling back, and running two releases at once
 
-An earlier release ignores all of it. The rows it writes read `false`, and the next whole-index read by this release
-fills their edges. To remove the relations, stop every host on this release first: a running one found them at its first
-use and writes to them. Then drop the two tables, the column and its index.
+An earlier release ignores the indexes, and PostgreSQL keeps them for the rows it writes. Drop them at any time once no
+host of this release runs; a running host that loses one answers the same, more slowly, until it is restarted.
