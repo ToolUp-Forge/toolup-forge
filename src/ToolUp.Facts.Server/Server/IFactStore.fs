@@ -535,6 +535,168 @@ type IFactBucketClassRead =
         scope: ResolvedScope * query: FactQuery * metrics: MetricRef list * grouping: FactBucketGrouping ->
             Async<FactBucketClassGroup list option>
 
+/// A population read to be judged rather than shown.
+type internal PopulationToJudge = {
+    /// What `IFactStore.QueryPopulation` answers for the same query.
+    Result: PopulationResult
+    /// Runs a judgement of the result's members. While it runs, and to it
+    /// alone, the store resolves each member, by its id and in the
+    /// disclosure-taint index, as though the read had quoted it.
+    Judging:
+        Async<Map<string, VectorKnowledgeTypes.FactDisclosureVerdict>>
+            -> Async<Map<string, VectorKnowledgeTypes.FactDisclosureVerdict>>
+}
+
+/// The population read a disclosure check makes. A store whose
+/// `QueryPopulation` records the members it answers with offers it, so that
+/// judging a population leaves the store as it was; a decorator forwards it to
+/// the store it decorates. A gate that resolves ids in some store other than
+/// the one read finds no fact for a member nothing has quoted, and withholds it.
+type internal IFactPopulationCheckRead =
+    /// `query`'s answer with nothing written for it, or the `Error`
+    /// `QueryPopulation` would give.
+    abstract ReadToJudge:
+        scope: ResolvedScope * query: PopulationQuery -> Async<Result<PopulationToJudge, FactStoreError>>
+
+/// Reading a population to judge it through any store.
+module internal FactPopulationCheckRead =
+
+    /// `store`'s own read where it offers one; its `QueryPopulation` where it
+    /// does not, which writes nothing in a store that records nothing.
+    let over (store: IFactStore) (scope: ResolvedScope) (query: PopulationQuery) =
+        match store with
+        | :? IFactPopulationCheckRead as reads -> reads.ReadToJudge(scope, query)
+        | _ -> async {
+            let! answered = store.QueryPopulation(scope, query)
+            return answered |> Result.map (fun result -> { Result = result; Judging = id })
+          }
+
+/// Building a decorator of an `IFactStore` that hides none of what the store
+/// offers beside it.
+///
+/// A caller asks a store for an optional read by type test, so a wrapper has to
+/// BE the reads its store offers and no others: one that implements a read its
+/// store lacks claims it, and one that implements none sends every caller down
+/// the slow path. Which reads those are is known only when the wrapper is
+/// built, and a class for each combination doubles with every read added, so
+/// the class is derived when it is first needed: the decorator, with each
+/// offered read implemented as a direct call to the store it wraps.
+module internal FactStoreDecorator =
+
+    open System.Reflection
+    open System.Reflection.Emit
+
+    /// The reads passed through: each reads only, so a decorator that acts on
+    /// writes has nothing to do in one. A read left out is hidden by every
+    /// decorator built here.
+    let private passedThrough: Type list = [
+        typeof<IFactSeriesRowRead>
+        typeof<IFactSliceRowRead>
+        typeof<IFactBucketRowRead>
+        typeof<IFactBucketClassRead>
+        typeof<IDisclosureTaintIndexSource>
+    ]
+
+    let private derivedTypes =
+        Collections.Generic.Dictionary<Type * Type list, Type>(HashIdentity.Structural)
+
+    let private derivedModule =
+        lazy
+            (AssemblyBuilder
+                .DefineDynamicAssembly(AssemblyName "ToolUp.Facts.Decorators", AssemblyBuilderAccess.Run)
+                .DefineDynamicModule
+                "Decorators")
+
+    let private parameterTypes (m: MethodBase) =
+        m.GetParameters() |> Array.map _.ParameterType
+
+    /// `decorator` with each of `reads` answered by the store its constructor
+    /// takes first.
+    let private derive (decorator: Type) (reads: Type list) : Type =
+        let derived =
+            derivedModule.Value.DefineType(
+                sprintf "%s_%d" decorator.Name derivedTypes.Count,
+                TypeAttributes.Public ||| TypeAttributes.Sealed,
+                decorator
+            )
+
+        let inner =
+            derived.DefineField("inner", typeof<IFactStore>, FieldAttributes.Private ||| FieldAttributes.InitOnly)
+
+        let loadArguments (il: ILGenerator) (parameters: Type array) =
+            for i in 1 .. parameters.Length do
+                il.Emit(OpCodes.Ldarg, int16 i)
+
+        for ctor in decorator.GetConstructors() do
+            let parameters = parameterTypes ctor
+
+            let il =
+                derived
+                    .DefineConstructor(MethodAttributes.Public, CallingConventions.Standard, parameters)
+                    .GetILGenerator()
+
+            il.Emit OpCodes.Ldarg_0
+            loadArguments il parameters
+            il.Emit(OpCodes.Call, ctor)
+            il.Emit OpCodes.Ldarg_0
+            il.Emit OpCodes.Ldarg_1
+            il.Emit(OpCodes.Stfld, inner)
+            il.Emit OpCodes.Ret
+
+        for read in reads do
+            derived.AddInterfaceImplementation read
+
+            for question in read.GetMethods() do
+                let parameters = parameterTypes question
+
+                let answer =
+                    derived.DefineMethod(
+                        read.FullName + "." + question.Name,
+                        MethodAttributes.Private
+                        ||| MethodAttributes.Virtual
+                        ||| MethodAttributes.Final
+                        ||| MethodAttributes.HideBySig
+                        ||| MethodAttributes.NewSlot,
+                        question.ReturnType,
+                        parameters
+                    )
+
+                let il = answer.GetILGenerator()
+                il.Emit OpCodes.Ldarg_0
+                il.Emit(OpCodes.Ldfld, inner)
+                il.Emit(OpCodes.Castclass, read)
+                loadArguments il parameters
+                il.Emit(OpCodes.Callvirt, question)
+                il.Emit OpCodes.Ret
+                derived.DefineMethodOverride(answer, question)
+
+        derived.CreateType()
+
+    /// The decorator `decorator` over `inner`, offering exactly those of the
+    /// passed-through reads that `inner` offers. `decorator` is a public class
+    /// whose constructor takes the store it decorates first and then
+    /// `arguments`. Where the runtime cannot generate code the decorator is
+    /// built as it is declared, and its callers read the slower way.
+    let build (decorator: Type) (inner: IFactStore) (arguments: obj list) : IFactStore =
+        let offered = passedThrough |> List.filter _.IsInstanceOfType(inner)
+
+        let built =
+            if
+                List.isEmpty offered
+                || not Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported
+            then
+                decorator
+            else
+                lock derivedTypes (fun () ->
+                    match derivedTypes.TryGetValue((decorator, offered)) with
+                    | true, known -> known
+                    | _ ->
+                        let derived = derive decorator offered
+                        derivedTypes[(decorator, offered)] <- derived
+                        derived)
+
+        Activator.CreateInstance(built, Array.ofList (box inner :: arguments)) :?> IFactStore
+
 /// A fact-store `Error` raised by a caller whose own signature has no
 /// failure channel to carry it in. Raised, never swallowed: a fault the
 /// caller cannot report is still not an absence.

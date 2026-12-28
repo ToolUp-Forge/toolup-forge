@@ -1127,14 +1127,24 @@ module CoverageNarrative =
         interface IFactCoverageRead with
             member _.Coverage(scope, query) = FactCoverageRead.over inner scope query
 
-    /// Decorate a fact store with the coverage-narrative trigger.
+        interface IFactPopulationCheckRead with
+            member _.ReadToJudge(scope, query) =
+                FactPopulationCheckRead.over inner scope query
+
+    /// Decorate a fact store with the coverage-narrative trigger. The
+    /// decorated store offers the optional reads `inner` offers, each answered
+    /// by `inner`: the trigger is on writes, so it has no part in a read.
     let decorate
         (inner: IFactStore)
         (services: IServiceProvider)
         (options: CoverageNarrativeOptions)
         (logger: ILogger)
         : IFactStore =
-        let decorated =
-            new CoverageNarrativeFactStore(inner, services, options, logger, (fun () -> DateTimeOffset.UtcNow))
+        let clock () = DateTimeOffset.UtcNow
 
-        decorated :> IFactStore
+        FactStoreDecorator.build typeof<CoverageNarrativeFactStore> inner [
+            box services
+            box options
+            box logger
+            box clock
+        ]

@@ -2934,8 +2934,339 @@ let permittedInputTests =
         }
     ]
 
+// ── A population judged, and nothing written for it ──────────────
+
+module Delegated = ToolUp.Platform.Tests.InProcess.DelegateFactHarness
+
+/// The population read of the delegated `revenue` table, as every population
+/// door makes it: the gate asked in its id form, at the tool-result surface.
+let private judgePopulation
+    (gate: IFactDisclosureGate)
+    (store: IFactStore)
+    (scope: ResolvedScope)
+    (query: PopulationQuery)
+    =
+    JudgedPopulation.read
+        store
+        (fun facts -> gate.Check(scope, "reader", FactToolResult, facts |> List.map _.FactId))
+        scope
+        query
+    |> Async.RunSynchronously
+
+let private revenueTop (k: int) : PopulationQuery = {
+    PopulationQuery.create (MetricRef "revenue") "products" with
+        TopK = k
+        Ordering = Descending
+}
+
+let private overHundred (query: PopulationQuery) : PopulationQuery = {
+    query with
+        Threshold = Some(AtLeast 100m)
+}
+
+/// Ten values, 91 to 100, in a delegated table nothing has quoted.
+let private unquotedWorld (history: ToolUp.Platform.Grounding.FactTableHistoryMode) (inputs: string list) =
+    let w = Delegated.delegatedWorldWith history false
+
+    let options =
+        match inputs with
+        | [] -> FactTableRunOptions.none
+        | _ -> FactTableRunOptions.none |> FactTableRunOptions.withInputs inputs
+
+    let run (raise: decimal) =
+        let written = async {
+            match! w.Writer.OpenRun(w.Scope, "sku-sales", options = options) with
+            | Error e -> return Error e
+            | Ok opened ->
+                let rows = [ for i in 1..10 -> Delegated.row "acme" $"sku-{i}" (decimal (90 + i) + raise) ]
+
+                match! w.Writer.WriteRows(w.Scope, opened.RunId, rows) with
+                | Error e -> return Error e
+                | Ok _ -> return! w.Writer.Commit(w.Scope, opened.RunId)
+        }
+
+        match Async.RunSynchronously written with
+        | Ok committed -> committed
+        | Error e -> failtestf "run: %s" (FactTableWriteError.describe e)
+
+    w, run
+
+/// What a judged population reports, without the instants a quote is stamped
+/// with.
+let private reportOf (outcome: Result<JudgedPopulation, FactStoreError>) =
+    outcome
+    |> Result.map (fun judged ->
+        let disclosed = JudgedPopulation.disclose judged
+
+        {|
+            Ranked =
+                judged.Result.Ranked
+                |> List.map (fun f -> f.FactId, f.Value, judged.VerdictFor f.FactId)
+            Truncated = judged.Result.Truncated
+            Judgement = judged.Judgement
+            Stats = disclosed.Stats
+            Withheld = disclosed.Disclosure.WithheldByPolicy
+            ValuesWithheld = disclosed.ValuesWithheldReason
+        |})
+    |> Result.mapError FactStoreError.describe
+
+/// Every member of the population quoted, which is what a check used to leave
+/// behind: the state its answer is compared against.
+let private quoteAll (w: Delegated.World) (query: PopulationQuery) =
+    match
+        w.Store.QueryPopulation(
+            w.Scope,
+            {
+                query with
+                    Threshold = None
+                    TopK = PopulationQuery.MaxTopK
+            }
+        )
+        |> Async.RunSynchronously
+    with
+    | Ok _ -> ()
+    | Error e -> failtestf "quote: %s" (FactStoreError.describe e)
+
+let private recordedQuotes (w: Delegated.World) =
+    w.Storage.List(w.Scope.ScopeId, "_delegate-tables/quotes/")
+    |> Async.RunSynchronously
+    |> List.length
+
+let private populationCheckTests =
+    let replace = ToolUp.Platform.Grounding.FactTableHistoryMode.Replace
+
+    testList "a population check writes nothing" [
+
+        test "a ranking of three is quoted, and the seven judged beside it are not" {
+            let w, run = unquotedWorld replace []
+            run 0m |> ignore
+            let gate = FactDisclosureGate.create w.Store w.Events
+
+            let outcome = judgePopulation gate w.Store w.Scope (revenueTop 3)
+
+            Expect.equal (Delegated.held w "revenue" |> List.length) 3 "the answer's own quotes, and no more"
+
+            let report = Expect.wantOk (reportOf outcome) "the population is answered"
+            Expect.equal report.Judgement (WholePopulation []) "judged whole, nothing withheld"
+            Expect.isNone report.ValuesWithheld "so its magnitudes ride"
+
+            quoteAll w (revenueTop 3)
+            Expect.equal (Delegated.held w "revenue" |> List.length) 10 "the count sees a member once it is quoted"
+
+            Expect.equal
+                (reportOf (judgePopulation gate w.Store w.Scope (revenueTop 3)))
+                (reportOf outcome)
+                "and the answer over a quoted population is the answer over an unquoted one"
+        }
+
+        test "a value threshold the population's disclosure refuses leaves the store as it found it" {
+            let w, run = unquotedWorld replace []
+            run 0m |> ignore
+
+            // One member held under its own id and a policy that withholds it:
+            // the id does not cover the classification, so the held fact's own
+            // is the one judged.
+            let first =
+                w.Store.Query(
+                    w.Scope,
+                    {
+                        FactQuery.all with
+                            Metric = Some(MetricRef "revenue")
+                            SubjectBranch =
+                                Some {
+                                    Hierarchy = "products"
+                                    Level = None
+                                    PathPrefix = Some [ "acme"; "sku-1" ]
+                                }
+                    }
+                )
+                |> TestScope.ok
+                |> Async.RunSynchronously
+                |> List.exactlyOne
+
+            let held =
+                Delegated.assertedIn w.Inner w.Scope {
+                    Subject = first.Subject
+                    Metric = first.Metric
+                    Value = first.Value
+                    Period = first.Period
+                    Method = first.Method
+                    Evidence = first.Evidence
+                    Confidence = first.Confidence
+                    Disclosure = Restricted "sealed"
+                }
+
+            Expect.equal held.FactId first.FactId "the held fact is the table's row"
+            let gate = FactDisclosureGate.create w.Store w.Events
+
+            let refused =
+                reportOf (judgePopulation gate w.Store w.Scope (overHundred (revenueTop 3)))
+
+            Expect.isError refused "a population holding a withheld member takes no threshold"
+            Expect.equal (Delegated.held w "revenue" |> List.length) 1 "and the refused read quoted nothing"
+
+            quoteAll w (revenueTop 3)
+
+            Expect.equal
+                (reportOf (judgePopulation gate w.Store w.Scope (overHundred (revenueTop 3))))
+                refused
+                "the refusal is the one a quoted population takes"
+        }
+
+        test "a value threshold that is answered quotes the members over it alone" {
+            let w, run = unquotedWorld replace []
+            run 0m |> ignore
+            let gate = FactDisclosureGate.create w.Store w.Events
+
+            let outcome =
+                reportOf (judgePopulation gate w.Store w.Scope (overHundred (revenueTop 3)))
+
+            let report =
+                Expect.wantOk outcome "the population is open, so its threshold is applied"
+
+            Expect.equal (List.length report.Ranked) 1 "one value reaches a hundred"
+            Expect.equal (Delegated.held w "revenue" |> List.length) 1 "and it is the one quoted"
+
+            quoteAll w (revenueTop 3)
+
+            Expect.equal
+                (reportOf (judgePopulation gate w.Store w.Scope (overHundred (revenueTop 3))))
+                outcome
+                "as over a quoted population"
+        }
+
+        test "a member nothing has quoted inherits the restriction of what its run was derived from" {
+            let source = "sha256:" + String('a', 64)
+            let w, run = unquotedWorld replace [ source ]
+
+            Delegated.assertedIn w.Inner w.Scope {
+                Delegated.visitsDraft "north" 1m with
+                    Value = Series(HostKey source, None)
+                    Disclosure = Restricted "licensed"
+            }
+            |> ignore
+
+            run 0m |> ignore
+            let gate = FactDisclosureGate.createWithTaint taintCfg w.Store w.Events
+
+            let outcome = reportOf (judgePopulation gate w.Store w.Scope (revenueTop 3))
+            let report = Expect.wantOk outcome "the population is answered"
+
+            Expect.equal
+                report.Judgement
+                (WholePopulation [ "licensed", 10 ])
+                "every member is walked, quoted or not, and withheld"
+
+            Expect.equal (Delegated.held w "revenue" |> List.length) 3 "the answer's own quotes, and no more"
+
+            quoteAll w (revenueTop 3)
+
+            Expect.equal
+                (reportOf (judgePopulation gate w.Store w.Scope (revenueTop 3)))
+                outcome
+                "as over a quoted population"
+        }
+
+        test "a past population is judged without recording a quote of each member" {
+            let w, run =
+                unquotedWorld ToolUp.Platform.Grounding.FactTableHistoryMode.AppendByRun []
+
+            let first = run 0m
+            run 5m |> ignore
+
+            let past =
+                revenueTop 3 |> PopulationQuery.asOf (first.Watermark.CommittedAt.AddTicks 1L)
+
+            let gate = FactDisclosureGate.create w.Store w.Events
+            let outcome = reportOf (judgePopulation gate w.Store w.Scope past)
+
+            Expect.equal (recordedQuotes w) 3 "the answer's own quotes, and no more"
+
+            Expect.equal
+                (Expect.wantOk outcome "the population is answered").Judgement
+                (WholePopulation [])
+                "judged whole"
+
+            quoteAll w past
+            Expect.equal (recordedQuotes w) 10 "the count sees a member once it is quoted"
+
+            Expect.equal (reportOf (judgePopulation gate w.Store w.Scope past)) outcome "as over a quoted population"
+        }
+
+        test "a member is resolvable to its check and to nothing after it" {
+            let w, run = unquotedWorld replace []
+            run 0m |> ignore
+            let gate = FactDisclosureGate.create w.Store w.Events
+            let judged = ref []
+            let ended = Threading.Tasks.TaskCompletionSource()
+
+            let resolvable factIds =
+                factIds
+                |> List.choose (fun factId -> w.Store.Get(w.Scope, factId) |> TestScope.ok |> Async.RunSynchronously)
+                |> List.length
+
+            // Work the judgement starts and does not wait for.
+            let straggler = ref (Threading.Tasks.Task.FromResult 0)
+
+            JudgedPopulation.read
+                w.Store
+                (fun facts ->
+                    judged.Value <- facts |> List.map _.FactId
+
+                    straggler.Value <-
+                        Threading.Tasks.Task.Run<int>(
+                            Func<Threading.Tasks.Task<int>>(fun () -> task {
+                                do! ended.Task
+                                return resolvable judged.Value
+                            })
+                        )
+
+                    gate.Check(w.Scope, "reader", FactToolResult, judged.Value))
+                w.Scope
+                (revenueTop 3)
+            |> TestScope.ok
+            |> Async.RunSynchronously
+            |> ignore
+
+            ended.SetResult()
+            Expect.equal (List.length judged.Value) 10 "every member was judged"
+            Expect.equal (resolvable judged.Value) 3 "and only the quoted ones are facts of the store"
+            Expect.equal straggler.Value.Result 3 "for work the judgement left running as well"
+        }
+
+        test "the check writes nothing through the coverage-narrative decorator" {
+            let w, run = unquotedWorld replace []
+            run 0m |> ignore
+
+            use services =
+                Microsoft
+                    .Extensions
+                    .DependencyInjection
+                    .ServiceCollectionContainerBuilderExtensions
+                    .BuildServiceProvider(Microsoft.Extensions.DependencyInjection.ServiceCollection())
+
+            let store =
+                CoverageNarrative.decorate
+                    w.Store
+                    services
+                    (CoverageNarrative.CoverageNarrativeOptions.everyScope "coverage-reader")
+                    (ToolUp.Platform.Config.ConsoleLogger.ConsoleLogger() :> ILogger)
+
+            let gate = FactDisclosureGate.create store w.Events
+            let outcome = reportOf (judgePopulation gate store w.Scope (revenueTop 3))
+
+            Expect.equal (Delegated.held w "revenue" |> List.length) 3 "the answer's own quotes, and no more"
+
+            Expect.equal
+                (Expect.wantOk outcome "the population is answered").Judgement
+                (WholePopulation [])
+                "judged whole"
+        }
+    ]
+
 let tests =
     testList "Phase 562 taint-propagating disclosure" [
+        populationCheckTests
         permittedInputTests
         reachTests
         derivedFactTests

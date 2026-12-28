@@ -2383,6 +2383,16 @@ module internal DelegateBuckets =
             else
                 None
 
+/// The members of one population while they are judged: resolvable to that
+/// judgement as though they had been quoted, and to nothing else.
+type internal JudgedMembers = {
+    ScopeId: string
+    /// Each member, by id.
+    Facts: Map<string, Fact>
+    /// The disclosure-taint nodes a quote of them would have added.
+    Nodes: DisclosureTaintDelta
+}
+
 /// The `IFactStore` decorator a delegated metric is read through. A
 /// delegated metric's point and population reads are pushed down to
 /// its table and the rows returned are minted as ordinary facts; every
@@ -2433,6 +2443,16 @@ type DelegatedFactStore
     ) =
 
     let now () = clock().ToUniversalTime()
+
+    // The population a judgement running here is over, carried by the
+    // judgement's own async work. The cell is emptied when the judgement ends,
+    // so work it started and did not wait for resolves no member afterwards.
+    let judging = Threading.AsyncLocal<JudgedMembers option ref option>()
+
+    let judgedIn (scope: ResolvedScope) : JudgedMembers option =
+        judging.Value
+        |> Option.bind _.Value
+        |> Option.filter (fun members -> members.ScopeId = scope.ScopeId)
 
     // The inner store under the read's one scope. A fault the inner store
     // reports is raised here and answered as itself at the interface
@@ -2628,6 +2648,25 @@ type DelegatedFactStore
         }
 
         return! go rows []
+    }
+
+    // Rows as the facts a quote of them answers with, and nothing written: the
+    // fact the inner store holds under a row's id, whose classification is its
+    // own, else the one a quote would record.
+    let unquoted (scope: ResolvedScope) (d: DelegateFact) (rows: DelegateMintedRow list) = async {
+        let! facts =
+            rows
+            |> List.map (fun minted -> async {
+                let draft = DelegateMint.draft minted.Minting d minted.Run (MintedRow minted.Row)
+                let! held = innerGet scope (DelegateMint.idOf draft)
+
+                return
+                    held
+                    |> Option.defaultWith (fun () -> DelegateMint.reconstruct draft minted.Run.Watermark.CommittedAt)
+            })
+            |> Async.Sequential
+
+        return Ok(List.ofArray facts)
     }
 
     // The quoted heads of one subject, in the periods the read was over,
@@ -3109,12 +3148,14 @@ type DelegatedFactStore
             return None
     }
 
-    /// A population read the delegate's table answers.
+    /// A population read the delegate's table answers, its ranked rows made
+    /// facts by `factsOf`, which is told whether they are the current table's.
     let populationFromTable
         (scope: ResolvedScope)
         (d: DelegateFact)
         (imported: string option)
         (q: PopulationQuery)
+        (factsOf: bool -> DelegateMintedRow list -> Async<Result<Fact list, string>>)
         : Async<Result<PopulationResult, string>> =
         async {
             let declared =
@@ -3222,12 +3263,7 @@ type DelegatedFactStore
 
                             match! read scope d state pushed at |> orFault d with
                             | DelegateTableAnswer.Ranked(rows, stats, truncated) ->
-                                let! facts =
-                                    (if isCurrent then
-                                         mint scope d rows
-                                     else
-                                         quoteHistorical scope d rows)
-                                    |> orFault d
+                                let! facts = factsOf isCurrent rows |> orFault d
 
                                 return
                                     Ok {
@@ -3243,8 +3279,60 @@ type DelegatedFactStore
     let population (scope: ResolvedScope) (q: PopulationQuery) : Async<Result<PopulationResult, string>> = async {
         match! populationReadFrom scope q with
         | ReadFrom.Inner -> return! innerPopulation scope q
-        | ReadFrom.DelegateTable(d, imported) -> return! populationFromTable scope d imported q
+        | ReadFrom.DelegateTable(d, imported) ->
+            return!
+                populationFromTable scope d imported q (fun isCurrent rows ->
+                    if isCurrent then
+                        mint scope d rows
+                    else
+                        quoteHistorical scope d rows)
     }
+
+    // `population`, read to be judged: no row of a delegated table is quoted,
+    // and the judgement resolves each as a quote of it would have been. A
+    // quote of a run no longer current is recorded beside the log, so it adds
+    // no node to the disclosure-taint index, and its member adds none here.
+    let populationToJudge
+        (scope: ResolvedScope)
+        (q: PopulationQuery)
+        : Async<Result<PopulationToJudge, FactStoreError>> =
+        async {
+            match! populationReadFrom scope q with
+            | ReadFrom.Inner -> return! FactPopulationCheckRead.over inner scope q
+            | ReadFrom.DelegateTable(d, imported) ->
+                let current = ref true
+
+                let! answered =
+                    populationFromTable scope d imported q (fun isCurrent rows ->
+                        current.Value <- isCurrent
+                        unquoted scope d rows)
+
+                return
+                    match answered with
+                    | Error refusal -> Error(FactStoreError.Refused refusal)
+                    | Ok result ->
+                        let members = {
+                            ScopeId = scope.ScopeId
+                            Facts = result.Ranked |> List.map (fun fact -> fact.FactId, fact) |> Map.ofList
+                            Nodes = DisclosureTaintIndex.deltaOfFacts (if current.Value then result.Ranked else [])
+                        }
+
+                        Ok {
+                            Result = result
+                            Judging =
+                                fun judgement -> async {
+                                    let outer = judging.Value
+                                    let running = ref (Some members)
+                                    judging.Value <- Some running
+
+                                    try
+                                        return! judgement
+                                    finally
+                                        running.Value <- None
+                                        judging.Value <- outer
+                                }
+                        }
+        }
 
     // The quote the delegated tables recorded under `factId` in the read's
     // scope, if any; a record that cannot be read is a fault.
@@ -3258,9 +3346,12 @@ type DelegatedFactStore
     }
 
     let get (scope: ResolvedScope) (factId: string) : Async<Fact option> = async {
-        match! innerGet scope factId with
-        | Some fact -> return Some fact
-        | None -> return! quote scope factId
+        match judgedIn scope |> Option.bind (fun members -> members.Facts.TryFind factId) with
+        | Some judged -> return Some judged
+        | None ->
+            match! innerGet scope factId with
+            | Some fact -> return Some fact
+            | None -> return! quote scope factId
     }
 
     // The inner store's chain is the chain. An empty one is answered with a
@@ -3497,20 +3588,35 @@ type DelegatedFactStore
     // (the whole-scope listing the index is rebuilt from) is never delegated,
     // so the index rebuilt from this store is exactly the inner store's. An
     // inner store that keeps no index is listed, as the gate would list this
-    // one.
+    // one. The members of a population being judged here are nodes of it too,
+    // as they would be had the read quoted them, so a member inherits what its
+    // evidence carries whether or not anything has quoted it.
     interface IDisclosureTaintIndexSource with
-        member _.ReadTaintIndex(scope: ResolvedScope) =
-            match inner with
-            | :? IDisclosureTaintIndexSource as source -> source.ReadTaintIndex scope
-            | _ -> async {
-                let! all =
-                    innerQuery scope {
-                        FactQuery.all with
-                            IncludeSuperseded = true
-                    }
+        member _.ReadTaintIndex(scope: ResolvedScope) = async {
+            let! index =
+                match inner with
+                | :? IDisclosureTaintIndexSource as source -> source.ReadTaintIndex scope
+                | _ -> async {
+                    let! all =
+                        innerQuery scope {
+                            FactQuery.all with
+                                IncludeSuperseded = true
+                        }
 
-                return DisclosureTaintIndex.ofFacts all
-              }
+                    return DisclosureTaintIndex.ofFacts all
+                  }
+
+            return
+                match judgedIn scope with
+                | Some members -> DisclosureTaintIndex.apply members.Nodes index
+                | None -> index
+        }
+
+    interface IFactPopulationCheckRead with
+        member _.ReadToJudge(scope: ResolvedScope, q: PopulationQuery) = async {
+            let! answered = FactStoreResult.ofRead "population query" (populationToJudge scope q)
+            return Result.bind id answered
+        }
 
     // The browse's row reads. A metric no delegate answers is the inner
     // store's to answer as rows, where it can: the decorator never hides
