@@ -118,7 +118,10 @@ type IModelEvaluationRunner =
     /// metric computation (plan D10), and store the outcome as an
     /// `EvaluationRun`. Idempotent per `(artifact, holdout vintage)` — the
     /// run id is deterministic; re-evaluating the same pair records a fresh
-    /// outcome under the same id. Audits `ModelEvaluated` on success (GP 6).
+    /// outcome under the same id. A re-evaluation, under the same plan or
+    /// another, replaces the run's metrics and its fold outcomes together
+    /// when it succeeds; one that fails leaves both as they were. Audits
+    /// `ModelEvaluated` on success (GP 6).
     abstract Evaluate: request: EvaluationRequest -> Async<Result<EvaluationRun, EvaluationError>>
 
     /// Every stored evaluation of one artifact in the scope, ascending by
@@ -126,10 +129,15 @@ type IModelEvaluationRunner =
     /// Empty when the artifact has never been evaluated.
     abstract GetTrackRecord: scopeId: string * artifactKeyHash: string -> Async<EvaluationRun list>
 
-    /// Every stored **per-fold** outcome of one run, in family order. Empty
-    /// for a `TailHoldout` run — including every run stored before fold
-    /// families existed — because the degenerate family's aggregate row IS
-    /// its single fold.
+    /// The **per-fold** outcomes behind one run's current metrics, in family
+    /// order: the folds of the plan the run records, and never those of an
+    /// earlier plan or of an evaluation that failed. Empty for a
+    /// `TailHoldout` run — including every run stored before fold families
+    /// existed — because the degenerate family's aggregate row IS its single
+    /// fold; and empty when no run is stored under the id. A fold whose
+    /// stored outcome cannot be read is left out, so a caller that needs the
+    /// whole family compares the count with the run's plan (`Compare` treats
+    /// it as a missing metric).
     abstract GetFoldOutcomes: scopeId: string * runId: string -> Async<EvaluationFoldOutcome list>
 
     /// Compare N artifacts' stored evaluations on one holdout vintage under
@@ -174,6 +182,11 @@ module private ModelEvaluationStorage =
     [<Literal>]
     let FoldRunKey = "evaluationfold.run"
 
+    /// On a run: the content hashes of its fold outcomes, in family order.
+    /// Absent for an empty family, and on a run stored by an earlier release.
+    [<Literal>]
+    let RunFoldsKey = "evaluation.folds"
+
     [<Literal>]
     let RegistrationDataType = "toolup.modelevalregistration"
 
@@ -196,6 +209,15 @@ module private ModelEvaluationStorage =
         | DataObjectError.DeleteForbidden -> EvaluationError.StorageFailure "record delete forbidden"
         | DataObjectError.PolicyMismatch _ -> EvaluationError.StorageFailure "record versioning policy mismatch"
         | DataObjectError.StorageFailure m -> EvaluationError.StorageFailure m
+
+    /// How many folds `plan`'s family holds, from its declared parameters
+    /// alone: the length of `EvaluationPlan.folds` wherever that succeeds.
+    let foldCount (plan: EvaluationPlan) : int =
+        match plan with
+        | EvaluationPlan.TailHoldout -> 0
+        | EvaluationPlan.MaskedObservations { Selection = MaskSelection.Declared _ } -> 1
+        | EvaluationPlan.MaskedObservations masked -> masked.FoldCount
+        | EvaluationPlan.RollingOrigin rolling -> rolling.FoldCount
 
     /// Read a vintage's schema + all rows. `Error` is `InputUnavailable`.
     let readFrame
@@ -231,6 +253,9 @@ type ModelEvaluationRunner
             SidecarStore.json ModelEvaluationStorage.RunDataType Versioned [ ModelEvaluationStorage.ArtifactKey ]
         )
 
+    /// Filed by run although the runner reads a run's folds through the run: an
+    /// earlier release reads them through this index, so a rollback must find it
+    /// complete.
     let foldStore =
         SidecarStore<EvaluationFoldOutcome>(
             dataObjects,
@@ -251,7 +276,7 @@ type ModelEvaluationRunner
 
     /// Persist a record under `objectId` with the given sidecar. `Versioned`
     /// — a re-run of the same deterministic id appends a fresh version;
-    /// reads return the latest.
+    /// reads return the latest. Returns the version the store assigned.
     let saveTo
         (store: SidecarStore<'T>)
         (scopeId: string)
@@ -259,33 +284,83 @@ type ModelEvaluationRunner
         (createdBy: string)
         (sidecar: Map<string, string>)
         (record: 'T)
-        : Async<Result<unit, EvaluationError>> =
+        : Async<Result<DataObject, EvaluationError>> =
         async {
-            match! store.Save(scopeId, objectId, SidecarStore.encode record, createdBy, sidecar) with
-            | Ok _ -> return Ok()
-            | Error e -> return Error(ModelEvaluationStorage.mapDataObjectError e)
+            let! saved = store.Save(scopeId, objectId, SidecarStore.encode record, createdBy, sidecar)
+            return saved |> Result.mapError ModelEvaluationStorage.mapDataObjectError
         }
 
-    /// The stored evaluation for one `(artifact, holdout vintage)` pair —
-    /// `None` when the pair has never been evaluated (or the record is
-    /// unreadable). The comparison's per-entrant metric source.
-    let tryGetRun (scopeId: string) (artifactKeyHash: string) (holdout: DatasetVersionRef) = async {
-        match! runStore.Get(scopeId, EvaluationRun.id artifactKeyHash holdout) with
-        | Ok run -> return Some run
+    /// One stored evaluation and its sidecar — `None` when no run is stored
+    /// under the id (or the record is unreadable).
+    let tryGetRun (scopeId: string) (runId: string) : Async<(EvaluationRun * Map<string, string>) option> = async {
+        match! dataObjects.Get(scopeId, runId) with
+        | Ok(stored, bytes) when stored.DataType = ModelEvaluationStorage.RunDataType ->
+            return
+                SidecarStore.decode<EvaluationRun> bytes
+                |> Result.toOption
+                |> Option.map (fun run -> run, stored.Metadata)
+        | _ -> return None
+    }
+
+    /// One fold outcome by the hash of its content.
+    let tryGetFold (scopeId: string) (contentHash: string) : Async<EvaluationFoldOutcome option> = async {
+        match! dataObjects.GetContent(scopeId, contentHash) with
+        | Ok bytes -> return SidecarStore.decode<EvaluationFoldOutcome> bytes |> Result.toOption
         | Error _ -> return None
     }
 
-    /// Every stored per-fold outcome of one run, in family order.
-    let foldOutcomesOf (scopeId: string) (runId: string) = async {
-        let! outcomes = foldStore.QueryBy(scopeId, ModelEvaluationStorage.FoldRunKey, runId)
+    /// The newest version of one fold recorded no later than `recordedBy`.
+    /// A version that cannot be read ends the search: it may be the one.
+    let foldRecordedBy (scopeId: string) (recordedBy: DateTimeOffset) (outcomeId: string) = async {
+        let! versions = dataObjects.ListVersions(scopeId, outcomeId)
 
-        return outcomes |> List.sortBy _.FoldIndex
+        let rec newest (remaining: DataObject list) = async {
+            match remaining with
+            | [] -> return None
+            | version :: older ->
+                match! tryGetFold scopeId version.ContentHash with
+                | Some outcome when outcome.RecordedAt > recordedBy -> return! newest older
+                | found -> return found
+        }
+
+        return! newest (versions |> List.sortByDescending _.Version)
+    }
+
+    /// The fold outcomes behind one stored run's metrics, in family order —
+    /// one entry per fold of its plan, `None` where the stored outcome cannot
+    /// be read.
+    ///
+    /// **The run is the commit point.** Every plan names its folds
+    /// `fold-<index>`, so a re-evaluation writes new versions over the
+    /// earlier plan's, and one that fails has already written some. The run is
+    /// stored last and lists the content it was committed with, so what other
+    /// evaluations wrote, before, after or beside it, is never read as its own.
+    ///
+    /// A run stored without the list was recorded after the last of its folds,
+    /// so its family is each fold's newest outcome up to that time.
+    let foldOutcomesOf (scopeId: string) (run: EvaluationRun, sidecar: Map<string, string>) = async {
+        let listed =
+            sidecar
+            |> Map.tryFind ModelEvaluationStorage.RunFoldsKey
+            |> Option.map (fun hashes -> hashes.Split ',' |> List.ofArray)
+
+        let reads =
+            match listed with
+            | Some hashes -> hashes |> List.map (tryGetFold scopeId)
+            | None ->
+                List.init (ModelEvaluationStorage.foldCount (EvaluationRun.plan run)) (fun index ->
+                    let fold = EvaluationFold.at index FoldWindow.WholeHoldout
+                    foldRecordedBy scopeId run.EvaluatedAt (EvaluationFoldOutcome.id run.RunId fold.FoldId))
+
+        let! outcomes = Async.Sequential reads
+        return List.ofArray outcomes
     }
 
     /// Run the declared plan: derive its fold family, evaluate
     /// the **aggregate** row and every fold through the provider, persist the
     /// per-fold outcomes, and return the aggregate metric map (the run's
-    /// `Metrics`, unchanged in meaning by a plan).
+    /// `Metrics`, unchanged in meaning by a plan) with the content hash of
+    /// each stored fold, in family order.
     ///
     /// Three properties are load-bearing here:
     ///
@@ -306,7 +381,7 @@ type ModelEvaluationRunner
         (plan: EvaluationPlan)
         (predictionsSchema: DatasetSchema, predictions: DatasetRow list)
         (actualsSchema: DatasetSchema, actuals: DatasetRow list)
-        : Async<Result<Map<string, float>, EvaluationError>> =
+        : Async<Result<Map<string, float> * string list, EvaluationError>> =
         async {
             let evaluateFold (fold: EvaluationFold) = async {
                 try
@@ -333,9 +408,9 @@ type ModelEvaluationRunner
                 | Ok aggregateMetrics ->
                     // A fold refusal fails the WHOLE run: a partially
                     // evaluated family would read as a complete one at the
-                    // comparison, which is the silent-wrong-number failure
-                    // this phase exists to make impossible.
+                    // comparison, a wrong number with nothing to show it.
                     let mutable failure: EvaluationError option = None
+                    let stored = ResizeArray<string>()
 
                     for fold in folds do
                         if Option.isNone failure then
@@ -371,11 +446,11 @@ type ModelEvaluationRunner
                                         outcome
                                 with
                                 | Error e -> failure <- Some e
-                                | Ok() -> ()
+                                | Ok saved -> stored.Add saved.ContentHash
 
                     match failure with
                     | Some e -> return Error e
-                    | None -> return Ok aggregateMetrics
+                    | None -> return Ok(aggregateMetrics, List.ofSeq stored)
         }
 
     interface IModelEvaluationRunner with
@@ -424,7 +499,7 @@ type ModelEvaluationRunner
                                         (actualsSchema, actuals)
                                 with
                                 | Error e -> return Error e
-                                | Ok metrics ->
+                                | Ok(metrics, folds) ->
                                     let run: EvaluationRun = {
                                         RunId = runId
                                         ScopeId = request.ScopeId
@@ -443,11 +518,13 @@ type ModelEvaluationRunner
                                         Map [
                                             ModelEvaluationStorage.ArtifactKey, request.ArtifactKeyHash
                                             ModelEvaluationStorage.HoldoutKey, DatasetVersionRef.key request.Holdout
+                                            if not (List.isEmpty folds) then
+                                                ModelEvaluationStorage.RunFoldsKey, String.concat "," folds
                                         ]
 
                                     match! saveTo runStore request.ScopeId runId request.EvaluatedBy sidecar run with
                                     | Error e -> return Error e
-                                    | Ok() ->
+                                    | Ok _ ->
                                         do!
                                             audit.Record(
                                                 AuditScope.shard request.ScopeId,
@@ -472,28 +549,38 @@ type ModelEvaluationRunner
             return track |> List.sortBy _.EvaluatedAt
         }
 
-        member _.GetFoldOutcomes(scopeId, runId) = foldOutcomesOf scopeId runId
+        member _.GetFoldOutcomes(scopeId, runId) = async {
+            match! tryGetRun scopeId runId with
+            | None -> return []
+            | Some stored ->
+                let! outcomes = foldOutcomesOf scopeId stored
+                return List.choose id outcomes
+        }
 
         member _.Compare(request: ComparisonRequest) : Async<Result<ModelComparison, EvaluationError>> = async {
             let metrics = ResizeArray<string * float option>()
 
             for entrant in request.Entrants do
-                let! run = tryGetRun request.ScopeId entrant request.Holdout
+                let! stored = tryGetRun request.ScopeId (EvaluationRun.id entrant request.Holdout)
 
                 let aggregate =
-                    run |> Option.bind (fun r -> Map.tryFind request.PrimaryMetric r.Metrics)
+                    stored
+                    |> Option.bind (fun (run, _) -> Map.tryFind request.PrimaryMetric run.Metrics)
 
                 // The fold evidence is read only when the
                 // declared aggregation ranks on it. `AggregateMetric` (the
                 // aggregate ranking) touches no fold store at all, so an
                 // existing comparison does exactly the reads it always did.
                 let! foldMetrics =
-                    match request.Aggregation, run with
+                    match request.Aggregation, stored with
                     | FoldAggregation.AggregateMetric, _
                     | _, None -> async { return [] }
-                    | _, Some r -> async {
-                        let! outcomes = foldOutcomesOf request.ScopeId r.RunId
-                        return outcomes |> List.map (fun o -> Map.tryFind request.PrimaryMetric o.Metrics)
+                    | _, Some run -> async {
+                        let! outcomes = foldOutcomesOf request.ScopeId run
+
+                        return
+                            outcomes
+                            |> List.map (Option.bind (fun o -> Map.tryFind request.PrimaryMetric o.Metrics))
                       }
 
                 metrics.Add(
@@ -533,7 +620,7 @@ type ModelEvaluationRunner
 
             match! saveTo comparisonStore request.ScopeId comparisonId request.ComparedBy sidecar comparison with
             | Error e -> return Error e
-            | Ok() -> return Ok comparison
+            | Ok _ -> return Ok comparison
         }
 
         member _.GetComparison(scopeId, comparisonId) = async {
@@ -568,7 +655,7 @@ type ModelEvaluationRunner
 
                 match! saveTo registrationStore scopeId registrationId registeredBy sidecar registration with
                 | Error e -> return Error e
-                | Ok() -> return Ok registration
+                | Ok _ -> return Ok registration
             | Error e -> return Error(ModelEvaluationStorage.mapDataObjectError e)
         }
 

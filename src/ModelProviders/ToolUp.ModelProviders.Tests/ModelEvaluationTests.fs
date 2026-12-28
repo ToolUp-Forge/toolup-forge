@@ -283,6 +283,130 @@ let private threeWindowRolling =
         Expanding = true
     }
 
+/// A two-window rolling-origin family over the same frame, sharing no window
+/// with `threeWindowRolling`: train[0,6) test[6,8) · train[0,8) test[8,10).
+/// Its fold ids are the first two of that family's.
+let private twoWindowRolling =
+    EvaluationPlan.RollingOrigin {
+        InitialTrainSize = 6
+        TestSize = 2
+        Step = 2
+        FoldCount = 2
+        Expanding = true
+    }
+
+let private threeWindowDescriptors = [ "train[0,4) test[4,6)"; "train[0,7) test[7,9)"; "train[0,10) test[10,12)" ]
+
+let private twoWindowDescriptors = [ "train[0,6) test[6,8)"; "train[0,8) test[8,10)" ]
+
+/// The reference provider, refusing every fold `refuses` selects.
+let private foldRefusingProvider (refuses: EvaluationFoldContext -> bool) : IModelFitProvider =
+    let inner = ReferenceModelFitProvider.create ()
+
+    { new IModelFitProvider with
+        member this.Capabilities = {
+            inner.Capabilities with
+                PlanMetrics = Some(this :?> IModelEvaluationPlanMetrics)
+        }
+
+        member _.Kind = inner.Kind
+        member _.ProviderVersion = inner.ProviderVersion
+        member _.DeclareGates() = inner.DeclareGates()
+        member _.Fit(request) = inner.Fit request
+      interface IModelEvaluationPlanMetrics with
+          member _.SupportedPlanKinds() = EvaluationPlan.allKindNames
+
+          member _.EvaluateFoldMetrics(context) =
+              match inner.Capabilities.PlanMetrics with
+              | Some _ when refuses context -> async { return Error $"refused {context.Fold.FoldId}" }
+              | Some planned -> planned.EvaluateFoldMetrics context
+              | None -> async { return Error "the reference provider must declare its plan metrics" }
+    }
+
+/// The data type an evaluation run is stored under.
+[<Literal>]
+let private RunDataType = "toolup.modelevaluation"
+
+/// A data-object store refusing every save whose data type `refuses` selects.
+type private SaveRefusingStore(inner: IDataObjectStore, refuses: string -> bool) =
+    interface IDataObjectStore with
+        member _.Save(scopeId, objectId, content, dataType, createdBy, metadata, policy) =
+            if refuses dataType then
+                async { return Error(DataObjectError.StorageFailure $"refused {dataType}") }
+            else
+                inner.Save(scopeId, objectId, content, dataType, createdBy, metadata, policy)
+
+        member _.Get(scopeId, objectId) = inner.Get(scopeId, objectId)
+
+        member _.GetVersion(scopeId, objectId, version) =
+            inner.GetVersion(scopeId, objectId, version)
+
+        member _.GetContent(scopeId, contentHash) = inner.GetContent(scopeId, contentHash)
+        member _.ListVersions(scopeId, objectId) = inner.ListVersions(scopeId, objectId)
+        member _.ListObjects scopeId = inner.ListObjects scopeId
+
+        member _.Recover(scopeId, objectId, version, createdBy) =
+            inner.Recover(scopeId, objectId, version, createdBy)
+
+        member _.Delete(scopeId, objectId) = inner.Delete(scopeId, objectId)
+        member _.Evict(scopeId, objectId) = inner.Evict(scopeId, objectId)
+        member _.Purge scopeId = inner.Purge scopeId
+
+        member _.Erase(scopeId, subjectUserId, policy, dryRun) =
+            inner.Erase(scopeId, subjectUserId, policy, dryRun)
+
+/// Evaluate under `plan` and fail the test on any refusal.
+let private evaluateUnderOk stack scope keyHash holdout plan = async {
+    match! evaluateUnder stack scope keyHash holdout plan with
+    | Ok run -> return run
+    | Error e -> return failwithf "evaluation failed: %s" (EvaluationError.describe e)
+}
+
+/// What a reader sees of one artifact's single evaluated run: its stored
+/// record and its fold outcomes.
+let private readRunAndFolds (stack: Stack) (scope: string) (keyHash: string) = async {
+    match! stack.Runner.GetTrackRecord(scope, keyHash) with
+    | [ run ] ->
+        let! folds = stack.Runner.GetFoldOutcomes(scope, run.RunId)
+        return run, folds
+    | track -> return failwithf "expected one stored run, found %d" (List.length track)
+}
+
+/// Rank one entrant on the mean of its folds' `mean_prediction`.
+let private compareOnFolds (stack: Stack) (scope: string) (keyHash: string) (holdout: DatasetVersionRef) = async {
+    let! result =
+        stack.Runner.Compare {
+            ScopeId = scope
+            Entrants = [ keyHash ]
+            Holdout = holdout
+            PrimaryMetric = "mean_prediction"
+            Direction = MetricDirection.HigherIsBetter
+            Aggregation = FoldAggregation.MeanAcrossFolds
+            ComparedBy = "u1"
+        }
+
+    match result with
+    | Ok comparison -> return comparison
+    | Error e -> return failwithf "the comparison failed: %s" (EvaluationError.describe e)
+}
+
+/// Re-save a run as a release that recorded no fold list stored it: the same
+/// record, its sidecar reduced to the artifact and the holdout.
+let private stripRunSidecar (stack: Stack) (scope: string) (runId: string) = async {
+    match! stack.DataObjects.Get(scope, runId) with
+    | Error e -> return failwithf "the run object must be readable: %A" e
+    | Ok(stored, bytes) ->
+        let coordinates =
+            stored.Metadata
+            |> Map.filter (fun key _ -> key = "evaluation.artifact" || key = "evaluation.holdout")
+
+        match!
+            stack.DataObjects.Save(scope, runId, bytes, stored.DataType, stored.CreatedBy, coordinates, stored.Policy)
+        with
+        | Ok _ -> return ()
+        | Error e -> return failwithf "the run object must be writable: %A" e
+}
+
 // ─── Phase 641 — a provider that RESOLVES its artifact through the context ──
 //
 // The reference provider deliberately resolves nothing: its predictions are
@@ -1794,6 +1918,240 @@ let tests =
                         comparison.ComparisonId
                         "two aggregations of one entrant set are two stored verdicts, not one overwritten"
                 | Error e -> failtestf "the mean comparison failed: %s" (EvaluationError.describe e)
+        }
+
+        // ── fold outcomes belong to the run's current plan ────────────
+
+        testCaseAsync "re-evaluating under another plan leaves only that plan's folds, to a read and to a comparison"
+        <| async {
+            let stack = freshStack ()
+            let! holdout = seedWideVintage stack.Datasets "team-1" "holdout" 12
+            let! artifact = fitAndRegister stack "team-1" 1L holdout
+            let hash = artifact.CompositeKey.Hash
+
+            let! first = evaluateUnderOk stack "team-1" hash holdout threeWindowRolling
+            let! second = evaluateUnderOk stack "team-1" hash holdout twoWindowRolling
+            Expect.equal second.RunId first.RunId "both plans evaluate the one run"
+
+            let! run, folds = readRunAndFolds stack "team-1" hash
+            Expect.equal run.Plan (Some twoWindowRolling) "the run records the second plan"
+            Expect.equal (folds |> List.map _.Descriptor) twoWindowDescriptors "and only its folds are read"
+
+            let! comparison = compareOnFolds stack "team-1" hash holdout
+
+            let expected =
+                folds |> List.averageBy (fun f -> Map.find "mean_prediction" f.Metrics)
+
+            match comparison.Standings with
+            | [ standing ] ->
+                Expect.floatClose Accuracy.high standing.Metric expected "the comparison ranks on the same two folds"
+            | other -> failtestf "the entrant must rank on its two folds; got %A" other
+
+            // The earlier plan's outcomes are superseded, not removed.
+            let! history = stack.DataObjects.ListVersions("team-1", EvaluationFoldOutcome.id run.RunId "fold-0")
+            Expect.equal (List.length history) 2 "the store keeps both plans' first fold"
+
+            // The same plan again: its folds, once each.
+            let! _ = evaluateUnderOk stack "team-1" hash holdout twoWindowRolling
+            let! _, refolds = readRunAndFolds stack "team-1" hash
+            Expect.equal (refolds |> List.map _.Descriptor) twoWindowDescriptors "a re-run accumulates nothing"
+
+            // A longer family over a shorter one.
+            let! _ = evaluateUnderOk stack "team-1" hash holdout threeWindowRolling
+            let! _, longer = readRunAndFolds stack "team-1" hash
+            Expect.equal (longer |> List.map _.Descriptor) threeWindowDescriptors "the longer family is whole"
+
+            // A plan with no fold family.
+            let! _ = evaluateUnderOk stack "team-1" hash holdout EvaluationPlan.TailHoldout
+            let! _, none = readRunAndFolds stack "team-1" hash
+            Expect.isEmpty none "a tail-holdout run has no folds, whatever was evaluated before it"
+        }
+
+        testCaseAsync "a re-evaluation refused part-way leaves the earlier metrics WITH the earlier folds"
+        <| async {
+            let stack =
+                stackWith (
+                    foldRefusingProvider (fun context ->
+                        context.Plan = twoWindowRolling && context.Fold.FoldId = "fold-1")
+                )
+
+            let! holdout = seedWideVintage stack.Datasets "team-1" "holdout" 12
+            let! artifact = fitAndRegister stack "team-1" 1L holdout
+            let hash = artifact.CompositeKey.Hash
+
+            let! _ = evaluateUnderOk stack "team-1" hash holdout threeWindowRolling
+            let! before = readRunAndFolds stack "team-1" hash
+            Expect.equal (snd before |> List.map _.Descriptor) threeWindowDescriptors "the first plan's family"
+            let! rankedBefore = compareOnFolds stack "team-1" hash holdout
+
+            match! evaluateUnder stack "team-1" hash holdout twoWindowRolling with
+            | Error(EvaluationError.ProviderRefused(_, reason)) ->
+                Expect.stringContains reason "fold-1" "the second fold is the one refused"
+            | other -> failtestf "the refused fold must fail the run; got %A" other
+
+            let! after = readRunAndFolds stack "team-1" hash
+            Expect.equal after before "the run and its folds read exactly as before the failed attempt"
+
+            let! rankedAfter = compareOnFolds stack "team-1" hash holdout
+            Expect.equal rankedAfter.Standings rankedBefore.Standings "and rank as they did"
+        }
+
+        testCaseAsync
+            "a re-evaluation whose run record cannot be stored leaves the earlier metrics WITH the earlier folds"
+        <| async {
+            let mutable refusing = false
+
+            let stack =
+                stackOver
+                    (fun inner ->
+                        SaveRefusingStore(inner, fun dataType -> refusing && dataType = RunDataType)
+                        :> IDataObjectStore)
+                    (ReferenceModelFitProvider.create ())
+
+            let! holdout = seedWideVintage stack.Datasets "team-1" "holdout" 12
+            let! artifact = fitAndRegister stack "team-1" 1L holdout
+            let hash = artifact.CompositeKey.Hash
+
+            let! _ = evaluateUnderOk stack "team-1" hash holdout twoWindowRolling
+            let! before = readRunAndFolds stack "team-1" hash
+
+            // Every fold of the second plan is stored; the run is not.
+            refusing <- true
+
+            match! evaluateUnder stack "team-1" hash holdout threeWindowRolling with
+            | Error(EvaluationError.StorageFailure _) -> ()
+            | other -> failtestf "a refused run save must fail the evaluation; got %A" other
+
+            let! after = readRunAndFolds stack "team-1" hash
+            Expect.equal after before "the run and its folds read exactly as before the failed attempt"
+        }
+
+        testCaseAsync "a run committed after another evaluation overlapped it reads its own folds, not the other's"
+        <| async {
+            // The two-window evaluation runs whole between the first and the
+            // second fold of the three-window one, and commits first.
+            let mutable overlap = ignore
+
+            let stack =
+                stackWith (
+                    foldRefusingProvider (fun context ->
+                        if context.Plan = threeWindowRolling && context.Fold.FoldId = "fold-1" then
+                            overlap ()
+
+                        false)
+                )
+
+            let! holdout = seedWideVintage stack.Datasets "team-1" "holdout" 12
+            let! artifact = fitAndRegister stack "team-1" 1L holdout
+            let hash = artifact.CompositeKey.Hash
+
+            overlap <-
+                fun () ->
+                    evaluateUnderOk stack "team-1" hash holdout twoWindowRolling
+                    |> Async.RunSynchronously
+                    |> ignore
+
+            let! _ = evaluateUnderOk stack "team-1" hash holdout threeWindowRolling
+            let! run, folds = readRunAndFolds stack "team-1" hash
+            Expect.equal run.Plan (Some threeWindowRolling) "the later commit is the run"
+            Expect.equal (folds |> List.map _.Descriptor) threeWindowDescriptors "with every fold its own"
+        }
+
+        testCaseAsync "a first evaluation that fails part-way has no run, and no folds to read"
+        <| async {
+            let stack =
+                stackWith (foldRefusingProvider (fun context -> context.Fold.FoldId = "fold-1"))
+
+            let! holdout = seedWideVintage stack.Datasets "team-1" "holdout" 12
+            let! artifact = fitAndRegister stack "team-1" 1L holdout
+            let hash = artifact.CompositeKey.Hash
+
+            match! evaluateUnder stack "team-1" hash holdout threeWindowRolling with
+            | Error(EvaluationError.ProviderRefused _) -> ()
+            | other -> failtestf "the refused fold must fail the run; got %A" other
+
+            let! folds = stack.Runner.GetFoldOutcomes("team-1", EvaluationRun.id hash holdout)
+            Expect.isEmpty folds "part of a family is never read as a run's folds"
+        }
+
+        testCaseAsync "a run stored without its fold list reads the folds recorded by the time it was"
+        <| async {
+            let mutable refusing = false
+
+            let stack =
+                stackWith (foldRefusingProvider (fun context -> refusing && context.Fold.FoldId = "fold-1"))
+
+            let! holdout = seedWideVintage stack.Datasets "team-1" "holdout" 12
+            let! artifact = fitAndRegister stack "team-1" 1L holdout
+            let hash = artifact.CompositeKey.Hash
+
+            let! _ = evaluateUnderOk stack "team-1" hash holdout threeWindowRolling
+            let! run = evaluateUnderOk stack "team-1" hash holdout twoWindowRolling
+            do! stripRunSidecar stack "team-1" run.RunId
+
+            let! _, folds = readRunAndFolds stack "team-1" hash
+
+            Expect.equal
+                (folds |> List.map _.Descriptor)
+                twoWindowDescriptors
+                "the recorded plan's folds, and no others"
+
+            // A later attempt overwrites fold-0 and stops.
+            refusing <- true
+            let! failed = evaluateUnder stack "team-1" hash holdout threeWindowRolling
+            Expect.isError failed "the later attempt fails part-way"
+
+            let! _, unchanged = readRunAndFolds stack "team-1" hash
+            Expect.equal unchanged folds "and the run still reads its own"
+
+            // A declared mask is one fold, whatever count its plan states.
+            refusing <- false
+
+            let! masked =
+                evaluateUnderOk
+                    stack
+                    "team-1"
+                    hash
+                    holdout
+                    (EvaluationPlan.MaskedObservations {
+                        Selection = MaskSelection.Declared [ 2; 5 ]
+                        FoldCount = 2
+                    })
+
+            do! stripRunSidecar stack "team-1" masked.RunId
+            let! _, maskedFolds = readRunAndFolds stack "team-1" hash
+            Expect.equal (maskedFolds |> List.map _.Descriptor) [ "masked[2,5]" ] "the one declared fold"
+        }
+
+        testCaseAsync "a run whose stored fold is gone is not ranked on the folds that remain"
+        <| async {
+            let stack = freshStack ()
+            let! holdout = seedWideVintage stack.Datasets "team-1" "holdout" 12
+            let! artifact = fitAndRegister stack "team-1" 1L holdout
+            let hash = artifact.CompositeKey.Hash
+            let! run = evaluateUnderOk stack "team-1" hash holdout threeWindowRolling
+
+            let! deleted = stack.DataObjects.Delete("team-1", EvaluationFoldOutcome.id run.RunId "fold-2")
+            Expect.isOk deleted "the fold object is deleted"
+
+            let! comparison = compareOnFolds stack "team-1" hash holdout
+            Expect.equal comparison.MissingMetric [ hash ] "part of a family is a missing metric, never a mean"
+        }
+
+        testCaseAsync "reading a run's folds leaves out one that cannot be read and returns the others in order"
+        <| async {
+            let stack = freshStack ()
+            let! holdout = seedWideVintage stack.Datasets "team-1" "holdout" 12
+            let! artifact = fitAndRegister stack "team-1" 1L holdout
+            let hash = artifact.CompositeKey.Hash
+            let! run = evaluateUnderOk stack "team-1" hash holdout threeWindowRolling
+            let! _, whole = readRunAndFolds stack "team-1" hash
+
+            let! deleted = stack.DataObjects.Delete("team-1", EvaluationFoldOutcome.id run.RunId "fold-1")
+            Expect.isOk deleted "the fold object is deleted"
+
+            let! _, remaining = readRunAndFolds stack "team-1" hash
+            Expect.equal remaining [ whole[0]; whole[2] ] "the first and the third fold, as they were"
         }
 
         testCase "a record written BEFORE the plan fields existed deserialises to the old meaning — no migration"
