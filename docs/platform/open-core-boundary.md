@@ -317,21 +317,52 @@ dependency built on an older release lands.
 
 **The snapshot.** `fuaran-ui-floors.json` at the repository root records the newest published
 Fuaran.UI release and every `Fuaran.*` floor its tier packages declare (`Fuaran.UI`,
-`Fuaran.UI.Charts`, `Fuaran.UI.Renderer`, `Fuaran.UI.Renderer.Server`). The gate reads it and
+`Fuaran.UI.Charts`, `Fuaran.UI.Renderer`, `Fuaran.UI.Renderer.Server`). The rule above reads it and
 never fetches. Its one writer is `dotnet run --project Build.fsproj -- RefreshFuaranUiFloors`
 (`--release <v>` for a named release), which reads nuget.org and refuses a version nuget.org does
 not serve. Refresh it when a Fuaran.UI release ships, and commit the file.
 
 **The co-build probe** (`dotnet run --project Build.fsproj -- VerifyFuaranPublishedConsumerBuild`, a `VerifyAll`
-leg in the full lane). A scratch consumer composing the fact tier (`ToolUp.Facts.Server`,
-`ToolUp.Facts.Client`) beside the snapshotted `Fuaran.UI` and `Fuaran.UI.Renderer.Server` on the
-server and `Fuaran.UI.Renderer` in the client restores, builds on .NET, renders and encodes a page,
-and Fable-compiles its client. It packs this tree's closure at a throwaway version, restores into
-a package folder private to the checkout, and clears every inherited package source, so it sees
-this tree's packs and nuget.org and nothing else. It runs on every full lane rather than on a
-release tag, because the hazard is introduced by the commit that moves a floor. `--ui-version <v>`
-probes another published Fuaran.UI; `--toolup-version <v>` restores a published ToolUp release
-instead of this tree.
+leg in the full lane). A scratch consumer composes the fact tier and every package that builds a
+chart (`ToolUp.Facts.Presentation.Server`, which brings `ToolUp.Facts.Server`,
+`ToolUp.InterPlatform`, and `ToolUp.Facts.Client` in the client) beside the snapshotted `Fuaran.UI`
+and `Fuaran.UI.Renderer.Server` on the server and `Fuaran.UI.Renderer` in the client. It packs this
+tree's closure at a throwaway version, restores into a package folder private to the checkout, and
+clears every inherited package source, so it sees this tree's packs and nuget.org and nothing else.
+The probe then:
+
+- restores and builds both halves on .NET;
+- **runs the packed code**: it renders and encodes a page, and has the packed assemblies build and
+  encode a chart of each kind they emit (bar, line, scatter). .NET binds a member at its first call,
+  so an assembly built on an older Fuaran.UI compiles here and fails only when it runs. A
+  `MissingMethodException` is a refusal that names the type;
+- Fable-compiles the client, and checks that every on-demand import it emits names a file;
+- holds each half's restore graph to one version per substrate repository, by the rule above;
+- binds every type and member reference that every ToolUp and Fuaran assembly of each graph makes
+  into a Fuaran assembly, with the scan of the next section, so a call the run does not reach is
+  judged too.
+
+A Build test holds the chart kinds the probe runs to the kinds the sources under `src/` name. The
+probe runs on every full lane rather than on a release tag, because the hazard is introduced by the
+commit that moves a floor. `--ui-version <v>` probes another published Fuaran.UI; `--toolup-version <v>`
+restores a published ToolUp release instead of this tree.
+
+**A newer Fuaran.UI refuses a release, never a landing.** The snapshot falls behind when Fuaran.UI
+releases, which no commit here causes. So the two questions are asked apart:
+
+| Asked by | Probes beside | A newer published Fuaran.UI | nuget.org did not answer |
+|---|---|---|---|
+| a landing: the gate's leg, and the target with no option | the snapshot's release | passes, and prints `UNVERIFIED` naming both releases and the remedy | passes, and prints `UNVERIFIED` with the reason |
+| a release: `VerifyReleaseChannel`, the publish workflow's first check, and `--ui-version newest` | the snapshot's release, which must be the newest | **refused** within seconds | **refused** |
+
+A landing on a machine with no network still needs every published package in its private folder
+already, and is red if the restore cannot find one. The remedy for a refused release is to raise the
+Fuaran pins to the newest Fuaran.UI and the substrate it is built on, run `RefreshFuaranUiFloors`,
+and commit both; the landing of that commit runs the probe beside the new release. Run
+`VerifyReleaseChannel` before the tag is pushed (`TOOLUP_RELEASE_REF` names the tag), since it asks
+exactly what the workflow will. A release run that was cut short is finished by running it again on
+its tag, whose snapshot cannot be refreshed, so once nuget.org serves any lockstep package at that
+version the question is not asked again.
 
 ### Declared leads
 
@@ -355,8 +386,12 @@ CHANGELOG generator links (for the first row below,
 
 The first row is the worked example. The 0.35.0 release pinned `Fuaran.Core.Column` 0.40.2 while
 every published Fuaran.UI was built on Core 0.38.1, and Fuaran.UI 0.98.1, built on Core 0.40.2,
-closed it. Both ends are pinned in `ToolUp.Platform.Build.Tests` (the rule) and reproduced by the
-probe (`--toolup-version 0.35.0 --ui-version 0.97.0` fails, `--ui-version 0.98.1` passes).
+closed it. Both ends are pinned in `ToolUp.Platform.Build.Tests` (the rule). The run-time hazard has
+its own example: the 0.54.0 release was built on Fuaran.UI 0.120.0 while 0.123.0, which added two
+fields to `ChartSpec`, was public. Every chart it built threw in a consumer that resolved 0.123.0, and
+the probe reproduces it: `--toolup-version 0.54.0 --ui-version 0.123.0` is refused, naming `ChartSpec`.
+(A release older than 0.38.0 has no `ToolUp.Facts.Presentation.Server`, so the probe cannot restore it.)
+
 ## Running on the Fuaran assemblies the pins resolve
 
 **The hazard.** A Fuaran package forge pins is compiled against the substrate it declared as its
@@ -365,9 +400,9 @@ declares. When a pin moves a substrate past a package's floor across a breaking 
 solution still compiles, because forge's own code never calls what changed, and the package fails
 when it runs: a `MissingMethodException`, `MissingFieldException` or `TypeLoadException`, often in
 a type initialiser. `Fuaran.DB` 0.2.0, built on `Fuaran.Core` 0.42.0, calls a `RuleFamily`
-constructor that `Fuaran.Core` 0.45.0 no longer has. Neither gate above sees it: the co-resolution
-rule compares floors with the UI tier's, and the co-build probe compiles and runs only the fact
-tier beside the UI tier.
+constructor that `Fuaran.Core` 0.45.0 no longer has. Neither gate above decides it for every pin: the
+co-resolution rule compares floors with the UI tier's, and the co-build probe judges only the packages
+its consumer's two graphs resolve.
 
 **The rule** (`dotnet run --project Build.fsproj -- VerifyFuaranRuntimeBinding`, a `VerifyAll` leg in
 the full lane; `FuaranRuntimeBinding.fs`). A scratch project outside the repository references every Fuaran pin of

@@ -419,6 +419,12 @@ let internal bodyRows: Gate.BodyRow list =
     let alone = row Gate.BodyTurn.Alone
     let last = row Gate.BodyTurn.Last
 
+    let publishedConsumerBuildWrites = [
+        "obj/fuaran-publishedconsumerbuild-build"
+        "obj/fuaran-publishedconsumerbuild-feed"
+        "obj/fuaran-publishedconsumerbuild-packages"
+    ]
+
     [
         // Its temp check reads what every other row left in the run's temp root.
         last "GateReconcile" []
@@ -430,11 +436,7 @@ let internal bodyRows: Gate.BodyRow list =
         // Each sample is built on the solution build's output, some of which the
         // build writes again.
         beside "Samples" ("samples" :: "obj/gate-samples" :: builtProjects)
-        beside "FuaranPublishedConsumerBuild" [
-            "obj/fuaran-publishedconsumerbuild-build"
-            "obj/fuaran-publishedconsumerbuild-feed"
-            "obj/fuaran-publishedconsumerbuild-packages"
-        ]
+        beside "FuaranPublishedConsumerBuild" publishedConsumerBuildWrites
 
         // Seconds each: a process of its own would cost what it saves.
         alone "Analyzers" []
@@ -457,7 +459,7 @@ let internal bodyRows: Gate.BodyRow list =
         alone "DataPlatformTemplate" [ "src/**/obj"; "src/**/bin" ]
         alone "BrowserSmoke" [ "tests/BrowserSmoke"; "samples/HelloWorld"; "src/**/obj"; "src/**/bin" ]
         alone "SemVerBump" []
-        alone "ReleaseChannel" []
+        alone "ReleaseChannel" publishedConsumerBuildWrites
         alone "PublishedPackages" []
     ]
 
@@ -798,8 +800,10 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
     leg "FuaranOneVersionPerFamily" b.FuaranOneVersionPerFamily readingLanes [ Input.Tree ]
     |> preflight
     |> prose
-    // Restores the published Fuaran.UI from nuget.org and Fable-compiles
-    // the fact tier beside it: the full lane only.
+    // Restores the published Fuaran.UI the snapshot names from nuget.org, runs
+    // the packed chart builders beside it and Fable-compiles the fact tier: the
+    // full lane only. The `ReleaseChannel` row asks the same of the newest
+    // published release, and refuses where this one prints UNVERIFIED.
     leg "FuaranPublishedConsumerBuild" b.FuaranPublishedConsumerBuild (set [ Lane.Full ]) [
         Input.Tree
         Input.Node
@@ -896,7 +900,13 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
 
     // ── Rows the release workflow runs ─────────────────────────────────
     elsewhere "SemVerBump" (LegKind.Body b.SemVerBump) [ Site.Release ] [ Input.Git ]
-    elsewhere "ReleaseChannel" (LegKind.Body b.ReleaseChannel) [ Site.Release ] [ Input.Git ]
+    // Beside the tag, the packed tree run beside the newest published Fuaran.UI.
+    elsewhere "ReleaseChannel" (LegKind.Body b.ReleaseChannel) [ Site.Release ] [
+        Input.Git
+        Input.Tree
+        Input.Node
+        Input.Network
+    ]
     elsewhere "PublishedPackages" (LegKind.Body b.PublishedPackages) [ Site.Release ] [ Input.Network ]
 ]
 

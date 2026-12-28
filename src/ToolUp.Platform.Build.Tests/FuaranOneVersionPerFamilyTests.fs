@@ -570,6 +570,41 @@ let tests =
                 | Error e -> Expect.stringContains e "not published" "refused by name"
                 | Ok v -> failtestf "an unpublished release was accepted: %s" v)
 
+            testCase
+                "a snapshot older than the newest published release is named, with the raise that answers it"
+                (fun () ->
+                    let standing = standingOf ui0981 (Ok [ "0.97.0"; "0.98.1"; "0.99.1"; "1.0.0-rc.1" ])
+
+                    Expect.equal standing (Older "0.99.1") "the newest release, prereleases skipped"
+
+                    match describeStanding ui0981 standing with
+                    | Some line ->
+                        Expect.stringContains line "Fuaran.UI 0.99.1 is published" "names the published release"
+                        Expect.stringContains line "names 0.98.1" "names the snapshot's"
+                        Expect.stringContains line "Raise the Fuaran pins" "the remedy is the pin"
+                        Expect.stringContains line "RefreshFuaranUiFloors" "and the snapshot's one writer"
+                    | None -> failtest "a stale snapshot was passed in silence")
+
+            testCase "a snapshot at the newest release leaves nothing to say" (fun () ->
+                let standing = standingOf ui0981 (Ok [ "0.97.0"; "0.98.1" ])
+                Expect.equal standing Newest "nothing newer is published"
+                Expect.isNone (describeStanding ui0981 standing) "nothing is untested")
+
+            testCase "a registry that did not answer, or answered nothing, is never read as newest" (fun () ->
+                for published in [ Error "no such host is known"; Ok []; Ok [ "1.0.0-rc.1" ] ] do
+                    let standing = standingOf ui0981 published
+
+                    match standing with
+                    | Unknown _ -> ()
+                    | other -> failtestf "%A was read as %A" published other
+
+                    Expect.isSome (describeStanding ui0981 standing) "the unanswered question is stated"
+
+                Expect.equal
+                    (standingOf ui0981 (Error "no such host is known"))
+                    (Unknown "no such host is known")
+                    "with the reason it was not answered")
+
             testCase "the snapshot round-trips through its committed form" (fun () ->
                 let json = snapshotToJson ui0981 "https://api.nuget.org/v3-flatcontainer/"
                 Expect.equal (snapshotOfJson json) (Ok ui0981) "round trip"
@@ -710,6 +745,31 @@ let tests =
                 for id in PublishedConsumerBuild.clientPackages do
                     Expect.stringContains client (sprintf "Include=\"%s\"" id) id)
 
+            testCase "the server half builds every chart kind the sources emit" (fun () ->
+                // The packed sources, read as they are: a kind drawn in a new
+                // place is run beside the published release or this is red.
+                let src = Path.Combine(__SOURCE_DIRECTORY__, "..")
+
+                let emitted =
+                    Directory.EnumerateFiles(src, "*.fs", SearchOption.AllDirectories)
+                    |> Seq.filter (fun file ->
+                        let parts = Path.GetRelativePath(src, file).Split('/', '\\')
+
+                        parts
+                        |> Array.forall (fun p -> p <> "bin" && p <> "obj" && not (p.EndsWith ".Tests")))
+                    |> Seq.collect (fun file ->
+                        Text.RegularExpressions.Regex.Matches(File.ReadAllText file, @"\bChartKind\.(\w+)")
+                        |> Seq.map _.Groups[1].Value)
+                    |> Set.ofSeq
+
+                Expect.equal (Set.ofList PublishedConsumerBuild.chartKinds) emitted "the kinds `src/` draws"
+
+                for kind in PublishedConsumerBuild.chartKinds do
+                    Expect.stringContains
+                        PublishedConsumerBuild.serverSource
+                        (sprintf "[ ChartKind.%s ]" kind)
+                        (sprintf "a case expects a %s chart" kind))
+
             testCase "the FS0193 class is recognised, and an ordinary error is not" (fun () ->
                 let fs0193 =
                     "error FS0193: The module/namespace 'Fuaran.Core' from compilation unit 'Fuaran.Core.Column' did not contain the namespace, module or type 'Row'"
@@ -725,6 +785,20 @@ let tests =
                     (PublishedConsumerBuild.isSubstrateMismatch
                         "Unhandled exception. System.MissingMethodException: Method not found: 'System.String Fuaran.Core.Wire.Canon.render(JVal)'.")
                     "a member missing at run time"
+
+                // As the runtime printed it for the 0.54.0 packages beside
+                // Fuaran.UI 0.123.0: a nested type carries no namespace.
+                let chartSpec =
+                    "trend: System.MissingMethodException: Method not found: 'Void ChartSpec`1..ctor(ChartKind, System.Boolean)'.\r\n   at ToolUp.Facts.Presentation.Presentation.render"
+
+                Expect.isTrue (PublishedConsumerBuild.isSubstrateMismatch chartSpec) "a nested type's member"
+
+                Expect.equal
+                    (PublishedConsumerBuild.missingMembers (chartSpec + "\n" + chartSpec))
+                    [
+                        "MissingMethodException: Method not found: 'Void ChartSpec`1..ctor(ChartKind, System.Boolean)'."
+                    ]
+                    "the refusal names the type, once"
 
                 Expect.isFalse
                     (PublishedConsumerBuild.isSubstrateMismatch

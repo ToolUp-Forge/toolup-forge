@@ -2536,35 +2536,37 @@ let main args =
     // builds before any leg). A project with no assets file, and a Fuaran package
     // whose producing repository the rule does not record, is a refusal, never a
     // skip: the rule cannot decide a graph it cannot read or place.
+    let fuaranGraphRefusals (name: string) (assets: string) : string list =
+        if not (File.Exists assets) then
+            [ sprintf "%s: %s does not exist; restore it first" name assets ]
+        else
+            match FuaranOneVersionPerFamily.graphsOfAssets (File.ReadAllText assets) with
+            | Error e -> [ sprintf "%s: %s" assets e ]
+            | Ok graphs -> [
+                for framework, graph in graphs do
+                    let label =
+                        if graphs.Length > 1 then
+                            sprintf "%s (%s)" name framework
+                        else
+                            name
+
+                    yield!
+                        FuaranOneVersionPerFamily.mixedFamilies label graph
+                        |> List.map FuaranOneVersionPerFamily.describeMixed
+
+                    yield! FuaranOneVersionPerFamily.unplacedInGraph label graph
+              ]
+
     let runVerifyOneSubstrateVersion (root: string) : int =
         let projects =
             Gate.solutionProjects (File.ReadAllText(Path.Combine(root, "ToolUp.Forge.sln")))
 
         let findings = [
             for project in projects do
-                let name = Path.GetFileNameWithoutExtension project
-
-                let assets =
-                    Path.Combine(root, Path.GetDirectoryName project, "obj", "project.assets.json")
-
-                if not (File.Exists assets) then
-                    Error(sprintf "%s: %s does not exist; restore the solution first" name assets)
-                else
-                    match FuaranOneVersionPerFamily.graphsOfAssets (File.ReadAllText assets) with
-                    | Error e -> Error(sprintf "%s: %s" assets e)
-                    | Ok graphs ->
-                        for framework, graph in graphs do
-                            let label =
-                                if graphs.Length > 1 then
-                                    sprintf "%s (%s)" name framework
-                                else
-                                    name
-
-                            for mixed in FuaranOneVersionPerFamily.mixedFamilies label graph do
-                                Ok mixed
-
-                            for line in FuaranOneVersionPerFamily.unplacedInGraph label graph do
-                                Error line
+                yield!
+                    fuaranGraphRefusals
+                        (Path.GetFileNameWithoutExtension project)
+                        (Path.Combine(root, Path.GetDirectoryName project, "obj", "project.assets.json"))
         ]
 
         match findings with
@@ -2577,9 +2579,7 @@ let main args =
             0
         | found ->
             for f in found do
-                match f with
-                | Ok mixed -> Trace.traceError ("  REFUSED " + FuaranOneVersionPerFamily.describeMixed mixed)
-                | Error e -> Trace.traceError ("  REFUSED " + e)
+                Trace.traceError ("  REFUSED " + f)
 
             Trace.traceError (
                 sprintf "VerifyFuaranOneVersionPerFamily: %d restore graph refusal(s), named above." found.Length
@@ -2616,6 +2616,36 @@ let main args =
         | 0 -> ()
         | code -> failwithf "VerifyFuaranOneVersionPerFamily: exited %d; the verdicts are printed above." code)
 
+    // nuget.org's flat container: the text at `url`, None where it serves
+    // nothing there, and a raise for any other answer or none.
+    let nugetOrgClient =
+        lazy (new System.Net.Http.HttpClient(Timeout = System.TimeSpan.FromSeconds 60.0))
+
+    let nugetOrgText (url: string) : string option =
+        use response = block (nugetOrgClient.Value.GetAsync url)
+
+        if response.IsSuccessStatusCode then
+            Some(block (response.Content.ReadAsStringAsync()))
+        elif response.StatusCode = System.Net.HttpStatusCode.NotFound then
+            None
+        else
+            failwithf "%s answered %d." url (int response.StatusCode)
+
+    // Every version nuget.org lists for Fuaran.UI, or why it could not be asked.
+    let publishedFuaranUiVersions () : Result<string list, string> =
+        try
+            match nugetOrgText (PublishedSmoke.flatContainerIndexUrl "Fuaran.UI") with
+            | Some json ->
+                use doc = System.Text.Json.JsonDocument.Parse json
+
+                doc.RootElement.GetProperty("versions").EnumerateArray()
+                |> Seq.map _.GetString()
+                |> List.ofSeq
+                |> Ok
+            | None -> Error "nuget.org does not list Fuaran.UI"
+        with e ->
+            Error(e.GetBaseException().Message)
+
     // The snapshot's ONE writer. Reads nuget.org's flat container: the newest
     // released Fuaran.UI, or `--release <v>`, refused when nuget.org does not
     // serve it, and every tier package's nuspec at that version. Run it when a
@@ -2626,31 +2656,11 @@ let main args =
     Target.create "RefreshFuaranUiFloors" (fun _ ->
         let registry = "https://api.nuget.org/v3-flatcontainer/"
 
-        use http =
-            new System.Net.Http.HttpClient(Timeout = System.TimeSpan.FromSeconds 60.0)
-
-        let get (url: string) =
-            use response = block (http.GetAsync(url))
-
-            if response.IsSuccessStatusCode then
-                Some(block (response.Content.ReadAsStringAsync()))
-            elif response.StatusCode = System.Net.HttpStatusCode.NotFound then
-                None
-            else
-                failwithf "RefreshFuaranUiFloors: %s answered %d." url (int response.StatusCode)
-
-        let index (id: string) =
-            match get (sprintf "%s%s/index.json" registry (id.ToLowerInvariant())) with
-            | Some json ->
-                use doc = System.Text.Json.JsonDocument.Parse json
-
-                doc.RootElement.GetProperty("versions").EnumerateArray()
-                |> Seq.map _.GetString()
-                |> List.ofSeq
-            | None -> failwithf "RefreshFuaranUiFloors: nuget.org does not list %s." id
-
         let release =
-            match FuaranOneVersionPerFamily.chooseRelease (Flags.value "--release" flags) (index "Fuaran.UI") with
+            match
+                publishedFuaranUiVersions ()
+                |> Result.bind (FuaranOneVersionPerFamily.chooseRelease (Flags.value "--release" flags))
+            with
             | Ok r -> r
             | Error e -> failwith ("RefreshFuaranUiFloors: " + e)
 
@@ -2659,7 +2669,7 @@ let main args =
             |> List.map (fun id ->
                 let lower = id.ToLowerInvariant()
 
-                match get (sprintf "%s%s/%s/%s.nuspec" registry lower release lower) with
+                match nugetOrgText (sprintf "%s%s/%s/%s.nuspec" registry lower release lower) with
                 | Some nuspec -> id, FuaranOneVersionPerFamily.floorsOfNuspec nuspec
                 | None ->
                     failwithf
@@ -2687,11 +2697,101 @@ let main args =
             File.WriteAllText(fuaranFloorsFile, json)
             Trace.tracefn "RefreshFuaranUiFloors: wrote fuaran-ui-floors.json for Fuaran.UI %s. Commit it." release)
 
-    // The co-build probe: the shape that failed, built for real. A scratch
-    // consumer composing the fact tier (ToolUp.Facts.Server + ToolUp.Facts.Client)
-    // beside the published Fuaran.UI + Fuaran.UI.Renderer.Server (server) and
-    // Fuaran.UI.Renderer (client) restores, builds on .NET and Fable-compiles its
-    // client, from this tree's own packs plus nuget.org and nothing else.
+    // Each type and member reference that every resolved package `isSubject`
+    // names makes into a Fuaran assembly, resolved against the Fuaran assemblies
+    // the same graph resolved. `isSubject` holds of every Fuaran package. One
+    // verdict line per package.
+    let scanFuaranBindings
+        (label: string)
+        (isSubject: string -> bool)
+        (folder: string, resolved: FuaranRuntimeBinding.ResolvedPackage list)
+        : int =
+        let subjects = resolved |> List.filter (fun p -> isSubject p.Id) |> List.sortBy _.Id
+
+        let dir (p: FuaranRuntimeBinding.ResolvedPackage) = Path.Combine(folder, p.Path)
+
+        let images = [
+            for p in subjects do
+                for dll in p.Runtime do
+                    p, File.ReadAllBytes(Path.Combine(dir p, dll))
+        ]
+
+        let owners =
+            images
+            |> List.map (fun (p, bytes) -> FuaranRuntimeBinding.assemblyNameOf bytes, p)
+            |> Map.ofList
+
+        let ix =
+            images
+            |> List.filter (fun (p, _) -> FuaranOneVersionPerFamily.isFuaranId p.Id)
+            |> List.map snd
+            |> FuaranRuntimeBinding.index
+
+        let verdicts = [
+            for p in subjects do
+                let nuspec = Path.Combine(dir p, p.Id.ToLowerInvariant() + ".nuspec")
+
+                let verdict: FuaranRuntimeBinding.PackageVerdict = {
+                    Package = p
+                    BuiltOn =
+                        if File.Exists nuspec then
+                            FuaranOneVersionPerFamily.floorsOfNuspec (File.ReadAllText nuspec)
+                        else
+                            Map.empty
+                    Reports = [
+                        for owner, bytes in images do
+                            if owner = p then
+                                FuaranRuntimeBinding.scan ix FuaranRuntimeBinding.isFuaranAssembly bytes
+                    ]
+                }
+
+                verdict
+        ]
+
+        Trace.tracefn ""
+
+        Trace.tracefn "%s: %d package(s) scanned, %d assembly(ies)" label subjects.Length images.Length
+
+        for v in verdicts do
+            if FuaranRuntimeBinding.isRefused v then
+                Trace.traceError ("  REFUSED " + FuaranRuntimeBinding.describeVerdict v)
+
+                for r in v.Reports do
+                    for f in r.Findings do
+                        Trace.traceError ("          " + FuaranRuntimeBinding.describeFinding owners.TryFind v f)
+            else
+                Trace.tracefn "  ok      %s" (FuaranRuntimeBinding.describeVerdict v)
+
+            for r in v.Reports do
+                for u in r.Unverified do
+                    Trace.tracefn "          unverified: %s: %s" r.Assembly u
+
+        match verdicts |> List.filter FuaranRuntimeBinding.isRefused with
+        | [] ->
+            Trace.tracefn "%s: OK — every Fuaran reference of every scanned package binds." label
+
+            0
+        | refused ->
+            Trace.traceError (
+                sprintf
+                    "%s: %d package(s) refused, named above: each would fail at run time on the reference shown."
+                    label
+                    refused.Length
+            )
+
+            1
+
+    // The co-build probe: the shapes that failed, built and run for real. A
+    // scratch consumer composing the fact tier and the packages that build charts
+    // (ToolUp.Facts.Presentation.Server + ToolUp.InterPlatform, and
+    // ToolUp.Facts.Client) beside the published Fuaran.UI +
+    // Fuaran.UI.Renderer.Server (server) and Fuaran.UI.Renderer (client) restores,
+    // builds on .NET, builds and encodes each chart kind the packed assemblies
+    // emit, and Fable-compiles its client, from this tree's own packs plus
+    // nuget.org and nothing else. Both restore graphs are held to one version per
+    // substrate family, and every ToolUp and Fuaran assembly in them to the scan
+    // `VerifyFuaranRuntimeBinding` makes over the pins, which reaches the calls
+    // the run does not.
     //
     // In the template gates' shape: the tree's closure is packed at a throwaway
     // version into a scratch feed, the consumer restores into a package folder
@@ -2704,14 +2804,21 @@ let main args =
     //
     // A leg of `VerifyAll` in the FULL lane: the defect is introduced by a commit
     // that moves a floor, not by a release tag, so it is gated where every
-    // landing is. Not in `fast`: it packs sixteen projects and runs a Fable
-    // compile, minutes the fast lane exists to save.
+    // landing is. Not in `fast`: it packs the closure and runs a Fable compile,
+    // minutes the fast lane exists to save.
+    //
+    // A landing and a release are asked different questions. The leg probes the
+    // release the committed snapshot names, so what refuses a landing is always in
+    // the tree it lands; a newer published release, or a registry that did not
+    // answer, is printed as UNVERIFIED and refuses nothing. A release
+    // (`VerifyReleaseChannel`, which passes `newest`) refuses both.
     //
     // Usage: `dotnet run --project Build.fsproj -- VerifyFuaranPublishedConsumerBuild`
     //        `… --ui-version <v>` probes another published Fuaran.UI (default:
-    //        the snapshot's release); `… --toolup-version <v>` restores a
-    //        PUBLISHED ToolUp release from nuget.org instead of packing the tree
-    //        (how a past release is shown red or green).
+    //        the snapshot's release), and `--ui-version newest` asks the
+    //        release's question; `… --toolup-version <v>` restores a PUBLISHED
+    //        ToolUp release from nuget.org instead of packing the tree (how a
+    //        past release is shown red or green).
     let publishedConsumerBuildVersion = "0.0.0-publishedconsumerbuild"
 
     /// Twelve hex digits of this checkout's path: a gate's scratch directory
@@ -2724,15 +2831,34 @@ let main args =
         |> _.Substring(0, 12).ToLowerInvariant()
 
     let publishedConsumerBuildRoots = [
-        "src/ToolUp.Facts.Server/ToolUp.Facts.Server.fsproj"
+        "src/ToolUp.Facts.Presentation.Server/ToolUp.Facts.Presentation.Server.fsproj"
+        "src/InterPlatform/InterPlatform.fsproj"
         "src/ToolUp.Facts.Client/ToolUp.Facts.Client.fsproj"
     ]
 
+    /// The `--ui-version` that asks for the newest published release, and refuses
+    /// when the snapshot does not name it.
+    let newestPublishedUi = "newest"
+
     let runVerifyFuaranPublishedConsumerBuild (uiVersion: string option) (toolUpVersion: string option) =
         let root = __SOURCE_DIRECTORY__
+        let named = uiVersion |> Option.filter (fun v -> v <> newestPublishedUi)
 
-        let ui =
-            uiVersion |> Option.defaultValue (readFuaranSnapshot fuaranFloorsFile).Release
+        let ui, untested =
+            match named with
+            | Some v -> v, None
+            | None ->
+                let snapshot = readFuaranSnapshot fuaranFloorsFile
+
+                snapshot.Release,
+                publishedFuaranUiVersions ()
+                |> FuaranOneVersionPerFamily.standingOf snapshot
+                |> FuaranOneVersionPerFamily.describeStanding snapshot
+
+        match untested with
+        | Some why when uiVersion = Some newestPublishedUi ->
+            failwithf "VerifyFuaranPublishedConsumerBuild: refused. %s" why
+        | _ -> ()
 
         let feedDir = Path.Combine(root, "obj", "fuaran-publishedconsumerbuild-feed")
         let packages = Path.Combine(root, "obj", "fuaran-publishedconsumerbuild-packages")
@@ -2777,10 +2903,13 @@ let main args =
             then
                 Trace.traceError (
                     sprintf
-                        "VerifyFuaranPublishedConsumerBuild: the FS0193 class — the fact tier at %s beside the published Fuaran.UI %s resolves a Fuaran substrate one side was not compiled against."
+                        "VerifyFuaranPublishedConsumerBuild: the FS0193 class — the ToolUp packages at %s beside the published Fuaran.UI %s resolve a Fuaran assembly one side was not compiled against."
                         (toolUpVersion |> Option.defaultValue "this tree")
                         ui
                 )
+
+                for missing in FuaranOneVersionPerFamily.PublishedConsumerBuild.missingMembers output do
+                    Trace.traceError ("  REFUSED " + missing)
 
             result.ExitCode
 
@@ -2912,10 +3041,15 @@ let main args =
         )
 
         Trace.tracefn
-            "▶ VerifyFuaranPublishedConsumerBuild: the fact tier at %s beside the published Fuaran.UI %s, in %s"
+            "▶ VerifyFuaranPublishedConsumerBuild: the ToolUp packages at %s beside the published Fuaran.UI %s, in %s"
             toolUp
             ui
             scratch
+
+        let assetsOf (project: string) =
+            Path.Combine(project, "obj", "project.assets.json")
+
+        let halves = [ "server", serverDir; "client", clientDir ]
 
         try
             Aggregate.runAll "VerifyFuaranPublishedConsumerBuild" "co-build leg" [
@@ -2923,7 +3057,7 @@ let main args =
                     match run serverDir "dotnet" [ "restore"; "--nologo" ] with
                     | 0 -> run serverDir "dotnet" [ "build"; "--no-restore"; "--nologo"; "-v:q" ]
                     | code -> code)
-                Aggregate.leg "server: render and encode a page" (fun () ->
+                Aggregate.leg "server: build and encode a page and each chart kind" (fun () ->
                     run serverDir "dotnet" [ FuaranOneVersionPerFamily.PublishedConsumerBuild.serverAssembly ])
                 Aggregate.leg "client: restore and build on .NET" (fun () ->
                     match run clientDir "dotnet" [ "restore"; "--nologo" ] with
@@ -2947,9 +3081,35 @@ let main args =
                     | unresolved ->
                         Trace.traceError (PublishedSmoke.unresolvedDynamicImportsReport outputDir unresolved)
                         1)
+                for half, project in halves do
+                    Aggregate.leg (half + ": one version per substrate family in the restore graph") (fun () ->
+                        match fuaranGraphRefusals ("the consumer's " + half) (assetsOf project) with
+                        | [] -> 0
+                        | refused ->
+                            for line in refused do
+                                Trace.traceError ("  REFUSED " + line)
+
+                            1)
+
+                    Aggregate.leg (half + ": every Fuaran reference binds") (fun () ->
+                        match FuaranRuntimeBinding.packagesOfAssets "net10.0" (File.ReadAllText(assetsOf project)) with
+                        | Error why ->
+                            Trace.traceError ("  REFUSED " + why)
+                            1
+                        | Ok resolved ->
+                            resolved
+                            |> scanFuaranBindings ("VerifyFuaranPublishedConsumerBuild, " + half) (fun id ->
+                                FuaranOneVersionPerFamily.isFuaranId id || id.StartsWith "ToolUp."))
             ]
         finally
             Shell.deleteDir scratch
+
+        match untested with
+        | Some why ->
+            Trace.traceImportantfn
+                "VerifyFuaranPublishedConsumerBuild: UNVERIFIED beside the newest published Fuaran.UI; a release is refused until it is. %s"
+                why
+        | None -> ()
 
     Target.create "VerifyFuaranPublishedConsumerBuild" (fun _ ->
         runVerifyFuaranPublishedConsumerBuild (Flags.value "--ui-version" flags) (Flags.value "--toolup-version" flags))
@@ -3040,84 +3200,7 @@ let main args =
                 Trace.traceError ("VerifyFuaranRuntimeBinding: " + why)
                 1
             | Ok(folder, resolved) ->
-                let fuaran =
-                    resolved
-                    |> List.filter (fun p -> FuaranOneVersionPerFamily.isFuaranId p.Id)
-                    |> List.sortBy _.Id
-
-                let dir (p: FuaranRuntimeBinding.ResolvedPackage) = Path.Combine(folder, p.Path)
-
-                let images = [
-                    for p in fuaran do
-                        for dll in p.Runtime do
-                            p, File.ReadAllBytes(Path.Combine(dir p, dll))
-                ]
-
-                let owners =
-                    images
-                    |> List.map (fun (p, bytes) -> FuaranRuntimeBinding.assemblyNameOf bytes, p)
-                    |> Map.ofList
-
-                let ix = FuaranRuntimeBinding.index (images |> List.map snd)
-
-                let verdicts = [
-                    for p in fuaran do
-                        let nuspec = Path.Combine(dir p, p.Id.ToLowerInvariant() + ".nuspec")
-
-                        let verdict: FuaranRuntimeBinding.PackageVerdict = {
-                            Package = p
-                            BuiltOn =
-                                if File.Exists nuspec then
-                                    FuaranOneVersionPerFamily.floorsOfNuspec (File.ReadAllText nuspec)
-                                else
-                                    Map.empty
-                            Reports = [
-                                for owner, bytes in images do
-                                    if owner = p then
-                                        FuaranRuntimeBinding.scan ix FuaranRuntimeBinding.isFuaranAssembly bytes
-                            ]
-                        }
-
-                        verdict
-                ]
-
-                Trace.tracefn ""
-
-                Trace.tracefn
-                    "VerifyFuaranRuntimeBinding: %d Fuaran package(s) resolved, %d assembly(ies) indexed"
-                    fuaran.Length
-                    images.Length
-
-                for v in verdicts do
-                    if FuaranRuntimeBinding.isRefused v then
-                        Trace.traceError ("  REFUSED " + FuaranRuntimeBinding.describeVerdict v)
-
-                        for r in v.Reports do
-                            for f in r.Findings do
-                                Trace.traceError (
-                                    "          " + FuaranRuntimeBinding.describeFinding owners.TryFind v f
-                                )
-                    else
-                        Trace.tracefn "  ok      %s" (FuaranRuntimeBinding.describeVerdict v)
-
-                    for r in v.Reports do
-                        for u in r.Unverified do
-                            Trace.tracefn "          unverified: %s: %s" r.Assembly u
-
-                match verdicts |> List.filter FuaranRuntimeBinding.isRefused with
-                | [] ->
-                    Trace.tracefn
-                        "VerifyFuaranRuntimeBinding: OK — every Fuaran reference of every resolved Fuaran package binds."
-
-                    0
-                | refused ->
-                    Trace.traceError (
-                        sprintf
-                            "VerifyFuaranRuntimeBinding: %d package(s) refused, named above: each would fail at run time on the reference shown."
-                            refused.Length
-                    )
-
-                    1
+                scanFuaranBindings "VerifyFuaranRuntimeBinding" FuaranOneVersionPerFamily.isFuaranId (folder, resolved)
         finally
             Shell.deleteDir scratch
 
@@ -5012,6 +5095,28 @@ let main args =
                     ReleaseChannel.prereleaseEnvVar
                     label
 
+        // The packages this run would publish, run beside the Fuaran.UI release a
+        // consumer resolves today. Last, because it takes minutes and the checks
+        // above take seconds. A run cut short is finished by running it again on
+        // the same tag, whose snapshot nothing can refresh: once nuget.org serves
+        // any package at this version the release is out, and refusing the rest
+        // would strand it.
+        let rendered = ReleaseChannel.ReleaseVersion.render version
+
+        let alreadyServed =
+            PublishedSmoke.awaitedIdsIn root
+            |> List.tryFind (fun id ->
+                nugetOrgText (PublishedSmoke.flatContainerIndexUrl id)
+                |> Option.exists (PublishedSmoke.indexServes rendered))
+
+        match alreadyServed with
+        | Some id ->
+            Trace.traceImportantfn
+                "▶ VerifyReleaseChannel: nuget.org already serves %s %s, so this run finishes a release that is out; the newest published Fuaran.UI is not checked again."
+                id
+                rendered
+        | None -> runVerifyFuaranPublishedConsumerBuild (Some newestPublishedUi) None
+
     Target.create "VerifyReleaseChannel" (fun _ -> runVerifyReleaseChannel ())
 
     Target.create "VerifyRcPromotion" (fun _ ->
@@ -5250,7 +5355,7 @@ let main args =
         FuaranPublishedConsumerBuild =
             fun () ->
                 Trace.tracefn
-                    "▶ VerifyAll: FuaranPublishedConsumerBuild (the fact tier beside the published Fuaran.UI, via VerifyFuaranPublishedConsumerBuild)"
+                    "▶ VerifyAll: FuaranPublishedConsumerBuild (the fact tier and the chart builders beside the published Fuaran.UI, via VerifyFuaranPublishedConsumerBuild)"
 
                 Gate.verdictOf (fun () -> runVerifyFuaranPublishedConsumerBuild None None)
         FuaranRuntimeBinding =

@@ -53,7 +53,7 @@
 /// Pure and BCL-only, compiled into the build driver and source-linked into
 /// `ToolUp.Platform.Build.Tests`, so the gate and its go-red proofs run one
 /// implementation. The snapshot is read from a committed file and refreshed by a
-/// named target; nothing here fetches.
+/// named target; nothing here fetches (`standingOf` is handed the registry's answer).
 module ToolUp.Forge.FuaranOneVersionPerFamily
 
 open System
@@ -639,6 +639,51 @@ let chooseRelease (requested: string option) (published: string list) : Result<s
                 sprintf "Fuaran.UI %s is not published on the registry; a snapshot records a published release only." r
             )
 
+/// Whether the snapshot records the newest published Fuaran.UI release.
+type SnapshotStanding =
+    /// The registry lists no newer release.
+    | Newest
+    /// A newer release is published: the one a consumer resolves today.
+    | Older of newest: string
+    /// The question could not be answered, and why.
+    | Unknown of why: string
+
+/// How `snapshot` stands against the versions the registry lists, or against
+/// the reason it could not be asked.
+let standingOf (snapshot: UiSnapshot) (published: Result<string list, string>) : SnapshotStanding =
+    match published with
+    | Error why -> Unknown why
+    | Ok versions ->
+        match newestRelease versions, SemVer.tryParse snapshot.Release with
+        | None, _ -> Unknown "the registry lists no released Fuaran.UI version"
+        | _, None -> Unknown(sprintf "the snapshot's release `%s` is not a version" snapshot.Release)
+        | Some newest, Some held ->
+            match SemVer.tryParse newest with
+            | Some n when SemVer.compare n held > 0 -> Older newest
+            | _ -> Newest
+
+/// What a standing leaves untested, with the remedy; None when the snapshot is
+/// the newest release.
+let describeStanding (snapshot: UiSnapshot) (standing: SnapshotStanding) : string option =
+    match standing with
+    | Newest -> None
+    | Older newest ->
+        Some(
+            sprintf
+                "Fuaran.UI %s is published and fuaran-ui-floors.json names %s, so the release a consumer resolves today is not the one tested. Raise the Fuaran pins in Directory.Packages.props to Fuaran.UI %s and the substrate it is built on, run `dotnet run --project Build.fsproj -- RefreshFuaranUiFloors`, and commit both. `… -- VerifyFuaranPublishedConsumerBuild --ui-version %s` shows what breaks beside it."
+                newest
+                snapshot.Release
+                newest
+                newest
+        )
+    | Unknown why ->
+        Some(
+            sprintf
+                "nuget.org did not say which Fuaran.UI release is the newest (%s), so whether fuaran-ui-floors.json, at %s, names it is not known. Run this again when nuget.org answers."
+                why
+                snapshot.Release
+        )
+
 /// The snapshot's committed JSON form: stable key order, so a refresh that finds
 /// nothing new rewrites nothing.
 let snapshotToJson (snapshot: UiSnapshot) (source: string) : string =
@@ -891,14 +936,26 @@ let unplacedInGraph (project: string) (graph: (string * string) list) : string l
 
 // ─── The co-build probe's scaffold ───────────────────────────────────────
 
-/// The scratch consumer the co-build probe restores, builds and Fable-compiles:
-/// the fact tier beside the published Fuaran-UI renderers, server and client, the
-/// shape that failed. Pure text, so the probe's inputs are checked offline.
+/// The scratch consumer the co-build probe restores, builds, runs and
+/// Fable-compiles: the fact tier and every package that emits a chart beside the
+/// published Fuaran-UI renderers, server and client, the shapes that failed. Pure
+/// text, so the probe's inputs are checked offline.
 module PublishedConsumerBuild =
 
-    /// The ToolUp packages the consumer composes, each beside its Fuaran-UI half.
-    let serverPackages = [ "ToolUp.Facts.Server"; "Fuaran.UI"; "Fuaran.UI.Renderer.Server" ]
-    let clientPackages = [ "ToolUp.Facts.Client"; "Fuaran.UI.Renderer" ]
+    /// The ToolUp packages the consumer composes on its server: the fact tier,
+    /// and the two packages whose assemblies build charts.
+    let serverToolUpPackages = [ "ToolUp.Facts.Presentation.Server"; "ToolUp.InterPlatform" ]
+    let clientToolUpPackages = [ "ToolUp.Facts.Client" ]
+
+    /// Each half's packages, the ToolUp ones beside their Fuaran-UI half.
+    let serverPackages =
+        serverToolUpPackages @ [ "Fuaran.UI"; "Fuaran.UI.Renderer.Server" ]
+
+    let clientPackages = clientToolUpPackages @ [ "Fuaran.UI.Renderer" ]
+
+    /// Every chart kind the packed assemblies emit, each built by `serverSource`.
+    /// `ToolUp.Platform.Build.Tests` holds the list to the kinds `src/` names.
+    let chartKinds = [ "Bar"; "Line"; "Scatter" ]
 
     /// Only the probe's own feed and nuget.org: `<clear />` drops every source a
     /// parent nuget.config would otherwise merge in, so nothing resolves from a
@@ -913,10 +970,12 @@ module PublishedConsumerBuild =
         + own
         + "    <add key=\"nuget.org\" value=\"https://api.nuget.org/v3/index.json\" />\n  </packageSources>\n</configuration>\n"
 
-    let private project (sdkComment: string) (packages: (string * string) list) (sources: string list) =
+    let private project (sdkComment: string) toolUpVersion uiVersion (packages: string list) (sources: string list) =
         let refs =
             packages
-            |> List.map (fun (id, v) -> sprintf "    <PackageReference Include=\"%s\" Version=\"%s\" />" id v)
+            |> List.map (fun id ->
+                let version = if isFuaranId id then uiVersion else toolUpVersion
+                sprintf "    <PackageReference Include=\"%s\" Version=\"%s\" />" id version)
             |> String.concat "\n"
 
         let compiles =
@@ -930,46 +989,169 @@ module PublishedConsumerBuild =
             compiles
             refs
 
-    /// The server half: the fact tier and a page rendered through the published
-    /// server renderer.
+    /// The server half: a page rendered and encoded through the published server
+    /// renderer, and each chart the packed assemblies build.
     let serverProject (toolUpVersion: string) (uiVersion: string) : string =
-        project "co-build probe: the fact tier beside the published Fuaran-UI server renderer" [
-            "ToolUp.Facts.Server", toolUpVersion
-            "Fuaran.UI", uiVersion
-            "Fuaran.UI.Renderer.Server", uiVersion
-        ] [ "Program.fs" ]
+        project
+            "co-build probe: the fact tier and the chart builders beside the published Fuaran-UI server renderer"
+            toolUpVersion
+            uiVersion
+            serverPackages
+            [ "Program.fs" ]
 
+    /// Runs every case and reports each, so one missing member never hides the
+    /// next. A chart case fails when the packed code draws something other than
+    /// the kind it names: a builder that answers with a callout has not run the
+    /// chart path.
     let serverSource: string =
-        String.concat "\n" [
-            "module PublishedConsumerBuild.Server"
-            ""
-            "open Fuaran.UI"
-            "open Fuaran.UI.Types"
-            ""
-            "[<EntryPoint>]"
-            "let main _ ="
-            "    let page ="
-            "        Fuaran.heading \"co-build\" {"
-            "            Defaults.heading with"
-            "                Level = 1"
-            "                Text = TextSource.Literal \"co-build\""
-            "        }"
-            ""
-            "    let html = Fuaran.UI.Renderer.Server.Render.render Fuaran.UI.Renderer.BindingResolver.empty page"
-            "    let wire = Fuaran.UI.Generated.encodeNode page"
-            "    let slice = typeof<ToolUp.Facts.FactBrowseSlice.Held>"
-            "    printfn \"%d %d %s\" html.Length wire.Length slice.Name"
-            "    0"
-            ""
-        ]
+        """module PublishedConsumerBuild.Server
+
+open System
+open Fuaran.UI
+open Fuaran.UI.Types
+open ToolUp.Facts
+open ToolUp.Facts.Presentation
+open ToolUp.InterPlatform
+
+let page () : Node<obj> =
+    Fuaran.heading "co-build" {
+        Defaults.heading with
+            Level = 1
+            Text = TextSource.Literal "co-build"
+    }
+
+let day (d: int) = DateTime(2026, 10, d, 0, 0, 0, DateTimeKind.Utc)
+
+let point (subject: string) (d: int) (value: decimal) : FactSeriesPoint = {
+    Subject = "site/" + subject
+    SubjectPath = [ subject ]
+    PeriodFrom = day d
+    PeriodTo = day (d + 1)
+    PeriodLabel = None
+    Value = Some value
+    Rendering = Some(string value)
+    FactId = sprintf "fact-%s-%d" subject d
+    AsOf = day 20
+    Freshness = "fresh"
+    Withheld = false
+}
+
+let series: FactSeries = {
+    TableId = "co.build"
+    Metric = "revenue"
+    SubjectPrefix = []
+    SubjectLevel = "site"
+    PeriodFrom = day 1
+    PeriodTo = day 4
+    DisplayFormat = ""
+    RollUp = ""
+    Points = [ for d in 1..3 do point "north" d 100m; point "south" d 200m ]
+    MaxPoints = 2000
+    WithheldCount = 0
+    Withheld = []
+    View = None
+    Grain = FactPeriodGrain.Native
+}
+
+let presentation (kind: PresentationKind) () : Node<obj> =
+    let request: PresentationRequest = {
+        Kind = kind
+        TableId = "co.build"
+        Metrics = [ "revenue" ]
+        SubjectPrefix = []
+        SubjectLevel = None
+        Period = PresentationPeriod.Ending(day 3, 3)
+        CompareTo = None
+        Title = None
+        Annotations = []
+        View = None
+    }
+
+    match Presentation.build request [ SeriesAnswer.Answered series ] with
+    | Ok block -> block.Node
+    | Error defect -> failwith (PresentationDefect.describe defect)
+
+let fit (diagnostic: string) (shape: OutputShape) (cells: (string * int * float option) list) () : Node<obj> =
+    let declaration: FitDiagnosticDeclaration = {
+        Bins = None
+        Points = []
+        Precision = 0.01m
+        ResidualThreshold = None
+        LeverageThreshold = None
+    }
+
+    let answer =
+        FitDiagnosticAnswer.Named {
+            Shape = shape
+            Cells = [ for label, count, value in cells -> { Label = label; Count = count; Value = value } ]
+            Withheld = []
+        }
+
+    match FitDiagnosticCharts.toChart "fit" diagnostic declaration answer with
+    | Ok { Chart = Some node } -> node
+    | Ok drawn -> failwithf "nothing was drawn: %A" drawn.Notes
+    | Error refusal -> failwith (FitDiagnosticChartRefusal.describe refusal)
+
+let rec charts (node: Node<obj>) : ChartKind list =
+    match node.Kind with
+    | NodeKind.Chart spec -> [ spec.Kind ]
+    | NodeKind.Box spec -> spec.Children |> List.collect charts
+    | _ -> []
+
+/// Build, then encode: .NET binds a member at the first call, so each call the
+/// packed code makes is made here.
+let attempt (name: string) (build: unit -> Node<obj>) (expected: ChartKind list) : bool =
+    try
+        let node = build ()
+        let wire = Generated.encodeNode node
+
+        if charts node <> expected then
+            eprintfn "%s: drew %A, not %A" name (charts node) expected
+            false
+        else
+            printfn "%s: %d characters of wire JSON" name wire.Length
+            true
+    with e ->
+        eprintfn "%s: %O" name e
+        false
+
+[<EntryPoint>]
+let main _ =
+    let html =
+        Fuaran.UI.Renderer.Server.Render.render Fuaran.UI.Renderer.BindingResolver.empty (page ())
+
+    printfn "%d %s" html.Length typeof<FactBrowseSlice.Held>.Name
+
+    let passed = [
+        attempt "page" page []
+        attempt "trend" (presentation PresentationKind.Trend) [ ChartKind.Line ]
+        attempt "breakdown" (presentation PresentationKind.Breakdown) [ ChartKind.Bar ]
+        attempt
+            "residual histogram"
+            (fit FitDiagnostics.ResidualHistogram Histogram [ "[-1,0)", 20, None; "[0,1)", 22, None ])
+            [ ChartKind.Bar ]
+        attempt
+            "residual summary"
+            (fit FitDiagnostics.ResidualSummaryByBin Aggregate [ "[0,1)", 15, Some 0.1; "[1,2)", 14, Some 0.2 ])
+            [ ChartKind.Line ]
+        attempt
+            "quantile comparison"
+            (fit FitDiagnostics.QuantileComparison Aggregate [ "0.25", 15, Some -0.9; "0.75", 15, Some 1.1 ])
+            [ ChartKind.Scatter ]
+    ]
+
+    if List.contains false passed then 1 else 0
+"""
 
     /// The client half: the fact browse's local refinement and a node drawn
     /// through the published browser renderer, compiled by Fable.
     let clientProject (toolUpVersion: string) (uiVersion: string) : string =
-        project "co-build probe: the fact tier beside the published Fuaran-UI browser renderer, Fable-compiled" [
-            "ToolUp.Facts.Client", toolUpVersion
-            "Fuaran.UI.Renderer", uiVersion
-        ] [ "App.fs" ]
+        project
+            "co-build probe: the fact tier beside the published Fuaran-UI browser renderer, Fable-compiled"
+            toolUpVersion
+            uiVersion
+            clientPackages
+            [ "App.fs" ]
 
     let clientSource: string =
         String.concat "\n" [
@@ -998,17 +1180,26 @@ module PublishedConsumerBuild =
             fableVersion
 
     /// The server half is run as well as built: .NET binds a member at first call,
-    /// so a substrate mismatch the compiler never touched surfaces when the page is
-    /// rendered and encoded.
+    /// so a mismatch the compiler never touched surfaces when the packed code runs.
     let serverAssembly = "bin/Debug/net10.0/PublishedConsumerBuild.Server.dll"
+
+    /// Each missing member or type a failed run names, as the runtime's own
+    /// exception spells it. The runtime writes a nested type without its namespace
+    /// (`Void ChartSpec`1..ctor(…)`), so the text cannot say which assembly lacks
+    /// it; the scan of the same graph does.
+    let missingMembers (output: string) : string list =
+        Regex.Matches(output, @"(MissingMethodException|MissingFieldException|TypeLoadException): [^\r\n]+")
+        |> Seq.map _.Value.Trim()
+        |> Seq.distinct
+        |> List.ofSeq
 
     /// Whether a failed step's output is the substrate-mismatch class this probe
     /// exists for, so a red run says so rather than leaving a reader to grep. Three
     /// shapes, one cause: FS0193 on .NET; an error inside a published Fuaran
     /// package's own sources under Fable (it compiles them against the substrate
-    /// the consumer resolved); a member missing at run time from a Fuaran assembly.
+    /// the consumer resolved); a member or type missing at run time.
     let isSubstrateMismatch (output: string) : bool =
         output.Contains "FS0193"
         || Regex.IsMatch(output, @"did not contain the (namespace, module or type|type)")
         || Regex.IsMatch(output, @"fable_modules[\\/]Fuaran\.[^\\/\r\n]+[\\/][^\r\n]*error")
-        || Regex.IsMatch(output, @"(MissingMethodException|MissingFieldException|TypeLoadException)[^\r\n]*Fuaran\.")
+        || not (missingMembers output).IsEmpty
