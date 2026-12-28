@@ -1365,6 +1365,358 @@ let private indexLawTests =
         }
     ]
 
+// ── The walk's depth, and its equivalence to the recursion it states ──
+
+/// `body` on a thread of a deliberately small stack, reporting what it threw.
+let private onSmallStack (body: unit -> 'T) : 'T =
+    let outcome: Result<'T, exn> option ref = ref None
+
+    let thread =
+        Threading.Thread(
+            (fun () ->
+                outcome.Value <-
+                    Some(
+                        try
+                            Ok(body ())
+                        with ex ->
+                            Error ex
+                    )),
+            512 * 1024
+        )
+
+    thread.Start()
+    thread.Join()
+
+    match outcome.Value with
+    | Some(Ok value) -> value
+    | Some(Error ex) -> failtestf "the walk did not finish on a small stack: %s" ex.Message
+    | None -> failtest "the thread returned nothing"
+
+/// No computed lineage, asked for by the walk at every node it opens. It
+/// refuses, with an exception, to answer on a stack that is nearly spent: a walk
+/// whose stack grows with the chain then fails its test, where an overflow would
+/// end the test process.
+let private stackCheckedLineage: ComputedLineage = {
+    LabelOf =
+        fun _ ->
+            Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack()
+            None
+}
+
+let private chainSteps = 100_000
+
+/// F0 (restricted `licensed`) and `chainSteps` facts, each derived from the
+/// one before through the evidence `linkTo` writes; `operationAt` names the
+/// operation of each step.
+let private chainOf (linkTo: int -> string) (operationAt: int -> string) : Fact list = [
+    for i in 0..chainSteps ->
+        mkFact
+            $"F{i}"
+            "step"
+            (Computed(operationAt i, "1", "p"))
+            (Series(HostKey $"dov-{i}", None))
+            (if i = 0 then Restricted "licensed" else Surfaceable)
+            (if i = 0 then [] else [ linkTo (i - 1) ])
+]
+
+/// The walk by its definition: a fact's output taint is a recursion over its
+/// inputs'. It costs a call per derivation step, so it is a reference for small
+/// graphs only.
+let private recursiveWalk
+    (config: DisclosureTaintConfig)
+    (lineage: ComputedLineage)
+    (nodeOf: string -> DisclosureTaintNode option)
+    (upstreamOf: string -> string list)
+    (targetId: string)
+    : TaintOutcome =
+    let memo = Collections.Generic.Dictionary<string, string list>()
+    let crossings = ResizeArray<TaintCrossing>()
+    let mutable contributors = Set.empty
+    let mutable inferred = Set.empty
+    let scopesOf = List.choose (DisclosureTaintConfig.scopeOf config)
+
+    let contribute (refs: string list) =
+        contributors <- Set.union contributors (Set.ofList (scopesOf refs))
+
+    let routineOf (node: DisclosureTaintNode) =
+        match node.Operations with
+        | [ operationId ] -> DisclosureTaintConfig.declassifierFor config operationId
+        | _ -> None
+
+    let clear (factId: string) (node: DisclosureTaintNode) (routine: DeclassificationRoutine) (refs: string list) =
+        let version = DisclosureTaintNode.versionOf node
+
+        let cleared, retained =
+            refs
+            |> List.partition (DisclosureTaintConfig.routineClears config routine version)
+
+        if
+            not cleared.IsEmpty
+            && not (crossings.Exists(fun c -> c.DeclassifierFactId = factId))
+        then
+            crossings.Add {
+                DeclassifierFactId = factId
+                OperationId = routine.OperationId
+                OperationVersion = version
+                Rationale = routine.Rationale
+                AcceptedScopes = scopesOf cleared |> List.distinct |> List.sort
+            }
+
+        retained
+
+    let rec inputTaint (visiting: Set<string>) (factId: string) (node: DisclosureTaintNode) =
+        match lineage.LabelOf factId with
+        | Some computed -> TaintLabel.policyRefs computed
+        | None ->
+            let named =
+                DisclosureTaintNode.namedInputs node |> List.collect (outputTaint visiting)
+
+            if not (DisclosureTaintNode.inferredInputs node).IsEmpty then
+                inferred <- inferred.Add factId
+
+            named @ (upstreamOf factId |> List.collect (outputTaint visiting))
+            |> List.distinct
+
+    and outputTaint (visiting: Set<string>) (factId: string) : string list =
+        match memo.TryGetValue factId with
+        | true, cached -> cached
+        | _ when visiting.Contains factId -> []
+        | _ ->
+            let result =
+                match nodeOf factId with
+                | None -> []
+                | Some node ->
+                    let inputs = inputTaint (visiting.Add factId) factId node
+
+                    match routineOf node with
+                    | Some routine -> clear factId node routine inputs
+                    | None ->
+                        (node.Policies |> List.filter (DisclosureTaintConfig.isTaintPropagating config))
+                        @ inputs
+                        |> List.distinct
+
+            contribute result
+            memo[factId] <- result
+            result
+
+    let inherited =
+        match nodeOf targetId, lineage.LabelOf targetId with
+        | Some node, _ ->
+            let inputs = inputTaint Set.empty targetId node
+            contribute node.Policies
+
+            match routineOf node with
+            | Some routine -> clear targetId node routine inputs
+            | None -> inputs
+        | None, Some computed -> TaintLabel.policyRefs computed
+        | None, None -> upstreamOf targetId |> List.collect (outputTaint Set.empty) |> List.distinct
+
+    {
+        InheritedPolicyRef = List.tryHead inherited
+        InheritedPolicyRefs = inherited
+        UnsatisfiedScopes = scopesOf inherited |> List.distinct |> List.sort
+        ContributorScopes = Set.toList contributors
+        Crossings = List.ofSeq crossings
+        InheritedLabel = TaintLabel.ofPolicyRefs inherited
+        Findings =
+            if inferred.IsEmpty then
+                []
+            else
+                [ DisclosureFinding.LineageInferred(Set.toList inferred) ]
+    }
+
+let private walkShapeTests =
+    testList "the taint walk over a derivation of any length and shape" [
+
+        for name, linkTo in
+            [
+                "linked by produced versions", sprintf "dov-%d"
+                "naming its facts", (fun i -> FactInput.ofFactId $"F{i}")
+            ] do
+            test $"a chain of {chainSteps} steps {name} is decided on a small stack" {
+                let decide (operationAt: int -> string) =
+                    let graph = DisclosureTaint.buildGraph (chainOf linkTo operationAt)
+
+                    onSmallStack (fun () ->
+                        DisclosureTaint.analyzeWithLineage taintCfg stackCheckedLineage graph $"F{chainSteps}")
+
+                let carried = decide (fun _ -> "passthrough")
+                Expect.equal carried.InheritedPolicyRefs [ "licensed" ] "the first fact's restriction reaches the last"
+                Expect.isEmpty carried.Crossings "nothing on the chain declassifies"
+
+                let cleared = decide (fun i -> if i = 1 then "aggregate-over-k" else "passthrough")
+
+                Expect.isEmpty cleared.InheritedPolicyRefs "a routine at the far end clears it"
+
+                Expect.equal
+                    (cleared.Crossings |> List.map _.DeclassifierFactId)
+                    [ "F1" ]
+                    "and the crossing is recorded"
+            }
+
+        test "it decides every random graph, cyclic ones included, as the recursion does" {
+            let config =
+                let policy ref scope : DisclosurePolicy = {
+                    PolicyRef = ref
+                    Mode = TaintPropagating
+                    PermitSurfaces = []
+                    ContributorScope = scope
+                }
+
+                let routine operationId accepting versions : DeclassificationRoutine = {
+                    OperationId = operationId
+                    Rationale = operationId
+                    AcceptingScopes = accepting
+                    Versions = versions
+                }
+
+                DisclosureTaintConfig.ofLists [
+                    policy "licensed" None
+                    policy "party-a" (Some "a")
+                    policy "party-b" (Some "b")
+                    {
+                        policy "plain-hold" (Some "c") with
+                            Mode = Plain
+                    }
+                ] [
+                    routine "clear-any" [] []
+                    routine "clear-a" [ "a" ] []
+                    routine "clear-b-v1" [ "b" ] [ "1" ]
+                ]
+
+            let random = Random 1789
+            let pick (options: 'a list) = options[random.Next options.Length]
+
+            let some (most: int) (one: unit -> 'a) =
+                List.init (random.Next(most + 1)) (fun _ -> one ())
+
+            let mutable cyclic = 0
+            let mutable shared = 0
+            let mutable crossed = 0
+            let mutable crossedTwice = 0
+            let mutable inherited = 0
+
+            for case in 1..3000 do
+                let size = random.Next(1, 9)
+                // One id past the last is an input whose producer is not visible.
+                let anyFact () = $"F{random.Next(size + 1)}"
+                let ids = List.init size (sprintf "F%d")
+
+                let nodes =
+                    ids
+                    |> List.map (fun factId ->
+                        factId,
+                        {
+                            Policies = some 1 (fun () -> pick [ "licensed"; "party-a"; "party-b"; "plain-hold" ])
+                            Operations =
+                                some 2 (fun () -> pick [ "passthrough"; "clear-any"; "clear-a"; "clear-b-v1" ])
+                                |> List.distinct
+                            Versions = some 1 (fun () -> pick [ "1"; "2" ])
+                            Inputs =
+                                some 3 (fun () ->
+                                    if random.Next 2 = 0 then
+                                        FactInput.ofFactId (anyFact ())
+                                    else
+                                        "dov-" + anyFact ())
+                            Produces = [ "dov-" + factId; "dov-" + pick ids ] |> List.distinct
+                        })
+
+                let index: DisclosureTaintIndex = { Nodes = Map.ofList nodes }
+                let upstream = DisclosureTaintIndex.upstream index
+
+                let nodeOf factId =
+                    DisclosureTaintIndex.tryNode factId index
+
+                let parents factId =
+                    (nodeOf factId
+                     |> Option.map DisclosureTaintNode.namedInputs
+                     |> Option.defaultValue [])
+                    @ upstream factId
+
+                let rec reach (seen: Set<string>) pending =
+                    match pending with
+                    | [] -> seen
+                    | next :: rest when seen.Contains next -> reach seen rest
+                    | next :: rest -> reach (seen.Add next) (parents next @ rest)
+
+                if
+                    ids
+                    |> List.exists (fun factId -> (reach Set.empty (parents factId)).Contains factId)
+                then
+                    cyclic <- cyclic + 1
+
+                if
+                    ids
+                    |> List.collect parents
+                    |> List.countBy id
+                    |> List.exists (fun (_, n) -> n > 1)
+                then
+                    shared <- shared + 1
+
+                for target in $"F{size}" :: ids do
+                    let expected = recursiveWalk config ComputedLineage.none nodeOf upstream target
+
+                    Expect.equal
+                        (DisclosureTaint.analyzeIndex config index upstream target)
+                        expected
+                        $"case {case}, target {target}"
+
+                    if not expected.InheritedPolicyRefs.IsEmpty then
+                        inherited <- inherited + 1
+
+                    if not expected.Crossings.IsEmpty then
+                        crossed <- crossed + 1
+
+                    if expected.Crossings.Length > 1 then
+                        crossedTwice <- crossedTwice + 1
+
+                // The same shape as facts, some of them with a computed label.
+                let facts =
+                    nodes
+                    |> List.map (fun (factId, node) ->
+                        mkFact
+                            factId
+                            "random"
+                            (Computed(
+                                node.Operations |> List.tryHead |> Option.defaultValue "passthrough",
+                                node.Versions |> List.tryHead |> Option.defaultValue "1",
+                                "p"
+                            ))
+                            (Series(HostKey("dov-" + factId), None))
+                            (match node.Policies with
+                             | policyRef :: _ -> Restricted policyRef
+                             | [] -> Surfaceable)
+                            node.Inputs)
+
+                let lineage =
+                    $"F{size}" :: ids
+                    |> List.filter (fun _ -> random.Next 5 = 0)
+                    |> List.map (fun factId ->
+                        factId, TaintLabel.ofPolicyRefs (some 2 (fun () -> pick [ "licensed"; "party-a"; "party-b" ])))
+                    |> ComputedLineage.ofList
+
+                let graph = DisclosureTaint.buildGraph facts
+
+                for target in $"F{size}" :: ids do
+                    Expect.equal
+                        (DisclosureTaint.analyzeWithLineage config lineage graph target)
+                        (recursiveWalk
+                            config
+                            lineage
+                            (graph.Facts.TryFind >> Option.map DisclosureTaintNode.ofFact)
+                            graph.UpstreamOf
+                            target)
+                        $"case {case} with computed labels, target {target}"
+
+            // Not vacuous: the sample has the shapes the two could part on.
+            Expect.isGreaterThan cyclic 100 "graphs with a cycle"
+            Expect.isGreaterThan shared 100 "graphs with a fact two others derive from"
+            Expect.isGreaterThan inherited 100 "targets that inherit"
+            Expect.isGreaterThan crossed 100 "targets with a crossing"
+            Expect.isGreaterThan crossedTwice 100 "targets whose crossings have an order"
+        }
+    ]
+
 // ── The four stages (pure) ────────────────────────────────────────
 
 let private row (disclosure: Disclosure) : HeldFactRow option =
@@ -3772,6 +4124,7 @@ let tests =
         ancestryContractTests
         reachTests
         indexLawTests
+        walkShapeTests
         stageTests
         derivedFigureStageTests
         scopeLoadTests
