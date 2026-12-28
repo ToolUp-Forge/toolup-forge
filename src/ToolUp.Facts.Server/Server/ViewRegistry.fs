@@ -267,10 +267,20 @@ module ViewRegistry =
         | Some a -> argument parameter a
         | None -> Error(sprintf "parameter '%s' takes a %s" parameter.Name parameter.Type)
 
+    /// One walk of a view's pipeline over its slices, `evaluateBound`'s shape.
+    type internal ViewEvaluation =
+        RegisteredView
+            -> Transform list
+            -> PipelineToolRequest
+            -> FactSlice
+            -> (string * FactSlice) list
+            -> DateTime
+            -> Result<ViewResult, ToolUp.Facts.PipelineRefusal>
+
     /// `evaluate` over `pipeline`, the view's own with its arguments bound or
     /// a cut of it (`PipelineTool.cutTo`): the result keeps the view's
     /// identity. Pure.
-    let private evaluateBound
+    let internal evaluateBound
         (view: RegisteredView)
         (pipeline: Transform list)
         (request: PipelineToolRequest)
@@ -551,10 +561,26 @@ module ViewRegistry =
                             |> Result.mapError (sprintf "View '%s': %s." v.Id)))
                     (Ok Map.empty)
 
-    /// Why a view cannot be drawn as `request` asks, before anything is read.
-    let private seriesShape (view: RegisteredView) (request: FactSeriesQuery) : Result<unit, string> =
+    let private columnNames (view: RegisteredView) : string list =
+        view.Definition.Columns |> List.map _.Name
+
+    /// Why a view answers no column `metric`, or `None` when it answers it.
+    let private columnRefusal (view: RegisteredView) (metric: string) : string option =
+        let columns = columnNames view
+
+        if List.contains metric columns then
+            None
+        else
+            Some(sprintf "View '%s' answers no column '%s'; it answers %s." view.Definition.Id metric (quoted columns))
+
+    /// Why a view cannot be drawn as `request` asks, before anything is read,
+    /// its column aside: `column` is why the view does not answer that one.
+    let private requestShape
+        (view: RegisteredView)
+        (request: FactSeriesQuery)
+        (column: string option)
+        : Result<unit, string> =
         let v = view.Definition
-        let columns = v.Columns |> List.map _.Name
 
         if request.TableId <> v.Table then
             Error(sprintf "View '%s' reads table '%s'; the series names table '%s'." v.Id v.Table request.TableId)
@@ -562,9 +588,11 @@ module ViewRegistry =
             Error(sprintf "View '%s' decides its own rows, so a series over it takes no subject level." v.Id)
         elif request.PeriodFrom >= request.PeriodTo then
             Error(FactBrowseApi.periodRangeRefusal request.PeriodFrom request.PeriodTo)
-        elif not (List.contains request.Metric columns) then
-            Error(sprintf "View '%s' answers no column '%s'; it answers %s." v.Id request.Metric (quoted columns))
+        elif column.IsSome then
+            Error column.Value
         else
+            let columns = columnNames view
+
             match seriesColumns |> List.filter (fun c -> not (List.contains c columns)) with
             | [] -> Ok()
             | missing ->
@@ -576,21 +604,18 @@ module ViewRegistry =
                         (quoted seriesColumns)
                 )
 
-    /// The series drawn from one view evaluation: one point per result row,
-    /// ordered by subject path then period. The drawn column withheld marks
-    /// every point withheld, with no value and no rendering; a null cell is a
-    /// point with no value. The series declares no roll-up: the drawn column
-    /// is the view's figure, which a pipeline may have averaged or divided,
-    /// so the table metric's declaration does not follow it. Each value is
-    /// shown by `render`. Pure.
-    let private drawnSeries
-        (request: FactSeriesQuery)
-        (displayFormat: string)
-        (render: decimal -> string)
-        (result: ViewResult)
-        : Result<FactSeries, string> =
-        let cap = FactBrowseApi.clampSeriesPoints request.MaxPoints
+    /// Why a view cannot be drawn as `request` asks, before anything is read.
+    let private seriesShape (view: RegisteredView) (request: FactSeriesQuery) : Result<unit, string> =
+        requestShape view request (columnRefusal view request.Metric)
 
+    /// A view evaluation's rows, decoded once for every column drawn of them:
+    /// how many there are, and a column's cell at a row.
+    type private ResultRows = {
+        Count: int
+        At: string -> int -> Cell
+    }
+
+    let private rowsOf (result: ViewResult) : Result<ResultRows, string> =
         match ColumnCodec.decode result.Result.Table with
         | Error e -> Error("The view's result could not be decoded: " + ColumnCodec.errorString e)
         | Ok(Ref name) -> Error(sprintf "The view's result names a source '%s' rather than carrying its rows." name)
@@ -600,78 +625,107 @@ module ViewRegistry =
                 |> List.map (fun c -> c.Name, Array.ofList (Column.toCells c))
                 |> Map.ofList
 
-            let rows = Table.rowCount table
+            Ok {
+                Count = Table.rowCount table
+                At =
+                    fun column i ->
+                        match cells.TryFind column with
+                        | Some values -> values.[i]
+                        | None -> Null
+            }
 
-            if rows > cap then
-                Error(FactBrowseApi.seriesCapRefusal rows cap)
-            else
-                let at (column: string) (i: int) : Cell =
-                    match cells.TryFind column with
-                    | Some values -> values.[i]
-                    | None -> Null
+    /// The series drawn from one view evaluation: one point per result row,
+    /// ordered by subject path then period. The drawn column withheld marks
+    /// every point withheld, with no value and no rendering; a null cell is a
+    /// point with no value. The series declares no roll-up: the drawn column
+    /// is the view's figure, which a pipeline may have averaged or divided,
+    /// so the table metric's declaration does not follow it. Each value is
+    /// shown by `render`. Pure.
+    let private drawnFrom
+        (request: FactSeriesQuery)
+        (displayFormat: string)
+        (render: decimal -> string)
+        (result: ViewResult)
+        (rows: ResultRows)
+        : Result<FactSeries, string> =
+        let cap = FactBrowseApi.clampSeriesPoints request.MaxPoints
 
-                let withheldColumn =
-                    result.Result.Withheld |> List.tryFind (fun c -> c.Column = request.Metric)
+        if rows.Count > cap then
+            Error(FactBrowseApi.seriesCapRefusal rows.Count cap)
+        else
+            let withheldColumn =
+                result.Result.Withheld |> List.tryFind (fun c -> c.Column = request.Metric)
 
-                let withheld = withheldColumn.IsSome
+            let withheld = withheldColumn.IsSome
 
-                let points =
-                    List.init rows (fun i ->
-                        let value =
-                            if withheld then
-                                None
-                            else
-                                CellRead.number (at request.Metric i)
+            let points =
+                List.init rows.Count (fun i ->
+                    let value =
+                        if withheld then
+                            None
+                        else
+                            CellRead.number (rows.At request.Metric i)
 
-                        {
-                            Subject = CellRead.text (at FactBrowseSlice.SubjectColumn i) |> Option.defaultValue ""
-                            SubjectPath =
-                                match CellRead.text (at FactBrowseSlice.PathColumn i) with
-                                | None
-                                | Some "" -> []
-                                | Some path -> path.Split '>' |> List.ofArray
-                            PeriodFrom = CellRead.instant (at FactBrowseSlice.FromColumn i)
-                            PeriodTo = CellRead.instant (at FactBrowseSlice.ToColumn i)
-                            PeriodLabel = CellRead.text (at FactBrowseSlice.LabelColumn i)
-                            Value = value
-                            Rendering = value |> Option.map render
-                            FactId = ""
-                            AsOf = result.Result.ReadAt
-                            Freshness = ""
-                            Withheld = withheld
-                        })
-                    |> List.sortBy (fun p -> p.SubjectPath, p.PeriodFrom, p.PeriodTo)
+                    {
+                        Subject =
+                            CellRead.text (rows.At FactBrowseSlice.SubjectColumn i)
+                            |> Option.defaultValue ""
+                        SubjectPath =
+                            match CellRead.text (rows.At FactBrowseSlice.PathColumn i) with
+                            | None
+                            | Some "" -> []
+                            | Some path -> path.Split '>' |> List.ofArray
+                        PeriodFrom = CellRead.instant (rows.At FactBrowseSlice.FromColumn i)
+                        PeriodTo = CellRead.instant (rows.At FactBrowseSlice.ToColumn i)
+                        PeriodLabel = CellRead.text (rows.At FactBrowseSlice.LabelColumn i)
+                        Value = value
+                        Rendering = value |> Option.map render
+                        FactId = ""
+                        AsOf = result.Result.ReadAt
+                        Freshness = ""
+                        Withheld = withheld
+                    })
+                |> List.sortBy (fun p -> p.SubjectPath, p.PeriodFrom, p.PeriodTo)
 
-                Ok {
-                    TableId = request.TableId
-                    Metric = request.Metric
-                    SubjectPrefix = request.SubjectPrefix
-                    SubjectLevel = ""
-                    PeriodFrom = request.PeriodFrom
-                    PeriodTo = request.PeriodTo
-                    DisplayFormat = displayFormat
-                    RollUp = FactRollUp.Undeclared
-                    Points = points
-                    MaxPoints = cap
-                    WithheldCount = if withheld then rows else 0
-                    Withheld =
-                        withheldColumn
-                        |> Option.map (fun c ->
-                            c.Withheld
-                            |> List.map (fun w -> {
-                                FactWithheldCount.PolicyRef = w.PolicyRef
-                                Count = w.Count
-                            }))
-                        |> Option.defaultValue []
-                    View =
-                        Some {
-                            ViewId = result.View
-                            Version = result.Version
-                            PipelineHash = result.PipelineHash
-                            ModelHash = result.ModelHash
-                        }
-                    Grain = FactPeriodGrain.ofRequest request.Grain
-                }
+            Ok {
+                TableId = request.TableId
+                Metric = request.Metric
+                SubjectPrefix = request.SubjectPrefix
+                SubjectLevel = ""
+                PeriodFrom = request.PeriodFrom
+                PeriodTo = request.PeriodTo
+                DisplayFormat = displayFormat
+                RollUp = FactRollUp.Undeclared
+                Points = points
+                MaxPoints = cap
+                WithheldCount = if withheld then rows.Count else 0
+                Withheld =
+                    withheldColumn
+                    |> Option.map (fun c ->
+                        c.Withheld
+                        |> List.map (fun w -> {
+                            FactWithheldCount.PolicyRef = w.PolicyRef
+                            Count = w.Count
+                        }))
+                    |> Option.defaultValue []
+                View =
+                    Some {
+                        ViewId = result.View
+                        Version = result.Version
+                        PipelineHash = result.PipelineHash
+                        ModelHash = result.ModelHash
+                    }
+                Grain = FactPeriodGrain.ofRequest request.Grain
+            }
+
+    /// `drawnFrom` over an evaluation's own rows.
+    let private drawnSeries
+        (request: FactSeriesQuery)
+        (displayFormat: string)
+        (render: decimal -> string)
+        (result: ViewResult)
+        : Result<FactSeries, string> =
+        rowsOf result |> Result.bind (drawnFrom request displayFormat render result)
 
     /// `drawnSeries`, each value shown under `displayFormat` with no unit to read
     /// (`FactBrowseSlice.renderDerived`): a currency format shows the number
@@ -701,6 +755,65 @@ module ViewRegistry =
         Format: string
         Render: decimal -> string
     }
+
+    /// A view with a request's arguments bound: its pipeline, every table it
+    /// reads (its own first, then each it joins), and each table's declared
+    /// metrics and subject levels in that order, or `None` when a table has
+    /// none.
+    type private BoundView = {
+        View: RegisteredView
+        Bound: Transform list
+        Tables: string list
+        Shapes: (FactSliceMetric list * string list) list option
+    }
+
+    /// What one evaluation of a bound view reads and walks: the pipeline, the
+    /// view's own or a cut of it, each table's read, and the subject depth of
+    /// the pipeline's leading roll-up or why it has none, when it was planned.
+    type private ViewPlan = {
+        Walks: Transform list
+        Reads: FactViewTableRead list
+        Leading: Result<int, string> option
+    }
+
+    /// A table's column as a lineage names it: the view's own (the first
+    /// table) unprefixed, a joined table's under its id.
+    let private lineageName (i: int) (table: string) (column: string) : string =
+        if i = 0 then
+            column
+        else
+            PipelineTool.joinedColumn table column
+
+    /// What each of `outputs` (every output column, when `None`) is computed
+    /// from when `pipeline` walks each table of `shapes` (its id, declared
+    /// metrics and subject levels, the view's own first) carrying the metrics
+    /// `metrics` lists for it, in that order; `None` when it cannot walk them.
+    /// Pure; reads nothing.
+    let private outputLineage
+        (tableId: string)
+        (shapes: (string * string list * string list) list)
+        (outputs: Set<string> option)
+        (pipeline: Transform list)
+        (metrics: string list list)
+        : Map<string, Set<string>> option =
+        let schemas =
+            List.map2
+                (fun (table, _, levels) metrics ->
+                    FactBrowseSlice.buildWithLevels levels metrics []
+                    |> Result.toOption
+                    |> Option.map (fun t -> table, t.Schema))
+                shapes
+                metrics
+
+        match schemas with
+        | Some(_, own) :: joined when List.forall Option.isSome joined ->
+            PipelineTool.lineageJoined tableId own (joined |> List.choose id |> Map.ofList) pipeline
+            |> Result.toOption
+            |> Option.map (fun lineage ->
+                match outputs with
+                | None -> lineage
+                | Some outputs -> lineage |> Map.filter (fun column _ -> outputs.Contains column))
+        | _ -> None
 
     /// What a view reads of each table it reads, its own first and then each
     /// it joins, given each table's declared metrics and subject levels
@@ -735,34 +848,7 @@ module ViewRegistry =
         (outputs: Set<string> option)
         (shapes: (string * string list * string list) list)
         : Result<(string list * string list * bool) list, (string list * string list * bool) list> =
-        // A table's column as a lineage names it: the view's own unprefixed,
-        // a joined table's under its id.
-        let named (i: int) (table: string) (column: string) =
-            if i = 0 then
-                column
-            else
-                PipelineTool.joinedColumn table column
-
-        let deciding (lineage: Map<string, Set<string>>) =
-            match outputs with
-            | None -> lineage
-            | Some outputs -> lineage |> Map.filter (fun column _ -> outputs.Contains column)
-
-        let lineageOver (pipeline: Transform list) (metricsAt: int -> string list) =
-            let schemas =
-                shapes
-                |> List.mapi (fun i (table, _, levels) ->
-                    FactBrowseSlice.buildWithLevels levels (metricsAt i) []
-                    |> Result.toOption
-                    |> Option.map (fun t -> table, t.Schema))
-
-            match schemas with
-            | Some(_, own) :: joined when List.forall Option.isSome joined ->
-                PipelineTool.lineageJoined tableId own (joined |> List.choose id |> Map.ofList) pipeline
-                |> Result.toOption
-                |> Option.map deciding
-            | _ -> None
-
+        let lineageOver = outputLineage tableId shapes outputs
         let every = shapes |> List.map (fun (_, metrics, _) -> metrics)
 
         let rankedIn (read: Set<string>) =
@@ -771,12 +857,13 @@ module ViewRegistry =
                 metrics
                 |> List.filter (fun m ->
                     [ "rank_desc"; "rank_asc" ]
-                    |> List.exists (fun part -> read.Contains(named i table (FactBrowseSlice.metricColumn m part)))))
+                    |> List.exists (fun part ->
+                        read.Contains(lineageName i table (FactBrowseSlice.metricColumn m part)))))
 
         let whole (ranked: string list list) =
             List.map2 (fun metrics ranked -> metrics, ranked, false) every ranked
 
-        match lineageOver view (fun i -> every[i]), PipelineTool.namesRead pipeline with
+        match lineageOver view every, PipelineTool.namesRead pipeline with
         | None, _ -> Error(whole (List.map (fun _ -> []) every))
         | Some full, names ->
             let read = full |> Map.values |> Set.unionMany
@@ -792,33 +879,223 @@ module ViewRegistry =
                 |> List.mapi (fun i (table, metrics, _) ->
                     match
                         metrics
-                        |> List.filter (fun m -> PipelineTool.readsMetric (named i table m) read || byName m)
+                        |> List.filter (fun m -> PipelineTool.readsMetric (lineageName i table m) read || byName m)
                     with
                     | [] -> List.truncate 1 metrics, true
                     | read -> read, false)
 
-            if lineageOver pipeline (fun i -> fst chosen[i]) = Some full then
+            if lineageOver pipeline (List.map fst chosen) = Some full then
                 Ok(List.map2 (fun (metrics, rowsOnly) ranked -> metrics, ranked, rowsOnly) chosen ranked)
             else
                 Error(whole ranked)
 
-    /// The view a view-sourced request names, over `views`: found by id, its
-    /// arguments bound, its own table and every table it joins read through
-    /// `read` over the request's period range and subject prefix, and
-    /// evaluated as the view's own tool evaluates it (`evaluate`). With the
-    /// tables' declared `shape`, each read names only the metrics the view
+    /// The output columns a series drawing `metrics` of a view reads: them,
+    /// and each row's label, subject, path and period.
+    let private drawnColumns (metrics: string list) : string list =
+        metrics @ FactBrowseSlice.LabelColumn :: seriesColumns
+
+    /// Each table of a bound view with its declared metrics and subject levels.
+    let private shapesOf
+        (bound: BoundView)
+        (shapes: (FactSliceMetric list * string list) list)
+        : (string * string list * string list) list =
+        List.map2
+            (fun table (metrics, levels) -> table, metrics |> List.map (fun (m: FactSliceMetric) -> m.Metric), levels)
+            bound.Tables
+            shapes
+
+    /// The leading roll-up of `pipeline` over its own table's read
+    /// (`PipelineTool.leadingRollUp`).
+    let private leadingOf
+        (shapes: (string * string list * string list) list)
+        (reads: FactViewTableRead list)
+        (pipeline: Transform list)
+        : Result<int, string> option =
+        match shapes, reads with
+        | (_, _, levels) :: _, own :: _ -> Some(PipelineTool.leadingRollUp levels own.Slice.Metrics own.Grain pipeline)
+        | _ -> None
+
+    /// The view `source` names, over `views`, with its arguments bound: found
+    /// by id, `shaped` asked whether it can be drawn, and its tables' declared
+    /// `shape` taken when every one of them has one.
+    let private bindView
+        (views: RegisteredView list)
+        (shape: (string -> Result<FactSliceMetric list * string list, string>) option)
+        (shaped: RegisteredView -> Result<unit, string>)
+        (source: FactSeriesViewSource)
+        : Result<BoundView, ViewCitationRefusal> =
+        match views |> List.tryFind (fun v -> v.Definition.Id = source.ViewId) with
+        | None -> Error(ViewCitationRefusal.UndeclaredView(source.ViewId, views |> List.map _.Definition.Id))
+        | Some view ->
+            let id = view.Definition.Id
+
+            shaped view
+            |> Result.mapError (fun reason -> ViewCitationRefusal.ReadRefused(id, reason))
+            |> Result.bind (fun () ->
+                seriesArguments view source.Arguments
+                |> Result.mapError (fun reason -> ViewCitationRefusal.ArgumentsNotTaken(id, reason)))
+            |> Result.map (fun arguments ->
+                let tables = view.Definition.Table :: view.Joins
+
+                {
+                    View = view
+                    Bound = Transform.substitute arguments view.Pipeline
+                    Tables = tables
+                    Shapes =
+                        shape
+                        |> Option.bind (fun shapeOf ->
+                            let answered = tables |> List.map shapeOf
+
+                            if List.forall Result.isOk answered then
+                                Some(answered |> List.choose Result.toOption)
+                            else
+                                None)
+                })
+
+    /// What a bound view reads and walks to answer `request`. With the
+    /// tables' declared shapes, each read names only the metrics the view
     /// reads and ranks only those whose ranking it reads (`narrowed`);
-    /// without it, or when a table has none, every read names every metric.
-    /// When `drawn`, the pipeline is first cut to the columns the series
-    /// draws (`PipelineTool.cutTo`: the request's column, the row's subject,
-    /// path, period and label), and each read names only what those columns
-    /// read; when that narrowing is not kept, the view is read whole. With
+    /// without them every read names every metric. When `drawn`, the pipeline
+    /// is first cut to the columns the series draws (`PipelineTool.cutTo`:
+    /// the request's column, the row's subject, path, period and label), and
+    /// each read names only what those columns read; when that narrowing is
+    /// not kept, the view is read whole. Pure.
+    let private planOf (drawn: bool) (bound: BoundView) (request: FactSeriesQuery) : ViewPlan =
+        let readOf (table: string) (metrics: string list, ranked: string list, rowsOnly: bool) : FactViewTableRead = {
+            Slice = {
+                TableId = table
+                PeriodFrom = request.PeriodFrom
+                PeriodTo = request.PeriodTo
+                SubjectPrefix = request.SubjectPrefix
+                Metrics = metrics
+            }
+            Ranked = ranked
+            Grain = FactPeriodGrain.ofRequest request.Grain
+            RowsOnly = rowsOnly
+        }
+
+        match bound.Shapes with
+        | None -> {
+            Walks = bound.Bound
+            Reads = bound.Tables |> List.map (fun table -> readOf table ([], [], false))
+            Leading = None
+          }
+        | Some shapes ->
+            let shapes = shapesOf bound shapes
+
+            let narrowedTo (pipeline: Transform list) (outputs: Set<string> option) =
+                narrowed bound.View.Definition.Table bound.Bound pipeline outputs shapes
+
+            let cut =
+                if drawn then
+                    let columns = drawnColumns [ request.Metric ]
+
+                    PipelineTool.cutTo columns bound.View.Joins bound.Bound
+                    |> Result.toOption
+                    |> Option.bind (fun cut ->
+                        narrowedTo cut (Some(Set.ofList columns))
+                        |> Result.toOption
+                        |> Option.map (fun reads -> cut, reads))
+                else
+                    None
+
+            let pipeline, reads =
+                match cut with
+                | Some(cut, reads) -> cut, reads
+                | None ->
+                    match narrowedTo bound.Bound None with
+                    | Ok reads
+                    | Error reads -> bound.Bound, reads
+
+            let reads = List.map2 readOf bound.Tables reads
+
+            {
+                Walks = pipeline
+                Reads = reads
+                Leading = leadingOf shapes reads pipeline
+            }
+
+    /// Every table of a plan read, by table id: the view's own first, with the
+    /// plan's leading roll-up, then each it joins, stopping at the first
+    /// refusal.
+    let private readTables
+        (read: FactViewTableRead -> Result<int, string> option -> Async<Result<'slice, string>>)
+        (plan: ViewPlan)
+        : Async<Result<(string * 'slice) list, string>> =
+        let rec readAll acc leading (reads: FactViewTableRead list) = async {
+            match reads with
+            | [] -> return Ok(List.rev acc)
+            | r :: rest ->
+                match! read r leading with
+                | Error reason -> return Error reason
+                | Ok slice -> return! readAll ((r.Slice.TableId, slice) :: acc) None rest
+        }
+
+        readAll [] plan.Leading plan.Reads
+
+    /// `pipeline`, a bound view's own or a cut of it, evaluated by `evaluate`
+    /// over the slices its tables were read as, or why it was refused.
+    let private walked
+        (evaluate: ViewEvaluation)
+        (bound: BoundView)
+        (request: FactSeriesQuery)
+        (readAt: DateTime)
+        (slices: (string * FactSlice) list)
+        (pipeline: Transform list)
+        : Result<ViewResult, string> =
+        let view = bound.View
+
+        match slices with
+        | [] -> Error(sprintf "View '%s': its table was not read." view.Definition.Id)
+        | (_, slice) :: joined ->
+            let pipelineRequest = {
+                TableId = view.Definition.Table
+                PeriodFrom = request.PeriodFrom
+                PeriodTo = request.PeriodTo
+                PathPrefix = request.SubjectPrefix
+                Metrics = []
+                Pipeline = view.Definition.Pipeline
+            }
+
+            evaluate view pipeline pipelineRequest slice joined readAt
+            |> Result.mapError PipelineRefusal.describe
+
+    /// A drawn column's display format, and how it renders a value: as the
+    /// metric `metric` answers for its name renders, when it answers one.
+    /// Otherwise the format is its table metric's, as declared, whether or not
+    /// the read named the metric (`slice` carries it when no shape does).
+    let private shownAs
+        (metric: string -> MetricDefinition option)
+        (bound: BoundView)
+        (slice: FactSlice)
+        (column: string)
+        : string * (decimal -> string) =
+        let declared =
+            match bound.Shapes with
+            | Some((metrics, _) :: _) -> metrics
+            | _ -> slice.Metrics
+
+        let definition = metric column
+
+        let format =
+            match definition with
+            | Some d -> DisplayFormatText.ofFormat d.DisplayFormat
+            | None ->
+                declared
+                |> List.tryFind (fun m -> m.Metric = column)
+                |> Option.map _.DisplayFormat
+                |> Option.defaultValue ""
+
+        format, renderingOf definition format
+
+    /// The view a view-sourced request names, over `views` (`bindView`), its
+    /// own table and every table it joins read through `read` over the
+    /// request's period range and subject prefix as `planOf` plans them, and
+    /// evaluated as the view's own tool evaluates it (`evaluate`). With
     /// `readLeading`, the view's own table is read through it, given the
     /// subject depth of the pipeline's leading roll-up or why it has none
     /// (`PipelineTool.leadingRollUp`), so the store's grouped result may
-    /// answer the roll-up. The drawn column renders as the metric `metric`
-    /// answers for its name renders, when it answers one. Refusals name what
-    /// to repair.
+    /// answer the roll-up. Refusals name what to repair.
     let private readView
         (drawn: bool)
         (views: RegisteredView list)
@@ -831,165 +1108,46 @@ module ViewRegistry =
         (source: FactSeriesViewSource)
         : Async<Result<ViewRead, ViewCitationRefusal>> =
         async {
-            match views |> List.tryFind (fun v -> v.Definition.Id = source.ViewId) with
-            | None -> return Error(ViewCitationRefusal.UndeclaredView(source.ViewId, views |> List.map _.Definition.Id))
-            | Some view ->
-                let id = view.Definition.Id
+            match bindView views shape (fun view -> seriesShape view request) source with
+            | Error refusal -> return Error refusal
+            | Ok bound ->
+                let refused reason =
+                    Error(ViewCitationRefusal.ReadRefused(bound.View.Definition.Id, reason))
 
-                match
-                    seriesShape view request
-                    |> Result.mapError (fun reason -> ViewCitationRefusal.ReadRefused(id, reason))
-                    |> Result.bind (fun () ->
-                        seriesArguments view source.Arguments
-                        |> Result.mapError (fun reason -> ViewCitationRefusal.ArgumentsNotTaken(id, reason)))
-                with
-                | Error refusal -> return Error refusal
-                | Ok arguments ->
-                    let bound = Transform.substitute arguments view.Pipeline
-                    let tables = view.Definition.Table :: view.Joins
-                    let grain = FactPeriodGrain.ofRequest request.Grain
+                let plan = planOf drawn bound request
 
-                    let sliceOf (table: string) (metrics: string list) : FactSliceQuery = {
-                        TableId = table
-                        PeriodFrom = request.PeriodFrom
-                        PeriodTo = request.PeriodTo
-                        SubjectPrefix = request.SubjectPrefix
-                        Metrics = metrics
-                    }
+                let readTable (r: FactViewTableRead) (leading: Result<int, string> option) =
+                    match readLeading, leading with
+                    | Some readLeading, Some leading -> readLeading r leading
+                    | _ -> read r
 
-                    let shapes =
-                        shape
-                        |> Option.bind (fun shapeOf ->
-                            let answered = tables |> List.map shapeOf
+                match! readTables readTable plan with
+                | Error reason -> return refused reason
+                | Ok slices ->
+                    match walked evaluateBound bound request readAt slices plan.Walks with
+                    | Error reason -> return refused reason
+                    | Ok result ->
+                        let slice = snd slices.Head
+                        let format, render = shownAs metric bound slice request.Metric
 
-                            if List.forall Result.isOk answered then
-                                Some(answered |> List.choose Result.toOption)
-                            else
-                                None)
-
-                    let pipeline, reads, leading =
-                        match shapes with
-                        | Some shapes ->
-                            let shapes =
-                                List.zip tables shapes
-                                |> List.map (fun (table, (metrics, levels)) ->
-                                    table, metrics |> List.map _.Metric, levels)
-
-                            let narrowedTo (pipeline: Transform list) (outputs: Set<string> option) =
-                                narrowed view.Definition.Table bound pipeline outputs shapes
-
-                            let columns = request.Metric :: FactBrowseSlice.LabelColumn :: seriesColumns
-
-                            let cut =
-                                if drawn then
-                                    PipelineTool.cutTo columns view.Joins bound
-                                    |> Result.toOption
-                                    |> Option.bind (fun cut ->
-                                        narrowedTo cut (Some(Set.ofList columns))
-                                        |> Result.toOption
-                                        |> Option.map (fun reads -> cut, reads))
-                                else
-                                    None
-
-                            let pipeline, reads =
-                                match cut with
-                                | Some(cut, reads) -> cut, reads
-                                | None ->
-                                    match narrowedTo bound None with
-                                    | Ok reads
-                                    | Error reads -> bound, reads
-
-                            let leading =
-                                match shapes, reads with
-                                | (_, _, levels) :: _, (metrics, _, _) :: _ ->
-                                    Some(PipelineTool.leadingRollUp levels metrics grain pipeline)
-                                | _ -> None
-
-                            pipeline,
-                            List.map2
-                                (fun table (metrics, ranked, rowsOnly) -> {
-                                    Slice = sliceOf table metrics
-                                    Ranked = ranked
-                                    Grain = grain
-                                    RowsOnly = rowsOnly
-                                })
-                                tables
-                                reads,
-                            leading
-                        | None ->
-                            bound,
-                            tables
-                            |> List.map (fun table -> {
-                                Slice = sliceOf table []
-                                Ranked = []
-                                Grain = grain
-                                RowsOnly = false
-                            }),
-                            None
-
-                    // The view's own table, first, through `readLeading` where
-                    // it is given and the leading roll-up was planned.
-                    let readFirst (r: FactViewTableRead) =
-                        match readLeading, leading with
-                        | Some readLeading, Some leading -> readLeading r leading
-                        | _ -> read r
-
-                    let rec readAll acc reads = async {
-                        match reads with
-                        | [] -> return Ok(List.rev acc)
-                        | (r: FactViewTableRead) :: rest ->
-                            match! (if List.isEmpty acc then readFirst r else read r) with
-                            | Error reason -> return Error(ViewCitationRefusal.ReadRefused(id, reason))
-                            | Ok slice -> return! readAll ((r.Slice.TableId, slice) :: acc) rest
-                    }
-
-                    match! readAll [] reads with
-                    | Error refusal -> return Error refusal
-                    | Ok [] ->
                         return
-                            Error(ViewCitationRefusal.ReadRefused(id, sprintf "View '%s': its table was not read." id))
-                    | Ok((_, slice) :: joined) ->
-                        let pipelineRequest = {
-                            TableId = view.Definition.Table
-                            PeriodFrom = request.PeriodFrom
-                            PeriodTo = request.PeriodTo
-                            PathPrefix = request.SubjectPrefix
-                            Metrics = []
-                            Pipeline = view.Definition.Pipeline
-                        }
-
-                        // The drawn column's format is its registered metric's,
-                        // or else its table metric's, as declared, whether or
-                        // not the read named the metric.
-                        let declared =
-                            match shapes with
-                            | Some((metrics, _) :: _) -> metrics
-                            | _ -> slice.Metrics
-
-                        let definition = metric request.Metric
-
-                        let format =
-                            match definition with
-                            | Some d -> DisplayFormatText.ofFormat d.DisplayFormat
-                            | None ->
-                                declared
-                                |> List.tryFind (fun m -> m.Metric = request.Metric)
-                                |> Option.map _.DisplayFormat
-                                |> Option.defaultValue ""
-
-                        match evaluateBound view pipeline pipelineRequest slice joined readAt with
-                        | Error refusal ->
-                            return Error(ViewCitationRefusal.ReadRefused(id, PipelineRefusal.describe refusal))
-                        | Ok result ->
-                            return
-                                Ok {
-                                    Pipeline = pipeline
-                                    Slice = slice
-                                    Result = result
-                                    Format = format
-                                    Render = renderingOf definition format
-                                }
+                            Ok {
+                                Pipeline = plan.Walks
+                                Slice = slice
+                                Result = result
+                                Format = format
+                                Render = render
+                            }
         }
+
+    /// A refused view read as a series answers it.
+    let private seriesRefusal (refusal: ViewCitationRefusal) : string =
+        match refusal with
+        | ViewCitationRefusal.UndeclaredView(view, declared) ->
+            sprintf "No view '%s' is registered; the registered views are %s." view (quoted declared)
+        | ViewCitationRefusal.ArgumentsNotTaken(_, reason)
+        | ViewCitationRefusal.ReadRefused(_, reason) -> reason
+        | refusal -> ViewCitation.describe refusal
 
     let private seriesWith
         (views: RegisteredView list)
@@ -1002,13 +1160,194 @@ module ViewRegistry =
         (source: FactSeriesViewSource)
         : Async<Result<FactSeries, string>> =
         async {
-            match! readView true views metric shape read readLeading readAt request source with
-            | Ok read -> return drawnSeries request read.Format read.Render read.Result
-            | Error(ViewCitationRefusal.UndeclaredView(view, declared)) ->
-                return Error(sprintf "No view '%s' is registered; the registered views are %s." view (quoted declared))
-            | Error(ViewCitationRefusal.ArgumentsNotTaken(_, reason))
-            | Error(ViewCitationRefusal.ReadRefused(_, reason)) -> return Error reason
-            | Error refusal -> return Error(ViewCitation.describe refusal)
+            let! read = readView true views metric shape read readLeading readAt request source
+
+            return
+                read
+                |> Result.mapError seriesRefusal
+                |> Result.bind (fun read -> drawnSeries request read.Format read.Render read.Result)
+        }
+
+    /// The one plan that answers every column of `metrics` at once, from the
+    /// plan that answers each alone (`plans`): each table read once for the
+    /// union of the metrics they read and the metrics they rank, for its rows
+    /// only when every one of them reads it so, and the pipeline cut to all
+    /// the columns. `None` when the cut does not walk that union to the same
+    /// columns over the lineage each has in the view, as `narrowed` holds one
+    /// column's cut to: each column is then read alone. Pure.
+    let private together (bound: BoundView) (metrics: string list) (plans: ViewPlan list) : ViewPlan option =
+        bound.Shapes
+        |> Option.bind (fun shapes ->
+            let shapes = shapesOf bound shapes
+
+            let reads =
+                shapes
+                |> List.mapi (fun i (_, declared, _) ->
+                    let reads = plans |> List.map (fun plan -> plan.Reads[i])
+
+                    let named (by: FactViewTableRead -> string list) =
+                        declared
+                        |> List.filter (fun m -> reads |> List.exists (fun r -> List.contains m (by r)))
+
+                    {
+                        reads.Head with
+                            Slice = {
+                                reads.Head.Slice with
+                                    Metrics = named _.Slice.Metrics
+                            }
+                            Ranked = named _.Ranked
+                            RowsOnly = reads |> List.forall _.RowsOnly
+                    })
+
+            let columns = drawnColumns metrics
+
+            let lineage =
+                outputLineage bound.View.Definition.Table shapes (Some(Set.ofList columns))
+
+            let whole =
+                lineage bound.Bound (shapes |> List.map (fun (_, declared, _) -> declared))
+
+            PipelineTool.cutTo columns bound.View.Joins bound.Bound
+            |> Result.toOption
+            |> Option.filter (fun cut ->
+                whole.IsSome
+                && lineage cut (reads |> List.map (fun r -> r.Slice.Metrics)) = whole)
+            |> Option.map (fun cut -> {
+                Walks = cut
+                Reads = reads
+                Leading = leadingOf shapes reads cut
+            }))
+
+    /// The series of each column `request` names of the view `source` names,
+    /// over `views`, each as `seriesWith` answers it alone. `evaluate` is
+    /// `evaluateBound`, taken as a value so a test can count the walks.
+    ///
+    /// - **A column refused before anything is read is refused alone**: one
+    ///   the view does not answer, and one a metric of whose own read does not
+    ///   add up at the grain. The others are read without it.
+    /// - **The others are one read and one walk** (`together`). Each keeps its
+    ///   own disclosure: the withheld marks and counts of a column are those
+    ///   of the metrics its lineage reads, which that plan holds to its
+    ///   lineage in the view.
+    /// - **A column is never answered from rows its own read would not
+    ///   hold.** Where a metric has no cell at a row another has, the slices
+    ///   are set aside and each column is read alone; so it is where no one
+    ///   plan serves them all.
+    /// - **A walk refused is walked again column by column**, over the slices
+    ///   already read: together the columns can pass the result cap each is
+    ///   inside.
+    /// - **A read refused refuses the request**: its input over the ceiling is
+    ///   the caller's to narrow, and is not read again a column at a time.
+    let internal seriesColumnsWith
+        (evaluate: ViewEvaluation)
+        (views: RegisteredView list)
+        (inputs: FactViewInputs)
+        (readAt: DateTime)
+        (request: FactSeriesColumnsQuery)
+        (source: FactSeriesViewSource)
+        : Async<Result<FactSeriesColumn list, string>> =
+        async {
+            let single metric =
+                FactSeriesColumnsQuery.single metric request
+
+            // Everything the columns share: any one of them says it.
+            let shared = single ""
+
+            match bindView views (Some inputs.Shape) (fun view -> requestShape view shared None) source with
+            | Error refusal -> return Error(seriesRefusal refusal)
+            | Ok bound ->
+                let planned =
+                    request.Metrics
+                    |> List.map (fun metric ->
+                        metric,
+                        match columnRefusal bound.View metric with
+                        | Some refusal -> Error refusal
+                        | None ->
+                            let plan = planOf true bound (single metric)
+
+                            match plan.Reads |> List.tryPick inputs.Unsummable with
+                            | Some refusal -> Error refusal
+                            | None -> Ok plan)
+
+                let served =
+                    planned
+                    |> List.choose (fun (metric, plan) ->
+                        plan |> Result.toOption |> Option.map (fun plan -> metric, plan))
+
+                let eachAlone () = async {
+                    let! answers =
+                        served
+                        |> List.map (fun (metric, _) -> async {
+                            let! series =
+                                seriesWith
+                                    views
+                                    inputs.Metric
+                                    (Some inputs.Shape)
+                                    inputs.Read
+                                    (Some inputs.ReadLeading)
+                                    readAt
+                                    (single metric)
+                                    source
+
+                            return metric, series
+                        })
+                        |> Async.Sequential
+
+                    return Ok(Map.ofArray answers)
+                }
+
+                let plan =
+                    if List.length served < 2 then
+                        None
+                    else
+                        together bound (List.map fst served) (List.map snd served)
+                        |> Option.filter (fun plan -> plan.Reads |> List.forall (inputs.Unsummable >> Option.isNone))
+
+                let! answers =
+                    match plan with
+                    | None -> eachAlone ()
+                    | Some plan -> async {
+                        match! readTables inputs.ReadTogether plan with
+                        | Error reason -> return Error reason
+                        | Ok slices when slices |> List.exists (fun (_, (_, everyRow)) -> not everyRow.Value) ->
+                            return! eachAlone ()
+                        | Ok slices ->
+                            let slices = slices |> List.map (fun (table, (slice, _)) -> table, slice)
+                            let walk = walked evaluate bound shared readAt slices
+
+                            let drawn (metric: string) (result: ViewResult) (rows: ResultRows) =
+                                let format, render = shownAs inputs.Metric bound (snd slices.Head) metric
+                                drawnFrom (single metric) format render result rows
+
+                            return
+                                match walk plan.Walks with
+                                | Ok result ->
+                                    let rows = rowsOf result
+
+                                    served
+                                    |> List.map (fun (metric, _) -> metric, rows |> Result.bind (drawn metric result))
+                                | Error _ ->
+                                    served
+                                    |> List.map (fun (metric, own) ->
+                                        metric,
+                                        walk own.Walks
+                                        |> Result.bind (fun result ->
+                                            rowsOf result |> Result.bind (drawn metric result)))
+                                |> Map.ofList
+                                |> Ok
+                      }
+
+                return
+                    answers
+                    |> Result.map (fun answers ->
+                        planned
+                        |> List.map (fun (metric, plan) -> {
+                            Metric = metric
+                            Series =
+                                match plan with
+                                | Error refusal -> Error refusal
+                                | Ok _ -> answers[metric]
+                        }))
         }
 
     /// The series a view-sourced request asks for, over `views`: the view
@@ -1091,6 +1430,9 @@ module ViewRegistry =
                       readAt
                       request
                       source
+
+              member _.ReadSeriesColumnsFrom(inputs, readAt, request, source) =
+                  seriesColumnsWith evaluateBound views inputs readAt request source
         }
 
     /// **Adds** the series reader over `views` (`registerOrRefuse`'s views), so

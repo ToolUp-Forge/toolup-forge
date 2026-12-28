@@ -478,6 +478,16 @@ type FactDetailView = {
 // number through one pipeline and one gate. The series carries the view's
 // identity (`FactSeriesViewIdentity`), so the two figures can be shown to be
 // one evaluation. A view-sourced series is never answered from a table slice.
+//
+// **Several columns in one read.** A card of five figures over one view, or
+// one table, asks for its columns together (`FactSeriesColumnsQuery`): their
+// inputs are read once and the view is evaluated once, and the answer holds
+// each column's own series, or its own refusal, in the order named. Every
+// column is what a request naming it alone is answered with: its own
+// disclosure decision, its own withheld counts, its own point cap. A column
+// the gate withholds withholds no other, and a column refused by name (one
+// the view does not answer, one that does not add up at a coarser grain)
+// leaves the rest served.
 
 /// One typed argument of a view a series reads.
 [<RequireQualifiedAccess>]
@@ -547,6 +557,38 @@ type FactSeriesQuery = {
     /// the table's own periods, exactly as `FactPeriodGrain.Native` does. A
     /// coarser grain sums each subject's heads into whole buckets before a
     /// view is evaluated; an unknown grain is refused by name.
+    Grain: string option
+}
+
+/// A series request for several columns in one read: `FactSeriesQuery` with
+/// the columns to draw in place of its one metric. The columns share the
+/// table, or the view, the subjects, the period range and the grain, and each
+/// is answered exactly as a `FactSeriesQuery` naming it alone is.
+type FactSeriesColumnsQuery = {
+    /// The table to read. For a view-sourced request, the view's own table.
+    TableId: string
+    /// The metric columns to plot, each named once, from one to
+    /// `FactBrowseApi.MaxSeriesColumns` of them; for a view-sourced request,
+    /// the view's result columns.
+    Metrics: string list
+    /// Subject path prefix (member ids from the hierarchy root). Empty
+    /// admits every subject of the table.
+    SubjectPrefix: string list
+    /// The hierarchy level the points sit at, by level name. `None` is the
+    /// table's declared level.
+    SubjectLevel: string option
+    /// Start of the period range (inclusive).
+    PeriodFrom: DateTime
+    /// End of the period range (exclusive).
+    PeriodTo: DateTime
+    /// The most points the caller wants of each column. Clamped into
+    /// `[1, FactBrowseApi.MaxSeriesPoints]`; a column whose series would
+    /// exceed the clamped value is refused, naming it.
+    MaxPoints: int
+    /// The view every column is a result column of. `None` reads the table.
+    View: FactSeriesViewSource option
+    /// The period grain the points are read at, one of `FactPeriodGrain`'s
+    /// kinds. `None` reads the table's own periods.
     Grain: string option
 }
 
@@ -625,6 +667,15 @@ type FactSeries = {
     /// coarser grain is a bucket sum: it carries no fact id, its `AsOf` is
     /// its oldest head's and it is stale when any of its heads is.
     Grain: string
+}
+
+/// One column of a several-column series read: its series, or the reason it
+/// alone is refused, in the words a request naming only it is answered with.
+type FactSeriesColumn = {
+    /// The column, as the request named it.
+    Metric: string
+    /// The column's series, or its refusal.
+    Series: Result<FactSeries, string>
 }
 
 // ─── The view slice ──────────────────────────────────────────────────
@@ -780,6 +831,13 @@ type IFactBrowseApi = {
     /// the cap, when the series would exceed `FactBrowseApi.MaxSeriesPoints`.
     [<RequiresClaim "scope">]
     QuerySeries: FactSeriesQuery -> Async<Result<FactSeries, string>>
+    /// Several columns of one table, or of one view, over the same subjects
+    /// and periods, in one read: each named column's series or its refusal, in
+    /// the order named, as `QuerySeries` answers it alone. Refused as a whole,
+    /// by name, when it names no column, one twice or more than
+    /// `FactBrowseApi.MaxSeriesColumns`, or when the one read cannot be made.
+    [<RequiresClaim "scope">]
+    QuerySeriesColumns: FactSeriesColumnsQuery -> Async<Result<FactSeriesColumn list, string>>
     /// One view slice — a table's heads over a period range
     /// and subject branch as one columnar table, gated before it is
     /// encoded, which a client refines locally (`FactBrowseSlice`). Refused,
@@ -794,6 +852,37 @@ type IFactBrowseApi = {
     [<RequiresClaim "scope">]
     QueryCoverage: FactRowQuery -> Async<Result<FactCoverage, string>>
 }
+
+/// A several-column series request beside the single-column one.
+[<RequireQualifiedAccess>]
+module FactSeriesColumnsQuery =
+
+    /// The request naming `metric` alone, over what `query` reads.
+    let single (metric: string) (query: FactSeriesColumnsQuery) : FactSeriesQuery = {
+        TableId = query.TableId
+        Metric = metric
+        SubjectPrefix = query.SubjectPrefix
+        SubjectLevel = query.SubjectLevel
+        PeriodFrom = query.PeriodFrom
+        PeriodTo = query.PeriodTo
+        MaxPoints = query.MaxPoints
+        View = query.View
+        Grain = query.Grain
+    }
+
+    /// The request naming `metrics` together, over what `query` reads its one
+    /// metric from.
+    let ofSingle (metrics: string list) (query: FactSeriesQuery) : FactSeriesColumnsQuery = {
+        TableId = query.TableId
+        Metrics = metrics
+        SubjectPrefix = query.SubjectPrefix
+        SubjectLevel = query.SubjectLevel
+        PeriodFrom = query.PeriodFrom
+        PeriodTo = query.PeriodTo
+        MaxPoints = query.MaxPoints
+        View = query.View
+        Grain = query.Grain
+    }
 
 /// Constants and helpers of the fact browse contract.
 module FactBrowseApi =
@@ -845,6 +934,34 @@ module FactBrowseApi =
             points
             cap
             MaxSeriesPoints
+
+    /// The most columns one several-column series read names
+    /// (`IFactBrowseApi.QuerySeriesColumns`). Each column is a series held to
+    /// `MaxSeriesPoints`, so this bounds the answer: ten columns of one
+    /// subject's year by day are 3,650 points, fewer than one series may hold. A card or a table
+    /// of more measures than that is asked for in further reads.
+    [<Literal>]
+    let MaxSeriesColumns = 10
+
+    /// Why a several-column series read cannot name `metrics`: none, more than
+    /// `MaxSeriesColumns`, or one twice. `None` when it can; whether each is a
+    /// column to draw is the read's to say.
+    let seriesColumnsRefusal (metrics: string list) : string option =
+        match metrics with
+        | [] -> Some "The series read names no column; name at least one."
+        | _ when List.length metrics > MaxSeriesColumns ->
+            Some(
+                sprintf
+                    "The series read names %d columns, over the cap of %d (FactBrowseApi.MaxSeriesColumns). Ask for the rest in another read."
+                    (List.length metrics)
+                    MaxSeriesColumns
+            )
+        | _ ->
+            metrics
+            |> List.countBy id
+            |> List.tryFind (fun (_, times) -> times > 1)
+            |> Option.map (fun (metric, _) ->
+                sprintf "The series read names the column '%s' twice; name it once." metric)
 
     /// The most cells (one head per subject, period and
     /// metric, withheld included) one slice carries. Part of the contract: a

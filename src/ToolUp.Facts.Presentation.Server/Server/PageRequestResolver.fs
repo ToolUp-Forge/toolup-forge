@@ -368,6 +368,9 @@ type PageRequestResolver = {
 [<RequireQualifiedAccess>]
 module PageRequestResolver =
 
+    [<assembly: System.Runtime.CompilerServices.InternalsVisibleTo("ToolUp.Platform.Tests")>]
+    do ()
+
     /// The kinds a resolver resolves.
     let kinds: string list = [ PageRequest.PresentationKind; PageRequest.PipelineKind ]
 
@@ -423,10 +426,37 @@ module PageRequestResolver =
         |> Result.mapError (fun reason ->
             PageRefusal.Defect(sprintf "the resolution's table could not be encoded: %s" reason))
 
+    /// One read of a presentation request's metrics, answered per metric. A
+    /// read refused as a whole (its input over the server's ceiling, say) is
+    /// made again a metric at a time, so a page draws every metric that its own
+    /// read serves, and a refusal is that metric's own.
+    let internal seriesAnswers (browse: IFactBrowseApi) (query: FactSeriesColumnsQuery) : Async<SeriesAnswer list> =
+        let answer (metric: string) (series: Result<FactSeries, string>) =
+            match series with
+            | Ok series -> SeriesAnswer.Answered series
+            | Error reason -> SeriesAnswer.Refused(metric, reason)
+
+        async {
+            let! read = browse.QuerySeriesColumns query
+
+            match read, query.Metrics with
+            | Ok columns, _ -> return columns |> List.map (fun column -> answer column.Metric column.Series)
+            | Error reason, [ metric ] -> return [ SeriesAnswer.Refused(metric, reason) ]
+            | Error _, metrics ->
+                let! answers =
+                    metrics
+                    |> List.map (fun metric -> async {
+                        let! series = browse.QuerySeries(FactSeriesColumnsQuery.single metric query)
+                        return answer metric series
+                    })
+                    |> Async.Sequential
+
+                return List.ofArray answers
+        }
+
     /// A presentation request answered through the series read and the
-    /// builders' data step: one read per query the request asks for, which for
-    /// a comparison with a day offset includes the second read of the
-    /// comparison day, under the same gate.
+    /// builders' data step: its metrics in one read, and for a comparison with
+    /// a day offset the second read of the comparison day, under the same gate.
     let private presentation
         (browse: IFactBrowseApi)
         (deps: FactBrowseHandler.FactBrowseDeps)
@@ -444,15 +474,11 @@ module PageRequestResolver =
                 | Error refusal -> return Error refusal
                 | Ok() ->
                     let! answers =
-                        PresentationRequest.toQueries FactBrowseApi.MaxSeriesPoints request
-                        |> List.map (fun query -> async {
-                            match! browse.QuerySeries query with
-                            | Ok series -> return SeriesAnswer.Answered series
-                            | Error reason -> return SeriesAnswer.Refused(query.Metric, reason)
-                        })
+                        PresentationRequest.toColumnQueries FactBrowseApi.MaxSeriesPoints request
+                        |> List.map (seriesAnswers browse)
                         |> Async.Sequential
 
-                    let answers = List.ofArray answers
+                    let answers = answers |> List.ofArray |> List.concat
 
                     let served =
                         answers

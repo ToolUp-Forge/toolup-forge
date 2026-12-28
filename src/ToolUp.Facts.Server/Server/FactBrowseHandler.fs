@@ -6,6 +6,7 @@ namespace ToolUp.Facts
 open Fuaran.Facts
 open ToolUp.Facts
 open System
+open System.Collections.Generic
 open System.Text.Json
 open Microsoft.AspNetCore.Http
 open Microsoft.Extensions.DependencyInjection
@@ -165,6 +166,14 @@ type internal FactViewInputs = {
     /// pipeline's leading roll-up or why it has none: the store's grouped
     /// result answers the roll-up where the browse takes it.
     ReadLeading: FactViewTableRead -> Result<int, string> -> Async<Result<FactSlice, string>>
+    /// `Read` (given `None`) or `ReadLeading`, for several drawn columns at
+    /// once, beside whether every metric read has a cell at every row of the
+    /// slice. Where one has not, its own read holds fewer rows than this one,
+    /// so a column reading it is not answered from this one.
+    ReadTogether: FactViewTableRead -> Result<int, string> option -> Async<Result<FactSlice * Lazy<bool>, string>>
+    /// Why `Read` refuses a table read before reading anything: a metric it
+    /// would sum into a coarser grain does not add up.
+    Unsummable: FactViewTableRead -> string option
     /// The registry's definition of a metric id, or `None`: what a view's
     /// drawn column renders by, its currency included.
     Metric: string -> MetricDefinition option
@@ -179,6 +188,13 @@ type internal IFactViewInputSeriesReader =
     abstract ReadSeriesFrom:
         inputs: FactViewInputs * readAt: DateTime * request: FactSeriesQuery * source: FactSeriesViewSource ->
             Async<Result<FactSeries, string>>
+
+    /// The series of each column `request` names of the view `source` names,
+    /// its tables read once and its pipeline evaluated once, each column as
+    /// `ReadSeriesFrom` answers it alone.
+    abstract ReadSeriesColumnsFrom:
+        inputs: FactViewInputs * readAt: DateTime * request: FactSeriesColumnsQuery * source: FactSeriesViewSource ->
+            Async<Result<FactSeriesColumn list, string>>
 
 /// The fact browse read surface over explicit dependencies, and its
 /// composition.
@@ -1373,6 +1389,25 @@ module FactBrowseHandler =
                          declared)
             )
 
+    /// The refusal of the first of `metrics` a read of table `tableId` at
+    /// `grain` cannot sum (`summedOverTime`), or `None`: a read of the table's
+    /// own periods, and one made for its rows only, sum nothing they refuse.
+    let private unsummable
+        (deps: FactBrowseDeps)
+        (tableId: string)
+        (grain: string)
+        (rowsOnly: bool)
+        (metrics: string list)
+        : string option =
+        if grain = FactPeriodGrain.Native || rowsOnly then
+            None
+        else
+            metrics
+            |> List.tryPick (fun metric ->
+                match summedOverTime deps tableId grain metric with
+                | Error refusal -> Some refusal
+                | Ok() -> None)
+
     /// One subject's bucket of a coarser grain: the ids of the heads summed
     /// into it, which the gate judges, and its value beside its oldest head's
     /// `AsOf`, or the refusal of a sum outside the decimal range.
@@ -1530,10 +1565,11 @@ module FactBrowseHandler =
                 b.FactIds |> List.choose (policyOf verdictFor) |> List.sort |> List.tryHead))
 
     /// A coarse-grain read before the gate: each metric's buckets, in the
-    /// order named, and the one gate call over every head summed into them.
+    /// order named, and the one gate call over every head summed into those
+    /// of the metrics it is given.
     type private CoarseRead = {
         Buckets: (string * Bucket list) list
-        Judge: unit -> Async<string -> FactDisclosureVerdict>
+        Judge: string list -> Async<string -> FactDisclosureVerdict>
     }
 
     /// The buckets of the coarser `grain` each of `metrics`' heads under
@@ -1591,29 +1627,27 @@ module FactBrowseHandler =
                 match overCeiling held (sprintf "hold %d buckets" held) with
                 | Some refusal -> return Error refusal
                 | None ->
-                    let contributors =
-                        groups
-                        |> List.collect (fun (metric, rows) ->
-                            rows
-                            |> List.collect (fun r -> r.Contributors |> List.map (fun c -> metric.Value, c)))
+                    let judge (judged: string list) =
+                        let contributors =
+                            groups
+                            |> List.filter (fun (metric, _) -> List.contains metric.Value judged)
+                            |> List.collect (fun (metric, rows) ->
+                                rows
+                                |> List.collect (fun r -> r.Contributors |> List.map (fun c -> metric.Value, c)))
 
-                    let held =
-                        contributors
-                        |> List.choose (fun (metric, c) ->
-                            Disclosure.tryParse c.Disclosure
-                            |> Option.map (fun disclosure -> {
-                                FactId = c.FactId
-                                Metric = metric
-                                Disclosure = disclosure
-                            }))
+                        let held =
+                            contributors
+                            |> List.choose (fun (metric, c) ->
+                                Disclosure.tryParse c.Disclosure
+                                |> Option.map (fun disclosure -> {
+                                    FactId = c.FactId
+                                    Metric = metric
+                                    Disclosure = disclosure
+                                }))
 
-                    return
-                        Ok {
-                            Buckets = buckets
-                            Judge =
-                                fun () ->
-                                    judgeRows gate scope principal (contributors |> List.map (snd >> _.FactId)) held
-                        }
+                        judgeRows gate scope principal (contributors |> List.map (snd >> _.FactId)) held
+
+                    return Ok { Buckets = buckets; Judge = judge }
             | None ->
                 let! perMetric = heads ()
 
@@ -1627,7 +1661,12 @@ module FactBrowseHandler =
                         |> allOk (fun (metric, heads) -> bucketsOf grain heads |> Result.map (fun b -> metric, b))
                         |> Result.map (fun buckets -> {
                             Buckets = buckets
-                            Judge = fun () -> judgeHeads deps scope principal (perMetric |> List.collect snd)
+                            Judge =
+                                fun judged ->
+                                    perMetric
+                                    |> List.filter (fun (metric, _) -> List.contains metric judged)
+                                    |> List.collect snd
+                                    |> judgeHeads deps scope principal
                         })
         }
 
@@ -1729,8 +1768,8 @@ module FactBrowseHandler =
     /// bucket admitted; otherwise the row path, the heads at the table's own
     /// periods (`heads`) or the coarse-grain read (`coarseRead`), judged at
     /// the gate. `overCeiling` is asked, before the gate, about the count of
-    /// what the server holds, with what that is; `beforeGate` about the count
-    /// of points. A refusal on the row path names why the read took it.
+    /// what the server holds, with what that is. A refusal on the row path
+    /// names why the read took it.
     let private summedRead
         (deps: FactBrowseDeps)
         (scope: ResolvedScope)
@@ -1741,7 +1780,6 @@ module FactBrowseHandler =
         (metrics: string list)
         (heads: unit -> Async<(string * SeriesHead list) list>)
         (overCeiling: int -> string -> string option)
-        (beforeGate: int -> string option)
         : Async<Result<(string * (SeriesHead * string option) list) list, string>> =
         let summedAll (verdictFor: string -> FactDisclosureVerdict) (buckets: (string * Bucket list) list) =
             buckets
@@ -1755,10 +1793,7 @@ module FactBrowseHandler =
                 let! perMetric = heads ()
                 let held = perMetric |> List.sumBy (snd >> List.length)
 
-                match
-                    overCeiling held (sprintf "hold %d heads" held)
-                    |> Option.orElse (beforeGate held)
-                with
+                match overCeiling held (sprintf "hold %d heads" held) with
                 | Some refusal -> return Error refusal
                 | None ->
                     let! verdictFor = judgeHeads deps scope principal (perMetric |> List.collect snd)
@@ -1773,11 +1808,8 @@ module FactBrowseHandler =
                 match! coarseRead deps scope principal grain queryOf metrics heads overCeiling with
                 | Error e -> return Error e
                 | Ok read ->
-                    match beforeGate (read.Buckets |> List.sumBy (snd >> List.length)) with
-                    | Some refusal -> return Error refusal
-                    | None ->
-                        let! verdictFor = read.Judge()
-                        return summedAll verdictFor read.Buckets
+                    let! verdictFor = read.Judge metrics
+                    return summedAll verdictFor read.Buckets
         }
 
         async {
@@ -1789,18 +1821,17 @@ module FactBrowseHandler =
 
                 // Its groups over the ceiling too: the row path, which holds
                 // more, refuses it as it always did.
-                match overCeiling held (sprintf "hold %d groups" held), beforeGate buckets with
-                | Some _, _ ->
+                match overCeiling held (sprintf "hold %d groups" held) with
+                | Some _ ->
                     return! rows (Some(sprintf "its %d groups and classifications are over the ceiling as well" held))
-                | None, Some refusal -> return Error refusal
-                | None, None ->
+                | None ->
                     match! path.Decide() with
                     | FactClassVerdict.Admitted -> return summedAll (fun _ -> FactDisclosable) path.Buckets
                     | FactClassVerdict.RowsNeeded reason -> return! rows (Some reason)
         }
 
-    /// One metric's series over a subject branch across a
-    /// period range, as numbers. See the `FactBrowseApi` header for the
+    /// The series of each metric a request names, over a subject branch across
+    /// a period range, as numbers. See the `FactBrowseApi` header for the
     /// contract; what the handler decides is recorded here:
     ///
     /// - **The read is the store's own head read**, `IFactStore.Query`
@@ -1846,21 +1877,37 @@ module FactBrowseHandler =
     ///   counts buckets, a metric that does not add up is refused before
     ///   anything is read (`summedOverTime`), and what the server holds for
     ///   the read is bounded by `MaxViewInputCells`.
-    let private tableSeries
+    /// - **Several metrics are one read** (`readSliceHeads`, which a store
+    ///   reading several at once answers in one call) and one gate call, and
+    ///   each is its own answer: a metric the table lacks, one that does not
+    ///   add up at the grain and one over the cap are each refused alone, and
+    ///   no head of a refused metric is judged. One metric is read as
+    ///   `readHeads` reads it. What the read itself is refused for (the range,
+    ///   the level, the ceiling, a period no bucket holds) refuses them all.
+    let private tableColumns
         (deps: FactBrowseDeps)
         (scope: ResolvedScope)
         (principal: string)
         (grain: string)
-        (request: FactSeriesQuery)
-        : Async<Result<FactSeries, string>> =
+        (request: FactSeriesColumnsQuery)
+        : Async<Result<FactSeriesColumn list, string>> =
         async {
             match declared deps request.TableId with
             | Error e -> return Error e
-            | Ok table when not (List.contains request.Metric (FactTableDefinition.metrics table)) ->
-                return Error(sprintf "Table '%s' has no metric column '%s'." table.Id request.Metric)
-            | Ok _ when request.PeriodFrom >= request.PeriodTo ->
-                return Error(FactBrowseApi.periodRangeRefusal request.PeriodFrom request.PeriodTo)
             | Ok table ->
+                let tableMetrics = FactTableDefinition.metrics table
+
+                let missing metric =
+                    if List.contains metric tableMetrics then
+                        None
+                    else
+                        Some(sprintf "Table '%s' has no metric column '%s'." table.Id metric)
+
+                let refused metric reason : FactSeriesColumn = {
+                    Metric = metric
+                    Series = Error reason
+                }
+
                 let level = request.SubjectLevel |> Option.defaultValue table.Level
 
                 let subject =
@@ -1868,85 +1915,120 @@ module FactBrowseHandler =
 
                 let depth = subject |> Option.bind (fun s -> FactTableDefinition.levelDepth s level)
 
-                match subject, depth with
-                | Some _, None -> return Error(sprintf "Hierarchy '%s' has no level '%s'." table.Hierarchy level)
+                match request.Metrics |> List.choose (fun m -> missing m |> Option.map (refused m)) with
+                | refusals when refusals.Length = request.Metrics.Length -> return Ok refusals
+                | _ when request.PeriodFrom >= request.PeriodTo ->
+                    return Error(FactBrowseApi.periodRangeRefusal request.PeriodFrom request.PeriodTo)
+                | _ when subject.IsSome && depth.IsNone ->
+                    return Error(sprintf "Hierarchy '%s' has no level '%s'." table.Hierarchy level)
                 | _ ->
                     let cap = FactBrowseApi.clampSeriesPoints request.MaxPoints
 
-                    let summable =
-                        if grain = FactPeriodGrain.Native then
-                            Ok()
+                    // The refusals known before anything is read, and the
+                    // metrics left to read.
+                    let planned =
+                        request.Metrics
+                        |> List.map (fun metric ->
+                            metric,
+                            missing metric
+                            |> Option.orElseWith (fun () -> unsummable deps table.Id grain false [ metric ]))
+
+                    let metrics =
+                        planned
+                        |> List.choose (fun (metric, refusal) -> if refusal.IsNone then Some metric else None)
+
+                    let queryOf metric =
+                        headQuery table request.SubjectPrefix depth metric request.PeriodFrom request.PeriodTo
+
+                    let readAll () =
+                        match metrics with
+                        | [ metric ] -> async {
+                            let! heads = readHeads deps scope metric (queryOf metric)
+                            return [ metric, heads ]
+                          }
+                        | _ -> readSliceHeads deps scope queryOf metrics
+
+                    // Each metric's points, judged. The cap is checked on a
+                    // metric's points before the gate, so a refusal reveals
+                    // only a count, and the gate judges the others' alone.
+                    let judged
+                        (judge: string list -> Async<string -> FactDisclosureVerdict>)
+                        (answer:
+                            (string -> FactDisclosureVerdict)
+                                -> 'point list
+                                -> Result<(SeriesHead * string option) list, string>)
+                        (read: (string * 'point list) list)
+                        =
+                        async {
+                            let over, within =
+                                read |> List.partition (fun (_, points) -> List.length points > cap)
+
+                            let! verdictFor =
+                                if within.IsEmpty then
+                                    async.Return(fun _ -> FactDisclosable)
+                                else
+                                    judge (List.map fst within)
+
+                            return
+                                [
+                                    for metric, points in over do
+                                        metric, Error(FactBrowseApi.seriesCapRefusal (List.length points) cap)
+                                    for metric, points in within do
+                                        metric, answer verdictFor points
+                                ]
+                                |> Map.ofList
+                        }
+
+                    let! answers = async {
+                        if metrics.IsEmpty then
+                            return Ok Map.empty
+                        elif grain = FactPeriodGrain.Native then
+                            let! read = readAll ()
+
+                            let read =
+                                read
+                                |> List.map (fun (metric, heads) ->
+                                    metric, heads |> List.sortBy (fun h -> h.Subject.Path, h.PeriodFrom, h.PeriodTo))
+
+                            let judge (within: string list) =
+                                read
+                                |> List.filter (fun (metric, _) -> List.contains metric within)
+                                |> List.collect snd
+                                |> judgeHeads deps scope principal
+
+                            let! answers =
+                                read
+                                |> judged judge (fun verdictFor heads ->
+                                    heads |> List.map (fun h -> h, policyOf verdictFor h.FactId) |> Ok)
+
+                            return Ok answers
                         else
-                            summedOverTime deps table.Id grain request.Metric
+                            let overCeiling held what =
+                                if held > MaxViewInputCells then
+                                    Some(
+                                        sprintf
+                                            "The series would %s, over the server's ceiling of %d. Narrow the period range or the subject prefix."
+                                            what
+                                            MaxViewInputCells
+                                    )
+                                else
+                                    None
 
-                    match summable with
+                            match! coarseRead deps scope principal grain queryOf metrics readAll overCeiling with
+                            | Error e -> return Error e
+                            | Ok read ->
+                                let! answers = read.Buckets |> judged read.Judge (summed grain)
+                                return Ok answers
+                    }
+
+                    match answers with
                     | Error e -> return Error e
-                    | Ok() ->
-                        let query =
-                            headQuery
-                                table
-                                request.SubjectPrefix
-                                depth
-                                request.Metric
-                                request.PeriodFrom
-                                request.PeriodTo
+                    | Ok answers ->
+                        let now = deps.Clock().ToUniversalTime()
 
-                        // The points, judged: the heads, or the buckets they are
-                        // summed into. The cap is checked on the points before
-                        // the gate, so a refusal reveals only a count.
-                        let! judged =
-                            if grain = FactPeriodGrain.Native then
-                                async {
-                                    let! heads = readHeads deps scope request.Metric query
-
-                                    let heads = heads |> List.sortBy (fun h -> h.Subject.Path, h.PeriodFrom, h.PeriodTo)
-
-                                    if List.length heads > cap then
-                                        return Error(FactBrowseApi.seriesCapRefusal (List.length heads) cap)
-                                    else
-                                        let! verdictFor = judgeHeads deps scope principal heads
-                                        return Ok(heads |> List.map (fun h -> h, policyOf verdictFor h.FactId))
-                                }
-                            else
-                                async {
-                                    let! read =
-                                        summedRead
-                                            deps
-                                            scope
-                                            principal
-                                            grain
-                                            (Error None)
-                                            (fun _ -> query)
-                                            [ request.Metric ]
-                                            (fun () -> async {
-                                                let! heads = readHeads deps scope request.Metric query
-                                                return [ request.Metric, heads ]
-                                            })
-                                            (fun held what ->
-                                                if held > MaxViewInputCells then
-                                                    Some(
-                                                        sprintf
-                                                            "The series would %s, over the server's ceiling of %d. Narrow the period range or the subject prefix."
-                                                            what
-                                                            MaxViewInputCells
-                                                    )
-                                                else
-                                                    None)
-                                            (fun points ->
-                                                if points > cap then
-                                                    Some(FactBrowseApi.seriesCapRefusal points cap)
-                                                else
-                                                    None)
-
-                                    return read |> Result.map (List.collect snd)
-                                }
-
-                        match judged with
-                        | Error e -> return Error e
-                        | Ok judged ->
-                            let now = deps.Clock().ToUniversalTime()
-                            let render = renderOf deps request.Metric
-                            let staleness = stalenessOf deps request.Metric
+                        let seriesOf (metric: string) (judged: (SeriesHead * string option) list) : FactSeries =
+                            let render = renderOf deps metric
+                            let staleness = stalenessOf deps metric
 
                             let pointOf (head: SeriesHead, policy: string option) : FactSeriesPoint = {
                                 Subject = Fact.subjectRendering head.Subject
@@ -1967,23 +2049,48 @@ module FactBrowseHandler =
 
                             let withheld = judged |> List.choose snd
 
-                            return
-                                Ok {
-                                    TableId = table.Id
-                                    Metric = request.Metric
-                                    SubjectPrefix = request.SubjectPrefix
-                                    SubjectLevel = level
-                                    PeriodFrom = request.PeriodFrom
-                                    PeriodTo = request.PeriodTo
-                                    DisplayFormat = displayFormatOf deps request.Metric
-                                    RollUp = rollUpOf deps request.Metric
-                                    Points = judged |> List.map pointOf
-                                    MaxPoints = cap
-                                    WithheldCount = List.length withheld
-                                    Withheld = withheldCounts withheld
-                                    View = None
-                                    Grain = grain
-                                }
+                            {
+                                TableId = table.Id
+                                Metric = metric
+                                SubjectPrefix = request.SubjectPrefix
+                                SubjectLevel = level
+                                PeriodFrom = request.PeriodFrom
+                                PeriodTo = request.PeriodTo
+                                DisplayFormat = displayFormatOf deps metric
+                                RollUp = rollUpOf deps metric
+                                Points = judged |> List.map pointOf
+                                MaxPoints = cap
+                                WithheldCount = List.length withheld
+                                Withheld = withheldCounts withheld
+                                View = None
+                                Grain = grain
+                            }
+
+                        return
+                            planned
+                            |> List.map (fun (metric, refusal) ->
+                                match refusal with
+                                | Some reason -> refused metric reason
+                                | None -> {
+                                    Metric = metric
+                                    Series = answers[metric] |> Result.map (seriesOf metric)
+                                  })
+                            |> Ok
+        }
+
+    /// One metric's series: `tableColumns` naming it alone.
+    let private tableSeries
+        (deps: FactBrowseDeps)
+        (scope: ResolvedScope)
+        (principal: string)
+        (grain: string)
+        (request: FactSeriesQuery)
+        : Async<Result<FactSeries, string>> =
+        async {
+            let! columns =
+                tableColumns deps scope principal grain (FactSeriesColumnsQuery.ofSingle [ request.Metric ] request)
+
+            return columns |> Result.bind (fun columns -> columns.Head.Series)
         }
 
     /// The depth of `table`'s level in its hierarchy, and the subject levels
@@ -2023,7 +2130,9 @@ module FactBrowseHandler =
     /// `rowsOnly` (`FactViewTableRead.RowsOnly`) reads the table for its rows
     /// alone: at a coarser grain no metric is refused for not adding up, and
     /// the buckets of one that does not are kept for their rows with no
-    /// number in them.
+    /// number in them. The slice is beside whether every metric has a cell at
+    /// each of its rows (`FactViewInputs.ReadTogether`), worked out only when
+    /// asked.
     let private readSlice
         (deps: FactBrowseDeps)
         (scope: ResolvedScope)
@@ -2035,7 +2144,7 @@ module FactBrowseHandler =
         (rowsOnly: bool)
         (leading: Result<int, string> option)
         (request: FactSliceQuery)
-        : Async<Result<FactSlice, string>> =
+        : Async<Result<FactSlice * Lazy<bool>, string>> =
         async {
             match declared deps request.TableId with
             | Error e -> return Error e
@@ -2048,15 +2157,7 @@ module FactBrowseHandler =
                     else
                         tableMetrics |> List.filter (fun m -> List.contains m request.Metrics)
 
-                let unsummable =
-                    if grain = FactPeriodGrain.Native || rowsOnly then
-                        None
-                    else
-                        metrics
-                        |> List.tryPick (fun m ->
-                            match summedOverTime deps table.Id grain m with
-                            | Error e -> Some e
-                            | Ok() -> None)
+                let unsummable = unsummable deps table.Id grain rowsOnly metrics
 
                 match request.Metrics |> List.tryFind (fun m -> not (List.contains m tableMetrics)) with
                 | Some missing -> return Error(sprintf "Table '%s' has no metric column '%s'." table.Id missing)
@@ -2103,7 +2204,6 @@ module FactBrowseHandler =
                             metrics
                             (fun () -> readSliceHeads deps scope queryOf metrics)
                             (fun held _ -> overCap held)
-                            (fun _ -> None)
 
                     match judged with
                     | Error e -> return Error e
@@ -2119,6 +2219,19 @@ module FactBrowseHandler =
                                         heads |> List.map (fun (h, policy) -> { h with Value = notSummed }, policy))
                             else
                                 judged
+
+                        let everyRow =
+                            lazy
+                                (let rows =
+                                    judged
+                                    |> List.map (fun (_, heads) ->
+                                        heads
+                                        |> Seq.map (fun (h, _) -> struct (h.Subject.Path, h.PeriodFrom, h.PeriodTo))
+                                        |> HashSet)
+
+                                 match rows with
+                                 | [] -> true
+                                 | first :: rest -> rest |> List.forall first.SetEquals)
 
                         let now = deps.Clock().ToUniversalTime()
 
@@ -2180,25 +2293,33 @@ module FactBrowseHandler =
                         | Error e -> return Error e
                         | Ok encoded ->
                             return
-                                Ok {
-                                    TableId = table.Id
-                                    Hierarchy = table.Hierarchy
-                                    Level = table.Level
-                                    Method = Fact.methodIdentity (tableMethod table)
-                                    PeriodFrom = request.PeriodFrom
-                                    PeriodTo = request.PeriodTo
-                                    SubjectPrefix = request.SubjectPrefix
-                                    Metrics = metrics |> List.map (sliceMetricOf deps)
-                                    Table = encoded
-                                    RunStamp = listingRow.RunStamp
-                                    CellCount = List.length cells
-                                    MaxCells = cap
-                                    RankCeiling = PopulationQuery.MaxTopK
-                                    WithheldCount = List.length withheld
-                                    Withheld = withheldCounts withheld
-                                }
+                                Ok(
+                                    {
+                                        TableId = table.Id
+                                        Hierarchy = table.Hierarchy
+                                        Level = table.Level
+                                        Method = Fact.methodIdentity (tableMethod table)
+                                        PeriodFrom = request.PeriodFrom
+                                        PeriodTo = request.PeriodTo
+                                        SubjectPrefix = request.SubjectPrefix
+                                        Metrics = metrics |> List.map (sliceMetricOf deps)
+                                        Table = encoded
+                                        RunStamp = listingRow.RunStamp
+                                        CellCount = List.length cells
+                                        MaxCells = cap
+                                        RankCeiling = PopulationQuery.MaxTopK
+                                        WithheldCount = List.length withheld
+                                        Withheld = withheldCounts withheld
+                                    },
+                                    everyRow
+                                )
         }
 
+    /// A slice read's slice, without what `ReadTogether` asks of it.
+    let private sliceAlone (read: Async<Result<FactSlice * Lazy<bool>, string>>) : Async<Result<FactSlice, string>> = async {
+        let! read = read
+        return read |> Result.map fst
+    }
 
     /// One view slice. See the `FactBrowseApi` header for the
     /// contract; what the handler decides is recorded here:
@@ -2257,6 +2378,7 @@ module FactBrowseHandler =
             false
             None
             request
+        |> sliceAlone
 
     /// The reads a view's evaluation makes on the server for `principal`
     /// (`FactViewInputs`): a table's shape from its declarations, and its
@@ -2286,38 +2408,29 @@ module FactBrowseHandler =
             else
                 None
 
+        let read (leading: Result<int, string> option) (read: FactViewTableRead) =
+            readSlice
+                deps
+                scope
+                principal
+                (overCap read.Slice.TableId)
+                ceiling
+                (fun metric -> List.contains metric read.Ranked)
+                read.Grain
+                read.RowsOnly
+                leading
+                read.Slice
+
         {
             Shape =
                 fun tableId ->
                     declared deps tableId
                     |> Result.map (fun table ->
                         FactTableDefinition.metrics table |> List.map (sliceMetricOf deps), snd (levelsOf deps table))
-            Read =
-                fun read ->
-                    readSlice
-                        deps
-                        scope
-                        principal
-                        (overCap read.Slice.TableId)
-                        ceiling
-                        (fun metric -> List.contains metric read.Ranked)
-                        read.Grain
-                        read.RowsOnly
-                        None
-                        read.Slice
-            ReadLeading =
-                fun read leading ->
-                    readSlice
-                        deps
-                        scope
-                        principal
-                        (overCap read.Slice.TableId)
-                        ceiling
-                        (fun metric -> List.contains metric read.Ranked)
-                        read.Grain
-                        read.RowsOnly
-                        (Some leading)
-                        read.Slice
+            Read = read None >> sliceAlone
+            ReadLeading = fun table leading -> read (Some leading) table |> sliceAlone
+            ReadTogether = fun table leading -> read leading table
+            Unsummable = fun read -> unsummable deps read.Slice.TableId read.Grain read.RowsOnly read.Slice.Metrics
             Metric = fun metric -> deps.Registry |> Option.bind (fun r -> r.TryGetMetric metric)
         }
 
@@ -2326,49 +2439,107 @@ module FactBrowseHandler =
     let internal viewInputs (deps: FactBrowseDeps) (scope: ResolvedScope) (principal: string) : FactViewInputs =
         viewInputsWithin MaxViewInputCells deps scope principal
 
-    /// One series. A table-sourced request is the table read above, unchanged.
-    /// A view-sourced one (`FactSeriesQuery.View`) is resolved by the
-    /// deployment's registered views (`FactBrowseDeps.Views`), every table read
-    /// for the same caller, so it passes the same gate at the same door: by the
-    /// view-input read (`viewInputs`) when the reader offers it
-    /// (`IFactViewInputSeriesReader`), otherwise by `querySlice`. With no views
-    /// registered it is refused by name.
-    ///
-    /// The grain (`FactSeriesQuery.Grain`) is checked first, for both: one not
-    /// offered, or a range off its bucket boundaries, is refused by name. A
-    /// coarser grain sums each table's heads into its buckets before a view
-    /// sees them, so only the view-input read answers it; a reader through the
-    /// browser slice, which carries the table's own periods, is refused it.
+    /// Where a series request is answered from.
+    [<RequireQualifiedAccess>]
+    type private SeriesSource =
+        /// The table's own metric columns, at the period grain.
+        | Table of grain: string
+        /// A registered view, its tables read by the view-input read.
+        | ViewInputs of IFactViewInputSeriesReader * FactSeriesViewSource
+        /// A registered view, its tables read through the browser slice.
+        | ViewSlices of IFactViewSeriesReader * FactSeriesViewSource
+
+    /// Where a request naming `grain`, the range and `view` is answered from,
+    /// or its refusal. The grain is checked first: one not offered, or a range
+    /// off its bucket boundaries, is refused by name. A view is resolved by the
+    /// deployment's registered views (`FactBrowseDeps.Views`): by the
+    /// view-input read when the reader offers it (`IFactViewInputSeriesReader`),
+    /// otherwise by `querySlice`. With no views registered it is refused by
+    /// name. A coarser grain sums each table's heads into its buckets before a
+    /// view sees them, so only the view-input read answers it; a reader through
+    /// the browser slice, which carries the table's own periods, is refused it.
+    let private seriesSource
+        (deps: FactBrowseDeps)
+        (grain: string option)
+        (from: DateTime)
+        (until: DateTime)
+        (view: FactSeriesViewSource option)
+        : Result<SeriesSource, string> =
+        match FactPeriodGrain.check grain from until, view, deps.Views with
+        | Error refusal, _, _ -> Error refusal
+        | Ok grain, None, _ -> Ok(SeriesSource.Table grain)
+        | Ok _, Some source, None ->
+            Error(
+                sprintf
+                    "The series names view '%s', and this deployment registers no views for series to read."
+                    source.ViewId
+            )
+        | Ok _, Some source, Some(:? IFactViewInputSeriesReader as views) -> Ok(SeriesSource.ViewInputs(views, source))
+        | Ok grain, Some source, Some _ when grain <> FactPeriodGrain.Native ->
+            Error(
+                sprintf
+                    "The series reads view '%s' at the period grain '%s', and the registered view reader reads through the browser slice, which carries the table's own periods."
+                    source.ViewId
+                    grain
+            )
+        | Ok _, Some source, Some views -> Ok(SeriesSource.ViewSlices(views, source))
+
+    /// One series: a table-sourced request by the table read above, a
+    /// view-sourced one (`FactSeriesQuery.View`) by the registered views
+    /// (`seriesSource`), every table read for the same caller, so it passes the
+    /// same gate at the same door.
     let querySeries
         (deps: FactBrowseDeps)
         (scope: ResolvedScope)
         (principal: string)
         (request: FactSeriesQuery)
         : Async<Result<FactSeries, string>> =
-        match FactPeriodGrain.check request.Grain request.PeriodFrom request.PeriodTo, request.View, deps.Views with
-        | Error refusal, _, _ -> async.Return(Error refusal)
-        | Ok grain, None, _ -> tableSeries deps scope principal grain request
-        | Ok _, Some source, None ->
-            async.Return(
-                Error(
-                    sprintf
-                        "The series names view '%s', and this deployment registers no views for series to read."
-                        source.ViewId
-                )
-            )
-        | Ok _, Some source, Some(:? IFactViewInputSeriesReader as views) ->
+        match seriesSource deps request.Grain request.PeriodFrom request.PeriodTo request.View with
+        | Error refusal -> async.Return(Error refusal)
+        | Ok(SeriesSource.Table grain) -> tableSeries deps scope principal grain request
+        | Ok(SeriesSource.ViewInputs(views, source)) ->
             views.ReadSeriesFrom(viewInputs deps scope principal, deps.Clock(), request, source)
-        | Ok grain, Some source, Some _ when grain <> FactPeriodGrain.Native ->
-            async.Return(
-                Error(
-                    sprintf
-                        "The series reads view '%s' at the period grain '%s', and the registered view reader reads through the browser slice, which carries the table's own periods."
-                        source.ViewId
-                        grain
-                )
-            )
-        | Ok _, Some source, Some views ->
+        | Ok(SeriesSource.ViewSlices(views, source)) ->
             views.ReadSeries(querySlice deps scope principal, deps.Clock(), request, source)
+
+    /// Several columns of one table or one view in one read, each answered as
+    /// `querySeries` answers it alone. A reader through the browser slice has
+    /// no read of several columns, so it is asked for each in turn.
+    let querySeriesColumns
+        (deps: FactBrowseDeps)
+        (scope: ResolvedScope)
+        (principal: string)
+        (request: FactSeriesColumnsQuery)
+        : Async<Result<FactSeriesColumn list, string>> =
+        match
+            FactBrowseApi.seriesColumnsRefusal request.Metrics,
+            seriesSource deps request.Grain request.PeriodFrom request.PeriodTo request.View
+        with
+        | Some refusal, _
+        | None, Error refusal -> async.Return(Error refusal)
+        | None, Ok(SeriesSource.Table grain) -> tableColumns deps scope principal grain request
+        | None, Ok(SeriesSource.ViewInputs(views, source)) ->
+            views.ReadSeriesColumnsFrom(viewInputs deps scope principal, deps.Clock(), request, source)
+        | None, Ok(SeriesSource.ViewSlices(views, source)) -> async {
+            let readAt = deps.Clock()
+
+            let! columns =
+                request.Metrics
+                |> List.map (fun metric -> async {
+                    let! series =
+                        views.ReadSeries(
+                            querySlice deps scope principal,
+                            readAt,
+                            FactSeriesColumnsQuery.single metric request,
+                            source
+                        )
+
+                    return { Metric = metric; Series = series }
+                })
+                |> Async.Sequential
+
+            return Ok(List.ofArray columns)
+          }
 
     /// The API record over explicit dependencies, for one caller.
     let api (deps: FactBrowseDeps) (scope: ResolvedScope) (principal: string) : IFactBrowseApi = {
@@ -2380,6 +2551,7 @@ module FactBrowseHandler =
         QueryRows = queryRows deps scope principal
         GetFact = getFact deps scope principal
         QuerySeries = querySeries deps scope principal
+        QuerySeriesColumns = querySeriesColumns deps scope principal
         QuerySlice = querySlice deps scope principal
         QueryCoverage = queryCoverage deps scope principal
     }
@@ -2408,6 +2580,7 @@ module FactBrowseHandler =
             QueryRows = fun _ -> refusal ()
             GetFact = fun _ -> refusal ()
             QuerySeries = fun _ -> refusal ()
+            QuerySeriesColumns = fun _ -> refusal ()
             QuerySlice = fun _ -> refusal ()
             QueryCoverage = fun _ -> refusal ()
         }
