@@ -1857,11 +1857,15 @@ gate's taint packs run over both reads. PostgreSQL finds a fact's producers by a
 index over the stored rows themselves, so a row a bulk path wrote is found like any
 other, and one without a node sends the check to the whole index, which records it. An
 ancestry longer than 10,000 rows (facts and versions) is left to the whole index too,
-since a long walk is the slower read. One difference is known: a row altered outside the
-store, so that its content no longer gives its id, and without a node, makes the
-whole-index read raise and stop every check of its scope, where the ancestry read raises
-only for a check that reaches it. The indexes, the measurement and what a `VerifyOnly`
-deployment builds are on the
+since a long walk is the slower read. One difference is known. A stored fact that
+cannot be read as its own (altered outside the store so that it no longer reads or
+no longer gives its id, or still awaiting the id migration), and which has no node,
+makes the whole-index read raise. The ancestry read leaves it out unless it reaches
+it. A check that takes the whole index for another reason, such as an ancestry over
+the 10,000 rows, raises for that row as well. An altered value of a computed or
+imported fact, which its id does not cover, is believed by both reads while the
+altered text still reads as a fact. The indexes, the measurement and what a
+`VerifyOnly` deployment builds are on the
 [migration page](../migrations/1778-the-gate-reads-taint-ancestry.md).
 
 ### The gate judges facts the caller already holds (Phase 1125)

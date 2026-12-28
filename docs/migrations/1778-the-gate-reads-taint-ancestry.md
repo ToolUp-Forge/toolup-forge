@@ -75,11 +75,14 @@ So nodes may be deleted to have them recorded again, as
 index refuses is admitted through it. Both trust a node that is there. `<table>_taint` is the store's own: a node edited
 by hand is believed by either read.
 
-**One difference, for a row altered outside the store.** A stored fact whose content no longer gives its own id, and
-which has no node, makes the whole-index read raise, so it used to stop every check of its scope. The ancestry read raises
-for it only when it reaches it: a fact derived from what the altered row produced before is judged without it. The id
-covers a value only where the fact is asserted by a person, so an altered value of a computed or imported fact is believed
-by both reads. Neither read is a check of the table's integrity.
+**One difference, for a row that cannot be read as its own.** A stored fact that cannot be read as its own (altered
+outside the store so that it no longer reads or no longer gives its id, or still awaiting the id migration), and which has
+no node, makes the whole-index read raise, so it used to stop every check of its scope. The ancestry read leaves it out
+unless it reaches it, so a fact derived from what an altered row produced before is judged without it. A check that reaches
+the row raises, and so does one that falls back to the whole index for another reason, such as an ancestry over the bound
+below. The id covers a value only where the fact is asserted by a person, so an altered value of a computed or imported
+fact is believed by both reads while the altered text still reads as a fact. Neither read is a check of the table's
+integrity.
 
 ## What it costs and saves
 
