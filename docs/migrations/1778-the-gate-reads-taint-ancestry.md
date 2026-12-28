@@ -75,7 +75,7 @@ grant the application's role `SELECT, INSERT, DELETE` on the two new tables:
 CREATE TABLE IF NOT EXISTS toolup_facts_taint_edge (
     scope text NOT NULL, fact_id text NOT NULL, produces boolean NOT NULL, key bytea NOT NULL, named text NULL,
     PRIMARY KEY (scope, fact_id, produces, key));
-CREATE INDEX IF NOT EXISTS toolup_facts_taint_edge_producer_idx
+CREATE INDEX IF NOT EXISTS toolup_facts_taint_prod_idx
     ON toolup_facts_taint_edge (scope, key, fact_id) WHERE produces;
 CREATE TABLE IF NOT EXISTS toolup_facts_taint_scope (scope text NOT NULL PRIMARY KEY);
 ALTER TABLE toolup_facts ADD COLUMN IF NOT EXISTS taint_indexed boolean NULL, ALTER COLUMN taint_indexed SET DEFAULT false;
@@ -88,4 +88,5 @@ column without it, because rows from a writer that does not know the column woul
 ## Rolling back, and running two releases at once
 
 An earlier release ignores all of it. The rows it writes read `false`, and the next whole-index read by this release
-fills their edges. Dropping the two tables, the column and its index returns the schema to what it was.
+fills their edges. To remove the relations, stop every host on this release first: a running one found them at its first
+use and writes to them. Then drop the two tables, the column and its index.

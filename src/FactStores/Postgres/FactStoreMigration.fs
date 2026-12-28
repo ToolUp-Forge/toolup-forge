@@ -1278,6 +1278,20 @@ module FactStoreMigration =
             return { Scopes = List.ofSeq results }
         }
 
+    // Whether `table` exists, asked on an open connection inside `tx`.
+    let private tableExistsOn
+        (target: PostgresFactStore)
+        (table: string)
+        (conn: NpgsqlConnection)
+        (tx: NpgsqlTransaction)
+        : Async<bool> =
+        async {
+            use probe = command target Sql.tableRegclass conn tx
+            add probe "table" NpgsqlDbType.Text table
+            let! found = probe.ExecuteScalarAsync() |> Async.AwaitTask
+            return not (isNull found || found = box DBNull.Value)
+        }
+
     // The scope's disclosure-taint nodes on an open connection, inside `tx`;
     // `None` when the store's schema has no taint table.
     let private readTaintNodesOn
@@ -1289,12 +1303,7 @@ module FactStoreMigration =
         async {
             let table = target.Options.Table
 
-            let! present = async {
-                use probe = command target Sql.tableRegclass conn tx
-                add probe "table" NpgsqlDbType.Text (table + "_taint")
-                let! found = probe.ExecuteScalarAsync() |> Async.AwaitTask
-                return not (isNull found || found = box DBNull.Value)
-            }
+            let! present = tableExistsOn target (table + "_taint") conn tx
 
             if not present then
                 return None
@@ -1352,7 +1361,9 @@ module FactStoreMigration =
     // Move the scope's disclosure-taint nodes with its rows, inside the
     // re-key's transaction: drop every node no longer held under its id and
     // write every node that moved or whose inputs did. A schema with no taint
-    // table has nothing to move.
+    // table has nothing to move. The edges are not moved: the scope's mark
+    // goes in the same transaction, so none of them is walked again and the
+    // next whole-index read records them from the moved nodes.
     let private moveTaintNodes
         (target: PostgresFactStore)
         (scope: string)
@@ -1396,6 +1407,14 @@ module FactStoreMigration =
                          |> Array.map (fun (_, node) -> JsonSerializer.Serialize(node, jsonOptions)))
 
                     let! _ = exec write
+                    ()
+
+                let! marks = tableExistsOn target (table + "_taint_scope") conn tx
+
+                if marks then
+                    use unmark = command target (Sql.unmarkTaintScope table) conn tx
+                    add unmark "scope" NpgsqlDbType.Text scope
+                    let! _ = exec unmark
                     ()
         }
 

@@ -1834,13 +1834,28 @@ How each store keeps it, read through `IDisclosureTaintIndexSource`:
 | Store | Kept as | A check reads | Rebuild |
 |---|---|---|---|
 | `BlobFactStore` | one blob per scope, `_disclosuretaint/index.json`, written under its ETag where the storage offers one | the `_facts/` listing and the index blob; a listed fact the index lacks is read and recorded, a node of a fact no longer listed dropped | a scope with no index blob: built from its facts once, written, counted (`TaintIndexRebuilds`) and logged |
-| `PostgresFactStore` | the `<table>_taint` table, one row per fact, inserted in the fact's own transaction | the facts with no node (an anti-join, empty once current), then the scope's nodes | stored facts with no node (every fact on the first read after the upgrade, or rows a bulk path wrote) recorded in one transaction, logged through `Trace` |
+| `PostgresFactStore` | the `<table>_taint` table, one row per fact, inserted in the fact's own transaction, and its edges in `<table>_taint_edge` | the ancestry of what it judges (below); where that cannot be answered, the facts with no node (an anti-join, empty once current), then the scope's nodes | stored facts with no node (every fact on the first read after the upgrade, or rows a bulk path wrote) recorded in one transaction, logged through `Trace` |
 
 A schema provisioned without `<table>_taint` (`VerifyOnly`) and any store that
 does not offer the index are listed per check, as before. The contract pack
 holds every store that offers it to one law: **after any write, the index it
 answers equals `DisclosureTaintIndex.ofFacts` over its whole listing**,
 superseded facts included.
+
+**A check reads only the ancestry of what it judges, where the store can answer
+it.** A walk from a fact reaches the facts it was derived from and nothing else,
+so the rest of the index decides nothing. A store may offer
+`IDisclosureTaintAncestrySource` beside the index: asked for the facts a check
+judges, it answers their nodes and everything upstream of them, or `None` when it
+cannot say that the answer is complete. The gate then reads the whole index. A
+store never answers in part, because a missing producer would read as a fact
+derived from nothing, and be disclosed. `PostgresFactStore` offers it, and
+`DelegatedFactStore` offers what the store beneath it answers; `BlobFactStore`
+does not, since its index is one blob. The contract's first law is that **for any
+set of ids, the walk over the ancestry is the walk over the whole index**, and the
+gate's taint packs run over both reads. How PostgreSQL records it, and what a
+`VerifyOnly` deployment provisions, is on the
+[migration page](../migrations/1778-the-gate-reads-taint-ancestry.md).
 
 ### The gate judges facts the caller already holds (Phase 1125)
 
@@ -1860,7 +1875,7 @@ facets, the same `FactDisclosureDenied` / `Declassified` / `Accessed` rows —
 with each id resolved from the held facts instead of the store. An id with no
 held fact is denied `unknown-fact`, exactly as the id form denies an id the
 scope does not hold, so a door whose read found nothing hands the id with
-nothing beside it. Under a taint configuration the scope's taint index is
+nothing beside it. Under a taint configuration the taint index is
 read as the id form reads it; the held form saves the per-id reads and
 nothing else.
 

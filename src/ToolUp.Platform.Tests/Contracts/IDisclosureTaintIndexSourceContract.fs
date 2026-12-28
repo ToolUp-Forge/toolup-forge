@@ -8,6 +8,7 @@ open Expecto
 open Fuaran.Facts
 open ToolUp.Facts
 open ToolUp.Platform
+open ToolUp.Platform.VectorKnowledgeTypes
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Infra.Metrics
 open ToolUp.Platform.Tests.KernelFixtures
@@ -29,7 +30,8 @@ open ToolUp.Platform.Tests.KernelFixtures
 // A store that offers `IDisclosureTaintAncestrySource` too binds
 // `ancestryTests`. Its first law is the one the disclosure gate rests on: for
 // any set of ids, the walk over the ancestry answers what the walk over the
-// whole index answers. The rest say what is in the answer: the ancestry of an
+// whole index answers. A gate over the store then decides as one that reads
+// the whole index. The rest say what is in the answer: the ancestry of an
 // input no stored fact carries, nothing for an id nobody holds, nothing of
 // another scope, and no more as unrelated facts are written.
 
@@ -121,7 +123,7 @@ let private walkConfig =
     let policy (policyRef: string) (mode: DisclosureMode) (party: string option) = {
         PolicyRef = policyRef
         Mode = mode
-        PermitSurfaces = []
+        PermitSurfaces = [ FactRetrieval ]
         ContributorScope = party
     }
 
@@ -192,6 +194,46 @@ let private isAncestryIn whole factIds inputs (ancestry: DisclosureTaintIndex) (
         (Set.difference needed (DisclosureTaintIndex.factIds ancestry))
         $"{label}: nothing upstream is missing"
 
+/// `inner` offering its whole index and no ancestry.
+type private WholeIndexStore(inner: IFactStore, source: IDisclosureTaintIndexSource) =
+    interface IFactStore with
+        member _.Assert(scope, draft) = inner.Assert(scope, draft)
+        member _.AssertBatch(scope, drafts) = inner.AssertBatch(scope, drafts)
+        member _.Get(scope, factId) = inner.Get(scope, factId)
+        member _.Query(scope, query) = inner.Query(scope, query)
+
+        member _.QueryWithCompetition(scope, query) =
+            inner.QueryWithCompetition(scope, query)
+
+        member _.QuerySupersessionChain(scope, factId) =
+            inner.QuerySupersessionChain(scope, factId)
+
+        member _.QueryPopulation(scope, query) = inner.QueryPopulation(scope, query)
+
+    interface IDisclosureTaintIndexSource with
+        member _.ReadTaintIndex scope = source.ReadTaintIndex scope
+
+/// What a gate over `store` decides of `ids`, each alone, together and as the
+/// inputs of a figure, at two surfaces, and every audit row it writes.
+let private decided (store: IFactStore) (scope: string) (ids: string list) = async {
+    let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+    let gate =
+        FactDisclosureGate.createWithTaint walkConfig store events :> IFactDisclosureGate
+
+    let resolved = TestScope.resolved scope
+    let verdicts = ResizeArray()
+
+    for surface in [ FactRetrieval; FactExport ] do
+        for asked in ids :: List.map List.singleton ids do
+            let! checked' = gate.Check(resolved, "reader", surface, asked)
+            let! figure = DerivedFigure.judgeAt gate resolved "reader" [ surface ] "aggregate" "1" asked
+            verdicts.Add(surface, checked', figure)
+
+    let! rows = events.ReadBySource(scope, FactEvents.SourceModule)
+    return List.ofSeq verdicts, rows |> List.map (fun e -> e.EventType, e.Payload) |> List.sort
+}
+
 /// The laws of `IDisclosureTaintAncestrySource`, for a harness whose source
 /// offers it.
 let ancestryTests (name: string) (harness: unit -> TaintIndexHarness) =
@@ -235,6 +277,23 @@ let ancestryTests (name: string) (harness: unit -> TaintIndexHarness) =
                     ids
                     (fun factId -> not (walkFrom whole factId).InheritedPolicyRefs.IsEmpty)
                     "something taints"
+        }
+
+        testCaseAsync "a gate decides, and audits, as one that reads the whole index"
+        <| async {
+            let h = harness ()
+            let! ids, _ = seeded h h.ScopeA (drawnDrafts 4)
+            let! narrow = decided h.Store h.ScopeA ids
+            let! whole = decided (WholeIndexStore(h.Store, h.Source)) h.ScopeA ids
+            Expect.equal narrow whole "every verdict, every figure and every audit row"
+
+            let verdicts, rows = whole
+            Expect.isNonEmpty rows "some of them audited"
+
+            Expect.exists
+                verdicts
+                (fun (_, checked', _) -> checked' |> Map.exists (fun _ v -> v = FactNotDisclosable "licensed"))
+                "some of them denied for what they inherit"
         }
 
         testCaseAsync "a fact named as an input is upstream, and so is what it was derived from"
