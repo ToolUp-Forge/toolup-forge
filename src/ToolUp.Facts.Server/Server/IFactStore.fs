@@ -535,6 +535,64 @@ type IFactBucketClassRead =
         scope: ResolvedScope * query: FactQuery * metrics: MetricRef list * grouping: FactBucketGrouping ->
             Async<FactBucketClassGroup list option>
 
+/// The members of a population no store has recorded, while they are judged.
+type internal JudgedMembers = {
+    ScopeId: string
+    /// Each member, by id.
+    Facts: Map<string, Fact>
+    /// The disclosure-taint nodes a quote of them would have added.
+    Nodes: DisclosureTaintDelta
+}
+
+/// The population a judgement running here is over: its members resolve to
+/// that judgement as though they had been quoted, and to nothing else.
+module internal PopulationUnderJudgement =
+
+    // Carried by the judgement's own async work. The cell is emptied when the
+    // judgement ends, so work it started and did not wait for resolves no
+    // member afterwards.
+    let private judging = Threading.AsyncLocal<JudgedMembers option ref option>()
+
+    let private membersIn (scope: ResolvedScope) (running: JudgedMembers option ref option) : JudgedMembers option =
+        running
+        |> Option.bind _.Value
+        |> Option.filter (fun members -> members.ScopeId = scope.ScopeId)
+
+    /// `judgement`, with `members` resolvable while it runs.
+    let during (members: JudgedMembers) (judgement: Async<'T>) : Async<'T> = async {
+        let outer = judging.Value
+        let running = ref (Some members)
+        judging.Value <- Some running
+
+        try
+            return! judgement
+        finally
+            running.Value <- None
+            judging.Value <- outer
+    }
+
+    /// The member of the population judged here with this id.
+    let fact (scope: ResolvedScope) (factId: string) : Fact option =
+        judging.Value
+        |> membersIn scope
+        |> Option.bind (fun members -> members.Facts.TryFind factId)
+
+    /// A read of the disclosure-taint index, given a node for each member of
+    /// the population judged here. The population is bound by this call, not
+    /// after the read: the read's completion may carry nothing of the caller's
+    /// context, and what the judgement does next is still over that population.
+    let indexed (scope: ResolvedScope) : Async<DisclosureTaintIndex> -> Async<DisclosureTaintIndex> =
+        let running = judging.Value
+
+        match membersIn scope running with
+        | None -> id
+        | Some members ->
+            fun read -> async {
+                let! index = read
+                judging.Value <- running
+                return DisclosureTaintIndex.apply members.Nodes index
+            }
+
 /// A population read to be judged rather than shown.
 type internal PopulationToJudge = {
     /// What `IFactStore.QueryPopulation` answers for the same query.
@@ -550,8 +608,15 @@ type internal PopulationToJudge = {
 /// The population read a disclosure check makes. A store whose
 /// `QueryPopulation` records the members it answers with offers it, so that
 /// judging a population leaves the store as it was; a decorator forwards it to
-/// the store it decorates. A gate that resolves ids in some store other than
-/// the one read finds no fact for a member nothing has quoted, and withholds it.
+/// the store it decorates.
+///
+/// What an unquoted member is, and what it was derived from, reach the
+/// platform's gate whatever store that gate was built over, except that asked
+/// by id it resolves the member in its own store: one other than the store read
+/// finds no fact and withholds. A gate of a host's own learns of the member from
+/// the store read, by id (`Get`) and in its taint index
+/// (`IDisclosureTaintIndexSource`). One that establishes inheritance any other
+/// way, from a listing or from a second store, does not find the member there.
 type internal IFactPopulationCheckRead =
     /// `query`'s answer with nothing written for it, or the `Error`
     /// `QueryPopulation` would give.
@@ -562,10 +627,14 @@ type internal IFactPopulationCheckRead =
 module internal FactPopulationCheckRead =
 
     /// `store`'s own read where it offers one; its `QueryPopulation` where it
-    /// does not, which writes nothing in a store that records nothing.
+    /// does not, which writes nothing in a store that records nothing. A store
+    /// offering the read and no taint index is asked `QueryPopulation` too: a
+    /// gate rebuilds the index of such a store from a listing, which holds only
+    /// what was quoted, so the members have to be.
     let over (store: IFactStore) (scope: ResolvedScope) (query: PopulationQuery) =
         match store with
-        | :? IFactPopulationCheckRead as reads -> reads.ReadToJudge(scope, query)
+        | :? IFactPopulationCheckRead as reads when (store :? IDisclosureTaintIndexSource) ->
+            reads.ReadToJudge(scope, query)
         | _ -> async {
             let! answered = store.QueryPopulation(scope, query)
             return answered |> Result.map (fun result -> { Result = result; Judging = id })
@@ -675,18 +744,20 @@ module internal FactStoreDecorator =
     /// The decorator `decorator` over `inner`, offering exactly those of the
     /// passed-through reads that `inner` offers. `decorator` is a public class
     /// whose constructor takes the store it decorates first and then
-    /// `arguments`. Where the runtime cannot generate code the decorator is
-    /// built as it is declared, and its callers read the slower way.
-    let build (decorator: Type) (inner: IFactStore) (arguments: obj list) : IFactStore =
+    /// `arguments`; `declared` calls that constructor, so the class and its
+    /// constructor are kept by a trimmed build. Where the runtime cannot
+    /// generate code the decorator is built as it is declared, and its callers
+    /// read the slower way.
+    let build (decorator: Type) (declared: unit -> IFactStore) (inner: IFactStore) (arguments: obj list) : IFactStore =
         let offered = passedThrough |> List.filter _.IsInstanceOfType(inner)
 
-        let built =
-            if
-                List.isEmpty offered
-                || not Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported
-            then
-                decorator
-            else
+        if
+            List.isEmpty offered
+            || not Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported
+        then
+            declared ()
+        else
+            let built =
                 lock derivedTypes (fun () ->
                     match derivedTypes.TryGetValue((decorator, offered)) with
                     | true, known -> known
@@ -695,7 +766,17 @@ module internal FactStoreDecorator =
                         derivedTypes[(decorator, offered)] <- derived
                         derived)
 
-        Activator.CreateInstance(built, Array.ofList (box inner :: arguments)) :?> IFactStore
+            Activator.CreateInstance(
+                built,
+                BindingFlags.CreateInstance
+                ||| BindingFlags.Public
+                ||| BindingFlags.Instance
+                ||| BindingFlags.DoNotWrapExceptions,
+                null,
+                Array.ofList (box inner :: arguments),
+                null
+            )
+            :?> IFactStore
 
 /// A fact-store `Error` raised by a caller whose own signature has no
 /// failure channel to carry it in. Raised, never swallowed: a fault the

@@ -2953,6 +2953,22 @@ let private judgePopulation
         query
     |> Async.RunSynchronously
 
+/// The same read as the browse makes it: the gate's held form, over the facts
+/// the read handed back.
+let private judgeHeldPopulation
+    (gate: IFactDisclosureGate)
+    (store: IFactStore)
+    (scope: ResolvedScope)
+    (query: PopulationQuery)
+    =
+    JudgedPopulation.read
+        store
+        (fun facts ->
+            (FactDisclosureGate.held gate).CheckHeld(scope, "reader", FactBrowse, facts |> List.map _.FactId, facts))
+        scope
+        query
+    |> Async.RunSynchronously
+
 let private revenueTop (k: int) : PopulationQuery = {
     PopulationQuery.create (MetricRef "revenue") "products" with
         TopK = k
@@ -3031,6 +3047,69 @@ let private recordedQuotes (w: Delegated.World) =
     w.Storage.List(w.Scope.ScopeId, "_delegate-tables/quotes/")
     |> Async.RunSynchronously
     |> List.length
+
+let private licensedSource = "sha256:" + String('a', 64)
+
+/// An unquoted world whose runs name an input a `Restricted` fact produced, so
+/// each of its ten members inherits that restriction.
+let private inheritingWorld (history: ToolUp.Platform.Grounding.FactTableHistoryMode) =
+    let w, run = unquotedWorld history [ licensedSource ]
+
+    Delegated.assertedIn w.Inner w.Scope {
+        Delegated.visitsDraft "north" 1m with
+            Value = Series(HostKey licensedSource, None)
+            Disclosure = Restricted "licensed"
+    }
+    |> ignore
+
+    w, run
+
+let private everyMemberInherits = WholePopulation [ "licensed", 10 ]
+
+let private judgementOf outcome =
+    (Expect.wantOk (reportOf outcome) "the population is answered").Judgement
+
+let private bothForms = [ "the id form", judgePopulation; "the held form", judgeHeldPopulation ]
+
+let private noServices () =
+    Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(
+        Microsoft.Extensions.DependencyInjection.ServiceCollection()
+    )
+
+let private coverageOptions =
+    CoverageNarrative.CoverageNarrativeOptions.everyScope "coverage-reader"
+
+let private quietLogger =
+    ToolUp.Platform.Config.ConsoleLogger.ConsoleLogger() :> ILogger
+
+/// `inner`, keeping a taint index whose read completes on a thread that
+/// carries nothing of its caller's execution context, as a reply from a store's
+/// own thread does.
+type private DetachedIndexStore(inner: IFactStore) =
+    interface IFactStore with
+        member _.Assert(scope, draft) = inner.Assert(scope, draft)
+        member _.AssertBatch(scope, drafts) = inner.AssertBatch(scope, drafts)
+        member _.Get(scope, factId) = inner.Get(scope, factId)
+        member _.Query(scope, query) = inner.Query(scope, query)
+
+        member _.QueryWithCompetition(scope, query) =
+            inner.QueryWithCompetition(scope, query)
+
+        member _.QuerySupersessionChain(scope, factId) =
+            inner.QuerySupersessionChain(scope, factId)
+
+        member _.QueryPopulation(scope, query) = inner.QueryPopulation(scope, query)
+
+    interface IDisclosureTaintIndexSource with
+        member _.ReadTaintIndex scope =
+            Async.FromContinuations(fun (reply, _, _) ->
+                let answer () =
+                    (inner :?> IDisclosureTaintIndexSource).ReadTaintIndex scope
+                    |> Async.RunSynchronously
+                    |> reply
+
+                use _ = Threading.ExecutionContext.SuppressFlow()
+                Threading.Thread(answer).Start())
 
 let private populationCheckTests =
     let replace = ToolUp.Platform.Grounding.FactTableHistoryMode.Replace
@@ -3136,16 +3215,7 @@ let private populationCheckTests =
         }
 
         test "a member nothing has quoted inherits the restriction of what its run was derived from" {
-            let source = "sha256:" + String('a', 64)
-            let w, run = unquotedWorld replace [ source ]
-
-            Delegated.assertedIn w.Inner w.Scope {
-                Delegated.visitsDraft "north" 1m with
-                    Value = Series(HostKey source, None)
-                    Disclosure = Restricted "licensed"
-            }
-            |> ignore
-
+            let w, run = inheritingWorld replace
             run 0m |> ignore
             let gate = FactDisclosureGate.createWithTaint taintCfg w.Store w.Events
 
@@ -3238,19 +3308,9 @@ let private populationCheckTests =
             let w, run = unquotedWorld replace []
             run 0m |> ignore
 
-            use services =
-                Microsoft
-                    .Extensions
-                    .DependencyInjection
-                    .ServiceCollectionContainerBuilderExtensions
-                    .BuildServiceProvider(Microsoft.Extensions.DependencyInjection.ServiceCollection())
+            use services = noServices ()
 
-            let store =
-                CoverageNarrative.decorate
-                    w.Store
-                    services
-                    (CoverageNarrative.CoverageNarrativeOptions.everyScope "coverage-reader")
-                    (ToolUp.Platform.Config.ConsoleLogger.ConsoleLogger() :> ILogger)
+            let store = CoverageNarrative.decorate w.Store services coverageOptions quietLogger
 
             let gate = FactDisclosureGate.create store w.Events
             let outcome = reportOf (judgePopulation gate store w.Scope (revenueTop 3))
@@ -3261,6 +3321,160 @@ let private populationCheckTests =
                 (Expect.wantOk outcome "the population is answered").Judgement
                 (WholePopulation [])
                 "judged whole"
+        }
+
+        test
+            "an inherited restriction withholds every member in both forms of the gate, whatever store the read is made through" {
+            for form, judge in bothForms do
+                for name, wrap in
+                    [
+                        "the delegated store", (fun _ (store: IFactStore) -> store)
+                        "the coverage-narrative store as it is composed",
+                        (fun services store -> CoverageNarrative.decorate store services coverageOptions quietLogger)
+                        "the coverage-narrative store as a host constructs it",
+                        (fun services store ->
+                            new CoverageNarrative.CoverageNarrativeFactStore(
+                                store,
+                                services,
+                                coverageOptions,
+                                quietLogger,
+                                fun () -> DateTimeOffset.UtcNow
+                            ))
+                    ] do
+                    let w, run = inheritingWorld replace
+                    run 0m |> ignore
+                    use services = noServices ()
+                    let store = wrap (services :> IServiceProvider) w.Store
+                    let gate = FactDisclosureGate.createWithTaint taintCfg store w.Events
+
+                    Expect.equal
+                        (judgementOf (judge gate store w.Scope (revenueTop 3)))
+                        everyMemberInherits
+                        $"{form}, over {name}"
+        }
+
+        test "a gate built over the store beneath the delegated one withholds what a member inherits" {
+            let w, run = inheritingWorld replace
+            run 0m |> ignore
+            let gate = FactDisclosureGate.createWithTaint taintCfg w.Inner w.Events
+
+            Expect.equal
+                (judgementOf (judgeHeldPopulation gate w.Store w.Scope (revenueTop 3)))
+                everyMemberInherits
+                "the facts are handed to the gate, and so is what each was derived from"
+
+            Expect.equal
+                (judgementOf (judgePopulation gate w.Store w.Scope (revenueTop 3)))
+                (WholePopulation [ "licensed", 3; "unknown-fact", 7 ])
+                "asked by id it finds only what was quoted, and withholds the rest"
+        }
+
+        test "a store offering no taint index lists the members it is judged by" {
+            let w, run = unquotedWorld replace []
+            run 0m |> ignore
+            use services = noServices ()
+
+            let store =
+                new CoverageNarrative.CoverageNarrativeFactStore(
+                    w.Store,
+                    services,
+                    coverageOptions,
+                    quietLogger,
+                    fun () -> DateTimeOffset.UtcNow
+                )
+                :> IFactStore
+
+            let unlisted = ref None
+
+            JudgedPopulation.read
+                store
+                (fun facts -> async {
+                    let! listing =
+                        store.Query(
+                            w.Scope,
+                            {
+                                FactQuery.all with
+                                    IncludeSuperseded = true
+                            }
+                        )
+
+                    let listed = Expect.wantOk listing "the scope is listed" |> List.map _.FactId
+                    unlisted.Value <- Some(facts |> List.map _.FactId |> List.except listed)
+                    return Map.empty
+                })
+                w.Scope
+                (revenueTop 3)
+            |> Async.RunSynchronously
+            |> ignore
+
+            Expect.equal unlisted.Value (Some []) "a gate that rebuilds the index finds every member it judges"
+        }
+
+        test "a member's inheritance survives an index read that loses the caller's context" {
+            let w, run = inheritingWorld replace
+            run 0m |> ignore
+
+            let store =
+                DelegatedFactStore.create
+                    (DetachedIndexStore w.Inner)
+                    w.Storage
+                    (Expect.wantOk
+                        (DelegateFacts.resolve
+                            (Delegated.tablesFor replace DelegateFact.Destination)
+                            (Some Delegated.registry)
+                            [ "sku-sales" ])
+                        "the delegate resolves")
+                    (Some Delegated.registry)
+                    (fun () -> DateTime.UtcNow)
+
+            let gate = FactDisclosureGate.createWithTaint taintCfg store w.Events
+            let indexed = ref Set.empty
+
+            JudgedPopulation.read
+                store
+                (fun facts -> async {
+                    let! index = (store :> IDisclosureTaintIndexSource).ReadTaintIndex w.Scope
+                    let members = facts |> List.map _.FactId |> Set.ofList
+                    indexed.Value <- Set.intersect members (DisclosureTaintIndex.factIds index)
+                    return Map.empty
+                })
+                w.Scope
+                (revenueTop 3)
+            |> Async.RunSynchronously
+            |> ignore
+
+            Expect.equal (Set.count indexed.Value) 10 "the store's index holds each member judged"
+
+            for form, judge in bothForms do
+                Expect.equal (judgementOf (judge gate store w.Scope (revenueTop 3))) everyMemberInherits form
+        }
+
+        test "a population read as of an instant inherits as it does once it is quoted" {
+            let w, run =
+                inheritingWorld ToolUp.Platform.Grounding.FactTableHistoryMode.AppendByRun
+
+            let first = run 0m
+            let second = run 5m
+            let gate = FactDisclosureGate.createWithTaint taintCfg w.Store w.Events
+
+            let asOf (committed: ToolUp.Platform.Grounding.FactTableCommit) =
+                revenueTop 3
+                |> PopulationQuery.asOf (committed.Watermark.CommittedAt.AddTicks 1L)
+
+            let read committed =
+                bothForms
+                |> List.map (fun (form, judge) -> form, reportOf (judge gate w.Store w.Scope (asOf committed)))
+
+            for form, outcome in read second do
+                Expect.equal
+                    (Expect.wantOk outcome "the population is answered").Judgement
+                    everyMemberInherits
+                    $"the run that is current, in {form}"
+
+            let unquoted = read first
+            quoteAll w (asOf first)
+            Expect.equal (recordedQuotes w) 10 "every member of the past run is quoted"
+            Expect.equal (read first) unquoted "a run no longer current is judged as over its quotes"
         }
     ]
 

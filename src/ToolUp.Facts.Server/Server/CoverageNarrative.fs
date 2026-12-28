@@ -1142,9 +1142,8 @@ module CoverageNarrative =
         : IFactStore =
         let clock () = DateTimeOffset.UtcNow
 
-        FactStoreDecorator.build typeof<CoverageNarrativeFactStore> inner [
-            box services
-            box options
-            box logger
-            box clock
-        ]
+        FactStoreDecorator.build
+            typeof<CoverageNarrativeFactStore>
+            (fun () -> new CoverageNarrativeFactStore(inner, services, options, logger, clock))
+            inner
+            [ box services; box options; box logger; box clock ]

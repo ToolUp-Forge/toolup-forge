@@ -2383,16 +2383,6 @@ module internal DelegateBuckets =
             else
                 None
 
-/// The members of one population while they are judged: resolvable to that
-/// judgement as though they had been quoted, and to nothing else.
-type internal JudgedMembers = {
-    ScopeId: string
-    /// Each member, by id.
-    Facts: Map<string, Fact>
-    /// The disclosure-taint nodes a quote of them would have added.
-    Nodes: DisclosureTaintDelta
-}
-
 /// The `IFactStore` decorator a delegated metric is read through. A
 /// delegated metric's point and population reads are pushed down to
 /// its table and the rows returned are minted as ordinary facts; every
@@ -2443,16 +2433,6 @@ type DelegatedFactStore
     ) =
 
     let now () = clock().ToUniversalTime()
-
-    // The population a judgement running here is over, carried by the
-    // judgement's own async work. The cell is emptied when the judgement ends,
-    // so work it started and did not wait for resolves no member afterwards.
-    let judging = Threading.AsyncLocal<JudgedMembers option ref option>()
-
-    let judgedIn (scope: ResolvedScope) : JudgedMembers option =
-        judging.Value
-        |> Option.bind _.Value
-        |> Option.filter (fun members -> members.ScopeId = scope.ScopeId)
 
     // The inner store under the read's one scope. A fault the inner store
     // reports is raised here and answered as itself at the interface
@@ -3319,18 +3299,7 @@ type DelegatedFactStore
 
                         Ok {
                             Result = result
-                            Judging =
-                                fun judgement -> async {
-                                    let outer = judging.Value
-                                    let running = ref (Some members)
-                                    judging.Value <- Some running
-
-                                    try
-                                        return! judgement
-                                    finally
-                                        running.Value <- None
-                                        judging.Value <- outer
-                                }
+                            Judging = PopulationUnderJudgement.during members
                         }
         }
 
@@ -3346,7 +3315,7 @@ type DelegatedFactStore
     }
 
     let get (scope: ResolvedScope) (factId: string) : Async<Fact option> = async {
-        match judgedIn scope |> Option.bind (fun members -> members.Facts.TryFind factId) with
+        match PopulationUnderJudgement.fact scope factId with
         | Some judged -> return Some judged
         | None ->
             match! innerGet scope factId with
@@ -3592,8 +3561,8 @@ type DelegatedFactStore
     // as they would be had the read quoted them, so a member inherits what its
     // evidence carries whether or not anything has quoted it.
     interface IDisclosureTaintIndexSource with
-        member _.ReadTaintIndex(scope: ResolvedScope) = async {
-            let! index =
+        member _.ReadTaintIndex(scope: ResolvedScope) =
+            let read =
                 match inner with
                 | :? IDisclosureTaintIndexSource as source -> source.ReadTaintIndex scope
                 | _ -> async {
@@ -3606,11 +3575,7 @@ type DelegatedFactStore
                     return DisclosureTaintIndex.ofFacts all
                   }
 
-            return
-                match judgedIn scope with
-                | Some members -> DisclosureTaintIndex.apply members.Nodes index
-                | None -> index
-        }
+            PopulationUnderJudgement.indexed scope read
 
     interface IFactPopulationCheckRead with
         member _.ReadToJudge(scope: ResolvedScope, q: PopulationQuery) = async {

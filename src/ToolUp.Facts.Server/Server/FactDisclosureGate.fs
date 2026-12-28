@@ -997,7 +997,7 @@ type FactDisclosureGate
     // The scope's disclosure-taint index: read from a store that keeps one,
     // otherwise rebuilt from the scope's listing (the cost of a store that
     // does not offer the index).
-    let taintIndexIn (scope: ResolvedScope) () : Async<DisclosureTaintIndex> =
+    let storedIndexIn (scope: ResolvedScope) : Async<DisclosureTaintIndex> =
         match store with
         | :? IDisclosureTaintIndexSource as source -> source.ReadTaintIndex scope
         | _ -> async {
@@ -1013,6 +1013,15 @@ type FactDisclosureGate
 
             return DisclosureTaintIndex.ofFacts all
           }
+
+    // The index a check walks: the stored one, and a node for each member of a
+    // population being judged, whatever store this gate reads. A gate handed
+    // its facts asks the store for nothing else, and would judge a member
+    // missing from the index as though it were derived from nothing. The
+    // members are bound as the gate is asked, before any read of its own.
+    let taintIndexIn (scope: ResolvedScope) : unit -> Async<DisclosureTaintIndex> =
+        let withJudged = PopulationUnderJudgement.indexed scope
+        fun () -> withJudged (storedIndexIn scope)
 
     let scopeTeamOf (scope: ResolvedScope) : string option option =
         Some(scope.Storage |> Option.bind StorageScope.tryTeamId |> Option.map TeamId.value)
