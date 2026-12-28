@@ -551,6 +551,26 @@ let private failureTests =
             Expect.equal (commitDay c 3).Watermark.Sequence 3L "landed"
             Expect.exists warnings.All (_.Contains("scheduler down")) "and the throw is logged"
         }
+
+        test "a store that throws at the ask never reaches the commit" {
+            let storage =
+                WriteRefusingBlobStorage(
+                    InMemoryBlobStorage(),
+                    fun name ->
+                        if name = DelegateCompactionRequest.Name then
+                            failwith "storage down"
+
+                        false
+                )
+                :> IBlobStorage
+
+            let warnings = Warnings()
+            let c = compose storage (Some(QueuedScheduler())) warnings afterCommit
+
+            Expect.equal (commitDay c 1).Watermark.Sequence 1L "landed"
+            Expect.exists warnings.All (_.Contains("storage down")) "and the throw is logged"
+            Expect.hasLength (series storage c.Scope 1 1) 1 "the day reads"
+        }
     ]
 
 // ─── 3. On a cadence ─────────────────────────────────────────────────
