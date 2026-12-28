@@ -10,6 +10,7 @@ open ToolUp.Platform.VectorKnowledgeTypes
 open Fuaran.Facts
 open ToolUp.Facts
 open ToolUp.Platform.Tests.KernelFixtures
+open ToolUp.Platform.Tests.Contracts
 open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Infra.Metrics
@@ -296,6 +297,67 @@ let resolverVocabularyTests =
 
 // ── The real gate over the real store (562.C/D + audit) ───────────
 
+/// `inner`, its taint index read as `reading` makes it.
+type private IndexReadStore(inner: IFactStore, reading: Async<DisclosureTaintIndex> -> Async<DisclosureTaintIndex>) =
+    interface IFactStore with
+        member _.Assert(scope, draft) = inner.Assert(scope, draft)
+        member _.AssertBatch(scope, drafts) = inner.AssertBatch(scope, drafts)
+        member _.Get(scope, factId) = inner.Get(scope, factId)
+        member _.Query(scope, query) = inner.Query(scope, query)
+
+        member _.QueryWithCompetition(scope, query) =
+            inner.QueryWithCompetition(scope, query)
+
+        member _.QuerySupersessionChain(scope, factId) =
+            inner.QuerySupersessionChain(scope, factId)
+
+        member _.QueryPopulation(scope, query) = inner.QueryPopulation(scope, query)
+
+    interface IDisclosureTaintIndexSource with
+        member _.ReadTaintIndex scope =
+            reading ((inner :?> IDisclosureTaintIndexSource).ReadTaintIndex scope)
+
+/// `inner`, offering the taint ancestry too, over its index read as `reading`
+/// makes it: the reference the gate's narrower read is judged by.
+type private AncestryReadStore(inner: IFactStore, reading: Async<DisclosureTaintIndex> -> Async<DisclosureTaintIndex>) =
+    inherit IndexReadStore(inner, reading)
+
+    let gate = obj ()
+    let mutable nodesRead = 0
+    let mutable ancestryReads = 0
+
+    /// The nodes every ancestry read has answered with.
+    member _.NodesRead = lock gate (fun () -> nodesRead)
+
+    member _.AncestryReads = lock gate (fun () -> ancestryReads)
+
+    interface IDisclosureTaintAncestrySource with
+        member _.ReadTaintAncestry(scope, factIds, inputs) = async {
+            let! index = reading ((inner :?> IDisclosureTaintIndexSource).ReadTaintIndex scope)
+            let ancestry = DisclosureTaintIndex.ancestry factIds inputs index
+
+            lock gate (fun () ->
+                nodesRead <- nodesRead + ancestry.Nodes.Count
+                ancestryReads <- ancestryReads + 1)
+
+            return Some ancestry
+        }
+
+/// `inner`, offering the ancestry and answering it for nothing.
+type private UnansweredAncestryStore(inner: IFactStore) =
+    inherit IndexReadStore(inner, id)
+
+    interface IDisclosureTaintAncestrySource with
+        member _.ReadTaintAncestry(_, _, _) = async.Return None
+
+/// The two reads of the index a check can make, as the store that makes it
+/// read each way. The packs that decide a verdict or an audit row under a
+/// taint-walking policy run over both.
+let private bothReads: (string * (IFactStore -> IFactStore)) list = [
+    "over the whole index", id
+    "over the ancestry", (fun store -> AncestryReadStore(store, id))
+]
+
 let private newStore () =
     let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
     let store = BlobFactStore.create (InMemoryBlobStorage()) events
@@ -331,7 +393,7 @@ let private draftOf
         Disclosure = disclosure
     }
 
-let gateTests =
+let private gateTestsOver newStore =
     testList "Phase 562 FactDisclosureGate taint" [
 
         testCaseAsync
@@ -1907,6 +1969,39 @@ let private scopeLoadTests =
             // facts of the scope.
             Expect.isLessThanOrEqual blobs.Downloads 2 "the second check read the judged fact and the index"
         }
+
+        testCaseAsync "the taint nodes a check reads do not grow with the unrelated facts of the scope"
+        <| async {
+            let _, listed, events, scope, d = taintedScope ()
+            let counted = AncestryReadStore(listed, id)
+            let gate = FactDisclosureGate.createWithTaint taintCfg counted events
+
+            let nodesOfOneCheck () = async {
+                let before = counted.NodesRead
+                let! verdicts = gate.Check(TestScope.resolved scope, "user-1", FactExport, [ d.FactId ])
+
+                Expect.equal
+                    (verdicts.TryFind d.FactId)
+                    (Some(FactNotDisclosable "licensed"))
+                    "the inherited deny stands"
+
+                return counted.NodesRead - before
+            }
+
+            let! few = nodesOfOneCheck ()
+
+            for i in 1..20 do
+                assertFact
+                    counted
+                    scope
+                    (draftOf (sprintf "unrelated-%d" i) (HumanAsserted "a") (scalar (decimal i)) Surfaceable [])
+                |> ignore
+
+            let! many = nodesOfOneCheck ()
+            Expect.equal many few "twenty more unrelated facts, and the same nodes read"
+            Expect.equal few 2 "the judged fact's node and its producer's"
+            Expect.equal listed.IndexReads counted.AncestryReads "and the check made no whole-index read of its own"
+        }
     ]
 
 // ── A fact computed from named facts ──────────────────────────────
@@ -1944,7 +2039,7 @@ let private derivedCfg (routines: string list) =
 let private derivedMethod =
     Computed(PipelineAssertion.OperationId, "0.42.0", "pipeline-hash")
 
-let derivedFactTests =
+let private derivedFactTestsOver newStore =
     testList "a fact computed from named facts" [
 
         test "its label is the join of its inputs' labels, computed rather than inferred" {
@@ -2229,7 +2324,7 @@ let private reachTests =
         }
     ]
 
-let narrowingTests =
+let private narrowingTestsOver newStore =
     testList "a routine narrowed to versions of its operation" [
 
         test "a routine narrowed to one version clears a figure of that version and not one of another version" {
@@ -2444,7 +2539,8 @@ type private Differential = {
 /// One fixture released `releases` times as a forecast over `inputs` (metric,
 /// classification) and as the same figure stored as a `Computed` fact, each
 /// through its own gate and budget ledger over one store.
-let private differential
+let private differentialOver
+    (newStore: unit -> IFactStore * IEventStore)
     (config: DisclosureTaintConfig)
     (budgets: DeclassificationBudget list)
     (party: string)
@@ -2555,7 +2651,9 @@ let private idFormOf (gate: IFactDisclosureGate) : IFactDisclosureGate =
             gate.Check(scope, principal, surface, factIds)
     }
 
-let permittedInputTests =
+let private permittedInputTestsOver newStore =
+    let differential = differentialOver newStore
+
     testList "a figure over an input its surface permits" [
 
         testCaseAsync
@@ -3082,26 +3180,6 @@ let private coverageOptions =
 let private quietLogger =
     ToolUp.Platform.Config.ConsoleLogger.ConsoleLogger() :> ILogger
 
-/// `inner`, its taint index read as `reading` makes it.
-type private IndexReadStore(inner: IFactStore, reading: Async<DisclosureTaintIndex> -> Async<DisclosureTaintIndex>) =
-    interface IFactStore with
-        member _.Assert(scope, draft) = inner.Assert(scope, draft)
-        member _.AssertBatch(scope, drafts) = inner.AssertBatch(scope, drafts)
-        member _.Get(scope, factId) = inner.Get(scope, factId)
-        member _.Query(scope, query) = inner.Query(scope, query)
-
-        member _.QueryWithCompetition(scope, query) =
-            inner.QueryWithCompetition(scope, query)
-
-        member _.QuerySupersessionChain(scope, factId) =
-            inner.QuerySupersessionChain(scope, factId)
-
-        member _.QueryPopulation(scope, query) = inner.QueryPopulation(scope, query)
-
-    interface IDisclosureTaintIndexSource with
-        member _.ReadTaintIndex scope =
-            reading ((inner :?> IDisclosureTaintIndexSource).ReadTaintIndex scope)
-
 /// `read`, completing on a thread that carries nothing of its caller's
 /// execution context, as a reply from a store's own thread does.
 let private detached (read: Async<DisclosureTaintIndex>) : Async<DisclosureTaintIndex> =
@@ -3119,23 +3197,43 @@ let private versionless (read: Async<DisclosureTaintIndex>) : Async<DisclosureTa
     }
 }
 
-/// `w`'s delegated store, over its inner store with the index read as `reading`
-/// makes it.
-let private delegatedReading reading (w: Delegated.World) =
+/// A delegated store like `w`'s, over `inner`.
+let private delegatedOver history (inner: IFactStore) (w: Delegated.World) =
     DelegatedFactStore.create
-        (IndexReadStore(w.Inner, reading))
+        inner
         w.Storage
         (Expect.wantOk
-            (DelegateFacts.resolve
-                (Delegated.tablesFor ToolUp.Platform.Grounding.FactTableHistoryMode.Replace DelegateFact.Destination)
-                (Some Delegated.registry)
-                [ "sku-sales" ])
+            (DelegateFacts.resolve (Delegated.tablesFor history DelegateFact.Destination) (Some Delegated.registry) [
+                "sku-sales"
+            ])
             "the delegate resolves")
         (Some Delegated.registry)
         (fun () -> DateTime.UtcNow)
 
-let private populationCheckTests =
+let private populationCheckTests (reads: IFactStore -> IFactStore) =
     let replace = ToolUp.Platform.Grounding.FactTableHistoryMode.Replace
+
+    let read history (w: Delegated.World, run) =
+        let inner = reads w.Inner
+
+        {
+            w with
+                Inner = inner
+                Store = delegatedOver history inner w
+        },
+        run
+
+    let unquotedWorld history inputs =
+        read history (unquotedWorld history inputs)
+
+    let inheritingWorld history = read history (inheritingWorld history)
+
+    // `w`'s delegated store, over its inner store with the index read as
+    // `reading` makes it.
+    let delegatedReading reading (w: Delegated.World) =
+        match w.Inner with
+        | :? IDisclosureTaintAncestrySource -> delegatedOver replace (AncestryReadStore(w.Inner, reading)) w
+        | _ -> delegatedOver replace (IndexReadStore(w.Inner, reading)) w
 
     testList "a population check writes nothing" [
 
@@ -3258,6 +3356,20 @@ let private populationCheckTests =
                 (reportOf (judgePopulation gate w.Store w.Scope (revenueTop 3)))
                 outcome
                 "as over a quoted population"
+        }
+
+        test "a population none of whose members is quoted inherits what its run was derived from" {
+            let w, run = inheritingWorld replace
+            run 0m |> ignore
+            let gate = FactDisclosureGate.createWithTaint taintCfg w.Store w.Events
+
+            // Withheld members refuse a value threshold; clean ones answer it.
+            for form, judge in bothForms do
+                Expect.isError
+                    (judge gate w.Store w.Scope (overHundred (revenueTop 3)))
+                    $"{form}: no stored fact carries the run's inputs, and each member is walked through them"
+
+            Expect.equal (recordedQuotes w) 0 "a refused threshold quotes nothing"
         }
 
         test "a past population is judged without recording a quote of each member" {
@@ -3536,20 +3648,135 @@ let private populationCheckTests =
         }
     ]
 
+// ── The two reads decide alike ─────────────────────────────────────
+
+/// The live configurations the comparison runs under: the taint vocabulary,
+/// and two contributing parties behind one routine only one of them accepts.
+let private liveConfigs = [
+    "one tainting policy", taintCfg
+    "two parties",
+    DisclosureTaintConfig.ofLists [
+        for party in [ "party-a"; "party-b" ] do
+            {
+                PolicyRef = party + "-licensed"
+                Mode = TaintPropagating
+                PermitSurfaces = [ FactRetrieval; FactExport ]
+                ContributorScope = Some party
+            }
+        plainPolicy "trade-figures" [ FactBrowse ]
+    ] [
+        {
+            OperationId = "aggregate-over-k"
+            Rationale = "the joint aggregate names no member"
+            AcceptingScopes = [ "party-a" ]
+            Versions = []
+        }
+    ]
+]
+
+let private twoReadsTests =
+    testList "a check over the ancestry decides as one over the whole index" [
+        for name, config in liveConfigs do
+            testCaseAsync $"{name}: the same verdicts and audit rows, in every form and at every surface"
+            <| async {
+                let counting = FactStoreTests.CountingBlobStorage(InMemoryBlobStorage())
+                let store = BlobFactStore.create counting (InMemoryEventStore.InMemoryEventStore())
+                let scope = "team-" + Guid.NewGuid().ToString("N")
+                let ids = equalityCorpus store scope
+
+                let over (reading: IFactStore) = async {
+                    let! verdicts, audit, _ =
+                        judged counting store scope ids (fun events ->
+                            FactDisclosureGate(reading, events, taint = config))
+
+                    let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+                    let gate =
+                        FactDisclosureGate(reading, events, taint = config) :> IFactDisclosureGate
+
+                    let! figure = releaseFigure gate (TestScope.resolved scope) ids[..2]
+                    let! alone = releaseFigure gate (TestScope.resolved scope) [ ids[2] ]
+                    let! figureRows = auditRows events scope
+                    return verdicts, List.sort audit, figure, alone, List.sort figureRows
+                }
+
+                let ancestry = AncestryReadStore(store, id)
+                let! whole = over store
+                let! narrow = over ancestry
+                let! unanswered = over (UnansweredAncestryStore store)
+
+                Expect.equal narrow whole "over the ancestry"
+                Expect.equal unanswered whole "over a store that cannot answer it, by the whole index"
+                Expect.isGreaterThan ancestry.AncestryReads 0 "the ancestry was what one of them read"
+
+                let verdicts, audit, _, _, figureRows = whole
+
+                let all =
+                    verdicts
+                    |> List.collect (fun (_, byId, byRows) -> Map.toList byId @ Map.toList byRows)
+                    |> List.map snd
+
+                Expect.contains all FactDisclosable "something discloses"
+                Expect.isTrue (all |> List.exists (fun v -> v <> FactDisclosable)) "something is denied"
+                Expect.isNonEmpty audit "and is audited"
+                Expect.isNonEmpty figureRows "as the figures are"
+            }
+    ]
+
+/// The ancestry laws over the reference, and over a delegated store on it.
+let private ancestryContractTests =
+    let bound (name: string) (compose: Delegated.World -> IFactStore) =
+        IDisclosureTaintIndexSourceContract.ancestryTests name (fun () ->
+            let store =
+                compose (Delegated.delegatedWorldWith ToolUp.Platform.Grounding.FactTableHistoryMode.Replace false)
+
+            {
+                Source = store :?> IDisclosureTaintIndexSource
+                Store = store
+                ScopeA = "team-" + Guid.NewGuid().ToString("N")
+                ScopeB = "team-" + Guid.NewGuid().ToString("N")
+                Rebuilds = None
+            })
+
+    testList "the taint ancestry" [
+        bound "the reference" (fun w -> AncestryReadStore(w.Inner, id))
+        bound "DelegatedFactStore" (fun w ->
+            delegatedOver ToolUp.Platform.Grounding.FactTableHistoryMode.Replace (AncestryReadStore(w.Inner, id)) w)
+
+        testCaseAsync "a delegated store over one that offers no ancestry answers none"
+        <| async {
+            let w =
+                Delegated.delegatedWorldWith ToolUp.Platform.Grounding.FactTableHistoryMode.Replace false
+
+            let! answer = (w.Store :?> IDisclosureTaintAncestrySource).ReadTaintAncestry(w.Scope, [], [])
+            Expect.isNone answer "so the gate reads the whole index"
+        }
+    ]
+
 let tests =
     testList "Phase 562 taint-propagating disclosure" [
-        populationCheckTests
-        permittedInputTests
+        for name, reads in bothReads do
+            let newStore () =
+                let store, events = newStore ()
+                reads store, events
+
+            testList name [
+                populationCheckTests reads
+                permittedInputTestsOver newStore
+                derivedFactTestsOver newStore
+                narrowingTestsOver newStore
+                gateTestsOver newStore
+            ]
+
+        twoReadsTests
+        ancestryContractTests
         reachTests
-        derivedFactTests
         indexLawTests
         stageTests
         derivedFigureStageTests
         scopeLoadTests
         pureWalkTests
-        narrowingTests
         resolverVocabularyTests
-        gateTests
         latticeLawTests
         fanOutTests
         inertEqualityTests

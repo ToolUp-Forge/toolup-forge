@@ -42,9 +42,10 @@ open ToolUp.Platform.Compose
 // `FactDisclosureGate.Read` composes them into one `GroundedRead` per fact,
 // `Check` is its verdict projection, and the audit rows are written in one
 // step after the composition. The writes maintain the index
-// (`DisclosureTaintIndex.deltaOf`); the gate reads it through
-// `IDisclosureTaintIndexSource`, and lists the scope only for a store that
-// does not offer one.
+// (`DisclosureTaintIndex.deltaOf`); the gate reads the part of it a check
+// can reach through `IDisclosureTaintAncestrySource`, the whole of it through
+// `IDisclosureTaintIndexSource` where that is not offered or not answered,
+// and lists the scope only for a store that offers neither.
 //
 // **An inert config skips the walk too.** A config whose
 // policies are all `Plain`, declare no contributor scope, and that registers
@@ -874,6 +875,41 @@ module DisclosureStages =
                 }
           ]
 
+/// The taint ancestry a check walks while a population is being judged.
+module internal JudgedTaintAncestry =
+
+    /// The ancestry of the given facts and inputs in `scope`, read from
+    /// `store`; `None` where the store does not offer it or cannot answer it
+    /// whole.
+    ///
+    /// Each member of a population being judged is in the answer, as
+    /// `PopulationUnderJudgement.indexed` puts it in the whole index. The store
+    /// is asked for every member by id, so that one it holds is judged by the
+    /// node it holds, and for what every member was derived from. The members
+    /// are bound by the first two arguments, before any read.
+    let readFrom (store: IFactStore) (scope: ResolvedScope) =
+        let withJudged = PopulationUnderJudgement.indexed scope
+
+        fun (factIds: string list) (inputs: string list) -> async {
+            match store with
+            | :? IDisclosureTaintAncestrySource as source ->
+                let! members = withJudged (async.Return DisclosureTaintIndex.empty)
+
+                let ids = factIds @ (DisclosureTaintIndex.toEntries members |> List.map fst)
+
+                let derivedFrom =
+                    inputs
+                    @ (DisclosureTaintIndex.toEntries members
+                       |> List.collect (fun (_, node) -> node.Inputs))
+
+                match! source.ReadTaintAncestry(scope, List.distinct ids, List.distinct derivedFrom) with
+                | None -> return None
+                | Some ancestry ->
+                    let! judged = withJudged (async.Return ancestry)
+                    return Some judged
+            | _ -> return None
+        }
+
 /// The default `IFactDisclosureGate` over the composed fact store.
 /// Construct via `FactDisclosureGate.create`; registered in DI by
 /// `FactsCompose.withOptions` alongside the store itself, so the fact
@@ -1014,14 +1050,21 @@ type FactDisclosureGate
             return DisclosureTaintIndex.ofFacts all
           }
 
-    // The index a check walks: the stored one, and a node for each member of a
-    // population being judged, whatever store this gate reads. A gate handed
-    // its facts asks the store for nothing else, and would judge a member
-    // missing from the index as though it were derived from nothing. The
+    // The index a check of the given facts walks: their ancestry where the
+    // store answers it, otherwise the whole stored index; and a node for each
+    // member of a population being judged, whatever store this gate reads. A
+    // gate handed its facts asks the store for nothing else, and would judge a
+    // member missing from the index as though it were derived from nothing. The
     // members are bound as the gate is asked, before any read of its own.
-    let taintIndexIn (scope: ResolvedScope) : unit -> Async<DisclosureTaintIndex> =
+    let taintIndexIn (scope: ResolvedScope) : string list -> Async<DisclosureTaintIndex> =
         let withJudged = PopulationUnderJudgement.indexed scope
-        fun () -> withJudged (storedIndexIn scope)
+        let ancestry = JudgedTaintAncestry.readFrom store scope
+
+        fun factIds -> async {
+            match! ancestry factIds [] with
+            | Some reachable -> return reachable
+            | None -> return! withJudged (storedIndexIn scope)
+        }
 
     let scopeTeamOf (scope: ResolvedScope) : string option option =
         Some(scope.Storage |> Option.bind StorageScope.tryTeamId |> Option.map TeamId.value)
@@ -1101,12 +1144,12 @@ type FactDisclosureGate
 
     // One decision procedure over every way of naming the shard and the
     // heads: `getHead` is the store read or the caller's held row,
-    // `readTaintIndex` the scope's index, and `scopeId` only the audit row's
-    // shard key. The four stages decide each fact; the audit step follows
+    // `readTaintIndex` the index a walk from the given facts reads, and
+    // `scopeId` only the audit row's shard key. The four stages decide each fact; the audit step follows
     // the composition.
     let read
         (getHead: string -> Async<HeldFactRow option>)
-        (readTaintIndex: unit -> Async<DisclosureTaintIndex>)
+        (readTaintIndex: string list -> Async<DisclosureTaintIndex>)
         (scopeId: string)
         (scopeTeam: string option option)
         (principal: string)
@@ -1129,7 +1172,7 @@ type FactDisclosureGate
                     async.Return None
                 else
                     async {
-                        let! index = readTaintIndex ()
+                        let! index = readTaintIndex ids
                         let upstream = DisclosureTaintIndex.upstream index
                         return Some(DisclosureTaint.analyzeIndex taintConfig index upstream)
                     }
@@ -1193,8 +1236,8 @@ type FactDisclosureGate
     // passes on: its denial names the ref every such input is withheld under,
     // and is audited once, naming `DisclosureStages.refusedFigure`.
     let judgeInputs getHead readTaintIndex scopeId scopeTeam principal surface operationId version factIds = async {
-        let index = lazy (Async.StartAsTask(readTaintIndex ()))
-        let indexOnce () = Async.AwaitTask(index.Force())
+        let index = lazy (Async.StartAsTask(readTaintIndex factIds))
+        let indexOnce _ = Async.AwaitTask(index.Force())
         let! reads = read getHead indexOnce scopeId scopeTeam principal surface factIds
         let routine = DisclosureTaintConfig.declassifierFor taintConfig operationId
 
@@ -1203,7 +1246,7 @@ type FactDisclosureGate
         let! held =
             if walksTaint || (Option.isSome routine && withheld) then
                 async {
-                    let! idx = indexOnce ()
+                    let! idx = indexOnce factIds
                     return Some(idx, DisclosureTaintIndex.upstream idx)
                 }
             else
@@ -1308,7 +1351,7 @@ type FactDisclosureGate
                     match DisclosureStages.purpose purposeConfig claim surface with
                     | Some refusalRef -> return FactNotDisclosable refusalRef, None
                     | None ->
-                        let! index = readTaintIndex ()
+                        let! index = readTaintIndex (inputs |> List.map _.FactId)
 
                         let outcome =
                             DisclosureTaint.analyzeDerived

@@ -3577,6 +3577,12 @@ type DelegatedFactStore
 
             PopulationUnderJudgement.indexed scope read
 
+    // The ancestry is the inner store's for the same reasons, and is answered
+    // only where the inner store answers it.
+    interface IDisclosureTaintAncestrySource with
+        member _.ReadTaintAncestry(scope: ResolvedScope, factIds, inputs) =
+            JudgedTaintAncestry.readFrom inner scope factIds inputs
+
     interface IFactPopulationCheckRead with
         member _.ReadToJudge(scope: ResolvedScope, q: PopulationQuery) = async {
             let! answered = FactStoreResult.ofRead "population query" (populationToJudge scope q)

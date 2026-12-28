@@ -1266,6 +1266,11 @@ type private EveryReadStore(inner: IFactStore) =
                 ]
             )
 
+    interface IDisclosureTaintAncestrySource with
+        member _.ReadTaintAncestry(scope, factIds, inputs) =
+            asked.Add $"ancestry {scope.ScopeId} {factIds} {inputs}"
+            async.Return(Some DisclosureTaintIndex.empty)
+
 let private blobStore () : IFactStore =
     BlobFactStore.createWithRegistryAndClock
         (InMemoryBlobStorage() :> IBlobStorage)
@@ -1361,6 +1366,7 @@ let passThroughTests =
             Expect.equal
                 (offered (EveryReadStore(blobStore ())))
                 [
+                    "IDisclosureTaintAncestrySource"
                     "IDisclosureTaintIndexSource"
                     "IFactBucketClassRead"
                     "IFactBucketRowRead"
@@ -1393,7 +1399,11 @@ let passThroughTests =
                     let! buckets = (store :?> IFactBucketRowRead).QueryBucketRows(scope, query, metrics, grouping)
                     let! classes = (store :?> IFactBucketClassRead).QueryBucketClasses(scope, query, metrics, grouping)
                     let! index = (store :?> IDisclosureTaintIndexSource).ReadTaintIndex scope
-                    return series, slice, buckets, classes, index
+
+                    let! ancestry =
+                        (store :?> IDisclosureTaintAncestrySource).ReadTaintAncestry(scope, [ "fact-row" ], [ "dov" ])
+
+                    return series, slice, buckets, classes, index, ancestry
                 }
                 |> Async.RunSynchronously
 
@@ -1401,7 +1411,7 @@ let passThroughTests =
             let wrapped = EveryReadStore(blobStore ())
 
             Expect.equal (ask (decorated wrapped)) (ask direct) "the same answers"
-            Expect.equal (List.length direct.Asked) 5 "to five questions"
+            Expect.equal (List.length direct.Asked) 6 "to six questions"
             Expect.equal wrapped.Asked direct.Asked "each asked once, as it was put"
         }
 
@@ -1415,6 +1425,7 @@ let passThroughTests =
                 (optionalReads |> List.map _.Name)
                 [
                     "IDelegatedFactWalks"
+                    "IDisclosureTaintAncestrySource"
                     "IDisclosureTaintIndexSource"
                     "IFactBucketClassRead"
                     "IFactBucketRowRead"

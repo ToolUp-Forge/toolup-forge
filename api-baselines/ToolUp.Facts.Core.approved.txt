@@ -361,6 +361,7 @@ ToolUp.Facts.DisclosureTaintIndex (class)
 ToolUp.Facts.DisclosureTaintIndex..ctor(Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Facts.DisclosureTaintNode])
 ToolUp.Facts.DisclosureTaintIndex.Nodes : Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Facts.DisclosureTaintNode] { get }
 ToolUp.Facts.DisclosureTaintIndexModule (class)
+ToolUp.Facts.DisclosureTaintIndexModule.ancestry(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Facts.DisclosureTaintIndex) : ToolUp.Facts.DisclosureTaintIndex
 ToolUp.Facts.DisclosureTaintIndexModule.apply(ToolUp.Facts.DisclosureTaintDelta, ToolUp.Facts.DisclosureTaintIndex) : ToolUp.Facts.DisclosureTaintIndex
 ToolUp.Facts.DisclosureTaintIndexModule.deltaOf(ToolUp.Facts.WritePlan) : ToolUp.Facts.DisclosureTaintDelta
 ToolUp.Facts.DisclosureTaintIndexModule.deltaOfFacts(Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact]) : ToolUp.Facts.DisclosureTaintDelta
@@ -550,6 +551,8 @@ ToolUp.Facts.FreshnessHistogram (class)
 ToolUp.Facts.FreshnessHistogram..ctor(System.Int32, System.Int32)
 ToolUp.Facts.FreshnessHistogram.FreshCount : System.Int32 { get }
 ToolUp.Facts.FreshnessHistogram.StaleCount : System.Int32 { get }
+ToolUp.Facts.IDisclosureTaintAncestrySource (interface)
+ToolUp.Facts.IDisclosureTaintAncestrySource.ReadTaintAncestry(ToolUp.Platform.ResolvedScope, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DisclosureTaintIndex]]
 ToolUp.Facts.IDisclosureTaintIndexSource (interface)
 ToolUp.Facts.IDisclosureTaintIndexSource.ReadTaintIndex(ToolUp.Platform.ResolvedScope) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Facts.DisclosureTaintIndex]
 ToolUp.Facts.ISpecRefusal (interface)

@@ -1146,6 +1146,38 @@ module DisclosureTaintIndex =
                 |> List.collect (fun version -> producers.TryFind version |> Option.defaultValue [])
                 |> List.distinct
 
+    /// The part of the index a walk from `factIds`, or from a figure derived
+    /// from `inputs`, can reach: the node of each id, of each fact an input
+    /// names (`FactInput`) or whose produced version it is, and of everything
+    /// those were derived from in turn. An id the index holds no node for has
+    /// none here.
+    let ancestry (factIds: string list) (inputs: string list) (index: DisclosureTaintIndex) : DisclosureTaintIndex =
+        let producersOf =
+            let asked = Set.ofList inputs
+
+            index.Nodes
+            |> Map.toList
+            |> List.filter (fun (_, node) -> node.Produces |> List.exists asked.Contains)
+            |> List.map fst
+
+        let inferred = upstream index
+
+        let parents (factId: string) =
+            let named =
+                tryNode factId index
+                |> Option.map DisclosureTaintNode.namedInputs
+                |> Option.defaultValue []
+
+            named @ inferred factId
+
+        let rec walk (reached: Set<string>) (pending: string list) =
+            match pending with
+            | [] -> reached
+            | factId :: rest when reached.Contains factId -> walk reached rest
+            | factId :: rest -> walk (reached.Add factId) (parents factId @ rest)
+
+        restrictTo (walk Set.empty (factIds @ FactInput.factIdsOf inputs @ producersOf)) index
+
     /// The index as a flat entry list in address order: the shape a store
     /// persists.
     let toEntries (index: DisclosureTaintIndex) : (string * DisclosureTaintNode) list = Map.toList index.Nodes
@@ -1177,3 +1209,25 @@ module DisclosureTaintIndex =
 type IDisclosureTaintIndexSource =
     /// The disclosure-taint index of `scope`.
     abstract ReadTaintIndex: scope: ToolUp.Platform.ResolvedScope -> Async<DisclosureTaintIndex>
+
+/// A fact store that can also read the taint ancestry of the facts a check
+/// judges, so that the check's cost does not grow with the unrelated facts of
+/// the scope. The disclosure gate asks for the ancestry where it is offered
+/// and answered, and reads the whole index otherwise.
+type IDisclosureTaintAncestrySource =
+    inherit IDisclosureTaintIndexSource
+
+    /// The nodes of `factIds`, and of everything they were derived from.
+    /// `inputs` are the evidence inputs of figures the store holds no node for:
+    /// what each names or was produced by is in the answer too, with its own
+    /// ancestry.
+    ///
+    /// `Some` holds at least `DisclosureTaintIndex.ancestry` of the scope's
+    /// index, each node as the index holds it, so a walk from any of `factIds`
+    /// is the walk over the whole index. A node beyond the ancestry is harmless
+    /// and a missing one is not: it would read as a fact derived from nothing.
+    /// A store that cannot say its answer is complete answers `None`. An id the
+    /// store holds no fact for has no node, and is no reason for `None`.
+    abstract ReadTaintAncestry:
+        scope: ToolUp.Platform.ResolvedScope * factIds: string list * inputs: string list ->
+            Async<DisclosureTaintIndex option>
