@@ -25,14 +25,14 @@
     <FuaranCoreVersion>0.48.0</FuaranCoreVersion>
     <FuaranCoreComputeVersion>0.54.0</FuaranCoreComputeVersion>
     <!-- The Fuaran-DB repository's pin, for Fuaran.DB (the dataset model and
-         its pipeline check; ToolUp.Facts.Server only). 0.10.1 is built on the
+         its pipeline check; ToolUp.Facts.Server only). 0.10.2 is built on the
          pins above: every Fuaran.Core package it depends on floors at 0.48.0,
          and Fuaran.Compute.DataFrame and Fuaran.Compute.PipelineQuery at
-         0.54.0, so the graph holds one compute-core version (the
-         FuaranOneVersionPerFamily row refuses a second; 0.10.0, on 0.53.0,
-         left PipelineQuery a release behind). The core package only: no
-         provider, session or dialect. -->
-    <FuaranDbVersion>0.10.1</FuaranDbVersion>
+         0.54.0, so the graph holds one compute-core version. The core
+         package only: no provider, session or dialect, so the SQL a dialect
+         writes is chosen by the consumer that references the dialect, never
+         by this pin. -->
+    <FuaranDbVersion>0.10.2</FuaranDbVersion>
     <!-- The fuaran-facts repository's pin, for Fuaran.Facts: the Fact kernel,
          its identity rule, codec, laws, definitions and rendering standard,
          which ToolUp.Platform.Core and ToolUp.Facts.Core build on. Public: a
