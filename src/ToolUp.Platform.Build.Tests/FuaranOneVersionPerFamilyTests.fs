@@ -654,7 +654,7 @@ let tests =
                     "the props resolve")
 
             testCase
-                "Directory.Packages.props pins one Fuaran.DB 0.10.1 and one Fuaran.Facts 0.5.0, and resolves cleanly"
+                "Directory.Packages.props pins one Fuaran.DB 0.10.2 and one Fuaran.Facts 0.5.0, and resolves cleanly"
                 (fun () ->
                     let pins =
                         match
@@ -669,8 +669,8 @@ let tests =
 
                     Expect.equal
                         (pinsOf "Fuaran.DB")
-                        [ { Id = "Fuaran.DB"; Version = "0.10.1" } ]
-                        "Fuaran.DB is pinned once at 0.10.1"
+                        [ { Id = "Fuaran.DB"; Version = "0.10.2" } ]
+                        "Fuaran.DB is pinned once at 0.10.2"
 
                     Expect.equal
                         (pinsOf "Fuaran.Facts")
