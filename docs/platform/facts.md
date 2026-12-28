@@ -869,8 +869,9 @@ A **presentation request** names what to draw: the kind (`trend`, `breakdown`,
 `comparison` or `table`), the table, its metric(s), the subject prefix and level, the
 period and the labels. It carries no number, which is the point: an author, a model
 included, can ask for a chart and cannot put a figure on it. Its JSON codec refuses a
-malformed request by name. `PresentationRequest.toQueries` turns it into the series reads
-it needs, and `Presentation.build` draws the answers as a Fuaran-UI node with the
+malformed request by name. `PresentationRequest.toColumnQueries` turns it into the series
+reads it needs, its metrics together (`toQueries` gives the same reads a metric at a time),
+and `Presentation.build` draws the answers as a Fuaran-UI node with the
 `BlockProvenance` (Phase 1128) that produced it.
 
 - **A gap is never a number.** Fuaran-UI's chart lowering reads a missing cell as 0, so a
@@ -986,6 +987,49 @@ result column to draw.
 A deployment composes the reader once, over the views `ViewRegistry.registerOrRefuse`
 answers: `ViewRegistry.withSeries views`. With no fact store composed, or no view, it
 changes nothing.
+
+#### Several columns in one read (Phase 1801)
+
+A table of five figures, or a chart of three lines, over one view is five or three
+`QuerySeries` calls, each reading the view's tables and walking its pipeline again.
+`IFactBrowseApi.QuerySeriesColumns` takes the columns together: a `FactSeriesColumnsQuery` is
+a `FactSeriesQuery` naming `Metrics`, a list, in place of `Metric`, and its answer is one
+`FactSeriesColumn` for each, in the order named: the column and its `FactSeries`, or its
+refusal.
+
+```fsharp
+let! answer =
+    api.QuerySeriesColumns(FactSeriesColumnsQuery.ofSingle [ "units"; "revenue"; "returns" ] query)
+```
+
+- **Each column is what it answers alone.** Its points and their order, its rendering, its
+  withheld marks and its counts by policy are those of `QuerySeries` naming it, over a view
+  and over a table's own metric columns alike. The gate decides each fact as it does for the
+  single read and writes the same audit rows, so a column that reads a withheld metric is
+  withheld and the column beside it is served.
+- **One read and one walk.** Each table is read once, for the union of the metrics the
+  columns' own reads name, and the view's pipeline, cut to all the columns, is evaluated
+  once. The union is used only when the cut walks it to the same columns over the lineage
+  each has in the view; otherwise each column is read alone.
+- **No column gains a row.** Where one metric has no head at a subject and period another
+  has (a column added to a table later, say), a joint read would hold rows a column's own
+  read does not. The server sees that in what it read, and reads each column alone.
+- **What refuses one column.** A column the view or table does not have, one that does not
+  add up at a coarser grain and one over the point cap are each refused in the words of
+  the single read, and the others are served. The heads of a column over the point cap are
+  not judged.
+- **What refuses the request.** Naming no column, naming one twice, naming more than
+  `FactBrowseApi.MaxSeriesColumns` (10), and everything the columns share: the view and its
+  arguments, the table, the subject level, the period range and the grain. So does a read
+  that cannot be made, such as one over the server's input ceiling, which bounds the one
+  read of the union: ask for fewer columns, a shorter range or a narrower prefix.
+- **The result cap is each column's.** A result is at most 25,000 cells, and several columns
+  can pass it together where each is inside it. The pipeline is then walked once for each
+  column, over the slices already read.
+
+A page's presentation request reads its metrics this way, and falls back to a read for each
+metric when the joint read is refused, so it draws everything its single reads would. On the
+client, `BlockSeriesResolver.resolveColumns` is the same read over the browse proxy.
 
 #### A view reads only what it reads, under the server's own ceiling (Phase 1581)
 

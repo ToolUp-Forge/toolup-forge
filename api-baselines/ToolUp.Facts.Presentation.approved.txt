@@ -288,6 +288,7 @@ ToolUp.Facts.Presentation.PresentationRequestModule.ofJsonValue(ToolUp.Remoting.
 ToolUp.Facts.Presentation.PresentationRequestModule.periodText(ToolUp.Facts.Presentation.PresentationRequest) : System.String
 ToolUp.Facts.Presentation.PresentationRequestModule.range(ToolUp.Facts.Presentation.PresentationRequest) : System.Tuple`2[System.DateTime, System.DateTime]
 ToolUp.Facts.Presentation.PresentationRequestModule.title(ToolUp.Facts.Presentation.PresentationRequest) : System.String
+ToolUp.Facts.Presentation.PresentationRequestModule.toColumnQueries(System.Int32, ToolUp.Facts.Presentation.PresentationRequest) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSeriesColumnsQuery]
 ToolUp.Facts.Presentation.PresentationRequestModule.toJson(ToolUp.Facts.Presentation.PresentationRequest) : System.String
 ToolUp.Facts.Presentation.PresentationRequestModule.toJsonValue(ToolUp.Facts.Presentation.PresentationRequest) : ToolUp.Remoting.Json.JsonValue
 ToolUp.Facts.Presentation.PresentationRequestModule.toQueries(System.Int32, ToolUp.Facts.Presentation.PresentationRequest) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSeriesQuery]
