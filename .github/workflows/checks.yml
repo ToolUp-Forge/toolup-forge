@@ -2081,14 +2081,14 @@ jobs:
           # `GateManifestTests` holds that margin, and is red when a list these
           # variables arm has no line here.
           LIVE_LISTS: |
-            136 | FactStores | ToolUp.FactStores.Tests.Phase 888 — PostgresFactStore (live)
+            157 | FactStores | ToolUp.FactStores.Tests.Phase 888 — PostgresFactStore (live)
             6 | FactStores | ToolUp.FactStores.Tests.PostgresFactStore — the browse slice read.the browse slice read over the PostgreSQL store (live)
             13 | FactStores | ToolUp.FactStores.Tests.PostgresFactStore — the browse slice read.a coarse-grain read summed in the database (live)
             2 | FactStores | ToolUp.FactStores.Tests.PostgresFactStore — the browse slice read.the corpus read through a delegated table: a coarse-grain read summed in one pass.the corpus read through a delegated table, against PostgreSQL (live)
             6 | FactStores | ToolUp.FactStores.Tests.PostgresFactStore — the browse slice read.a view's leading roll-up answered by the store.a view's leading roll-up answered by the store (live)
             2 | FactStores | ToolUp.FactStores.Tests.Phase 1586 — the id migration re-keys the disclosure-taint index (live)
             6 | FactStores | ToolUp.FactStores.Tests.PostgreSQL sign-in with a credential the host renews.PostgreSQL sign-in (live)
-            6 | FactStores | ToolUp.FactStores.Tests.the PostgreSQL fact stores' schema mode, set by the deployment.the deployment's schema mode (live)
+            8 | FactStores | ToolUp.FactStores.Tests.the PostgreSQL fact stores' schema mode, set by the deployment.the deployment's schema mode (live)
             17 | FactStores | ToolUp.FactStores.Tests.Phase 1525 — PostgresModelledFactStore (live)
             2 | FactStores | ToolUp.FactStores.Tests.Phase 889 — delegate facts.live over PostgreSQL
             2 | FactStores | ToolUp.FactStores.Tests.Phase 889 — delegate facts.a store replaced after what decorates it, over PostgreSQL (live)
