@@ -2081,7 +2081,7 @@ jobs:
           # `GateManifestTests` holds that margin, and is red when a list these
           # variables arm has no line here.
           LIVE_LISTS: |
-            157 | FactStores | ToolUp.FactStores.Tests.Phase 888 — PostgresFactStore (live)
+            167 | FactStores | ToolUp.FactStores.Tests.Phase 888 — PostgresFactStore (live)
             6 | FactStores | ToolUp.FactStores.Tests.PostgresFactStore — the browse slice read.the browse slice read over the PostgreSQL store (live)
             13 | FactStores | ToolUp.FactStores.Tests.PostgresFactStore — the browse slice read.a coarse-grain read summed in the database (live)
             2 | FactStores | ToolUp.FactStores.Tests.PostgresFactStore — the browse slice read.the corpus read through a delegated table: a coarse-grain read summed in one pass.the corpus read through a delegated table, against PostgreSQL (live)
