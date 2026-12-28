@@ -13,9 +13,9 @@ open ToolUp.Platform.Compose
 
 // ─── The fact tier's operator tasks ──────────────────────────────────
 //
-// Two one-off repairs a deployment runs through `toolup facts migrate`,
-// which starts the composition root in its `--operator-task` mode (no
-// listener bound) and prints the report the task writes:
+// What a deployment runs once through `toolup facts migrate`, which starts
+// the composition root in its `--operator-task` mode (no listener bound) and
+// prints the report the task writes. Two repairs and one maintenance call:
 //
 //   - **facts-attribute-delegate-rows** records, on every stored image of a
 //     delegated table, the run that wrote each row. An image stored before
@@ -23,7 +23,7 @@ open ToolUp.Platform.Compose
 //     entry names, so the attribution is read from the head, never guessed.
 //     Until it runs, a period slice over such an image is refused by name.
 //   - **facts-reissue-jobs** re-issues the carried scope of a fact-tier job
-//     (a recompute or a coherence check) persisted under a bare shard id,
+//     (`FactJobReissue.handlers`) persisted under a bare shard id,
 //     which the runner refuses because nothing re-mints its scope. Which
 //     kind of scope a shard id names is the OPERATOR's to say
 //     (`--scope <kind>:<id>`), and the scope itself is resolved by the
@@ -31,7 +31,12 @@ open ToolUp.Platform.Compose
 //     (`--principal <user-id>`); the resolution must be the key the operator
 //     named, or nothing is re-issued. The task mints nothing of its own.
 //
-// Both take `--dry-run`, which reports and writes nothing.
+//   - **facts-compact-delegate-tables** makes the call a declared schedule
+//     makes (`DelegatedFactStore.Compact`) once, for the scopes the operator
+//     names, and lists the ranges it copied. It is composed wherever
+//     delegated tables are, whatever their schedule.
+//
+// Each takes `--dry-run`, which reports and writes nothing.
 
 /// One stored image of a delegated table the attribution examined.
 type DelegateImageAttribution = {
@@ -198,11 +203,192 @@ module DelegateRowAttribution =
         |> List.map (fun line -> line + "\n")
         |> String.concat ""
 
+/// What compacting one delegated table of one scope did.
+type DelegateTableCompaction = {
+    /// The scope the table is stored in.
+    Scope: string
+    /// The delegated table.
+    TableId: string
+    /// The start of each period range copied into blocks, oldest first. A
+    /// range is 64 days of the table's periods.
+    Ranges: DateTime list
+    /// The bytes of the blocks written for them.
+    Bytes: int64
+    /// What the call reported: with a dry run, what it would have done.
+    Report: DelegateCompactionReport
+}
+
+/// What the compaction did, or with `DryRun` would do.
+type DelegateCompactionRunReport = {
+    /// Nothing was written.
+    DryRun: bool
+    /// Every table of every scope, in scope and table order.
+    Tables: DelegateTableCompaction list
+}
+
+/// The compaction of delegated tables, run once by an operator.
+[<RequireQualifiedAccess>]
+module DelegateCompactionRun =
+
+    /// `inner`, noting every blob written through it. With `dryRun`, a write
+    /// or a delete answers as if it had happened and does nothing, so a dry
+    /// run is the real call over the same reads and cannot report otherwise.
+    let private recording (inner: IBlobStorage) (dryRun: bool) (written: ResizeArray<string * int64>) : IBlobStorage =
+        { new IBlobStorage with
+            member _.Upload(container, blobName, content) = async {
+                let! result =
+                    if dryRun then
+                        async.Return(Ok blobName)
+                    else
+                        inner.Upload(container, blobName, content)
+
+                if Result.isOk result then
+                    written.Add((blobName, int64 content.Length))
+
+                return result
+            }
+
+            member _.Delete(container, blobName) =
+                if dryRun then
+                    async.Return(Ok())
+                else
+                    inner.Delete(container, blobName)
+
+            member _.Download(container, blobName) = inner.Download(container, blobName)
+            member _.List(container, prefix) = inner.List(container, prefix)
+            member _.Exists(container, blobName) = inner.Exists(container, blobName)
+            member _.GetMetadata(container, blobName) = inner.GetMetadata(container, blobName)
+
+            member _.DownloadRange(container, blobName, offset, length) =
+                inner.DownloadRange(container, blobName, offset, length)
+
+            // The call copies no blob by composition and erases nothing.
+            member _.CanComposeFrom = false
+            member _.ComposeFrom(_, _, _) = composeNotSupported "a compaction run"
+
+            member _.Erase(container, prefix, policy, _) =
+                inner.Erase(container, prefix, policy, true)
+        }
+
+    /// Compact `tableIds` in each of `scopes`, held in `storage`, as
+    /// `DelegatedFactStore.Compact` does. With `dryRun`, report and write
+    /// nothing. A table that cannot be read is reported as skipped, and the
+    /// rest are compacted.
+    let compact
+        (storage: IBlobStorage)
+        (dryRun: bool)
+        (tableIds: string list)
+        (scopes: string list)
+        : Async<DelegateCompactionRunReport> =
+        async {
+            let one (scopeId: string) (tableId: string) = async {
+                let written = ResizeArray<string * int64>()
+                let tables = DelegateTableStore(recording storage dryRun written)
+
+                let! outcome = Async.Catch(tables.Compact(scopeId, tableId))
+
+                let skipped (reason: string) : DelegateCompactionReport = {
+                    Tables = 0
+                    Ranges = 0
+                    Written = 0
+                    Removed = 0
+                    Skipped = [ sprintf "table '%s': %s" tableId reason ]
+                }
+
+                return {
+                    Scope = scopeId
+                    TableId = tableId
+                    Ranges =
+                        written
+                        |> Seq.choose (fst >> DelegateBlocks.parse (tables.BlocksPrefix tableId))
+                        |> Seq.map fst
+                        |> Seq.distinct
+                        |> Seq.sort
+                        |> Seq.map (fun key ->
+                            DateTime.UnixEpoch.AddDays(float (key * int64 FactTableSnapshot.PeriodRangeDays)))
+                        |> List.ofSeq
+                    Bytes = written |> Seq.sumBy snd
+                    Report =
+                        match outcome with
+                        | Choice1Of2(Ok report) -> report
+                        | Choice1Of2(Error reason) -> skipped reason
+                        | Choice2Of2 ex -> skipped ex.Message
+                }
+            }
+
+            let! compacted =
+                List.allPairs (scopes |> List.distinct |> List.sort) (tableIds |> List.distinct |> List.sort)
+                |> List.map (fun (scopeId, tableId) -> one scopeId tableId)
+                |> Async.Sequential
+
+            return {
+                DryRun = dryRun
+                Tables = List.ofArray compacted
+            }
+        }
+
+    /// The report as the task prints it. A table with nothing to do is counted
+    /// and not listed.
+    let render (report: DelegateCompactionRunReport) : string =
+        let copy, remove =
+            if report.DryRun then
+                "would copy", "would remove"
+            else
+                "copied", "removed"
+
+        let total (count: DelegateCompactionReport -> int) =
+            report.Tables |> List.sumBy (_.Report >> count)
+
+        [
+            yield
+                sprintf
+                    "facts-compact-delegate-tables%s: %d table(s) holding a period index; %s %d range(s) into %d block(s), %s %d stale block(s), skipped %d"
+                    (if report.DryRun then " (dry run, nothing written)" else "")
+                    (total _.Tables)
+                    copy
+                    (total _.Ranges)
+                    (total _.Written)
+                    remove
+                    (total _.Removed)
+                    (total _.Skipped.Length)
+            for t in report.Tables do
+                if t.Report.Written > 0 || t.Report.Removed > 0 then
+                    yield
+                        sprintf
+                            "  %s  %s  %s %d block(s), %d byte(s); %s %d"
+                            t.Scope
+                            t.TableId
+                            copy
+                            t.Report.Written
+                            t.Bytes
+                            remove
+                            t.Report.Removed
+
+                for start in t.Ranges do
+                    yield
+                        sprintf
+                            "    the %d days from %s"
+                            FactTableSnapshot.PeriodRangeDays
+                            (start.ToString "yyyy-MM-dd")
+
+                for reason in t.Report.Skipped do
+                    yield sprintf "  %s  skipped: %s" t.Scope reason
+        ]
+        |> List.map (fun line -> line + "\n")
+        |> String.concat ""
+
+    /// The exit code: 0 when nothing was skipped, 1 otherwise.
+    let exitCode (report: DelegateCompactionRunReport) : int =
+        if report.Tables |> List.exists (fun t -> not t.Report.Skipped.IsEmpty) then
+            1
+        else
+            0
+
 /// A fact-tier job the runner refuses because it carries no re-minted scope.
 type RefusedFactJob = {
     /// The job.
     JobId: JobId
-    /// Its handler: a recompute or a coherence check.
+    /// Its handler, one of `FactJobReissue.handlers`.
     Handler: string
     /// Who scheduled it.
     CreatedBy: string
@@ -239,7 +425,11 @@ module FactJobReissue =
 
     /// The fact-tier handlers whose jobs the runner refuses without a
     /// re-minted scope.
-    let handlers: string list = [ RecomputeJobHandler.HandlerName; CoherenceJobHandler.HandlerName ]
+    let handlers: string list = [
+        RecomputeJobHandler.HandlerName
+        CoherenceJobHandler.HandlerName
+        DelegateCompactionJob.HandlerName
+    ]
 
     /// `<kind>:<id>` as the key it names: `team`, `user` or `session`, and an
     /// id the key grammar renders. Anything else is refused — the kind is the
@@ -397,7 +587,7 @@ module FactJobReissue =
 
         if report.Refusal.IsSome || failed then 1 else 0
 
-/// The two operator tasks, as the `--operator-task` startup mode runs them.
+/// The operator tasks, as the `--operator-task` startup mode runs them.
 [<RequireQualifiedAccess>]
 module FactsOperatorTasks =
 
@@ -409,15 +599,30 @@ module FactsOperatorTasks =
     [<Literal>]
     let ReissueJobs = "facts-reissue-jobs"
 
-    let private tryService<'T> = ServiceComposition.tryService<'T>
+    /// The delegate compaction task's name.
+    [<Literal>]
+    let CompactDelegateTables = "facts-compact-delegate-tables"
 
-    let private usageAttribute =
-        "usage: facts-attribute-delegate-rows (--scope <id>... | --all-scopes) [--dry-run]\n"
+    let private tryService<'T> = ServiceComposition.tryService<'T>
 
     let private usageReissue =
         "usage: facts-reissue-jobs --scope <team|user|session>:<id> [--principal <user-id>] [--dry-run]\n"
 
-    let private runAttribute (sp: IServiceProvider) (args: string list) : Async<string * int> = async {
+    /// Runs `work` over the scopes a task's arguments name
+    /// (`(--scope <id>... | --all-scopes) [--dry-run]`), or answers a usage
+    /// error under `task`'s name.
+    let private overScopes
+        (task: string)
+        (sp: IServiceProvider)
+        (args: string list)
+        (work: bool -> string list -> Async<string * int>)
+        : Async<string * int> =
+        let usageError (problem: string) =
+            async.Return(
+                sprintf "%s: %s\nusage: %s (--scope <id>... | --all-scopes) [--dry-run]\n" task problem task,
+                2
+            )
+
         let rec parse scopes all dry rest =
             match rest with
             | [] -> Ok(List.rev scopes, all, dry)
@@ -427,14 +632,10 @@ module FactsOperatorTasks =
             | token :: _ -> Error(sprintf "unknown argument '%s'" token)
 
         match parse [] false false args with
-        | Error e -> return sprintf "%s: %s\n%s" AttributeDelegateRows e usageAttribute, 2
-        | Ok([], false, _) ->
-            return
-                sprintf "%s: name a scope (--scope <id>) or pass --all-scopes\n%s" AttributeDelegateRows usageAttribute,
-                2
-        | Ok(_ :: _, true, _) ->
-            return sprintf "%s: --scope and --all-scopes are exclusive\n%s" AttributeDelegateRows usageAttribute, 2
-        | Ok(named, all, dryRun) ->
+        | Error e -> usageError e
+        | Ok([], false, _) -> usageError "name a scope (--scope <id>) or pass --all-scopes"
+        | Ok(_ :: _, true, _) -> usageError "--scope and --all-scopes are exclusive"
+        | Ok(named, all, dryRun) -> async {
             let! scopes = async {
                 if not all then
                     return named
@@ -445,10 +646,24 @@ module FactsOperatorTasks =
                     | None, None -> return ScopeEnumeration.wellKnownContainers
             }
 
+            return! work dryRun scopes
+          }
+
+    let private runAttribute (sp: IServiceProvider) (args: string list) : Async<string * int> =
+        overScopes AttributeDelegateRows sp args (fun dryRun scopes -> async {
             match! DelegateRowAttribution.attribute (sp.GetRequiredService<IBlobStorage>()) dryRun scopes with
             | Ok report -> return DelegateRowAttribution.render report, 0
             | Error e -> return sprintf "%s: %s\n" AttributeDelegateRows e, 1
-    }
+        })
+
+    let private runCompact (sp: IServiceProvider) (args: string list) : Async<string * int> =
+        overScopes CompactDelegateTables sp args (fun dryRun scopes -> async {
+            let tableIds =
+                sp.GetRequiredService<DelegatedFactStore>().Delegates |> List.map _.TableId
+
+            let! report = DelegateCompactionRun.compact (sp.GetRequiredService<IBlobStorage>()) dryRun tableIds scopes
+            return DelegateCompactionRun.render report, DelegateCompactionRun.exitCode report
+        })
 
     let private runReissue (sp: IServiceProvider) (args: string list) : Async<string * int> = async {
         let rec parse key principal dry rest =
@@ -498,12 +713,22 @@ module FactsOperatorTasks =
             runReissue
         )
 
+    /// The delegate compaction task, which `FactsComposeOptions.DelegateFacts`
+    /// composes with the tables it compacts.
+    let compactDelegateTablesTask: StartupModes.OperatorTask =
+        StartupModes.OperatorTask(
+            CompactDelegateTables,
+            "copy the current ranges of every delegated table into the blocks a series read reads",
+            runCompact
+        )
+
 /// Composition for the fact tier's operator tasks.
 module FactsOperatorTaskCompose =
 
-    /// Adds the fact tier's two operator tasks, so `toolup facts migrate
+    /// Adds the fact tier's two repairs, so `toolup facts migrate
     /// --attribute-delegate-rows` and `--reissue-jobs` can run against this
-    /// composition. Registers nothing a normal boot reads: a task runs only
+    /// composition. The compaction task needs no call: delegated tables carry
+    /// it. Registers nothing a normal boot reads: a task runs only
     /// when the process is started in the `--operator-task` mode.
     let withFactsOperatorTasks (app: ServerApp) : ServerApp =
         let register (services: IServiceCollection) =

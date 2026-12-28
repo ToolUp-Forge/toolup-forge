@@ -351,6 +351,45 @@ type internal DeclassificationLedgerGuard(budgets: int) =
                 )
         }
 
+/// Warns at startup when delegated tables are held and nothing says when they
+/// are compacted, or a declared schedule has no job scheduler to run on: a
+/// series read of such a table costs a few storage reads a period, growing with
+/// its history. A report, never a refusal: the tables answer as they always
+/// did. It reads the declaration when it runs, from the service collection as
+/// finally assembled, so a later `withOptions` may make it.
+type internal DelegateCompactionGuard(tableIds: string list, services: IServiceCollection) =
+
+    interface ConfigValidation.IConfigValidator with
+        member _.Name = "fact-delegate-compaction"
+        member _.Timeout = ConfigValidation.IConfigValidator.defaultTimeout
+
+        member _.Validate() = async {
+            let tables = tableIds |> List.map (sprintf "'%s'") |> String.concat ", "
+
+            let schedulerComposed =
+                services
+                |> Seq.exists (fun d -> d.ServiceType = typeof<IJobScheduler> && not d.IsKeyedService)
+
+            match RegisteredInstances.all<DelegateCompactionSchedule> services with
+            | [] ->
+                return
+                    ConfigValidation.ValidationResult.Warning(
+                        sprintf
+                            "the delegated table(s) %s are never compacted, because FactsComposeOptions.DelegateCompaction declares nothing: a series read of one costs a few storage reads for every period it covers. Remedy: declare DelegateCompactionSchedule.AfterCommit or OnCadence, or NotScheduled with the reason. See docs/migrations/1780-delegated-tables-compacted-on-a-schedule.md."
+                            tables
+                    )
+            | (DelegateCompactionSchedule.AfterCommit | DelegateCompactionSchedule.OnCadence _) :: _ when
+                not schedulerComposed
+                ->
+                return
+                    ConfigValidation.ValidationResult.Warning(
+                        sprintf
+                            "FactsComposeOptions.DelegateCompaction schedules the compaction of the delegated table(s) %s, and no IJobScheduler is composed, so it never runs. Remedy: compose one (ServerConfig.JobScheduler = InProcessJobScheduler)."
+                            tables
+                    )
+            | _ -> return ConfigValidation.ValidationResult.Ok
+        }
+
 /// Warns at startup when withholding surfaces are composed over a disclosure
 /// configuration that cannot withhold at them (`DisclosureReachFinding`). A
 /// report, never a refusal: a plain configuration is a legitimate choice.
@@ -1889,6 +1928,14 @@ module FactsCompose =
             )
             |> ignore
 
+            services.AddSingleton<ConfigValidation.IConfigValidator>(
+                DelegateCompactionGuard(List.distinct tableIds, services) :> ConfigValidation.IConfigValidator
+            )
+            |> ignore
+
+            services.AddSingleton<StartupModes.OperatorTask>(FactsOperatorTasks.compactDelegateTablesTask)
+            |> ignore
+
             services.AddSingleton<DelegatedFactStore>(
                 Func<IServiceProvider, DelegatedFactStore>(fun sp ->
                     DelegatedFactStore.create
@@ -1950,6 +1997,58 @@ module FactsCompose =
                     ServerApp.bindFactTables (Grounding.BindFactTable(tableId, DelegateFact.Destination)) a)
                 app
             |> contribute (registerDelegateFacts tableIds)
+
+    /// The tables `app` already holds as delegate facts.
+    let private delegatedIn (app: ServerApp) : Set<string> =
+        app.FactTableBindings
+        |> List.choose (fun binding ->
+            match binding with
+            | Grounding.BindFactTable(tableId, destination) when destination = DelegateFact.Destination -> Some tableId
+            | _ -> None)
+        |> Set.ofList
+
+    /// When the delegated tables are compacted: the declaration itself, which
+    /// quiets the startup warning, and for a schedule the job, registered with
+    /// the scheduler at startup and declared protected. After a commit it is
+    /// asked for by a decoration of the writer.
+    let private applyDelegateCompaction (schedule: DelegateCompactionSchedule) (app: ServerApp) =
+        let withJob (app: ServerApp) =
+            app
+            |> contribute (fun services ->
+                Hosting.register
+                    (JobApiHandler.declareProtected DelegateCompactionJob.HandlerName services)
+                    (BackgroundUnit.create
+                        "fact-delegate-compaction-scheduling"
+                        OnceAtStart
+                        (DelegateCompactionJob.hostedService schedule resolveDeclared))
+                |> ignore
+
+                services)
+
+        let declared =
+            app
+            |> registerOnce
+                "DelegateCompaction"
+                "a compaction schedule is already declared; declare one for every delegated table"
+                schedule
+
+        match schedule with
+        | DelegateCompactionSchedule.NotScheduled _ -> declared
+        | DelegateCompactionSchedule.OnCadence _ -> withJob declared
+        | DelegateCompactionSchedule.AfterCommit ->
+            withJob declared
+            |> decorateWriter "DelegateCompaction" (fun services captured ->
+                services.AddSingleton<IFactTableWriter>(
+                    Func<IServiceProvider, IFactTableWriter>(fun sp ->
+                        DelegateCompactionJob.decorate
+                            (delegatedIn app)
+                            (sp.GetRequiredService<IBlobStorage>())
+                            (fun () -> tryService<IJobScheduler> sp)
+                            (fun () -> tryService<Microsoft.AspNetCore.Http.IHttpContextAccessor> sp)
+                            (fun () -> DateTime.UtcNow)
+                            (sp.GetRequiredService<ILogger>())
+                            (captured.Resolve sp))
+                ))
 
     // ─── Team output visibility (opt-in) ──────────────────
     //
@@ -2253,7 +2352,13 @@ module FactsCompose =
         match app.Config.Stores.FactStore with
         | FeatureMode.Disabled -> app |> applyIf options.QuestionCompiler applyQuestionCompiler
         | FeatureMode.Enabled ->
-            match FactsComposeOptions.refusalsOver (writerComposed app) (declaredToolNames app) options with
+            match
+                FactsComposeOptions.refusalsOver
+                    (writerComposed app)
+                    (not (delegatedIn app).IsEmpty)
+                    (declaredToolNames app)
+                    options
+            with
             | refusal :: _ -> ServiceComposition.refuse refusal
             | [] ->
                 app
@@ -2265,6 +2370,7 @@ module FactsCompose =
                 |> applyIf options.DisclosureFanOut applyDisclosureFanOut
                 |> (if options.FactTableWriter then applyFactTableWriter else id)
                 |> applyDelegateFacts options.DelegateFacts
+                |> applyIf options.DelegateCompaction applyDelegateCompaction
                 |> applyIf options.CoverageNarratives applyCoverageNarratives
                 |> applyIf options.DeliveryTrigger applyDeliveryTrigger
                 |> (if options.ToleranceTriggers.IsEmpty then

@@ -44,14 +44,17 @@ FactsCompose.withOptions {
 On a timer, for example when many small deliveries arrive through a day:
 
 ```fsharp skip=fragment
-DelegateCompaction =
-    Some(
-        DelegateCompactionSchedule.OnCadence(
-            CronTrigger "0 3 * * *",
-            [ DeclaredPrincipal.create "compaction" "compaction@example.com" "Nightly compaction" ]
-        )
-    )
+let compaction: DeclaredPrincipal = {
+    Name = "compaction"
+    UserId = UserId "nightly-compaction"
+    DisplayName = "Nightly compaction"
+}
+
+DelegateCompaction = Some(DelegateCompactionSchedule.OnCadence(CronTrigger "0 3 * * *", [ compaction ]))
 ```
+
+Each principal is resolved by the deployment's own scope resolver, as a user signed in with that id would be, and the
+job compacts the one scope it resolves to.
 
 Not at all, with the reason:
 
@@ -97,7 +100,7 @@ for, and a table whose compaction failed reads as it did before one was asked fo
 the source module `_facts` in its scope, with the job's id and the `DelegateCompactionReport`. A run that found nothing
 to do writes no event and no block.
 
-**What a timer costs a scope with nothing new.** Per delegated table, three storage operations: the table's head, its
+**What a timer costs a scope with nothing new.** Per delegated table, at most three storage operations: the table's head, its
 period index root, and one listing of its blocks. No write. The scheduler keeps its own record of the run beside that.
 
 **When a compaction and a commit overlap.** The rules are those the blocks already have. A commit neither reads nor
