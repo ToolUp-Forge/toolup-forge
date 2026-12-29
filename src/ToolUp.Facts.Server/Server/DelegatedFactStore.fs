@@ -3380,62 +3380,113 @@ type DelegatedFactStore
             Some(d, token)
         | _ -> None
 
+    // The default writer's record of a run, in its own layout.
+    let defaultRunName (runId: string) =
+        sprintf "_fact-tables/runs/%s.json" runId
+
+    // Whether the default writer wrote `fact`, before its table was delegated.
+    // Its facts and the delegated cells carry one form of token, so it is the
+    // run that tells them apart, and the default writer holds a record of each
+    // of its own. That record is asked for, and not the absence of a delegated
+    // one: a blob store may answer a read it could not make as a missing blob,
+    // and a cell must not pass for a stored fact for that.
+    let writtenByDefault (scope: ResolvedScope) (d: DelegateFact) (fact: Fact) : Async<bool> = async {
+        let ofTable = DelegateMint.triggerRef d.TableId ""
+
+        match fact.Evidence.TriggerRef with
+        | Some trigger when trigger.StartsWith(ofTable, StringComparison.Ordinal) ->
+            let runId = trigger.Substring ofTable.Length
+
+            let! run =
+                async {
+                    let! read = FactTableRunRecordIo.tryGet tables.Storage scope.ScopeId (defaultRunName runId)
+                    return read |> Result.mapError FactTableWriteError.describe
+                }
+                |> orFault d
+
+            return run |> Option.exists (fun run -> run.TableId = d.TableId && run.RunId = runId)
+        | _ -> return false
+    }
+
     // The cells of the current tables among `figures`, each as the fact a quote
     // of it mints and none of them minted: the rows each table holds where its
-    // figures were read, kept by id.
-    let cellsAt (scope: ResolvedScope) (figures: (string * DelegateFact * FigurePlace) list) : Async<Fact list> = async {
-        let! found =
-            figures
-            |> List.groupBy (fun (_, d, _) -> d.TableId, d.Query.Hierarchy, d.Query.Level)
-            |> List.map (fun (_, figures) -> async {
-                let places = figures |> List.map (fun (_, _, place) -> place)
-                let _, table, _ = List.head figures
+    // figures were read, kept by id. Beside them the figures a table holds at no
+    // such place, a table that never committed asked for none.
+    let cellsAt
+        (scope: ResolvedScope)
+        (figures: (string * DelegateFact * FigurePlace) list)
+        : Async<Fact list * string list> =
+        async {
+            let! found =
+                figures
+                |> List.groupBy (fun (_, d, _) -> d.TableId, d.Query.Hierarchy, d.Query.Level)
+                |> List.map (fun (_, figures) -> async {
+                    let places = figures |> List.map (fun (_, _, place) -> place)
+                    let _, table, _ = List.head figures
 
-                let rec shared (a: string list) (b: string list) =
-                    match a, b with
-                    | x :: a, y :: b when x = y -> x :: shared a b
-                    | _ -> []
+                    let rec shared (a: string list) (b: string list) =
+                        match a, b with
+                        | x :: a, y :: b when x = y -> x :: shared a b
+                        | _ -> []
 
-                let query = {
-                    FactQuery.all with
-                        SubjectBranch =
-                            Some {
-                                Hierarchy = table.Query.Hierarchy
-                                PathPrefix = Some(places |> List.map _.Subject.Path |> List.reduce shared)
-                                Level = None
-                            }
-                        PeriodOverlaps =
-                            Some {
-                                From = places |> List.map _.PeriodFrom |> List.min |> Instant.ofDateTime
-                                To = places |> List.map _.PeriodTo |> List.max |> Instant.ofDateTime
-                                Label = None
-                            }
-                }
+                    let query = {
+                        FactQuery.all with
+                            SubjectBranch =
+                                Some {
+                                    Hierarchy = table.Query.Hierarchy
+                                    PathPrefix = Some(places |> List.map _.Subject.Path |> List.reduce shared)
+                                    Level = None
+                                }
+                            PeriodOverlaps =
+                                Some {
+                                    From = places |> List.map _.PeriodFrom |> List.min |> Instant.ofDateTime
+                                    To = places |> List.map _.PeriodTo |> List.max |> Instant.ofDateTime
+                                    Label = None
+                                }
+                    }
 
-                let! kept = branchKept scope query table
-                let kept = Option.defaultValue [||] kept
+                    let! read = branchKept scope query table
+                    let kept = Option.defaultValue [||] read
 
-                return
-                    figures
-                    |> List.groupBy (fun (_, d, _) -> d.Metric)
-                    |> List.collect (fun (_, figures) ->
-                        let _, d, _ = List.head figures
-                        let wanted = figures |> List.map (fun (factId, _, _) -> factId) |> Set.ofList
+                    let cells =
+                        figures
+                        |> List.groupBy (fun (_, d, _) -> d.Metric)
+                        |> List.collect (fun (_, figures) ->
+                            let _, d, _ = List.head figures
+                            let wanted = figures |> List.map (fun (factId, _, _) -> factId) |> Set.ofList
 
-                        kept
-                        |> Array.choose (DelegateTableStore.Cell d)
-                        |> Array.choose (fun minted ->
-                            let draft = DelegateMint.draft minted.Minting d minted.Run (MintedRow minted.Row)
+                            kept
+                            |> Array.choose (DelegateTableStore.Cell d)
+                            |> Array.choose (fun minted ->
+                                let draft = DelegateMint.draft minted.Minting d minted.Run (MintedRow minted.Row)
 
-                            if wanted.Contains(DelegateMint.idOf draft) then
-                                Some(DelegateMint.reconstruct draft minted.Run.Watermark.CommittedAt)
-                            else
-                                None)
-                        |> List.ofArray)
-            })
-            |> Async.Sequential
+                                if wanted.Contains(DelegateMint.idOf draft) then
+                                    Some(DelegateMint.reconstruct draft minted.Run.Watermark.CommittedAt)
+                                else
+                                    None)
+                            |> List.ofArray)
 
-        return List.concat found
+                    let found = cells |> List.map _.FactId |> Set.ofList
+
+                    return
+                        cells,
+                        (if Option.isNone read then
+                             []
+                         else
+                             figures
+                             |> List.map (fun (factId, _, _) -> factId)
+                             |> List.filter (found.Contains >> not))
+                })
+                |> Async.Sequential
+
+            return found |> Array.toList |> List.map fst |> List.concat, found |> Array.toList |> List.collect snd
+        }
+
+    // A stored fact settled as the store holds it, whatever class its caller
+    // read it with.
+    let asStored (index: DisclosureTaintIndex) (fact: Fact) : SettledFigure = {
+        Node = DisclosureTaintIndex.tryNode fact.FactId index
+        Classes = [ fact.Disclosure ]
     }
 
     // Each cell settled as the walk reads the fact the default writer stored
@@ -3451,7 +3502,12 @@ type DelegatedFactStore
     // and nowhere else. A cell is held under it, under the class declared now
     // and under the held node's, and a record under a policy the declaration no
     // longer names stays upstream of the cell. Without the record the class is
-    // not known, and neither is the cell's node.
+    // not known, and neither is the cell's node: unless the default writer wrote
+    // the fact, which is then judged as it is stored.
+    //
+    // The version is the record's too: a cell is minted at the version declared
+    // now, and one committed at another holds both, so a routine limited to
+    // either clears nothing at it.
     let settled
         (scope: ResolvedScope)
         (cells: (Fact * DelegateFact * string) list)
@@ -3558,15 +3614,20 @@ type DelegatedFactStore
                     match held with
                     | Some held ->
                         // The operation and version a routine is matched to are
-                        // the stored node's alone, so a node that records no
-                        // version is not cleared at the one the cell is minted
-                        // at.
+                        // the stored node's and not the minted cell's, so a node
+                        // that records no version is not cleared at the one the
+                        // cell is minted at.
                         {
                             DisclosureTaintNode.join (unstamped held) (unstamped own) with
                                 Operations = held.Operations
                                 Versions = held.Versions
                         }
                     | None -> unstamped own
+
+                let versions =
+                    match node.Versions with
+                    | [] -> []
+                    | versions -> versions @ (records |> List.collect (snd >> _.Versions)) |> List.distinct
 
                 let policies =
                     node.Policies
@@ -3582,11 +3643,16 @@ type DelegatedFactStore
                 {
                     Node =
                         if known then
-                            Some { node with Policies = policies }
+                            Some {
+                                node with
+                                    Policies = policies
+                                    Versions = versions
+                            }
                         else
                             None
                     Classes = [
                         d.Disclosure
+                        fact.Disclosure
                         for policy in policies do
                             Restricted policy
                         if records |> List.exists (fst >> ``internal``.Contains) then
@@ -3594,7 +3660,35 @@ type DelegatedFactStore
                     ]
                 }
 
-            return cells |> List.map settle |> Map.ofList
+            // Asked only of a stored fact whose column left no record.
+            let unrecorded (fact: Fact, d: DelegateFact, token: string) =
+                index.Nodes.ContainsKey fact.FactId && List.isEmpty (recordsOf d token)
+
+            let! byDefault =
+                cells
+                |> List.filter unrecorded
+                |> List.distinctBy (fun (fact, d, _) -> d.TableId, fact.Evidence.TriggerRef)
+                |> List.map (fun (fact, d, _) -> async {
+                    let! written = writtenByDefault scope d fact
+
+                    return
+                        if written then
+                            Some(d.TableId, fact.Evidence.TriggerRef)
+                        else
+                            None
+                })
+                |> Async.Sequential
+
+            let byDefault = byDefault |> Array.choose id |> Set.ofArray
+
+            return
+                cells
+                |> List.map (fun ((fact, d, _) as cell) ->
+                    if unrecorded cell && byDefault.Contains(d.TableId, fact.Evidence.TriggerRef) then
+                        fact.FactId, asStored index fact
+                    else
+                        settle cell)
+                |> Map.ofList
         }
 
     // The quote the delegated tables recorded under `factId` in the read's
@@ -3862,7 +3956,8 @@ type DelegatedFactStore
     // What was derived from what, for a check. A cell of a delegated table is
     // found with its run's inputs whether or not anything has quoted it: in the
     // evidence of a fact the caller holds, which a quote of a past run is, or
-    // among the rows the caller read it from. Every other figure is the inner
+    // among the rows the caller read it from. A row of a run since replaced is
+    // settled from the fact that quoted it. Every other figure is the inner
     // store's, by its id, and is walked over what that store records: a cell is
     // settled for itself alone. A member of a population being judged is among
     // the figures and is settled from its fact.
@@ -3875,7 +3970,7 @@ type DelegatedFactStore
                     | FigureDerivation.Fact fact -> Some fact
                     | _ -> None)
 
-            let! placed =
+            let! placed, elsewhere =
                 figures
                 |> List.choose (fun figure ->
                     match figure.Derivation, delegateOf (MetricRef figure.Metric) with
@@ -3884,9 +3979,11 @@ type DelegatedFactStore
                     | _ -> None)
                 |> cellsAt scope
 
-            let cells =
-                held @ placed
+            let cellsAmong (facts: Fact list) =
+                facts
                 |> List.choose (fun fact -> cellOf fact |> Option.map (fun (d, token) -> fact, d, token))
+
+            let cells = cellsAmong (held @ placed)
 
             let inputs =
                 cells
@@ -3902,8 +3999,38 @@ type DelegatedFactStore
                 | _ -> return! innerIndex scope
             }
 
-            let! settled = settled scope cells index
-            return { Index = index; Settled = settled }
+            // A figure its caller read as a row and its table no longer holds
+            // there, a later commit having replaced it. Its row carries the class
+            // declared when it was read, and the index says nothing of `Internal`:
+            // where something quoted it, the stored fact is what is settled, and
+            // where nothing did there is no node for it, and it is withheld.
+            let! replaced =
+                Async.Parallel(
+                    elsewhere
+                    |> List.filter index.Nodes.ContainsKey
+                    |> List.map (fun factId -> async {
+                        let! fact = innerGet scope factId
+                        return factId, fact
+                    }),
+                    FactTablePeriodLayout.ReadParallelism
+                )
+
+            let stored = replaced |> Array.toList |> List.choose snd
+            let! cells = settled scope (cells @ cellsAmong stored) index
+
+            return {
+                Index = index
+                Settled =
+                    [
+                        for factId, fact in replaced do
+                            factId,
+                            fact
+                            |> Option.map (asStored index)
+                            |> Option.defaultValue { Node = None; Classes = [] }
+                        yield! Map.toList cells
+                    ]
+                    |> Map.ofList
+            }
         }
 
     interface IFactPopulationCheckRead with

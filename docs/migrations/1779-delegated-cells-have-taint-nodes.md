@@ -47,6 +47,15 @@ it even at a surface that policy permits. To release a period, deliver it again.
 **A column whose record is missing**, because the refresh that follows a commit failed, leaves nothing that says the class
 its cells were committed under, so they are withheld as `unknown-derivation` until the period is delivered again.
 
+**A cell committed at an older schema version holds both versions**, the one in its column's record and the one declared
+now, so a routine limited to either (`DeclassificationRoutine.Versions`) clears nothing at it. The default writer's fact
+keeps the version it was computed at, and is not cleared at the later one either.
+
+**A fact the default writer stored before its table was delegated is no cell.** It carries the same form of run token and
+has no column record. It is judged as it is stored. The default writer's own record of the run (`_fact-tables/runs/`) says
+which writer ran it, so keep those records when a table is delegated: without one the fact is withheld as
+`unknown-derivation`.
+
 **A run that names a fact nobody holds a node for** (`fact:<id>` among its declared inputs) leaves its cells' derivation
 unknown, and they are withheld. Every stored fact has a node, one derived from nothing included. An unquoted cell and a
 past quote have none, and an id does not say which table to look in, so quote a cell while it is current before a run
@@ -76,12 +85,16 @@ type FigureDerivation =
 ```
 
 The gate hands the figures to a store that offers `IDisclosureTaintFigureSource`, whose answer (`FigureTaint`) is the
-index and, beside it, each cell it finds, with its node and classes. A store that does not offer it is read as before.
+index and, beside it, each cell it finds, with its node and classes. A store that does not offer it is read as before. A
+decorator of your own over a delegated store must offer it and hand it on: behind one that hides it, a quoted cell is
+judged by the class its row carries, and the class it was committed under is not looked up.
 
 **A figure with no node is refused.** Where the gate walks taint and a figure it would otherwise show has no node (the
 store holds none, and the row carries neither the fact nor the node), it is withheld under `unknown-derivation`. It was
-shown before. A row of a fact the store holds always has one. A row of a fact or a record it does not hold has the one it
-carries, unless that names a fact nobody holds a node for.
+shown before. A stored fact of a metric no table is delegated for always has one. These have one unless something named
+above is missing: a cell of a delegated table, quoted or not (its column's record, or a fact its run names); a fact the
+default writer stored before its table was delegated (that writer's record of the run); and a record no fact store keeps,
+whose node is the one its row carries (a fact it names as `fact:<id>`).
 
 ## What a consumer changes
 
@@ -107,23 +120,29 @@ the class the row carries, and the class it was committed under is not looked up
 - A cell committed under a stricter class than its column has now is withheld, quoted or not.
 - A published model output (`IModelledFactStore`) inherits from three things, none of which the walk reached before: a
   fact its evidence names, by its bare id or as `fact:<id>`; the fact that produced a version its evidence names; and the
-  fact that produced its `DatasetVintageHash`. One that names a fact nobody holds is withheld. One whose evidence is empty
-  and whose vintage no fact produced inherits nothing, as a stored fact with that evidence does.
+  fact that produced its `DatasetVintageHash`. One whose evidence is empty and whose vintage no fact produced inherits
+  nothing, as a stored fact with that evidence does.
+- In that evidence `fact:<id>` always names a fact, and the output is withheld where nobody holds it. A bare id of 64 hex
+  digits may be a digest of something else (a value hash is one, and `Publish` accepts any), so it names a fact only where
+  the store holds it; one the store does not hold inherits nothing and withholds nothing. An unquoted cell is such an id:
+  name it as `fact:<id>`, or quote it first.
 
 ## What does not change
 
 - **A stored figure derived from a cell that has no node inherits nothing from that cell.** The cell is one nothing has
   quoted, or a quote of a past run. Quote a current cell before deriving a figure from it.
 - **Under a configuration that cannot taint, a cell is judged by the class its column has now.** Nothing about its history
-  is read there, so a class lowered since a commit does release that commit's cells.
-- **A row read of a past run is withheld, not judged**, where the gate walks taint: its place is looked for in the current
-  table. A quote of the same figure is judged.
+  is read there, so a class lowered since a commit does release that commit's cells. A cell quoted before the class was
+  lowered and asked for by its id keeps the class it was stored with.
+- **A row of a run a later commit replaced is judged only where something quoted it**, where the gate walks taint: by that
+  stored fact, under its class. The rest are withheld, since the current table no longer holds them.
 
 ## What it costs
 
 Nothing is stored, and nothing is read where the configuration cannot taint. Where it can, a check of cells reads their
 rows from the table again (the period blocks the read met, usually still cached), asks the store beneath for the ancestry
 of the cells and of their runs' inputs, and reads each run's record of a judged column that carries no policy, to tell
-`Surfaceable` from `Internal`. That ancestry holds the records of each run the cells came from, one per
-delegated column, so over PostgreSQL a check of cells from several thousand runs passes 10,000 rows and is answered from
-the whole index, as it is for stored facts.
+`Surfaceable` from `Internal`. A quoted row its table no longer holds costs one read of its fact, and a stored fact with
+no column record one read of the default writer's record of its run. That ancestry holds the records of each run the cells
+came from, one per delegated column, so over PostgreSQL a check of cells from several thousand runs passes 10,000 rows and
+is answered from the whole index, as it is for stored facts.

@@ -1964,8 +1964,9 @@ under a configuration that can taint the gate does not show one: it looks for th
 the caller handed it (`HeldFactRow.Derivation`: the fact, or a node for a record no fact store keeps), and withholds the
 figure under `unknown-derivation` where neither has it, or where the caller's node names a fact nobody has a node for. That
 is asked of the figure judged and not of what it was derived from: a stored figure whose evidence names a fact with no
-node is judged as before. A store that answers reads with figures it holds no fact for
-offers `IDisclosureTaintFigureSource`, and the gate asks it in place of the two reads above. `DelegatedFactStore` does:
+node is judged as before. A record's node may name a fact by its bare id: it names one where the store holds that fact, and
+is otherwise a digest of something else, which inherits nothing. A store that answers reads with figures it holds no fact
+for offers `IDisclosureTaintFigureSource`, and the gate asks it in place of the two reads above. `DelegatedFactStore` does:
 [a cell is judged as the fact it would be](fact-tables.md#a-cell-is-judged-as-the-fact-it-would-be).
 
 ### The gate judges facts the caller already holds (Phase 1125)

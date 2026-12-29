@@ -1251,10 +1251,16 @@ store reconstructs and records beside its log.
   and under the class declared now. Lowering a column's class does not release what was committed under
   the older one; deliver the period again to release it. Under a policy that does not walk taint only the
   class declared now is read.
+- **A cell committed under an older schema version holds both versions**, its record's and the one declared
+  now. A routine limited to either (`DeclassificationRoutine.Versions`) clears nothing at it.
+- **A row a later commit replaced is judged by the fact that quoted it**, under the class that fact is
+  stored with, exactly as its id is. That covers a commit between the read and the check.
 - **A cell whose derivation cannot be found is withheld**, under `unknown-derivation`: a later commit
-  replaced the row between the read and the check, the read was of a past run's rows, its column's record is
-  missing, or its run names a fact (`fact:<id>`) no store holds a node for. A run record that cannot be
-  read fails the check.
+  replaced the row and nothing had quoted it, its column's record is missing, or its run names a fact
+  (`fact:<id>`) no store holds a node for. A run record that cannot be read fails the check.
+- **A fact the default writer stored before its table was delegated is no cell.** It is judged as it is
+  stored. The default writer's record of the run (`_fact-tables/runs/`) is what says so, so keep those
+  records when a table is delegated.
 - **A figure derived from a cell is not covered.** A stored figure whose evidence names a cell that has no
   node, one nothing has quoted or a quote of a past run, inherits nothing from that cell. Quote a current
   cell before deriving a figure from it.

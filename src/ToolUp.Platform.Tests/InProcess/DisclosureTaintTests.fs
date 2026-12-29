@@ -393,6 +393,23 @@ let private draftOf
         Disclosure = disclosure
     }
 
+/// A published model output, naming `inputs` as its evidence.
+let private modelOutput (vintage: string) (inputs: string list) : ModelledFact =
+    let fact =
+        IModelledFactStoreContract.Fixtures.modelled "s1" "revenue" 0 1m IModelledFactStoreContract.Fixtures.shopModel
+
+    {
+        fact with
+            Model = {
+                fact.Model with
+                    DatasetVintageHash = vintage
+            }
+            Evidence = {
+                fact.Evidence with
+                    InputHashes = inputs
+            }
+    }
+
 let private gateTestsOver newStore =
     testList "Phase 562 FactDisclosureGate taint" [
 
@@ -455,41 +472,23 @@ let private gateTestsOver newStore =
                     scope
                     (draftOf "raw" (Computed("load", "1", "p")) (Series(HostKey vintage, None)) (Restricted "licensed") [])
 
-            let output (vintage: string) (inputs: string list) : ModelledFact =
-                let fact =
-                    IModelledFactStoreContract.Fixtures.modelled
-                        "s1"
-                        "revenue"
-                        0
-                        1m
-                        IModelledFactStoreContract.Fixtures.shopModel
-
-                {
-                    fact with
-                        Model = {
-                            fact.Model with
-                                DatasetVintageHash = vintage
-                        }
-                        Evidence = {
-                            fact.Evidence with
-                                InputHashes = inputs
-                        }
-                }
-
             let other = "sha256:" + String('1', 64)
 
             for name, fact, expected in
                 [
-                    "its evidence names the version", output other [ vintage ], FactNotDisclosable "licensed"
+                    "its evidence names the version", modelOutput other [ vintage ], FactNotDisclosable "licensed"
                     "its evidence names the fact by its bare id",
-                    output other [ source.FactId ],
+                    modelOutput other [ source.FactId ],
                     FactNotDisclosable "licensed"
-                    "its vintage is the version", output vintage [], FactNotDisclosable "licensed"
-                    "its evidence names an id nobody holds",
-                    output other [ String('f', 64) ],
+                    "its vintage is the version", modelOutput vintage [], FactNotDisclosable "licensed"
+                    "its evidence carries a digest that is no fact's id",
+                    modelOutput other [ String('f', 64); Fact.valueHash source.Value ],
+                    FactDisclosable
+                    "its evidence says outright that it names a fact, and nobody holds it",
+                    modelOutput other [ FactInput.ofFactId (String('f', 64)) ],
                     FactNotDisclosable DisclosureStages.UnknownDerivationRef
-                    "it names nothing restricted", output other [ "sha256:" + String('2', 64) ], FactDisclosable
-                    "it names nothing", output other [], FactDisclosable
+                    "it names nothing restricted", modelOutput other [ "sha256:" + String('2', 64) ], FactDisclosable
+                    "it names nothing", modelOutput other [], FactDisclosable
                 ] do
                 let! verdicts =
                     ModelledFactDisclosure.check
@@ -3696,6 +3695,47 @@ let private populationCheckTests (reads: IFactStore -> IFactStore) =
         | _ -> delegatedOver replace (IndexReadStore(w.Inner, reading)) w
 
     testList "a population check writes nothing" [
+
+        test "a model output whose evidence names a past figure is withheld, the store holding no node for it" {
+            let w, run =
+                inheritingWorld ToolUp.Platform.Grounding.FactTableHistoryMode.AppendByRun
+
+            let first = run 0m
+            run 1m |> ignore
+
+            let past =
+                w.Store.Query(
+                    w.Scope,
+                    FactQuery.forSubjectMetric
+                        {
+                            Hierarchy = "products"
+                            Path = [ "acme"; "sku-1" ]
+                        }
+                        (MetricRef "revenue")
+                    |> FactQuery.asOf (first.Watermark.CommittedAt.AddTicks 1L)
+                )
+                |> TestScope.ok
+                |> Async.RunSynchronously
+                |> List.head
+
+            let judged (input: string) =
+                ModelledFactDisclosure.check
+                    (FactDisclosureGate.createWithTaint taintCfg w.Store w.Events)
+                    w.Scope
+                    "u"
+                    FactExport
+                    [ modelOutput ("sha256:" + String('1', 64)) [ input ] ]
+                |> Async.RunSynchronously
+                |> Map.toList
+                |> List.map snd
+
+            Expect.equal
+                (judged past.FactId)
+                [ FactNotDisclosable DisclosureStages.UnknownDerivationRef ]
+                "the store answers with the figure under that id"
+
+            Expect.equal (judged (Fact.valueHash past.Value)) [ FactDisclosable ] "a value's digest names no fact"
+        }
 
         test "a ranking of three is quoted, and the seven judged beside it are not" {
             let w, run = unquotedWorld replace []

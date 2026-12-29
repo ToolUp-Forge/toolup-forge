@@ -1275,7 +1275,9 @@ type FigureDerivation =
     /// Where the store that answered with the figure finds it again.
     | Place of FigurePlace
     /// What the figure was derived from, for a record a fact store does not
-    /// keep.
+    /// keep. An input that is the bare id of a fact the store holds names that
+    /// fact, as `FactInput` does; one that is no held fact's is a digest of
+    /// something else, and inherits nothing.
     | Node of DisclosureTaintNode
     /// Nothing beyond the id. Where no store holds a node under it, a gate that
     /// walks taint withholds the figure.
@@ -1306,7 +1308,10 @@ type FigureTaint = {
     Index: DisclosureTaintIndex
     /// The figures the check settles, by id. An entry stands for its figure
     /// alone: any other figure derived from it is walked over `Index`, so that
-    /// a figure's verdict is the same whichever others are judged with it.
+    /// the verdict on a figure asked about by id or as a row is the same
+    /// whichever others are asked about with it. A figure recorded as derived
+    /// from several is walked from all of them at once, each as it was settled,
+    /// and so depends on every one it names.
     Settled: Map<string, SettledFigure>
 }
 
@@ -1364,9 +1369,14 @@ type IDisclosureTaintFigureSource =
     /// one it was committed under, and the one declared now. One whose own
     /// evidence names a fact no store holds a node for is settled with no node.
     /// A figure the store cannot find is not settled, and the gate withholds it
-    /// where the index holds no node for it either; a read of a past run finds
-    /// its rows at no place in the current table, so rows of one are withheld,
-    /// not judged. A read that fails raises.
+    /// where the index holds no node for it either. A row whose run a later
+    /// commit replaced is at no place in the current table: it is settled from
+    /// the fact that quoted it, under that fact's class, and withheld where
+    /// nothing did. A read that fails raises.
+    ///
+    /// A decorator over a store that offers this offers it too, by handing it
+    /// on: behind one that hides it a quoted cell is judged by the class its
+    /// caller read it with, and the class it was committed under is not looked up.
     ///
     /// The promise is about the evidence of the figures asked about, and no
     /// further up. A figure derived from an unquoted cell, or from a quote of a

@@ -2196,6 +2196,104 @@ let private unchainableTests =
                 "though its metric is delegated now, it is no quote of the tables"
         }
 
+        test "a figure the default writer stored before its table was delegated is judged as it is stored" {
+            let taint =
+                DisclosureTaintConfig.ofLists [
+                    {
+                        PolicyRef = "licensed"
+                        Mode = TaintPropagating
+                        PermitSurfaces = []
+                        ContributorScope = None
+                    }
+                ] []
+
+            let source = "sha256:" + String('b', 64)
+
+            for name, inputs, expected in
+                [
+                    "from nothing restricted", [], FactDisclosable
+                    "from a restricted input", [ source ], FactNotDisclosable "licensed"
+                ] do
+                let clock = tickingClock ()
+                let storage = InMemoryBlobStorage() :> IBlobStorage
+                let before = plainWorldOf storage (skuTable FactTableHistoryMode.AppendByRun)
+
+                assertedIn before.Inner before.Scope {
+                    visitsDraft "north" 1m with
+                        Value = Series(HostKey source, None)
+                        Disclosure = Restricted "licensed"
+                }
+                |> ignore
+
+                commitUnder (FactTableRunOptions.none |> FactTableRunOptions.withInputs inputs) before [
+                    row "acme" "a1" 10m
+                    row "acme" "a2" 20m
+                ]
+                |> ignore
+
+                let minted =
+                    held before "revenue" |> List.filter (fun f -> f.Subject.Path.Length = 2)
+
+                Expect.hasLength minted 2 "the default writer minted a fact a row"
+
+                let w =
+                    delegatedOver
+                        before.Inner
+                        storage
+                        before.Events
+                        clock
+                        FactTableHistoryMode.AppendByRun
+                        before.Scope.ScopeId
+
+                let judged () =
+                    let gate = FactDisclosureGate(w.Store, w.Events, taint = taint)
+                    let ids = minted |> List.map _.FactId
+
+                    let rows =
+                        minted
+                        |> List.map (fun fact -> {
+                            HeldFactRow.ofFact fact with
+                                Derivation =
+                                    FigureDerivation.Place {
+                                        Subject = fact.Subject
+                                        PeriodFrom = Instant.toDateTime fact.Period.From
+                                        PeriodTo = Instant.toDateTime fact.Period.To
+                                    }
+                        })
+
+                    let byId =
+                        (gate :> IFactDisclosureGate).Check(w.Scope, "reader", FactBrowse, ids)
+                        |> Async.RunSynchronously
+
+                    let byRow =
+                        (gate :> IHeldFactRowDisclosureGate)
+                            .CheckHeldRows(w.Scope, "reader", FactBrowse, rows |> List.map _.FactId, rows)
+                        |> Async.RunSynchronously
+
+                    Map.toList byId |> List.map snd, Map.toList byRow |> List.map snd
+
+                let byId, byRow = judged ()
+                Expect.equal byId [ expected; expected ] $"{name}, by id"
+                Expect.equal byRow [ expected; expected ] $"{name}, as a row"
+
+                commit w [ row "acme" "a1" 11m; row "acme" "a2" 21m ] |> ignore
+                let byId, byRow = judged ()
+                Expect.equal byId [ expected; expected ] $"{name}, by id, once the table has a run of its own"
+                Expect.equal byRow [ expected; expected ] $"{name}, as a row read before that run"
+
+                for run in minted |> List.choose _.Evidence.TriggerRef |> List.distinct do
+                    let runId = run.Substring(run.IndexOf '/' + 1)
+
+                    storage.Delete(w.Scope.ScopeId, $"_fact-tables/runs/{runId}.json")
+                    |> Async.RunSynchronously
+                    |> ignore
+
+                Expect.allEqual
+                    (fst (judged ()))
+                    (FactNotDisclosable DisclosureStages.UnknownDerivationRef)
+                    $"{name}, where nothing says which writer ran it"
+        }
+
         test "a quote the delegated tables hold chains, grounds, and is refused once superseded" {
             let w, _ = pairedWorld FactTableHistoryMode.AppendByRun
             commit w [ row "acme" "a1" 10m ] |> ignore
@@ -3788,15 +3886,17 @@ let private classedConfig =
          :: (partyConfig.Policies |> Map.toList |> List.map snd))
         []
 
-/// The same history in a release that declares the revenue column under
-/// `disclosure`: the same facts and tables, and a store and a writer made over
-/// the new declaration.
-let private redeclared (disclosure: FactTableDisclosure) (w: World) : World =
-    let table = skuTableUnder disclosure FactTableHistoryMode.AppendByRun
-
+/// The same history in a release that declares the table as `table`: the same
+/// facts and tables, and a store and a writer made over the new declaration.
+let private releasedAs (table: FactTableDefinition) (w: World) : World =
     match w.Delegated with
     | Some _ -> delegatedOf table w.Inner w.Storage w.Events (tickingClock ()) w.Scope.ScopeId
     | None -> w
+
+/// The same history in a release that declares the revenue column under
+/// `disclosure`.
+let private redeclared (disclosure: FactTableDisclosure) : World -> World =
+    releasedAs (skuTableUnder disclosure FactTableHistoryMode.AppendByRun)
 
 /// The verdicts of a chart's rows, by figure.
 let private verdictsOf config w =
@@ -3874,6 +3974,119 @@ let private redeclaredTests =
                     (verdictsOf classedConfig w |> List.map snd)
                     (FactNotDisclosable(DisclosureContributorScope.unsatisfiedRef [ "panel-co" ]))
                     $"the record's policy still taints the cell (quoted: {quoted})"
+        }
+
+        test "a row read before a commit replaced it is judged as its id is, or withheld where nothing quoted it" {
+            for committed in
+                [
+                    FactTableDisclosure.Surfaceable
+                    FactTableDisclosure.Restricted "panel"
+                    FactTableDisclosure.Restricted "licensed"
+                    FactTableDisclosure.Restricted "own-use"
+                    FactTableDisclosure.Internal
+                ] do
+                for quoted in [ false; true ] do
+                    let w = writtenBy true (skuTableUnder committed FactTableHistoryMode.AppendByRun)
+                    twoMonths w FactTableRunOptions.none |> ignore
+
+                    if quoted then
+                        quoteAll w
+
+                    let w = redeclared FactTableDisclosure.Surfaceable w
+
+                    let rows =
+                        revenueRows w
+                        |> List.filter (fun r ->
+                            not quoted || (held w "revenue" |> List.exists (fun f -> f.FactId = r.FactId)))
+
+                    Expect.isNonEmpty rows "figures were read"
+                    Expect.allEqual (rows |> List.map _.Disclosure) Surfaceable "each with the class declared now"
+
+                    twoMonths w (FactTableRunOptions.none |> FactTableRunOptions.withInputs [ licensedSource ])
+                    |> ignore
+
+                    let now = revenueRows w |> List.map _.FactId |> Set.ofList
+
+                    Expect.isFalse
+                        (rows |> List.exists (fun r -> now.Contains r.FactId))
+                        "and none is a row of the table now"
+
+                    let byRow =
+                        (gateOver classedConfig w :> IHeldFactRowDisclosureGate)
+                            .CheckHeldRows(w.Scope, "reader", FactBrowse, rows |> List.map _.FactId, rows)
+                        |> Async.RunSynchronously
+
+                    if quoted then
+                        Expect.equal
+                            byRow
+                            (checkIds classedConfig w (rows |> List.map _.FactId))
+                            $"committed under {committed}: the verdict its id has"
+
+                        Expect.equal
+                            (byRow |> Map.forall (fun _ verdict -> verdict = FactDisclosable))
+                            (committed = FactTableDisclosure.Surfaceable)
+                            $"committed under {committed}: shown only where it was surfaceable then"
+                    else
+                        Expect.allEqual
+                            (Map.values byRow)
+                            (FactNotDisclosable DisclosureStages.UnknownDerivationRef)
+                            $"committed under {committed}: nothing holds the row now"
+        }
+
+        test "a routine limited to the version declared now clears nothing committed at another" {
+            let table =
+                skuTableUnder FactTableDisclosure.Surfaceable FactTableHistoryMode.AppendByRun
+
+            let limitedTo versions =
+                DisclosureTaintConfig.ofLists
+                    (partyConfig.Policies |> Map.toList |> List.map snd)
+                    (clearingConfig.Declassifiers
+                     |> Map.toList
+                     |> List.map (fun (_, routine) -> { routine with Versions = versions }))
+
+            let next = {
+                table with
+                    SchemaVersion = table.SchemaVersion + 1
+            }
+
+            let earlier, later = $"v{table.SchemaVersion}", $"v{next.SchemaVersion}"
+
+            let judge delegated quoted config =
+                let w = writtenBy delegated table
+                plantLicensed w
+                twoMonths w fromLicensed |> ignore
+                let w = releasedAs next w
+
+                if quoted then
+                    quoteAll w
+
+                verdictsOf config w |> List.map snd
+
+            for quoted in [ false; true ] do
+                Expect.allEqual
+                    (judge false quoted (limitedTo [ later ]))
+                    (FactNotDisclosable "licensed")
+                    "the stored fact names the version it was computed at"
+
+                for versions in [ [ later ]; [ earlier ] ] do
+                    Expect.allEqual
+                        (judge true quoted (limitedTo versions))
+                        (FactNotDisclosable "licensed")
+                        $"a cell committed at {earlier} and declared at {later}, cleared at {versions} (quoted: {quoted})"
+
+                Expect.allEqual
+                    (judge true quoted (limitedTo []))
+                    FactDisclosable
+                    $"a routine that names no version clears it (quoted: {quoted})"
+
+            let w = writtenBy true next
+            plantLicensed w
+            twoMonths w fromLicensed |> ignore
+
+            Expect.allEqual
+                (verdictsOf (limitedTo [ later ]) w |> List.map snd)
+                FactDisclosable
+                "and it clears what was committed at the version it names"
         }
 
         test "a class declared stricter since wins over the one a cell was committed under" {

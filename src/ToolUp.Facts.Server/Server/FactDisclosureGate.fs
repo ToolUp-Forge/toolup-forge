@@ -1124,6 +1124,13 @@ type FactDisclosureGate
     // it as derived from nothing. Where that node names a fact nobody has a
     // node for, the head is settled with none; a head nobody has a node for is
     // left without one (`DisclosureStages.derivation`).
+    //
+    // A record's evidence, unlike a stored fact's, may name a fact by its bare
+    // id, and a digest that is no fact's has the same form (a value hash, which
+    // the fact table writers put in the evidence of every row they mint). So a
+    // bare id is read as naming a fact where the store holds one, by its node or
+    // by the fact alone (a quote of a past run, which has no node), and inherits
+    // nothing where it holds neither.
     let figureTaintIn (scope: ResolvedScope) : HeldFactRow list -> Async<FigureTaint> =
         let withJudged = PopulationUnderJudgement.indexed scope
         let ancestry = JudgedTaintAncestry.readFrom store scope
@@ -1157,17 +1164,21 @@ type FactDisclosureGate
                 heads
                 |> List.choose (fun h ->
                     match h.Derivation with
-                    | FigureDerivation.Fact fact -> Some(h.FactId, DisclosureTaintNode.ofFact fact)
-                    | FigureDerivation.Node node -> Some(h.FactId, node)
+                    | FigureDerivation.Fact fact -> Some(h.FactId, DisclosureTaintNode.ofFact fact, [])
+                    | FigureDerivation.Node node ->
+                        Some(h.FactId, node, node.Inputs |> List.filter ModelledFactPublish.isId)
                     | FigureDerivation.Place _
                     | FigureDerivation.Unknown -> None)
-                |> List.filter (fun (factId, _) ->
+                |> List.filter (fun (factId, _, _) ->
                     not (taint.Settled.ContainsKey factId || taint.Index.Nodes.ContainsKey factId))
 
             match own with
             | [] -> return taint
             | _ ->
-                let! upstream = ancestryOrWhole [] (own |> List.collect (snd >> _.Inputs) |> List.distinct)
+                let bare = own |> List.collect (fun (_, _, bare) -> bare) |> List.distinct
+
+                let! upstream =
+                    ancestryOrWhole bare (own |> List.collect (fun (_, node, _) -> node.Inputs) |> List.distinct)
 
                 let index =
                     DisclosureTaintIndex.apply
@@ -1177,6 +1188,36 @@ type FactDisclosureGate
                                 |> List.filter (fun (factId, _) -> not (taint.Index.Nodes.ContainsKey factId))
                         }
                         taint.Index
+
+                let! named =
+                    Async.Parallel(
+                        bare
+                        |> List.map (fun input -> async {
+                            if index.Nodes.ContainsKey input then
+                                return Some input
+                            else
+                                let! fact = store.Get(scope, input) |> FactStoreResult.orRaiseAsync
+                                return fact |> Option.map (fun _ -> input)
+                        }),
+                        maxConcurrentReads
+                    )
+
+                let named = named |> Array.choose id |> Set.ofArray
+
+                let own =
+                    own
+                    |> List.map (fun (factId, node, bare) ->
+                        let naming (input: string) =
+                            if named.Contains input && List.contains input bare then
+                                FactInput.ofFactId input
+                            else
+                                input
+
+                        factId,
+                        {
+                            node with
+                                Inputs = node.Inputs |> List.map naming
+                        })
 
                 return {
                     Index = index
