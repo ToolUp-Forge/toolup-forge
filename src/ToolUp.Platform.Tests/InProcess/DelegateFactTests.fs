@@ -4033,6 +4033,116 @@ let private redeclaredTests =
                             $"committed under {committed}: nothing holds the row now"
         }
 
+        test
+            "a row is judged as its id is where its table's head reads as absent, as a store answers a read it could not make" {
+            for committed in
+                [
+                    FactTableDisclosure.Surfaceable
+                    FactTableDisclosure.Restricted "panel"
+                    FactTableDisclosure.Restricted "licensed"
+                    FactTableDisclosure.Restricted "own-use"
+                    FactTableDisclosure.Internal
+                ] do
+                for quoted in [ false; true ] do
+                    let w = writtenBy true (skuTableUnder committed FactTableHistoryMode.AppendByRun)
+                    twoMonths w FactTableRunOptions.none |> ignore
+
+                    if quoted then
+                        quoteAll w
+
+                    let w = redeclared FactTableDisclosure.Surfaceable w
+
+                    let rows =
+                        revenueRows w
+                        |> List.filter (fun r ->
+                            not quoted || (held w "revenue" |> List.exists (fun f -> f.FactId = r.FactId)))
+
+                    Expect.isNonEmpty rows "figures were read"
+
+                    let heads =
+                        w.Storage.List(w.Scope.ScopeId, "_delegate-tables/head")
+                        |> Async.RunSynchronously
+
+                    Expect.isNonEmpty heads "the table has a head"
+
+                    for head in heads do
+                        w.Storage.Delete(w.Scope.ScopeId, head) |> Async.RunSynchronously |> ignore
+
+                    let byRow =
+                        (gateOver classedConfig w :> IHeldFactRowDisclosureGate)
+                            .CheckHeldRows(w.Scope, "reader", FactBrowse, rows |> List.map _.FactId, rows)
+                        |> Async.RunSynchronously
+
+                    if quoted then
+                        Expect.equal
+                            byRow
+                            (checkIds classedConfig w (rows |> List.map _.FactId))
+                            $"committed under {committed}: the verdict its id has"
+
+                        Expect.equal
+                            (byRow |> Map.forall (fun _ verdict -> verdict = FactDisclosable))
+                            (committed = FactTableDisclosure.Surfaceable)
+                            $"committed under {committed}: shown only where it was surfaceable then"
+                    else
+                        Expect.allEqual
+                            (Map.values byRow)
+                            (FactNotDisclosable DisclosureStages.UnknownDerivationRef)
+                            $"committed under {committed}: no fact is stored for the row"
+        }
+
+        test "a row of a table that never committed is judged by its stored fact, and withheld where none is stored" {
+            let w =
+                writtenBy true (skuTableUnder FactTableDisclosure.Surfaceable FactTableHistoryMode.AppendByRun)
+
+            let subject = {
+                Hierarchy = "products"
+                Path = [ "acme"; "a1" ]
+            }
+
+            let judged disclosure =
+                let fact =
+                    assertedIn w.Inner w.Scope {
+                        visitsDraft "north" 1m with
+                            Subject = subject
+                            Metric = MetricRef "revenue"
+                            Method = HumanAsserted $"{disclosure}"
+                            Disclosure = disclosure
+                    }
+
+                let row (factId: string) = {
+                    HeldFactRow.ofFact fact with
+                        FactId = factId
+                        Derivation =
+                            FigureDerivation.Place {
+                                Subject = subject
+                                PeriodFrom = Instant.toDateTime fact.Period.From
+                                PeriodTo = Instant.toDateTime fact.Period.To
+                            }
+                }
+
+                let unstored = String('e', 64)
+
+                let verdicts =
+                    (gateOver classedConfig w :> IHeldFactRowDisclosureGate)
+                        .CheckHeldRows(
+                            w.Scope,
+                            "reader",
+                            FactBrowse,
+                            [ fact.FactId; unstored ],
+                            [ row fact.FactId; row unstored ]
+                        )
+                    |> Async.RunSynchronously
+
+                verdicts[fact.FactId], verdicts[unstored]
+
+            Expect.equal
+                (judged Surfaceable)
+                (FactDisclosable, FactNotDisclosable DisclosureStages.UnknownDerivationRef)
+                "surfaceable"
+
+            Expect.equal (fst (judged Disclosure.Internal)) (FactNotDisclosable "Internal") "internal"
+        }
+
         test "a routine limited to the version declared now clears nothing committed at another" {
             let table =
                 skuTableUnder FactTableDisclosure.Surfaceable FactTableHistoryMode.AppendByRun

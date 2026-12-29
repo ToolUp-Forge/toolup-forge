@@ -3410,77 +3410,61 @@ type DelegatedFactStore
 
     // The cells of the current tables among `figures`, each as the fact a quote
     // of it mints and none of them minted: the rows each table holds where its
-    // figures were read, kept by id. Beside them the figures a table holds at no
-    // such place, a table that never committed asked for none.
-    let cellsAt
-        (scope: ResolvedScope)
-        (figures: (string * DelegateFact * FigurePlace) list)
-        : Async<Fact list * string list> =
-        async {
-            let! found =
-                figures
-                |> List.groupBy (fun (_, d, _) -> d.TableId, d.Query.Hierarchy, d.Query.Level)
-                |> List.map (fun (_, figures) -> async {
-                    let places = figures |> List.map (fun (_, _, place) -> place)
-                    let _, table, _ = List.head figures
+    // figures were read, kept by id.
+    let cellsAt (scope: ResolvedScope) (figures: (string * DelegateFact * FigurePlace) list) : Async<Fact list> = async {
+        let! found =
+            figures
+            |> List.groupBy (fun (_, d, _) -> d.TableId, d.Query.Hierarchy, d.Query.Level)
+            |> List.map (fun (_, figures) -> async {
+                let places = figures |> List.map (fun (_, _, place) -> place)
+                let _, table, _ = List.head figures
 
-                    let rec shared (a: string list) (b: string list) =
-                        match a, b with
-                        | x :: a, y :: b when x = y -> x :: shared a b
-                        | _ -> []
+                let rec shared (a: string list) (b: string list) =
+                    match a, b with
+                    | x :: a, y :: b when x = y -> x :: shared a b
+                    | _ -> []
 
-                    let query = {
-                        FactQuery.all with
-                            SubjectBranch =
-                                Some {
-                                    Hierarchy = table.Query.Hierarchy
-                                    PathPrefix = Some(places |> List.map _.Subject.Path |> List.reduce shared)
-                                    Level = None
-                                }
-                            PeriodOverlaps =
-                                Some {
-                                    From = places |> List.map _.PeriodFrom |> List.min |> Instant.ofDateTime
-                                    To = places |> List.map _.PeriodTo |> List.max |> Instant.ofDateTime
-                                    Label = None
-                                }
-                    }
+                let query = {
+                    FactQuery.all with
+                        SubjectBranch =
+                            Some {
+                                Hierarchy = table.Query.Hierarchy
+                                PathPrefix = Some(places |> List.map _.Subject.Path |> List.reduce shared)
+                                Level = None
+                            }
+                        PeriodOverlaps =
+                            Some {
+                                From = places |> List.map _.PeriodFrom |> List.min |> Instant.ofDateTime
+                                To = places |> List.map _.PeriodTo |> List.max |> Instant.ofDateTime
+                                Label = None
+                            }
+                }
 
-                    let! read = branchKept scope query table
-                    let kept = Option.defaultValue [||] read
+                let! kept = branchKept scope query table
+                let kept = Option.defaultValue [||] kept
 
-                    let cells =
-                        figures
-                        |> List.groupBy (fun (_, d, _) -> d.Metric)
-                        |> List.collect (fun (_, figures) ->
-                            let _, d, _ = List.head figures
-                            let wanted = figures |> List.map (fun (factId, _, _) -> factId) |> Set.ofList
+                return
+                    figures
+                    |> List.groupBy (fun (_, d, _) -> d.Metric)
+                    |> List.collect (fun (_, figures) ->
+                        let _, d, _ = List.head figures
+                        let wanted = figures |> List.map (fun (factId, _, _) -> factId) |> Set.ofList
 
-                            kept
-                            |> Array.choose (DelegateTableStore.Cell d)
-                            |> Array.choose (fun minted ->
-                                let draft = DelegateMint.draft minted.Minting d minted.Run (MintedRow minted.Row)
+                        kept
+                        |> Array.choose (DelegateTableStore.Cell d)
+                        |> Array.choose (fun minted ->
+                            let draft = DelegateMint.draft minted.Minting d minted.Run (MintedRow minted.Row)
 
-                                if wanted.Contains(DelegateMint.idOf draft) then
-                                    Some(DelegateMint.reconstruct draft minted.Run.Watermark.CommittedAt)
-                                else
-                                    None)
-                            |> List.ofArray)
+                            if wanted.Contains(DelegateMint.idOf draft) then
+                                Some(DelegateMint.reconstruct draft minted.Run.Watermark.CommittedAt)
+                            else
+                                None)
+                        |> List.ofArray)
+            })
+            |> Async.Sequential
 
-                    let found = cells |> List.map _.FactId |> Set.ofList
-
-                    return
-                        cells,
-                        (if Option.isNone read then
-                             []
-                         else
-                             figures
-                             |> List.map (fun (factId, _, _) -> factId)
-                             |> List.filter (found.Contains >> not))
-                })
-                |> Async.Sequential
-
-            return found |> Array.toList |> List.map fst |> List.concat, found |> Array.toList |> List.collect snd
-        }
+        return List.concat found
+    }
 
     // A stored fact settled as the store holds it, whatever class its caller
     // read it with.
@@ -3970,14 +3954,15 @@ type DelegatedFactStore
                     | FigureDerivation.Fact fact -> Some fact
                     | _ -> None)
 
-            let! placed, elsewhere =
+            let rows =
                 figures
                 |> List.choose (fun figure ->
                     match figure.Derivation, delegateOf (MetricRef figure.Metric) with
                     | FigureDerivation.Place place, Some d when place.Subject.Hierarchy = d.Query.Hierarchy ->
                         Some(figure.FactId, d, place)
                     | _ -> None)
-                |> cellsAt scope
+
+            let! placed = cellsAt scope rows
 
             let cellsAmong (facts: Fact list) =
                 facts
@@ -3999,15 +3984,20 @@ type DelegatedFactStore
                 | _ -> return! innerIndex scope
             }
 
-            // A figure its caller read as a row and its table no longer holds
-            // there, a later commit having replaced it. Its row carries the class
-            // declared when it was read, and the index says nothing of `Internal`:
-            // where it was quoted while it was current, that fact is what is
-            // settled; otherwise there is no node for it, and it is withheld.
-            let! replaced =
+            // A figure its caller read as a row and its table does not hold
+            // there: a later commit replaced it, or the table answers as one that
+            // never committed, which a blob store that could not read its head
+            // makes it do. Its row carries the class declared when it was read,
+            // and the index says nothing of `Internal`: where a fact is stored for
+            // it, that fact is what is settled; otherwise there is no node for it,
+            // and it is withheld.
+            let found = placed |> List.map _.FactId |> Set.ofList
+
+            let! elsewhere =
                 Async.Parallel(
-                    elsewhere
-                    |> List.filter index.Nodes.ContainsKey
+                    rows
+                    |> List.map (fun (factId, _, _) -> factId)
+                    |> List.filter (fun factId -> not (found.Contains factId) && index.Nodes.ContainsKey factId)
                     |> List.map (fun factId -> async {
                         let! fact = innerGet scope factId
                         return factId, fact
@@ -4015,14 +4005,14 @@ type DelegatedFactStore
                     FactTablePeriodLayout.ReadParallelism
                 )
 
-            let stored = replaced |> Array.toList |> List.choose snd
+            let stored = elsewhere |> Array.toList |> List.choose snd
             let! cells = settled scope (cells @ cellsAmong stored) index
 
             return {
                 Index = index
                 Settled =
                     [
-                        for factId, fact in replaced do
+                        for factId, fact in elsewhere do
                             factId,
                             fact
                             |> Option.map (asStored index)

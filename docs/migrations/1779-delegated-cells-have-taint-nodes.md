@@ -42,14 +42,16 @@ the token as an input, inherits from the records exactly as before.
 under another. A cell is judged under both: the class in its column's record, and the class declared now, so the stricter
 wins. **Lowering a column's declared class does not release history committed under the older one.** Where the older class
 is a policy the declaration no longer names, the record also stays upstream of the cell, so a propagating policy withholds
-it even at a surface that policy permits. To release a period, deliver it again.
+it even at a surface that policy permits. To release a period, deliver it again. A cell asked for by its id is also held to
+the class it was quoted under.
 
 **A column whose record is missing**, because the refresh that follows a commit failed, leaves nothing that says the class
 its cells were committed under, so they are withheld as `unknown-derivation` until the period is delivered again.
 
 **A cell committed at an older schema version holds both versions**, the one in its column's record and the one declared
 now, so a routine limited to either (`DeclassificationRoutine.Versions`) clears nothing at it. The default writer's fact
-keeps the version it was computed at, and is not cleared at the later one either.
+keeps the version it was computed at, and is not cleared at the later one either. A stored figure derived from a quoted cell
+is not covered: the walk from it reads the quote as it is stored, at the version declared when it was quoted.
 
 **A fact the default writer stored before its table was delegated is no cell.** It carries the same form of run token and
 has no column record. It is judged as it is stored. The default writer's own record of the run (`_fact-tables/runs/`) says
@@ -143,7 +145,7 @@ the class the row carries, and the class it was committed under is not looked up
 Nothing is stored, and nothing is read where the configuration cannot taint. Where it can, a check of cells reads their
 rows from the table again (the period blocks the read met, usually still cached), asks the store beneath for the ancestry
 of the cells and of their runs' inputs, and reads each run's record of a judged column that carries no policy, to tell
-`Surfaceable` from `Internal`. A quoted row its table no longer holds costs one read of its fact, and a stored fact with
-no column record one read of the default writer's record of its run. That ancestry holds the records of each run the cells
-came from, one per delegated column, so over PostgreSQL a check of cells from several thousand runs passes 10,000 rows and
-is answered from the whole index, as it is for stored facts.
+`Surfaceable` from `Internal`. A row with a stored fact that its table does not hold costs one read of that fact, and a
+stored fact with no column record one read of the default writer's record of its run. That ancestry holds the records of
+each run the cells came from, one per delegated column, so over PostgreSQL a check of cells from several thousand runs
+passes 10,000 rows and is answered from the whole index, as it is for stored facts.
