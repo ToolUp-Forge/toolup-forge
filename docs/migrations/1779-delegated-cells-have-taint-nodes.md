@@ -80,7 +80,8 @@ index and, beside it, each cell it finds, with its node and classes. A store tha
 
 **A figure with no node is refused.** Where the gate walks taint and a figure it would otherwise show has no node (the
 store holds none, and the row carries neither the fact nor the node), it is withheld under `unknown-derivation`. It was
-shown before. A row built from a fact, or read from a store that holds the fact, always has one.
+shown before. A row of a fact the store holds always has one. A row of a fact or a record it does not hold has the one it
+carries, unless that names a fact nobody holds a node for.
 
 ## What a consumer changes
 
