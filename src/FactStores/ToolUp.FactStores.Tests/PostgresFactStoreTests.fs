@@ -2339,7 +2339,16 @@ let private taintAncestryLive (dataSource: NpgsqlDataSource) =
         <| async {
             do! drop
             let target = opened AutoMigrate
-            let world = Harness.delegatedWorldWith FactTableHistoryMode.Replace false
+
+            let world =
+                Harness.delegatedOver
+                    target
+                    (InMemoryBlobStorage.InMemoryBlobStorage())
+                    (InMemoryEventStore.InMemoryEventStore())
+                    (Harness.tickingClock ())
+                    FactTableHistoryMode.Replace
+                    (Harness.newScope ())
+
             let source = "sha256:" + String('a', 64)
 
             let run = async {
@@ -2358,8 +2367,6 @@ let private taintAncestryLive (dataSource: NpgsqlDataSource) =
 
             do! run
 
-            let store = delegatedOver target world.Storage
-
             let threshold = {
                 PopulationQuery.create (MetricRef "revenue") "products" with
                     TopK = 3
@@ -2377,12 +2384,12 @@ let private taintAncestryLive (dataSource: NpgsqlDataSource) =
                             ContributorScope = None
                         }
                     ] [])
-                    store
+                    world.Store
                     world.Events
 
             let judged () =
                 JudgedPopulation.read
-                    store
+                    world.Store
                     (fun facts -> gate.Check(world.Scope, "reader", FactToolResult, facts |> List.map _.FactId))
                     world.Scope
                     threshold
@@ -2405,7 +2412,7 @@ let private taintAncestryLive (dataSource: NpgsqlDataSource) =
             let! refused = judged ()
             Expect.isError refused "each member is walked through the run's inputs"
             let! nodes = count $"{table}_taint WHERE scope = '{world.Scope.ScopeId}'"
-            Expect.equal nodes 2L "the store holds the producer and the one member that was quoted"
+            Expect.equal nodes 4L "the producer, a record for each column, and the one member that was quoted"
             do! drop
         }
 

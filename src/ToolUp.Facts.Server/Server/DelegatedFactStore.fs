@@ -3352,24 +3352,19 @@ type DelegatedFactStore
     // (the whole-scope listing the index is rebuilt from) is never delegated,
     // so the index rebuilt from this store is exactly the inner store's. An
     // inner store that keeps no index is listed, as the gate would list this
-    // one. The members of a population being judged here are nodes of it too,
-    // as they would be had the read quoted them, so a member inherits what its
-    // evidence carries whether or not anything has quoted it.
-    let wholeIndex (scope: ResolvedScope) : Async<DisclosureTaintIndex> =
-        let read = async {
-            match inner with
-            | :? IDisclosureTaintIndexSource as source -> return! source.ReadTaintIndex scope
-            | _ ->
-                let! all =
-                    innerQuery scope {
-                        FactQuery.all with
-                            IncludeSuperseded = true
-                    }
+    // one.
+    let innerIndex (scope: ResolvedScope) : Async<DisclosureTaintIndex> = async {
+        match inner with
+        | :? IDisclosureTaintIndexSource as source -> return! source.ReadTaintIndex scope
+        | _ ->
+            let! all =
+                innerQuery scope {
+                    FactQuery.all with
+                        IncludeSuperseded = true
+                }
 
-                return DisclosureTaintIndex.ofFacts all
-        }
-
-        PopulationUnderJudgement.indexed scope read
+            return DisclosureTaintIndex.ofFacts all
+    }
 
     // The delegate and the run token of a fact that is a cell of a delegated
     // table: the delegate's metric, at one of its subjects, and stamped as the
@@ -3443,82 +3438,163 @@ type DelegatedFactStore
         return List.concat found
     }
 
-    // `index` with the node of each cell, as the walk reads the fact the
-    // default writer stores for it. The records a commit leaves produce its
-    // run's token, which its cells name; a cell is what the run wrote beside
-    // them and not derived from them, so that edge is taken out of a cell's
-    // node, held or not, and no other is: whatever else produced the token
-    // stays upstream of the cell, named outright.
-    let withCells (cells: (Fact * DelegateFact * string) list) (index: DisclosureTaintIndex) : DisclosureTaintIndex =
-        let tokens = cells |> List.map (fun (_, _, token) -> token) |> Set.ofList
+    // Each cell settled as the walk reads the fact the default writer stored
+    // when its run was committed, over what `index` records.
+    //
+    // The records a commit leaves produce its run's token, which its cells
+    // name; a cell is what the run wrote beside them and not derived from them,
+    // so that edge is taken out of a cell's node, held or not, and no other is:
+    // whatever else produced the token stays upstream of the cell, named
+    // outright.
+    //
+    // The class a row was committed under is in the record of its own column
+    // and nowhere else. A cell is held under it, under the class declared now
+    // and under the held node's, and a record under a policy the declaration no
+    // longer names stays upstream of the cell. Without the record the class is
+    // not known, and neither is the cell's node.
+    let settled
+        (scope: ResolvedScope)
+        (cells: (Fact * DelegateFact * string) list)
+        (index: DisclosureTaintIndex)
+        : Async<Map<string, SettledFigure>> =
+        async {
+            let tokens = cells |> List.map (fun (_, _, token) -> token) |> Set.ofList
 
-        let producers =
-            DisclosureTaintIndex.toEntries index
-            |> List.collect (fun (factId, node) ->
-                node.Produces
-                |> List.filter tokens.Contains
-                |> List.map (fun token -> token, (factId, node)))
-            |> List.groupBy fst
-            |> List.map (fun (token, produced) -> token, List.map snd produced)
-            |> Map.ofList
+            let producers =
+                DisclosureTaintIndex.toEntries index
+                |> List.collect (fun (factId, node) ->
+                    node.Produces
+                    |> List.filter tokens.Contains
+                    |> List.map (fun token -> token, (factId, node)))
+                |> List.groupBy fst
+                |> List.map (fun (token, produced) -> token, List.map snd produced)
+                |> Map.ofList
 
-        let isRecordOf (table: string) (token: string) (factId: string, node: DisclosureTaintNode) =
-            node.Inputs = [ token ]
-            && node.Produces = [ token ]
-            && delegates
-               |> List.exists (fun d ->
-                   d.TableId = table
-                   && node.Versions
-                      |> List.exists (fun version -> DelegateMint.recordId d version token = factId))
+            // A record's address covers the version of the operation it was
+            // written at. A node stored before nodes recorded versions names
+            // none, and is matched at the version declared now.
+            let isRecordOf (d: DelegateFact) (token: string) (factId: string, node: DisclosureTaintNode) =
+                node.Inputs = [ token ]
+                && node.Produces = [ token ]
+                && (match node.Versions, d.Method with
+                    | [], Computed(_, version, _) -> [ version ]
+                    | versions, _ -> versions)
+                   |> List.exists (fun version -> DelegateMint.recordId d version token = factId)
 
-        let upstreamOf =
-            cells
-            |> List.map (fun (_, d, token) -> d.TableId, token)
-            |> List.distinct
-            |> List.map (fun (table, token) ->
-                (table, token),
-                producers.TryFind token
-                |> Option.defaultValue []
-                |> List.filter (isRecordOf table token >> not)
-                |> List.map (fst >> FactInput.ofFactId))
-            |> Map.ofList
-
-        {
-            Nodes =
+            // What produced each run's token, each with the column of the table
+            // it is the record of, if it is one.
+            let producersOf =
                 cells
-                |> List.fold
-                    (fun nodes (fact, d, token) ->
-                        let unstamped (node: DisclosureTaintNode) = {
-                            node with
-                                Inputs =
-                                    node.Inputs
-                                    |> List.collect (fun input ->
-                                        if input = token then
-                                            upstreamOf[d.TableId, token]
-                                        else
-                                            [ input ])
+                |> List.map (fun (_, d, token) -> d.TableId, token)
+                |> List.distinct
+                |> List.map (fun (table, token) ->
+                    let columns = delegates |> List.filter (fun d -> d.TableId = table)
+
+                    (table, token),
+                    producers.TryFind token
+                    |> Option.defaultValue []
+                    |> List.map (fun entry ->
+                        entry,
+                        columns
+                        |> List.tryFind (fun d -> isRecordOf d token entry)
+                        |> Option.map _.Metric))
+                |> Map.ofList
+
+            let recordsOf (d: DelegateFact) (token: string) =
+                producersOf[d.TableId, token]
+                |> List.filter (fun (_, column) -> column = Some d.Metric)
+                |> List.map fst
+
+            // A node says which policy classifies its fact, and not whether one
+            // with none is `Internal`: that record is read.
+            let! ``internal`` =
+                cells
+                |> List.map (fun (_, d, token) -> d.Metric, (d, token))
+                |> List.distinctBy (fun (metric, (_, token)) -> metric, token)
+                |> List.collect (fun (_, (d, token)) -> recordsOf d token)
+                |> List.filter (fun (_, node) -> List.isEmpty node.Policies)
+                |> List.map (fun (recordId, _) -> async {
+                    let! record = innerGet scope recordId
+
+                    return
+                        match record with
+                        | Some { Disclosure = Surfaceable } -> None
+                        | _ -> Some recordId
+                })
+                |> Async.Sequential
+
+            let ``internal`` = ``internal`` |> Array.choose id |> Set.ofArray
+
+            let settle (fact: Fact, d: DelegateFact, token: string) =
+                let records = recordsOf d token
+
+                let others =
+                    producersOf[d.TableId, token]
+                    |> List.filter (snd >> Option.isNone)
+                    |> List.map (fst >> fst)
+
+                let held = DisclosureTaintIndex.tryNode fact.FactId index
+                let own = DisclosureTaintNode.ofFact fact
+                let declared = DisclosureTaintNode.ofInputs d.Disclosure []
+
+                // A record under a policy the declaration no longer names.
+                let superseded =
+                    records
+                    |> List.filter (fun (_, record) ->
+                        record.Policies
+                        |> List.exists (fun policy -> not (List.contains policy declared.Policies)))
+                    |> List.map fst
+
+                let upstream = others @ superseded |> List.map FactInput.ofFactId
+
+                let unstamped (node: DisclosureTaintNode) = {
+                    node with
+                        Inputs =
+                            node.Inputs
+                            |> List.collect (fun input -> if input = token then upstream else [ input ])
+                }
+
+                let node =
+                    match held with
+                    | Some held ->
+                        // The operation and version a routine is matched to are
+                        // the stored node's alone, so a node that records no
+                        // version is not cleared at the one the cell is minted
+                        // at.
+                        {
+                            DisclosureTaintNode.join (unstamped held) (unstamped own) with
+                                Operations = held.Operations
+                                Versions = held.Versions
                         }
+                    | None -> unstamped own
 
-                        let own = unstamped (DisclosureTaintNode.ofFact fact)
+                let policies =
+                    node.Policies
+                    @ declared.Policies
+                    @ (records |> List.collect (snd >> _.Policies))
+                    |> List.distinct
 
-                        let node =
-                            match DisclosureTaintIndex.tryNode fact.FactId index with
-                            | Some held ->
-                                // The operation and version a routine is
-                                // matched to are the stored node's alone, so a
-                                // node that records no version is not cleared
-                                // at the one the cell is minted at.
-                                let joined = DisclosureTaintNode.join (unstamped held) own
+                let known =
+                    not (List.isEmpty records)
+                    && DisclosureTaintNode.namedInputs node |> List.forall index.Nodes.ContainsKey
 
-                                {
-                                    joined with
-                                        Operations = held.Operations
-                                        Versions = held.Versions
-                                }
-                            | None -> own
+                fact.FactId,
+                {
+                    Node =
+                        if known then
+                            Some { node with Policies = policies }
+                        else
+                            None
+                    Classes = [
+                        d.Disclosure
+                        for policy in policies do
+                            Restricted policy
+                        if records |> List.exists (fst >> ``internal``.Contains) then
+                            Disclosure.Internal
+                    ]
+                }
 
-                        Map.add fact.FactId node nodes)
-                    index.Nodes
+            return cells |> List.map settle |> Map.ofList
         }
 
     // The quote the delegated tables recorded under `factId` in the read's
@@ -3771,7 +3847,11 @@ type DelegatedFactStore
         }
 
     interface IDisclosureTaintIndexSource with
-        member _.ReadTaintIndex(scope: ResolvedScope) = wholeIndex scope
+        // The members of a population being judged here are nodes of it too,
+        // as they would be had the read quoted them, so a member inherits what
+        // its evidence carries whether or not anything has quoted it.
+        member _.ReadTaintIndex(scope: ResolvedScope) =
+            PopulationUnderJudgement.indexed scope (innerIndex scope)
 
     // The ancestry is the inner store's for the same reasons as the index is,
     // and is answered only where the inner store answers it.
@@ -3783,45 +3863,48 @@ type DelegatedFactStore
     // found with its run's inputs whether or not anything has quoted it: in the
     // evidence of a fact the caller holds, which a quote of a past run is, or
     // among the rows the caller read it from. Every other figure is the inner
-    // store's, by its id.
+    // store's, by its id, and is walked over what that store records: a cell is
+    // settled for itself alone. A member of a population being judged is among
+    // the figures and is settled from its fact.
     interface IDisclosureTaintFigureSource with
-        member _.ReadFigureTaint(scope: ResolvedScope, figures: JudgedFigure list) =
-            // Bound before any read, as the population being judged is.
-            let ancestry = JudgedTaintAncestry.readFrom inner scope
-            let whole = wholeIndex scope
+        member _.ReadFigureTaint(scope: ResolvedScope, figures: JudgedFigure list) = async {
+            let held =
+                figures
+                |> List.choose (fun figure ->
+                    match figure.Derivation with
+                    | FigureDerivation.Fact fact -> Some fact
+                    | _ -> None)
 
-            async {
-                let held =
-                    figures
-                    |> List.choose (fun figure ->
-                        match figure.Derivation with
-                        | FigureDerivation.Fact fact -> Some fact
-                        | _ -> None)
+            let! placed =
+                figures
+                |> List.choose (fun figure ->
+                    match figure.Derivation, delegateOf (MetricRef figure.Metric) with
+                    | FigureDerivation.Place place, Some d when place.Subject.Hierarchy = d.Query.Hierarchy ->
+                        Some(figure.FactId, d, place)
+                    | _ -> None)
+                |> cellsAt scope
 
-                let! placed =
-                    figures
-                    |> List.choose (fun figure ->
-                        match figure.Derivation, delegateOf (MetricRef figure.Metric) with
-                        | FigureDerivation.Place place, Some d when place.Subject.Hierarchy = d.Query.Hierarchy ->
-                            Some(figure.FactId, d, place)
-                        | _ -> None)
-                    |> cellsAt scope
+            let cells =
+                held @ placed
+                |> List.choose (fun fact -> cellOf fact |> Option.map (fun (d, token) -> fact, d, token))
 
-                let cells =
-                    held @ placed
-                    |> List.choose (fun fact -> cellOf fact |> Option.map (fun (d, token) -> fact, d, token))
+            let inputs =
+                cells
+                |> List.collect (fun (fact, _, _) -> fact.Evidence.InputHashes)
+                |> List.distinct
 
-                let inputs =
-                    cells
-                    |> List.collect (fun (fact, _, _) -> fact.Evidence.InputHashes)
-                    |> List.distinct
-
-                match! ancestry (figures |> List.map _.FactId) inputs with
-                | Some reachable -> return withCells cells reachable
-                | None ->
-                    let! index = whole
-                    return withCells cells index
+            let! index = async {
+                match inner with
+                | :? IDisclosureTaintAncestrySource as source ->
+                    match! source.ReadTaintAncestry(scope, figures |> List.map _.FactId, inputs) with
+                    | Some reachable -> return reachable
+                    | None -> return! innerIndex scope
+                | _ -> return! innerIndex scope
             }
+
+            let! settled = settled scope cells index
+            return { Index = index; Settled = settled }
+        }
 
     interface IFactPopulationCheckRead with
         member _.ReadToJudge(scope: ResolvedScope, q: PopulationQuery) = async {

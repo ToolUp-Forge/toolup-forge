@@ -429,6 +429,9 @@ let private gateTestsOver newStore =
                     node [ FactInput.ofFactId source.FactId ],
                     FactNotDisclosable "licensed"
                     "naming nothing restricted", node [ "dov-other" ], FactDisclosable
+                    "naming a fact nobody holds",
+                    node [ FactInput.ofFactId (String('f', 64)) ],
+                    FactNotDisclosable DisclosureStages.UnknownDerivationRef
                     "saying nothing", FigureDerivation.Unknown, FactNotDisclosable DisclosureStages.UnknownDerivationRef
                 ] do
                 let held = row derivation
@@ -438,6 +441,65 @@ let private gateTestsOver newStore =
                         .CheckHeldRows(TestScope.resolved scope, "u", FactExport, [ held.FactId ], [ held ])
 
                 Expect.equal (Map.toList verdicts) [ held.FactId, expected ] name
+        }
+
+        testCaseAsync "a published model output inherits what its evidence and its dataset vintage name"
+        <| async {
+            let store, events = newStore ()
+            let scope = "team-" + Guid.NewGuid().ToString("N")
+            let vintage = "sha256:" + String('b', 64)
+
+            let source =
+                assertFact
+                    store
+                    scope
+                    (draftOf "raw" (Computed("load", "1", "p")) (Series(HostKey vintage, None)) (Restricted "licensed") [])
+
+            let output (vintage: string) (inputs: string list) : ModelledFact =
+                let fact =
+                    IModelledFactStoreContract.Fixtures.modelled
+                        "s1"
+                        "revenue"
+                        0
+                        1m
+                        IModelledFactStoreContract.Fixtures.shopModel
+
+                {
+                    fact with
+                        Model = {
+                            fact.Model with
+                                DatasetVintageHash = vintage
+                        }
+                        Evidence = {
+                            fact.Evidence with
+                                InputHashes = inputs
+                        }
+                }
+
+            let other = "sha256:" + String('1', 64)
+
+            for name, fact, expected in
+                [
+                    "its evidence names the version", output other [ vintage ], FactNotDisclosable "licensed"
+                    "its evidence names the fact by its bare id",
+                    output other [ source.FactId ],
+                    FactNotDisclosable "licensed"
+                    "its vintage is the version", output vintage [], FactNotDisclosable "licensed"
+                    "its evidence names an id nobody holds",
+                    output other [ String('f', 64) ],
+                    FactNotDisclosable DisclosureStages.UnknownDerivationRef
+                    "it names nothing restricted", output other [ "sha256:" + String('2', 64) ], FactDisclosable
+                    "it names nothing", output other [], FactDisclosable
+                ] do
+                let! verdicts =
+                    ModelledFactDisclosure.check
+                        (FactDisclosureGate(store, events, taint = taintCfg))
+                        (TestScope.resolved scope)
+                        "u"
+                        FactExport
+                        [ fact ]
+
+                Expect.equal (Map.toList verdicts) [ fact.ModelledFactId, expected ] name
         }
 
         testCaseAsync
@@ -3475,9 +3537,10 @@ let private overHundred (query: PopulationQuery) : PopulationQuery = {
         Threshold = Some(AtLeast 100m)
 }
 
-/// Ten values, 91 to 100, in a delegated table nothing has quoted.
+/// Ten values, 91 to 100, in a delegated table nothing has quoted: the fact
+/// tier holds the records its commits leave, and no cell.
 let private unquotedWorld (history: ToolUp.Platform.Grounding.FactTableHistoryMode) (inputs: string list) =
-    let w = Delegated.delegatedWorldWith history false
+    let w = Delegated.delegatedWorldWith history true
 
     let options =
         match inputs with

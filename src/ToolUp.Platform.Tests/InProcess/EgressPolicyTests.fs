@@ -983,6 +983,11 @@ let private snapshotTests =
 
             Expect.contains DisclosurePolicyRefSnapshot.reservedPolicyRefs "unknown-fact" "the unresolvable-id ref"
 
+            Expect.contains
+                DisclosurePolicyRefSnapshot.reservedPolicyRefs
+                ToolUp.Facts.DisclosureStages.UnknownDerivationRef
+                "the ref of a figure whose derivation nobody can say"
+
             Expect.equal
                 DisclosurePolicyRefSnapshot.UnlabelledToken
                 (EgressLabel.render EgressLabel.unlabelled)

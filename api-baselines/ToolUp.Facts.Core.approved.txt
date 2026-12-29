@@ -369,6 +369,7 @@ ToolUp.Facts.DisclosureTaintIndexModule.empty : ToolUp.Facts.DisclosureTaintInde
 ToolUp.Facts.DisclosureTaintIndexModule.factIds(ToolUp.Facts.DisclosureTaintIndex) : Microsoft.FSharp.Collections.FSharpSet`1[System.String]
 ToolUp.Facts.DisclosureTaintIndexModule.ofEntries(Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, ToolUp.Facts.DisclosureTaintNode]]) : ToolUp.Facts.DisclosureTaintIndex
 ToolUp.Facts.DisclosureTaintIndexModule.ofFacts(Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact]) : ToolUp.Facts.DisclosureTaintIndex
+ToolUp.Facts.DisclosureTaintIndexModule.producers(ToolUp.Facts.DisclosureTaintIndex) : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.DisclosureTaintNode, Microsoft.FSharp.Collections.FSharpList`1[System.String]]
 ToolUp.Facts.DisclosureTaintIndexModule.restrictTo(Microsoft.FSharp.Collections.FSharpSet`1[System.String], ToolUp.Facts.DisclosureTaintIndex) : ToolUp.Facts.DisclosureTaintIndex
 ToolUp.Facts.DisclosureTaintIndexModule.toEntries(ToolUp.Facts.DisclosureTaintIndex) : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, ToolUp.Facts.DisclosureTaintNode]]
 ToolUp.Facts.DisclosureTaintIndexModule.tryNode(System.String, ToolUp.Facts.DisclosureTaintIndex) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DisclosureTaintNode]
@@ -571,6 +572,15 @@ ToolUp.Facts.FigurePlace..ctor(Fuaran.Facts.SubjectRef, System.DateTime, System.
 ToolUp.Facts.FigurePlace.PeriodFrom : System.DateTime { get }
 ToolUp.Facts.FigurePlace.PeriodTo : System.DateTime { get }
 ToolUp.Facts.FigurePlace.Subject : Fuaran.Facts.SubjectRef { get }
+ToolUp.Facts.FigureTaint (class)
+ToolUp.Facts.FigureTaint..ctor(ToolUp.Facts.DisclosureTaintIndex, Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Facts.SettledFigure])
+ToolUp.Facts.FigureTaint.Index : ToolUp.Facts.DisclosureTaintIndex { get }
+ToolUp.Facts.FigureTaint.Settled : Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Facts.SettledFigure] { get }
+ToolUp.Facts.FigureTaintModule (class)
+ToolUp.Facts.FigureTaintModule.classes(System.String, ToolUp.Facts.FigureTaint) : Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Disclosure]
+ToolUp.Facts.FigureTaintModule.ofIndex(ToolUp.Facts.DisclosureTaintIndex) : ToolUp.Facts.FigureTaint
+ToolUp.Facts.FigureTaintModule.tryNode(System.String, ToolUp.Facts.FigureTaint) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DisclosureTaintNode]
+ToolUp.Facts.FigureTaintModule.walkFrom(ToolUp.Facts.FigureTaint) : Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Collections.FSharpList`1[System.String], System.Tuple`2[ToolUp.Facts.DisclosureTaintIndex, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]]]]
 ToolUp.Facts.FreshnessHistogram (class)
 ToolUp.Facts.FreshnessHistogram..ctor(System.Int32, System.Int32)
 ToolUp.Facts.FreshnessHistogram.FreshCount : System.Int32 { get }
@@ -578,7 +588,7 @@ ToolUp.Facts.FreshnessHistogram.StaleCount : System.Int32 { get }
 ToolUp.Facts.IDisclosureTaintAncestrySource (interface)
 ToolUp.Facts.IDisclosureTaintAncestrySource.ReadTaintAncestry(ToolUp.Platform.ResolvedScope, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DisclosureTaintIndex]]
 ToolUp.Facts.IDisclosureTaintFigureSource (interface)
-ToolUp.Facts.IDisclosureTaintFigureSource.ReadFigureTaint(ToolUp.Platform.ResolvedScope, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.JudgedFigure]) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Facts.DisclosureTaintIndex]
+ToolUp.Facts.IDisclosureTaintFigureSource.ReadFigureTaint(ToolUp.Platform.ResolvedScope, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.JudgedFigure]) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Facts.FigureTaint]
 ToolUp.Facts.IDisclosureTaintIndexSource (interface)
 ToolUp.Facts.IDisclosureTaintIndexSource.ReadTaintIndex(ToolUp.Platform.ResolvedScope) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Facts.DisclosureTaintIndex]
 ToolUp.Facts.ISpecRefusal (interface)
@@ -1216,6 +1226,10 @@ ToolUp.Facts.RankedFactRef (class)
 ToolUp.Facts.RankedFactRef..ctor(System.Int32, System.String)
 ToolUp.Facts.RankedFactRef.FactId : System.String { get }
 ToolUp.Facts.RankedFactRef.Rank : System.Int32 { get }
+ToolUp.Facts.SettledFigure (class)
+ToolUp.Facts.SettledFigure..ctor(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DisclosureTaintNode], Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Disclosure])
+ToolUp.Facts.SettledFigure.Classes : Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Disclosure] { get }
+ToolUp.Facts.SettledFigure.Node : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DisclosureTaintNode] { get }
 ToolUp.Facts.SpecDoorRefusal (class)
 ToolUp.Facts.SpecDoorRefusal.IsAssertionFailed : System.Boolean { get }
 ToolUp.Facts.SpecDoorRefusal.IsInputsOverCap : System.Boolean { get }

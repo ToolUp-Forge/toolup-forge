@@ -1247,9 +1247,17 @@ store reconstructs and records beside its log.
   and each cell of the run names what the record produced. That edge is not followed from a cell, so a
   column's policy is judged once, as the cell's own. A figure derived from the run as a whole inherits
   from the records as before.
+- **A cell keeps the class it was committed under.** It is judged under the class in its column's record
+  and under the class declared now. Lowering a column's class does not release what was committed under
+  the older one; deliver the period again to release it. Under a policy that does not walk taint only the
+  class declared now is read.
 - **A cell whose derivation cannot be found is withheld**, under `unknown-derivation`: a later commit
-  replaced the row between the read and the check, for example. A run record that cannot be read fails the
-  check.
+  replaced the row between the read and the check, the read was of a past run's rows, its column's record is
+  missing, or its run names a fact (`fact:<id>`) no store holds a node for. A run record that cannot be
+  read fails the check.
+- **A figure derived from a cell is not covered.** A stored figure whose evidence names a cell that has no
+  node, one nothing has quoted or a quote of a past run, inherits nothing from that cell. Quote a current
+  cell before deriving a figure from it.
 
 See [the migration page](../migrations/1779-delegated-cells-have-taint-nodes.md).
 

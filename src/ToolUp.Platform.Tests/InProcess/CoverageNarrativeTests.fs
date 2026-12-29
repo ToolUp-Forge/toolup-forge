@@ -1274,7 +1274,7 @@ type private EveryReadStore(inner: IFactStore) =
     interface IDisclosureTaintFigureSource with
         member _.ReadFigureTaint(scope, figures) =
             asked.Add $"figures {scope.ScopeId} {figures}"
-            async.Return DisclosureTaintIndex.empty
+            async.Return(FigureTaint.ofIndex DisclosureTaintIndex.empty)
 
 let private blobStore () : IFactStore =
     BlobFactStore.createWithRegistryAndClock

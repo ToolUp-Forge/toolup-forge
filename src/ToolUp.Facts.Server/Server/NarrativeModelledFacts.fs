@@ -43,6 +43,19 @@ open ToolUp.Platform.Compose
 [<RequireQualifiedAccess>]
 module ModelledFactDisclosure =
 
+    /// What a record was derived from: the inputs its evidence names and the
+    /// dataset vintage its model evaluated. Evidence names an observed fact by
+    /// its bare id, which is read as a fact input; a content hash carries its
+    /// algorithm.
+    let private derivationOf (fact: ModelledFact) : DisclosureTaintNode =
+        let isFactId (input: string) =
+            input.Length = 64 && input |> Seq.forall System.Char.IsAsciiHexDigitLower
+
+        fact.Model.DatasetVintageHash
+        :: (fact.Evidence.InputHashes
+            |> List.map (fun input -> if isFactId input then FactInput.ofFactId input else input))
+        |> DisclosureTaintNode.ofInputs fact.Disclosure
+
     /// The verdict on each of `facts` for `principal` at `surface`, keyed by
     /// modelled fact id: each record judged by its own classification through
     /// the row form of `disclosure`. A gate that cannot judge a row is asked
@@ -71,8 +84,7 @@ module ModelledFactDisclosure =
                     FactId = fact.ModelledFactId
                     Metric = fact.Metric.Value
                     Disclosure = fact.Disclosure
-                    Derivation =
-                        FigureDerivation.Node(DisclosureTaintNode.ofInputs fact.Disclosure fact.Evidence.InputHashes)
+                    Derivation = FigureDerivation.Node(derivationOf fact)
                 })
             )
         | _, idForm -> idForm.Check(scope, principal, surface, ids)

@@ -1139,10 +1139,10 @@ module DisclosureTaintIndex =
     /// The node held for an address.
     let tryNode (factId: string) (index: DisclosureTaintIndex) : DisclosureTaintNode option = index.Nodes.TryFind factId
 
-    /// The immediate upstream of every fact: the addresses of the facts that
-    /// produced a version it was derived from, in its evidence order. Built
-    /// once per index, so a walk pays for the reverse map once.
-    let upstream (index: DisclosureTaintIndex) : string -> string list =
+    /// The addresses of the facts that produced a version a node was derived
+    /// from, in its evidence order. Built once per index, so every node asked
+    /// about, held by the index or not, pays for the reverse map once.
+    let producers (index: DisclosureTaintIndex) : DisclosureTaintNode -> string list =
         let producers =
             index.Nodes
             |> Map.toList
@@ -1151,13 +1151,18 @@ module DisclosureTaintIndex =
             |> List.map (fun (version, pairs) -> version, pairs |> List.map snd)
             |> Map.ofList
 
-        fun factId ->
-            match index.Nodes.TryFind factId with
-            | None -> []
-            | Some node ->
-                node.Inputs
-                |> List.collect (fun version -> producers.TryFind version |> Option.defaultValue [])
-                |> List.distinct
+        fun node ->
+            node.Inputs
+            |> List.collect (fun version -> producers.TryFind version |> Option.defaultValue [])
+            |> List.distinct
+
+    /// The immediate upstream of every fact: the addresses of the facts that
+    /// produced a version it was derived from, in its evidence order. Built
+    /// once per index, so a walk pays for the reverse map once.
+    let upstream (index: DisclosureTaintIndex) : string -> string list =
+        let producers = producers index
+
+        fun factId -> index.Nodes.TryFind factId |> Option.map producers |> Option.defaultValue []
 
     /// The part of the index a walk from `factIds`, or from a figure derived
     /// from `inputs`, can reach: the node of each id, of each fact an input
@@ -1285,20 +1290,86 @@ type JudgedFigure = {
     Derivation: FigureDerivation
 }
 
+/// What a check knows of one figure it judges, beside what a store records.
+type SettledFigure = {
+    /// What the figure was derived from. `None` where something it names cannot
+    /// be found, so its derivation is not known whole and the gate withholds it.
+    Node: DisclosureTaintNode option
+    /// The classes the figure is held under beside the one its caller read it
+    /// with. It is shown where every one of them permits.
+    Classes: Disclosure list
+}
+
+/// What a walk from a check's figures reads.
+type FigureTaint = {
+    /// The nodes the store records.
+    Index: DisclosureTaintIndex
+    /// The figures the check settles, by id. An entry stands for its figure
+    /// alone: any other figure derived from it is walked over `Index`, so that
+    /// a figure's verdict is the same whichever others are judged with it.
+    Settled: Map<string, SettledFigure>
+}
+
+/// Construction and the reads of `FigureTaint`.
+module FigureTaint =
+
+    /// What a store records, with no figure settled.
+    let ofIndex (index: DisclosureTaintIndex) : FigureTaint = { Index = index; Settled = Map.empty }
+
+    /// The node a figure is walked from: the settled one where there is an
+    /// entry, else the recorded one.
+    let tryNode (factId: string) (taint: FigureTaint) : DisclosureTaintNode option =
+        match taint.Settled.TryFind factId with
+        | Some settled -> settled.Node
+        | None -> DisclosureTaintIndex.tryNode factId taint.Index
+
+    /// The classes a figure is held under beside its caller's.
+    let classes (factId: string) (taint: FigureTaint) : Disclosure list =
+        taint.Settled.TryFind factId |> Option.map _.Classes |> Option.defaultValue []
+
+    /// The index and the upstream a walk from `figures` reads: each of them as
+    /// it was settled, and everything else as the store records it. The reverse
+    /// map is built once, however many walks are asked for.
+    let walkFrom (taint: FigureTaint) : string list -> DisclosureTaintIndex * (string -> string list) =
+        let producers = DisclosureTaintIndex.producers taint.Index
+
+        fun figures ->
+            let index: DisclosureTaintIndex = {
+                Nodes =
+                    figures
+                    |> List.fold
+                        (fun nodes factId -> nodes |> Map.change factId (fun _ -> tryNode factId taint))
+                        taint.Index.Nodes
+            }
+
+            index,
+            fun factId ->
+                DisclosureTaintIndex.tryNode factId index
+                |> Option.map producers
+                |> Option.defaultValue []
+
 /// A fact store that answers reads with figures it holds no fact for, and can
 /// say what each was derived from. The disclosure gate asks it for the nodes of
 /// what it judges, in place of the reads it inherits.
 type IDisclosureTaintFigureSource =
     inherit IDisclosureTaintAncestrySource
 
-    /// The index a walk from `figures` reads: at least what `ReadTaintAncestry`
-    /// owes for their ids, or the whole index where the store cannot say an
-    /// ancestry is complete, and with it the node and the ancestry of every
-    /// figure the store answers reads with, whether or not it holds a fact for
-    /// it.
+    /// What a walk from `figures` reads: in the index, at least what
+    /// `ReadTaintAncestry` owes for their ids, or the whole index where the
+    /// store cannot say an ancestry is complete; and settled, every figure the
+    /// store answers reads with and finds, whether or not it holds a fact for
+    /// it, with its ancestry in the index.
     ///
-    /// A figure whose node the store cannot find has none in the answer, and
-    /// the gate withholds it; a read that fails raises. A figure is never given
-    /// a node that leaves out something it was derived from.
-    abstract ReadFigureTaint:
-        scope: ToolUp.Platform.ResolvedScope * figures: JudgedFigure list -> Async<DisclosureTaintIndex>
+    /// A settled figure is held under every class the store knows for it: the
+    /// one it was committed under, and the one declared now. One whose own
+    /// evidence names a fact no store holds a node for is settled with no node.
+    /// A figure the store cannot find is not settled, and the gate withholds it
+    /// where the index holds no node for it either; a read of a past run finds
+    /// its rows at no place in the current table, so rows of one are withheld,
+    /// not judged. A read that fails raises.
+    ///
+    /// The promise is about the evidence of the figures asked about, and no
+    /// further up. A figure derived from an unquoted cell, or from a quote of a
+    /// past run, names an id the index holds no node for, and inherits nothing
+    /// from that cell.
+    abstract ReadFigureTaint: scope: ToolUp.Platform.ResolvedScope * figures: JudgedFigure list -> Async<FigureTaint>

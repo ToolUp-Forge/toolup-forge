@@ -35,6 +35,7 @@ open ToolUp.Platform.Compose
 //   6. Its verdicts and audit rows are the stored facts'.
 //   7. A figure nobody can say the derivation of is withheld, and never shown
 //      as one derived from nothing.
+//   8. So is a figure whose run names a fact no store holds.
 //
 // The factory hands back a fresh harness, so concurrent runs cannot
 // interfere.
@@ -297,6 +298,21 @@ let figureTests (name: string) (stored: Disclosure -> FigureGateHarness) (answer
                             let! expected = judgeFigures ofStored config surface storedRows
                             let! actual = judgeFigures ofAnswered config surface answeredRows
                             Expect.equal actual expected $"{own}, inputs %A{inputs}, accepting %A{accepting}, {surface}"
+        }
+
+        testCaseAsync "a figure whose run names a fact no store holds is withheld, and shown where nothing walks taint"
+        <| async {
+            let h = answered Surfaceable
+            let! rows = written h [ FactInput.ofFactId (String('d', 64)) ]
+            let! verdicts, _ = judgeFigures h figureConfig FactBrowse rows
+
+            Expect.allEqual
+                verdicts
+                (Some(FactNotDisclosable DisclosureStages.UnknownDerivationRef))
+                "an input nobody can find is not one that carries nothing"
+
+            let! inert, _ = judgeFigures h DisclosureTaintConfig.empty FactBrowse rows
+            Expect.allEqual inert (Some FactDisclosable) "and nothing asks where no policy taints"
         }
 
         testCaseAsync "a figure nobody can say the derivation of is withheld, and shown where nothing walks taint"
