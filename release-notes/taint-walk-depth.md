@@ -1,1 +1,0 @@
-- taint-walk-depth (next release): none — a disclosure check under a taint-propagating policy decides a derivation chain of any length; one of a few thousand facts, each derived from the one before, overflowed the stack and ended the host process.

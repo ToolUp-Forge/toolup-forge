@@ -1,1 +1,0 @@
-- companion-groups (0.56.0): none — the core broke since 0.55.1, so 38 companion version groups advance by a patch with this release: `fact-stores` and `knowledge-stores` moved additively, and the rest were compiled against the core that broke.
