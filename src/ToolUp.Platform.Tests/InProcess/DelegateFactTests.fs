@@ -2770,6 +2770,296 @@ let private delegationTwiceTests =
         }
     ]
 
+// ─── 13. The class read of a table no delegate holds ─────────────────
+
+/// An inner store offering the grouped read by classification, answered by
+/// `answer`, and a bucketed read answered by `buckets`; every other read is
+/// `inner`'s.
+type private ClassReads
+    (
+        inner: IFactStore,
+        answer: MetricRef list -> Async<FactBucketClassGroup list option>,
+        buckets: MetricRef list -> Async<(MetricRef * FactBucketRow list) list option>
+    ) =
+    let asked = ResizeArray<string * FactQuery * MetricRef list * FactBucketGrouping>()
+
+    /// Each grouped read by classification asked, as it was put.
+    member _.Asked = List.ofSeq asked
+
+    interface IFactBucketClassRead with
+        member _.QueryBucketClasses(scope, query, metrics, grouping) =
+            asked.Add((scope.ScopeId, query, metrics, grouping))
+            answer metrics
+
+    interface IFactBucketRowRead with
+        member _.QueryBucketRows(_, _, metrics, _) = buckets metrics
+
+    interface IFactStore with
+        member _.Assert(scope, draft) = inner.Assert(scope, draft)
+        member _.AssertBatch(scope, drafts) = inner.AssertBatch(scope, drafts)
+        member _.Get(scope, factId) = inner.Get(scope, factId)
+        member _.Query(scope, q) = inner.Query(scope, q)
+        member _.QueryWithCompetition(scope, q) = inner.QueryWithCompetition(scope, q)
+
+        member _.QuerySupersessionChain(scope, factId) =
+            inner.QuerySupersessionChain(scope, factId)
+
+        member _.QueryPopulation(scope, q) = inner.QueryPopulation(scope, q)
+
+let private classReadTests =
+    let units, revenue, visits =
+        MetricRef "units", MetricRef "revenue", MetricRef "visits"
+
+    // `units` adds up and is held by no delegate; `visits` is registered and
+    // does not; `revenue` is the delegated table's.
+    let metrics =
+        MetricRegistry.build [
+            for definition in
+                [
+                    metric "revenue" (Some(Additive(DecimalText.ofDecimal 0.01m)))
+                    metric "units" (Some(Additive(DecimalText.ofDecimal 0.01m)))
+                    metric "visits" None
+                    metric "segment" None
+                ] do
+                {
+                    MetricRegistration.Module = "sales"
+                    Definition = definition
+                }
+        ] [
+            {
+                SubjectRegistration.Module = "sales"
+                Definition = products
+            }
+        ]
+
+    let delegates =
+        match
+            DelegateFacts.resolve (tablesFor FactTableHistoryMode.AppendByRun DelegateFact.Destination) (Some metrics) [
+                "sku-sales"
+            ]
+        with
+        | Ok ds -> ds
+        | Error e -> failtestf "resolve: %s" e
+
+    let brand: SubjectRef = {
+        Hierarchy = "products"
+        Path = [ "acme" ]
+    }
+
+    // One bucket of two heads, one of each classification.
+    let groupOf (m: MetricRef) : FactBucketClassGroup = {
+        Metric = m
+        Buckets = [
+            {
+                Subject = brand
+                First = { brand with Path = [ "acme"; "a1" ] }
+                PeriodFrom = t0
+                PeriodTo = t0.AddMonths 1
+                Label = Some "2026-09"
+                Sum = Some 12m
+                Heads = 2
+                Numbered = 2
+                AsOf = t0
+            }
+        ]
+        Classes = [
+            {
+                Disclosure = Disclosure.toString Internal
+                Representative = "fact-a"
+                Count = 1
+            }
+            {
+                Disclosure = Disclosure.toString Surfaceable
+                Representative = "fact-b"
+                Count = 1
+            }
+        ]
+    }
+
+    let answering (ms: MetricRef list) =
+        async.Return(Some(ms |> List.map groupOf))
+
+    let emptyBuckets (ms: MetricRef list) =
+        async.Return(Some(ms |> List.map (fun m -> m, [])))
+
+    let byBrand = {
+        FactBucketGrouping.none with
+            SubjectDepth = Some 1
+    }
+
+    // The branch a view's read of the whole table names.
+    let branch = {
+        FactQuery.all with
+            SubjectBranch =
+                Some {
+                    Hierarchy = "products"
+                    PathPrefix = None
+                    Level = Some 2
+                }
+            Method = Some(delegates.Head.Method)
+    }
+
+    let blob () =
+        BlobFactStore.createWithRegistryAndClock
+            (InMemoryBlobStorage())
+            (InMemoryEventStore.InMemoryEventStore())
+            (Some metrics)
+            (tickingClock ())
+
+    let over (inner: IFactStore) : DelegatedFactStore =
+        DelegatedFactStore.create inner (InMemoryBlobStorage()) delegates (Some metrics) (tickingClock ())
+
+    let scope = TestScope.resolved (newScope ())
+
+    let classesOf (store: obj) query ms grouping =
+        match store with
+        | :? IFactBucketClassRead as classes ->
+            classes.QueryBucketClasses(scope, query, ms, grouping) |> Async.RunSynchronously
+        | _ -> failtest "the delegated store does not offer the class read"
+
+    let bucketsOf (store: DelegatedFactStore) query ms grouping =
+        (store :> IFactBucketRowRead).QueryBucketRows(scope, query, ms, grouping)
+        |> Async.RunSynchronously
+
+    testList "the class read of a table no delegate holds" [
+        test "a class read naming no delegated metric is the inner store's answer, asked once as it was put" {
+            let inner = ClassReads(blob (), answering, emptyBuckets)
+            let store = over inner
+
+            Expect.equal
+                (classesOf store branch [ units; visits ] FactBucketGrouping.none)
+                (Some [ groupOf units; groupOf visits ])
+                "the inner store's groups"
+
+            Expect.equal (classesOf store branch [ units ] byBrand) (Some [ groupOf units ]) "and its sums to a level"
+
+            Expect.equal
+                inner.Asked
+                [
+                    scope.ScopeId, branch, [ units; visits ], FactBucketGrouping.none
+                    scope.ScopeId, branch, [ units ], byBrand
+                ]
+                "each asked once, as it was put"
+        }
+
+        test "a class read naming a delegated metric, alone or beside others, is declined and the inner store not asked" {
+            let inner = ClassReads(blob (), answering, emptyBuckets)
+            let store = over inner
+
+            // Reads the table answers, and reads of its metric the inner store
+            // answers with what was quoted: all of them have a row path.
+            let queries = [
+                "the table's branch", branch
+                "no branch", { branch with SubjectBranch = None }
+                "another method",
+                {
+                    branch with
+                        Method = Some(HumanAsserted "analyst")
+                }
+                "one subject",
+                {
+                    branch with
+                        SubjectBranch = None
+                        Subject = Some { brand with Path = [ "acme"; "a1" ] }
+                }
+            ]
+
+            for name, query in queries do
+                for asked in [ [ revenue ]; [ revenue; units ]; [ units; revenue ] ] do
+                    Expect.isNone
+                        (classesOf store query asked FactBucketGrouping.none)
+                        (sprintf "%s: %A is declined" name asked)
+
+            Expect.equal inner.Asked [] "the inner store is asked nothing"
+        }
+
+        test "what is declined for a delegated table is answered from its rows" {
+            // The inner store holds one quote of the table's two rows, and
+            // would answer its class read from that one alone.
+            let storage = InMemoryBlobStorage() :> IBlobStorage
+            let inner = ClassReads(blob (), answering, emptyBuckets)
+
+            let w =
+                delegatedOver
+                    inner
+                    storage
+                    (InMemoryEventStore.InMemoryEventStore())
+                    (tickingClock ())
+                    FactTableHistoryMode.AppendByRun
+                    (newScope ())
+
+            commit w [ row "acme" "a1" 10m; row "acme" "a2" 5m ] |> ignore
+            Expect.equal (point w "revenue" [ "acme"; "a1" ]).Length 1 "one row is quoted"
+            Expect.equal (held w "revenue").Length 1 "and is all the inner store holds of the table"
+
+            let store = w.Delegated.Value
+
+            Expect.isNone
+                ((store :> obj :?> IFactBucketClassRead).QueryBucketClasses(w.Scope, branch, [ revenue ], byBrand)
+                 |> Async.RunSynchronously)
+                "the class read is declined"
+
+            match
+                (store :> IFactBucketRowRead).QueryBucketRows(w.Scope, branch, [ revenue ], byBrand)
+                |> Async.RunSynchronously
+            with
+            | Some [ m, [ bucket ] ] ->
+                Expect.equal m revenue "the metric asked"
+                Expect.equal bucket.Sum (Some 15m) "both rows of the table are summed"
+                Expect.equal bucket.Contributors.Length 2 "each of them a contributor"
+            | other -> failtestf "one bucket of the table: %A" other
+        }
+
+        test "an inner store without the class read is declined, whatever is asked" {
+            let store = over (blob ())
+
+            for asked in [ [ units ]; [ revenue ]; [ units; revenue ] ] do
+                Expect.isNone (classesOf store branch asked FactBucketGrouping.none) (sprintf "%A" asked)
+        }
+
+        test "a fault met by the class read is declined, as the bucketed row read declines it" {
+            let faults _ : Async<'T option> = async { return failwith "the store is unreachable" }
+            let throws _ : Async<'T option> = failwith "the store is unreachable"
+
+            for name, store in
+                [
+                    "while reading", over (ClassReads(blob (), faults, faults))
+                    "when asked", over (ClassReads(blob (), throws, throws))
+                ] do
+                Expect.isNone (bucketsOf store branch [ units ] byBrand) (sprintf "%s: the row read declines" name)
+                Expect.isNone (classesOf store branch [ units ] byBrand) (sprintf "%s: and the class read" name)
+        }
+
+        test "the class read is declined wherever the bucketed row read is, before the inner store is asked" {
+            let inner = ClassReads(blob (), answering, emptyBuckets)
+            let store = over inner
+
+            for name, asked, grouping in
+                [
+                    "a sum of a metric not declared additive", [ units; visits ], byBrand
+                    "a grain not offered",
+                    [ units ],
+                    {
+                        FactBucketGrouping.none with
+                            Grain = "fortnight"
+                    }
+                ] do
+                Expect.isNone (bucketsOf store branch asked grouping) (sprintf "%s: the row read declines" name)
+                Expect.isNone (classesOf store branch asked grouping) (sprintf "%s: and the class read" name)
+
+            Expect.equal inner.Asked [] "the inner store is asked nothing"
+
+            let misordered =
+                over (ClassReads(blob (), List.rev >> answering, List.rev >> emptyBuckets))
+
+            Expect.isNone
+                (bucketsOf misordered branch [ units; visits ] FactBucketGrouping.none)
+                "groups that are not the ones asked for: the row read declines"
+
+            Expect.isNone (classesOf misordered branch [ units; visits ] FactBucketGrouping.none) "and the class read"
+        }
+    ]
+
 #warnon "44"
 
 let tests =
@@ -2795,4 +3085,5 @@ let tests =
         coverageTests
         replacementOrderTests
         delegationTwiceTests
+        classReadTests
     ]

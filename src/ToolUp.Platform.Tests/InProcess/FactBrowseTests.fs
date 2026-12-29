@@ -6728,6 +6728,337 @@ module private CoveredDay =
             faultTests
         ]
 
+// ─── A leading roll-up over a composition that delegates tables ──────
+
+/// A view's leading roll-up, read through the fact tier a host composes with
+/// one of its two tables delegated: the store's grouped read by classification
+/// answers it for the table no delegate holds, and the rows answer it for the
+/// one a delegate does, whichever table that is.
+module private DelegatedClassPath =
+    open ViewInputs
+
+    /// The view-input metrics, each declared to add up, which a read that sums
+    /// their heads needs.
+    let additive: IMetricRegistry =
+        MetricRegistry.build [
+            for m in cubeMetrics @ targetMetrics do
+                {
+                    MetricRegistration.Module = "sales"
+                    Definition = {
+                        metric m with
+                            RollUp = Some(Additive(DecimalText.ofDecimal 0.01m))
+                    }
+                }
+        ] [
+            {
+                SubjectRegistration.Module = "sales"
+                Definition = products
+            }
+        ]
+
+    /// `inner`, holding its facts, offering beside its rows a grouped read by
+    /// classification at the table's own periods, summed from its facts, and
+    /// counting what it is asked.
+    type ClassStore(inner: IFactStore) =
+        let rows = inner :?> IFactSliceRowRead
+        let mutable rowReads = 0
+        let classReads = ResizeArray<string list>()
+
+        let ordinal (a: SubjectRef) (b: SubjectRef) =
+            List.compareWith (fun (x: string) y -> String.CompareOrdinal(x, y)) a.Path b.Path
+
+        let bucketsOf (depth: int) (heads: FactSurfaceRow list) : FactBucketTotal list =
+            heads
+            |> List.groupBy (fun r ->
+                {
+                    r.Member.Subject with
+                        Path = List.truncate depth r.Member.Subject.Path
+                },
+                r.Member.PeriodFrom)
+            |> List.map (fun ((subject, from), held) ->
+                let numbers = held |> List.choose _.Member.Magnitude
+
+                {
+                    Subject = subject
+                    First = held |> List.map _.Member.Subject |> List.sortWith ordinal |> List.head
+                    PeriodFrom = from
+                    PeriodTo = held.Head.Member.PeriodTo
+                    Label = held.Head.Label
+                    Sum = if numbers.IsEmpty then None else Some(List.sum numbers)
+                    Heads = held.Length
+                    Numbered = numbers.Length
+                    AsOf = held |> List.map _.Member.AsOf |> List.min
+                })
+            |> List.sortBy (fun b -> b.Subject.Path, b.PeriodFrom)
+
+        /// The row reads asked so far.
+        member _.RowReads = rowReads
+
+        /// The metrics each grouped read by classification named, in order.
+        member _.ClassReads = List.ofSeq classReads
+
+        interface IFactSliceRowRead with
+            member _.QuerySeriesRows(scope, query) =
+                rowReads <- rowReads + 1
+                rows.QuerySeriesRows(scope, query)
+
+            member _.QuerySliceRows(scope, query, metrics) =
+                rowReads <- rowReads + 1
+                rows.QuerySliceRows(scope, query, metrics)
+
+        interface IFactBucketClassRead with
+            member _.QueryBucketClasses(scope, query, metrics, grouping) = async {
+                classReads.Add(metrics |> List.map _.Value)
+
+                let groupOf (depth: int) (metric: MetricRef) = async {
+                    let! heads = inner.Query(scope, { query with Metric = Some metric }) |> TestScope.ok
+                    let rows = heads |> List.map FactSurfaceRow.ofFact
+
+                    let classes =
+                        heads
+                        |> List.map HeldFactRow.ofFact
+                        |> ToolUp.Platform.Tests.Contracts.IFactClassDisclosureGateContract.classesOf
+
+                    return {
+                        Metric = metric
+                        Buckets = bucketsOf depth rows
+                        Classes = classes |> List.collect _.Classes
+                    }
+                }
+
+                match grouping.Grain, grouping.SubjectDepth with
+                | FactPeriodGrain.Native, Some depth ->
+                    let! groups = metrics |> List.map (groupOf depth) |> Async.Sequential
+                    return Some(List.ofArray groups)
+                | _ -> return None
+            }
+
+        interface IFactStore with
+            member _.Assert(scope, draft) = inner.Assert(scope, draft)
+            member _.AssertBatch(scope, drafts) = inner.AssertBatch(scope, drafts)
+            member _.Get(scope, factId) = inner.Get(scope, factId)
+            member _.Query(scope, query) = inner.Query(scope, query)
+
+            member _.QueryWithCompetition(scope, query) =
+                inner.QueryWithCompetition(scope, query)
+
+            member _.QuerySupersessionChain(scope, factId) =
+                inner.QuerySupersessionChain(scope, factId)
+
+            member _.QueryPopulation(scope, query) = inner.QueryPopulation(scope, query)
+
+    /// The browse a host composes over both tables, `delegated` alone held as
+    /// a delegated table, under coverage narratives when `narrated`: its
+    /// dependencies, the store it was composed on and the scope both tables
+    /// were published to through it.
+    let composed (delegated: string) (narrated: bool) =
+        let storage = InMemoryBlobStorage() :> IBlobStorage
+        let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+        let store =
+            ClassStore(
+                BlobFactStore.createWithSurface
+                    storage
+                    events
+                    (Some additive)
+                    (tickingClock ())
+                    FactSurfaceOptions.defaults
+            )
+
+        let bound: IFactTableRegistry =
+            FactTableRegistry.build [
+                for t in [ cube; targets ] do
+                    {
+                        FactTableRegistration.Module = "sales"
+                        Definition = t
+                    }
+            ] [
+                for t in [ cube; targets ] do
+                    BindFactTable(
+                        t.Id,
+                        (if t.Id = delegated then
+                             DelegateFact.Destination
+                         else
+                             DefaultFactTableWriter.Destination)
+                    )
+            ]
+
+        let app =
+            {
+                ServerApp.empty with
+                    Config = {
+                        ServerConfig.defaults with
+                            Stores = {
+                                ServerConfig.defaults.Stores with
+                                    FactStore = FeatureMode.Enabled
+                            }
+                    }
+            }
+            |> FactsCompose.withOptions {
+                FactsComposeOptions.defaults with
+                    StoreImplementation = Some(FactStoreReplacement.create "test" (fun _ -> store :> IFactStore))
+                    FactTableWriter = true
+                    DelegateFacts = [ delegated ]
+                    CoverageNarratives =
+                        if narrated then
+                            Some(CoverageNarrative.CoverageNarrativeOptions.everyScope "u")
+                        else
+                            None
+            }
+            |> FactBrowseHandler.withFactBrowse
+
+        let services = ServiceCollection() :> IServiceCollection
+        services.AddSingleton<IBlobStorage>(storage) |> ignore
+        services.AddSingleton<IEventStore>(events) |> ignore
+        services.AddSingleton<IMetricRegistry>(additive) |> ignore
+        services.AddSingleton<IFactTableRegistry>(bound) |> ignore
+
+        services.AddSingleton<ILogger>(
+            { new ILogger with
+                member _.Debug _ = ()
+                member _.Info _ = ()
+                member _.Warn _ = ()
+                member _.Error(_, _) = ()
+            }
+        )
+        |> ignore
+
+        match ServerApp.serviceConfig app with
+        | Some configure -> configure services |> ignore
+        | None -> failtest "the composed fact tier registers its services"
+
+        let provider = services.BuildServiceProvider()
+        let writer = provider.GetRequiredService<IFactTableWriter>()
+        let scope = TestScope.resolved (newScope ())
+        commit writer scope cube.Id FactTableRunOptions.none (cubeRows [ 0..2 ] (fun _ _ -> 0m))
+
+        let deps =
+            FactBrowseHandler.factBrowseDeps (DefaultHttpContext(RequestServices = provider))
+            |> Option.defaultWith (fun () -> failtest "the composition holds the browse dependencies")
+
+        {
+            deps with
+                Views = Some(ViewRegistry.seriesReader (registered ()))
+        },
+        store,
+        scope,
+        events
+
+    /// A series with the instant its slices were read taken out.
+    let unstamped (answer: Result<FactSeries, string>) =
+        match answer with
+        | Ok series -> {
+            series with
+                Points = series.Points |> List.map (fun p -> { p with AsOf = DateTime.MinValue })
+          }
+        | Error e -> failtestf "the series: %s" e
+
+    /// The disclosure audit rows `read` writes, by type, and its answer.
+    let audited (events: IEventStore) (scope: ResolvedScope) (read: unit -> 'T) =
+        let rows () =
+            events.ReadBySource(scope.ScopeId, FactEvents.SourceModule)
+            |> Async.RunSynchronously
+            |> List.map _.EventType
+            |> List.countBy id
+            |> Map.ofList
+
+        let before = rows ()
+        let answer = read ()
+
+        let written =
+            rows ()
+            |> Map.toList
+            |> List.map (fun (kind, n) -> kind, n - (before |> Map.tryFind kind |> Option.defaultValue 0))
+            |> List.filter (fun (_, n) -> n > 0)
+
+        answer, written
+
+    /// The units each brand sold on each day the cube was written for.
+    let brandDays = [
+        for brand in [ "b0"; "b1" ] do
+            for d in 0..2 ->
+                [ brand ],
+                day0.AddDays(float d),
+                Some(List.sum [ for i in 0 .. skusOf brand - 1 -> decimal (1 + i + d) ])
+    ]
+
+    let pointsOf (series: FactSeries) =
+        series.Points
+        |> List.map (fun p -> p.SubjectPath, p.PeriodFrom, p.Value)
+        |> List.sort
+
+    let units = viewQuery brandUnits "units" 3
+
+    /// The same read with no grouped read by classification to ask: the row
+    /// path, as the browse took it over every delegated composition before.
+    let byRows (deps: FactBrowseHandler.FactBrowseDeps) scope query =
+        served
+            {
+                deps with
+                    Store = DelegateHistoryHarness.SeamSpy deps.Store
+            }
+            scope
+            query
+
+    let tests =
+        testList "a view's leading roll-up where a host delegates tables" [
+            for narrated in [ false; true ] do
+                let under =
+                    if narrated then
+                        "under coverage narratives"
+                    else
+                        "delegated tables alone"
+
+                test (sprintf "over a table no delegate holds, the store's grouped read answers it (%s)" under) {
+                    let deps, store, scope, events = composed targets.Id narrated
+
+                    let viaRows, rowAudit =
+                        audited events scope (fun () -> unstamped (byRows deps scope units))
+
+                    Expect.equal store.ClassReads [] "the row path asks no grouped read"
+                    let reads = store.RowReads
+
+                    let answer, audit =
+                        audited events scope (fun () -> unstamped (served deps scope units))
+
+                    Expect.equal store.ClassReads [ [ "units" ] ] "the grouped read is asked once"
+                    Expect.equal store.RowReads reads "and no row is read"
+                    Expect.equal answer viaRows "the series the rows give"
+                    Expect.equal audit rowAudit "and the same audit rows"
+                    Expect.equal (pointsOf answer) brandDays "each brand's units, day by day"
+                }
+
+                test (sprintf "over a delegated table, its rows answer it as before (%s)" under) {
+                    let deps, store, scope, events = composed cube.Id narrated
+
+                    let viaRows, rowAudit =
+                        audited events scope (fun () -> unstamped (byRows deps scope units))
+
+                    let answer, audit =
+                        audited events scope (fun () -> unstamped (served deps scope units))
+
+                    Expect.equal answer viaRows "the series the rows give"
+                    Expect.equal audit rowAudit "and the same audit rows"
+                    Expect.equal (pointsOf answer) brandDays "each brand's units, day by day, from the table"
+                    Expect.equal store.ClassReads [] "the store that holds none of the table is not asked its classes"
+                }
+
+            test "a withheld column of a table no delegate holds is withheld as the rows withhold it" {
+                let deps, _, scope, events = composed targets.Id false
+                let returns = viewQuery brandFigures "returns" 3
+
+                let viaRows, rowAudit =
+                    audited events scope (fun () -> unstamped (byRows deps scope returns))
+
+                let answer, audit =
+                    audited events scope (fun () -> unstamped (served deps scope returns))
+
+                Expect.equal answer viaRows "the series the rows give"
+                Expect.equal audit rowAudit "and the same audit rows"
+                Expect.all answer.Points (fun p -> p.Value.IsNone) "no value is served"
+            }
+        ]
+
 let tests =
     testList "Phase 895 — fact browse surface" [
         boundedTests
@@ -6755,4 +7086,5 @@ let tests =
         LeadingRollUp.tests
         classGateTests
         CoveredDay.tests
+        DelegatedClassPath.tests
     ]

@@ -2422,6 +2422,10 @@ module internal DelegateBuckets =
 /// answers is summed in one pass over the rows the read keeps, each bucket
 /// carrying every cell summed into it as a contributor, and declined wherever
 /// the sum could differ from summing the row read's heads.
+///
+/// **The bucketed read by classification** (`IFactBucketClassRead`) is the
+/// inner store's own where no metric it names is delegated, and is declined
+/// where one is, or where the inner store offers none.
 type DelegatedFactStore
     internal
     (
@@ -3067,6 +3071,12 @@ type DelegatedFactStore
         | Some(Additive _) -> true
         | _ -> false
 
+    // Whether a grouped read of `metrics` may be answered at all: its grain is
+    // offered, and it sums no metric the registry does not declare additive.
+    let groups (grouping: FactBucketGrouping) (metrics: MetricRef list) : bool =
+        List.contains grouping.Grain FactPeriodGrain.all
+        && (not (FactBucketGrouping.sums grouping) || List.forall declaredAdditive metrics)
+
     // The inner store's buckets of `metrics`, where it offers the read.
     let innerBucketRows
         (scope: ResolvedScope)
@@ -3096,13 +3106,35 @@ type DelegatedFactStore
         (metrics: MetricRef list)
         (grouping: FactBucketGrouping)
         : Async<(MetricRef * FactBucketRow list) list option> =
-        if
-            not (List.contains grouping.Grain FactPeriodGrain.all)
-            || (FactBucketGrouping.sums grouping && not (List.forall declaredAdditive metrics))
-        then
-            async.Return None
-        else
+        if groups grouping metrics then
             routed scope query metrics (DelegateBuckets.sum grouping) (innerBucketRows scope query grouping)
+        else
+            async.Return None
+
+    /// The inner store's groups and classifications of `metrics`, where it
+    /// offers the read and no metric named is a delegate's. The inner store
+    /// holds only what was quoted of a delegated table, so its classes would
+    /// leave the table's own rows unjudged: a call naming a delegated metric,
+    /// alone or beside others, is declined whatever it asks of it, and the
+    /// caller reads rows. A metric with no delegate is one `bucketRows` routes
+    /// to the inner store under every query.
+    let bucketClasses
+        (scope: ResolvedScope)
+        (query: FactQuery)
+        (metrics: MetricRef list)
+        (grouping: FactBucketGrouping)
+        : Async<FactBucketClassGroup list option> =
+        async {
+            match inner with
+            | :? IFactBucketClassRead as classes when
+                groups grouping metrics && List.forall (delegateOf >> Option.isNone) metrics
+                ->
+                match! classes.QueryBucketClasses(scope, query, metrics, grouping) with
+                | Some answered when answered |> List.map (fun (g: FactBucketClassGroup) -> g.Metric) = metrics ->
+                    return Some answered
+                | _ -> return None
+            | _ -> return None
+        }
 
     let seriesRows (scope: ResolvedScope) (query: FactQuery) : Async<FactSurfaceRow list option> = async {
         match query.Metric with
@@ -3607,6 +3639,14 @@ type DelegatedFactStore
             (scope: ResolvedScope, query: FactQuery, metrics: MetricRef list, grouping: FactBucketGrouping)
             =
             declineOnFault (bucketRows scope query metrics grouping)
+
+    // The same read with one row per classification in place of the heads: the
+    // inner store's, for the metrics no delegate answers.
+    interface IFactBucketClassRead with
+        member _.QueryBucketClasses
+            (scope: ResolvedScope, query: FactQuery, metrics: MetricRef list, grouping: FactBucketGrouping)
+            =
+            declineOnFault (bucketClasses scope query metrics grouping)
 
     interface IFactStore with
         // Writes are the inner store's: a delegate never intercepts an

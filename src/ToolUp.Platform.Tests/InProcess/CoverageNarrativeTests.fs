@@ -1332,8 +1332,6 @@ let private wrappers: Type list =
 let private deliberatelyHidden: ((Type * Type) * string) list = [
     (typeof<CoverageNarrative.CoverageNarrativeFactStore>, typeof<IDelegatedFactWalks>),
     "the walks are a service of their own, which their callers resolve; a store that answers for them says it IS the delegated store, which this wrapper is not"
-    (typeof<DelegatedFactStore>, typeof<IFactBucketClassRead>),
-    "the inner store holds only the quotes of a delegated metric, so its classes would leave the table's rows out; the bucketed row read answers in its place"
 ]
 
 /// The type a caller probes when `wrapper` wraps a store offering every read.
