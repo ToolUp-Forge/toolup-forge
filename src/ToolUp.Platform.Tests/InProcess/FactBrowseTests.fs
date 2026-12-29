@@ -6101,6 +6101,76 @@ let private severalColumnTests =
                 "a range off the bucket boundaries refuses the request"
         }
 
+        test "at a coarser grain several columns ask the store once, for the columns that add up" {
+            // Two ISO weeks from Monday 5 January 2026, the fifth day of data.
+            let from = ViewInputs.day0.AddDays 4.0
+            let store = ViewInputs.CubeStore(2, 18, (fun _ day -> day >= 4))
+
+            // The cube's registry with every metric summed but returns.
+            let registry =
+                MetricRegistry.build [
+                    for definition in ViewInputs.registry.Metrics do
+                        {
+                            MetricRegistration.Module = "sales"
+                            Definition = {
+                                definition with
+                                    RollUp =
+                                        if definition.Id = "returns" then
+                                            Some NonAdditive
+                                        else
+                                            Some(Additive(DecimalText.ofDecimal 0.01m))
+                            }
+                        }
+                ] [
+                    {
+                        SubjectRegistration.Module = "sales"
+                        Definition = products
+                    }
+                ]
+
+            let deps = {
+                ViewInputs.scaleDeps store with
+                    Registry = Some registry
+            }
+
+            let scope = TestScope.resolved (newScope ())
+            let columns = [ "units"; "returns"; "revenue"; "cost" ]
+
+            for label, view in
+                [
+                    "the table", None
+                    "the sku view", Some(ViewInputs.source ViewInputs.skuFigures)
+                    "the brand view", Some(ViewInputs.source ViewInputs.brandFigures)
+                ] do
+                let query = {
+                    Columns.viewQuery ViewInputs.skuFigures columns 18 with
+                        PeriodFrom = from
+                        PeriodTo = from.AddDays 14.0
+                        View = view
+                        Grain = Some FactPeriodGrain.IsoWeek
+                }
+
+                let before = store.Asked.Length
+                let answer = Columns.served deps scope query
+
+                Expect.equal
+                    (List.skip before store.Asked)
+                    [ [ "units"; "revenue"; "cost" ] ]
+                    (label + ": one read of the store, for the three columns that add up")
+
+                Expect.stringContains (Columns.refusedOf "returns" answer) "nonAdditive" (label + " refuses returns")
+
+                for metric in [ "units"; "revenue"; "cost" ] do
+                    let weeks =
+                        (Columns.seriesOf metric answer).Points
+                        |> List.map _.PeriodFrom
+                        |> List.distinct
+
+                    Expect.equal weeks [ from; from.AddDays 7.0 ] (sprintf "%s serves the weekly %s" label metric)
+
+                Expect.equal answer (Columns.alone deps scope query) (label + ": each is what it answers alone")
+        }
+
         test "a request's own fault refuses the request, as the single read words it" {
             let w = ViewInputs.written ()
             let deps = ViewInputs.depsOver w (snd (ViewInputs.gatesOf w).Head)

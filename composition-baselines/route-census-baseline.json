@@ -498,6 +498,14 @@
   {
     "ComponentIdentity": "module:ToolUp.Facts.Shared",
     "KindLabel": "remoting-endpoint",
+    "EndpointPath": "IFactBrowseApi.QuerySeriesColumns",
+    "Requirements": ["claim:scope"
+    ],
+    "Classification": "explicit-requirement"
+  },
+  {
+    "ComponentIdentity": "module:ToolUp.Facts.Shared",
+    "KindLabel": "remoting-endpoint",
     "EndpointPath": "IFactBrowseApi.QuerySlice",
     "Requirements": ["claim:scope"
     ],
