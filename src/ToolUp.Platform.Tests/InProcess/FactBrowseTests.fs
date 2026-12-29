@@ -173,14 +173,8 @@ type private RecordingGate(inner: FactDisclosureGate, denied: Set<string>) =
             return overlay verdicts
         }
 
-    // A read by classification names no id, so an overlay that denies one
-    // sends it to the rows.
-    interface IFactClassDisclosureGate with
-        member _.JudgeClasses(scope, principal, surface, groups) =
-            if denied.IsEmpty || groups.IsEmpty then
-                (inner :> IFactClassDisclosureGate).JudgeClasses(scope, principal, surface, groups)
-            else
-                async.Return(FactClassVerdict.RowsNeeded "the test names the figures it denies")
+    interface IBudgetedDisclosureGate with
+        member _.ChargesBudget = (inner :> IBudgetedDisclosureGate).ChargesBudget
 
 /// The same gate offered in its held form only, so a series read through it
 /// reads facts — the fact path the row path must agree with.
@@ -4186,8 +4180,8 @@ module private ViewInputs =
             member _.CheckHeld(_, _, _, ids, _) = all ids
           interface IHeldFactRowDisclosureGate with
               member _.CheckHeldRows(_, _, _, ids, _) = all ids
-          interface IFactClassDisclosureGate with
-              member _.JudgeClasses(_, _, _, _) = async.Return FactClassVerdict.Admitted
+          interface IBudgetedDisclosureGate with
+              member _.ChargesBudget = false
         }
 
     /// The browse over a cube store, reading the registered views.
@@ -4299,13 +4293,13 @@ module private ViewInputs =
     }
 
     /// The world's store and writer in `scope`, with nothing written.
-    let unwritten (scope: ResolvedScope) : Written =
+    let unwritten (surface: FactSurfaceOptions) (scope: ResolvedScope) : Written =
         let storage = InMemoryBlobStorage()
         let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
         let clock = tickingClock ()
 
         let store =
-            BlobFactStore.createWithSurface storage events (Some registry) clock FactSurfaceOptions.defaults
+            BlobFactStore.createWithSurface storage events (Some registry) clock surface
 
         let writer =
             DefaultFactTableWriter.createWithClock store storage events tables (Some registry) clock
@@ -4319,8 +4313,13 @@ module private ViewInputs =
 
     /// `unwritten` in `scope`, its cube's first run opened with `days` and its
     /// day-1 revision with `dayOne`.
-    let writtenIn (scope: ResolvedScope) (days: FactTableRunOptions) (dayOne: FactTableRunOptions) : Written =
-        let w = unwritten scope
+    let writtenIn
+        (surface: FactSurfaceOptions)
+        (scope: ResolvedScope)
+        (days: FactTableRunOptions)
+        (dayOne: FactTableRunOptions)
+        : Written =
+        let w = unwritten surface scope
         let writer = w.Writer
         commit writer scope cube.Id days (cubeRows [ 0..2 ] (fun _ _ -> 0m))
 
@@ -4343,7 +4342,11 @@ module private ViewInputs =
         w
 
     let written () : Written =
-        writtenIn (TestScope.resolved (newScope ())) FactTableRunOptions.none FactTableRunOptions.none
+        writtenIn
+            FactSurfaceOptions.defaults
+            (TestScope.resolved (newScope ()))
+            FactTableRunOptions.none
+            FactTableRunOptions.none
 
     /// The browse over the written world through `gate`, its clock still.
     let depsOver (w: Written) (gate: IHeldFactDisclosureGate) : FactBrowseHandler.FactBrowseDeps = {
@@ -6143,8 +6146,8 @@ let private severalColumnTests =
 
                           (ViewInputs.admitting :?> IHeldFactRowDisclosureGate)
                               .CheckHeldRows(scope, principal, surface, ids, held)
-                  interface IFactClassDisclosureGate with
-                      member _.JudgeClasses(_, _, _, _) = async.Return FactClassVerdict.Admitted
+                  interface IBudgetedDisclosureGate with
+                      member _.ChargesBudget = false
                 }
 
             let deps = {
@@ -7052,11 +7055,9 @@ let private classGateTests =
 module private DecidedAlone =
 
     /// A gate that records the ids of every call it judges, and answers what
-    /// `inner` answers. It offers the forms `inner` offers, and `classes`
-    /// answers a read by classification.
+    /// `inner` answers. `classes` answers a read by classification.
     type CountingGate(inner: IHeldFactDisclosureGate, classes: FactBucketClassGroup list -> Async<FactClassVerdict>) =
         let judged = ResizeArray<string list>()
-        let grouped = ResizeArray<string list>()
 
         /// `inner`, its own reading of classes included.
         new(inner: FactDisclosureGate, scope: ResolvedScope) =
@@ -7065,11 +7066,11 @@ module private DecidedAlone =
                 fun groups -> (inner :> IFactClassDisclosureGate).JudgeClasses(scope, "u", FactBrowse, groups)
             )
 
+        /// `ViewInputs.admitting`, counted.
+        new() = CountingGate(ViewInputs.admitting, (fun _ -> async.Return FactClassVerdict.Admitted))
+
         /// The ids of each call, in order.
         member _.Judged = List.ofSeq judged
-
-        /// The metrics of each read by classification that named any.
-        member _.Grouped = List.ofSeq grouped
 
         interface IHeldFactDisclosureGate with
             member _.CheckHeld(scope, principal, surface, ids, held) =
@@ -7083,27 +7084,42 @@ module private DecidedAlone =
                 (inner :?> IHeldFactRowDisclosureGate).CheckHeldRows(scope, principal, surface, ids, held)
 
         interface IFactClassDisclosureGate with
-            member _.JudgeClasses(_, _, _, groups) =
-                if not groups.IsEmpty then
-                    grouped.Add(groups |> List.map (fun g -> g.Metric.Value))
+            member _.JudgeClasses(_, _, _, groups) = classes groups
 
-                classes groups
+        interface IBudgetedDisclosureGate with
+            member _.ChargesBudget = (inner :?> IBudgetedDisclosureGate).ChargesBudget
 
-    /// `inner` counted, its reading of a joint read left open: classes are
-    /// judged by their rows, and nothing says a charge is made per read. The
-    /// joint path is then taken under a gate that would otherwise be read a
-    /// column at a time.
-    let joining (inner: FactDisclosureGate) : CountingGate =
-        CountingGate(
-            inner,
-            fun groups ->
-                async.Return(
-                    if groups.IsEmpty then
-                        FactClassVerdict.Admitted
-                    else
-                        FactClassVerdict.RowsNeeded "the test judges rows"
-                )
-        )
+    /// A written store that records the metrics each head read names, and
+    /// answers what `inner` answers.
+    type AskedStore(inner: IFactStore) =
+        let asked = ResizeArray<string list>()
+
+        member _.Asked = List.ofSeq asked
+
+        interface IFactStore with
+            member _.Assert(scope, draft) = inner.Assert(scope, draft)
+            member _.AssertBatch(scope, drafts) = inner.AssertBatch(scope, drafts)
+            member _.Get(scope, id) = inner.Get(scope, id)
+
+            member _.Query(scope, query) =
+                asked.Add(query.Metric |> Option.map _.Value |> Option.toList)
+                inner.Query(scope, query)
+
+            member _.QueryWithCompetition(scope, query) =
+                inner.QueryWithCompetition(scope, query)
+
+            member _.QuerySupersessionChain(scope, id) = inner.QuerySupersessionChain(scope, id)
+            member _.QueryPopulation(scope, query) = inner.QueryPopulation(scope, query)
+
+        interface IFactSeriesRowRead with
+            member _.QuerySeriesRows(scope, query) =
+                asked.Add(query.Metric |> Option.map _.Value |> Option.toList)
+                (inner :?> IFactSeriesRowRead).QuerySeriesRows(scope, query)
+
+        interface IFactSliceRowRead with
+            member _.QuerySliceRows(scope, query, metrics) =
+                asked.Add(metrics |> List.map _.Value)
+                (inner :?> IFactSliceRowRead).QuerySliceRows(scope, query, metrics)
 
     /// Every audit row `answer` wrote, repeats included, beside its answer.
     let everyRow (events: IEventStore) (scope: ResolvedScope) (answer: unit -> 'T) : 'T * (string * string) list =
@@ -7181,11 +7197,50 @@ module private DecidedAlone =
         Versions = []
     }
 
+    /// A taint-propagating source of the partner's.
+    let partnerSource = {
+        ClassGate.licensed with
+            ContributorScope = Some "partner-co"
+    }
+
+    /// The restricted column's policy, as one the browse shows and the
+    /// partner's data is carried under.
+    let partnerReturns = {
+        ClassGate.partner with
+            PolicyRef = "returns-figures"
+    }
+
+    /// The taint configurations that can change a verdict or an audit row,
+    /// with what each must be seen to write over the derived world.
+    let taints: (string * DisclosureTaintConfig * string list) list = [
+        "a restricted ancestor",
+        DisclosureTaintConfig.ofLists [ ClassGate.licensed ] [],
+        [ DisclosureEvents.DeniedType ]
+        "a restricted ancestor a routine clears",
+        DisclosureTaintConfig.ofLists [ ClassGate.licensed ] [ routine [] ],
+        [ DisclosureEvents.DeclassifiedType; DisclosureEvents.DeniedType ]
+        "a contributing party", DisclosureTaintConfig.ofLists [ partnerReturns ] [], [ DisclosureEvents.AccessedType ]
+        "a contributing party's ancestor a routine clears",
+        DisclosureTaintConfig.ofLists [ partnerSource ] [ routine [ "partner-co" ] ],
+        [ DisclosureEvents.AccessedType; DisclosureEvents.DeclassifiedType ]
+    ]
+
+    /// Three columns that read a metric each, of a view and of its table: no
+    /// fact is read by two of them, so one read owes every audit row the
+    /// single reads owe, as many times.
+    let apart: (string * FactSeriesColumnsQuery) list =
+        let view = Columns.viewQuery ViewInputs.skuFigures [ "units"; "cost"; "returns" ] 3
+
+        [ "the view", view; "the table", { view with View = None } ]
+
     /// The written world with the day-1 run derived from the restricted
-    /// source, in a team's scope.
+    /// source, in a team's scope. Its store answers head reads as rows.
     let derivedWorld () : ViewInputs.Written =
         let scope = ClassGate.resolvedAt ("t" + Guid.NewGuid().ToString("N"))
-        let w = ViewInputs.writtenIn scope FactTableRunOptions.none derived
+
+        let w =
+            ViewInputs.writtenIn FactSurfaceOptions.always scope FactTableRunOptions.none derived
+
         plantSource w
         w
 
@@ -7247,7 +7302,8 @@ let private decidedAloneTests =
     testList "each column of one read is decided as its own read decides it" [
 
         test "a column's rows are headed by its own label, never by another column's" {
-            let w = ViewInputs.unwritten (TestScope.resolved (newScope ()))
+            let w =
+                ViewInputs.unwritten FactSurfaceOptions.always (TestScope.resolved (newScope ()))
 
             // Two runs of one day. The second renames the day and changes
             // every cost but only one sku's units, so the units it left alone
@@ -7318,7 +7374,9 @@ let private decidedAloneTests =
             // One sku's day, its figures derived from a restricted source
             // through a routine whose budget has room for one release.
             let w =
-                ViewInputs.unwritten (ClassGate.resolvedAt ("t" + Guid.NewGuid().ToString("N")))
+                ViewInputs.unwritten
+                    FactSurfaceOptions.always
+                    (ClassGate.resolvedAt ("t" + Guid.NewGuid().ToString("N")))
 
             ViewInputs.commit w.Writer w.Scope ViewInputs.cube.Id DecidedAlone.derived [
                 ViewInputs.cubeRow "b0" 0 1 (fun _ -> 0m)
@@ -7364,6 +7422,86 @@ let private decidedAloneTests =
                     Expect.equal charged spent (label + ": as the single reads charge it")
         }
 
+        test "a taint configuration with no budget leaves the columns one read of the store" {
+            for condition, config, events in DecidedAlone.taints do
+                let w = DecidedAlone.derivedWorld ()
+                let store = DecidedAlone.AskedStore w.Store
+
+                let deps = {
+                    ViewInputs.depsOver w (FactDisclosureGate(w.Store, w.Events, taint = config)) with
+                        Store = store
+                }
+
+                for source, query in DecidedAlone.apart do
+                    let label = sprintf "%s, %s" condition source
+
+                    let reading answer =
+                        let before = store.Asked.Length
+
+                        let columns, rows =
+                            DecidedAlone.everyRow w.Events w.Scope (fun () -> answer deps w.Scope query)
+
+                        columns, rows, List.skip before store.Asked
+
+                    let expected, owed, singles = reading Columns.alone
+                    let together, written, asked = reading Columns.served
+
+                    Expect.equal singles (List.map List.singleton query.Metrics) (label + ": alone, a read for each")
+                    Expect.equal asked [ query.Metrics ] (label + ": together, one read of the store")
+
+                    Expect.equal together expected (label + ": the same answers, withheld marks and counts included")
+
+                    Expect.equal written owed (label + ": and every audit row, as often")
+
+                    for event in events do
+                        Expect.contains (List.map fst written) event (sprintf "%s: %s is written" label event)
+        }
+
+        test "a gate that does not say whether it charges a budget is asked a column at a time" {
+            let w = DecidedAlone.derivedWorld ()
+            let platform = FactDisclosureGate(w.Store, w.Events)
+
+            // Everything the platform gate offers a browse, but what it says
+            // of a budget.
+            let silent =
+                { new IHeldFactDisclosureGate with
+                    member _.CheckHeld(scope, principal, surface, ids, held) =
+                        (platform :> IHeldFactDisclosureGate).CheckHeld(scope, principal, surface, ids, held)
+                  interface IHeldFactRowDisclosureGate with
+                      member _.CheckHeldRows(scope, principal, surface, ids, held) =
+                          (platform :> IHeldFactRowDisclosureGate).CheckHeldRows(scope, principal, surface, ids, held)
+                  interface IFactClassDisclosureGate with
+                      member _.JudgeClasses(scope, principal, surface, groups) =
+                          (platform :> IFactClassDisclosureGate).JudgeClasses(scope, principal, surface, groups)
+                }
+
+            for name, gate in
+                [
+                    "a decorator", silent
+                    "the gate fixed at a surface", FactBrowseHandler.atSurface FactBrowse platform
+                    "a gate in its held form", heldOnly platform
+                ] do
+                let store = DecidedAlone.AskedStore w.Store
+
+                let deps = {
+                    ViewInputs.depsOver w gate with
+                        Store = store
+                }
+
+                for source, query in DecidedAlone.apart do
+                    let label = sprintf "%s, %s" name source
+                    let expected = Columns.alone deps w.Scope query
+                    let before = store.Asked.Length
+                    let columns = Columns.served deps w.Scope query
+
+                    Expect.equal
+                        (List.skip before store.Asked)
+                        (List.map List.singleton query.Metrics)
+                        (label + ": a read for each column")
+
+                    Expect.equal columns expected (label + ": each what it answers alone")
+        }
+
         test "rows no column is answered from are never judged" {
             // The cost begins on day 2, and the brand's stretch on day 1: the
             // rows of one read would not be the rows of each column's own.
@@ -7386,8 +7524,7 @@ let private decidedAloneTests =
                     "a joined table", ViewInputs.bothTargets, [ "target"; "stretch" ]
                 ] do
                 let judging answer =
-                    let gate =
-                        DecidedAlone.CountingGate(ViewInputs.admitting, fun _ -> async.Return FactClassVerdict.Admitted)
+                    let gate = DecidedAlone.CountingGate()
 
                     let deps = {
                         ViewInputs.scaleDeps store with
@@ -7507,8 +7644,7 @@ let private decidedAloneTests =
                     ViewInputs.cubeHeads 2 18 (fun _ day -> day >= 4) metric
                     |> List.map (if metric = "cost" then fault else id)
 
-                let gate =
-                    DecidedAlone.CountingGate(ViewInputs.admitting, fun _ -> async.Return FactClassVerdict.Admitted)
+                let gate = DecidedAlone.CountingGate()
 
                 let deps = {
                     ViewInputs.scaleDeps (ViewInputs.HeadStore heads) with
@@ -7545,15 +7681,7 @@ let private decidedAloneTests =
 
         testCaseAsync "under each condition the gate decides by, one read decides what the single reads decide"
         <| async {
-            let returns: DisclosurePolicy = {
-                ClassGate.partner with
-                    PolicyRef = "returns-figures"
-            }
-
             let anywhere = ClassGate.anywhere
-
-            let taint policies routines (w: ViewInputs.Written) =
-                FactDisclosureGate(w.Store, w.Events, taint = DisclosureTaintConfig.ofLists policies routines)
 
             let purpose (w: ViewInputs.Written) =
                 FactDisclosureGate(w.Store, w.Events, purpose = ClassGate.purposes)
@@ -7584,90 +7712,56 @@ let private decidedAloneTests =
                     )
                 :?> FactDisclosureGate
 
-            let partnerSource = {
-                ClassGate.licensed with
-                    ContributorScope = Some "partner-co"
-            }
-
-            // Each condition: the gate, what the caller claims or is, the
-            // audit rows it must be seen to write, and whether the platform
-            // gate's own reading lets the columns be read together.
+            // Each condition: the gate, what the caller claims or is, and the
+            // audit rows it must be seen to write.
             let conditions = [
-                "a restricted ancestor",
-                taint [ ClassGate.licensed ] [],
-                anywhere,
-                [ DisclosureEvents.DeniedType ],
-                false
-                "a restricted ancestor a routine clears",
-                taint [ ClassGate.licensed ] [ DecidedAlone.routine [] ],
-                anywhere,
-                [ DisclosureEvents.DeclassifiedType; DisclosureEvents.DeniedType ],
-                false
-                "a contributing party", taint [ returns ] [], anywhere, [ DisclosureEvents.AccessedType ], false
-                "a contributing party's ancestor a routine clears",
-                taint [ partnerSource ] [ DecidedAlone.routine [ "partner-co" ] ],
-                anywhere,
-                [ DisclosureEvents.AccessedType; DisclosureEvents.DeclassifiedType ],
-                false
-                "a purpose nobody claims", purpose, anywhere, [ DisclosureEvents.DeniedType ], true
+                for condition, config, events in DecidedAlone.taints do
+                    condition,
+                    (fun (w: ViewInputs.Written) -> FactDisclosureGate(w.Store, w.Events, taint = config)),
+                    anywhere,
+                    events
+
+                "a purpose nobody claims", purpose, anywhere, [ DisclosureEvents.DeniedType ]
                 "a purpose the surface does not allow",
                 purpose,
                 (fun _ -> ClassGate.claiming "billing"),
-                [ DisclosureEvents.DeniedType ],
-                true
+                [ DisclosureEvents.DeniedType ]
                 "a purpose it allows",
                 purpose,
                 (fun _ -> ClassGate.claiming "analytics"),
-                [ DisclosureEvents.DeniedType ],
-                true
-                "a viewer who may see the policy", viewerAware, ClassGate.viewing "ada", [], true
-                "a viewer who may not", viewerAware, ClassGate.viewing "bob", [ DisclosureEvents.DeniedType ], true
+                [ DisclosureEvents.DeniedType ]
+                "a viewer who may see the policy", viewerAware, ClassGate.viewing "ada", []
+                "a viewer who may not", viewerAware, ClassGate.viewing "bob", [ DisclosureEvents.DeniedType ]
             ]
 
-            for condition, make, within, events, readTogether in conditions do
+            for condition, make, within, events in conditions do
                 let w = DecidedAlone.derivedWorld ()
+                let gate = DecidedAlone.CountingGate(make w, w.Scope)
+                let deps = ViewInputs.depsOver w gate
+                let written = ResizeArray<string>()
 
-                for form, gate in
-                    [
-                        "as composed", DecidedAlone.CountingGate(make w, w.Scope)
-                        "read together", DecidedAlone.joining (make w)
-                    ] do
-                    let deps = ViewInputs.depsOver w gate
-                    let written = ResizeArray<string>()
-                    let together = ref 0
-                    let alone = ref 0
+                do!
+                    within
+                        w.Scope.ScopeId
+                        (async {
+                            for source, query in DecidedAlone.corpus do
+                                let label = sprintf "%s: %s" condition source
+                                let _, rows = DecidedAlone.agree label w.Events deps w.Scope query
+                                written.AddRange(List.map fst rows)
 
-                    do!
-                        within
-                            w.Scope.ScopeId
-                            (async {
-                                for source, query in DecidedAlone.corpus do
-                                    let label = sprintf "%s, %s: %s" condition form source
-                                    let _, rows = DecidedAlone.agree label w.Events deps w.Scope query
-                                    written.AddRange(List.map fst rows)
+                                let calls answer =
+                                    let before = gate.Judged.Length
+                                    answer deps w.Scope query |> ignore<FactSeriesColumn list>
+                                    gate.Judged.Length - before
 
-                                    let calls answer =
-                                        let before = gate.Judged.Length
-                                        answer deps w.Scope query |> ignore<FactSeriesColumn list>
-                                        gate.Judged.Length - before
+                                Expect.isLessThan
+                                    (calls Columns.served)
+                                    (calls Columns.alone)
+                                    (label + ": judged together")
+                        })
 
-                                    alone.Value <- alone.Value + calls Columns.alone
-                                    together.Value <- together.Value + calls Columns.served
-                            })
-
-                    for event in events do
-                        Expect.contains written event (sprintf "%s, %s: the corpus writes %s" condition form event)
-
-                    if form = "read together" || readTogether then
-                        Expect.isLessThan
-                            together.Value
-                            alone.Value
-                            (sprintf "%s, %s: one judgement for all" condition form)
-                    else
-                        Expect.equal
-                            together.Value
-                            alone.Value
-                            (sprintf "%s, %s: a judgement for each column" condition form)
+                for event in events do
+                    Expect.contains written event (sprintf "%s: the corpus writes %s" condition event)
         }
 
         test "over the store's grouped result at a coarser grain, one read answers and audits as the single reads do" {
@@ -7705,7 +7799,9 @@ let private decidedAloneTests =
                     [ "units"; "returns" ]
                     Columns.figures
                 ] do
-                let w = ViewInputs.unwritten (TestScope.resolved (newScope ()))
+                let w =
+                    ViewInputs.unwritten FactSurfaceOptions.always (TestScope.resolved (newScope ()))
+
                 let store = ViewInputs.ClassStore heads
 
                 let gate = DecidedAlone.CountingGate(FactDisclosureGate(w.Store, w.Events), w.Scope)

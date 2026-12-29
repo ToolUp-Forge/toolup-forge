@@ -1021,13 +1021,12 @@ refusal.
 
 The columns are read alone in these cases:
 
-- **A gate that may charge a budget.** A declassification budget is charged once for a fact
-  in each read, so columns sharing a fact would spend less together than apart. The browse
-  asks the gate for its verdict on a read of no class (`IFactClassDisclosureGate`), and reads
-  the columns together only when it is admitted. That is so under the platform gate unless
-  it composes a budget or a disclosure taint configuration that can taint a figure (a
-  taint-propagating policy, a contributing party or a declassification routine); the verdict
-  does not tell the two apart. A gate that does not offer the class form is not asked, and
+- **A gate that charges a budget, or may.** A declassification budget
+  (`FactsComposeOptions.DeclassificationBudgets`) is charged once for a fact in each read, so
+  columns sharing a fact would spend less together than apart. The platform gate says whether
+  it composes one. No other facet of it matters here: under a disclosure taint configuration,
+  a contributing party, a routine with no budget, a purpose or a viewer condition the columns
+  are one read. A deployment's own gate, or a decorator over the platform's, cannot say, so
   its columns are read alone.
 - **Rows that are not every column's.** One metric has no head at a subject and period another
   has (a column added to a table later, say), or their heads carry different period labels.

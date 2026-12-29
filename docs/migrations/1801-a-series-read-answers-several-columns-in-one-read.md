@@ -40,11 +40,12 @@ where the single reads would have written one each.
 
 - At most `FactBrowseApi.MaxSeriesColumns` (10) columns in a read, each named once.
 - At a coarser period grain, a column that does not add up is refused and the others are served.
-- The server reads the columns together where that is shown to answer each as its own read does, and one
-  at a time otherwise, at the cost of the single reads: under a gate that composes a declassification
-  budget or a disclosure taint configuration that can taint a figure, or that does not offer
-  `IFactClassDisclosureGate`; where the columns' metrics do not share the same rows and period labels; and
-  where the one read would pass the server's input ceiling.
+- The server reads the columns together where that is shown to answer each as its own read does, and
+  otherwise one at a time, at the cost of the single reads. It reads them alone when the disclosure gate
+  composes a declassification budget, or is not the platform's own gate; when a view's columns do not share
+  the same rows and period labels; when the one read is refused before the gate, as when it passes the
+  server's input ceiling; when no one plan of the view serves them all; and, for the one column concerned,
+  when a metric it reads does not add up at the grain or its result is refused.
 
 `PresentationRequest.toQueries` still answers one query for each metric. If you run a presentation
 request's reads yourself, `toColumnQueries` gives them together; hand the builders one `SeriesAnswer`

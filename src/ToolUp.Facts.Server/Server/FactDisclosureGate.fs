@@ -467,6 +467,14 @@ type IFactClassDisclosureGate =
         scope: ResolvedScope * principal: string * surface: FactEgressSurface * groups: FactBucketClassGroup list ->
             Async<FactClassVerdict>
 
+/// What a gate says of the budget it charges, for a door choosing between one
+/// call and several over the same facts: a declassification budget is charged
+/// once per fact in each call, so the two spend differently. A gate that does
+/// not offer it has said nothing, and may charge one.
+type internal IBudgetedDisclosureGate =
+    /// Whether the gate composes a declassification budget.
+    abstract ChargesBudget: bool
+
 /// What the disclosure gate decided about one fact, and what it decided it
 /// from: the value every door's verdict is a projection of. A number reaches
 /// an answer only through a read whose `Verdict` is `FactDisclosable`.
@@ -1607,6 +1615,10 @@ type FactDisclosureGate
     interface IFactClassDisclosureGate with
 
         member _.JudgeClasses(scope: ResolvedScope, _, surface, groups) = judgeClasses scope surface groups
+
+    interface IBudgetedDisclosureGate with
+
+        member _.ChargesBudget = Option.isSome budgetConfig
 
 module FactDisclosureGate =
 

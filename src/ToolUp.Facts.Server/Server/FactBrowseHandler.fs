@@ -2562,29 +2562,22 @@ module FactBrowseHandler =
             views.ReadSeries(querySlice deps scope principal, deps.Clock(), request, source)
 
     /// Whether the gate may judge the heads of several columns in one call and
-    /// decide of each column what it decides of it alone. It may not where it
-    /// charges a declassification budget: a budget is charged once for a head
-    /// in each call, so columns sharing a head would spend less together than
-    /// apart. The gate is asked by its verdict on a read of no class
-    /// (`IFactClassDisclosureGate.JudgeClasses`, which audits and charges
-    /// nothing): `RowsNeeded` there is a facet that decides by the figure
-    /// whatever is read, a budget among them. That verdict does not say which
-    /// facet, so a gate that walks taint is read a column at a time too, and so
-    /// is one that does not offer the class form, which says nothing.
-    let private judgesTogether (deps: FactBrowseDeps) (scope: ResolvedScope) (principal: string) : Async<bool> = async {
+    /// decide of each column what it decides of it alone. It decides a head by
+    /// the head, whichever others it is asked with, except where it charges a
+    /// declassification budget: that is charged once for a head in each call,
+    /// so columns sharing a head would spend less together than apart. A gate
+    /// that does not say (`IBudgetedDisclosureGate`) may charge one.
+    let private judgesTogether (deps: FactBrowseDeps) : bool =
         match deps.Gate with
-        | :? IFactClassDisclosureGate as gate ->
-            match! gate.JudgeClasses(scope, principal, FactBrowse, []) with
-            | FactClassVerdict.Admitted -> return true
-            | FactClassVerdict.RowsNeeded _ -> return false
-        | _ -> return false
-    }
+        | :? IBudgetedDisclosureGate as gate -> not gate.ChargesBudget
+        | _ -> false
 
     /// Several columns of one table or one view, each answered as `querySeries`
     /// answers it alone. They are one read where one read is shown to decide
     /// each as its own does, and otherwise each is read alone:
     ///
-    /// - under a gate that may not judge them together (`judgesTogether`);
+    /// - under a gate that charges a declassification budget, or does not say
+    ///   (`judgesTogether`);
     /// - over a reader through the browser slice, which has no read of several
     ///   columns;
     /// - where the one read is refused before the gate (its range, its level,
@@ -2619,11 +2612,7 @@ module FactBrowseHandler =
             | Some refusal, _
             | None, Error refusal -> return Error refusal
             | None, Ok source ->
-                let! together =
-                    if List.length request.Metrics < 2 then
-                        async.Return false
-                    else
-                        judgesTogether deps scope principal
+                let together = List.length request.Metrics > 1 && judgesTogether deps
 
                 match source with
                 | SeriesSource.Table grain when together ->
