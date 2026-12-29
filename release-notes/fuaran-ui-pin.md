@@ -1,0 +1,1 @@
+- fuaran-ui-pin (0.56.0): none — this release was built and tested on Fuaran.UI 0.123.0 and Fuaran.Core 0.48.0, and is not tested beside a newer Fuaran.UI.
