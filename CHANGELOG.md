@@ -13,6 +13,243 @@ same name in one release is reported once, as a signature change. Under this rep
 policy a `breaking` release is a MINOR bump and an `additive` one a PATCH; from 1.0.0 the ordinary table
 applies. Where a release ships a migration note under `docs/migrations/`, it is linked from the section.
 
+## [0.56.0] — 2026-12-29
+
+Migration notes:
+
+- [1634-bitemporal-kb-narratives-and-restatement-notices](docs/migrations/1634-bitemporal-kb-narratives-and-restatement-notices.md)
+- [1680-postgres-fact-store-connects-at-first-use](docs/migrations/1680-postgres-fact-store-connects-at-first-use.md)
+- [1772-fuaran-db-0-10-2](docs/migrations/1772-fuaran-db-0-10-2.md)
+- [1774-a-failed-narrative-audit-write-is-recorded-not-swallowed](docs/migrations/1774-a-failed-narrative-audit-write-is-recorded-not-swallowed.md)
+- [1778-the-gate-reads-taint-ancestry](docs/migrations/1778-the-gate-reads-taint-ancestry.md)
+- [1779-delegated-cells-have-taint-nodes](docs/migrations/1779-delegated-cells-have-taint-nodes.md)
+- [1780-delegated-tables-compacted-on-a-schedule](docs/migrations/1780-delegated-tables-compacted-on-a-schedule.md)
+- [1801-a-series-read-answers-several-columns-in-one-read](docs/migrations/1801-a-series-read-answers-several-columns-in-one-read.md)
+
+Release notes:
+
+- 1506 (next release): none (behaviour) — `ToolUp.Secrets.GcpSecretManager` refuses a secret key whose `@version` suffix is not `latest` or a positive decimal integer without leading zeros, before any request (`GetSecret` raises `ArgumentException`; `SetSecret` and `DeleteSecret`, which used to drop any suffix, return `Error`), encodes every segment of the request path, and no longer follows HTTP redirects.
+- 1508 (next release): none — behaviour: the CalDAV bridge sends its credential only to the scheme, host and port of `TOOLUP_CALDAV_URL` (or `TOOLUP_CALDAV_ENDPOINT` when set), so an absolute calendar id or stored event id on another origin is now refused and a deployment that links one sets the URL to that origin; it also follows no redirect, refuses a response carrying a DTD, and refuses a response body over 16 MiB.
+- 1511 (next release): none — behaviour: a team admin restricted from a module can no longer reach it through a service account: creating an account, replacing its permissions, minting a token on it and re-enabling it are each refused with HTTP 403, where they were answered with 200, when the account's permissions include one the caller does not hold; platform administrators and teams that never configured permissions are unaffected, `Write` on a surface listed in `WriteGate.Surface` still follows the team role, and any other name, a leading underscore included (`_platform.forms`, `_platform.ai_settings` and `_scheduling` among them), is bounded as a module name.
+- 1634 (next release): additive — Bitemporal Knowledge Base narrative versioning (`Version = prev + 1`, `AsOf` and valid-time retrieval bounds) and disclosure-gated `RestatementNotice` annotations on superseded citations (`docs/migrations/1634-bitemporal-kb-narratives-and-restatement-notices.md`).
+- 1639 (next release): none — behaviour: `CitationNormaliser.normalise` now rewrites or strips out-of-range bracketed and parenthesised Unicode superscript markers (`[⁴]`, `(⁴)`), parses arbitrarily wide digit runs without integer-overflow pass-through, and iterates `LenientNormalise` to a fixpoint against deletion-coalesced markers, while `Chunking.splitByTokensWithSpans` pre-expands oversized sentences before overlap windowing so every emitted `SourceSpan` covers a contiguous source slice; `proofs/CitationIntegrity.fst` proves `chunker_terminates_and_slices_exact`, `normaliser_eliminates_phantoms` and `pinned_knowledge_citation_sound` and extracts a Custard differential oracle.
+- 1640 (next release): none — behaviour: `NarrativeFacts.CitationStaleness.reachableFactIds` and `evaluateCitations` now propagate transitive `DerivedInputs` and `MovedViews` staleness across `ModelledFact` and `Session` citations alongside `Calc`, `Forecast` and `View` (and normalise `resolveEffectiveHead` node `FactId` to its snapshot map key); `proofs/TransitiveStaleness.fst` proves `staleness_iff_transitive_superseder` and `redaction_complete_and_shape_preserving` across all seven `CitationRef` kinds and all 18 `NarrativeElement` constructors and extracts a Custard differential oracle.
+- 1680 (next release): none (behaviour) — the PostgreSQL fact stores open no connection until they are first used, so an application composed on them is built with no database in reach (under `ServerConfig.SkipPreflight`); a boot preflight and a readiness check for each store now refuse or report a missing database by the store's name, and code that calls `PostgresFactStore.create*` or `PostgresModelledFactStore.create*` itself gets an unreachable database or a failed migration as the `StorageFault` of its first call instead of an exception from the builder (docs/migrations/1680-postgres-fact-store-connects-at-first-use.md)
+- 1760 (next release): none (a behaviour fix) — a fact store under `FactsComposeOptions.CoverageNarratives` offers the row, bucketed and taint-index reads of the store it wraps, so a browse or a disclosure check over it no longer takes the slow path, and judging a population of a delegated table quotes only the members the answer returns, where it stored a fact for every member judged; the audit row of a withheld member outside the answer can therefore name a fact id the store never held, and a host's own `IFactStore` wrapper over a delegated table keeps the earlier behaviour, every member judged stored through it. **A host with its own `IFactDisclosureGate`:** a gate that works out what a fact inherits from a listing of the store or from a second store no longer finds the members the check used to write, and can disclose one whose inputs are restricted; it must read `IDisclosureTaintIndexSource` from the composed `IFactStore` instead, which includes them.
+- 1772 (next release): none (surface guard: none; public API baselines unchanged) — the `Fuaran.DB` floor rises 0.10.1 -> 0.10.2 with no forge behaviour change; a consumer that sends SQL Server statements through `Fuaran.DB.Dialect.SqlServer` raises its own reference to 0.10.2 to get the unnarrowed scan of a grouped operand, which changes statement text and not rows (docs/migrations/1772-fuaran-db-0-10-2.md)
+- 1773 (next release): none — test infrastructure only: the repository's `postgres-live` CI job runs every test list a PostgreSQL connection arms, the entity store's among them, and holds each list to a floor of its own.
+- 1774 (next release): breaking — `GroundedNarrativePublished` and `GroundedNarrativeRefused` each gain a last field, `audit: Result<unit, string>`, which names the run's audit rows that could not be written; the run logs a Warning for each, a failed, unfunded or over-budget outcome says so in its reason, and a publication with a missing row is a job success with a warning (`docs/migrations/1774-a-failed-narrative-audit-write-is-recorded-not-swallowed.md`).
+- 1778 (next release): additive — a disclosure check under a taint-propagating policy reads only the taint ancestry of the facts it judges on `PostgresFactStore`, through the new `IDisclosureTaintAncestrySource`; a `VerifyOnly` deployment builds two indexes to get it, and reads as before until it does (`docs/migrations/1778-the-gate-reads-taint-ancestry.md`).
+- 1779 (0.56.0): breaking (record member, verdict) — under a disclosure policy that walks taint, a figure read from a delegated table is judged as the stored fact it would be (it inherits its run's inputs, and a contributing party gets its access row), a quoted one is no longer withheld for the record its own run left, a cell keeps the class it was committed under when its column is declared under a lower one, and a figure whose derivation nobody can say is withheld as `unknown-derivation`, which `DisclosurePolicyRefSnapshot` `1779.1` lists; a hand-built `HeldFactRow` names the new `Derivation` member (`docs/migrations/1779-delegated-cells-have-taint-nodes.md`).
+- 1780 (next release): breaking — `FactsComposeOptions` gains `DelegateCompaction: DelegateCompactionSchedule option`, which says when delegated tables are compacted into the blocks a series read reads (after each commit, on a cadence, or not at all with a reason); `None`, the default, schedules nothing as before and is named by a startup warning where tables are delegated, a full record construction adds the field, and `toolup facts migrate --compact-delegate-tables` makes the call once (`docs/migrations/1780-delegated-tables-compacted-on-a-schedule.md`).
+- 1782 (next release): additive — `DelegatedFactStore` offers `IFactBucketClassRead`, so a view's leading roll-up over a table no delegate holds is answered by the inner store's groups where that store offers them (PostgreSQL does), while a read naming a delegated metric is declined and sums the table's rows as before; a refusal past the view-input ceiling in a composition with delegated tables now says the store declined its grouped read (`docs/migrations/1649-bucketed-row-read.md`).
+- 1791 (next release): none — the repository's own gate ends a pack whose test case runs for more than fifteen minutes and names the case, on a workstation and in CI; a consumer's `VerifyAll` sets no limit and runs its packs as before.
+- 1792 (next release): none (a gate) — a public-rendering export (`GET /<slug>?format=…`) is served only for a published page whose audience is public; any other page is answered by the page handler and its audience gate, where before the export served it to any caller.
+- 1793 (next release): none — `docs/security/aspnetcore-advisories.md` indexes the ASP.NET Core and Kestrel advisories on the .NET 10 line against the platform's pins and configuration, and a new Platform test pins what a real Kestrel listener hands a handler for fifteen hostile request targets; no package surface changes.
+- 1801 (0.56.0): breaking (record members) — a series read answers up to ten columns of one view or one table in one read through the new `IFactBrowseApi.QuerySeriesColumns`, each column as `QuerySeries` answers it alone; a hand-built `IFactBrowseApi` literal names the new member (`docs/migrations/1801-a-series-read-answers-several-columns-in-one-read.md`).
+- 1802 (next release): none (behaviour) — `IModelEvaluationRunner.GetFoldOutcomes`, and a comparison ranked by `MeanAcrossFolds` or `WorstFold`, now read only the folds behind a run's current metrics, where an artifact and holdout evaluated under more than one plan returned the folds of every plan together; a stored comparison keeps the ranking it was given, so a consumer that ranked across folds runs `Compare` again for each entrant set in which a run was evaluated under more than one plan or a re-evaluation failed part-way, and first evaluates the artifact and holdout again under the fold plan where the run's latest evaluation named no plan (a shadow comparison evaluates that way, and leaves the run with no folds and `Compare` with a missing metric), or where the run was stored by an earlier release and its evaluations overlapped or the clocks of the machines that ran them disagreed, because the folds of such a run cannot be told apart; an entrant with a fold that cannot be read is now a missing metric, not a mean of the rest.
+- capability-answer (next release): none — behaviour: every blob-backed store that chose its path by whether its storage implements `IConditionalBlobStorage` now asks `ConditionalBlobStorage.tryOf`, so a decorator over a store without conditional writes is refused by the stores that require them and takes the unconditional path in those that fall back (`BlobDocumentStore`, `DataObjectStore`), where it was trusted with a guard it does not have.
+- companion-groups (0.56.0): none — the core broke since 0.55.1, so 38 companion version groups advance by a patch with this release: `fact-stores` and `knowledge-stores` moved additively, and the rest were compiled against the core that broke.
+- expecto-11-1-1 (next release): none — the `dotnet new` module and data-platform templates pin Expecto 11.1.1 (was 10.2.3), the first version whose console writer cannot deadlock on Linux and macOS when a test's stderr output meets a logger's stdout output; a repository already scaffolded should raise its own pin, and 11.0 moves FsCheck integration to FsCheck 3 for those that use it.
+- fuaran-ui-pin (0.56.0): none — this release was built and tested on Fuaran.UI 0.123.0 and Fuaran.Core 0.48.0, and is not tested beside a newer Fuaran.UI.
+- gate-temp-surface-race (next release): none — `VerifyAll` no longer fails a green pack run beside others because a file or directory the pack left in its temp root, a browser's profile for one, was removed while the gate was moving it; an entry that is still there and cannot be moved fails the pack as before.
+- taint-walk-depth (next release): none — a disclosure check under a taint-propagating policy decides a derivation chain of any length; one of a few thousand facts, each derived from the one before, overflowed the stack and ended the host process.
+- undo-messages (next release): none — the refusal of a settle whose index root is missing, fails its digest or keeps no settlement now says to restore that root, and no longer offers the hand undo, which reads the head it writes back from the same root; every other refused settle input still offers both.
+
+### `core` 0.56.0
+
+_Surface since `v0.55.1`: **breaking** — 11 packages moved; 266 members added, 3 members changed, 0 members removed._
+
+#### Added
+
+- `ToolUp.AI.Core` — 4 members:
+  - `ToolUp.AI.ModelInputModule.chunkRestatements(ToolUp.AI.Chunk) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice]`
+  - `ToolUp.AI.ModelInputModule.disclosePassageWithRestatements(ToolUp.Platform.ResolvedScope, System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.AI.PassageFraming, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice]) : ToolUp.AI.PassageVerdict`
+  - `ToolUp.AI.ModelInputModule.passageRestatements(ToolUp.AI.AdmittedPassage) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice]`
+  - `ToolUp.AI.ModelInputModule.withChunkRestatements(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice], ToolUp.AI.Chunk) : ToolUp.AI.Chunk`
+- `ToolUp.Facts.Client` — 1 member:
+  - `ToolUp.Facts.Client.BlockSeriesResolver.resolveColumns(ToolUp.Facts.FactSeriesColumnsQuery) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSeriesColumn], System.String]]`
+- `ToolUp.Facts.Core` — 48 members:
+  - `ToolUp.Facts.DisclosureTaintIndexModule.ancestry(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Facts.DisclosureTaintIndex) : ToolUp.Facts.DisclosureTaintIndex`
+  - `ToolUp.Facts.DisclosureTaintIndexModule.producers(ToolUp.Facts.DisclosureTaintIndex) : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.DisclosureTaintNode, Microsoft.FSharp.Collections.FSharpList`1[System.String]]`
+  - `ToolUp.Facts.DisclosureTaintNodeModule.ofInputs(Fuaran.Facts.Disclosure, Microsoft.FSharp.Collections.FSharpList`1[System.String]) : ToolUp.Facts.DisclosureTaintNode`
+  - `ToolUp.Facts.FigureDerivation (class)`
+  - `ToolUp.Facts.FigureDerivation+Fact (class)`
+  - `ToolUp.Facts.FigureDerivation+Fact.Item : Fuaran.Facts.Fact { get }`
+  - `ToolUp.Facts.FigureDerivation+Node (class)`
+  - `ToolUp.Facts.FigureDerivation+Node.Item : ToolUp.Facts.DisclosureTaintNode { get }`
+  - `ToolUp.Facts.FigureDerivation+Place (class)`
+  - `ToolUp.Facts.FigureDerivation+Place.Item : ToolUp.Facts.FigurePlace { get }`
+  - `ToolUp.Facts.FigureDerivation+Tags (class)`
+  - `ToolUp.Facts.FigureDerivation+Tags.Fact : System.Int32 (literal)`
+  - `ToolUp.Facts.FigureDerivation+Tags.Node : System.Int32 (literal)`
+  - `ToolUp.Facts.FigureDerivation+Tags.Place : System.Int32 (literal)`
+  - `ToolUp.Facts.FigureDerivation+Tags.Unknown : System.Int32 (literal)`
+  - `ToolUp.Facts.FigureDerivation.IsFact : System.Boolean { get }`
+  - `ToolUp.Facts.FigureDerivation.IsNode : System.Boolean { get }`
+  - `ToolUp.Facts.FigureDerivation.IsPlace : System.Boolean { get }`
+  - `ToolUp.Facts.FigureDerivation.IsUnknown : System.Boolean { get }`
+  - `ToolUp.Facts.FigureDerivation.Tag : System.Int32 { get }`
+  - … and 28 more — `git diff v0.55.1 v0.56.0 -- api-baselines/ToolUp.Facts.Core.approved.txt`
+- `ToolUp.Facts.Presentation` — 1 member:
+  - `ToolUp.Facts.Presentation.PresentationRequestModule.toColumnQueries(System.Int32, ToolUp.Facts.Presentation.PresentationRequest) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSeriesColumnsQuery]`
+- `ToolUp.Facts.Server` — 46 members:
+  - `ToolUp.Facts.DelegateCompactionJob (class)`
+  - `ToolUp.Facts.DelegateCompactionJob.CompactedType : System.String (literal)`
+  - `ToolUp.Facts.DelegateCompactionJob.HandlerName : System.String (literal)`
+  - `ToolUp.Facts.DelegateCompactionRun (class)`
+  - `ToolUp.Facts.DelegateCompactionRun.compact(ToolUp.Platform.BlobStorage+IBlobStorage, System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Facts.DelegateCompactionRunReport]`
+  - `ToolUp.Facts.DelegateCompactionRun.exitCode(ToolUp.Facts.DelegateCompactionRunReport) : System.Int32`
+  - `ToolUp.Facts.DelegateCompactionRun.render(ToolUp.Facts.DelegateCompactionRunReport) : System.String`
+  - `ToolUp.Facts.DelegateCompactionRunReport (class)`
+  - `ToolUp.Facts.DelegateCompactionRunReport..ctor(System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DelegateTableCompaction])`
+  - `ToolUp.Facts.DelegateCompactionRunReport.DryRun : System.Boolean { get }`
+  - `ToolUp.Facts.DelegateCompactionRunReport.Tables : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DelegateTableCompaction] { get }`
+  - `ToolUp.Facts.DelegateCompactionSchedule (class)`
+  - `ToolUp.Facts.DelegateCompactionSchedule+NotScheduled (class)`
+  - `ToolUp.Facts.DelegateCompactionSchedule+NotScheduled.reason : System.String { get }`
+  - `ToolUp.Facts.DelegateCompactionSchedule+OnCadence (class)`
+  - `ToolUp.Facts.DelegateCompactionSchedule+OnCadence.cadence : ToolUp.Platform.Trigger { get }`
+  - `ToolUp.Facts.DelegateCompactionSchedule+OnCadence.principals : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DeclaredPrincipal] { get }`
+  - `ToolUp.Facts.DelegateCompactionSchedule+Tags (class)`
+  - `ToolUp.Facts.DelegateCompactionSchedule+Tags.AfterCommit : System.Int32 (literal)`
+  - `ToolUp.Facts.DelegateCompactionSchedule+Tags.NotScheduled : System.Int32 (literal)`
+  - … and 26 more — `git diff v0.55.1 v0.56.0 -- api-baselines/ToolUp.Facts.Server.approved.txt`
+- `ToolUp.Facts.Shared` — 21 members:
+  - `ToolUp.Facts.FactBrowseApi.MaxSeriesColumns : System.Int32 (literal)`
+  - `ToolUp.Facts.FactBrowseApi.seriesColumnsRefusal(Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Core.FSharpOption`1[System.String]`
+  - `ToolUp.Facts.FactSeriesColumn (class)`
+  - `ToolUp.Facts.FactSeriesColumn..ctor(System.String, Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactSeries, System.String])`
+  - `ToolUp.Facts.FactSeriesColumn.Metric : System.String { get }`
+  - `ToolUp.Facts.FactSeriesColumn.Series : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactSeries, System.String] { get }`
+  - `ToolUp.Facts.FactSeriesColumnsQuery (class)`
+  - `ToolUp.Facts.FactSeriesColumnsQuery..ctor(System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], System.DateTime, System.DateTime, System.Int32, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactSeriesViewSource], Microsoft.FSharp.Core.FSharpOption`1[System.String])`
+  - `ToolUp.Facts.FactSeriesColumnsQuery.Grain : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }`
+  - `ToolUp.Facts.FactSeriesColumnsQuery.MaxPoints : System.Int32 { get }`
+  - `ToolUp.Facts.FactSeriesColumnsQuery.Metrics : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }`
+  - `ToolUp.Facts.FactSeriesColumnsQuery.PeriodFrom : System.DateTime { get }`
+  - `ToolUp.Facts.FactSeriesColumnsQuery.PeriodTo : System.DateTime { get }`
+  - `ToolUp.Facts.FactSeriesColumnsQuery.SubjectLevel : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }`
+  - `ToolUp.Facts.FactSeriesColumnsQuery.SubjectPrefix : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }`
+  - `ToolUp.Facts.FactSeriesColumnsQuery.TableId : System.String { get }`
+  - `ToolUp.Facts.FactSeriesColumnsQuery.View : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactSeriesViewSource] { get }`
+  - `ToolUp.Facts.FactSeriesColumnsQueryModule (class)`
+  - `ToolUp.Facts.FactSeriesColumnsQueryModule.ofSingle(Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Facts.FactSeriesQuery) : ToolUp.Facts.FactSeriesColumnsQuery`
+  - `ToolUp.Facts.FactSeriesColumnsQueryModule.single(System.String, ToolUp.Facts.FactSeriesColumnsQuery) : ToolUp.Facts.FactSeriesQuery`
+  - … and 1 more — `git diff v0.55.1 v0.56.0 -- api-baselines/ToolUp.Facts.Shared.approved.txt`
+- `ToolUp.KnowledgeBase.Server` — 10 members:
+  - `KnowledgeBase.ServerKnowledgeCatalogStore+KnowledgeCatalogTemporal (class)`
+  - `KnowledgeBase.ServerKnowledgeCatalogStore+KnowledgeCatalogTemporal.listTemporalVersions(KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[KnowledgeBase.ServerKnowledgeCatalogStore+TemporalDocumentVersion]]`
+  - `KnowledgeBase.ServerKnowledgeCatalogStore+KnowledgeCatalogTemporal.register(KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[KnowledgeBase.ServerKnowledgeCatalogStore+TemporalDocumentVersion]]]]) : System.Void`
+  - `KnowledgeBase.ServerKnowledgeCatalogStore+KnowledgeCatalogTemporal.toTickWindow(KnowledgeBase.ServerKnowledgeCatalogStore+TemporalDocumentVersion) : ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindow`
+  - `KnowledgeBase.ServerKnowledgeCatalogStore+KnowledgeCatalogTemporal.tryResolveVersion(ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds, KnowledgeBase.ServerKnowledgeCatalogStore+IKnowledgeCatalogStore, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[KnowledgeBase.ServerKnowledgeCatalogStore+TemporalDocumentVersion]]`
+  - `KnowledgeBase.ServerKnowledgeCatalogStore+KnowledgeCatalogTemporal.windowOf(SharedTypes+KnowledgeDocumentVersion, Microsoft.FSharp.Core.FSharpOption`1[KnowledgeBase.ServerKnowledgeCatalogStore+CatalogTemporalWindow]) : KnowledgeBase.ServerKnowledgeCatalogStore+CatalogTemporalWindow`
+  - `KnowledgeBase.ServerKnowledgeCatalogStore+TemporalDocumentVersion (class)`
+  - `KnowledgeBase.ServerKnowledgeCatalogStore+TemporalDocumentVersion..ctor(SharedTypes+KnowledgeDocumentVersion, KnowledgeBase.ServerKnowledgeCatalogStore+CatalogTemporalWindow)`
+  - `KnowledgeBase.ServerKnowledgeCatalogStore+TemporalDocumentVersion.Temporal : KnowledgeBase.ServerKnowledgeCatalogStore+CatalogTemporalWindow { get }`
+  - `KnowledgeBase.ServerKnowledgeCatalogStore+TemporalDocumentVersion.Version : SharedTypes+KnowledgeDocumentVersion { get }`
+- `ToolUp.Platform.Core` — 82 members:
+  - `ToolUp.Platform.Narrative.NarrativeFacts+BitemporalFactNode (class)`
+  - `ToolUp.Platform.Narrative.NarrativeFacts+BitemporalFactNode..ctor(System.String, System.Int64, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], System.Boolean)`
+  - `ToolUp.Platform.Narrative.NarrativeFacts+BitemporalFactNode.AsOfTicks : System.Int64 { get }`
+  - `ToolUp.Platform.Narrative.NarrativeFacts+BitemporalFactNode.Disclosable : System.Boolean { get }`
+  - `ToolUp.Platform.Narrative.NarrativeFacts+BitemporalFactNode.FactId : System.String { get }`
+  - `ToolUp.Platform.Narrative.NarrativeFacts+BitemporalFactNode.Rendering : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }`
+  - `ToolUp.Platform.Narrative.NarrativeFacts+BitemporalFactNode.SupersededBy : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }`
+  - `ToolUp.Platform.Narrative.NarrativeFacts+BitemporalMovedSource (class)`
+  - `ToolUp.Platform.Narrative.NarrativeFacts+BitemporalMovedSource..ctor(System.Int64, Microsoft.FSharp.Core.FSharpOption`1[System.String])`
+  - `ToolUp.Platform.Narrative.NarrativeFacts+BitemporalMovedSource.Detail : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }`
+  - `ToolUp.Platform.Narrative.NarrativeFacts+BitemporalMovedSource.MovedAtTicks : System.Int64 { get }`
+  - `ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindow (class)`
+  - `ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindow..ctor(System.Int32, System.Int64, Microsoft.FSharp.Core.FSharpOption`1[System.Int64], Microsoft.FSharp.Core.FSharpOption`1[System.Int64], Microsoft.FSharp.Core.FSharpOption`1[System.Int64])`
+  - `ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindow.AsOfTicks : System.Int64 { get }`
+  - `ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindow.SupersededAtTicks : Microsoft.FSharp.Core.FSharpOption`1[System.Int64] { get }`
+  - `ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindow.ValidFromTicks : Microsoft.FSharp.Core.FSharpOption`1[System.Int64] { get }`
+  - `ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindow.ValidToTicks : Microsoft.FSharp.Core.FSharpOption`1[System.Int64] { get }`
+  - `ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindow.Version : System.Int32 { get }`
+  - `ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindowModule (class)`
+  - `ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindowModule.isVisibleAt(Microsoft.FSharp.Core.FSharpOption`1[System.Int64], Microsoft.FSharp.Core.FSharpOption`1[System.Int64], Microsoft.FSharp.Core.FSharpOption`1[System.Int64], ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindow) : System.Boolean`
+  - … and 62 more — `git diff v0.55.1 v0.56.0 -- api-baselines/ToolUp.Platform.Core.approved.txt`
+- `ToolUp.Platform.Server` — 19 members:
+  - `ToolUp.Platform.Compose.GroundedNarrativeOutcome+GroundedNarrativePublished.audit : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String] { get }`
+  - `ToolUp.Platform.Compose.GroundedNarrativeOutcome+GroundedNarrativeRefused.audit : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String] { get }`
+  - `ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationInspection (class)`
+  - `ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationInspection..ctor(Microsoft.FSharp.Collections.FSharpMap`2[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef, ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationVerdict], ToolUp.Platform.Narrative.NarrativeFacts+CitationStalenessSnapshot)`
+  - `ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationInspection.Snapshot : ToolUp.Platform.Narrative.NarrativeFacts+CitationStalenessSnapshot { get }`
+  - `ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationInspection.Verdicts : Microsoft.FSharp.Collections.FSharpMap`2[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef, ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationVerdict] { get }`
+  - `ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationVerdict (class)`
+  - `ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationVerdict+Denied (class)`
+  - `ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationVerdict+Denied.reason : System.String { get }`
+  - `ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationVerdict+Tags (class)`
+  - `ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationVerdict+Tags.Admitted : System.Int32 (literal)`
+  - `ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationVerdict+Tags.Denied : System.Int32 (literal)`
+  - `ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationVerdict.Admitted : ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationVerdict { get }`
+  - `ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationVerdict.IsAdmitted : System.Boolean { get }`
+  - `ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationVerdict.IsDenied : System.Boolean { get }`
+  - `ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationVerdict.Tag : System.Int32 { get }`
+  - `ToolUp.Platform.Compose.NarrativeSupersession+IBitemporalCitationInspector (interface)`
+  - `ToolUp.Platform.Compose.NarrativeSupersession+IBitemporalCitationInspector.Inspect(ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef]) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.Compose.NarrativeSupersession+BitemporalCitationInspection]`
+  - `ToolUp.Platform.Compose.NarrativeSupersession.restatementsIn(ToolUp.Platform.Compose.NarrativeSupersession+IBitemporalCitationInspector, ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset], Microsoft.FSharp.Collections.FSharpSet`1[System.String], ToolUp.Platform.Narrative.NarrativeDocument) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice]]`
+- `ToolUp.Platform.Server.Infra` — 31 members:
+  - `ToolUp.Platform.Infra.IRetrievalPipeline+BitemporalVersionRegistry (class)`
+  - `ToolUp.Platform.Infra.IRetrievalPipeline+BitemporalVersionRegistry.evictDocument(System.String, System.String) : System.Void`
+  - `ToolUp.Platform.Infra.IRetrievalPipeline+BitemporalVersionRegistry.evictScope(System.String) : System.Void`
+  - `ToolUp.Platform.Infra.IRetrievalPipeline+BitemporalVersionRegistry.isChunkVisible(System.String, ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds, Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[System.Boolean]`
+  - `ToolUp.Platform.Infra.IRetrievalPipeline+BitemporalVersionRegistry.recordWindow(System.String, System.String, ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindow) : System.Void`
+  - `ToolUp.Platform.Infra.IRetrievalPipeline+BitemporalVersionRegistry.registerReader(System.Object, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindow]]]]]) : System.Void`
+  - `ToolUp.Platform.Infra.IRetrievalPipeline+BitemporalVersionRegistry.tryResolveWindows(System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+BitemporalVersionWindow]]]`
+  - `ToolUp.Platform.Infra.IRetrievalPipeline+IBitemporalFilteredRetrievalStore (interface)`
+  - `ToolUp.Platform.Infra.IRetrievalPipeline+IBitemporalFilteredRetrievalStore.SearchFilteredTemporal(ToolUp.Platform.Infra.IVectorStore+RetrievalFilter, ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds, ToolUp.Platform.Infra.IVectorStore+FilteredQuery, System.Int32) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VectorKnowledgeTypes+VectorMatch]]]`
+  - `ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalRestatements (class)`
+  - `ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalRestatements.attach(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice], ToolUp.Platform.VectorKnowledgeTypes+VectorMatch) : ToolUp.Platform.VectorKnowledgeTypes+VectorMatch`
+  - `ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalRestatements.ofMatch(ToolUp.Platform.VectorKnowledgeTypes+VectorMatch) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+RestatementNotice]`
+  - `ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporal (class)`
+  - `ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporal.admitsMetadata(ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds, Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]) : System.Boolean`
+  - `ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporal.ofFilter(ToolUp.Platform.Infra.IVectorStore+RetrievalFilter) : ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds`
+  - `ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporal.ofRequest(ToolUp.Platform.VectorKnowledgeTypes+RetrievalRequest) : ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds`
+  - `ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporal.withAsOf(System.DateTimeOffset, ToolUp.Platform.VectorKnowledgeTypes+RetrievalRequest) : ToolUp.Platform.VectorKnowledgeTypes+RetrievalRequest`
+  - `ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporal.withBounds(ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds, ToolUp.Platform.VectorKnowledgeTypes+RetrievalRequest) : ToolUp.Platform.VectorKnowledgeTypes+RetrievalRequest`
+  - `ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporal.withFilterBounds(ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds, ToolUp.Platform.Infra.IVectorStore+RetrievalFilter) : ToolUp.Platform.Infra.IVectorStore+RetrievalFilter`
+  - `ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporal.withValidPeriod(Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset], Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset], ToolUp.Platform.VectorKnowledgeTypes+RetrievalRequest) : ToolUp.Platform.VectorKnowledgeTypes+RetrievalRequest`
+  - … and 11 more — `git diff v0.55.1 v0.56.0 -- api-baselines/ToolUp.Platform.Server.Infra.approved.txt`
+- `ToolUp.RAG.Server` — 3 members:
+  - `ToolUp.RAG.RAGPromptBuilder+PromptTemporal (class)`
+  - `ToolUp.RAG.RAGPromptBuilder+PromptTemporal.bind(ToolUp.AI.SystemPromptBuilder+PromptContext, ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds) : System.Void`
+  - `ToolUp.RAG.RAGPromptBuilder+PromptTemporal.ofContext(ToolUp.AI.SystemPromptBuilder+PromptContext) : ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds`
+
+#### Changed
+
+- `ToolUp.Facts.Server` — 2 members:
+  - `ToolUp.Facts.FactsComposeOptions..ctor` — `ToolUp.Facts.FactsComposeOptions..ctor(System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactStoreReplacement], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.CompiledQuestion, System.String]]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DisclosurePurposeConfig], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DeclassificationBudgetConfig], Microsoft.FSharp.Core.FSharpOption`1[System.Int32], System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoverageNarrative+CoverageNarrativeOptions], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]]], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ToleranceTrigger], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.TeamOutputVisibilityDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactPublicationConfig], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.PeerTrustAnchor]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoherenceCheckSchedule], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.NarrativeCalculations], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.NarrativeForecasts], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.PeriodLabelForm], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSliceVintageBinding], System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.ModelLineRefreshDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.ModelForecastsDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.RegisteredPipelineProfile], Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.AIToolDefinition, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.MethodProfile], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DatasetModelsDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactTablesOptions], Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.GroundingEnvelopeSealDeclaration])` → `ToolUp.Facts.FactsComposeOptions..ctor(System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactStoreReplacement], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.CompiledQuestion, System.String]]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DisclosurePurposeConfig], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DeclassificationBudgetConfig], Microsoft.FSharp.Core.FSharpOption`1[System.Int32], System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DelegateCompactionSchedule], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoverageNarrative+CoverageNarrativeOptions], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]]], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ToleranceTrigger], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.TeamOutputVisibilityDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactPublicationConfig], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.PeerTrustAnchor]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoherenceCheckSchedule], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.NarrativeCalculations], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.NarrativeForecasts], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.PeriodLabelForm], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSliceVintageBinding], System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.ModelLineRefreshDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.ModelForecastsDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.RegisteredPipelineProfile], Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.AIToolDefinition, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.MethodProfile], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DatasetModelsDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactTablesOptions], Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.GroundingEnvelopeSealDeclaration])`
+  - `ToolUp.Facts.HeldFactRow..ctor` — `ToolUp.Facts.HeldFactRow..ctor(System.String, System.String, Fuaran.Facts.Disclosure)` → `ToolUp.Facts.HeldFactRow..ctor(System.String, System.String, Fuaran.Facts.Disclosure, ToolUp.Facts.FigureDerivation)`
+- `ToolUp.Facts.Shared` — 1 member:
+  - `ToolUp.Facts.IFactBrowseApi..ctor` — `ToolUp.Facts.IFactBrowseApi..ctor(Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactTableListing], System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactTableDetail, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`2[System.String, System.DateTime], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactTableDetail, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`3[System.String, System.Int32, System.Int32], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactRunPage, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`2[System.String, System.String], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactRunMovers, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactRowQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactRowPage, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactDetailView, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSeriesQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactSeries, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSliceQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactSlice, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactRowQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactCoverage, System.String]]])` → `ToolUp.Facts.IFactBrowseApi..ctor(Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactTableListing], System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactTableDetail, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`2[System.String, System.DateTime], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactTableDetail, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`3[System.String, System.Int32, System.Int32], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactRunPage, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`2[System.String, System.String], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactRunMovers, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactRowQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactRowPage, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactDetailView, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSeriesQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactSeries, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSeriesColumnsQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSeriesColumn], System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSliceQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactSlice, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactRowQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactCoverage, System.String]]])`
+
+### `fact-stores` 0.40.14
+
+_Surface since `v0.55.1`: **additive** — 1 package moved; 1 member added, 0 members changed, 0 members removed._
+
+#### Added
+
+- `ToolUp.FactStores.Postgres` — 1 member:
+  - `ToolUp.FactStores.Postgres.Sql.taintAncestry(System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.String]`
+
+### `knowledge-stores` 0.1.3-alpha
+
+_Surface since `v0.55.1`: **additive** — 1 package moved; 8 members added, 0 members changed, 0 members removed._
+
+#### Added
+
+- `ToolUp.KnowledgeStores.Postgres` — 8 members:
+  - `ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+PostgresKnowledgeCatalogStore.ListTemporalVersions(System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[KnowledgeBase.ServerKnowledgeCatalogStore+TemporalDocumentVersion]]`
+  - `ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeCatalogStore+Sql.listTemporalVersions(ToolUp.KnowledgeStores.Postgres.KnowledgeStoreSchema+PostgresKnowledgeCatalogOptions) : System.String`
+  - `ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore+CitationAdmission.admitWithRestatements(Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[ToolUp.Platform.Compose.ICitationDisclosureGate, ToolUp.Platform.ResolvedScope]], System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, Microsoft.FSharp.Collections.FSharpSet`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset], ToolUp.Platform.Narrative.NarrativeFacts+CitationStalenessSnapshot, Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.Tuple`2[System.String, System.String]], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore+HybridHit]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore+HybridHit]]`
+  - `ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore+PostgresKnowledgeChunkStore.AttachVersionTable(System.String) : System.Void`
+  - `ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore+PostgresKnowledgeChunkStore.HybridSearchTemporal(ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore+HybridQuery, ToolUp.Platform.Infra.IRetrievalPipeline+RetrievalTemporalBounds) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore+HybridHit]]`
+  - `ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore+PostgresKnowledgeChunkStore.ResolveFactLineageSnapshot(System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, ToolUp.Platform.ResolvedScope]], Microsoft.FSharp.Collections.FSharpSet`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.Narrative.NarrativeFacts+CitationStalenessSnapshot]`
+  - `ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore+PostgresKnowledgeChunkStore.VersionTable : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }`
+  - `ToolUp.KnowledgeStores.Postgres.PostgresKnowledgeChunkStore+Sql.factLineageForIds(System.String) : System.String`
+
 ## [0.55.1] — 2026-12-23
 
 Release notes:
