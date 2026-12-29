@@ -152,6 +152,18 @@ type internal FactViewTableRead = {
     RowsOnly: bool
 }
 
+/// One table's read, held before the gate: nothing of it is judged, charged
+/// or audited until `Judge` is asked, which gives the slice.
+type internal FactViewHeldSlice = {
+    /// Whether every metric read has the same rows under the same headings:
+    /// subject, period and period label. Where one has not, its own read
+    /// holds other rows than the slice, or heads them by another label, so a
+    /// column reading it is not answered from the slice.
+    SameRows: Lazy<bool>
+    /// The gate over the read's heads, and the slice they are encoded as.
+    Judge: unit -> Async<Result<FactSlice, string>>
+}
+
 /// The reads a view's evaluation makes on the server, for one caller.
 /// `Shape` answers a table's declared metrics (with their display formats
 /// and roll-ups) and the subject levels its slice carries, from the
@@ -167,10 +179,8 @@ type internal FactViewInputs = {
     /// result answers the roll-up where the browse takes it.
     ReadLeading: FactViewTableRead -> Result<int, string> -> Async<Result<FactSlice, string>>
     /// `Read` (given `None`) or `ReadLeading`, for several drawn columns at
-    /// once, beside whether every metric read has a cell at every row of the
-    /// slice. Where one has not, its own read holds fewer rows than this one,
-    /// so a column reading it is not answered from this one.
-    ReadTogether: FactViewTableRead -> Result<int, string> option -> Async<Result<FactSlice * Lazy<bool>, string>>
+    /// once, held before the gate.
+    ReadTogether: FactViewTableRead -> Result<int, string> option -> Async<Result<FactViewHeldSlice, string>>
     /// Why `Read` refuses a table read before reading anything: a metric it
     /// would sum into a coarser grain does not add up.
     Unsummable: FactViewTableRead -> string option
@@ -190,11 +200,13 @@ type internal IFactViewInputSeriesReader =
             Async<Result<FactSeries, string>>
 
     /// The series of each column `request` names of the view `source` names,
-    /// its tables read once and its pipeline evaluated once, each column as
-    /// `ReadSeriesFrom` answers it alone.
+    /// in the order named, each as `ReadSeriesFrom` answers it alone: from one
+    /// read of the view's tables and one evaluation where that is what the
+    /// columns' own reads would hold, and otherwise by its own read. The
+    /// caller asks it only of a gate that may judge the columns together.
     abstract ReadSeriesColumnsFrom:
         inputs: FactViewInputs * readAt: DateTime * request: FactSeriesColumnsQuery * source: FactSeriesViewSource ->
-            Async<Result<FactSeriesColumn list, string>>
+            Async<FactSeriesColumn list>
 
 /// The fact browse read surface over explicit dependencies, and its
 /// composition.
@@ -1763,13 +1775,37 @@ module FactBrowseHandler =
         | Some reason -> sprintf "%s It reads rows, not the store's grouped result, because %s." refusal reason
         | None -> refusal
 
-    /// Each metric's judged heads, or buckets, for a read that sums them or
-    /// may: the store's grouped result where `storePath` takes it, every
-    /// bucket admitted; otherwise the row path, the heads at the table's own
-    /// periods (`heads`) or the coarse-grain read (`coarseRead`), judged at
-    /// the gate. `overCeiling` is asked, before the gate, about the count of
-    /// what the server holds, with what that is. A refusal on the row path
-    /// names why the read took it.
+    /// Each metric's heads, or buckets, beside the policy that withholds it.
+    type private JudgedHeads = (string * (SeriesHead * string option) list) list
+
+    /// What a read holds before its heads are judged.
+    type private HeldRead = {
+        /// Every metric has the same rows, under the same headings, and a
+        /// value the read can answer at each (`FactViewHeldSlice.SameRows`).
+        SameRows: Lazy<bool>
+        /// The gate over the heads. A read answered from the store's grouped
+        /// result has none left to judge.
+        Judge: unit -> Async<Result<JudgedHeads, string>>
+    }
+
+    /// Whether each metric has the same row headings as the others: subject
+    /// path, period start, period end and period label. The label is one of
+    /// them because it is a row's, not a cell's: a slice heads a row by the
+    /// first metric's, and two heads of one subject and period may carry two.
+    let private sameHeadings (rows: struct (string list * DateTime * DateTime * string option) seq list) : bool =
+        match rows |> List.map HashSet with
+        | [] -> true
+        | first :: rest -> rest |> List.forall first.SetEquals
+
+    /// Each metric's heads, or buckets, held for the gate, for a read that
+    /// sums them or may: the store's grouped result where `storePath` takes
+    /// it, every bucket admitted; otherwise the row path, the heads at the
+    /// table's own periods (`heads`) or the coarse-grain read (`coarseRead`),
+    /// judged when `Judge` is asked. Up to there nothing is charged and no
+    /// audit row is written: a grouped result's classes are judged as a whole,
+    /// which does neither (`IFactClassDisclosureGate`). `overCeiling` is
+    /// asked, before the gate, about the count of what the server holds, with
+    /// what that is. A refusal on the row path names why the read took it.
     let private summedRead
         (deps: FactBrowseDeps)
         (scope: ResolvedScope)
@@ -1780,10 +1816,28 @@ module FactBrowseHandler =
         (metrics: string list)
         (heads: unit -> Async<(string * SeriesHead list) list>)
         (overCeiling: int -> string -> string option)
-        : Async<Result<(string * (SeriesHead * string option) list) list, string>> =
-        let summedAll (verdictFor: string -> FactDisclosureVerdict) (buckets: (string * Bucket list) list) =
-            buckets
-            |> allOk (fun (metric, buckets) -> summed grain verdictFor buckets |> Result.map (fun j -> metric, j))
+        : Async<Result<HeldRead, string>> =
+        let heldBuckets
+            (judge: unit -> Async<string -> FactDisclosureVerdict>)
+            (buckets: (string * Bucket list) list)
+            : HeldRead =
+            {
+                SameRows =
+                    lazy
+                        (buckets |> List.forall (snd >> List.forall _.Total.IsOk)
+                         && buckets
+                            |> List.map (snd >> Seq.map (fun b -> struct (b.Subject.Path, b.From, b.To, None)))
+                            |> sameHeadings)
+                Judge =
+                    fun () -> async {
+                        let! verdictFor = judge ()
+
+                        return
+                            buckets
+                            |> allOk (fun (metric, buckets) ->
+                                summed grain verdictFor buckets |> Result.map (fun j -> metric, j))
+                    }
+            }
 
         let rows (reason: string option) = async {
             let overCeiling held what =
@@ -1796,20 +1850,34 @@ module FactBrowseHandler =
                 match overCeiling held (sprintf "hold %d heads" held) with
                 | Some refusal -> return Error refusal
                 | None ->
-                    let! verdictFor = judgeHeads deps scope principal (perMetric |> List.collect snd)
-
                     return
-                        Ok(
-                            perMetric
-                            |> List.map (fun (metric, heads) ->
-                                metric, heads |> List.map (fun h -> h, policyOf verdictFor h.FactId))
-                        )
+                        Ok {
+                            SameRows =
+                                lazy
+                                    (perMetric
+                                     |> List.map (
+                                         snd
+                                         >> Seq.map (fun h ->
+                                             struct (h.Subject.Path, h.PeriodFrom, h.PeriodTo, h.Label))
+                                     )
+                                     |> sameHeadings)
+                            Judge =
+                                fun () -> async {
+                                    let! verdictFor = judgeHeads deps scope principal (perMetric |> List.collect snd)
+
+                                    return
+                                        perMetric
+                                        |> List.map (fun (metric, heads) ->
+                                            metric, heads |> List.map (fun h -> h, policyOf verdictFor h.FactId))
+                                        |> Ok
+                                }
+                        }
             else
-                match! coarseRead deps scope principal grain queryOf metrics heads overCeiling with
-                | Error e -> return Error e
-                | Ok read ->
-                    let! verdictFor = read.Judge metrics
-                    return summedAll verdictFor read.Buckets
+                let! read = coarseRead deps scope principal grain queryOf metrics heads overCeiling
+
+                return
+                    read
+                    |> Result.map (fun read -> heldBuckets (fun () -> read.Judge metrics) read.Buckets)
         }
 
         async {
@@ -1826,7 +1894,8 @@ module FactBrowseHandler =
                     return! rows (Some(sprintf "its %d groups and classifications are over the ceiling as well" held))
                 | None ->
                     match! path.Decide() with
-                    | FactClassVerdict.Admitted -> return summedAll (fun _ -> FactDisclosable) path.Buckets
+                    | FactClassVerdict.Admitted ->
+                        return Ok(heldBuckets (fun () -> async.Return(fun _ -> FactDisclosable)) path.Buckets)
                     | FactClassVerdict.RowsNeeded reason -> return! rows (Some reason)
         }
 
@@ -1883,7 +1952,8 @@ module FactBrowseHandler =
     ///   add up at the grain and one over the cap are each refused alone, and
     ///   no head of a refused metric is judged. One metric is read as
     ///   `readHeads` reads it. What the read itself is refused for (the range,
-    ///   the level, the ceiling, a period no bucket holds) refuses them all.
+    ///   the level, the ceiling, a period no bucket holds) refuses them all,
+    ///   before the gate, and `querySeriesColumns` then reads each alone.
     let private tableColumns
         (deps: FactBrowseDeps)
         (scope: ResolvedScope)
@@ -2117,9 +2187,10 @@ module FactBrowseHandler =
         RollUp = rollUpOf deps metric
     }
 
-    /// One slice of a table: the heads `request` names, judged, summed into
-    /// the buckets of `grain` when it is coarser than the table's own periods,
-    /// ranked where `ranked` says, encoded. `overCap` refuses the count of
+    /// One slice of a table, held before the gate (`FactViewHeldSlice`): the
+    /// heads `request` names, to be judged, summed into the buckets of `grain`
+    /// when it is coarser than the table's own periods, ranked where `ranked`
+    /// says, encoded. `overCap` refuses the count of
     /// what the server holds — the heads, or the buckets a store that sums
     /// them returned (`summedRead`) — before the gate; `cap` is the bound the
     /// slice reports. `leading` is the subject depth a view's pipeline rolls
@@ -2130,10 +2201,8 @@ module FactBrowseHandler =
     /// `rowsOnly` (`FactViewTableRead.RowsOnly`) reads the table for its rows
     /// alone: at a coarser grain no metric is refused for not adding up, and
     /// the buckets of one that does not are kept for their rows with no
-    /// number in them. The slice is beside whether every metric has a cell at
-    /// each of its rows (`FactViewInputs.ReadTogether`), worked out only when
-    /// asked.
-    let private readSlice
+    /// number in them.
+    let private heldSlice
         (deps: FactBrowseDeps)
         (scope: ResolvedScope)
         (principal: string)
@@ -2144,7 +2213,7 @@ module FactBrowseHandler =
         (rowsOnly: bool)
         (leading: Result<int, string> option)
         (request: FactSliceQuery)
-        : Async<Result<FactSlice * Lazy<bool>, string>> =
+        : Async<Result<FactViewHeldSlice, string>> =
         async {
             match declared deps request.TableId with
             | Error e -> return Error e
@@ -2193,7 +2262,7 @@ module FactBrowseHandler =
                             )
                         | None -> Error None
 
-                    let! judged =
+                    let! held =
                         summedRead
                             deps
                             scope
@@ -2205,9 +2274,7 @@ module FactBrowseHandler =
                             (fun () -> readSliceHeads deps scope queryOf metrics)
                             (fun held _ -> overCap held)
 
-                    match judged with
-                    | Error e -> return Error e
-                    | Ok judged ->
+                    let encoded (judged: JudgedHeads) : Result<FactSlice, string> =
                         let judged =
                             if rowsOnly && grain <> FactPeriodGrain.Native then
                                 judged
@@ -2219,19 +2286,6 @@ module FactBrowseHandler =
                                         heads |> List.map (fun (h, policy) -> { h with Value = notSummed }, policy))
                             else
                                 judged
-
-                        let everyRow =
-                            lazy
-                                (let rows =
-                                    judged
-                                    |> List.map (fun (_, heads) ->
-                                        heads
-                                        |> Seq.map (fun (h, _) -> struct (h.Subject.Path, h.PeriodFrom, h.PeriodTo))
-                                        |> HashSet)
-
-                                 match rows with
-                                 | [] -> true
-                                 | first :: rest -> rest |> List.forall first.SetEquals)
 
                         let now = deps.Clock().ToUniversalTime()
 
@@ -2286,39 +2340,44 @@ module FactBrowseHandler =
                         let cells = judged |> Seq.collect cellsOf |> List.ofSeq
                         let withheld = cells |> List.choose _.WithheldPolicy
 
-                        match
-                            FactBrowseSlice.buildWithLevels levels metrics cells
-                            |> Result.bind FactBrowseSlice.encode
-                        with
-                        | Error e -> return Error e
-                        | Ok encoded ->
-                            return
-                                Ok(
-                                    {
-                                        TableId = table.Id
-                                        Hierarchy = table.Hierarchy
-                                        Level = table.Level
-                                        Method = Fact.methodIdentity (tableMethod table)
-                                        PeriodFrom = request.PeriodFrom
-                                        PeriodTo = request.PeriodTo
-                                        SubjectPrefix = request.SubjectPrefix
-                                        Metrics = metrics |> List.map (sliceMetricOf deps)
-                                        Table = encoded
-                                        RunStamp = listingRow.RunStamp
-                                        CellCount = List.length cells
-                                        MaxCells = cap
-                                        RankCeiling = PopulationQuery.MaxTopK
-                                        WithheldCount = List.length withheld
-                                        Withheld = withheldCounts withheld
-                                    },
-                                    everyRow
-                                )
+                        FactBrowseSlice.buildWithLevels levels metrics cells
+                        |> Result.bind FactBrowseSlice.encode
+                        |> Result.map (fun encoded -> {
+                            TableId = table.Id
+                            Hierarchy = table.Hierarchy
+                            Level = table.Level
+                            Method = Fact.methodIdentity (tableMethod table)
+                            PeriodFrom = request.PeriodFrom
+                            PeriodTo = request.PeriodTo
+                            SubjectPrefix = request.SubjectPrefix
+                            Metrics = metrics |> List.map (sliceMetricOf deps)
+                            Table = encoded
+                            RunStamp = listingRow.RunStamp
+                            CellCount = List.length cells
+                            MaxCells = cap
+                            RankCeiling = PopulationQuery.MaxTopK
+                            WithheldCount = List.length withheld
+                            Withheld = withheldCounts withheld
+                        })
+
+                    return
+                        held
+                        |> Result.map (fun held -> {
+                            SameRows = held.SameRows
+                            Judge =
+                                fun () -> async {
+                                    let! judged = held.Judge()
+                                    return judged |> Result.bind encoded
+                                }
+                        })
         }
 
-    /// A slice read's slice, without what `ReadTogether` asks of it.
-    let private sliceAlone (read: Async<Result<FactSlice * Lazy<bool>, string>>) : Async<Result<FactSlice, string>> = async {
-        let! read = read
-        return read |> Result.map fst
+    /// A held slice judged as soon as it is read: the read of one caller's
+    /// own columns.
+    let private judgedAtOnce (read: Async<Result<FactViewHeldSlice, string>>) : Async<Result<FactSlice, string>> = async {
+        match! read with
+        | Error e -> return Error e
+        | Ok held -> return! held.Judge()
     }
 
     /// One view slice. See the `FactBrowseApi` header for the
@@ -2367,7 +2426,7 @@ module FactBrowseHandler =
             else
                 None
 
-        readSlice
+        heldSlice
             deps
             scope
             principal
@@ -2378,7 +2437,7 @@ module FactBrowseHandler =
             false
             None
             request
-        |> sliceAlone
+        |> judgedAtOnce
 
     /// The reads a view's evaluation makes on the server for `principal`
     /// (`FactViewInputs`): a table's shape from its declarations, and its
@@ -2409,7 +2468,7 @@ module FactBrowseHandler =
                 None
 
         let read (leading: Result<int, string> option) (read: FactViewTableRead) =
-            readSlice
+            heldSlice
                 deps
                 scope
                 principal
@@ -2427,8 +2486,8 @@ module FactBrowseHandler =
                     declared deps tableId
                     |> Result.map (fun table ->
                         FactTableDefinition.metrics table |> List.map (sliceMetricOf deps), snd (levelsOf deps table))
-            Read = read None >> sliceAlone
-            ReadLeading = fun table leading -> read (Some leading) table |> sliceAlone
+            Read = read None >> judgedAtOnce
+            ReadLeading = fun table leading -> read (Some leading) table |> judgedAtOnce
             ReadTogether = fun table leading -> read leading table
             Unsummable = fun read -> unsummable deps read.Slice.TableId read.Grain read.RowsOnly read.Slice.Metrics
             Metric = fun metric -> deps.Registry |> Option.bind (fun r -> r.TryGetMetric metric)
@@ -2502,44 +2561,82 @@ module FactBrowseHandler =
         | Ok(SeriesSource.ViewSlices(views, source)) ->
             views.ReadSeries(querySlice deps scope principal, deps.Clock(), request, source)
 
-    /// Several columns of one table or one view in one read, each answered as
-    /// `querySeries` answers it alone. A reader through the browser slice has
-    /// no read of several columns, so it is asked for each in turn.
+    /// Whether the gate may judge the heads of several columns in one call and
+    /// decide of each column what it decides of it alone. It may not where it
+    /// charges a declassification budget: a budget is charged once for a head
+    /// in each call, so columns sharing a head would spend less together than
+    /// apart. The gate is asked by its verdict on a read of no class
+    /// (`IFactClassDisclosureGate.JudgeClasses`, which audits and charges
+    /// nothing): `RowsNeeded` there is a facet that decides by the figure
+    /// whatever is read, a budget among them. That verdict does not say which
+    /// facet, so a gate that walks taint is read a column at a time too, and so
+    /// is one that does not offer the class form, which says nothing.
+    let private judgesTogether (deps: FactBrowseDeps) (scope: ResolvedScope) (principal: string) : Async<bool> = async {
+        match deps.Gate with
+        | :? IFactClassDisclosureGate as gate ->
+            match! gate.JudgeClasses(scope, principal, FactBrowse, []) with
+            | FactClassVerdict.Admitted -> return true
+            | FactClassVerdict.RowsNeeded _ -> return false
+        | _ -> return false
+    }
+
+    /// Several columns of one table or one view, each answered as `querySeries`
+    /// answers it alone. They are one read where one read is shown to decide
+    /// each as its own does, and otherwise each is read alone:
+    ///
+    /// - under a gate that may not judge them together (`judgesTogether`);
+    /// - over a reader through the browser slice, which has no read of several
+    ///   columns;
+    /// - where the one read is refused before the gate (its range, its level,
+    ///   its input over the ceiling, a period no bucket holds), since the
+    ///   refusal may be one column's, or none's;
+    /// - where a view's one read would not hold each column's own rows
+    ///   (`IFactViewInputSeriesReader.ReadSeriesColumnsFrom`).
     let querySeriesColumns
         (deps: FactBrowseDeps)
         (scope: ResolvedScope)
         (principal: string)
         (request: FactSeriesColumnsQuery)
         : Async<Result<FactSeriesColumn list, string>> =
-        match
-            FactBrowseApi.seriesColumnsRefusal request.Metrics,
-            seriesSource deps request.Grain request.PeriodFrom request.PeriodTo request.View
-        with
-        | Some refusal, _
-        | None, Error refusal -> async.Return(Error refusal)
-        | None, Ok(SeriesSource.Table grain) -> tableColumns deps scope principal grain request
-        | None, Ok(SeriesSource.ViewInputs(views, source)) ->
-            views.ReadSeriesColumnsFrom(viewInputs deps scope principal, deps.Clock(), request, source)
-        | None, Ok(SeriesSource.ViewSlices(views, source)) -> async {
-            let readAt = deps.Clock()
+        async {
+            let eachAlone () = async {
+                let! columns =
+                    request.Metrics
+                    |> List.map (fun metric -> async {
+                        let! series = querySeries deps scope principal (FactSeriesColumnsQuery.single metric request)
 
-            let! columns =
-                request.Metrics
-                |> List.map (fun metric -> async {
-                    let! series =
-                        views.ReadSeries(
-                            querySlice deps scope principal,
-                            readAt,
-                            FactSeriesColumnsQuery.single metric request,
-                            source
-                        )
+                        return { Metric = metric; Series = series }
+                    })
+                    |> Async.Sequential
 
-                    return { Metric = metric; Series = series }
-                })
-                |> Async.Sequential
+                return Ok(List.ofArray columns)
+            }
 
-            return Ok(List.ofArray columns)
-          }
+            match
+                FactBrowseApi.seriesColumnsRefusal request.Metrics,
+                seriesSource deps request.Grain request.PeriodFrom request.PeriodTo request.View
+            with
+            | Some refusal, _
+            | None, Error refusal -> return Error refusal
+            | None, Ok source ->
+                let! together =
+                    if List.length request.Metrics < 2 then
+                        async.Return false
+                    else
+                        judgesTogether deps scope principal
+
+                match source with
+                | SeriesSource.Table grain when together ->
+                    match! tableColumns deps scope principal grain request with
+                    | Ok columns -> return Ok columns
+                    | Error _ -> return! eachAlone ()
+                | SeriesSource.ViewInputs(views, source) when together ->
+                    let! columns =
+                        views.ReadSeriesColumnsFrom(viewInputs deps scope principal, deps.Clock(), request, source)
+
+                    return Ok columns
+                | _ -> return! eachAlone ()
+        }
 
     /// The API record over explicit dependencies, for one caller.
     let api (deps: FactBrowseDeps) (scope: ResolvedScope) (principal: string) : IFactBrowseApi = {

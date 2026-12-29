@@ -34,12 +34,17 @@ Read the columns of one view, or of one table, together where you now read them 
 
 The outer `Error` is a refusal of the request. Each `FactSeriesColumn` in the `Ok` carries its own
 `Series: Result<FactSeries, string>`, which is what `QuerySeries` answers for that column alone, its
-withheld points and audit rows included.
+withheld points included. The gate decides each fact as it does for the single read. A fact that several
+columns read in one joint read is judged and audited once for that read, so an audit reader sees one row
+where the single reads would have written one each.
 
 - At most `FactBrowseApi.MaxSeriesColumns` (10) columns in a read, each named once.
 - At a coarser period grain, a column that does not add up is refused and the others are served.
-- The server's input ceiling bounds the one read of everything the columns need. A read refused for it
-  may still be served column by column, or over a shorter range.
+- The server reads the columns together where that is shown to answer each as its own read does, and one
+  at a time otherwise, at the cost of the single reads: under a gate that composes a declassification
+  budget or a disclosure taint configuration that can taint a figure, or that does not offer
+  `IFactClassDisclosureGate`; where the columns' metrics do not share the same rows and period labels; and
+  where the one read would pass the server's input ceiling.
 
 `PresentationRequest.toQueries` still answers one query for each metric. If you run a presentation
 request's reads yourself, `toColumnQueries` gives them together; hand the builders one `SeriesAnswer`

@@ -1015,6 +1015,19 @@ module ViewRegistry =
                 Leading = leadingOf shapes reads pipeline
             }
 
+    /// `step` over each of `items` in turn, stopping at the first refusal.
+    let private inTurn (step: 'a -> Async<Result<'b, string>>) (items: 'a list) : Async<Result<'b list, string>> =
+        let rec go acc items = async {
+            match items with
+            | [] -> return Ok(List.rev acc)
+            | item :: rest ->
+                match! step item with
+                | Error reason -> return Error reason
+                | Ok answer -> return! go (answer :: acc) rest
+        }
+
+        go [] items
+
     /// Every table of a plan read, by table id: the view's own first, with the
     /// plan's leading roll-up, then each it joins, stopping at the first
     /// refusal.
@@ -1022,16 +1035,12 @@ module ViewRegistry =
         (read: FactViewTableRead -> Result<int, string> option -> Async<Result<'slice, string>>)
         (plan: ViewPlan)
         : Async<Result<(string * 'slice) list, string>> =
-        let rec readAll acc leading (reads: FactViewTableRead list) = async {
-            match reads with
-            | [] -> return Ok(List.rev acc)
-            | r :: rest ->
-                match! read r leading with
-                | Error reason -> return Error reason
-                | Ok slice -> return! readAll ((r.Slice.TableId, slice) :: acc) None rest
-        }
-
-        readAll [] plan.Leading plan.Reads
+        plan.Reads
+        |> List.mapi (fun i r -> r, (if i = 0 then plan.Leading else None))
+        |> inTurn (fun (r, leading) -> async {
+            let! slice = read r leading
+            return slice |> Result.map (fun slice -> r.Slice.TableId, slice)
+        })
 
     /// `pipeline`, a bound view's own or a cut of it, evaluated by `evaluate`
     /// over the slices its tables were read as, or why it was refused.
@@ -1222,22 +1231,28 @@ module ViewRegistry =
     /// over `views`, each as `seriesWith` answers it alone. `evaluate` is
     /// `evaluateBound`, taken as a value so a test can count the walks.
     ///
-    /// - **A column refused before anything is read is refused alone**: one
-    ///   the view does not answer, and one a metric of whose own read does not
-    ///   add up at the grain. The others are read without it.
-    /// - **The others are one read and one walk** (`together`). Each keeps its
-    ///   own disclosure: the withheld marks and counts of a column are those
-    ///   of the metrics its lineage reads, which that plan holds to its
-    ///   lineage in the view.
-    /// - **A column is never answered from rows its own read would not
-    ///   hold.** Where a metric has no cell at a row another has, the slices
-    ///   are set aside and each column is read alone; so it is where no one
-    ///   plan serves them all.
-    /// - **A walk refused is walked again column by column**, over the slices
-    ///   already read: together the columns can pass the result cap each is
-    ///   inside.
-    /// - **A read refused refuses the request**: its input over the ceiling is
-    ///   the caller's to narrow, and is not read again a column at a time.
+    /// The columns are one read and one walk (`together`) as far as that is
+    /// shown to answer each as its own read does, and every column it does not
+    /// answer is read alone:
+    ///
+    /// - a column refused before the walk: one the view does not answer, one a
+    ///   metric of whose tables does not add up at the grain, and all of them
+    ///   when the request itself is refused. Its own read says why, having
+    ///   judged and audited what it reads before that;
+    /// - every column, where no one plan serves them all, or the one read is
+    ///   refused, or its rows are not each metric's own
+    ///   (`FactViewHeldSlice.SameRows`). That is decided over every table
+    ///   before the gate is asked about any, so rows no column is answered
+    ///   from are never judged;
+    /// - a column the walk refuses. A walk of them all refused is made again a
+    ///   column at a time over the slices already judged, since together the
+    ///   columns can pass the result cap each is inside; and a column whose own
+    ///   walk over them is refused may still be inside it over the narrower
+    ///   slice its own read holds.
+    ///
+    /// Each column keeps its own disclosure: its withheld marks and counts are
+    /// those of the metrics its lineage reads, which the one plan holds to its
+    /// lineage in the view.
     let internal seriesColumnsWith
         (evaluate: ViewEvaluation)
         (views: RegisteredView list)
@@ -1245,7 +1260,7 @@ module ViewRegistry =
         (readAt: DateTime)
         (request: FactSeriesColumnsQuery)
         (source: FactSeriesViewSource)
-        : Async<Result<FactSeriesColumn list, string>> =
+        : Async<FactSeriesColumn list> =
         async {
             let single metric =
                 FactSeriesColumnsQuery.single metric request
@@ -1253,101 +1268,88 @@ module ViewRegistry =
             // Everything the columns share: any one of them says it.
             let shared = single ""
 
-            match bindView views (Some inputs.Shape) (fun view -> requestShape view shared None) source with
-            | Error refusal -> return Error(seriesRefusal refusal)
-            | Ok bound ->
-                let planned =
-                    request.Metrics
-                    |> List.map (fun metric ->
-                        metric,
-                        match columnRefusal bound.View metric with
-                        | Some refusal -> Error refusal
-                        | None ->
-                            let plan = planOf true bound (single metric)
-
-                            match plan.Reads |> List.tryPick inputs.Unsummable with
-                            | Some refusal -> Error refusal
-                            | None -> Ok plan)
-
-                let served =
-                    planned
-                    |> List.choose (fun (metric, plan) ->
-                        plan |> Result.toOption |> Option.map (fun plan -> metric, plan))
-
-                let eachAlone () = async {
-                    let! answers =
-                        served
-                        |> List.map (fun (metric, _) -> async {
-                            let! series =
-                                seriesWith
-                                    views
-                                    inputs.Metric
-                                    (Some inputs.Shape)
-                                    inputs.Read
-                                    (Some inputs.ReadLeading)
-                                    readAt
-                                    (single metric)
-                                    source
-
-                            return metric, series
+            // The columns `own` plans, drawn of the tables `plan` reads.
+            let drawnTogether (bound: BoundView) (own: (string * ViewPlan) list) (plan: ViewPlan) = async {
+                match! readTables inputs.ReadTogether plan with
+                | Ok held when held |> List.forall (fun (_, slice) -> slice.SameRows.Value) ->
+                    let! slices =
+                        held
+                        |> inTurn (fun (table, slice) -> async {
+                            let! slice = slice.Judge()
+                            return slice |> Result.map (fun slice -> table, slice)
                         })
-                        |> Async.Sequential
 
-                    return Ok(Map.ofArray answers)
-                }
+                    let drawn (slices: (string * FactSlice) list) =
+                        let walk = walked evaluate bound shared readAt slices
 
-                let plan =
-                    if List.length served < 2 then
-                        None
+                        let draw (result: ViewResult) (rows: Result<ResultRows, string>) (metric: string) =
+                            let format, render = shownAs inputs.Metric bound (snd slices.Head) metric
+
+                            rows
+                            |> Result.bind (drawnFrom (single metric) format render result)
+                            |> Result.map (fun series -> metric, series)
+
+                        match walk plan.Walks with
+                        | Ok result ->
+                            let rows = rowsOf result
+                            own |> List.map (fst >> draw result rows)
+                        | Error _ ->
+                            own
+                            |> List.map (fun (metric, own) ->
+                                walk own.Walks |> Result.bind (fun result -> draw result (rowsOf result) metric))
+
+                    return
+                        slices
+                        |> Result.map (drawn >> List.choose Result.toOption)
+                        |> Result.defaultValue []
+                | _ -> return []
+            }
+
+            let! together =
+                match bindView views (Some inputs.Shape) (fun view -> requestShape view shared None) source with
+                | Error _ -> async.Return []
+                | Ok bound ->
+                    let summable (plan: ViewPlan) =
+                        plan.Reads |> List.forall (inputs.Unsummable >> Option.isNone)
+
+                    let own =
+                        request.Metrics
+                        |> List.filter (fun metric -> (columnRefusal bound.View metric).IsNone)
+                        |> List.map (fun metric -> metric, planOf true bound (single metric))
+                        |> List.filter (snd >> summable)
+
+                    if List.length own < 2 then
+                        async.Return []
                     else
-                        together bound (List.map fst served) (List.map snd served)
-                        |> Option.filter (fun plan -> plan.Reads |> List.forall (inputs.Unsummable >> Option.isNone))
+                        together bound (List.map fst own) (List.map snd own)
+                        |> Option.filter summable
+                        |> Option.map (drawnTogether bound own)
+                        |> Option.defaultValue (async.Return [])
 
-                let! answers =
-                    match plan with
-                    | None -> eachAlone ()
-                    | Some plan -> async {
-                        match! readTables inputs.ReadTogether plan with
-                        | Error reason -> return Error reason
-                        | Ok slices when slices |> List.exists (fun (_, (_, everyRow)) -> not everyRow.Value) ->
-                            return! eachAlone ()
-                        | Ok slices ->
-                            let slices = slices |> List.map (fun (table, (slice, _)) -> table, slice)
-                            let walk = walked evaluate bound shared readAt slices
+            let together = Map.ofList together
 
-                            let drawn (metric: string) (result: ViewResult) (rows: ResultRows) =
-                                let format, render = shownAs inputs.Metric bound (snd slices.Head) metric
-                                drawnFrom (single metric) format render result rows
+            let! columns =
+                request.Metrics
+                |> List.map (fun metric -> async {
+                    let! series =
+                        match together.TryFind metric with
+                        | Some series -> async.Return(Ok series)
+                        | None ->
+                            seriesWith
+                                views
+                                inputs.Metric
+                                (Some inputs.Shape)
+                                inputs.Read
+                                (Some inputs.ReadLeading)
+                                readAt
+                                (single metric)
+                                source
 
-                            return
-                                match walk plan.Walks with
-                                | Ok result ->
-                                    let rows = rowsOf result
+                    return { Metric = metric; Series = series }
+                })
+                |> Async.Sequential
 
-                                    served
-                                    |> List.map (fun (metric, _) -> metric, rows |> Result.bind (drawn metric result))
-                                | Error _ ->
-                                    served
-                                    |> List.map (fun (metric, own) ->
-                                        metric,
-                                        walk own.Walks
-                                        |> Result.bind (fun result ->
-                                            rowsOf result |> Result.bind (drawn metric result)))
-                                |> Map.ofList
-                                |> Ok
-                      }
-
-                return
-                    answers
-                    |> Result.map (fun answers ->
-                        planned
-                        |> List.map (fun (metric, plan) -> {
-                            Metric = metric
-                            Series =
-                                match plan with
-                                | Error refusal -> Error refusal
-                                | Ok _ -> answers[metric]
-                        }))
+            return List.ofArray columns
         }
 
     /// The series a view-sourced request asks for, over `views`: the view

@@ -480,11 +480,12 @@ type FactDetailView = {
 // one evaluation. A view-sourced series is never answered from a table slice.
 //
 // **Several columns in one read.** A card of five figures over one view, or
-// one table, asks for its columns together (`FactSeriesColumnsQuery`): their
-// inputs are read once and the view is evaluated once, and the answer holds
-// each column's own series, or its own refusal, in the order named. Every
-// column is what a request naming it alone is answered with: its own
-// disclosure decision, its own withheld counts, its own point cap. A column
+// one table, asks for its columns together (`FactSeriesColumnsQuery`), and the
+// answer holds each column's own series, or its own refusal, in the order
+// named. Every column is what a request naming it alone is answered with: its
+// own disclosure decision, its own withheld counts, its own point cap. Their
+// inputs are read once and the view is evaluated once where that decides each
+// column as its own read does; otherwise the server reads each alone. A column
 // the gate withholds withholds no other, and a column refused by name (one
 // the view does not answer, one that does not add up at a coarser grain)
 // leaves the rest served.
@@ -835,7 +836,8 @@ type IFactBrowseApi = {
     /// and periods, in one read: each named column's series or its refusal, in
     /// the order named, as `QuerySeries` answers it alone. Refused as a whole,
     /// by name, when it names no column, one twice or more than
-    /// `FactBrowseApi.MaxSeriesColumns`, or when the one read cannot be made.
+    /// `FactBrowseApi.MaxSeriesColumns`, or a grain or a source no column of it
+    /// can be read at.
     [<RequiresClaim "scope">]
     QuerySeriesColumns: FactSeriesColumnsQuery -> Async<Result<FactSeriesColumn list, string>>
     /// One view slice — a table's heads over a period range

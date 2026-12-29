@@ -1001,32 +1001,53 @@ refusal.
 `docs/migrations/1801-a-series-read-answers-several-columns-in-one-read.md` shows a call.
 
 - **Each column is what it answers alone.** Its points and their order, its rendering, its
-  withheld marks and its counts by policy are those of `QuerySeries` naming it, over a view
-  and over a table's own metric columns alike. The gate decides each fact as it does for the
-  single read and writes the same audit rows, so a column that reads a withheld metric is
-  withheld and the column beside it is served.
-- **One read and one walk.** Each table is read once, for the union of the metrics the
-  columns' own reads name, and the view's pipeline, cut to all the columns, is evaluated
-  once. The union is used only when the cut walks it to the same columns over the lineage
-  each has in the view; otherwise each column is read alone.
-- **No column gains a row.** Where one metric has no head at a subject and period another
-  has (a column added to a table later, say), a joint read would hold rows a column's own
-  read does not. The server sees that in what it read, and reads each column alone.
-- **What refuses one column.** A column the view or table does not have, one that does not
-  add up at a coarser grain and one over the point cap are each refused in the words of
-  the single read, and the others are served. The heads of a column over the point cap are
-  not judged.
+  withheld marks, its counts by policy and its refusal are those of `QuerySeries` naming it,
+  over a view and over a table's own metric columns alike. A column that reads a withheld
+  metric is withheld and the column beside it is served.
+- **One read and one walk, where that is shown to be the same.** Each table is read once, for
+  the union of the metrics the columns' own reads name, the gate is asked once about it, and
+  the view's pipeline, cut to all the columns, is evaluated once. Where the server cannot
+  show that this decides a column as its own read does, it reads the column alone, which
+  costs what `QuerySeries` costs.
+- **What an audit reader sees.** Each fact is judged on its own, under its own metric, policy
+  and party, and the joint read writes the same denial, declassification and access rows as
+  the single reads, once: a fact that several columns read in one joint read is judged and
+  audited once for that read, where the single reads would write its row once each. Columns
+  read alone write what single reads write.
 - **What refuses the request.** Naming no column, naming one twice, naming more than
-  `FactBrowseApi.MaxSeriesColumns` (10), and everything the columns share: the view and its
-  arguments, the table, the subject level, the period range and the grain. So does a read
-  that cannot be made, such as one over the server's input ceiling, which bounds the one
-  read of the union: ask for fewer columns, a shorter range or a narrower prefix.
-- **The result cap is each column's.** A result is at most 25,000 cells, and several columns
-  can pass it together where each is inside it. The pipeline is then walked once for each
-  column, over the slices already read.
+  `FactBrowseApi.MaxSeriesColumns` (10), a period grain not offered or a range off its
+  buckets, and a view in a deployment that registers none. Every other refusal is a
+  column's own, in the words of its single read, and leaves the others served.
 
-A page's presentation request reads its metrics this way, and falls back to a read for each
-metric when the joint read is refused, so it draws everything its single reads would. On the
+The columns are read alone in these cases:
+
+- **A gate that may charge a budget.** A declassification budget is charged once for a fact
+  in each read, so columns sharing a fact would spend less together than apart. The browse
+  asks the gate for its verdict on a read of no class (`IFactClassDisclosureGate`), and reads
+  the columns together only when it is admitted. That is so under the platform gate unless
+  it composes a budget or a disclosure taint configuration that can taint a figure (a
+  taint-propagating policy, a contributing party or a declassification routine); the verdict
+  does not tell the two apart. A gate that does not offer the class form is not asked, and
+  its columns are read alone.
+- **Rows that are not every column's.** One metric has no head at a subject and period another
+  has (a column added to a table later, say), or their heads carry different period labels.
+  A joint read would then hold rows a column's own read does not, or head them by another
+  column's label. This is decided over every table of the view before any fact is judged.
+- **A read refused before the gate.** The union is over the server's input ceiling, or a
+  period of one metric straddles two buckets of the grain. Each column's own read is held to
+  the same ceiling and the same rule.
+- **A column whose metrics do not all add up at a coarser grain.** Its own read refuses it,
+  after judging any table it reads first.
+- **No one plan.** The view's pipeline, cut to all the columns, does not walk the union to the
+  same columns over the lineage each has in the view.
+- **A walk refused.** A result is at most 25,000 cells, and several columns can pass that
+  together where each is inside it. The pipeline is then walked once for each column over the
+  slices already read, and a column whose walk is still refused is read alone.
+
+The heads of a table's column over the point cap are not judged, in one read or alone.
+
+A page's presentation request reads its metrics this way, ten to a read, so it draws every
+metric its single reads would. On the
 client, `BlockSeriesResolver.resolveColumns` is the same read over the browse proxy.
 
 #### A view reads only what it reads, under the server's own ceiling (Phase 1581)

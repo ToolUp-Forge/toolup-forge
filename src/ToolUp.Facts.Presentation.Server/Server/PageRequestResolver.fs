@@ -426,33 +426,22 @@ module PageRequestResolver =
         |> Result.mapError (fun reason ->
             PageRefusal.Defect(sprintf "the resolution's table could not be encoded: %s" reason))
 
-    /// One read of a presentation request's metrics, answered per metric. A
-    /// read refused as a whole (its input over the server's ceiling, say) is
-    /// made again a metric at a time, so a page draws every metric that its own
-    /// read serves, and a refusal is that metric's own.
-    let internal seriesAnswers (browse: IFactBrowseApi) (query: FactSeriesColumnsQuery) : Async<SeriesAnswer list> =
-        let answer (metric: string) (series: Result<FactSeries, string>) =
-            match series with
-            | Ok series -> SeriesAnswer.Answered series
-            | Error reason -> SeriesAnswer.Refused(metric, reason)
+    /// One read of a presentation request's metrics, answered per metric. What
+    /// the read is refused for as a whole is refused of each metric's own read
+    /// alike, so it is each metric's refusal.
+    let internal seriesAnswers (browse: IFactBrowseApi) (query: FactSeriesColumnsQuery) : Async<SeriesAnswer list> = async {
+        let! read = browse.QuerySeriesColumns query
 
-        async {
-            let! read = browse.QuerySeriesColumns query
-
-            match read, query.Metrics with
-            | Ok columns, _ -> return columns |> List.map (fun column -> answer column.Metric column.Series)
-            | Error reason, [ metric ] -> return [ SeriesAnswer.Refused(metric, reason) ]
-            | Error _, metrics ->
-                let! answers =
-                    metrics
-                    |> List.map (fun metric -> async {
-                        let! series = browse.QuerySeries(FactSeriesColumnsQuery.single metric query)
-                        return answer metric series
-                    })
-                    |> Async.Sequential
-
-                return List.ofArray answers
-        }
+        return
+            match read with
+            | Ok columns ->
+                columns
+                |> List.map (fun column ->
+                    match column.Series with
+                    | Ok series -> SeriesAnswer.Answered series
+                    | Error reason -> SeriesAnswer.Refused(column.Metric, reason))
+            | Error reason -> query.Metrics |> List.map (fun metric -> SeriesAnswer.Refused(metric, reason))
+    }
 
     /// A presentation request answered through the series read and the
     /// builders' data step: its metrics in one read, and for a comparison with
