@@ -290,3 +290,4 @@ ToolUp.FactStores.Postgres.Sql.migration(System.String) : Microsoft.FSharp.Colle
 ToolUp.FactStores.Postgres.Sql.rowColumns(System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.FactStores.Postgres.Sql.scopeBoundStatements(System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.FactStores.Postgres.Sql.tableRegclass : System.String { get }
+ToolUp.FactStores.Postgres.Sql.taintAncestry(System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.String]

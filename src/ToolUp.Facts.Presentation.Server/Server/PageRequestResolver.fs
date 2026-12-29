@@ -368,6 +368,9 @@ type PageRequestResolver = {
 [<RequireQualifiedAccess>]
 module PageRequestResolver =
 
+    [<assembly: System.Runtime.CompilerServices.InternalsVisibleTo("ToolUp.Platform.Tests")>]
+    do ()
+
     /// The kinds a resolver resolves.
     let kinds: string list = [ PageRequest.PresentationKind; PageRequest.PipelineKind ]
 
@@ -423,10 +426,26 @@ module PageRequestResolver =
         |> Result.mapError (fun reason ->
             PageRefusal.Defect(sprintf "the resolution's table could not be encoded: %s" reason))
 
+    /// One read of a presentation request's metrics, answered per metric. What
+    /// the read is refused for as a whole is refused of each metric's own read
+    /// alike, so it is each metric's refusal.
+    let internal seriesAnswers (browse: IFactBrowseApi) (query: FactSeriesColumnsQuery) : Async<SeriesAnswer list> = async {
+        let! read = browse.QuerySeriesColumns query
+
+        return
+            match read with
+            | Ok columns ->
+                columns
+                |> List.map (fun column ->
+                    match column.Series with
+                    | Ok series -> SeriesAnswer.Answered series
+                    | Error reason -> SeriesAnswer.Refused(column.Metric, reason))
+            | Error reason -> query.Metrics |> List.map (fun metric -> SeriesAnswer.Refused(metric, reason))
+    }
+
     /// A presentation request answered through the series read and the
-    /// builders' data step: one read per query the request asks for, which for
-    /// a comparison with a day offset includes the second read of the
-    /// comparison day, under the same gate.
+    /// builders' data step: its metrics in one read, and for a comparison with
+    /// a day offset the second read of the comparison day, under the same gate.
     let private presentation
         (browse: IFactBrowseApi)
         (deps: FactBrowseHandler.FactBrowseDeps)
@@ -444,15 +463,11 @@ module PageRequestResolver =
                 | Error refusal -> return Error refusal
                 | Ok() ->
                     let! answers =
-                        PresentationRequest.toQueries FactBrowseApi.MaxSeriesPoints request
-                        |> List.map (fun query -> async {
-                            match! browse.QuerySeries query with
-                            | Ok series -> return SeriesAnswer.Answered series
-                            | Error reason -> return SeriesAnswer.Refused(query.Metric, reason)
-                        })
+                        PresentationRequest.toColumnQueries FactBrowseApi.MaxSeriesPoints request
+                        |> List.map (seriesAnswers browse)
                         |> Async.Sequential
 
-                    let answers = List.ofArray answers
+                    let answers = answers |> List.ofArray |> List.concat
 
                     let served =
                         answers

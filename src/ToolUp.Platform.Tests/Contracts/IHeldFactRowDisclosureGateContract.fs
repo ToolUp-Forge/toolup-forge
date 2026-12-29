@@ -26,6 +26,17 @@ open ToolUp.Platform.Compose
 //      as the id form denies an id the scope does not hold.
 //   3. A held row whose id is not named is not judged.
 //
+// `figureTests` holds a gate over a store that answers with figures it holds
+// no fact for (`IDisclosureTaintFigureSource`) to a gate over a store that
+// holds each as a fact, both read from the same history:
+//
+//   4. A contributing party's access row is written for its own figures.
+//   5. A figure inherits the restriction its run's inputs carry.
+//   6. Its verdicts and audit rows are the stored facts'.
+//   7. A figure nobody can say the derivation of is withheld, and never shown
+//      as one derived from nothing.
+//   8. So is a figure whose run names a fact no store holds.
+//
 // The factory hands back a fresh harness, so concurrent runs cannot
 // interfere.
 
@@ -139,5 +150,199 @@ let tests (name: string) (factory: unit -> RowGateHarness) =
                 )
 
             Expect.equal (verdicts |> Map.keys |> List.ofSeq) [ named.FactId ] "only the named id has a verdict"
+        }
+    ]
+
+/// What a figure binding supplies: a store with nothing written to it yet, the
+/// audit stream, and the row form of a gate made over the store with a taint
+/// configuration.
+type FigureGateHarness = {
+    Store: IFactStore
+    Events: IEventStore
+    Scope: ResolvedScope
+    Rows: DisclosureTaintConfig -> IHeldFactRowDisclosureGate
+    /// Writes one run of figures naming `inputs`, and answers the rows a door
+    /// reads them back as, in one order whatever the store.
+    Write: string list -> HeldFactRow list
+}
+
+/// The data-object version the runs name, which a restricted fact produced.
+let private source = "sha256:" + String('c', 64)
+
+/// The party's policy, shown at the browse and carried on, and the source's,
+/// shown nowhere.
+let private figurePolicies: DisclosurePolicy list = [
+    {
+        PolicyRef = "party-terms"
+        Mode = TaintPropagating
+        PermitSurfaces = [ FactBrowse ]
+        ContributorScope = Some "party-a"
+    }
+    {
+        PolicyRef = "source-terms"
+        Mode = TaintPropagating
+        PermitSurfaces = []
+        ContributorScope = Some "party-b"
+    }
+]
+
+let private figureConfig = DisclosureTaintConfig.ofLists figurePolicies []
+
+let private plantSource (h: FigureGateHarness) = async {
+    let! planted =
+        h.Store.Assert(
+            h.Scope,
+            {
+                draftWith "source" (Restricted "source-terms") with
+                    Value = Series(HostKey source, None)
+            }
+        )
+
+    match planted with
+    | Ok _ -> ()
+    | Error e -> failtestf "assert failed: %s" (FactStoreError.describe e)
+}
+
+/// The verdicts on `rows` in their order, and the audit rows written.
+let private judgeFigures (h: FigureGateHarness) config surface (rows: HeldFactRow list) = async {
+    let! before = h.Events.ReadBySource(h.Scope.ScopeId, FactEvents.SourceModule)
+    let ids = rows |> List.map _.FactId
+    let! verdicts = (h.Rows config).CheckHeldRows(h.Scope, "user-1", surface, ids, rows)
+    let! after = h.Events.ReadBySource(h.Scope.ScopeId, FactEvents.SourceModule)
+    let seen = before |> List.map _.Id |> Set.ofList
+
+    return
+        ids |> List.map verdicts.TryFind,
+        after
+        |> List.filter (fun e -> not (seen.Contains e.Id))
+        |> List.map (fun e -> e.EventType, e.Payload)
+        |> List.sort
+}
+
+/// The laws of a gate over `answered`, a store that answers with figures it
+/// holds no fact for, held to `stored`, one that holds a fact for each: each a
+/// fresh harness for a column classified as it is asked.
+let figureTests (name: string) (stored: Disclosure -> FigureGateHarness) (answered: Disclosure -> FigureGateHarness) =
+    let written (h: FigureGateHarness) (inputs: string list) = async {
+        do! plantSource h
+        let rows = h.Write inputs
+        Expect.isNonEmpty rows "the run wrote figures"
+        return rows
+    }
+
+    testList $"{name} — IHeldFactRowDisclosureGate over figures no fact is held for" [
+
+        testCaseAsync "a contributing party's access row is written for each of its own figures"
+        <| async {
+            let h = answered (Restricted "party-terms")
+            let! rows = written h []
+            let! verdicts, audit = judgeFigures h figureConfig FactBrowse rows
+
+            Expect.allEqual verdicts (Some FactDisclosable) "the party's policy permits the surface"
+
+            Expect.equal
+                (audit
+                 |> List.filter (fun (kind, payload) ->
+                     kind = DisclosureEvents.AccessedType && payload.Contains "party-a")
+                 |> List.length)
+                rows.Length
+                "and the party has a row for each"
+        }
+
+        testCaseAsync "a figure whose run names a restricted input is withheld under that restriction"
+        <| async {
+            let h = answered Surfaceable
+            let! rows = written h [ source ]
+            let! verdicts, _ = judgeFigures h figureConfig FactBrowse rows
+
+            Expect.allEqual
+                verdicts
+                (Some(FactNotDisclosable(DisclosureContributorScope.unsatisfiedRef [ "party-b" ])))
+                "as a stored fact of the same inputs is"
+        }
+
+        testCaseAsync "the verdicts and audit rows are the stored facts'"
+        <| async {
+            for own in
+                [
+                    Surfaceable
+                    Internal
+                    Restricted "party-terms"
+                    Restricted "source-terms"
+                    Restricted "unregistered"
+                ] do
+                for inputs in [ []; [ source ] ] do
+                    let ofStored, ofAnswered = stored own, answered own
+                    let! storedRows = written ofStored inputs
+                    let! answeredRows = written ofAnswered inputs
+
+                    Expect.equal
+                        (answeredRows |> List.map (fun r -> r.FactId, r.Disclosure))
+                        (storedRows |> List.map (fun r -> r.FactId, r.Disclosure))
+                        "the two stores answer with the same figures"
+
+                    for accepting in [ None; Some []; Some [ "party-b" ] ] do
+                        let config =
+                            DisclosureTaintConfig.ofLists figurePolicies [
+                                match accepting, (List.head storedRows).Derivation with
+                                | Some scopes, FigureDerivation.Fact { Method = Computed(operation, _, _) } -> {
+                                    OperationId = operation
+                                    Rationale = "a total names no member"
+                                    AcceptingScopes = scopes
+                                    Versions = []
+                                  }
+                                | _ -> ()
+                            ]
+
+                        for surface in [ FactBrowse; FactExport ] do
+                            let! expected = judgeFigures ofStored config surface storedRows
+                            let! actual = judgeFigures ofAnswered config surface answeredRows
+                            Expect.equal actual expected $"{own}, inputs %A{inputs}, accepting %A{accepting}, {surface}"
+        }
+
+        testCaseAsync "a figure whose run names a fact no store holds is withheld, and shown where nothing walks taint"
+        <| async {
+            let h = answered Surfaceable
+            let! rows = written h [ FactInput.ofFactId (String('d', 64)) ]
+            let! verdicts, _ = judgeFigures h figureConfig FactBrowse rows
+
+            Expect.allEqual
+                verdicts
+                (Some(FactNotDisclosable DisclosureStages.UnknownDerivationRef))
+                "an input nobody can find is not one that carries nothing"
+
+            let! inert, _ = judgeFigures h DisclosureTaintConfig.empty FactBrowse rows
+            Expect.allEqual inert (Some FactDisclosable) "and nothing asks where no policy taints"
+        }
+
+        testCaseAsync "a figure nobody can say the derivation of is withheld, and shown where nothing walks taint"
+        <| async {
+            let h = answered Surfaceable
+            let! rows = written h [ source ]
+
+            let misplaced =
+                let start = DateTime(1999, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+
+                {
+                    Subject = {
+                        Hierarchy = "nowhere"
+                        Path = [ "at-all" ]
+                    }
+                    PeriodFrom = start
+                    PeriodTo = start.AddDays 1.0
+                }
+
+            for derivation in [ FigureDerivation.Unknown; FigureDerivation.Place misplaced ] do
+                let lost = rows |> List.map (fun r -> { r with Derivation = derivation })
+                let! verdicts, audit = judgeFigures h figureConfig FactBrowse lost
+
+                Expect.allEqual
+                    verdicts
+                    (Some(FactNotDisclosable DisclosureStages.UnknownDerivationRef))
+                    "never shown as derived from nothing"
+
+                Expect.equal audit.Length rows.Length "and each refusal is audited"
+                let! inert, _ = judgeFigures h DisclosureTaintConfig.empty FactBrowse lost
+                Expect.allEqual inert (Some FactDisclosable) "no walk, and nothing it would have to know"
         }
     ]

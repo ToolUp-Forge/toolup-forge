@@ -158,11 +158,12 @@ let observed =
     Sql.migration options.Table
     @ Sql.rowColumns options.Table
     @ [ Sql.citationIndex options.Table ]
+    @ Sql.taintAncestry options.Table
 
 let modelled = ModelledFactSql.migration modelledOptions.Table
 ```
 
-Run them in that order, each on its own (two build an index `CONCURRENTLY`, which no transaction block admits), as a
+Run them in that order, each on its own (four build an index `CONCURRENTLY`, which no transaction block admits), as a
 role that may change the schema, then grant the store's role `USAGE` on the schema and `SELECT, INSERT, UPDATE, DELETE`
 on the three tables (the observed table, its `_taint` table and the modelled table). These are the functions
 `AutoMigrate` itself runs, so what they provision is what `AutoMigrate` would have made, and the schema-mode tests of
@@ -241,6 +242,13 @@ fact in the scope; the first read after an upgrade records a row for every
 stored fact that has none. A `VerifyOnly` deployment provisions the table out of
 band; until it does, the store reports it through `Trace` and the gate lists
 the scope per check, as before.
+
+**The disclosure-taint ancestry.** Two indexes, `toolup_facts_prod_idx` and
+`toolup_facts_taint_prod_idx`, find the facts that produced a data-object
+version, so a check reads only the nodes upstream of the facts it judges. They
+are over expressions of the stored rows: build them from `Sql.taintAncestry`,
+not from a copy. Without them a check reads the scope's every node. See
+`docs/migrations/1778-the-gate-reads-taint-ancestry.md`.
 
 **The population index.** `toolup_facts_population_idx` covers the
 population read: the current heads of one metric, keyed by the period's END so

@@ -144,7 +144,227 @@ let private liveTests (conn: string) =
     let normalised (scopeId: string) (text: string) =
         Text.RegularExpressions.Regex.Replace(text.Replace(scopeId, "<scope>"), ", audit record [0-9a-fA-F-]+", "")
 
+    // The class read of a host that delegates some of its tables:
+    // `revenue` is the delegated table's; `units`, `orders` and `visits` are
+    // held by PostgreSQL alone, and `visits` does not add up.
+    let classWorld () =
+        let additive =
+            MetricRegistry.build [
+                for id in [ "revenue"; "units"; "orders" ] do
+                    {
+                        MetricRegistration.Module = "sales"
+                        Definition = metric id (Some(Additive(DecimalText.ofDecimal 0.01m)))
+                    }
+                for id in [ "segment"; "visits" ] do
+                    {
+                        MetricRegistration.Module = "sales"
+                        Definition = metric id None
+                    }
+            ] [
+                {
+                    SubjectRegistration.Module = "sales"
+                    Definition = products
+                }
+            ]
+
+        let clock = tickingClock ()
+        let storage = InMemoryBlobStorage() :> IBlobStorage
+        let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+        let tables = tablesFor FactTableHistoryMode.AppendByRun DelegateFact.Destination
+
+        let inner =
+            ToolUp.FactStores.Postgres.PostgresFactStore.createWithDataSource
+                dataSource
+                liveOptions
+                events
+                (Some additive)
+                clock
+
+        let delegates =
+            match DelegateFacts.resolve tables (Some additive) [ "sku-sales" ] with
+            | Ok ds -> ds
+            | Error e -> failtestf "resolve: %s" e
+
+        let delegated =
+            DelegatedFactStore.create inner storage delegates (Some additive) clock
+
+        let w = {
+            Writer =
+                DelegatedFactStore.writer
+                    None
+                    storage
+                    events
+                    tables
+                    (Some additive)
+                    delegates
+                    (fun () -> Some(delegated :> IFactStore))
+                    clock
+            Store = delegated
+            Inner = inner
+            Delegated = Some delegated
+            Events = events
+            Storage = storage
+            Scope = TestScope.resolved (newScope ())
+        }
+
+        let query = {
+            FactQuery.all with
+                SubjectBranch =
+                    Some {
+                        Hierarchy = "products"
+                        PathPrefix = None
+                        Level = Some 2
+                    }
+                Method = Some delegates.Head.Method
+        }
+
+        w, query
+
+    let byBrand = {
+        FactBucketGrouping.none with
+            SubjectDepth = Some 1
+    }
+
+    let classesOf (store: obj) (w: World) query metrics grouping =
+        match store with
+        | :? IFactBucketClassRead as classes ->
+            classes.QueryBucketClasses(w.Scope, query, metrics, grouping)
+            |> Async.RunSynchronously
+        | _ -> failtestf "%s offers no class read" (store.GetType().Name)
+
+    let bucketsOf (w: World) query metrics grouping =
+        w.Delegated.Value :> IFactBucketRowRead
+        |> _.QueryBucketRows(w.Scope, query, metrics, grouping)
+        |> Async.RunSynchronously
+
+    // The class read's contract over the PostgreSQL store, and over the
+    // delegated store above it, whose table's metric it declines.
+    let classHarness (storeOf: World -> obj) (elsewhere: MetricRef list) () =
+        let w, query = classWorld ()
+
+        let additive, notAdditive =
+            [ MetricRef "units"; MetricRef "orders" ], [ MetricRef "visits" ]
+
+        commit w [ row "acme" "a1" 10m; row "acme" "a2" 5m ] |> ignore
+
+        for metric in additive @ notAdditive do
+            for i, (brand, sku) in List.indexed [ "acme", "a1"; "acme", "a2"; "zeta", "z1" ] do
+                for d in 0..2 do
+                    let from = t0.AddDays(float d)
+
+                    assertedIn w.Store w.Scope {
+                        visitsDraft "unused" 0m with
+                            Subject = {
+                                Hierarchy = "products"
+                                Path = [ brand; sku ]
+                            }
+                            Metric = metric
+                            Method = query.Method.Value
+                            Period = period from (from.AddDays 1.0) None
+                            Value =
+                                (if i = 1 && d = 1 then
+                                     Absent "not counted"
+                                 else
+                                     scalar (decimal (10 * i + d) + 0.25m))
+                            Disclosure = if i = 0 then Internal else Surfaceable
+                    }
+                    |> ignore
+
+        let store = storeOf w
+
+        ({
+            Rows = store :?> IFactSliceRowRead
+            Buckets = store :?> IFactBucketRowRead
+            Classes = store :?> IFactBucketClassRead
+            Scope = w.Scope
+            Query = query
+            Additive = additive
+            NotAdditive = notAdditive
+            Elsewhere = elsewhere
+            Grain = FactPeriodGrain.CalendarMonth
+            SubjectDepth = 1
+        }
+        : ToolUp.Platform.Tests.Contracts.IFactBucketClassReadContract.BucketClassHarness)
+
+    // A world of the delegate writer over the PostgreSQL store, which answers a
+    // check with an ancestry and not the whole index; and the default writer's
+    // world its cells are held to, over a store that keeps one blob index.
+    let overPostgres (table: FactTableDefinition) : World =
+        let clock = tickingClock ()
+        let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+        let inner =
+            ToolUp.FactStores.Postgres.PostgresFactStore.createWithDataSource
+                dataSource
+                liveOptions
+                events
+                (Some registry)
+                clock
+            :> IFactStore
+
+        delegatedOf table inner (InMemoryBlobStorage() :> IBlobStorage) events clock (newScope ())
+
+    let overBlobs (table: FactTableDefinition) : World =
+        plainWorldOf (InMemoryBlobStorage() :> IBlobStorage) table
+
     testList "live over PostgreSQL" [
+        ToolUp.Platform.Tests.Contracts.IHeldFactRowDisclosureGateContract.figureTests
+            "FactDisclosureGate over DelegatedFactStore over PostgresFactStore"
+            (figureHarness overBlobs)
+            (figureHarness overPostgres)
+
+        test "a quoted cell is judged over PostgreSQL as it is unquoted, and not for its own run's record" {
+            for own, inputs, expected in
+                [
+                    FactTableDisclosure.Restricted "panel", [], FactDisclosable
+                    FactTableDisclosure.Surfaceable, [ "sha256:" + String('b', 64) ], FactNotDisclosable "licensed"
+                ] do
+                let w = overPostgres (skuTableUnder own FactTableHistoryMode.AppendByRun)
+
+                for input in inputs do
+                    assertedIn w.Inner w.Scope {
+                        visitsDraft "north" 1m with
+                            Value = Series(HostKey input, None)
+                            Disclosure = Restricted "licensed"
+                    }
+                    |> ignore
+
+                commitUnder
+                    {
+                        FactTableRunOptions.none with
+                            Inputs = inputs
+                    }
+                    w
+                    [ row "acme" "a1" 10m; row "acme" "a2" 20m ]
+                |> ignore
+
+                let rows = revenueRows w
+
+                let config =
+                    DisclosureTaintConfig.ofLists [
+                        for name, surfaces in [ "panel", [ FactBrowse ]; "licensed", [] ] do
+                            {
+                                PolicyRef = name
+                                Mode = TaintPropagating
+                                PermitSurfaces = surfaces
+                                ContributorScope = None
+                            }
+                    ] []
+
+                let judged () =
+                    (FactDisclosureGate(w.Store, w.Events, taint = config) :> IHeldFactRowDisclosureGate)
+                        .CheckHeldRows(w.Scope, "reader", FactBrowse, rows |> List.map _.FactId, rows)
+                    |> Async.RunSynchronously
+                    |> Map.values
+                    |> List.ofSeq
+
+                Expect.equal (held w "revenue") [] "nothing is quoted yet"
+                Expect.allEqual (judged ()) expected "unquoted"
+                point w "revenue" [ "acme"; "a1" ] |> ignore
+                Expect.hasLength (held w "revenue") 1 "one cell is a stored fact"
+                Expect.allEqual (judged ()) expected "one of them quoted"
+        }
+
         test "a row off its lineage is not answered as current with delegated tables composed" {
             let clock = tickingClock ()
             let storage = InMemoryBlobStorage() :> IBlobStorage
@@ -223,6 +443,103 @@ let private liveTests (conn: string) =
                 (runOver false)
                 "the same reports and rows as the same host without delegated tables"
         }
+
+        test "the class read of a table no delegate holds is PostgreSQL's own, and sums what the rows sum" {
+            let w, query = classWorld ()
+            let units = [ MetricRef "units" ]
+            commit w [ row "acme" "a1" 10m ] |> ignore
+
+            for brand, sku, value, disclosure in
+                [
+                    "acme", "a1", 3m, Surfaceable
+                    "acme", "a2", 4m, Internal
+                    "zeta", "z1", 5m, Surfaceable
+                ] do
+                assertedIn w.Store w.Scope {
+                    visitsDraft "unused" value with
+                        Subject = {
+                            Hierarchy = "products"
+                            Path = [ brand; sku ]
+                        }
+                        Metric = units.Head
+                        Method = query.Method.Value
+                        Disclosure = disclosure
+                }
+                |> ignore
+
+            for grouping in
+                [
+                    FactBucketGrouping.none
+                    byBrand
+                    {
+                        byBrand with
+                            Grain = FactPeriodGrain.CalendarMonth
+                    }
+                ] do
+                let forwarded = classesOf w.Store w query units grouping
+
+                Expect.equal
+                    forwarded
+                    (classesOf w.Inner w query units grouping)
+                    (sprintf "%A: the PostgreSQL store's groups" grouping)
+
+                match forwarded, bucketsOf w query units grouping with
+                | Some [ group ], Some [ _, buckets ] ->
+                    Expect.equal
+                        (group.Buckets
+                         |> List.map (fun b -> b.Subject, b.PeriodFrom, b.PeriodTo, b.Label, b.Sum, b.Heads))
+                        (buckets
+                         |> List.map (fun b ->
+                             b.Subject, b.PeriodFrom, b.PeriodTo, b.Label, b.Sum, b.Contributors.Length))
+                        (sprintf "%A: the row path's buckets" grouping)
+
+                    Expect.equal
+                        (group.Classes |> List.map (fun c -> c.Disclosure, c.Count))
+                        (buckets
+                         |> List.collect _.Contributors
+                         |> List.countBy _.Disclosure
+                         |> List.sortWith (fun (a, _) (b, _) -> String.CompareOrdinal(a, b)))
+                        (sprintf "%A: the classes of the heads the row path judges" grouping)
+                | other -> failtestf "%A: both reads answer one metric: %A" grouping other
+
+            Expect.equal
+                (bucketsOf w query units byBrand
+                 |> Option.map (List.collect (snd >> List.map _.Sum)))
+                (Some [ Some 7m; Some 5m ])
+                "three heads summed to two brands"
+        }
+
+        test "the class read of a delegated table is declined over PostgreSQL, and the rows answer from the table" {
+            let w, query = classWorld ()
+            let revenue, units = MetricRef "revenue", MetricRef "units"
+            commit w [ row "acme" "a1" 10m; row "acme" "a2" 5m ] |> ignore
+            Expect.equal (point w "revenue" [ "acme"; "a1" ]).Length 1 "one row is quoted into PostgreSQL"
+
+            match classesOf w.Inner w query [ revenue ] byBrand with
+            | Some [ group ] ->
+                Expect.equal
+                    (group.Buckets |> List.map _.Sum)
+                    [ Some 10m ]
+                    "PostgreSQL's own answer holds the quote alone"
+            | other -> failtestf "the PostgreSQL store answers its class read: %A" other
+
+            for metrics in [ [ revenue ]; [ revenue; units ]; [ units; revenue ] ] do
+                Expect.isNone (classesOf w.Store w query metrics byBrand) (sprintf "%A is declined" metrics)
+
+            Expect.equal
+                (bucketsOf w query [ revenue ] byBrand
+                 |> Option.map (List.collect (snd >> List.map (fun b -> b.Sum, b.Contributors.Length))))
+                (Some [ Some 15m, 2 ])
+                "the rows sum both of the table's"
+        }
+
+        ToolUp.Platform.Tests.Contracts.IFactBucketClassReadContract.tests
+            "PostgresFactStore"
+            (classHarness (fun w -> box w.Inner) [])
+
+        ToolUp.Platform.Tests.Contracts.IFactBucketClassReadContract.tests
+            "DelegatedFactStore over PostgresFactStore"
+            (classHarness (fun w -> box w.Store) [ MetricRef "revenue" ])
     ]
 
 let private liveDelegatedTests =

@@ -179,6 +179,15 @@ module DisclosureTaint =
     let private sourcePolicies (config: DisclosureTaintConfig) (node: DisclosureTaintNode) : string list =
         node.Policies |> List.filter (DisclosureTaintConfig.isTaintPropagating config)
 
+    /// One node the walk is part-way through: the inputs still to settle, and
+    /// the policy refs its settled inputs carry, in the order they were met.
+    /// `Fact` is `None` for the target, whose own output is not asked for.
+    type private OpenNode = {
+        Fact: (string * DisclosureTaintNode) option
+        mutable Pending: string list
+        InputRefs: ResizeArray<string>
+    }
+
     /// Analyse the taint reaching `targetId` in `graph` under `config`.
     ///
     /// Taint of a fact's *output* propagates downstream along derivation
@@ -275,76 +284,108 @@ module DisclosureTaint =
                         |> List.sort
                 }
 
-        /// The taint a fact's inputs carry. A label a transform tree computed
-        /// is the fact's upstream outright. Otherwise the facts its evidence
-        /// names (`FactInput`) are its computed lineage, and the data-object
-        /// versions it names are taken from the inferred graph, which is
-        /// reported. The result is the join of the inputs' labels: their union,
-        /// nearest-declared first, so a deny keeps naming the nearest policy.
-        let rec inputTaintOf (visiting: Set<string>) (factId: string) (node: DisclosureTaintNode) : string list =
+        /// A node opened with its inputs unsettled. A label a transform tree
+        /// computed is the fact's upstream outright. Otherwise the facts its
+        /// evidence names (`FactInput`) are its computed lineage, and the
+        /// data-object versions it names are taken from the inferred graph,
+        /// which is reported.
+        let openInputs (factId: string) (node: DisclosureTaintNode) (fact: (string * DisclosureTaintNode) option) =
             match lineage.LabelOf factId with
-            | Some computed -> TaintLabel.policyRefs computed
+            | Some computed -> {
+                Fact = fact
+                Pending = []
+                InputRefs = ResizeArray(TaintLabel.policyRefs computed)
+              }
             | None ->
-                let named =
-                    DisclosureTaintNode.namedInputs node |> List.collect (outputTaint visiting)
-
                 noteInferred factId node
-                let inferredTaint = upstreamOf factId |> List.collect (outputTaint visiting)
-                named @ inferredTaint |> List.distinct
 
-        and outputTaint (visiting: Set<string>) (factId: string) : string list =
-            match memo.TryGetValue factId with
-            | true, cached -> cached
-            | _ ->
-                // Cycle guard — the content-addressed store is acyclic, but
-                // never let a malformed graph loop.
-                if visiting.Contains factId then
-                    []
-                else
-                    let result =
-                        match nodeOf factId with
+                {
+                    Fact = fact
+                    Pending = DisclosureTaintNode.namedInputs node @ upstreamOf factId
+                    InputRefs = ResizeArray()
+                }
+
+        /// The taint a fact's output carries, given what its inputs carry.
+        let outputTaint (factId: string) (node: DisclosureTaintNode) (inputTaint: string list) : string list =
+            match routineOf config node with
+            | Some routine ->
+                // A declassifier clears only what it is entitled to at its
+                // node's version; anything else flows on. The crossing is
+                // recorded when it actually cleared something.
+                let version = DisclosureTaintNode.versionOf node
+
+                let cleared, retained =
+                    inputTaint
+                    |> List.partition (DisclosureTaintConfig.routineClears config routine version)
+
+                if not (List.isEmpty cleared) then
+                    recordCrossing factId routine version cleared
+
+                retained
+            | None ->
+                // Own source first (so the deny names the nearest declared
+                // policy), then inherited — a fact can be a source AND carry
+                // upstream taint, and the conjunction needs both.
+                match sourcePolicies config node with
+                | [] -> inputTaint
+                | sources -> sources @ inputTaint |> List.distinct
+
+        /// The join of the output labels of everything `start` still has
+        /// pending: their union, nearest-declared first, so a deny keeps
+        /// naming the nearest policy.
+        ///
+        /// Depth first, each node settled after its inputs and each input
+        /// before the next, over a stack on the heap: the length of a
+        /// derivation chain is data a writer chooses, and a call per step
+        /// would let a long one overflow the thread's stack, which ends the
+        /// process.
+        let inputTaintOf (start: OpenNode) : string list =
+            let path = Stack<OpenNode>()
+            // The facts open on `path`. Cycle guard — the content-addressed
+            // store is acyclic, but never let a malformed graph loop.
+            let visiting = HashSet<string>()
+            let mutable settled = []
+            path.Push start
+
+            while path.Count > 0 do
+                let current = path.Peek()
+
+                match current.Pending with
+                | input :: rest ->
+                    current.Pending <- rest
+
+                    match memo.TryGetValue input with
+                    | true, cached -> current.InputRefs.AddRange cached
+                    | _ when visiting.Contains input -> ()
+                    | _ ->
+                        match nodeOf input with
                         // An input with no visible producing fact contributes
                         // no taint (it is not a taint source we can see).
-                        | None -> []
+                        | None -> memo[input] <- []
                         | Some node ->
-                            let visiting' = Set.add factId visiting
+                            visiting.Add input |> ignore
+                            path.Push(openInputs input node (Some(input, node)))
+                | [] ->
+                    path.Pop() |> ignore
+                    let inputTaint = current.InputRefs |> List.ofSeq |> List.distinct
 
-                            let inputTaint = inputTaintOf visiting' factId node
+                    match current.Fact with
+                    | None -> settled <- inputTaint
+                    | Some(factId, node) ->
+                        let output = outputTaint factId node inputTaint
 
-                            match routineOf config node with
-                            | Some routine ->
-                                // A declassifier clears only what it is
-                                // entitled to at its node's version; anything
-                                // else flows on. The crossing is recorded
-                                // when it actually cleared something.
-                                let version = DisclosureTaintNode.versionOf node
+                        // Every policy this fact's output carries is a
+                        // contribution; a ref cleared upstream by a declassifier
+                        // was already noted at the source fact that minted it,
+                        // so clearing never erases the contribution facet.
+                        for policyRef in output do
+                            noteContributor policyRef
 
-                                let cleared, retained =
-                                    inputTaint
-                                    |> List.partition (DisclosureTaintConfig.routineClears config routine version)
+                        visiting.Remove factId |> ignore
+                        memo[factId] <- output
+                        path.Peek().InputRefs.AddRange output
 
-                                if not (List.isEmpty cleared) then
-                                    recordCrossing factId routine version cleared
-
-                                retained
-                            | None ->
-                                // Own source first (so the deny names the
-                                // nearest declared policy), then inherited —
-                                // a fact can be a source AND carry upstream
-                                // taint, and the conjunction needs both.
-                                match sourcePolicies config node with
-                                | [] -> inputTaint
-                                | sources -> sources @ inputTaint |> List.distinct
-
-                    // Every policy this fact's output carries is a
-                    // contribution; a ref cleared upstream by a declassifier
-                    // was already noted at the source fact that minted it,
-                    // so clearing never erases the contribution facet.
-                    for policyRef in result do
-                        noteContributor policyRef
-
-                    memo[factId] <- result
-                    result
+            settled
 
         // The target's inherited taint = the union of its inputs' output
         // taint, less whatever the target's own routine (if it is a
@@ -353,9 +394,14 @@ module DisclosureTaint =
 
         let inputTaint =
             match targetNode, lineage.LabelOf targetId with
-            | Some node, _ -> inputTaintOf Set.empty targetId node
+            | Some node, _ -> inputTaintOf (openInputs targetId node None)
             | None, Some computed -> TaintLabel.policyRefs computed
-            | None, None -> upstreamOf targetId |> List.collect (outputTaint Set.empty) |> List.distinct
+            | None, None ->
+                inputTaintOf {
+                    Fact = None
+                    Pending = upstreamOf targetId
+                    InputRefs = ResizeArray()
+                }
 
         let targetRoutine =
             targetNode

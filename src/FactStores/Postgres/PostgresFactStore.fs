@@ -246,7 +246,7 @@ module PostgresFactStoreOptions =
     }
 
     /// The longest table name accepted. Index names append a suffix of at
-    /// most thirteen characters, and PostgreSQL truncates identifiers at
+    /// most fifteen characters, and PostgreSQL truncates identifiers at
     /// 63 bytes — a truncated index name could collide with another's.
     [<Literal>]
     let MaxTableNameLength = 48
@@ -620,6 +620,120 @@ module Sql =
     /// writes while it builds.
     let citationIndex (table: string) =
         $"CREATE INDEX CONCURRENTLY IF NOT EXISTS {citationIndexName table} ON {table} (scope, fact_id) INCLUDE (disclosure, is_head)"
+
+    // ── What a stored fact produced, read from its own row ──
+    //
+    // The disclosure gate's ancestry read finds the producers of a version by
+    // index. Both indexes are over an expression of the row itself, so
+    // PostgreSQL keeps them for every row, whoever wrote it and however: there
+    // is no separate record of a producer to be missing, stale or left behind.
+    // The expressions recognise the text the codecs write, from its first
+    // character. A row they do not recognise has a null key, and the read takes
+    // every such row as a producer of what it was asked for. The read names the
+    // same expressions, so an index of an older form is not used, never trusted:
+    // changing one means a new index name.
+
+    // A regular expression as an SQL literal, whatever the session's setting
+    // for backslashes.
+    let private pattern (regex: string) =
+        "E'" + regex.Replace("\\", "\\\\") + "'"
+
+    // One string of a JSON text.
+    let private jsonText = @"""(?:[^""\\]|\\.)*"""
+
+    // How a payload begins, in one encoding. `Opening`, the id and `Subject` are
+    // of one length, so they are compared as text and only what follows by
+    // pattern, which costs a write a fraction of one pattern over the whole.
+    type private PayloadShape = {
+        Opening: string
+        Subject: string
+        /// From the subject's hierarchy to the value.
+        ToValue: string
+        /// How a series' value goes on, up to its address.
+        Series: string
+        /// How every other kind of value goes on.
+        Others: string
+    }
+
+    // The specification's encoding, and the saved shape before it
+    // (`FactStoreCodec`).
+    let private payloadShapes =
+        let path = $"[[](?:{jsonText}(?:,{jsonText})*)?[]]"
+
+        [
+            {
+                Opening = "{\"kind\":\"fact\",\"wireVersion\":1,\"id\":\""
+                Subject = "\",\"subject\":{\"hierarchy\":"
+                ToValue = $"^{jsonText},\"path\":{path}[}}],\"metric\":{jsonText},\"value\":[{{]\"kind\":"
+                Series = "\"series\",\"address\":"
+                Others = "\"(?:scalar|interval|distribution|categorical|absent)\""
+            }
+            {
+                Opening = "{\"FactId\":\""
+                Subject = "\",\"Subject\":{\"Hierarchy\":"
+                ToValue = $"^{jsonText},\"Path\":{path}[}}],\"Metric\":[{{]\"MetricRef\":{jsonText}[}}],\"Value\":[{{]"
+                Series = "\"Series\":[[]?"
+                Others = "\"(?:Scalar|Interval|Distribution|Categorical|Absent)\""
+            }
+        ]
+
+    // `choose` over the rest of the payload, for the shape it begins in; null
+    // for a payload in neither.
+    let private ofPayload (choose: string -> PayloadShape -> string) =
+        let cases =
+            payloadShapes
+            |> List.map (fun shape ->
+                let subjectAt = shape.Opening.Length + 64 + 1
+                let rest = $"substr(payload, {subjectAt + shape.Subject.Length})"
+
+                $"WHEN starts_with(payload, '{shape.Opening}') AND substr(payload, {subjectAt}, {shape.Subject.Length}) = '{shape.Subject}' THEN {choose rest shape}")
+            |> String.concat " "
+
+        $"CASE {cases} END"
+
+    /// The most characters of a version an index key holds. Two versions alike
+    /// that far meet on one key, which adds a fact to an answer.
+    [<Literal>]
+    let private ProducedKeyLength = 500
+
+    /// The key a version is looked up by. In byte order, since the default
+    /// collation's can change under an index with the operating system, and a
+    /// probe that then missed would hide a producer.
+    let private producedKey (version: string) =
+        $"left({version}, {ProducedKeyLength}) COLLATE \"C\""
+
+    // One text of a JSON string that escapes nothing.
+    let private plainText = @"""([^""\\]*)"""
+
+    /// Whether a fact's row may have produced a version (it holds no value that
+    /// is recognised as another kind), and the version's key.
+    let private factMayProduce =
+        let another =
+            ofPayload (fun rest shape -> $"{rest} ~ {pattern (shape.ToValue + shape.Others)}")
+
+        $"({another}) IS NOT TRUE"
+
+    let private factProduced =
+        ofPayload (fun rest shape -> $"substring({rest} from {pattern (shape.ToValue + shape.Series + plainText)})")
+        |> producedKey
+
+    /// The same of a disclosure-taint node, which can outlive its fact's row.
+    let private nodeMayProduce = "strpos(node, '\"Produces\":[]') = 0"
+
+    let private nodeProduced =
+        producedKey ("substring(node from " + pattern ("\"Produces\":[[]" + plainText + "[]]") + ")")
+
+    /// What the disclosure gate's ancestry read adds beside `migration`: the
+    /// two indexes. Additive: without them a check reads its scope's whole
+    /// index. Built concurrently, so a populated table keeps taking writes.
+    let taintAncestry (table: string) : string list = [
+        $"CREATE INDEX CONCURRENTLY IF NOT EXISTS {table}_prod_idx ON {table} (scope, ({factProduced})) WHERE {factMayProduce}"
+        $"CREATE INDEX CONCURRENTLY IF NOT EXISTS {table}_taint_prod_idx ON {table}_taint (scope, ({nodeProduced})) WHERE {nodeMayProduce}"
+    ]
+
+    /// Whether both of them are there, valid, and on their own tables.
+    let internal taintAncestryReady =
+        "SELECT count(*) = 2 FROM pg_index i WHERE i.indisvalid AND (i.indexrelid, i.indrelid) IN ((to_regclass(@table || '_prod_idx'), to_regclass(@table)), (to_regclass(@table || '_taint_prod_idx'), to_regclass(@table || '_taint')))"
 
     /// How many of the row read's two columns the table `@table` has.
     let internal rowColumnCount =
@@ -1137,12 +1251,84 @@ GROUP BY {grouping}"""
     /// (`scopeOnce`): bound as `@scope`, a scope written since the last
     /// `ANALYZE` was costed at a row or so, and the check read the scope's
     /// every node once per fact (148M index rows, 31 s, at 20,000 facts).
-    let internal factsWithoutTaintNode (table: string) =
-        $"SELECT f.payload, f.fact_id FROM {table} f WHERE f.scope = @scope AND NOT EXISTS (SELECT 1 FROM {table}_taint t WHERE t.scope = {scopeOnce} AND t.fact_id = f.fact_id)"
+    let private withoutTaintNode (columns: string) (table: string) =
+        $"SELECT {columns} FROM {table} f WHERE f.scope = @scope AND NOT EXISTS (SELECT 1 FROM {table}_taint t WHERE t.scope = {scopeOnce} AND t.fact_id = f.fact_id)"
+
+    let internal factsWithoutTaintNode = withoutTaintNode "f.payload, f.fact_id"
 
     /// Every node of the scope.
     let internal taintNodes (table: string) =
         $"SELECT fact_id, node FROM {table}_taint WHERE scope = @scope"
+
+    /// Every node of the scope, and one row with no node where a stored fact
+    /// has none. One statement, so the nodes are every fact's or say they are not.
+    let internal taintNodesOfEveryFact (table: string) =
+        let lacking = withoutTaintNode "f.fact_id, NULL" table
+        $"{taintNodes table} UNION ALL ({lacking} LIMIT 1)"
+
+    /// The most rows, facts and versions together, an ancestry is answered in.
+    /// A row of the walk costs about what a fact costs the whole-index read, so
+    /// a long walk is the slower of the two. This is a fifth of where they met on
+    /// a scope of 60,000 facts, and about 55 ms of walking lost where it is passed.
+    [<Literal>]
+    let internal TaintAncestryRows = 10_000
+
+    /// The disclosure-taint ancestry of the facts `@ids`, and of the producers
+    /// of `@versions`: a row for each version met, and one for each fact
+    /// reached, with its node and whether it is stored without one. One
+    /// statement, so one snapshot of the facts and the nodes.
+    ///
+    /// Facts and versions are walked in turn, each once (`UNION`), so a cycle
+    /// ends and a version many facts cite is looked up once. A fact leads to the
+    /// inputs in its node; an input to the fact it names (`FactInput`) and to its
+    /// producers, looked for in the rows and in the nodes. A row whose version
+    /// cannot be told is reached from the start.
+    ///
+    /// Every step is a probe by key whatever the statistics say (`scopeOnce`;
+    /// the `OFFSET 0` keeps each inside its own lateral). The last column is not
+    /// asked with `EXISTS`, which may be answered by hashing the whole scope.
+    ///
+    /// The walk goes no further than its reader asks, so `LIMIT` ends it. The row
+    /// beyond `TaintAncestryRows` says that the rest are a part of the ancestry.
+    let internal taintAncestryOf (table: string) =
+        let producers (scope: string) (key: string) =
+            [
+                table, factProduced, factMayProduce
+                table + "_taint", nodeProduced, nodeMayProduce
+            ]
+            |> List.map (fun (relation, produced, mayProduce) ->
+                $"(SELECT true, fact_id FROM {relation} WHERE scope = {scope} AND {mayProduce} AND {produced} {key} OFFSET 0)")
+            |> String.concat "\n        UNION ALL "
+
+        // The text of an input holding a NUL cannot be read: it is left out, and
+        // the reader finds that the node has an input the walk did not meet.
+        let inputs =
+            "json_array_elements_text(CASE WHEN strpos(n.node, E'\\\\u0000') = 0 THEN n.node::json -> 'Inputs' END)"
+
+        let named = $"substr(r.key, {FactInput.Prefix.Length + 1})"
+
+        let nodeOf =
+            $"SELECT node FROM {table}_taint WHERE scope = {scopeOnce} AND fact_id = r.key OFFSET 0"
+
+        $"""WITH RECURSIVE reached(is_fact, key) AS (
+    SELECT a.is_fact, a.key FROM (
+        SELECT true, i.id FROM unnest(@ids) AS i(id)
+        UNION ALL SELECT false, v.version FROM unnest(@versions) AS v(version)
+        UNION ALL {producers "@scope" "IS NULL"}
+    ) a(is_fact, key)
+    UNION
+    SELECT u.is_fact, u.key FROM reached r CROSS JOIN LATERAL (
+        SELECT false, i.input FROM ({nodeOf}) n CROSS JOIN LATERAL {inputs} AS i(input) WHERE r.is_fact
+        UNION ALL SELECT true, {named} WHERE NOT r.is_fact AND starts_with(r.key, '{FactInput.Prefix}')
+        UNION ALL SELECT p.is_fact, p.key FROM (SELECT WHERE NOT r.is_fact) w CROSS JOIN LATERAL (
+        {producers scopeOnce ("= " + producedKey "r.key")}
+        ) p(is_fact, key)
+    ) u(is_fact, key)
+)
+SELECT r.is_fact, r.key, n.node, r.is_fact AND n.node IS NULL
+        AND (SELECT true FROM {table} WHERE scope = {scopeOnce} AND fact_id = r.key LIMIT 1) IS NOT NULL
+    FROM reached r LEFT JOIN LATERAL ({nodeOf}) n ON r.is_fact
+    LIMIT {TaintAncestryRows + 1}"""
 
     /// Every fact of the scope, whatever its transaction time: the listing
     /// a store without the index table reads per check.
@@ -1193,7 +1379,9 @@ GROUP BY {grouping}"""
         clearHeads table
         factsWithoutTaintNode table
         taintNodes table
+        taintNodesOfEveryFact table
         scopePayloads table
+        taintAncestryOf table
     ]
 
 /// The one row projection every write uses — the store's own write core
@@ -1545,6 +1733,9 @@ type internal FactTableShape = {
     RowColumns: bool
     /// Whether the disclosure-taint table is present.
     TaintTable: bool
+    /// Whether what a fact produced is indexed: without it a check reads its
+    /// scope's whole index.
+    TaintAncestry: bool
 }
 
 /// A lost race inside a write transaction — retried, never reported.
@@ -2601,13 +2792,24 @@ type PostgresFactStore
     // ─── The disclosure-taint index ──────────────────────────────────
     //
     // One node per stored fact in `<table>_taint`, written in the fact's own
-    // transaction. A read first records a node for every stored fact that
-    // has none (every fact before the first read after an upgrade, or one a
-    // bulk path wrote without a node), then reads the scope's nodes. A
-    // schema provisioned without the table (`VerifyOnly`) is listed per
-    // check instead, as before the index.
+    // transaction. A read takes the scope's nodes and, in the same snapshot,
+    // whether a stored fact has none (every fact before the first read after an
+    // upgrade, one a bulk path wrote, or one whose node was deleted). It then
+    // records those and reads again, and never answers from nodes that are
+    // short of a fact. A schema provisioned without the table (`VerifyOnly`) is
+    // listed per check instead, as before the index.
+    //
+    // A check does not need the scope's every node, only those upstream of
+    // what it judges, and reads them in one statement (`Sql.taintAncestryOf`).
+    // It answers `None`, and the gate reads the whole index, where a fact it
+    // reached is stored without a node, which that read then records, where it
+    // did not meet an input that one of the nodes holds, or where the ancestry is
+    // longer than `Sql.TaintAncestryRows`. A part of an ancestry is never given.
 
     static let taintJson = PlatformJson.options
+
+    static let taintNodeOf (node: string) =
+        JsonSerializer.Deserialize<DisclosureTaintNode>(node, taintJson)
 
     let taintIndexRebuilds: int64[] = Array.zeroCreate 1
 
@@ -2639,45 +2841,158 @@ type PostgresFactStore
             let! all = queryPayloads (Sql.scopePayloads table) (fun cmd -> addText cmd "scope" scopeId)
             return DisclosureTaintIndex.ofFacts all
         else
-            let! unindexed = queryPayloads (Sql.factsWithoutTaintNode table) (fun cmd -> addText cmd "scope" scopeId)
+            let recordMissing = async {
+                let! unindexed =
+                    queryPayloads (Sql.factsWithoutTaintNode table) (fun cmd -> addText cmd "scope" scopeId)
 
-            if not (List.isEmpty unindexed) then
-                use! conn = connect ()
-                use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
-                do! insertTaintNodes conn tx scopeId (DisclosureTaintIndex.deltaOfFacts unindexed)
-                do! tx.CommitAsync() |> Async.AwaitTask
-                Threading.Interlocked.Increment(&taintIndexRebuilds[0]) |> ignore
+                if not (List.isEmpty unindexed) then
+                    use! conn = connect ()
+                    use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
+                    do! insertTaintNodes conn tx scopeId (DisclosureTaintIndex.deltaOfFacts unindexed)
+                    do! tx.CommitAsync() |> Async.AwaitTask
+                    Threading.Interlocked.Increment(&taintIndexRebuilds[0]) |> ignore
 
-                Diagnostics.Trace.TraceInformation(
-                    sprintf
-                        "[PostgresFactStore] disclosure-taint index of scope %s: recorded %d stored facts that had no node"
-                        scopeId
-                        unindexed.Length
-                )
+                    Diagnostics.Trace.TraceInformation(
+                        sprintf
+                            "[PostgresFactStore] disclosure-taint index of scope %s: recorded %d stored facts that had no node"
+                            scopeId
+                            unindexed.Length
+                    )
+            }
 
-            return!
+            // The scope's nodes, or `None` where a stored fact has none.
+            let readNodes =
                 withConnection (fun conn -> async {
-                    use cmd = command (Sql.taintNodes table) conn null
+                    use cmd = command (Sql.taintNodesOfEveryFact table) conn null
                     addText cmd "scope" scopeId
                     use! reader = cmd.ExecuteReaderAsync() |> Async.AwaitTask
                     let entries = ResizeArray<string * DisclosureTaintNode>()
+                    let mutable complete = true
+
+                    let take () =
+                        if reader.IsDBNull 1 then
+                            complete <- false
+                        else
+                            entries.Add((reader.GetString 0, taintNodeOf (reader.GetString 1)))
 
                     let rec loop () = async {
                         let! more = reader.ReadAsync() |> Async.AwaitTask
 
                         if more then
-                            let node =
-                                JsonSerializer.Deserialize<DisclosureTaintNode>(reader.GetString 1, taintJson)
-
-                            entries.Add((reader.GetString 0, node))
-
+                            take ()
                             return! loop ()
                     }
 
                     do! loop ()
-                    return DisclosureTaintIndex.ofEntries (List.ofSeq entries)
+                    return if complete then Some(List.ofSeq entries) else None
                 })
+
+            let rec attempt (n: int) = async {
+                match! readNodes with
+                | Some entries -> return DisclosureTaintIndex.ofEntries entries
+                | None when n > options.MaxWriteAttempts ->
+                    return
+                        raise (
+                            FactStoreFault(
+                                FactStoreError.StorageFault(
+                                    "disclosure-taint index read",
+                                    sprintf
+                                        "a stored fact of scope %s still had no node in %s_taint after %d attempts to record it"
+                                        scopeId
+                                        table
+                                        options.MaxWriteAttempts
+                                )
+                            )
+                        )
+                | None ->
+                    do! recordMissing
+                    return! attempt (n + 1)
+            }
+
+            return! attempt 1
     }
+
+    // `text` as a `text` column can hold it: a lone surrogate replaced, and
+    // nothing for one with a NUL, which no row can hold as it is.
+    static let storable (text: string) : string option =
+        if text.Contains '\000' then
+            None
+        else
+            Some(Encoding.UTF8.GetString(Encoding.UTF8.GetBytes text))
+
+    let readTaintAncestry
+        (scopeId: string)
+        (factIds: string list)
+        (inputs: string list)
+        : Async<DisclosureTaintIndex option> =
+        async {
+            let factIds, inputs = List.distinct factIds, List.distinct inputs
+
+            // Each is a row of the walk, so no walk is begun that cannot be answered.
+            let within = factIds.Length + inputs.Length <= Sql.TaintAncestryRows
+            let! shape = firstUse.Get()
+
+            if not (within && shape.TaintAncestry) then
+                return None
+            else
+                try
+                    return!
+                        withConnection (fun conn -> async {
+                            use cmd = command (Sql.taintAncestryOf table) conn null
+                            addText cmd "scope" scopeId
+                            addTextArray cmd "ids" (factIds |> List.choose storable)
+                            addTextArray cmd "versions" (inputs |> List.choose storable)
+                            use! reader = cmd.ExecuteReaderAsync() |> Async.AwaitTask
+                            let entries = ResizeArray<string * DisclosureTaintNode>()
+                            let met = Collections.Generic.HashSet<string>(StringComparer.Ordinal)
+                            let mutable rows = 0
+                            let mutable complete = true
+
+                            let take () =
+                                rows <- rows + 1
+
+                                if not (reader.GetBoolean 0) then
+                                    met.Add(reader.GetString 1) |> ignore
+                                elif reader.IsDBNull 2 then
+                                    complete <- complete && not (reader.GetBoolean 3)
+                                else
+                                    entries.Add((reader.GetString 1, taintNodeOf (reader.GetString 2)))
+
+                            let rec loop () = async {
+                                let! more = reader.ReadAsync() |> Async.AwaitTask
+
+                                if more then
+                                    take ()
+                                    return! loop ()
+                            }
+
+                            do! loop ()
+
+                            let complete =
+                                complete
+                                && rows <= Sql.TaintAncestryRows
+                                && entries |> Seq.forall (fun (_, node) -> node.Inputs |> List.forall met.Contains)
+
+                            return
+                                if complete then
+                                    Some(DisclosureTaintIndex.ofEntries (List.ofSeq entries))
+                                else
+                                    None
+                        })
+                with ProviderException(unread: PostgresException) when
+                    unread.SqlState.StartsWith("22", StringComparison.Ordinal) ->
+                    // A node PostgreSQL cannot read as data (class 22) is for the
+                    // whole read to accept or refuse, never a reason to admit.
+                    Diagnostics.Trace.TraceWarning(
+                        sprintf
+                            "[PostgresFactStore] '%s_taint' holds a node of scope '%s' that the taint-ancestry read cannot read (%s): the check reads the scope's whole index."
+                            table
+                            scopeId
+                            unread.SqlState
+                    )
+
+                    return None
+        }
 
     // One write attempt: one transaction, executing `FactWrite.plan` — the
     // same plan `BlobFactStore` executes, over the stored ids
@@ -2955,6 +3270,10 @@ type PostgresFactStore
     interface IDisclosureTaintIndexSource with
         member _.ReadTaintIndex(scope: ResolvedScope) = readTaintIndex scope.ScopeId
 
+    interface IDisclosureTaintAncestrySource with
+        member _.ReadTaintAncestry(scope: ResolvedScope, factIds, inputs) =
+            readTaintAncestry scope.ScopeId factIds inputs
+
     interface IFactSeriesRowRead with
         member _.QuerySeriesRows(scope: ResolvedScope, query: FactQuery) = querySeriesRows scope.ScopeId query
 
@@ -3229,10 +3548,32 @@ module PostgresFactStore =
                     options.Table
             )
 
+        // A failure to build them costs checks their shorter read and nothing
+        // else, so it is named and not raised.
+        if taintTable && options.SchemaMode = AutoMigrate then
+            try
+                do! StoreDatabase.migrate StoreIdentity.observed dataSource (Sql.taintAncestry options.Table)
+            with ex ->
+                Diagnostics.Trace.TraceWarning ex.Message
+
+        use probe = dataSource.CreateCommand Sql.taintAncestryReady
+        probe.Parameters.AddWithValue("table", options.Table) |> ignore
+        let! ready = probe.ExecuteScalarAsync() |> Async.AwaitTask
+        let taintAncestry = taintTable && unbox<bool> ready
+
+        if not taintAncestry then
+            Diagnostics.Trace.TraceWarning(
+                sprintf
+                    "[PostgresFactStore] Index '%s_prod_idx' or '%s_taint_prod_idx' is missing, or INVALID after a failed CONCURRENTLY build: a check under a taint-propagating policy reads its scope's whole index. Build them with the DDL in Sql.taintAncestry (drop an invalid one first) and restart."
+                    options.Table
+                    options.Table
+            )
+
         return {
             SpanBounded = spanBounded
             RowColumns = rowColumns
             TaintTable = taintTable
+            TaintAncestry = taintAncestry
         }
     }
 

@@ -3,10 +3,12 @@
 
 /// `toolup facts migrate` — move a deployment's facts from its blob fact
 /// store into its PostgreSQL fact store, check a copy, or move persisted
-/// fact ids onto the canonical frame; or run one of the fact tier's two
-/// repairs: record the run that wrote each row of a delegated table
-/// (`--attribute-delegate-rows`), or re-issue fact jobs persisted under a
-/// bare shard id under the scope the operator names (`--reissue-jobs`).
+/// fact ids onto the canonical frame; or run one of the fact tier's own
+/// tasks: record the run that wrote each row of a delegated table
+/// (`--attribute-delegate-rows`), re-issue fact jobs persisted under a
+/// bare shard id under the scope the operator names (`--reissue-jobs`), or
+/// copy delegated tables into the blocks a series read reads
+/// (`--compact-delegate-tables`).
 ///
 /// The migration needs Npgsql, the fact tier and the deployment's own
 /// storage backend, secrets, event store and metric registry, none of
@@ -36,6 +38,10 @@ let AttributeDelegateRowsTask = "facts-attribute-delegate-rows"
 [<Literal>]
 let ReissueJobsTask = "facts-reissue-jobs"
 
+/// The operator task that compacts the composition's delegated tables.
+[<Literal>]
+let private CompactDelegateTablesTask = "facts-compact-delegate-tables"
+
 /// Where the composition root is, and what to hand its task.
 type Options = {
     /// `dotnet run --project <path>` (`Choice1Of2`) or `dotnet <dll>`
@@ -43,8 +49,7 @@ type Options = {
     Root: Choice<string, string>
     /// Seconds to wait for the root to exit.
     TimeoutSeconds: int
-    /// The operator task to run: `TaskName`, `AttributeDelegateRowsTask` or
-    /// `ReissueJobsTask`.
+    /// The operator task to run: `TaskName`, or the one a selector names.
     Task: string
     /// The task's own arguments, forwarded verbatim: the task parses them,
     /// so there is one grammar.
@@ -61,8 +66,8 @@ let defaultOptions: Options = {
 }
 
 /// Parse the tokens after `facts migrate`. `--project`, `--dll`,
-/// `--timeout` and the two repair selectors are this verb's; every other
-/// token is the task's.
+/// `--timeout` and the task selectors are this verb's; every other token is
+/// the task's.
 let parse (args: string list) : Result<Options, string> =
     let rec go
         (roots: Choice<string, string> list)
@@ -77,7 +82,8 @@ let parse (args: string list) : Result<Options, string> =
 
             match roots, tasks with
             | _ :: _ :: _, _ -> Error "name at most one of --project and --dll"
-            | _, _ :: _ :: _ -> Error "name at most one of --attribute-delegate-rows and --reissue-jobs"
+            | _, _ :: _ :: _ ->
+                Error "name at most one of --attribute-delegate-rows, --reissue-jobs and --compact-delegate-tables"
             | roots, tasks ->
                 Ok {
                     opts with
@@ -88,6 +94,7 @@ let parse (args: string list) : Result<Options, string> =
         | "--dll" :: path :: tail -> go (Choice2Of2 path :: roots) tasks opts task tail
         | "--attribute-delegate-rows" :: tail -> go roots (AttributeDelegateRowsTask :: tasks) opts task tail
         | "--reissue-jobs" :: tail -> go roots (ReissueJobsTask :: tasks) opts task tail
+        | "--compact-delegate-tables" :: tail -> go roots (CompactDelegateTablesTask :: tasks) opts task tail
         | "--timeout" :: seconds :: tail ->
             match Int32.TryParse seconds with
             | true, n when n > 0 && n <= Int32.MaxValue / 1000 ->
@@ -133,7 +140,7 @@ let run (runner: DescribeCommand.ProcessRunner) (out: TextWriter) (opts: Options
             code
         | Some code ->
             eprintfn
-                "facts migrate: the composition root exited %d without a report. It may have failed before composing (see the output above), not compose the %s task (FactStoreMigrationCompose.withFactsMigrateTask for a migration, FactsOperatorTaskCompose.withFactsOperatorTasks for the two repairs), or predate the --operator-task startup mode."
+                "facts migrate: the composition root exited %d without a report. It may have failed before composing (see the output above), not compose the %s task (FactStoreMigrationCompose.withFactsMigrateTask for a migration, FactsOperatorTaskCompose.withFactsOperatorTasks for the two repairs, FactsComposeOptions.DelegateFacts for the compaction), or predate the --operator-task startup mode."
                 code
                 opts.Task
 
@@ -149,6 +156,7 @@ let help = [
     "       toolup facts migrate --attribute-delegate-rows (--scope <id>... | --all-scopes) [--dry-run]"
     "       toolup facts migrate --reissue-jobs --scope <team|user|session>:<id>"
     "                            [--principal <user-id>] [--dry-run]"
+    "       toolup facts migrate --compact-delegate-tables (--scope <id>... | --all-scopes) [--dry-run]"
     ""
     "Move the deployment's facts from its BlobFactStore into its PostgresFactStore,"
     "verifying each scope, with one FactStoreMigrated audit record per scope."
@@ -185,14 +193,23 @@ let help = [
     "run. Until it runs, a run with a period slice over such a table is refused."
     "The root must compose FactsOperatorTaskCompose.withFactsOperatorTasks."
     ""
-    "--reissue-jobs re-issues the scope of every fact recompute and coherence job"
-    "persisted under the shard <id> without one, which the runner refuses by name."
-    "The kind is yours to say: a bare shard id does not name it, and nothing guesses."
+    "--reissue-jobs re-issues the scope of every fact recompute, coherence and"
+    "delegate compaction job persisted under the shard <id> without one, which the"
+    "runner refuses by name. The kind is yours to say: a bare shard id does not name"
+    "it, and nothing guesses."
     "--principal names a user the deployment's own scope resolver resolves to"
     "exactly <kind>:<id>; any other resolution re-issues nothing. With --dry-run it"
     "lists the refused jobs (and checks the principal, when given) and writes"
     "nothing. Exit code: 0 when every listed job was re-issued (or listed); 1 when"
     "the scope did not resolve as named or a re-issue failed; 2 for a usage error."
+    ""
+    "--compact-delegate-tables copies the current ranges of every delegated table"
+    "of the composition into the blocks a series read reads, and removes the blocks"
+    "of ranges since rewritten: the call FactsComposeOptions.DelegateCompaction"
+    "schedules, made once. A second run finds nothing to do. With --dry-run it lists"
+    "the ranges it would copy and writes nothing. It is safe while the application"
+    "runs. Exit code: 0 when nothing was skipped; 1 when a range or a table could"
+    "not be read or copied (named in the report); 2 for a usage error."
 ]
 
 let command = {

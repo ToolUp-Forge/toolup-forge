@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
 
-/// Phase 1130 — the series read a conversation block part is re-read
+/// The series read a conversation block part is re-read
 /// through, from the fact browse proxy.
 ///
 /// A block part persists the presentation request a model wrote, never its
@@ -36,3 +36,8 @@ let private factBrowseApi: IFactBrowseApi =
 /// client holds, so the block draws the number the assistant's view tool
 /// answers.
 let resolve (query: FactSeriesQuery) : Async<Result<FactSeries, string>> = factBrowseApi.QuerySeries query
+
+/// Several columns of one view, or of one table, in one read: a series or a
+/// refusal per column, each what `resolve` answers for it alone.
+let resolveColumns (query: FactSeriesColumnsQuery) : Async<Result<FactSeriesColumn list, string>> =
+    factBrowseApi.QuerySeriesColumns query

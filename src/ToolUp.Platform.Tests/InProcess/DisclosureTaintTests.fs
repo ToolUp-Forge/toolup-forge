@@ -10,6 +10,7 @@ open ToolUp.Platform.VectorKnowledgeTypes
 open Fuaran.Facts
 open ToolUp.Facts
 open ToolUp.Platform.Tests.KernelFixtures
+open ToolUp.Platform.Tests.Contracts
 open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Infra.Metrics
@@ -296,6 +297,67 @@ let resolverVocabularyTests =
 
 // ── The real gate over the real store (562.C/D + audit) ───────────
 
+/// `inner`, its taint index read as `reading` makes it.
+type private IndexReadStore(inner: IFactStore, reading: Async<DisclosureTaintIndex> -> Async<DisclosureTaintIndex>) =
+    interface IFactStore with
+        member _.Assert(scope, draft) = inner.Assert(scope, draft)
+        member _.AssertBatch(scope, drafts) = inner.AssertBatch(scope, drafts)
+        member _.Get(scope, factId) = inner.Get(scope, factId)
+        member _.Query(scope, query) = inner.Query(scope, query)
+
+        member _.QueryWithCompetition(scope, query) =
+            inner.QueryWithCompetition(scope, query)
+
+        member _.QuerySupersessionChain(scope, factId) =
+            inner.QuerySupersessionChain(scope, factId)
+
+        member _.QueryPopulation(scope, query) = inner.QueryPopulation(scope, query)
+
+    interface IDisclosureTaintIndexSource with
+        member _.ReadTaintIndex scope =
+            reading ((inner :?> IDisclosureTaintIndexSource).ReadTaintIndex scope)
+
+/// `inner`, offering the taint ancestry too, over its index read as `reading`
+/// makes it: the reference the gate's narrower read is judged by.
+type private AncestryReadStore(inner: IFactStore, reading: Async<DisclosureTaintIndex> -> Async<DisclosureTaintIndex>) =
+    inherit IndexReadStore(inner, reading)
+
+    let gate = obj ()
+    let mutable nodesRead = 0
+    let mutable ancestryReads = 0
+
+    /// The nodes every ancestry read has answered with.
+    member _.NodesRead = lock gate (fun () -> nodesRead)
+
+    member _.AncestryReads = lock gate (fun () -> ancestryReads)
+
+    interface IDisclosureTaintAncestrySource with
+        member _.ReadTaintAncestry(scope, factIds, inputs) = async {
+            let! index = reading ((inner :?> IDisclosureTaintIndexSource).ReadTaintIndex scope)
+            let ancestry = DisclosureTaintIndex.ancestry factIds inputs index
+
+            lock gate (fun () ->
+                nodesRead <- nodesRead + ancestry.Nodes.Count
+                ancestryReads <- ancestryReads + 1)
+
+            return Some ancestry
+        }
+
+/// `inner`, offering the ancestry and answering it for nothing.
+type private UnansweredAncestryStore(inner: IFactStore) =
+    inherit IndexReadStore(inner, id)
+
+    interface IDisclosureTaintAncestrySource with
+        member _.ReadTaintAncestry(_, _, _) = async.Return None
+
+/// The two reads of the index a check can make, as the store that makes it
+/// read each way. The packs that decide a verdict or an audit row under a
+/// taint-walking policy run over both.
+let private bothReads: (string * (IFactStore -> IFactStore)) list = [
+    "over the whole index", id
+    "over the ancestry", (fun store -> AncestryReadStore(store, id))
+]
+
 let private newStore () =
     let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
     let store = BlobFactStore.create (InMemoryBlobStorage()) events
@@ -331,8 +393,113 @@ let private draftOf
         Disclosure = disclosure
     }
 
-let gateTests =
+/// A published model output, naming `inputs` as its evidence.
+let private modelOutput (vintage: string) (inputs: string list) : ModelledFact =
+    let fact =
+        IModelledFactStoreContract.Fixtures.modelled "s1" "revenue" 0 1m IModelledFactStoreContract.Fixtures.shopModel
+
+    {
+        fact with
+            Model = {
+                fact.Model with
+                    DatasetVintageHash = vintage
+            }
+            Evidence = {
+                fact.Evidence with
+                    InputHashes = inputs
+            }
+    }
+
+let private gateTestsOver newStore =
     testList "Phase 562 FactDisclosureGate taint" [
+
+        testCaseAsync "a row of a record no fact store keeps inherits what it says it was derived from"
+        <| async {
+            let store, events = newStore ()
+            let scope = "team-" + Guid.NewGuid().ToString("N")
+
+            let source =
+                assertFact
+                    store
+                    scope
+                    (draftOf
+                        "raw"
+                        (Computed("load", "1", "p"))
+                        (Series(HostKey "dov-raw", None))
+                        (Restricted "licensed")
+                        [])
+
+            let row (derivation: FigureDerivation) : HeldFactRow = {
+                FactId = String('e', 64)
+                Metric = "modelled"
+                Disclosure = Surfaceable
+                Derivation = derivation
+            }
+
+            let node inputs =
+                FigureDerivation.Node(DisclosureTaintNode.ofInputs Surfaceable inputs)
+
+            for name, derivation, expected in
+                [
+                    "naming the restricted version", node [ "dov-raw" ], FactNotDisclosable "licensed"
+                    "naming the restricted fact",
+                    node [ FactInput.ofFactId source.FactId ],
+                    FactNotDisclosable "licensed"
+                    "naming nothing restricted", node [ "dov-other" ], FactDisclosable
+                    "naming a fact nobody holds",
+                    node [ FactInput.ofFactId (String('f', 64)) ],
+                    FactNotDisclosable DisclosureStages.UnknownDerivationRef
+                    "saying nothing", FigureDerivation.Unknown, FactNotDisclosable DisclosureStages.UnknownDerivationRef
+                ] do
+                let held = row derivation
+
+                let! verdicts =
+                    (FactDisclosureGate(store, events, taint = taintCfg) :> IHeldFactRowDisclosureGate)
+                        .CheckHeldRows(TestScope.resolved scope, "u", FactExport, [ held.FactId ], [ held ])
+
+                Expect.equal (Map.toList verdicts) [ held.FactId, expected ] name
+        }
+
+        testCaseAsync "a published model output inherits what its evidence and its dataset vintage name"
+        <| async {
+            let store, events = newStore ()
+            let scope = "team-" + Guid.NewGuid().ToString("N")
+            let vintage = "sha256:" + String('b', 64)
+
+            let source =
+                assertFact
+                    store
+                    scope
+                    (draftOf "raw" (Computed("load", "1", "p")) (Series(HostKey vintage, None)) (Restricted "licensed") [])
+
+            let other = "sha256:" + String('1', 64)
+
+            for name, fact, expected in
+                [
+                    "its evidence names the version", modelOutput other [ vintage ], FactNotDisclosable "licensed"
+                    "its evidence names the fact by its bare id",
+                    modelOutput other [ source.FactId ],
+                    FactNotDisclosable "licensed"
+                    "its vintage is the version", modelOutput vintage [], FactNotDisclosable "licensed"
+                    "its evidence carries a digest that is no fact's id",
+                    modelOutput other [ String('f', 64); Fact.valueHash source.Value ],
+                    FactDisclosable
+                    "its evidence says outright that it names a fact, and nobody holds it",
+                    modelOutput other [ FactInput.ofFactId (String('f', 64)) ],
+                    FactNotDisclosable DisclosureStages.UnknownDerivationRef
+                    "it names nothing restricted", modelOutput other [ "sha256:" + String('2', 64) ], FactDisclosable
+                    "it names nothing", modelOutput other [], FactDisclosable
+                ] do
+                let! verdicts =
+                    ModelledFactDisclosure.check
+                        (FactDisclosureGate(store, events, taint = taintCfg))
+                        (TestScope.resolved scope)
+                        "u"
+                        FactExport
+                        [ fact ]
+
+                Expect.equal (Map.toList verdicts) [ fact.ModelledFactId, expected ] name
+        }
 
         testCaseAsync
             "a Surfaceable fact derived from a TaintPropagating input is denied at egress, naming the source policy"
@@ -1303,6 +1470,358 @@ let private indexLawTests =
         }
     ]
 
+// ── The walk's depth, and its equivalence to the recursion it states ──
+
+/// `body` on a thread of a deliberately small stack, reporting what it threw.
+let private onSmallStack (body: unit -> 'T) : 'T =
+    let outcome: Result<'T, exn> option ref = ref None
+
+    let thread =
+        Threading.Thread(
+            (fun () ->
+                outcome.Value <-
+                    Some(
+                        try
+                            Ok(body ())
+                        with ex ->
+                            Error ex
+                    )),
+            512 * 1024
+        )
+
+    thread.Start()
+    thread.Join()
+
+    match outcome.Value with
+    | Some(Ok value) -> value
+    | Some(Error ex) -> failtestf "the walk did not finish on a small stack: %s" ex.Message
+    | None -> failtest "the thread returned nothing"
+
+/// No computed lineage, asked for by the walk at every node it opens. It
+/// refuses, with an exception, to answer on a stack that is nearly spent: a walk
+/// whose stack grows with the chain then fails its test, where an overflow would
+/// end the test process.
+let private stackCheckedLineage: ComputedLineage = {
+    LabelOf =
+        fun _ ->
+            Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack()
+            None
+}
+
+let private chainSteps = 100_000
+
+/// F0 (restricted `licensed`) and `chainSteps` facts, each derived from the
+/// one before through the evidence `linkTo` writes; `operationAt` names the
+/// operation of each step.
+let private chainOf (linkTo: int -> string) (operationAt: int -> string) : Fact list = [
+    for i in 0..chainSteps ->
+        mkFact
+            $"F{i}"
+            "step"
+            (Computed(operationAt i, "1", "p"))
+            (Series(HostKey $"dov-{i}", None))
+            (if i = 0 then Restricted "licensed" else Surfaceable)
+            (if i = 0 then [] else [ linkTo (i - 1) ])
+]
+
+/// The walk by its definition: a fact's output taint is a recursion over its
+/// inputs'. It costs a call per derivation step, so it is a reference for small
+/// graphs only.
+let private recursiveWalk
+    (config: DisclosureTaintConfig)
+    (lineage: ComputedLineage)
+    (nodeOf: string -> DisclosureTaintNode option)
+    (upstreamOf: string -> string list)
+    (targetId: string)
+    : TaintOutcome =
+    let memo = Collections.Generic.Dictionary<string, string list>()
+    let crossings = ResizeArray<TaintCrossing>()
+    let mutable contributors = Set.empty
+    let mutable inferred = Set.empty
+    let scopesOf = List.choose (DisclosureTaintConfig.scopeOf config)
+
+    let contribute (refs: string list) =
+        contributors <- Set.union contributors (Set.ofList (scopesOf refs))
+
+    let routineOf (node: DisclosureTaintNode) =
+        match node.Operations with
+        | [ operationId ] -> DisclosureTaintConfig.declassifierFor config operationId
+        | _ -> None
+
+    let clear (factId: string) (node: DisclosureTaintNode) (routine: DeclassificationRoutine) (refs: string list) =
+        let version = DisclosureTaintNode.versionOf node
+
+        let cleared, retained =
+            refs
+            |> List.partition (DisclosureTaintConfig.routineClears config routine version)
+
+        if
+            not cleared.IsEmpty
+            && not (crossings.Exists(fun c -> c.DeclassifierFactId = factId))
+        then
+            crossings.Add {
+                DeclassifierFactId = factId
+                OperationId = routine.OperationId
+                OperationVersion = version
+                Rationale = routine.Rationale
+                AcceptedScopes = scopesOf cleared |> List.distinct |> List.sort
+            }
+
+        retained
+
+    let rec inputTaint (visiting: Set<string>) (factId: string) (node: DisclosureTaintNode) =
+        match lineage.LabelOf factId with
+        | Some computed -> TaintLabel.policyRefs computed
+        | None ->
+            let named =
+                DisclosureTaintNode.namedInputs node |> List.collect (outputTaint visiting)
+
+            if not (DisclosureTaintNode.inferredInputs node).IsEmpty then
+                inferred <- inferred.Add factId
+
+            named @ (upstreamOf factId |> List.collect (outputTaint visiting))
+            |> List.distinct
+
+    and outputTaint (visiting: Set<string>) (factId: string) : string list =
+        match memo.TryGetValue factId with
+        | true, cached -> cached
+        | _ when visiting.Contains factId -> []
+        | _ ->
+            let result =
+                match nodeOf factId with
+                | None -> []
+                | Some node ->
+                    let inputs = inputTaint (visiting.Add factId) factId node
+
+                    match routineOf node with
+                    | Some routine -> clear factId node routine inputs
+                    | None ->
+                        (node.Policies |> List.filter (DisclosureTaintConfig.isTaintPropagating config))
+                        @ inputs
+                        |> List.distinct
+
+            contribute result
+            memo[factId] <- result
+            result
+
+    let inherited =
+        match nodeOf targetId, lineage.LabelOf targetId with
+        | Some node, _ ->
+            let inputs = inputTaint Set.empty targetId node
+            contribute node.Policies
+
+            match routineOf node with
+            | Some routine -> clear targetId node routine inputs
+            | None -> inputs
+        | None, Some computed -> TaintLabel.policyRefs computed
+        | None, None -> upstreamOf targetId |> List.collect (outputTaint Set.empty) |> List.distinct
+
+    {
+        InheritedPolicyRef = List.tryHead inherited
+        InheritedPolicyRefs = inherited
+        UnsatisfiedScopes = scopesOf inherited |> List.distinct |> List.sort
+        ContributorScopes = Set.toList contributors
+        Crossings = List.ofSeq crossings
+        InheritedLabel = TaintLabel.ofPolicyRefs inherited
+        Findings =
+            if inferred.IsEmpty then
+                []
+            else
+                [ DisclosureFinding.LineageInferred(Set.toList inferred) ]
+    }
+
+let private walkShapeTests =
+    testList "the taint walk over a derivation of any length and shape" [
+
+        for name, linkTo in
+            [
+                "linked by produced versions", sprintf "dov-%d"
+                "naming its facts", (fun i -> FactInput.ofFactId $"F{i}")
+            ] do
+            test $"a chain of {chainSteps} steps {name} is decided on a small stack" {
+                let decide (operationAt: int -> string) =
+                    let graph = DisclosureTaint.buildGraph (chainOf linkTo operationAt)
+
+                    onSmallStack (fun () ->
+                        DisclosureTaint.analyzeWithLineage taintCfg stackCheckedLineage graph $"F{chainSteps}")
+
+                let carried = decide (fun _ -> "passthrough")
+                Expect.equal carried.InheritedPolicyRefs [ "licensed" ] "the first fact's restriction reaches the last"
+                Expect.isEmpty carried.Crossings "nothing on the chain declassifies"
+
+                let cleared = decide (fun i -> if i = 1 then "aggregate-over-k" else "passthrough")
+
+                Expect.isEmpty cleared.InheritedPolicyRefs "a routine at the far end clears it"
+
+                Expect.equal
+                    (cleared.Crossings |> List.map _.DeclassifierFactId)
+                    [ "F1" ]
+                    "and the crossing is recorded"
+            }
+
+        test "it decides every random graph, cyclic ones included, as the recursion does" {
+            let config =
+                let policy ref scope : DisclosurePolicy = {
+                    PolicyRef = ref
+                    Mode = TaintPropagating
+                    PermitSurfaces = []
+                    ContributorScope = scope
+                }
+
+                let routine operationId accepting versions : DeclassificationRoutine = {
+                    OperationId = operationId
+                    Rationale = operationId
+                    AcceptingScopes = accepting
+                    Versions = versions
+                }
+
+                DisclosureTaintConfig.ofLists [
+                    policy "licensed" None
+                    policy "party-a" (Some "a")
+                    policy "party-b" (Some "b")
+                    {
+                        policy "plain-hold" (Some "c") with
+                            Mode = Plain
+                    }
+                ] [
+                    routine "clear-any" [] []
+                    routine "clear-a" [ "a" ] []
+                    routine "clear-b-v1" [ "b" ] [ "1" ]
+                ]
+
+            let random = Random 1789
+            let pick (options: 'a list) = options[random.Next options.Length]
+
+            let some (most: int) (one: unit -> 'a) =
+                List.init (random.Next(most + 1)) (fun _ -> one ())
+
+            let mutable cyclic = 0
+            let mutable shared = 0
+            let mutable crossed = 0
+            let mutable crossedTwice = 0
+            let mutable inherited = 0
+
+            for case in 1..3000 do
+                let size = random.Next(1, 9)
+                // One id past the last is an input whose producer is not visible.
+                let anyFact () = $"F{random.Next(size + 1)}"
+                let ids = List.init size (sprintf "F%d")
+
+                let nodes =
+                    ids
+                    |> List.map (fun factId ->
+                        factId,
+                        {
+                            Policies = some 1 (fun () -> pick [ "licensed"; "party-a"; "party-b"; "plain-hold" ])
+                            Operations =
+                                some 2 (fun () -> pick [ "passthrough"; "clear-any"; "clear-a"; "clear-b-v1" ])
+                                |> List.distinct
+                            Versions = some 1 (fun () -> pick [ "1"; "2" ])
+                            Inputs =
+                                some 3 (fun () ->
+                                    if random.Next 2 = 0 then
+                                        FactInput.ofFactId (anyFact ())
+                                    else
+                                        "dov-" + anyFact ())
+                            Produces = [ "dov-" + factId; "dov-" + pick ids ] |> List.distinct
+                        })
+
+                let index: DisclosureTaintIndex = { Nodes = Map.ofList nodes }
+                let upstream = DisclosureTaintIndex.upstream index
+
+                let nodeOf factId =
+                    DisclosureTaintIndex.tryNode factId index
+
+                let parents factId =
+                    (nodeOf factId
+                     |> Option.map DisclosureTaintNode.namedInputs
+                     |> Option.defaultValue [])
+                    @ upstream factId
+
+                let rec reach (seen: Set<string>) pending =
+                    match pending with
+                    | [] -> seen
+                    | next :: rest when seen.Contains next -> reach seen rest
+                    | next :: rest -> reach (seen.Add next) (parents next @ rest)
+
+                if
+                    ids
+                    |> List.exists (fun factId -> (reach Set.empty (parents factId)).Contains factId)
+                then
+                    cyclic <- cyclic + 1
+
+                if
+                    ids
+                    |> List.collect parents
+                    |> List.countBy id
+                    |> List.exists (fun (_, n) -> n > 1)
+                then
+                    shared <- shared + 1
+
+                for target in $"F{size}" :: ids do
+                    let expected = recursiveWalk config ComputedLineage.none nodeOf upstream target
+
+                    Expect.equal
+                        (DisclosureTaint.analyzeIndex config index upstream target)
+                        expected
+                        $"case {case}, target {target}"
+
+                    if not expected.InheritedPolicyRefs.IsEmpty then
+                        inherited <- inherited + 1
+
+                    if not expected.Crossings.IsEmpty then
+                        crossed <- crossed + 1
+
+                    if expected.Crossings.Length > 1 then
+                        crossedTwice <- crossedTwice + 1
+
+                // The same shape as facts, some of them with a computed label.
+                let facts =
+                    nodes
+                    |> List.map (fun (factId, node) ->
+                        mkFact
+                            factId
+                            "random"
+                            (Computed(
+                                node.Operations |> List.tryHead |> Option.defaultValue "passthrough",
+                                node.Versions |> List.tryHead |> Option.defaultValue "1",
+                                "p"
+                            ))
+                            (Series(HostKey("dov-" + factId), None))
+                            (match node.Policies with
+                             | policyRef :: _ -> Restricted policyRef
+                             | [] -> Surfaceable)
+                            node.Inputs)
+
+                let lineage =
+                    $"F{size}" :: ids
+                    |> List.filter (fun _ -> random.Next 5 = 0)
+                    |> List.map (fun factId ->
+                        factId, TaintLabel.ofPolicyRefs (some 2 (fun () -> pick [ "licensed"; "party-a"; "party-b" ])))
+                    |> ComputedLineage.ofList
+
+                let graph = DisclosureTaint.buildGraph facts
+
+                for target in $"F{size}" :: ids do
+                    Expect.equal
+                        (DisclosureTaint.analyzeWithLineage config lineage graph target)
+                        (recursiveWalk
+                            config
+                            lineage
+                            (graph.Facts.TryFind >> Option.map DisclosureTaintNode.ofFact)
+                            graph.UpstreamOf
+                            target)
+                        $"case {case} with computed labels, target {target}"
+
+            // Not vacuous: the sample has the shapes the two could part on.
+            Expect.isGreaterThan cyclic 100 "graphs with a cycle"
+            Expect.isGreaterThan shared 100 "graphs with a fact two others derive from"
+            Expect.isGreaterThan inherited 100 "targets that inherit"
+            Expect.isGreaterThan crossed 100 "targets with a crossing"
+            Expect.isGreaterThan crossedTwice 100 "targets whose crossings have an order"
+        }
+    ]
+
 // ── The four stages (pure) ────────────────────────────────────────
 
 let private row (disclosure: Disclosure) : HeldFactRow option =
@@ -1310,6 +1829,7 @@ let private row (disclosure: Disclosure) : HeldFactRow option =
         FactId = "F"
         Metric = "m"
         Disclosure = disclosure
+        Derivation = FigureDerivation.Unknown
     }
 
 let private outcomeOf (refs: string list) (crossings: TaintCrossing list) (scopes: string list) : TaintOutcome = {
@@ -1907,6 +2427,39 @@ let private scopeLoadTests =
             // facts of the scope.
             Expect.isLessThanOrEqual blobs.Downloads 2 "the second check read the judged fact and the index"
         }
+
+        testCaseAsync "the taint nodes a check reads do not grow with the unrelated facts of the scope"
+        <| async {
+            let _, listed, events, scope, d = taintedScope ()
+            let counted = AncestryReadStore(listed, id)
+            let gate = FactDisclosureGate.createWithTaint taintCfg counted events
+
+            let nodesOfOneCheck () = async {
+                let before = counted.NodesRead
+                let! verdicts = gate.Check(TestScope.resolved scope, "user-1", FactExport, [ d.FactId ])
+
+                Expect.equal
+                    (verdicts.TryFind d.FactId)
+                    (Some(FactNotDisclosable "licensed"))
+                    "the inherited deny stands"
+
+                return counted.NodesRead - before
+            }
+
+            let! few = nodesOfOneCheck ()
+
+            for i in 1..20 do
+                assertFact
+                    counted
+                    scope
+                    (draftOf (sprintf "unrelated-%d" i) (HumanAsserted "a") (scalar (decimal i)) Surfaceable [])
+                |> ignore
+
+            let! many = nodesOfOneCheck ()
+            Expect.equal many few "twenty more unrelated facts, and the same nodes read"
+            Expect.equal few 2 "the judged fact's node and its producer's"
+            Expect.equal listed.IndexReads counted.AncestryReads "and the check made no whole-index read of its own"
+        }
     ]
 
 // ── A fact computed from named facts ──────────────────────────────
@@ -1944,7 +2497,7 @@ let private derivedCfg (routines: string list) =
 let private derivedMethod =
     Computed(PipelineAssertion.OperationId, "0.42.0", "pipeline-hash")
 
-let derivedFactTests =
+let private derivedFactTestsOver newStore =
     testList "a fact computed from named facts" [
 
         test "its label is the join of its inputs' labels, computed rather than inferred" {
@@ -2229,7 +2782,7 @@ let private reachTests =
         }
     ]
 
-let narrowingTests =
+let private narrowingTestsOver newStore =
     testList "a routine narrowed to versions of its operation" [
 
         test "a routine narrowed to one version clears a figure of that version and not one of another version" {
@@ -2444,7 +2997,8 @@ type private Differential = {
 /// One fixture released `releases` times as a forecast over `inputs` (metric,
 /// classification) and as the same figure stored as a `Computed` fact, each
 /// through its own gate and budget ledger over one store.
-let private differential
+let private differentialOver
+    (newStore: unit -> IFactStore * IEventStore)
     (config: DisclosureTaintConfig)
     (budgets: DeclassificationBudget list)
     (party: string)
@@ -2555,7 +3109,9 @@ let private idFormOf (gate: IFactDisclosureGate) : IFactDisclosureGate =
             gate.Check(scope, principal, surface, factIds)
     }
 
-let permittedInputTests =
+let private permittedInputTestsOver newStore =
+    let differential = differentialOver newStore
+
     testList "a figure over an input its surface permits" [
 
         testCaseAsync
@@ -2934,19 +3490,795 @@ let permittedInputTests =
         }
     ]
 
+// ── A population judged, and nothing written for it ──────────────
+
+module Delegated = ToolUp.Platform.Tests.InProcess.DelegateFactHarness
+
+/// The population read of the delegated `revenue` table, as every population
+/// door makes it: the gate asked in its id form, at the tool-result surface.
+let private judgePopulation
+    (gate: IFactDisclosureGate)
+    (store: IFactStore)
+    (scope: ResolvedScope)
+    (query: PopulationQuery)
+    =
+    JudgedPopulation.read
+        store
+        (fun facts -> gate.Check(scope, "reader", FactToolResult, facts |> List.map _.FactId))
+        scope
+        query
+    |> Async.RunSynchronously
+
+/// The same read as the browse makes it: the gate's held form, over the facts
+/// the read handed back.
+let private judgeHeldPopulation
+    (gate: IFactDisclosureGate)
+    (store: IFactStore)
+    (scope: ResolvedScope)
+    (query: PopulationQuery)
+    =
+    JudgedPopulation.read
+        store
+        (fun facts ->
+            (FactDisclosureGate.held gate).CheckHeld(scope, "reader", FactBrowse, facts |> List.map _.FactId, facts))
+        scope
+        query
+    |> Async.RunSynchronously
+
+let private revenueTop (k: int) : PopulationQuery = {
+    PopulationQuery.create (MetricRef "revenue") "products" with
+        TopK = k
+        Ordering = Descending
+}
+
+let private overHundred (query: PopulationQuery) : PopulationQuery = {
+    query with
+        Threshold = Some(AtLeast 100m)
+}
+
+/// Ten values, 91 to 100, in a delegated table nothing has quoted: the fact
+/// tier holds the records its commits leave, and no cell.
+let private unquotedWorld (history: ToolUp.Platform.Grounding.FactTableHistoryMode) (inputs: string list) =
+    let w = Delegated.delegatedWorldWith history true
+
+    let options =
+        match inputs with
+        | [] -> FactTableRunOptions.none
+        | _ -> FactTableRunOptions.none |> FactTableRunOptions.withInputs inputs
+
+    let run (raise: decimal) =
+        let written = async {
+            match! w.Writer.OpenRun(w.Scope, "sku-sales", options = options) with
+            | Error e -> return Error e
+            | Ok opened ->
+                let rows = [ for i in 1..10 -> Delegated.row "acme" $"sku-{i}" (decimal (90 + i) + raise) ]
+
+                match! w.Writer.WriteRows(w.Scope, opened.RunId, rows) with
+                | Error e -> return Error e
+                | Ok _ -> return! w.Writer.Commit(w.Scope, opened.RunId)
+        }
+
+        match Async.RunSynchronously written with
+        | Ok committed -> committed
+        | Error e -> failtestf "run: %s" (FactTableWriteError.describe e)
+
+    w, run
+
+/// What a judged population reports, without the instants a quote is stamped
+/// with.
+let private reportOf (outcome: Result<JudgedPopulation, FactStoreError>) =
+    outcome
+    |> Result.map (fun judged ->
+        let disclosed = JudgedPopulation.disclose judged
+
+        {|
+            Ranked =
+                judged.Result.Ranked
+                |> List.map (fun f -> f.FactId, f.Value, judged.VerdictFor f.FactId)
+            Truncated = judged.Result.Truncated
+            Judgement = judged.Judgement
+            Stats = disclosed.Stats
+            Withheld = disclosed.Disclosure.WithheldByPolicy
+            ValuesWithheld = disclosed.ValuesWithheldReason
+        |})
+    |> Result.mapError FactStoreError.describe
+
+/// Every member of the population quoted, which is what a check used to leave
+/// behind: the state its answer is compared against.
+let private quoteAll (w: Delegated.World) (query: PopulationQuery) =
+    match
+        w.Store.QueryPopulation(
+            w.Scope,
+            {
+                query with
+                    Threshold = None
+                    TopK = PopulationQuery.MaxTopK
+            }
+        )
+        |> Async.RunSynchronously
+    with
+    | Ok _ -> ()
+    | Error e -> failtestf "quote: %s" (FactStoreError.describe e)
+
+let private recordedQuotes (w: Delegated.World) =
+    w.Storage.List(w.Scope.ScopeId, "_delegate-tables/quotes/")
+    |> Async.RunSynchronously
+    |> List.length
+
+let private licensedSource = "sha256:" + String('a', 64)
+
+/// An unquoted world whose runs name an input a `Restricted` fact produced, so
+/// each of its ten members inherits that restriction.
+let private inheritingWorld (history: ToolUp.Platform.Grounding.FactTableHistoryMode) =
+    let w, run = unquotedWorld history [ licensedSource ]
+
+    Delegated.assertedIn w.Inner w.Scope {
+        Delegated.visitsDraft "north" 1m with
+            Value = Series(HostKey licensedSource, None)
+            Disclosure = Restricted "licensed"
+    }
+    |> ignore
+
+    w, run
+
+let private everyMemberInherits = WholePopulation [ "licensed", 10 ]
+
+let private judgementOf outcome =
+    (Expect.wantOk (reportOf outcome) "the population is answered").Judgement
+
+let private bothForms = [ "the id form", judgePopulation; "the held form", judgeHeldPopulation ]
+
+let private noServices () =
+    Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(
+        Microsoft.Extensions.DependencyInjection.ServiceCollection()
+    )
+
+let private coverageOptions =
+    CoverageNarrative.CoverageNarrativeOptions.everyScope "coverage-reader"
+
+let private quietLogger =
+    ToolUp.Platform.Config.ConsoleLogger.ConsoleLogger() :> ILogger
+
+/// `read`, completing on a thread that carries nothing of its caller's
+/// execution context, as a reply from a store's own thread does.
+let private detached (read: Async<DisclosureTaintIndex>) : Async<DisclosureTaintIndex> =
+    Async.FromContinuations(fun (reply, _, _) ->
+        let answer () = read |> Async.RunSynchronously |> reply
+        use _ = Threading.ExecutionContext.SuppressFlow()
+        Threading.Thread(answer).Start())
+
+/// `read`, each node as a store wrote it before nodes recorded versions.
+let private versionless (read: Async<DisclosureTaintIndex>) : Async<DisclosureTaintIndex> = async {
+    let! index = read
+
+    return {
+        Nodes = index.Nodes |> Map.map (fun _ node -> { node with Versions = [] })
+    }
+}
+
+/// A delegated store like `w`'s, over `inner`.
+let private delegatedOver history (inner: IFactStore) (w: Delegated.World) =
+    DelegatedFactStore.create
+        inner
+        w.Storage
+        (Expect.wantOk
+            (DelegateFacts.resolve (Delegated.tablesFor history DelegateFact.Destination) (Some Delegated.registry) [
+                "sku-sales"
+            ])
+            "the delegate resolves")
+        (Some Delegated.registry)
+        (fun () -> DateTime.UtcNow)
+
+let private populationCheckTests (reads: IFactStore -> IFactStore) =
+    let replace = ToolUp.Platform.Grounding.FactTableHistoryMode.Replace
+
+    let read history (w: Delegated.World, run) =
+        let inner = reads w.Inner
+
+        {
+            w with
+                Inner = inner
+                Store = delegatedOver history inner w
+        },
+        run
+
+    let unquotedWorld history inputs =
+        read history (unquotedWorld history inputs)
+
+    let inheritingWorld history = read history (inheritingWorld history)
+
+    // `w`'s delegated store, over its inner store with the index read as
+    // `reading` makes it.
+    let delegatedReading reading (w: Delegated.World) =
+        match w.Inner with
+        | :? IDisclosureTaintAncestrySource -> delegatedOver replace (AncestryReadStore(w.Inner, reading)) w
+        | _ -> delegatedOver replace (IndexReadStore(w.Inner, reading)) w
+
+    testList "a population check writes nothing" [
+
+        test "a model output whose evidence names a past figure is withheld, the store holding no node for it" {
+            let w, run =
+                inheritingWorld ToolUp.Platform.Grounding.FactTableHistoryMode.AppendByRun
+
+            let first = run 0m
+            run 1m |> ignore
+
+            let past =
+                w.Store.Query(
+                    w.Scope,
+                    FactQuery.forSubjectMetric
+                        {
+                            Hierarchy = "products"
+                            Path = [ "acme"; "sku-1" ]
+                        }
+                        (MetricRef "revenue")
+                    |> FactQuery.asOf (first.Watermark.CommittedAt.AddTicks 1L)
+                )
+                |> TestScope.ok
+                |> Async.RunSynchronously
+                |> List.head
+
+            let judged (input: string) =
+                ModelledFactDisclosure.check
+                    (FactDisclosureGate.createWithTaint taintCfg w.Store w.Events)
+                    w.Scope
+                    "u"
+                    FactExport
+                    [ modelOutput ("sha256:" + String('1', 64)) [ input ] ]
+                |> Async.RunSynchronously
+                |> Map.toList
+                |> List.map snd
+
+            Expect.equal
+                (judged past.FactId)
+                [ FactNotDisclosable DisclosureStages.UnknownDerivationRef ]
+                "the store answers with the figure under that id"
+
+            Expect.equal (judged (Fact.valueHash past.Value)) [ FactDisclosable ] "a value's digest names no fact"
+        }
+
+        test "a ranking of three is quoted, and the seven judged beside it are not" {
+            let w, run = unquotedWorld replace []
+            run 0m |> ignore
+            let gate = FactDisclosureGate.create w.Store w.Events
+
+            let outcome = judgePopulation gate w.Store w.Scope (revenueTop 3)
+
+            Expect.equal (Delegated.held w "revenue" |> List.length) 3 "the answer's own quotes, and no more"
+
+            let report = Expect.wantOk (reportOf outcome) "the population is answered"
+            Expect.equal report.Judgement (WholePopulation []) "judged whole, nothing withheld"
+            Expect.isNone report.ValuesWithheld "so its magnitudes ride"
+
+            quoteAll w (revenueTop 3)
+            Expect.equal (Delegated.held w "revenue" |> List.length) 10 "the count sees a member once it is quoted"
+
+            Expect.equal
+                (reportOf (judgePopulation gate w.Store w.Scope (revenueTop 3)))
+                (reportOf outcome)
+                "and the answer over a quoted population is the answer over an unquoted one"
+        }
+
+        test "a value threshold the population's disclosure refuses leaves the store as it found it" {
+            let w, run = unquotedWorld replace []
+            run 0m |> ignore
+
+            // One member held under its own id and a policy that withholds it:
+            // the id does not cover the classification, so the held fact's own
+            // is the one judged.
+            let first =
+                w.Store.Query(
+                    w.Scope,
+                    {
+                        FactQuery.all with
+                            Metric = Some(MetricRef "revenue")
+                            SubjectBranch =
+                                Some {
+                                    Hierarchy = "products"
+                                    Level = None
+                                    PathPrefix = Some [ "acme"; "sku-1" ]
+                                }
+                    }
+                )
+                |> TestScope.ok
+                |> Async.RunSynchronously
+                |> List.exactlyOne
+
+            let held =
+                Delegated.assertedIn w.Inner w.Scope {
+                    Subject = first.Subject
+                    Metric = first.Metric
+                    Value = first.Value
+                    Period = first.Period
+                    Method = first.Method
+                    Evidence = first.Evidence
+                    Confidence = first.Confidence
+                    Disclosure = Restricted "sealed"
+                }
+
+            Expect.equal held.FactId first.FactId "the held fact is the table's row"
+            let gate = FactDisclosureGate.create w.Store w.Events
+
+            let refused =
+                reportOf (judgePopulation gate w.Store w.Scope (overHundred (revenueTop 3)))
+
+            Expect.isError refused "a population holding a withheld member takes no threshold"
+            Expect.equal (Delegated.held w "revenue" |> List.length) 1 "and the refused read quoted nothing"
+
+            quoteAll w (revenueTop 3)
+
+            Expect.equal
+                (reportOf (judgePopulation gate w.Store w.Scope (overHundred (revenueTop 3))))
+                refused
+                "the refusal is the one a quoted population takes"
+        }
+
+        test "a value threshold that is answered quotes the members over it alone" {
+            let w, run = unquotedWorld replace []
+            run 0m |> ignore
+            let gate = FactDisclosureGate.create w.Store w.Events
+
+            let outcome =
+                reportOf (judgePopulation gate w.Store w.Scope (overHundred (revenueTop 3)))
+
+            let report =
+                Expect.wantOk outcome "the population is open, so its threshold is applied"
+
+            Expect.equal (List.length report.Ranked) 1 "one value reaches a hundred"
+            Expect.equal (Delegated.held w "revenue" |> List.length) 1 "and it is the one quoted"
+
+            quoteAll w (revenueTop 3)
+
+            Expect.equal
+                (reportOf (judgePopulation gate w.Store w.Scope (overHundred (revenueTop 3))))
+                outcome
+                "as over a quoted population"
+        }
+
+        test "a member nothing has quoted inherits the restriction of what its run was derived from" {
+            let w, run = inheritingWorld replace
+            run 0m |> ignore
+            let gate = FactDisclosureGate.createWithTaint taintCfg w.Store w.Events
+
+            let outcome = reportOf (judgePopulation gate w.Store w.Scope (revenueTop 3))
+            let report = Expect.wantOk outcome "the population is answered"
+
+            Expect.equal
+                report.Judgement
+                (WholePopulation [ "licensed", 10 ])
+                "every member is walked, quoted or not, and withheld"
+
+            Expect.equal (Delegated.held w "revenue" |> List.length) 3 "the answer's own quotes, and no more"
+
+            quoteAll w (revenueTop 3)
+
+            Expect.equal
+                (reportOf (judgePopulation gate w.Store w.Scope (revenueTop 3)))
+                outcome
+                "as over a quoted population"
+        }
+
+        test "a population none of whose members is quoted inherits what its run was derived from" {
+            let w, run = inheritingWorld replace
+            run 0m |> ignore
+            let gate = FactDisclosureGate.createWithTaint taintCfg w.Store w.Events
+
+            // Withheld members refuse a value threshold; clean ones answer it.
+            for form, judge in bothForms do
+                Expect.isError
+                    (judge gate w.Store w.Scope (overHundred (revenueTop 3)))
+                    $"{form}: no stored fact carries the run's inputs, and each member is walked through them"
+
+            Expect.equal (recordedQuotes w) 0 "a refused threshold quotes nothing"
+        }
+
+        test "a past population is judged without recording a quote of each member" {
+            let w, run =
+                unquotedWorld ToolUp.Platform.Grounding.FactTableHistoryMode.AppendByRun []
+
+            let first = run 0m
+            run 5m |> ignore
+
+            let past =
+                revenueTop 3 |> PopulationQuery.asOf (first.Watermark.CommittedAt.AddTicks 1L)
+
+            let gate = FactDisclosureGate.create w.Store w.Events
+            let outcome = reportOf (judgePopulation gate w.Store w.Scope past)
+
+            Expect.equal (recordedQuotes w) 3 "the answer's own quotes, and no more"
+
+            Expect.equal
+                (Expect.wantOk outcome "the population is answered").Judgement
+                (WholePopulation [])
+                "judged whole"
+
+            quoteAll w past
+            Expect.equal (recordedQuotes w) 10 "the count sees a member once it is quoted"
+
+            Expect.equal (reportOf (judgePopulation gate w.Store w.Scope past)) outcome "as over a quoted population"
+        }
+
+        test "a member is resolvable to its check and to nothing after it" {
+            let w, run = unquotedWorld replace []
+            run 0m |> ignore
+            let gate = FactDisclosureGate.create w.Store w.Events
+            let judged = ref []
+            let ended = Threading.Tasks.TaskCompletionSource()
+
+            let resolvable factIds =
+                factIds
+                |> List.choose (fun factId -> w.Store.Get(w.Scope, factId) |> TestScope.ok |> Async.RunSynchronously)
+                |> List.length
+
+            // Work the judgement starts and does not wait for.
+            let straggler = ref (Threading.Tasks.Task.FromResult 0)
+
+            JudgedPopulation.read
+                w.Store
+                (fun facts ->
+                    judged.Value <- facts |> List.map _.FactId
+
+                    straggler.Value <-
+                        Threading.Tasks.Task.Run<int>(
+                            Func<Threading.Tasks.Task<int>>(fun () -> task {
+                                do! ended.Task
+                                return resolvable judged.Value
+                            })
+                        )
+
+                    gate.Check(w.Scope, "reader", FactToolResult, judged.Value))
+                w.Scope
+                (revenueTop 3)
+            |> TestScope.ok
+            |> Async.RunSynchronously
+            |> ignore
+
+            ended.SetResult()
+            Expect.equal (List.length judged.Value) 10 "every member was judged"
+            Expect.equal (resolvable judged.Value) 3 "and only the quoted ones are facts of the store"
+            Expect.equal straggler.Value.Result 3 "for work the judgement left running as well"
+        }
+
+        test "the check writes nothing through the coverage-narrative decorator" {
+            let w, run = unquotedWorld replace []
+            run 0m |> ignore
+
+            use services = noServices ()
+
+            let store = CoverageNarrative.decorate w.Store services coverageOptions quietLogger
+
+            let gate = FactDisclosureGate.create store w.Events
+            let outcome = reportOf (judgePopulation gate store w.Scope (revenueTop 3))
+
+            Expect.equal (Delegated.held w "revenue" |> List.length) 3 "the answer's own quotes, and no more"
+
+            Expect.equal
+                (Expect.wantOk outcome "the population is answered").Judgement
+                (WholePopulation [])
+                "judged whole"
+        }
+
+        test
+            "an inherited restriction withholds every member in both forms of the gate, whatever store the read is made through" {
+            for form, judge in bothForms do
+                for name, wrap in
+                    [
+                        "the delegated store", (fun _ (store: IFactStore) -> store)
+                        "the coverage-narrative store as it is composed",
+                        (fun services store -> CoverageNarrative.decorate store services coverageOptions quietLogger)
+                        "the coverage-narrative store as a host constructs it",
+                        (fun services store ->
+                            new CoverageNarrative.CoverageNarrativeFactStore(
+                                store,
+                                services,
+                                coverageOptions,
+                                quietLogger,
+                                fun () -> DateTimeOffset.UtcNow
+                            ))
+                    ] do
+                    let w, run = inheritingWorld replace
+                    run 0m |> ignore
+                    use services = noServices ()
+                    let store = wrap (services :> IServiceProvider) w.Store
+                    let gate = FactDisclosureGate.createWithTaint taintCfg store w.Events
+
+                    Expect.equal
+                        (judgementOf (judge gate store w.Scope (revenueTop 3)))
+                        everyMemberInherits
+                        $"{form}, over {name}"
+        }
+
+        test "a gate built over the store beneath the delegated one withholds what a member inherits" {
+            let w, run = inheritingWorld replace
+            run 0m |> ignore
+            let gate = FactDisclosureGate.createWithTaint taintCfg w.Inner w.Events
+
+            Expect.equal
+                (judgementOf (judgeHeldPopulation gate w.Store w.Scope (revenueTop 3)))
+                everyMemberInherits
+                "the facts are handed to the gate, and so is what each was derived from"
+
+            Expect.equal
+                (judgementOf (judgePopulation gate w.Store w.Scope (revenueTop 3)))
+                (WholePopulation [ "licensed", 3; "unknown-fact", 7 ])
+                "asked by id it finds only what was quoted, and withholds the rest"
+        }
+
+        test "a store offering no taint index lists the members it is judged by" {
+            let w, run = unquotedWorld replace []
+            run 0m |> ignore
+            use services = noServices ()
+
+            let store =
+                new CoverageNarrative.CoverageNarrativeFactStore(
+                    w.Store,
+                    services,
+                    coverageOptions,
+                    quietLogger,
+                    fun () -> DateTimeOffset.UtcNow
+                )
+                :> IFactStore
+
+            let unlisted = ref None
+
+            JudgedPopulation.read
+                store
+                (fun facts -> async {
+                    let! listing =
+                        store.Query(
+                            w.Scope,
+                            {
+                                FactQuery.all with
+                                    IncludeSuperseded = true
+                            }
+                        )
+
+                    let listed = Expect.wantOk listing "the scope is listed" |> List.map _.FactId
+                    unlisted.Value <- Some(facts |> List.map _.FactId |> List.except listed)
+                    return Map.empty
+                })
+                w.Scope
+                (revenueTop 3)
+            |> Async.RunSynchronously
+            |> ignore
+
+            Expect.equal unlisted.Value (Some []) "a gate that rebuilds the index finds every member it judges"
+        }
+
+        test "a member's inheritance survives an index read that loses the caller's context" {
+            let w, run = inheritingWorld replace
+            run 0m |> ignore
+
+            let store = delegatedReading detached w
+            let gate = FactDisclosureGate.createWithTaint taintCfg store w.Events
+            let indexed = ref Set.empty
+
+            JudgedPopulation.read
+                store
+                (fun facts -> async {
+                    let! index = (store :> IDisclosureTaintIndexSource).ReadTaintIndex w.Scope
+                    let members = facts |> List.map _.FactId |> Set.ofList
+                    indexed.Value <- Set.intersect members (DisclosureTaintIndex.factIds index)
+                    return Map.empty
+                })
+                w.Scope
+                (revenueTop 3)
+            |> Async.RunSynchronously
+            |> ignore
+
+            Expect.equal (Set.count indexed.Value) 10 "the store's index holds each member judged"
+
+            for form, judge in bothForms do
+                Expect.equal (judgementOf (judge gate store w.Scope (revenueTop 3))) everyMemberInherits form
+        }
+
+        test "a member the index already holds is judged by the node it holds" {
+            let w, run = inheritingWorld replace
+            run 0m |> ignore
+            quoteAll w (revenueTop 3)
+            let members = Delegated.held w "revenue"
+
+            let operation, version =
+                match members |> List.map _.Method |> List.distinct with
+                | [ Computed(operation, version, _) ] -> operation, version
+                | other -> failtestf "the table's rows share one computed method, not %A" other
+
+            // A routine entitled to clear the restriction at the version the
+            // members were computed at, and at no other.
+            let clearing =
+                DisclosureTaintConfig.ofLists (taintCfg.Policies |> Map.toList |> List.map snd) [
+                    {
+                        OperationId = operation
+                        Rationale = "the table's rows are totals"
+                        AcceptingScopes = []
+                        Versions = [ version ]
+                    }
+                ]
+
+            let judgements reading =
+                let store = delegatedReading reading w :> IFactStore
+                let gate = FactDisclosureGate.createWithTaint clearing store w.Events
+
+                let byId =
+                    gate.Check(w.Scope, "reader", FactToolResult, members |> List.map _.FactId)
+                    |> Async.RunSynchronously
+
+                byId |> Map.toList |> List.map snd |> List.distinct,
+                bothForms
+                |> List.map (fun (form, judge) -> form, judgementOf (judge gate store w.Scope (revenueTop 3)))
+
+            Expect.equal
+                (judgements id)
+                ([ FactDisclosable ], [ "the id form", WholePopulation []; "the held form", WholePopulation [] ])
+                "a node that records the version is cleared at it"
+
+            Expect.equal
+                (judgements versionless)
+                ([ FactNotDisclosable "licensed" ],
+                 [ "the id form", everyMemberInherits; "the held form", everyMemberInherits ])
+                "one that records none is not, by a population check or by any other"
+        }
+
+        test "a population read as of an instant inherits as it does once it is quoted" {
+            let w, run =
+                inheritingWorld ToolUp.Platform.Grounding.FactTableHistoryMode.AppendByRun
+
+            let first = run 0m
+            let second = run 5m
+            let gate = FactDisclosureGate.createWithTaint taintCfg w.Store w.Events
+
+            let asOf (committed: ToolUp.Platform.Grounding.FactTableCommit) =
+                revenueTop 3
+                |> PopulationQuery.asOf (committed.Watermark.CommittedAt.AddTicks 1L)
+
+            let read committed =
+                bothForms
+                |> List.map (fun (form, judge) -> form, reportOf (judge gate w.Store w.Scope (asOf committed)))
+
+            for run, committed in [ "the run that is current", second; "a run a later one replaced", first ] do
+                for form, outcome in read committed do
+                    Expect.equal
+                        (Expect.wantOk outcome "the population is answered").Judgement
+                        everyMemberInherits
+                        $"{run}, in {form}"
+
+            let unquoted = read first
+            quoteAll w (asOf first)
+            Expect.equal (recordedQuotes w) 10 "every member of the past run is quoted"
+            Expect.equal (read first) unquoted "a run no longer current is judged as over its quotes"
+        }
+    ]
+
+// ── The two reads decide alike ─────────────────────────────────────
+
+/// The live configurations the comparison runs under: the taint vocabulary,
+/// and two contributing parties behind one routine only one of them accepts.
+let private liveConfigs = [
+    "one tainting policy", taintCfg
+    "two parties",
+    DisclosureTaintConfig.ofLists [
+        for party in [ "party-a"; "party-b" ] do
+            {
+                PolicyRef = party + "-licensed"
+                Mode = TaintPropagating
+                PermitSurfaces = [ FactRetrieval; FactExport ]
+                ContributorScope = Some party
+            }
+        plainPolicy "trade-figures" [ FactBrowse ]
+    ] [
+        {
+            OperationId = "aggregate-over-k"
+            Rationale = "the joint aggregate names no member"
+            AcceptingScopes = [ "party-a" ]
+            Versions = []
+        }
+    ]
+]
+
+let private twoReadsTests =
+    testList "a check over the ancestry decides as one over the whole index" [
+        for name, config in liveConfigs do
+            testCaseAsync $"{name}: the same verdicts and audit rows, in every form and at every surface"
+            <| async {
+                let counting = FactStoreTests.CountingBlobStorage(InMemoryBlobStorage())
+                let store = BlobFactStore.create counting (InMemoryEventStore.InMemoryEventStore())
+                let scope = "team-" + Guid.NewGuid().ToString("N")
+                let ids = equalityCorpus store scope
+
+                let over (reading: IFactStore) = async {
+                    let! verdicts, audit, _ =
+                        judged counting store scope ids (fun events ->
+                            FactDisclosureGate(reading, events, taint = config))
+
+                    let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+                    let gate =
+                        FactDisclosureGate(reading, events, taint = config) :> IFactDisclosureGate
+
+                    let! figure = releaseFigure gate (TestScope.resolved scope) ids[..2]
+                    let! alone = releaseFigure gate (TestScope.resolved scope) [ ids[2] ]
+                    let! figureRows = auditRows events scope
+                    return verdicts, List.sort audit, figure, alone, List.sort figureRows
+                }
+
+                let ancestry = AncestryReadStore(store, id)
+                let! whole = over store
+                let! narrow = over ancestry
+                let! unanswered = over (UnansweredAncestryStore store)
+
+                Expect.equal narrow whole "over the ancestry"
+                Expect.equal unanswered whole "over a store that cannot answer it, by the whole index"
+                Expect.isGreaterThan ancestry.AncestryReads 0 "the ancestry was what one of them read"
+
+                let verdicts, audit, _, _, figureRows = whole
+
+                let all =
+                    verdicts
+                    |> List.collect (fun (_, byId, byRows) -> Map.toList byId @ Map.toList byRows)
+                    |> List.map snd
+
+                Expect.contains all FactDisclosable "something discloses"
+                Expect.isTrue (all |> List.exists (fun v -> v <> FactDisclosable)) "something is denied"
+                Expect.isNonEmpty audit "and is audited"
+                Expect.isNonEmpty figureRows "as the figures are"
+            }
+    ]
+
+/// The ancestry laws over the reference, and over a delegated store on it.
+let private ancestryContractTests =
+    let bound (name: string) (compose: Delegated.World -> IFactStore) =
+        IDisclosureTaintIndexSourceContract.ancestryTests name (fun () ->
+            let store =
+                compose (Delegated.delegatedWorldWith ToolUp.Platform.Grounding.FactTableHistoryMode.Replace false)
+
+            {
+                Source = store :?> IDisclosureTaintIndexSource
+                Store = store
+                ScopeA = "team-" + Guid.NewGuid().ToString("N")
+                ScopeB = "team-" + Guid.NewGuid().ToString("N")
+                Rebuilds = None
+            })
+
+    testList "the taint ancestry" [
+        bound "the reference" (fun w -> AncestryReadStore(w.Inner, id))
+        bound "DelegatedFactStore" (fun w ->
+            delegatedOver ToolUp.Platform.Grounding.FactTableHistoryMode.Replace (AncestryReadStore(w.Inner, id)) w)
+
+        testCaseAsync "a delegated store over one that offers no ancestry answers none"
+        <| async {
+            let w =
+                Delegated.delegatedWorldWith ToolUp.Platform.Grounding.FactTableHistoryMode.Replace false
+
+            let! answer = (w.Store :?> IDisclosureTaintAncestrySource).ReadTaintAncestry(w.Scope, [], [])
+            Expect.isNone answer "so the gate reads the whole index"
+        }
+    ]
+
 let tests =
     testList "Phase 562 taint-propagating disclosure" [
-        permittedInputTests
+        for name, reads in bothReads do
+            let newStore () =
+                let store, events = newStore ()
+                reads store, events
+
+            testList name [
+                populationCheckTests reads
+                permittedInputTestsOver newStore
+                derivedFactTestsOver newStore
+                narrowingTestsOver newStore
+                gateTestsOver newStore
+            ]
+
+        twoReadsTests
+        ancestryContractTests
         reachTests
-        derivedFactTests
         indexLawTests
+        walkShapeTests
         stageTests
         derivedFigureStageTests
         scopeLoadTests
         pureWalkTests
-        narrowingTests
         resolverVocabularyTests
-        gateTests
         latticeLawTests
         fanOutTests
         inertEqualityTests

@@ -321,7 +321,7 @@ module DisclosurePolicyRefSnapshot =
     /// report, so an operator reading the report and a composition tier
     /// reading its mirror can say whether they hold the same vocabulary.
     [<Literal>]
-    let Version = "1248.1"
+    let Version = "1779.1"
 
     /// The token a payload with no computed lineage renders as — the one
     /// value in the vocabulary that is not a policy ref.
@@ -335,7 +335,9 @@ module DisclosurePolicyRefSnapshot =
     ///  - `Internal` — the fact-level `Internal` classification, refused
     ///    at every surface.
     ///  - `unknown-fact` — a fact id the caller's scope cannot resolve.
-    let reservedPolicyRefs: string list = [ "Internal"; "unknown-fact" ]
+    ///  - `unknown-derivation` — a figure whose derivation nobody can say,
+    ///    refused where the gate walks taint.
+    let reservedPolicyRefs: string list = [ "Internal"; "unknown-fact"; "unknown-derivation" ]
 
     /// The fact-disclosure surfaces a policy ref is resolved at — the
     /// canonical strings `FactEgressSurface.toString` produces, pinned.

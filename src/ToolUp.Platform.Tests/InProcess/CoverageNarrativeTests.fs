@@ -1169,8 +1169,313 @@ let ingestorDoorTests =
         }
     ]
 
+// ── The reads a decorated store still offers ──────────────────────
+
+/// `inner` as an `IFactStore` and nothing else.
+type private PlainStore(inner: IFactStore) =
+    interface IFactStore with
+        member _.Assert(scope, draft) = inner.Assert(scope, draft)
+        member _.AssertBatch(scope, drafts) = inner.AssertBatch(scope, drafts)
+        member _.Get(scope, factId) = inner.Get(scope, factId)
+        member _.Query(scope, query) = inner.Query(scope, query)
+
+        member _.QueryWithCompetition(scope, query) =
+            inner.QueryWithCompetition(scope, query)
+
+        member _.QuerySupersessionChain(scope, factId) =
+            inner.QuerySupersessionChain(scope, factId)
+
+        member _.QueryPopulation(scope, query) = inner.QueryPopulation(scope, query)
+
+let private someRow: FactSurfaceRow = {
+    Member = {
+        FactId = "fact-row"
+        Subject = {
+            Hierarchy = "brand"
+            Path = [ "acme" ]
+        }
+        Magnitude = Some 1m
+        PeriodFrom = DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+        PeriodTo = DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc)
+        AsOf = DateTime(2026, 3, 1, 0, 0, 0, DateTimeKind.Utc)
+        MethodIdentity = "method"
+    }
+    Disclosure = "surfaceable"
+    Label = None
+    Value = scalar 1m
+}
+
+/// A store offering the one-metric row read alone.
+type private SeriesStore(inner: IFactStore) =
+    inherit PlainStore(inner)
+
+    interface IFactSeriesRowRead with
+        member _.QuerySeriesRows(_, _) = async.Return(Some [ someRow ])
+
+/// A store offering the bucketed row read alone.
+type private BucketStore(inner: IFactStore) =
+    inherit PlainStore(inner)
+
+    interface IFactBucketRowRead with
+        member _.QueryBucketRows(_, _, metrics, _) =
+            async.Return(Some(metrics |> List.map (fun metric -> metric, [])))
+
+/// A store offering every optional read a caller may ask a store for, each
+/// answering with what it was asked.
+type private EveryReadStore(inner: IFactStore) =
+    inherit PlainStore(inner)
+
+    let asked = ResizeArray<string>()
+
+    member _.Asked = List.ofSeq asked
+
+    interface IFactSeriesRowRead with
+        member _.QuerySeriesRows(scope, query) =
+            asked.Add $"series {scope.ScopeId} {query.Metric}"
+            async.Return(Some [ someRow ])
+
+    interface IFactSliceRowRead with
+        member _.QuerySliceRows(scope, query, metrics) =
+            asked.Add $"slice {scope.ScopeId} {query.IncludeSuperseded} {metrics}"
+            async.Return(Some(metrics |> List.map (fun metric -> metric, [ someRow ])))
+
+    interface IFactBucketRowRead with
+        member _.QueryBucketRows(scope, _, metrics, grouping) =
+            asked.Add $"buckets {scope.ScopeId} {metrics} {grouping.Grain} {grouping.SubjectDepth}"
+            async.Return(Some(metrics |> List.map (fun metric -> metric, [])))
+
+    interface IFactBucketClassRead with
+        member _.QueryBucketClasses(scope, _, metrics, grouping) =
+            asked.Add $"classes {scope.ScopeId} {metrics} {grouping.Grain} {grouping.SubjectDepth}"
+            async.Return None
+
+    interface IDisclosureTaintIndexSource with
+        member _.ReadTaintIndex scope =
+            asked.Add $"index {scope.ScopeId}"
+
+            async.Return(
+                DisclosureTaintIndex.ofEntries [
+                    "fact-row",
+                    {
+                        Policies = [ "sealed" ]
+                        Operations = []
+                        Versions = []
+                        Inputs = []
+                        Produces = []
+                    }
+                ]
+            )
+
+    interface IDisclosureTaintAncestrySource with
+        member _.ReadTaintAncestry(scope, factIds, inputs) =
+            asked.Add $"ancestry {scope.ScopeId} {factIds} {inputs}"
+            async.Return(Some DisclosureTaintIndex.empty)
+
+    interface IDisclosureTaintFigureSource with
+        member _.ReadFigureTaint(scope, figures) =
+            asked.Add $"figures {scope.ScopeId} {figures}"
+            async.Return(FigureTaint.ofIndex DisclosureTaintIndex.empty)
+
+let private blobStore () : IFactStore =
+    BlobFactStore.createWithRegistryAndClock
+        (InMemoryBlobStorage() :> IBlobStorage)
+        (InMemoryEventStore.InMemoryEventStore())
+        (Some triggerRegistry)
+        (fun () -> DateTime.UtcNow)
+
+let private decorated (inner: IFactStore) : IFactStore =
+    CoverageNarrative.decorate inner (ServiceCollection().BuildServiceProvider()) options noopLogger
+
+let private factTierAssemblies =
+    [ typeof<IFactStore>.Assembly; typeof<IDisclosureTaintIndexSource>.Assembly ]
+    |> List.distinct
+
+let private concreteStores =
+    factTierAssemblies
+    |> List.collect (fun assembly -> List.ofArray (assembly.GetTypes()))
+    |> List.filter (fun t -> t.IsClass && not t.IsAbstract && typeof<IFactStore>.IsAssignableFrom t)
+
+/// Every optional read of a fact store the fact tier declares, found rather
+/// than listed: each interface of its own that a store of it implements beside
+/// `IFactStore`, and each it names `IFact…Read`, which a companion's store may
+/// be the only one to implement.
+let private optionalReads: Type list =
+    let declared =
+        factTierAssemblies
+        |> List.collect (fun assembly -> List.ofArray (assembly.GetTypes()))
+        |> List.filter _.IsInterface
+
+    let implemented =
+        concreteStores
+        |> List.collect (fun store -> List.ofArray (store.GetInterfaces()))
+
+    let named (t: Type) =
+        t.Name.StartsWith("IFact", StringComparison.Ordinal)
+        && t.Name.EndsWith("Read", StringComparison.Ordinal)
+
+    declared
+    |> List.filter (fun t -> t <> typeof<IFactStore> && (List.contains t implemented || named t))
+    |> List.sortBy _.Name
+
+/// Every store of the fact tier that wraps another: one built over an
+/// `IFactStore`.
+let private wrappers: Type list =
+    let flags =
+        Reflection.BindingFlags.Instance
+        ||| Reflection.BindingFlags.Public
+        ||| Reflection.BindingFlags.NonPublic
+
+    concreteStores
+    |> List.filter (fun store ->
+        store.GetConstructors flags
+        |> Array.exists (fun ctor ->
+            ctor.GetParameters()
+            |> Array.exists (fun p -> p.ParameterType = typeof<IFactStore>)))
+
+/// The optional reads a wrapper does not pass through, each with the reason a
+/// caller is better answered without it.
+let private deliberatelyHidden: ((Type * Type) * string) list = [
+    (typeof<CoverageNarrative.CoverageNarrativeFactStore>, typeof<IDelegatedFactWalks>),
+    "the walks are a service of their own, which their callers resolve; a store that answers for them says it IS the delegated store, which this wrapper is not"
+]
+
+/// The type a caller probes when `wrapper` wraps a store offering every read.
+let private wrappedOverEverything (wrapper: Type) : Type =
+    if wrapper = typeof<CoverageNarrative.CoverageNarrativeFactStore> then
+        (decorated (EveryReadStore(blobStore ()))).GetType()
+    else
+        // A wrapper whose reads are its own type's.
+        wrapper
+
+let private callerFacing = optionalReads |> List.filter _.IsPublic
+
+let private offered (store: IFactStore) =
+    callerFacing |> List.filter _.IsInstanceOfType(store) |> List.map _.Name
+
+let passThroughTests =
+    testList "the reads a decorated store still offers" [
+
+        test "a decorated store offers exactly the optional reads of the store it decorates" {
+            for name, inner in
+                [
+                    "the blob store", blobStore ()
+                    "a store with none", PlainStore(blobStore ())
+                    "a store with the one-metric row read alone", SeriesStore(blobStore ())
+                    "a store with the bucketed row read alone", BucketStore(blobStore ())
+                    "a store with every one", EveryReadStore(blobStore ())
+                ] do
+                Expect.equal (offered (decorated inner)) (offered inner) name
+
+            Expect.equal
+                (offered (EveryReadStore(blobStore ())))
+                [
+                    "IDisclosureTaintAncestrySource"
+                    "IDisclosureTaintFigureSource"
+                    "IDisclosureTaintIndexSource"
+                    "IFactBucketClassRead"
+                    "IFactBucketRowRead"
+                    "IFactSeriesRowRead"
+                    "IFactSliceRowRead"
+                ]
+                "and the store with every one has every one"
+        }
+
+        test "each read passed through is the decorated store's own answer to the same question" {
+            let ask (store: IFactStore) =
+                let scope = TestScope.resolved triggerScope
+                let revenue = MetricRef "revenue"
+                let metrics = [ revenue; MetricRef "margin" ]
+
+                let query = {
+                    FactQuery.all with
+                        Metric = Some revenue
+                        IncludeSuperseded = true
+                }
+
+                let grouping = {
+                    Grain = FactPeriodGrain.CalendarMonth
+                    SubjectDepth = Some 1
+                }
+
+                async {
+                    let! series = (store :?> IFactSeriesRowRead).QuerySeriesRows(scope, query)
+                    let! slice = (store :?> IFactSliceRowRead).QuerySliceRows(scope, query, metrics)
+                    let! buckets = (store :?> IFactBucketRowRead).QueryBucketRows(scope, query, metrics, grouping)
+                    let! classes = (store :?> IFactBucketClassRead).QueryBucketClasses(scope, query, metrics, grouping)
+                    let! index = (store :?> IDisclosureTaintIndexSource).ReadTaintIndex scope
+
+                    let! ancestry =
+                        (store :?> IDisclosureTaintAncestrySource).ReadTaintAncestry(scope, [ "fact-row" ], [ "dov" ])
+
+                    let! figures =
+                        (store :?> IDisclosureTaintFigureSource)
+                            .ReadFigureTaint(
+                                scope,
+                                [
+                                    {
+                                        FactId = "fact-row"
+                                        Metric = "revenue"
+                                        Derivation = FigureDerivation.Unknown
+                                    }
+                                ]
+                            )
+
+                    return series, slice, buckets, classes, index, ancestry, figures
+                }
+                |> Async.RunSynchronously
+
+            let direct = EveryReadStore(blobStore ())
+            let wrapped = EveryReadStore(blobStore ())
+
+            Expect.equal (ask (decorated wrapped)) (ask direct) "the same answers"
+            Expect.equal (List.length direct.Asked) 7 "to seven questions"
+            Expect.equal wrapped.Asked direct.Asked "each asked once, as it was put"
+        }
+
+        test "every optional read of a fact store is passed through by every wrapper, or hidden for a stated reason" {
+            Expect.containsAll
+                (wrappers |> List.map _.Name)
+                [ "CoverageNarrativeFactStore"; "DelegatedFactStore" ]
+                "the wrappers are found"
+
+            Expect.containsAll
+                (optionalReads |> List.map _.Name)
+                [
+                    "IDelegatedFactWalks"
+                    "IDisclosureTaintAncestrySource"
+                    "IDisclosureTaintFigureSource"
+                    "IDisclosureTaintIndexSource"
+                    "IFactBucketClassRead"
+                    "IFactBucketRowRead"
+                    "IFactCoverageRead"
+                    "IFactSeriesRowRead"
+                    "IFactSliceRowRead"
+                ]
+                "the optional reads are found"
+
+            let hidden = deliberatelyHidden |> List.map fst
+
+            let dropped = [
+                for wrapper in wrappers do
+                    let shown = wrappedOverEverything wrapper
+
+                    for read in optionalReads do
+                        if not (read.IsAssignableFrom shown) && not (List.contains (wrapper, read) hidden) then
+                            $"{wrapper.Name} hides {read.Name}"
+            ]
+
+            Expect.equal dropped [] "a caller probing for one of these takes the slow path, or none"
+
+            for (wrapper, read), reason in deliberatelyHidden do
+                Expect.isFalse
+                    (read.IsAssignableFrom(wrappedOverEverything wrapper))
+                    $"{wrapper.Name} is recorded as hiding {read.Name} ({reason}), and it does"
+        }
+    ]
+
 let tests =
     testList "CoverageNarrative (Phase 707)" [
+        passThroughTests
         generatorTests
         bandTests
         disclosureTests

@@ -869,8 +869,9 @@ A **presentation request** names what to draw: the kind (`trend`, `breakdown`,
 `comparison` or `table`), the table, its metric(s), the subject prefix and level, the
 period and the labels. It carries no number, which is the point: an author, a model
 included, can ask for a chart and cannot put a figure on it. Its JSON codec refuses a
-malformed request by name. `PresentationRequest.toQueries` turns it into the series reads
-it needs, and `Presentation.build` draws the answers as a Fuaran-UI node with the
+malformed request by name. `PresentationRequest.toColumnQueries` turns it into the series
+reads it needs, its metrics together (`toQueries` gives the same reads a metric at a time),
+and `Presentation.build` draws the answers as a Fuaran-UI node with the
 `BlockProvenance` (Phase 1128) that produced it.
 
 - **A gap is never a number.** Fuaran-UI's chart lowering reads a missing cell as 0, so a
@@ -986,6 +987,74 @@ result column to draw.
 A deployment composes the reader once, over the views `ViewRegistry.registerOrRefuse`
 answers: `ViewRegistry.withSeries views`. With no fact store composed, or no view, it
 changes nothing.
+
+#### Several columns in one read (Phase 1801)
+
+A table of five figures, or a chart of three lines, over one view is five or three
+`QuerySeries` calls, each reading the view's tables and walking its pipeline again.
+`IFactBrowseApi.QuerySeriesColumns` takes the columns together: a `FactSeriesColumnsQuery` is
+a `FactSeriesQuery` naming `Metrics`, a list, in place of `Metric`, and its answer is one
+`FactSeriesColumn` for each, in the order named: the column and its `FactSeries`, or its
+refusal.
+
+`FactSeriesColumnsQuery.ofSingle` makes the request from a single-column one;
+`docs/migrations/1801-a-series-read-answers-several-columns-in-one-read.md` shows a call.
+
+- **Each column is what it answers alone.** Its points and their order, its rendering, its
+  withheld marks, its counts by policy and its refusal are those of `QuerySeries` naming it,
+  over a view and over a table's own metric columns alike. A column that reads a withheld
+  metric is withheld and the column beside it is served.
+- **One read and one walk, where that is shown to be the same.** Each table is read once, for
+  the union of the metrics the columns' own reads name, the gate is asked once about it, and
+  the view's pipeline, cut to all the columns, is evaluated once. Where the server cannot
+  show that this decides a column as its own read does, it reads the column alone, which
+  costs what `QuerySeries` costs; where the joint read was made first and set aside, the
+  request costs that read as well.
+- **What an audit reader sees.** Each fact is judged on its own, under its own metric, policy
+  and party, and the joint read writes the same denial, declassification and access rows as
+  the single reads, once: a fact that several columns read in one joint read is judged and
+  audited once for that read, where the single reads would write its row once each. Columns
+  read alone write what single reads write. A view's column refused after the joint read was
+  judged, over the point cap or the result cap, is judged and audited again by its own read.
+- **What refuses the request.** Naming no column, naming one twice, naming more than
+  `FactBrowseApi.MaxSeriesColumns` (10), a period grain not offered or a range off its
+  buckets, a view in a deployment that registers none, and a grain coarser than the view's
+  table where the registered view reader reads through the browser slice (at the table's own
+  grain such a reader is read a column at a time). Every other refusal is a column's own, in
+  the words of its single read, and leaves the others served.
+
+The columns are read alone in these cases:
+
+- **A gate that charges a budget, or may.** A declassification budget
+  (`FactsComposeOptions.DeclassificationBudgets`) is charged once for a fact in each read, so
+  columns sharing a fact would spend less together than apart. The platform gate says whether
+  it composes one. No other facet of it matters here: under a disclosure taint configuration,
+  a contributing party, a routine with no budget, a purpose or a viewer condition the columns
+  are one read. A deployment's own gate, whether it decorates the platform's or inherits from
+  it, is taken as one that may charge, so its columns are read alone.
+- **Rows that are not every column's.** One metric has no head at a subject and period another
+  has (a column added to a table later, say), or their heads carry different period labels.
+  A joint read would then hold rows a column's own read does not, or head them by another
+  column's label. This is decided over every table of the view before any fact is judged.
+- **A read refused before the gate.** The union is over the server's input ceiling, or a
+  period of one metric straddles two buckets of the grain. Each column's own read is held to
+  the same ceiling and the same rule.
+- **A column whose metrics do not all add up at a coarser grain.** Its own read refuses it,
+  after judging any table it reads first.
+- **No one plan.** The view's pipeline, cut to all the columns, does not walk the union to the
+  same columns over the lineage each has in the view.
+- **A walk refused.** A result is at most 25,000 cells, and several columns can pass that
+  together where each is inside it. The pipeline is then walked once for each column over the
+  slices already read, and a column whose walk is still refused is read alone.
+- **A view's column over the point cap.** The points are counted once the view is drawn, so a
+  column of more than the request allows (`FactBrowseApi.MaxSeriesPoints` at most) is refused
+  by its own read.
+
+The heads of a table's column over the point cap are not judged, in one read or alone.
+
+A page's presentation request reads its metrics this way, ten to a read, so it draws every
+metric its single reads would. On the
+client, `BlockSeriesResolver.resolveColumns` is the same read over the browse proxy.
 
 #### A view reads only what it reads, under the server's own ceiling (Phase 1581)
 
@@ -1143,6 +1212,28 @@ withheld classification, an owed access row, the taint configuration), a ranking
 the store. The plain table series, a coarse-grain read that is not a view's leading roll-up, a
 `view:` citation re-check and the `view_<id>` tools read as before. See
 `docs/migrations/1649-bucketed-row-read.md` and `docs/migrations/1712-the-gate-judges-class-reads.md`.
+
+#### Which compositions have the class path
+
+The store asked is the composed one, so what decorates the store decides whether the read reaches it:
+
+| Composed store | A view over a table no delegate holds | A view over a delegated table |
+|---|---|---|
+| PostgreSQL | the store's groups | (none) |
+| Delegated tables over PostgreSQL | the store's groups | rows |
+| The blob store, alone or under delegated tables | rows | rows |
+
+`DelegatedFactStore` offers `IFactBucketClassRead` over any inner store. It forwards a call to the inner
+store when no metric the call names is held by a delegated table and the inner store offers the read.
+A call naming a delegated metric, alone or beside others, is declined whatever the inner store offers,
+because the inner store holds only what was quoted of that table; the read then sums the table's rows and
+judges each of them, as before. It declines too where its own bucketed row read would: a grain it does not
+offer, a sum of a metric the registry does not declare additive, and a fault, which the read made in its
+place reports. The coverage-narrative store above it offers what it offers.
+
+A read a delegated composition declines names that in a refusal past `MaxViewInputCells`: it ends with
+`because the store declined its grouped read`, also over an inner store with no grouped read, where the
+refusal named no reason before.
 
 ### A presentation request names a view: a stored page draws a view's series (Phase 1353)
 
@@ -1834,13 +1925,49 @@ How each store keeps it, read through `IDisclosureTaintIndexSource`:
 | Store | Kept as | A check reads | Rebuild |
 |---|---|---|---|
 | `BlobFactStore` | one blob per scope, `_disclosuretaint/index.json`, written under its ETag where the storage offers one | the `_facts/` listing and the index blob; a listed fact the index lacks is read and recorded, a node of a fact no longer listed dropped | a scope with no index blob: built from its facts once, written, counted (`TaintIndexRebuilds`) and logged |
-| `PostgresFactStore` | the `<table>_taint` table, one row per fact, inserted in the fact's own transaction | the facts with no node (an anti-join, empty once current), then the scope's nodes | stored facts with no node (every fact on the first read after the upgrade, or rows a bulk path wrote) recorded in one transaction, logged through `Trace` |
+| `PostgresFactStore` | the `<table>_taint` table, one row per fact, inserted in the fact's own transaction | the ancestry of what it judges (below); where that cannot be answered, the scope's nodes with, in the same statement, whether a stored fact has none (an anti-join, empty once current) | stored facts with no node (every fact on the first read after the upgrade, or rows a bulk path wrote) recorded in one transaction, logged through `Trace`, and the nodes read again |
 
 A schema provisioned without `<table>_taint` (`VerifyOnly`) and any store that
 does not offer the index are listed per check, as before. The contract pack
 holds every store that offers it to one law: **after any write, the index it
 answers equals `DisclosureTaintIndex.ofFacts` over its whole listing**,
 superseded facts included.
+
+**A check reads only the ancestry of what it judges, where the store can answer
+it.** A walk from a fact reaches the facts it was derived from and nothing else,
+so the rest of the index decides nothing. A store may offer
+`IDisclosureTaintAncestrySource` beside the index: asked for the facts a check
+judges, it answers their nodes and everything upstream of them, or `None` when it
+cannot say that the answer is complete. The gate then reads the whole index. A
+store never answers in part, because a missing producer would read as a fact
+derived from nothing, and be disclosed. `PostgresFactStore` offers it, and
+`DelegatedFactStore` offers what the store beneath it answers; `BlobFactStore`
+does not, since its index is one blob. The contract's first law is that **for any
+set of ids, the walk over the ancestry is the walk over the whole index**, and the
+gate's taint packs run over both reads. PostgreSQL finds a fact's producers by an
+index over the stored rows themselves, so a row a bulk path wrote is found like any
+other, and one without a node sends the check to the whole index, which records it. An
+ancestry longer than 10,000 rows (facts and versions) is left to the whole index too,
+since a long walk is the slower read. One difference is known. A stored fact that
+cannot be read as its own (altered outside the store so that it no longer reads or
+no longer gives its id, or still awaiting the id migration), and which has no node,
+makes the whole-index read raise. The ancestry read leaves it out unless it reaches
+it. A check that takes the whole index for another reason, such as an ancestry over
+the 10,000 rows, raises for that row as well. An altered value of a computed or
+imported fact, which its id does not cover, is believed by both reads while the
+altered text still reads as a fact. The indexes, the measurement and what a
+`VerifyOnly` deployment builds are on the
+[migration page](../migrations/1778-the-gate-reads-taint-ancestry.md).
+
+**A figure with no node is withheld.** A walk reads a figure the index has no node for as one derived from nothing, so
+under a configuration that can taint the gate does not show one: it looks for the node under the figure's id, then in what
+the caller handed it (`HeldFactRow.Derivation`: the fact, or a node for a record no fact store keeps), and withholds the
+figure under `unknown-derivation` where neither has it, or where the caller's node names a fact nobody has a node for. That
+is asked of the figure judged and not of what it was derived from: a stored figure whose evidence names a fact with no
+node is judged as before. A record's node may name a fact by its bare id: it names one where the store holds that fact, and
+is otherwise a digest of something else, which inherits nothing. A store that answers reads with figures it holds no fact
+for offers `IDisclosureTaintFigureSource`, and the gate asks it in place of the two reads above. `DelegatedFactStore` does:
+[a cell is judged as the fact it would be](fact-tables.md#a-cell-is-judged-as-the-fact-it-would-be).
 
 ### The gate judges facts the caller already holds (Phase 1125)
 
@@ -1860,9 +1987,12 @@ facets, the same `FactDisclosureDenied` / `Declassified` / `Accessed` rows —
 with each id resolved from the held facts instead of the store. An id with no
 held fact is denied `unknown-fact`, exactly as the id form denies an id the
 scope does not hold, so a door whose read found nothing hands the id with
-nothing beside it. Under a taint configuration the scope's taint index is
+nothing beside it. Under a taint configuration the taint index is
 read as the id form reads it; the held form saves the per-id reads and
-nothing else.
+nothing else. The row form (`IHeldFactRowDisclosureGate`) takes a `HeldFactRow`
+instead of a fact; build one with `HeldFactRow.ofFact`, `ofSurfaceRow` or
+`ofContributor`, which say how a gate that walks taint finds what the figure was
+derived from.
 
 **In-process only.** A remoting, peer or webhook path never takes it: there
 the facts would come from outside the store, and the id form is the only

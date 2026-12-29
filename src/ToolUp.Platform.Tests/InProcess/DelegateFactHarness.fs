@@ -14,6 +14,7 @@ open ToolUp.Platform.VectorKnowledgeTypes
 open Fuaran.Facts
 open ToolUp.Facts
 open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
+open ToolUp.Platform.Tests.Contracts.IHeldFactRowDisclosureGateContract
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Infra.Metrics
 open ToolUp.Platform.Config
@@ -79,13 +80,35 @@ let skuTable (history: FactTableHistoryMode) : FactTableDefinition = {
     Requirement = FactTableRequirement.Optional
 }
 
-let tablesFor (history: FactTableHistoryMode) (destination: string) : IFactTableRegistry =
+/// `skuTable` with the revenue column under a classification of its own.
+let skuTableUnder (revenue: FactTableDisclosure) (history: FactTableHistoryMode) : FactTableDefinition =
+    let table = skuTable history
+
+    {
+        table with
+            Columns =
+                table.Columns
+                |> List.map (fun column ->
+                    if column.Metric = "revenue" then
+                        {
+                            column with
+                                Disclosure = Some revenue
+                        }
+                    else
+                        column)
+    }
+
+/// The registry declaring `table` alone, bound to `destination`.
+let tablesOf (table: FactTableDefinition) (destination: string) : IFactTableRegistry =
     FactTableRegistry.build [
         {
             FactTableRegistration.Module = "sales"
-            Definition = skuTable history
+            Definition = table
         }
-    ] [ BindFactTable("sku-sales", destination) ]
+    ] [ BindFactTable(table.Id, destination) ]
+
+let tablesFor (history: FactTableHistoryMode) (destination: string) : IFactTableRegistry =
+    tablesOf (skuTable history) destination
 
 let september: TemporalExtent =
     period
@@ -125,7 +148,8 @@ type World = {
     Scope: ResolvedScope
 }
 
-let plainWorldOver (storage: IBlobStorage) (history: FactTableHistoryMode) : World =
+/// `table`'s facts written by the default writer.
+let plainWorldOf (storage: IBlobStorage) (table: FactTableDefinition) : World =
     let clock = tickingClock ()
     let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
 
@@ -138,7 +162,7 @@ let plainWorldOver (storage: IBlobStorage) (history: FactTableHistoryMode) : Wor
                 store
                 storage
                 events
-                (tablesFor history DefaultFactTableWriter.Destination)
+                (tablesOf table DefaultFactTableWriter.Destination)
                 (Some registry)
                 clock
         Store = store
@@ -148,6 +172,9 @@ let plainWorldOver (storage: IBlobStorage) (history: FactTableHistoryMode) : Wor
         Storage = storage
         Scope = TestScope.resolved (newScope ())
     }
+
+let plainWorldOver (storage: IBlobStorage) (history: FactTableHistoryMode) : World =
+    plainWorldOf storage (skuTable history)
 
 let plainWorld (history: FactTableHistoryMode) : World =
     plainWorldOver (InMemoryBlobStorage() :> IBlobStorage) history
@@ -195,10 +222,13 @@ let delegatedWorldWith (history: FactTableHistoryMode) (refresh: bool) : World =
 
 let delegatedWorld (history: FactTableHistoryMode) = delegatedWorldWith history true
 
-/// Open, stage (in batches) and commit.
-let commit (w: World) (rows: FactTableRow list) : string * FactTableCommit =
+/// Open under `options`, stage (in batches) and commit.
+let commitUnder (options: FactTableRunOptions) (w: World) (rows: FactTableRow list) : string * FactTableCommit =
     let opened =
-        match w.Writer.OpenRun(w.Scope, "sku-sales") |> Async.RunSynchronously with
+        match
+            w.Writer.OpenRun(w.Scope, "sku-sales", options = options)
+            |> Async.RunSynchronously
+        with
         | Ok r -> r
         | Error e -> failtestf "open: %s" (FactTableWriteError.describe e)
 
@@ -210,6 +240,10 @@ let commit (w: World) (rows: FactTableRow list) : string * FactTableCommit =
     match w.Writer.Commit(w.Scope, opened.RunId) |> Async.RunSynchronously with
     | Ok c -> opened.RunId, c
     | Error e -> failtestf "commit: %s" (FactTableWriteError.describe e)
+
+/// Open, stage (in batches) and commit.
+let commit (w: World) (rows: FactTableRow list) : string * FactTableCommit =
+    commitUnder FactTableRunOptions.none w rows
 
 let top (w: World) (k: int) (configure: PopulationQuery -> PopulationQuery) : PopulationResult =
     let q =
@@ -244,6 +278,65 @@ let held (w: World) (metricId: string) : Fact list =
     |> Async.RunSynchronously
     |> List.filter (fun f -> f.Subject.Path.Length = 2)
 
+/// The revenue heads of the whole table, as a read of one branch asks for them.
+let revenueBranch: FactQuery = {
+    FactQuery.all with
+        Metric = Some(MetricRef "revenue")
+        SubjectBranch =
+            Some {
+                Hierarchy = "products"
+                PathPrefix = None
+                Level = None
+            }
+}
+
+/// The rows a door hands the gate for `revenueBranch`: the store's own rows of
+/// a delegated table, and those of its facts from a plain store.
+let revenueRows (w: World) : HeldFactRow list =
+    match w.Delegated with
+    | Some store ->
+        match
+            (store :> IFactSeriesRowRead).QuerySeriesRows(w.Scope, revenueBranch)
+            |> Async.RunSynchronously
+        with
+        | Some rows -> rows |> List.choose (HeldFactRow.ofSurfaceRow "revenue")
+        | None -> failtest "the delegated store answers a series as rows"
+    | None ->
+        w.Store.Query(w.Scope, revenueBranch)
+        |> TestScope.ok
+        |> Async.RunSynchronously
+        |> List.map HeldFactRow.ofFact
+
+/// `world`, over a table whose revenue column is classified as asked, as the
+/// held-row contract's figure laws read it.
+let figureHarness (world: FactTableDefinition -> World) (own: Disclosure) : FigureGateHarness =
+    let revenue =
+        match own with
+        | Disclosure.Surfaceable -> FactTableDisclosure.Surfaceable
+        | Disclosure.Internal -> FactTableDisclosure.Internal
+        | Disclosure.Restricted policy -> FactTableDisclosure.Restricted policy
+
+    let w = world (skuTableUnder revenue FactTableHistoryMode.AppendByRun)
+
+    {
+        Store = w.Inner
+        Events = w.Events
+        Scope = w.Scope
+        Rows = fun config -> FactDisclosureGate(w.Store, w.Events, taint = config) :> IHeldFactRowDisclosureGate
+        Write =
+            fun inputs ->
+                commitUnder
+                    {
+                        FactTableRunOptions.none with
+                            Inputs = inputs
+                    }
+                    w
+                    [ row "acme" "a1" 10m; row "acme" "a2" 20m; row "zeta" "z1" 30m ]
+                |> ignore
+
+                revenueRows w |> List.sortBy _.FactId
+    }
+
 let valueOf (f: Fact) =
     match f.Value with
     | Scalar d -> DecimalText.toDecimal d
@@ -260,17 +353,17 @@ let enabledApp () = {
         }
 }
 
-/// The delegated decorator over `inner`, in `scopeId`, writing its tables to
-/// `storage`.
-let delegatedOver
+/// The delegated decorator of `table` over `inner`, in `scopeId`, writing its
+/// rows to `storage`.
+let delegatedOf
+    (table: FactTableDefinition)
     (inner: IFactStore)
     (storage: IBlobStorage)
     (events: IEventStore)
     (clock: unit -> DateTime)
-    (history: FactTableHistoryMode)
     (scopeId: string)
     : World =
-    let tables = tablesFor history DelegateFact.Destination
+    let tables = tablesOf table DelegateFact.Destination
 
     let delegates =
         match DelegateFacts.resolve tables (Some registry) [ "sku-sales" ] with
@@ -300,6 +393,18 @@ let delegatedOver
         Storage = storage
         Scope = TestScope.resolved scopeId
     }
+
+/// The delegated decorator over `inner`, in `scopeId`, writing its tables to
+/// `storage`.
+let delegatedOver
+    (inner: IFactStore)
+    (storage: IBlobStorage)
+    (events: IEventStore)
+    (clock: unit -> DateTime)
+    (history: FactTableHistoryMode)
+    (scopeId: string)
+    : World =
+    delegatedOf (skuTable history) inner storage events clock scopeId
 
 let visitsDraft (store: string) (value: decimal) : FactDraft = {
     Subject = {

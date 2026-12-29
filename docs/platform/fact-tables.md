@@ -1073,7 +1073,8 @@ daily periods, one chunk and three reads of the writing run's minting (its prove
 imported run keeps, and its record) a period, `4N + 2 + k` operations, and every subject's rows of every
 period. A chunk and a run record are written once, by the commit that delivered them, so the only way to
 read a range in fewer blobs is a copy made after the commit, and a copy made by a commit would raise the
-commit's cost. The copy is made by a maintenance call instead:
+commit's cost. The copy is made by a maintenance call instead, and the composition declares when it is made
+([below](#who-makes-the-call)):
 
 `DelegatedFactStore.Compact scope` (the decorator a composition registers, resolved from the host's
 services) copies each current range of each delegated table of the scope into **blocks**, under
@@ -1116,8 +1117,7 @@ histories, of any tables and scopes. A block heavier than the whole bound is rea
 held, and evicts nothing. A read of one subject's five years, warm, went from re-decoding all 29 blocks
 (about 100 ms) to decoding none (about 45 ms), in memory. There is no setting.
 
-**When it runs, and what it leaves.** A host calls it after a load, or on a schedule; nothing composes it
-by default, and a table it never passed over reads as it always did. A call that stops part-way leaves
+**What it leaves.** A table the call never passed over reads as it always did. A call that stops part-way leaves
 some ranges without blocks, and those ranges read as before; the next call writes the rest. The call
 removes a block whose range has since been rewritten by a commit at or before the head it read, and
 leaves a block written by a call that read a later head. The orphan sweep at a run's end walks staged
@@ -1130,6 +1130,53 @@ indexes it (above), and the call after that copies it. No migration step.
 **Integrity.** A block repeats its range, generation, range digest and bucket, and one that does not match
 the root's reference is read as absent. The call checks each period's rows against the row count its
 index records before it copies a range, and skips a range that does not match.
+
+#### Who makes the call
+
+`FactsComposeOptions.DelegateCompaction` says when a composition's delegated tables are compacted, and the fact tier
+makes the call through the job scheduler:
+
+| Declaration | When the call is made |
+|---|---|
+| `DelegateCompactionSchedule.AfterCommit` | After a delegated table commits, for the commit's scope. |
+| `DelegateCompactionSchedule.OnCadence(cadence, principals)` | On a cron trigger, for the scope each declared principal resolves to. |
+| `DelegateCompactionSchedule.NotScheduled reason` | Never by the composition: the host calls `Compact` itself, or reads no series. |
+| nothing (the default) | Never, and the startup check `fact-delegate-compaction` warns, naming the tables. |
+
+```fsharp skip=fragment
+FactsCompose.withOptions {
+    FactsComposeOptions.defaults with
+        EnableStore = true
+        DelegateFacts = [ "sku-sales" ]
+        DelegateCompaction = Some DelegateCompactionSchedule.AfterCommit
+}
+```
+
+**After a commit.** The commit lands first. A compaction of its scope is then asked for: when the delivery or the
+request in progress completes, or at once outside both. At most one run is pending for a scope. The ask leaves a
+request (`_delegate-tables/compaction/requested.json`), further commits ask for nothing while it is there, and the run
+deletes it before it reads a table, so a commit that found it in place is in what the run copies and a commit after it
+asks again. A request older than an hour is taken as lost and asked for again. An ask costs the scope one read when a
+run is pending; otherwise one read, one write and what the scheduler stores to fire a job. None of it is part of the
+commit, whose result is the writer's own: a scheduler that refuses is logged at Warning. Under daily deliveries a cold
+364-day series read stays at 9 storage operations, against 1,479 for the same table never compacted.
+
+**On a cadence.** A run with nothing new to copy writes nothing. It costs at most three storage operations a table: the
+head, the period index root and one listing.
+
+**When a run fails.** A range it could not copy fails the job's attempt, naming the table, the range and the reason. The
+scheduler retries it under its default policy, and a retry copies only what is missing. The commit that asked is
+unaffected, and the range reads as before. A run that copied, removed or skipped anything writes one
+`DelegateTablesCompacted` event (source module `_facts`) with its `DelegateCompactionReport`.
+
+**Once, by hand.** The task is composed wherever delegated tables are:
+
+```text
+toolup facts migrate --compact-delegate-tables --all-scopes --dry-run   # list the ranges, write nothing
+toolup facts migrate --compact-delegate-tables --all-scopes             # copy them
+```
+
+The migration page is [`docs/migrations/1780-delegated-tables-compacted-on-a-schedule.md`](../migrations/1780-delegated-tables-compacted-on-a-schedule.md).
 
 ### The browse reads a delegated table as rows
 
@@ -1184,6 +1231,43 @@ cell's content address, which the contributor carries for the gate. See
 [the bucketed row read](../migrations/1649-bucketed-row-read.md#phase-1650--a-delegated-table-summed-in-one-pass)
 for the measurement.
 
+### A cell is judged as the fact it would be
+
+A cell nothing has quoted is no stored fact, and the disclosure gate judges it as the fact a quote of it
+would mint. Under a policy that walks taint that means what its run was derived from: the cell inherits
+the restrictions of the inputs its run declared (`FactTableRunOptions.withInputs`), and a contributing
+party has an access row for each of its figures shown. The same holds for a quote of a past run, which the
+store reconstructs and records beside its log.
+
+- **Where the derivation comes from.** The gate hands the figures it judges to the store
+  (`IDisclosureTaintFigureSource`), each saying where it was read (`HeldFactRow.Derivation`). The store
+  reads those rows of its table again, once per table whatever the number of metrics, and answers with
+  each cell's evidence. Nothing is stored for a cell, and a policy that does not walk taint causes no read.
+- **A cell is not derived from its own run's records.** A commit leaves one record per delegated column,
+  and each cell of the run names what the record produced. That edge is not followed from a cell, so a
+  column's policy is judged once, as the cell's own. A figure derived from the run as a whole inherits
+  from the records as before.
+- **A cell keeps the class it was committed under.** It is judged under the class in its column's record
+  and under the class declared now. Lowering a column's class does not release what was committed under
+  the older one; deliver the period again to release it. A cell asked for by its id is also held to the
+  class it was quoted under. Under a policy that does not walk taint only the class declared now is read.
+- **A cell committed under an older schema version holds both versions**, its record's and the one declared
+  now. A routine limited to either (`DeclassificationRoutine.Versions`) clears nothing at it.
+- **A row a later commit replaced is judged by its stored fact**, where it was quoted while it was current:
+  under the class that fact is stored with, exactly as its id is. That covers a commit between the read and
+  the check.
+- **A cell whose derivation cannot be found is withheld**, under `unknown-derivation`: a later commit
+  replaced the row and it was not quoted while it was current, its column's record is missing, or its run names a fact
+  (`fact:<id>`) no store holds a node for. A run record that cannot be read fails the check.
+- **A fact the default writer stored before its table was delegated is no cell.** It is judged as it is
+  stored. The default writer's record of the run (`_fact-tables/runs/`) is what says so, so keep those
+  records when a table is delegated.
+- **A figure derived from a cell is not covered.** A stored figure whose evidence names a cell that has no
+  node, one nothing has quoted or a quote of a past run, inherits nothing from that cell. Quote a current
+  cell before deriving a figure from it.
+
+See [the migration page](../migrations/1779-delegated-cells-have-taint-nodes.md).
+
 ## Reading a deployment's storage transactions
 
 A deployment that loads a table a day at a time pays for each day in blob storage transactions. Read a
@@ -1217,6 +1301,8 @@ with the history, read which area of blob names climbs (an area is the leading f
   run, listed by nothing.
 - `_delegate-tables/blocks` is written by the [maintenance call](#blocks-a-series-read-of-a-delegated-table)
   alone, never by a commit; a commit's count there is zero.
+- `_delegate-tables/compaction` is the request that bounds a scope to one pending compaction, under
+  [`AfterCommit`](#who-makes-the-call) alone: one blob a scope, there only while a run is pending.
 - `_facts` and `_factindex` are the blob fact store. Under the default writer it lists both whole on
   each commit, so the names a listing returns grow with every fact the scope holds, and the fact
   surface it rewrites (`_factsurface`) grows with the metric's history.

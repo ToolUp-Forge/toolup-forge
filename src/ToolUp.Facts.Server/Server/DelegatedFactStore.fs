@@ -497,29 +497,32 @@ module DelegateMint =
                 { removal with Method = fact.Method }
         |> stamp minting
 
+    /// The record a commit under `token` leaves for a delegate. What was
+    /// computed from the run as a whole names the token and is derived from the
+    /// record; a cell of the run names it too and is not.
+    let private recordOf (delegateFact: DelegateFact) (token: string) (trigger: string option) : FactDraft = {
+        Subject = {
+            Hierarchy = delegateFact.Query.Hierarchy
+            Path = []
+        }
+        Metric = delegateFact.Metric
+        Value = Series(HostKey token, None)
+        Period = RecordPeriod
+        Method = delegateFact.Method
+        Evidence = {
+            ResultRef = Some token
+            InputHashes = [ token ]
+            TriggerRef = trigger
+        }
+        Confidence = None
+        Disclosure = delegateFact.Disclosure
+    }
+
     /// The delegate's record: one fact per delegate, at the hierarchy root,
     /// whose value points at the run (`Series` of the watermark token). A
     /// refresh re-asserts it, and it supersedes the last one.
     let recordDraft (delegateFact: DelegateFact) (run: DelegateRun) : FactDraft =
-        let token = DelegateFact.token run.Watermark
-
-        {
-            Subject = {
-                Hierarchy = delegateFact.Query.Hierarchy
-                Path = []
-            }
-            Metric = delegateFact.Metric
-            Value = Series(HostKey token, None)
-            Period = RecordPeriod
-            Method = delegateFact.Method
-            Evidence = {
-                ResultRef = Some token
-                InputHashes = [ token ]
-                TriggerRef = Some(triggerRef run.TableId run.RunId)
-            }
-            Confidence = None
-            Disclosure = delegateFact.Disclosure
-        }
+        recordOf delegateFact (DelegateFact.token run.Watermark) (Some(triggerRef run.TableId run.RunId))
 
     /// A draft as the fact it would be, recorded at `asOf` — how a quote
     /// from a run that is no longer current is reconstructed. The write
@@ -536,6 +539,19 @@ module DelegateMint =
             draft.Period
             draft.Method
             (Fact.effectiveInputHashes draft.Method draft.Evidence draft.Value)
+
+    /// The id of the record a commit under `token` left for a delegate, whose
+    /// table's operation was then at `version`.
+    let internal recordId (delegateFact: DelegateFact) (version: string) (token: string) : string =
+        let record = recordOf delegateFact token None
+
+        idOf {
+            record with
+                Method =
+                    match record.Method with
+                    | Computed(operation, _, source) -> Computed(operation, version, source)
+                    | method -> method
+        }
 
     /// A row of the current table as a head: the row
     /// (`FactSurfaceRow.ofFact`) of the fact a quote of it mints, at its
@@ -2422,6 +2438,10 @@ module internal DelegateBuckets =
 /// answers is summed in one pass over the rows the read keeps, each bucket
 /// carrying every cell summed into it as a contributor, and declined wherever
 /// the sum could differ from summing the row read's heads.
+///
+/// **The bucketed read by classification** (`IFactBucketClassRead`) is the
+/// inner store's own where no metric it names is delegated, and is declined
+/// where one is, or where the inner store offers none.
 type DelegatedFactStore
     internal
     (
@@ -2628,6 +2648,25 @@ type DelegatedFactStore
         }
 
         return! go rows []
+    }
+
+    // Rows as the facts a quote of them answers with, and nothing written: the
+    // fact the inner store holds under a row's id, whose classification is its
+    // own, else the one a quote would record.
+    let unquoted (scope: ResolvedScope) (d: DelegateFact) (rows: DelegateMintedRow list) = async {
+        let! facts =
+            rows
+            |> List.map (fun minted -> async {
+                let draft = DelegateMint.draft minted.Minting d minted.Run (MintedRow minted.Row)
+                let! held = innerGet scope (DelegateMint.idOf draft)
+
+                return
+                    held
+                    |> Option.defaultWith (fun () -> DelegateMint.reconstruct draft minted.Run.Watermark.CommittedAt)
+            })
+            |> Async.Sequential
+
+        return Ok(List.ofArray facts)
     }
 
     // The quoted heads of one subject, in the periods the read was over,
@@ -3048,6 +3087,12 @@ type DelegatedFactStore
         | Some(Additive _) -> true
         | _ -> false
 
+    // Whether a grouped read of `metrics` may be answered at all: its grain is
+    // offered, and it sums no metric the registry does not declare additive.
+    let groups (grouping: FactBucketGrouping) (metrics: MetricRef list) : bool =
+        List.contains grouping.Grain FactPeriodGrain.all
+        && (not (FactBucketGrouping.sums grouping) || List.forall declaredAdditive metrics)
+
     // The inner store's buckets of `metrics`, where it offers the read.
     let innerBucketRows
         (scope: ResolvedScope)
@@ -3077,13 +3122,35 @@ type DelegatedFactStore
         (metrics: MetricRef list)
         (grouping: FactBucketGrouping)
         : Async<(MetricRef * FactBucketRow list) list option> =
-        if
-            not (List.contains grouping.Grain FactPeriodGrain.all)
-            || (FactBucketGrouping.sums grouping && not (List.forall declaredAdditive metrics))
-        then
-            async.Return None
-        else
+        if groups grouping metrics then
             routed scope query metrics (DelegateBuckets.sum grouping) (innerBucketRows scope query grouping)
+        else
+            async.Return None
+
+    /// The inner store's groups and classifications of `metrics`, where it
+    /// offers the read and no metric named is a delegate's. The inner store
+    /// holds only what was quoted of a delegated table, so its classes would
+    /// leave the table's own rows unjudged: a call naming a delegated metric,
+    /// alone or beside others, is declined whatever it asks of it, and the
+    /// caller reads rows. A metric with no delegate is one `bucketRows` routes
+    /// to the inner store under every query.
+    let bucketClasses
+        (scope: ResolvedScope)
+        (query: FactQuery)
+        (metrics: MetricRef list)
+        (grouping: FactBucketGrouping)
+        : Async<FactBucketClassGroup list option> =
+        async {
+            match inner with
+            | :? IFactBucketClassRead as classes when
+                groups grouping metrics && List.forall (delegateOf >> Option.isNone) metrics
+                ->
+                match! classes.QueryBucketClasses(scope, query, metrics, grouping) with
+                | Some answered when answered |> List.map (fun (g: FactBucketClassGroup) -> g.Metric) = metrics ->
+                    return Some answered
+                | _ -> return None
+            | _ -> return None
+        }
 
     let seriesRows (scope: ResolvedScope) (query: FactQuery) : Async<FactSurfaceRow list option> = async {
         match query.Metric with
@@ -3109,12 +3176,14 @@ type DelegatedFactStore
             return None
     }
 
-    /// A population read the delegate's table answers.
+    /// A population read the delegate's table answers, its ranked rows made
+    /// facts by `factsOf`, which is told whether they are the current table's.
     let populationFromTable
         (scope: ResolvedScope)
         (d: DelegateFact)
         (imported: string option)
         (q: PopulationQuery)
+        (factsOf: bool -> DelegateMintedRow list -> Async<Result<Fact list, string>>)
         : Async<Result<PopulationResult, string>> =
         async {
             let declared =
@@ -3222,12 +3291,7 @@ type DelegatedFactStore
 
                             match! read scope d state pushed at |> orFault d with
                             | DelegateTableAnswer.Ranked(rows, stats, truncated) ->
-                                let! facts =
-                                    (if isCurrent then
-                                         mint scope d rows
-                                     else
-                                         quoteHistorical scope d rows)
-                                    |> orFault d
+                                let! facts = factsOf isCurrent rows |> orFault d
 
                                 return
                                     Ok {
@@ -3243,8 +3307,373 @@ type DelegatedFactStore
     let population (scope: ResolvedScope) (q: PopulationQuery) : Async<Result<PopulationResult, string>> = async {
         match! populationReadFrom scope q with
         | ReadFrom.Inner -> return! innerPopulation scope q
-        | ReadFrom.DelegateTable(d, imported) -> return! populationFromTable scope d imported q
+        | ReadFrom.DelegateTable(d, imported) ->
+            return!
+                populationFromTable scope d imported q (fun isCurrent rows ->
+                    if isCurrent then
+                        mint scope d rows
+                    else
+                        quoteHistorical scope d rows)
     }
+
+    // `population`, read to be judged: no row of a delegated table is quoted,
+    // and the judgement resolves each as a quote of it would have been, a
+    // member of a past run among them: its quote is recorded beside the log and
+    // is no node of the disclosure-taint index, and it was derived from its
+    // run's inputs all the same.
+    let populationToJudge
+        (scope: ResolvedScope)
+        (q: PopulationQuery)
+        : Async<Result<PopulationToJudge, FactStoreError>> =
+        async {
+            match! populationReadFrom scope q with
+            | ReadFrom.Inner -> return! FactPopulationCheckRead.over inner scope q
+            | ReadFrom.DelegateTable(d, imported) ->
+                let! answered = populationFromTable scope d imported q (fun _ rows -> unquoted scope d rows)
+
+                return
+                    match answered with
+                    | Error refusal -> Error(FactStoreError.Refused refusal)
+                    | Ok result ->
+                        let members = {
+                            ScopeId = scope.ScopeId
+                            Facts = result.Ranked |> List.map (fun fact -> fact.FactId, fact) |> Map.ofList
+                            Nodes = DisclosureTaintIndex.deltaOfFacts result.Ranked
+                        }
+
+                        Ok {
+                            Result = result
+                            Judging = PopulationUnderJudgement.during members
+                        }
+        }
+
+    // The disclosure-taint index is the inner store's. Every fact a delegate
+    // mints is asserted through the inner store, and a read naming no metric
+    // (the whole-scope listing the index is rebuilt from) is never delegated,
+    // so the index rebuilt from this store is exactly the inner store's. An
+    // inner store that keeps no index is listed, as the gate would list this
+    // one.
+    let innerIndex (scope: ResolvedScope) : Async<DisclosureTaintIndex> = async {
+        match inner with
+        | :? IDisclosureTaintIndexSource as source -> return! source.ReadTaintIndex scope
+        | _ ->
+            let! all =
+                innerQuery scope {
+                    FactQuery.all with
+                        IncludeSuperseded = true
+                }
+
+            return DisclosureTaintIndex.ofFacts all
+    }
+
+    // The delegate and the run token of a fact that is a cell of a delegated
+    // table: the delegate's metric, at one of its subjects, and stamped as the
+    // output of a run of its table. The run's declared inputs are in the fact's
+    // evidence, whichever writer wrote it and whether or not it is stored.
+    let cellOf (fact: Fact) : (DelegateFact * string) option =
+        match delegateOf fact.Metric, fact.Evidence.ResultRef with
+        | Some d, Some token when
+            DelegateFact.covers d fact.Subject
+            && DelegateFact.isRunToken d.TableId token
+            && List.contains token fact.Evidence.InputHashes
+            ->
+            Some(d, token)
+        | _ -> None
+
+    // The default writer's record of a run, in its own layout.
+    let defaultRunName (runId: string) =
+        sprintf "_fact-tables/runs/%s.json" runId
+
+    // Whether the default writer wrote `fact`, before its table was delegated.
+    // Its facts and the delegated cells carry one form of token, so it is the
+    // run that tells them apart, and the default writer holds a record of each
+    // of its own. That record is asked for, and not the absence of a delegated
+    // one: a blob store may answer a read it could not make as a missing blob,
+    // and a cell must not pass for a stored fact for that.
+    let writtenByDefault (scope: ResolvedScope) (d: DelegateFact) (fact: Fact) : Async<bool> = async {
+        let ofTable = DelegateMint.triggerRef d.TableId ""
+
+        match fact.Evidence.TriggerRef with
+        | Some trigger when trigger.StartsWith(ofTable, StringComparison.Ordinal) ->
+            let runId = trigger.Substring ofTable.Length
+
+            let! run =
+                async {
+                    let! read = FactTableRunRecordIo.tryGet tables.Storage scope.ScopeId (defaultRunName runId)
+                    return read |> Result.mapError FactTableWriteError.describe
+                }
+                |> orFault d
+
+            return run |> Option.exists (fun run -> run.TableId = d.TableId && run.RunId = runId)
+        | _ -> return false
+    }
+
+    // The cells of the current tables among `figures`, each as the fact a quote
+    // of it mints and none of them minted: the rows each table holds where its
+    // figures were read, kept by id.
+    let cellsAt (scope: ResolvedScope) (figures: (string * DelegateFact * FigurePlace) list) : Async<Fact list> = async {
+        let! found =
+            figures
+            |> List.groupBy (fun (_, d, _) -> d.TableId, d.Query.Hierarchy, d.Query.Level)
+            |> List.map (fun (_, figures) -> async {
+                let places = figures |> List.map (fun (_, _, place) -> place)
+                let _, table, _ = List.head figures
+
+                let rec shared (a: string list) (b: string list) =
+                    match a, b with
+                    | x :: a, y :: b when x = y -> x :: shared a b
+                    | _ -> []
+
+                let query = {
+                    FactQuery.all with
+                        SubjectBranch =
+                            Some {
+                                Hierarchy = table.Query.Hierarchy
+                                PathPrefix = Some(places |> List.map _.Subject.Path |> List.reduce shared)
+                                Level = None
+                            }
+                        PeriodOverlaps =
+                            Some {
+                                From = places |> List.map _.PeriodFrom |> List.min |> Instant.ofDateTime
+                                To = places |> List.map _.PeriodTo |> List.max |> Instant.ofDateTime
+                                Label = None
+                            }
+                }
+
+                let! kept = branchKept scope query table
+                let kept = Option.defaultValue [||] kept
+
+                return
+                    figures
+                    |> List.groupBy (fun (_, d, _) -> d.Metric)
+                    |> List.collect (fun (_, figures) ->
+                        let _, d, _ = List.head figures
+                        let wanted = figures |> List.map (fun (factId, _, _) -> factId) |> Set.ofList
+
+                        kept
+                        |> Array.choose (DelegateTableStore.Cell d)
+                        |> Array.choose (fun minted ->
+                            let draft = DelegateMint.draft minted.Minting d minted.Run (MintedRow minted.Row)
+
+                            if wanted.Contains(DelegateMint.idOf draft) then
+                                Some(DelegateMint.reconstruct draft minted.Run.Watermark.CommittedAt)
+                            else
+                                None)
+                        |> List.ofArray)
+            })
+            |> Async.Sequential
+
+        return List.concat found
+    }
+
+    // A stored fact settled as the store holds it, whatever class its caller
+    // read it with.
+    let asStored (index: DisclosureTaintIndex) (fact: Fact) : SettledFigure = {
+        Node = DisclosureTaintIndex.tryNode fact.FactId index
+        Classes = [ fact.Disclosure ]
+    }
+
+    // Each cell settled as the walk reads the fact the default writer stored
+    // when its run was committed, over what `index` records.
+    //
+    // The records a commit leaves produce its run's token, which its cells
+    // name; a cell is what the run wrote beside them and not derived from them,
+    // so that edge is taken out of a cell's node, held or not, and no other is:
+    // whatever else produced the token stays upstream of the cell, named
+    // outright.
+    //
+    // The class a row was committed under is in the record of its own column
+    // and nowhere else. A cell is held under it, under the class declared now
+    // and under the held node's, and a record under a policy the declaration no
+    // longer names stays upstream of the cell. Without the record the class is
+    // not known, and neither is the cell's node: unless the default writer wrote
+    // the fact, which is then judged as it is stored.
+    //
+    // The version is the record's too: a cell is minted at the version declared
+    // now, and one committed at another holds both, so a routine limited to
+    // either clears nothing at it.
+    let settled
+        (scope: ResolvedScope)
+        (cells: (Fact * DelegateFact * string) list)
+        (index: DisclosureTaintIndex)
+        : Async<Map<string, SettledFigure>> =
+        async {
+            let tokens = cells |> List.map (fun (_, _, token) -> token) |> Set.ofList
+
+            let producers =
+                DisclosureTaintIndex.toEntries index
+                |> List.collect (fun (factId, node) ->
+                    node.Produces
+                    |> List.filter tokens.Contains
+                    |> List.map (fun token -> token, (factId, node)))
+                |> List.groupBy fst
+                |> List.map (fun (token, produced) -> token, List.map snd produced)
+                |> Map.ofList
+
+            // A record's address covers the version of the operation it was
+            // written at. A node stored before nodes recorded versions names
+            // none, and is matched at the version declared now.
+            let isRecordOf (d: DelegateFact) (token: string) (factId: string, node: DisclosureTaintNode) =
+                node.Inputs = [ token ]
+                && node.Produces = [ token ]
+                && (match node.Versions, d.Method with
+                    | [], Computed(_, version, _) -> [ version ]
+                    | versions, _ -> versions)
+                   |> List.exists (fun version -> DelegateMint.recordId d version token = factId)
+
+            // What produced each run's token, each with the column of the table
+            // it is the record of, if it is one.
+            let producersOf =
+                cells
+                |> List.map (fun (_, d, token) -> d.TableId, token)
+                |> List.distinct
+                |> List.map (fun (table, token) ->
+                    let columns = delegates |> List.filter (fun d -> d.TableId = table)
+
+                    (table, token),
+                    producers.TryFind token
+                    |> Option.defaultValue []
+                    |> List.map (fun entry ->
+                        entry,
+                        columns
+                        |> List.tryFind (fun d -> isRecordOf d token entry)
+                        |> Option.map _.Metric))
+                |> Map.ofList
+
+            let recordsOf (d: DelegateFact) (token: string) =
+                producersOf[d.TableId, token]
+                |> List.filter (fun (_, column) -> column = Some d.Metric)
+                |> List.map fst
+
+            // A node says which policy classifies its fact, and not whether one
+            // with none is `Internal`: that record is read.
+            let! ``internal`` =
+                cells
+                |> List.map (fun (_, d, token) -> d.Metric, (d, token))
+                |> List.distinctBy (fun (metric, (_, token)) -> metric, token)
+                |> List.collect (fun (_, (d, token)) -> recordsOf d token)
+                |> List.filter (fun (_, node) -> List.isEmpty node.Policies)
+                |> List.map (fun (recordId, _) -> async {
+                    let! record = innerGet scope recordId
+
+                    return
+                        match record with
+                        | Some { Disclosure = Surfaceable } -> None
+                        | _ -> Some recordId
+                })
+                |> Async.Sequential
+
+            let ``internal`` = ``internal`` |> Array.choose id |> Set.ofArray
+
+            let settle (fact: Fact, d: DelegateFact, token: string) =
+                let records = recordsOf d token
+
+                let others =
+                    producersOf[d.TableId, token]
+                    |> List.filter (snd >> Option.isNone)
+                    |> List.map (fst >> fst)
+
+                let held = DisclosureTaintIndex.tryNode fact.FactId index
+                let own = DisclosureTaintNode.ofFact fact
+                let declared = DisclosureTaintNode.ofInputs d.Disclosure []
+
+                // A record under a policy the declaration no longer names.
+                let superseded =
+                    records
+                    |> List.filter (fun (_, record) ->
+                        record.Policies
+                        |> List.exists (fun policy -> not (List.contains policy declared.Policies)))
+                    |> List.map fst
+
+                let upstream = others @ superseded |> List.map FactInput.ofFactId
+
+                let unstamped (node: DisclosureTaintNode) = {
+                    node with
+                        Inputs =
+                            node.Inputs
+                            |> List.collect (fun input -> if input = token then upstream else [ input ])
+                }
+
+                let node =
+                    match held with
+                    | Some held ->
+                        // The operation and version a routine is matched to are
+                        // the stored node's and not the minted cell's, so a node
+                        // that records no version is not cleared at the one the
+                        // cell is minted at.
+                        {
+                            DisclosureTaintNode.join (unstamped held) (unstamped own) with
+                                Operations = held.Operations
+                                Versions = held.Versions
+                        }
+                    | None -> unstamped own
+
+                let versions =
+                    match node.Versions with
+                    | [] -> []
+                    | versions -> versions @ (records |> List.collect (snd >> _.Versions)) |> List.distinct
+
+                let policies =
+                    node.Policies
+                    @ declared.Policies
+                    @ (records |> List.collect (snd >> _.Policies))
+                    |> List.distinct
+
+                let known =
+                    not (List.isEmpty records)
+                    && DisclosureTaintNode.namedInputs node |> List.forall index.Nodes.ContainsKey
+
+                fact.FactId,
+                {
+                    Node =
+                        if known then
+                            Some {
+                                node with
+                                    Policies = policies
+                                    Versions = versions
+                            }
+                        else
+                            None
+                    Classes = [
+                        d.Disclosure
+                        fact.Disclosure
+                        for policy in policies do
+                            Restricted policy
+                        if records |> List.exists (fst >> ``internal``.Contains) then
+                            Disclosure.Internal
+                    ]
+                }
+
+            // Asked only of a stored fact whose column left no record.
+            let unrecorded (fact: Fact, d: DelegateFact, token: string) =
+                index.Nodes.ContainsKey fact.FactId && List.isEmpty (recordsOf d token)
+
+            let! byDefault =
+                cells
+                |> List.filter unrecorded
+                |> List.distinctBy (fun (fact, d, _) -> d.TableId, fact.Evidence.TriggerRef)
+                |> List.map (fun (fact, d, _) -> async {
+                    let! written = writtenByDefault scope d fact
+
+                    return
+                        if written then
+                            Some(d.TableId, fact.Evidence.TriggerRef)
+                        else
+                            None
+                })
+                |> Async.Sequential
+
+            let byDefault = byDefault |> Array.choose id |> Set.ofArray
+
+            return
+                cells
+                |> List.map (fun ((fact, d, _) as cell) ->
+                    if unrecorded cell && byDefault.Contains(d.TableId, fact.Evidence.TriggerRef) then
+                        fact.FactId, asStored index fact
+                    else
+                        settle cell)
+                |> Map.ofList
+        }
 
     // The quote the delegated tables recorded under `factId` in the read's
     // scope, if any; a record that cannot be read is a fault.
@@ -3258,9 +3687,12 @@ type DelegatedFactStore
     }
 
     let get (scope: ResolvedScope) (factId: string) : Async<Fact option> = async {
-        match! innerGet scope factId with
-        | Some fact -> return Some fact
-        | None -> return! quote scope factId
+        match PopulationUnderJudgement.fact scope factId with
+        | Some judged -> return Some judged
+        | None ->
+            match! innerGet scope factId with
+            | Some fact -> return Some fact
+            | None -> return! quote scope factId
     }
 
     // The inner store's chain is the chain. An empty one is answered with a
@@ -3492,25 +3924,110 @@ type DelegatedFactStore
                     | Error e -> return Error(refusal d e)
         }
 
-    // The disclosure-taint index is the inner store's. Every fact a delegate
-    // mints is asserted through the inner store, and a read naming no metric
-    // (the whole-scope listing the index is rebuilt from) is never delegated,
-    // so the index rebuilt from this store is exactly the inner store's. An
-    // inner store that keeps no index is listed, as the gate would list this
-    // one.
     interface IDisclosureTaintIndexSource with
+        // The members of a population being judged here are nodes of it too,
+        // as they would be had the read quoted them, so a member inherits what
+        // its evidence carries whether or not anything has quoted it.
         member _.ReadTaintIndex(scope: ResolvedScope) =
-            match inner with
-            | :? IDisclosureTaintIndexSource as source -> source.ReadTaintIndex scope
-            | _ -> async {
-                let! all =
-                    innerQuery scope {
-                        FactQuery.all with
-                            IncludeSuperseded = true
-                    }
+            PopulationUnderJudgement.indexed scope (innerIndex scope)
 
-                return DisclosureTaintIndex.ofFacts all
-              }
+    // The ancestry is the inner store's for the same reasons as the index is,
+    // and is answered only where the inner store answers it.
+    interface IDisclosureTaintAncestrySource with
+        member _.ReadTaintAncestry(scope: ResolvedScope, factIds, inputs) =
+            JudgedTaintAncestry.readFrom inner scope factIds inputs
+
+    // What was derived from what, for a check. A cell of a delegated table is
+    // found with its run's inputs whether or not anything has quoted it: in the
+    // evidence of a fact the caller holds, which a quote of a past run is, or
+    // among the rows the caller read it from. A row of a run since replaced is
+    // settled from the fact that quoted it. Every other figure is the inner
+    // store's, by its id, and is walked over what that store records: a cell is
+    // settled for itself alone. A member of a population being judged is among
+    // the figures and is settled from its fact.
+    interface IDisclosureTaintFigureSource with
+        member _.ReadFigureTaint(scope: ResolvedScope, figures: JudgedFigure list) = async {
+            let held =
+                figures
+                |> List.choose (fun figure ->
+                    match figure.Derivation with
+                    | FigureDerivation.Fact fact -> Some fact
+                    | _ -> None)
+
+            let rows =
+                figures
+                |> List.choose (fun figure ->
+                    match figure.Derivation, delegateOf (MetricRef figure.Metric) with
+                    | FigureDerivation.Place place, Some d when place.Subject.Hierarchy = d.Query.Hierarchy ->
+                        Some(figure.FactId, d, place)
+                    | _ -> None)
+
+            let! placed = cellsAt scope rows
+
+            let cellsAmong (facts: Fact list) =
+                facts
+                |> List.choose (fun fact -> cellOf fact |> Option.map (fun (d, token) -> fact, d, token))
+
+            let cells = cellsAmong (held @ placed)
+
+            let inputs =
+                cells
+                |> List.collect (fun (fact, _, _) -> fact.Evidence.InputHashes)
+                |> List.distinct
+
+            let! index = async {
+                match inner with
+                | :? IDisclosureTaintAncestrySource as source ->
+                    match! source.ReadTaintAncestry(scope, figures |> List.map _.FactId, inputs) with
+                    | Some reachable -> return reachable
+                    | None -> return! innerIndex scope
+                | _ -> return! innerIndex scope
+            }
+
+            // A figure its caller read as a row and its table does not hold
+            // there: a later commit replaced it, or the table answers as one that
+            // never committed, which a blob store that could not read its head
+            // makes it do. Its row carries the class declared when it was read,
+            // and the index says nothing of `Internal`: where a fact is stored for
+            // it, that fact is what is settled; otherwise there is no node for it,
+            // and it is withheld.
+            let found = placed |> List.map _.FactId |> Set.ofList
+
+            let! elsewhere =
+                Async.Parallel(
+                    rows
+                    |> List.map (fun (factId, _, _) -> factId)
+                    |> List.filter (fun factId -> not (found.Contains factId) && index.Nodes.ContainsKey factId)
+                    |> List.map (fun factId -> async {
+                        let! fact = innerGet scope factId
+                        return factId, fact
+                    }),
+                    FactTablePeriodLayout.ReadParallelism
+                )
+
+            let stored = elsewhere |> Array.toList |> List.choose snd
+            let! cells = settled scope (cells @ cellsAmong stored) index
+
+            return {
+                Index = index
+                Settled =
+                    [
+                        for factId, fact in elsewhere do
+                            factId,
+                            fact
+                            |> Option.map (asStored index)
+                            |> Option.defaultValue { Node = None; Classes = [] }
+                        yield! Map.toList cells
+                    ]
+                    |> Map.ofList
+            }
+        }
+
+    interface IFactPopulationCheckRead with
+        member _.ReadToJudge(scope: ResolvedScope, q: PopulationQuery) = async {
+            let! answered = FactStoreResult.ofRead "population query" (populationToJudge scope q)
+            return Result.bind id answered
+        }
 
     // The browse's row reads. A metric no delegate answers is the inner
     // store's to answer as rows, where it can: the decorator never hides
@@ -3530,6 +4047,14 @@ type DelegatedFactStore
             (scope: ResolvedScope, query: FactQuery, metrics: MetricRef list, grouping: FactBucketGrouping)
             =
             declineOnFault (bucketRows scope query metrics grouping)
+
+    // The same read with one row per classification in place of the heads: the
+    // inner store's, for the metrics no delegate answers.
+    interface IFactBucketClassRead with
+        member _.QueryBucketClasses
+            (scope: ResolvedScope, query: FactQuery, metrics: MetricRef list, grouping: FactBucketGrouping)
+            =
+            declineOnFault (bucketClasses scope query metrics grouping)
 
     interface IFactStore with
         // Writes are the inner store's: a delegate never intercepts an
@@ -3712,6 +4237,9 @@ type internal DelegateSettleRefresh =
 /// not a failed commit — the table has moved, and the read path re-mints
 /// and retires on its own (a stale head is never served) — so the commit
 /// reports success and the refresh is retried by the next commit.
+///
+/// `committed` is told the scope of every commit this writer answers as
+/// landed, a repeated one included; it must not raise.
 type DelegateTableWriter
     internal
     (
@@ -3722,7 +4250,8 @@ type DelegateTableWriter
         registry: IMetricRegistry option,
         delegates: DelegateFact list,
         store: unit -> IFactStore option,
-        clock: unit -> DateTime
+        clock: unit -> DateTime,
+        committed: ResolvedScope -> Async<unit>
     ) =
 
     let storage = tables.Storage
@@ -5347,7 +5876,9 @@ type DelegateTableWriter
                     do! commits.Complete scopeId table run
 
                     match run.Status with
-                    | FactTableRunStatus.Committed c -> return Ok c
+                    | FactTableRunStatus.Committed c ->
+                        do! committed scope
+                        return Ok c
                     | _ -> return Error(FactTableWriteError.ofTransition refused)
                 | Error refused, _ -> return Error(FactTableWriteError.ofTransition refused)
                 | Ok _, None -> return Error(FactTableUndeclared run.TableId)
@@ -5355,7 +5886,12 @@ type DelegateTableWriter
                     if not (isDelegated table.Id) then
                         return passOn table.Id
                     else
-                        return! commit scope opened known table
+                        let! landed = commit scope opened known table
+
+                        if Result.isOk landed then
+                            do! committed scope
+
+                        return landed
         }
 
         member _.Abandon(scope: ResolvedScope, runId, reason) = async {
@@ -5560,6 +6096,31 @@ module DelegatedFactStore =
         : DelegatedFactStore =
         DelegatedFactStore(inner, DelegateTableStore storage, delegates, registry, clock)
 
+    /// `writer`, telling `committed` the scope of every delegated commit.
+    let internal writerSignalling
+        (committed: ResolvedScope -> Async<unit>)
+        (inner: IFactTableWriter option)
+        (storage: IBlobStorage)
+        (events: IEventStore)
+        (tables: IFactTableRegistry)
+        (registry: IMetricRegistry option)
+        (delegates: DelegateFact list)
+        (store: unit -> IFactStore option)
+        (clock: unit -> DateTime)
+        : IFactTableWriter =
+        DelegateTableWriter(
+            inner,
+            DelegateTableStore storage,
+            events,
+            tables,
+            registry,
+            delegates,
+            store,
+            clock,
+            committed
+        )
+        :> IFactTableWriter
+
     /// The writer holding delegated tables in `storage`, handing every other
     /// table to `inner`. `store` resolves the composed fact store at commit
     /// time for the refresh (`None` skips the refresh — the read path still
@@ -5574,5 +6135,4 @@ module DelegatedFactStore =
         (store: unit -> IFactStore option)
         (clock: unit -> DateTime)
         : IFactTableWriter =
-        DelegateTableWriter(inner, DelegateTableStore storage, events, tables, registry, delegates, store, clock)
-        :> IFactTableWriter
+        writerSignalling (fun _ -> async.Return()) inner storage events tables registry delegates store clock

@@ -279,6 +279,7 @@ Every call site in the SDK that schedules and then fires (Phase 998):
 | `DataSubjectRequestApiHandler` DSR export | request id | both | — |
 | `ModelFitJobHandler` batch item | batch + index | both | — |
 | `TenantLifecycleAggregator` lifecycle phase | phase + scope | both | — |
+| `DelegateCompactionJob` (a delegated table's commit) | scope (vessel) | both, unless a run is pending | `DelegateCompactionJobTests` — "commits that land while a compaction is pending": a request blob bounds the scope to one pending run, and the run deletes it before it reads |
 | `DerivativeJobs` derivative render | content hash + derivative | both | — the handler re-checks its cache, so a second run renders nothing |
 | `JsonRpcPeerHost`, `ModelExecutionPeerContract`, `DataIngestionApiHandler`, `JobSchedulerBuildOrchestrator`, `IngestionService`, `ReportingAITools` | none | — | a registration without a key never coalesces |
 

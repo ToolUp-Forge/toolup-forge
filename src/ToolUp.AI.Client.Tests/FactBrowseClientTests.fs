@@ -113,6 +113,7 @@ let private fakeApi: IFactBrowseApi = {
     QueryRows = fun _ -> noCall ()
     GetFact = fun _ -> noCall ()
     QuerySeries = fun _ -> noCall ()
+    QuerySeriesColumns = fun _ -> noCall ()
     QuerySlice = fun _ -> noCall ()
     QueryCoverage = fun _ -> noCall ()
 }
