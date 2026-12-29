@@ -396,6 +396,50 @@ let private draftOf
 let private gateTestsOver newStore =
     testList "Phase 562 FactDisclosureGate taint" [
 
+        testCaseAsync "a row of a record no fact store keeps inherits what it says it was derived from"
+        <| async {
+            let store, events = newStore ()
+            let scope = "team-" + Guid.NewGuid().ToString("N")
+
+            let source =
+                assertFact
+                    store
+                    scope
+                    (draftOf
+                        "raw"
+                        (Computed("load", "1", "p"))
+                        (Series(HostKey "dov-raw", None))
+                        (Restricted "licensed")
+                        [])
+
+            let row (derivation: FigureDerivation) : HeldFactRow = {
+                FactId = String('e', 64)
+                Metric = "modelled"
+                Disclosure = Surfaceable
+                Derivation = derivation
+            }
+
+            let node inputs =
+                FigureDerivation.Node(DisclosureTaintNode.ofInputs Surfaceable inputs)
+
+            for name, derivation, expected in
+                [
+                    "naming the restricted version", node [ "dov-raw" ], FactNotDisclosable "licensed"
+                    "naming the restricted fact",
+                    node [ FactInput.ofFactId source.FactId ],
+                    FactNotDisclosable "licensed"
+                    "naming nothing restricted", node [ "dov-other" ], FactDisclosable
+                    "saying nothing", FigureDerivation.Unknown, FactNotDisclosable DisclosureStages.UnknownDerivationRef
+                ] do
+                let held = row derivation
+
+                let! verdicts =
+                    (FactDisclosureGate(store, events, taint = taintCfg) :> IHeldFactRowDisclosureGate)
+                        .CheckHeldRows(TestScope.resolved scope, "u", FactExport, [ held.FactId ], [ held ])
+
+                Expect.equal (Map.toList verdicts) [ held.FactId, expected ] name
+        }
+
         testCaseAsync
             "a Surfaceable fact derived from a TaintPropagating input is denied at egress, naming the source policy"
         <| async {

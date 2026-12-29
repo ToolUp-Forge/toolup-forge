@@ -79,3 +79,20 @@ Code that builds the record adds the field. Prefer the constructors, which take 
 
 `Derivation = FigureDerivation.Unknown` compiles everywhere and is judged by what the store holds under the id: right for
 a stored fact, and a refusal for a delegated cell under a policy that walks taint.
+
+## What a reader sees change, under a policy that walks taint
+
+- An unquoted cell, or a past figure, whose run's inputs are restricted is withheld where it was shown.
+- A quoted cell withheld only for its own column's policy, or for another column's of the same table, is shown where that
+  policy permits, as the default writer's stored fact is.
+- A contributing party has an access row for each cell of its own shown, quoted or not.
+- A published model output (`IModelledFactStore`) inherits the restrictions of the inputs its evidence names, which the
+  walk did not reach before.
+
+## What it costs
+
+Nothing is stored, and nothing is read where the configuration cannot taint. Where it can, a check of cells reads their
+rows from the table again (the period blocks the read met, usually still cached) and asks the store beneath for the
+ancestry of the cells and of their runs' inputs. That ancestry holds the records of each run the cells came from, one per
+delegated column, so over PostgreSQL a check of cells from several thousand runs passes 10,000 rows and is answered from
+the whole index, as it is for stored facts.

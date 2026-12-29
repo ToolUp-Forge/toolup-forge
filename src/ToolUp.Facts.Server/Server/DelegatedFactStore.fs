@@ -3356,10 +3356,10 @@ type DelegatedFactStore
     // as they would be had the read quoted them, so a member inherits what its
     // evidence carries whether or not anything has quoted it.
     let wholeIndex (scope: ResolvedScope) : Async<DisclosureTaintIndex> =
-        let read =
+        let read = async {
             match inner with
-            | :? IDisclosureTaintIndexSource as source -> source.ReadTaintIndex scope
-            | _ -> async {
+            | :? IDisclosureTaintIndexSource as source -> return! source.ReadTaintIndex scope
+            | _ ->
                 let! all =
                     innerQuery scope {
                         FactQuery.all with
@@ -3367,7 +3367,7 @@ type DelegatedFactStore
                     }
 
                 return DisclosureTaintIndex.ofFacts all
-              }
+        }
 
         PopulationUnderJudgement.indexed scope read
 
