@@ -7089,6 +7089,11 @@ module private DecidedAlone =
         interface IBudgetedDisclosureGate with
             member _.ChargesBudget = (inner :?> IBudgetedDisclosureGate).ChargesBudget
 
+    /// A deployment's gate made by inheriting the platform's, with no budget
+    /// configured. What it adds of its own the platform cannot see.
+    type InheritingGate(store: IFactStore, events: IEventStore) =
+        inherit FactDisclosureGate(store, events)
+
     /// A written store that records the metrics each head read names, and
     /// answers what `inner` answers.
     type AskedStore(inner: IFactStore) =
@@ -7480,6 +7485,7 @@ let private decidedAloneTests =
                     "a decorator", silent
                     "the gate fixed at a surface", FactBrowseHandler.atSurface FactBrowse platform
                     "a gate in its held form", heldOnly platform
+                    "a gate inheriting the platform's", DecidedAlone.InheritingGate(w.Store, w.Events)
                 ] do
                 let store = DecidedAlone.AskedStore w.Store
 

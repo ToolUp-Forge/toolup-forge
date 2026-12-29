@@ -1618,7 +1618,9 @@ type FactDisclosureGate
 
     interface IBudgetedDisclosureGate with
 
-        member _.ChargesBudget = Option.isSome budgetConfig
+        // A type that inherits this one may charge what this one cannot see.
+        member this.ChargesBudget =
+            Option.isSome budgetConfig || this.GetType() <> typeof<FactDisclosureGate>
 
 module FactDisclosureGate =
 

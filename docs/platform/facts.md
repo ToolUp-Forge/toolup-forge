@@ -1008,16 +1008,20 @@ refusal.
   the union of the metrics the columns' own reads name, the gate is asked once about it, and
   the view's pipeline, cut to all the columns, is evaluated once. Where the server cannot
   show that this decides a column as its own read does, it reads the column alone, which
-  costs what `QuerySeries` costs.
+  costs what `QuerySeries` costs; where the joint read was made first and set aside, the
+  request costs that read as well.
 - **What an audit reader sees.** Each fact is judged on its own, under its own metric, policy
   and party, and the joint read writes the same denial, declassification and access rows as
   the single reads, once: a fact that several columns read in one joint read is judged and
   audited once for that read, where the single reads would write its row once each. Columns
-  read alone write what single reads write.
+  read alone write what single reads write. A view's column refused after the joint read was
+  judged, over the point cap or the result cap, is judged and audited again by its own read.
 - **What refuses the request.** Naming no column, naming one twice, naming more than
   `FactBrowseApi.MaxSeriesColumns` (10), a period grain not offered or a range off its
-  buckets, and a view in a deployment that registers none. Every other refusal is a
-  column's own, in the words of its single read, and leaves the others served.
+  buckets, a view in a deployment that registers none, and a grain coarser than the view's
+  table where the registered view reader reads through the browser slice (at the table's own
+  grain such a reader is read a column at a time). Every other refusal is a column's own, in
+  the words of its single read, and leaves the others served.
 
 The columns are read alone in these cases:
 
@@ -1026,8 +1030,8 @@ The columns are read alone in these cases:
   columns sharing a fact would spend less together than apart. The platform gate says whether
   it composes one. No other facet of it matters here: under a disclosure taint configuration,
   a contributing party, a routine with no budget, a purpose or a viewer condition the columns
-  are one read. A deployment's own gate, or a decorator over the platform's, cannot say, so
-  its columns are read alone.
+  are one read. A deployment's own gate, whether it decorates the platform's or inherits from
+  it, is taken as one that may charge, so its columns are read alone.
 - **Rows that are not every column's.** One metric has no head at a subject and period another
   has (a column added to a table later, say), or their heads carry different period labels.
   A joint read would then hold rows a column's own read does not, or head them by another
@@ -1042,6 +1046,9 @@ The columns are read alone in these cases:
 - **A walk refused.** A result is at most 25,000 cells, and several columns can pass that
   together where each is inside it. The pipeline is then walked once for each column over the
   slices already read, and a column whose walk is still refused is read alone.
+- **A view's column over the point cap.** The points are counted once the view is drawn, so a
+  column of more than the request allows (`FactBrowseApi.MaxSeriesPoints` at most) is refused
+  by its own read.
 
 The heads of a table's column over the point cap are not judged, in one read or alone.
 

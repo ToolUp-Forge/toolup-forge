@@ -36,16 +36,19 @@ The outer `Error` is a refusal of the request. Each `FactSeriesColumn` in the `O
 `Series: Result<FactSeries, string>`, which is what `QuerySeries` answers for that column alone, its
 withheld points included. The gate decides each fact as it does for the single read. A fact that several
 columns read in one joint read is judged and audited once for that read, so an audit reader sees one row
-where the single reads would have written one each.
+where the single reads would have written one each. A view's column refused after the joint read was
+judged, over the point cap or the result cap, is judged and audited again by its own read.
 
 - At most `FactBrowseApi.MaxSeriesColumns` (10) columns in a read, each named once.
 - At a coarser period grain, a column that does not add up is refused and the others are served.
 - The server reads the columns together where that is shown to answer each as its own read does, and
-  otherwise one at a time, at the cost of the single reads. It reads them alone when the disclosure gate
+  otherwise one at a time, at the cost of the single reads, and of the joint read as well where that was
+  made first and set aside. It reads them alone when the disclosure gate
   composes a declassification budget, or is not the platform's own gate; when a view's columns do not share
   the same rows and period labels; when the one read is refused before the gate, as when it passes the
   server's input ceiling; when no one plan of the view serves them all; and, for the one column concerned,
-  when a metric it reads does not add up at the grain or its result is refused.
+  when a metric it reads does not add up at the grain, or its result is refused over the point cap or the
+  result cap.
 
 `PresentationRequest.toQueries` still answers one query for each metric. If you run a presentation
 request's reads yourself, `toColumnQueries` gives them together; hand the builders one `SeriesAnswer`
