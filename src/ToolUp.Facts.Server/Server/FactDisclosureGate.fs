@@ -362,8 +362,8 @@ type IHeldFactDisclosureGate =
             Async<Map<string, FactDisclosureVerdict>>
 
 /// What the disclosure gate reads of a fact it judges: its id,
-/// its metric (for the audit row) and its classification. Every facet beyond
-/// that is decided at check level, or from the disclosure-taint index by id.
+/// its metric (for the audit row), its classification, and how what it was
+/// derived from is found. Every facet beyond that is decided at check level.
 type HeldFactRow = {
     /// The fact's content-addressed id.
     FactId: string
@@ -371,6 +371,10 @@ type HeldFactRow = {
     Metric: string
     /// The fact's own classification.
     Disclosure: Disclosure
+    /// How a gate that walks taint finds what the fact was derived from. A
+    /// fact its store holds is found by its id whatever this says; a figure
+    /// the store answered with and holds no fact for is found only through it.
+    Derivation: FigureDerivation
 }
 
 /// Construction for `HeldFactRow`.
@@ -381,7 +385,36 @@ module HeldFactRow =
         FactId = fact.FactId
         Metric = fact.Metric.Value
         Disclosure = fact.Disclosure
+        Derivation = FigureDerivation.Fact fact
     }
+
+    let private placed (metric: string) (factId: string) (disclosure: string) (place: FigurePlace) =
+        Disclosure.tryParse disclosure
+        |> Option.map (fun disclosure -> {
+            FactId = factId
+            Metric = metric
+            Disclosure = disclosure
+            Derivation = FigureDerivation.Place place
+        })
+
+    /// The row a head of `metric` read as a surface row is judged by; `None`
+    /// where its classification does not parse, and the head is then denied as
+    /// an id the caller holds no row for.
+    let ofSurfaceRow (metric: string) (row: FactSurfaceRow) : HeldFactRow option =
+        placed metric row.Member.FactId row.Disclosure {
+            Subject = row.Member.Subject
+            PeriodFrom = row.Member.PeriodFrom
+            PeriodTo = row.Member.PeriodTo
+        }
+
+    /// The row a head summed into `bucket` of `metric` is judged by; `None` as
+    /// `ofSurfaceRow` answers it.
+    let ofContributor (metric: string) (bucket: FactBucketRow) (contributor: FactBucketContributor) =
+        placed metric contributor.FactId contributor.Disclosure {
+            Subject = bucket.Subject
+            PeriodFrom = bucket.PeriodFrom
+            PeriodTo = bucket.PeriodTo
+        }
 
 /// The disclosure gate's IN-PROCESS entry for heads the caller
 /// read as rows (a fact store's own projection of its current heads, such as
@@ -401,11 +434,14 @@ module HeldFactRow =
 /// named is not judged.
 ///
 /// **Under a taint configuration the row form still decides.** The taint
-/// stage walks the scope's disclosure-taint index, which the gate reads from
-/// the store in every form, and reaches the judged fact by id; it never needs
-/// the fact the caller holds. So a row-form check under taint costs one index
-/// read, as the held form does, and no read per row, and nothing at all under
-/// a config that cannot taint (`DisclosureTaintConfig.isTaintInert`).
+/// stage walks the disclosure-taint index, which the gate reads from the store
+/// in every form, and reaches the judged fact by id. So a row-form check under
+/// taint costs one index read, as the held form does, and no read per row, and
+/// nothing at all under a config that cannot taint
+/// (`DisclosureTaintConfig.isTaintInert`). A store that answers with figures it
+/// holds no fact for finds each where its row says it is (`Derivation`), which
+/// costs that store the read of the rows again; a figure nobody can say the
+/// derivation of is withheld (`DisclosureStages.UnknownDerivationRef`).
 ///
 /// Composed as part of the platform gate (`FactDisclosureGate`); a door takes
 /// it from its held gate by capability, and a held gate that does not offer it
@@ -695,6 +731,25 @@ module DisclosureStages =
             | Some p when List.contains p allowed -> None
             | Some p -> Some(sprintf "purpose-denied:%s (allowed: %s)" p allowedText)
             | None -> Some(sprintf "purpose-unclaimed (allowed: %s)" allowedText)
+
+    /// The ref a figure is withheld under when the gate walks taint and nothing
+    /// it can read says what the figure was derived from.
+    [<Literal>]
+    let UnknownDerivationRef = "unknown-derivation"
+
+    /// The derivation stage, before the walk over `index`: a fact its own
+    /// classification discloses and the index holds no node for is withheld,
+    /// since the walk would read it as derived from nothing. Without an index
+    /// (a config that cannot taint) the verdict stands.
+    let derivation
+        (index: DisclosureTaintIndex option)
+        (factId: string)
+        (verdict: FactDisclosureVerdict)
+        : FactDisclosureVerdict =
+        match verdict, index with
+        | FactDisclosable, Some index when (DisclosureTaintIndex.tryNode factId index).IsNone ->
+            FactNotDisclosable UnknownDerivationRef
+        | _ -> verdict
 
     /// The taint stage: a fact its own classification discloses is walked
     /// (`walk`, over the scope's index) and denied when a restriction
@@ -1033,8 +1088,8 @@ type FactDisclosureGate
     // A store read, as the head the decision procedure judges. A read the
     // store could not make is raised (`FactStoreFault`), never judged as a
     // fact the scope does not hold.
-    let headIn (read: Async<Result<Fact option, FactStoreError>>) : Async<HeldFactRow option> = async {
-        let! fact = read |> FactStoreResult.orRaiseAsync
+    let storedHead (scope: ResolvedScope) (factId: string) : Async<HeldFactRow option> = async {
+        let! fact = store.Get(scope, factId) |> FactStoreResult.orRaiseAsync
         return fact |> Option.map HeldFactRow.ofFact
     }
 
@@ -1058,20 +1113,66 @@ type FactDisclosureGate
             return DisclosureTaintIndex.ofFacts all
           }
 
-    // The index a check of the given facts walks: their ancestry where the
-    // store answers it, otherwise the whole stored index; and a node for each
-    // member of a population being judged, whatever store this gate reads. A
-    // gate handed its facts asks the store for nothing else, and would judge a
-    // member missing from the index as though it were derived from nothing. The
-    // members are bound as the gate is asked, before any read of its own.
-    let taintIndexIn (scope: ResolvedScope) : string list -> Async<DisclosureTaintIndex> =
+    // The index a check of the given heads walks. A store that holds no fact
+    // for some of what it answers with is asked for the heads themselves;
+    // any other for their ancestry where it answers one, and otherwise for the
+    // whole stored index, with a node for each member of a population being
+    // judged. The members are bound as the gate is asked, before any read of
+    // its own.
+    //
+    // A head the store has no node for is judged by the one its caller holds,
+    // with the ancestry of its inputs beside it: the walk would otherwise read
+    // it as derived from nothing. A head nobody has a node for is left without
+    // one (`DisclosureStages.derivation`).
+    let taintIndexIn (scope: ResolvedScope) : HeldFactRow list -> Async<DisclosureTaintIndex> =
         let withJudged = PopulationUnderJudgement.indexed scope
         let ancestry = JudgedTaintAncestry.readFrom store scope
 
-        fun factIds -> async {
-            match! ancestry factIds [] with
+        let ancestryOrWhole factIds inputs = async {
+            match! ancestry factIds inputs with
             | Some reachable -> return reachable
             | None -> return! withJudged (storedIndexIn scope)
+        }
+
+        fun heads -> async {
+            let! index =
+                match store with
+                | :? IDisclosureTaintFigureSource as source ->
+                    source.ReadFigureTaint(
+                        scope,
+                        heads
+                        |> List.map (fun h -> {
+                            FactId = h.FactId
+                            Metric = h.Metric
+                            Derivation = h.Derivation
+                        })
+                    )
+                | _ -> ancestryOrWhole (heads |> List.map _.FactId) []
+
+            let unheld (entries: (string * DisclosureTaintNode) list) =
+                entries |> List.filter (fun (factId, _) -> not (index.Nodes.ContainsKey factId))
+
+            let own =
+                heads
+                |> List.choose (fun h ->
+                    match h.Derivation with
+                    | FigureDerivation.Fact fact -> Some(h.FactId, DisclosureTaintNode.ofFact fact)
+                    | FigureDerivation.Node node -> Some(h.FactId, node)
+                    | FigureDerivation.Place _
+                    | FigureDerivation.Unknown -> None)
+                |> unheld
+
+            match own with
+            | [] -> return index
+            | _ ->
+                let! upstream = ancestryOrWhole [] (own |> List.collect (snd >> _.Inputs) |> List.distinct)
+
+                return
+                    DisclosureTaintIndex.apply
+                        {
+                            Entries = unheld (DisclosureTaintIndex.toEntries upstream) @ own
+                        }
+                        index
         }
 
     let scopeTeamOf (scope: ResolvedScope) : string option option =
@@ -1150,46 +1251,59 @@ type FactDisclosureGate
                  |> Async.StartAsTask
              | None -> Task.FromResult(Ok(DisclosureViewer.leastPrivileged TeamVisible)))
 
+    // The heads of the given facts, each beside its id: `getHead` is the store
+    // read or the caller's held row.
+    let headsOf (getHead: string -> Async<HeldFactRow option>) (factIds: string list) = async {
+        let! heads =
+            factIds
+            |> List.distinct
+            |> List.map (fun factId -> async {
+                let! head = getHead factId
+                return factId, head
+            })
+            |> fun reads -> Async.Parallel(reads, maxConcurrentReads)
+
+        return List.ofArray heads
+    }
+
     // One decision procedure over every way of naming the shard and the
-    // heads: `getHead` is the store read or the caller's held row,
-    // `readTaintIndex` the index a walk from the given facts reads, and
-    // `scopeId` only the audit row's shard key. The four stages decide each
+    // heads: `readTaintIndex` is the index a walk from the given heads reads,
+    // and `scopeId` only the audit row's shard key. The stages decide each
     // fact; the audit step follows the composition.
     let read
-        (getHead: string -> Async<HeldFactRow option>)
-        (readTaintIndex: string list -> Async<DisclosureTaintIndex>)
+        (heads: (string * HeldFactRow option) list)
+        (readTaintIndex: HeldFactRow list -> Async<DisclosureTaintIndex>)
         (scopeId: string)
         (scopeTeam: string option option)
         (principal: string)
         (surface: FactEgressSurface)
-        (factIds: string list)
         : Async<GroundedRead list> =
         async {
-            let ids = factIds |> List.distinct
             let viewer = viewerOnce scopeId scopeTeam surface
             let viewerAware = resolveForViewer |> Option.map snd
             let claim = purposeConfig |> Option.bind (fun _ -> FactPurposeContext.current ())
             let purposeRefusal = DisclosureStages.purpose purposeConfig claim surface
 
-            // The taint walk over the index, read once per check and only
-            // when the composed config can taint (`walksTaint`). A
-            // purpose-refused check never reads it: every fact is already
-            // denied.
-            let! walk =
+            // The index the taint walk reads, once per check and only when the
+            // composed config can taint (`walksTaint`). A purpose-refused
+            // check never reads it: every fact is already denied.
+            let! index =
                 if not walksTaint || Option.isSome purposeRefusal then
                     async.Return None
                 else
                     async {
-                        let! index = readTaintIndex ids
-                        let upstream = DisclosureTaintIndex.upstream index
-                        return Some(DisclosureTaint.analyzeIndex taintConfig index upstream)
+                        let! index = readTaintIndex (heads |> List.choose snd)
+                        return Some index
                     }
 
-            let! reads =
-                ids
-                |> List.map (fun factId -> async {
-                    let! head = getHead factId
+            let walk =
+                index
+                |> Option.map (fun index ->
+                    DisclosureTaint.analyzeIndex taintConfig index (DisclosureTaintIndex.upstream index))
 
+            let! reads =
+                heads
+                |> List.map (fun (factId, head) -> async {
                     let! resolvedViewer =
                         if DisclosureStages.needsViewer viewerAware head then
                             async {
@@ -1204,7 +1318,10 @@ type FactDisclosureGate
                     let preBudget, taint =
                         match purposeRefusal with
                         | Some refusalRef -> FactNotDisclosable refusalRef, None
-                        | None -> DisclosureStages.taint walk factId own
+                        | None ->
+                            own
+                            |> DisclosureStages.derivation index factId
+                            |> DisclosureStages.taint walk factId
 
                     let! verdict = budgeted preBudget taint
 
@@ -1229,7 +1346,8 @@ type FactDisclosureGate
 
     // `check` is the read's verdict projection.
     let check getHead readTaintIndex scopeId scopeTeam principal surface factIds = async {
-        let! reads = read getHead readTaintIndex scopeId scopeTeam principal surface factIds
+        let! heads = headsOf getHead factIds
+        let! reads = read heads readTaintIndex scopeId scopeTeam principal surface
         return GroundedRead.verdicts reads
     }
 
@@ -1244,9 +1362,10 @@ type FactDisclosureGate
     // passes on: its denial names the ref every such input is withheld under,
     // and is audited once, naming `DisclosureStages.refusedFigure`.
     let judgeInputs getHead readTaintIndex scopeId scopeTeam principal surface operationId version factIds = async {
-        let index = lazy (Async.StartAsTask(readTaintIndex factIds))
+        let! heads = headsOf getHead factIds
+        let index = lazy (Async.StartAsTask(readTaintIndex (heads |> List.choose snd)))
         let indexOnce _ = Async.AwaitTask(index.Force())
-        let! reads = read getHead indexOnce scopeId scopeTeam principal surface factIds
+        let! reads = read heads indexOnce scopeId scopeTeam principal surface
         let routine = DisclosureTaintConfig.declassifierFor taintConfig operationId
 
         let withheld = reads |> List.exists (fun r -> r.Verdict <> FactDisclosable)
@@ -1254,7 +1373,7 @@ type FactDisclosureGate
         let! held =
             if walksTaint || (Option.isSome routine && withheld) then
                 async {
-                    let! idx = indexOnce factIds
+                    let! idx = indexOnce ()
                     return Some(idx, DisclosureTaintIndex.upstream idx)
                 }
             else
@@ -1339,6 +1458,7 @@ type FactDisclosureGate
     // routine's at `version`, its crossings budgeted, and its rows written as
     // a disclosed fact's are, naming the figure and the version.
     let recordDerived
+        getHead
         readTaintIndex
         scopeId
         principal
@@ -1359,7 +1479,9 @@ type FactDisclosureGate
                     match DisclosureStages.purpose purposeConfig claim surface with
                     | Some refusalRef -> return FactNotDisclosable refusalRef, None
                     | None ->
-                        let! index = readTaintIndex (inputs |> List.map _.FactId)
+                        let inputIds = inputs |> List.map _.FactId
+                        let! heads = headsOf getHead inputIds
+                        let! index = readTaintIndex (heads |> List.choose snd)
 
                         let outcome =
                             DisclosureTaint.analyzeDerived
@@ -1368,9 +1490,16 @@ type FactDisclosureGate
                                 (DisclosureTaintIndex.upstream index)
                                 figure
                                 (Some(operationId, version))
-                                (inputs |> List.map _.FactId)
+                                inputIds
 
-                        return DisclosureStages.taint (Some(fun _ -> outcome)) figure FactDisclosable
+                        // An input with no node would reach the figure as one
+                        // derived from nothing.
+                        return
+                            inputIds
+                            |> List.fold
+                                (fun verdict factId -> DisclosureStages.derivation (Some index) factId verdict)
+                                FactDisclosable
+                            |> DisclosureStages.taint (Some(fun _ -> outcome)) figure
                 }
 
                 let! verdict = budgeted preBudget taint
@@ -1432,6 +1561,7 @@ type FactDisclosureGate
                                 FactId = c.Representative
                                 Metric = metric
                                 Disclosure = disclosure
+                                Derivation = FigureDerivation.Unknown
                             }
 
                         let! verdict = async {
@@ -1518,14 +1648,12 @@ type FactDisclosureGate
     member _.Read
         (scope: ResolvedScope, principal: string, surface: FactEgressSurface, factIds: string list)
         : Async<GroundedRead list> =
-        read
-            (fun factId -> headIn (store.Get(scope, factId)))
-            (taintIndexIn scope)
-            scope.ScopeId
-            (scopeTeamOf scope)
-            principal
-            surface
-            factIds
+        let readTaintIndex = taintIndexIn scope
+
+        async {
+            let! heads = headsOf (storedHead scope) factIds
+            return! read heads readTaintIndex scope.ScopeId (scopeTeamOf scope) principal surface
+        }
 
     /// This gate with the viewer-aware facet armed: every other
     /// facet (resolver, taint, purpose, budgets, fan-out) is kept as it is,
@@ -1550,20 +1678,13 @@ type FactDisclosureGate
     interface IFactDisclosureGate with
 
         member _.Check(scope: ResolvedScope, principal, surface, factIds) =
-            check
-                (fun factId -> headIn (store.Get(scope, factId)))
-                (taintIndexIn scope)
-                scope.ScopeId
-                (scopeTeamOf scope)
-                principal
-                surface
-                factIds
+            check (storedHead scope) (taintIndexIn scope) scope.ScopeId (scopeTeamOf scope) principal surface factIds
 
     interface IDerivedFigureDisclosureGate with
 
         member _.JudgeInputs(scope: ResolvedScope, principal, surface, operationId, version, factIds) =
             judgeInputs
-                (fun factId -> headIn (store.Get(scope, factId)))
+                (storedHead scope)
                 (taintIndexIn scope)
                 scope.ScopeId
                 (scopeTeamOf scope)
@@ -1574,7 +1695,17 @@ type FactDisclosureGate
                 factIds
 
         member _.RecordDerived(scope: ResolvedScope, principal, surface, operationId, version, figure, metric, inputs) =
-            recordDerived (taintIndexIn scope) scope.ScopeId principal surface operationId version figure metric inputs
+            recordDerived
+                (storedHead scope)
+                (taintIndexIn scope)
+                scope.ScopeId
+                principal
+                surface
+                operationId
+                version
+                figure
+                metric
+                inputs
 
     // The held form: the request-path form with each id
     // resolved from the facts the caller read, not from the store.

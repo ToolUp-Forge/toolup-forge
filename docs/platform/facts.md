@@ -1959,6 +1959,13 @@ altered text still reads as a fact. The indexes, the measurement and what a
 `VerifyOnly` deployment builds are on the
 [migration page](../migrations/1778-the-gate-reads-taint-ancestry.md).
 
+**A figure with no node is withheld.** A walk reads a figure the index has no node for as one derived from nothing, so
+under a configuration that can taint the gate does not show one: it looks for the node under the figure's id, then in what
+the caller handed it (`HeldFactRow.Derivation`: the fact, or a node for a record no fact store keeps), and withholds the
+figure under `unknown-derivation` where neither has it. A store that answers reads with figures it holds no fact for
+offers `IDisclosureTaintFigureSource`, and the gate asks it in place of the two reads above. `DelegatedFactStore` does:
+[a cell is judged as the fact it would be](fact-tables.md#a-cell-is-judged-as-the-fact-it-would-be).
+
 ### The gate judges facts the caller already holds (Phase 1125)
 
 `IFactDisclosureGate.Check` takes ids and resolves each through the store, so
@@ -1979,7 +1986,10 @@ held fact is denied `unknown-fact`, exactly as the id form denies an id the
 scope does not hold, so a door whose read found nothing hands the id with
 nothing beside it. Under a taint configuration the taint index is
 read as the id form reads it; the held form saves the per-id reads and
-nothing else.
+nothing else. The row form (`IHeldFactRowDisclosureGate`) takes a `HeldFactRow`
+instead of a fact; build one with `HeldFactRow.ofFact`, `ofSurfaceRow` or
+`ofContributor`, which say how a gate that walks taint finds what the figure was
+derived from.
 
 **In-process only.** A remoting, peer or webhook path never takes it: there
 the facts would come from outside the store, and the id form is the only

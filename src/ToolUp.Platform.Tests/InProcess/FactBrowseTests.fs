@@ -4293,8 +4293,7 @@ module private ViewInputs =
     }
 
     /// The world's store and writer in `scope`, with nothing written.
-    let unwritten (surface: FactSurfaceOptions) (scope: ResolvedScope) : Written =
-        let storage = InMemoryBlobStorage()
+    let unwrittenOn (storage: IBlobStorage) (surface: FactSurfaceOptions) (scope: ResolvedScope) : Written =
         let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
         let clock = tickingClock ()
 
@@ -4311,16 +4310,52 @@ module private ViewInputs =
             Scope = scope
         }
 
-    /// `unwritten` in `scope`, its cube's first run opened with `days` and its
-    /// day-1 revision with `dayOne`.
-    let writtenIn
-        (surface: FactSurfaceOptions)
-        (scope: ResolvedScope)
-        (days: FactTableRunOptions)
-        (dayOne: FactTableRunOptions)
-        : Written =
-        let w = unwritten surface scope
-        let writer = w.Writer
+    let unwritten (surface: FactSurfaceOptions) (scope: ResolvedScope) : Written =
+        unwrittenOn (InMemoryBlobStorage()) surface scope
+
+    /// `w`, over `storage`, with its cube's rows held by the delegate writer.
+    let delegatingCube (storage: IBlobStorage) (w: Written) : Written =
+        let clock = tickingClock ()
+
+        let tables =
+            FactTableRegistry.build [
+                for table in [ cube; targets ] do
+                    {
+                        FactTableRegistration.Module = "sales"
+                        Definition = table
+                    }
+            ] [
+                BindFactTable(cube.Id, DelegateFact.Destination)
+                BindFactTable(targets.Id, DefaultFactTableWriter.Destination)
+            ]
+
+        let delegates =
+            match DelegateFacts.resolve tables (Some registry) [ cube.Id ] with
+            | Ok delegates -> delegates
+            | Error e -> failtestf "resolve: %s" e
+
+        let store =
+            DelegatedFactStore.create w.Store storage delegates (Some registry) clock
+
+        {
+            w with
+                Store = store
+                Writer =
+                    DelegatedFactStore.writer
+                        None
+                        storage
+                        w.Events
+                        tables
+                        (Some registry)
+                        delegates
+                        (fun () -> Some(store :> IFactStore))
+                        clock
+        }
+
+    /// `w` with its cube's first run opened with `days`, its day-1 revision
+    /// with `dayOne`, and its targets.
+    let commitRuns (days: FactTableRunOptions) (dayOne: FactTableRunOptions) (w: Written) : Written =
+        let writer, scope = w.Writer, w.Scope
         commit writer scope cube.Id days (cubeRows [ 0..2 ] (fun _ _ -> 0m))
 
         commit writer scope cube.Id (dayOne |> FactTableRunOptions.forSlice (dayOf 1)) (dayOneRun (fun _ _ -> 5m))
@@ -4340,6 +4375,16 @@ module private ViewInputs =
         ]
 
         w
+
+    /// `unwritten` in `scope`, its cube's first run opened with `days` and its
+    /// day-1 revision with `dayOne`.
+    let writtenIn
+        (surface: FactSurfaceOptions)
+        (scope: ResolvedScope)
+        (days: FactTableRunOptions)
+        (dayOne: FactTableRunOptions)
+        : Written =
+        unwritten surface scope |> commitRuns days dayOne
 
     let written () : Written =
         writtenIn
@@ -7249,6 +7294,20 @@ module private DecidedAlone =
         plantSource w
         w
 
+    /// `derivedWorld` with its cube delegated: the same runs, and no fact
+    /// stored for a row.
+    let derivedCells () : ViewInputs.Written =
+        let scope = ClassGate.resolvedAt ("t" + Guid.NewGuid().ToString("N"))
+        let storage = InMemoryBlobStorage() :> IBlobStorage
+
+        let w =
+            ViewInputs.unwrittenOn storage FactSurfaceOptions.always scope
+            |> ViewInputs.delegatingCube storage
+            |> ViewInputs.commitRuns FactTableRunOptions.none derived
+
+        plantSource w
+        w
+
     /// Every source the corpus reads: the views of several columns and one
     /// table.
     let corpus: (string * FactSeriesColumnsQuery) list = [
@@ -7460,6 +7519,34 @@ let private decidedAloneTests =
 
                     for event in events do
                         Expect.contains (List.map fst written) event (sprintf "%s: %s is written" label event)
+        }
+
+        test "a delegated table's columns are judged in one read, and alone, as the stored facts are" {
+            for condition, config, events in DecidedAlone.taints do
+                let stored = DecidedAlone.derivedWorld ()
+                let cells = DecidedAlone.derivedCells ()
+
+                let depsOf (w: ViewInputs.Written) =
+                    ViewInputs.depsOver w (FactDisclosureGate(w.Store, w.Events, taint = config))
+
+                for source, query in DecidedAlone.apart do
+                    let label = sprintf "%s, %s" condition source
+
+                    let reading (w: ViewInputs.Written) answer =
+                        let columns, rows =
+                            DecidedAlone.everyRow w.Events w.Scope (fun () -> answer (depsOf w) w.Scope query)
+
+                        Columns.unstamped columns, rows
+
+                    let expected, owed = reading stored Columns.served
+
+                    for form, answer in [ "in one read", Columns.served; "alone", Columns.alone ] do
+                        let columns, written = reading cells answer
+                        Expect.equal columns expected (sprintf "%s, %s: the stored facts' answers" label form)
+                        Expect.equal written owed (sprintf "%s, %s: and their audit rows, as often" label form)
+
+                    for event in events do
+                        Expect.contains (List.map fst owed) event (sprintf "%s: %s is written" label event)
         }
 
         test "a gate that does not say whether it charges a budget is asked a column at a time" {

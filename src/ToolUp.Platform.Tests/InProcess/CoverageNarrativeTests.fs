@@ -1271,6 +1271,11 @@ type private EveryReadStore(inner: IFactStore) =
             asked.Add $"ancestry {scope.ScopeId} {factIds} {inputs}"
             async.Return(Some DisclosureTaintIndex.empty)
 
+    interface IDisclosureTaintFigureSource with
+        member _.ReadFigureTaint(scope, figures) =
+            asked.Add $"figures {scope.ScopeId} {figures}"
+            async.Return DisclosureTaintIndex.empty
+
 let private blobStore () : IFactStore =
     BlobFactStore.createWithRegistryAndClock
         (InMemoryBlobStorage() :> IBlobStorage)
@@ -1365,6 +1370,7 @@ let passThroughTests =
                 (offered (EveryReadStore(blobStore ())))
                 [
                     "IDisclosureTaintAncestrySource"
+                    "IDisclosureTaintFigureSource"
                     "IDisclosureTaintIndexSource"
                     "IFactBucketClassRead"
                     "IFactBucketRowRead"
@@ -1401,7 +1407,20 @@ let passThroughTests =
                     let! ancestry =
                         (store :?> IDisclosureTaintAncestrySource).ReadTaintAncestry(scope, [ "fact-row" ], [ "dov" ])
 
-                    return series, slice, buckets, classes, index, ancestry
+                    let! figures =
+                        (store :?> IDisclosureTaintFigureSource)
+                            .ReadFigureTaint(
+                                scope,
+                                [
+                                    {
+                                        FactId = "fact-row"
+                                        Metric = "revenue"
+                                        Derivation = FigureDerivation.Unknown
+                                    }
+                                ]
+                            )
+
+                    return series, slice, buckets, classes, index, ancestry, figures
                 }
                 |> Async.RunSynchronously
 
@@ -1409,7 +1428,7 @@ let passThroughTests =
             let wrapped = EveryReadStore(blobStore ())
 
             Expect.equal (ask (decorated wrapped)) (ask direct) "the same answers"
-            Expect.equal (List.length direct.Asked) 6 "to six questions"
+            Expect.equal (List.length direct.Asked) 7 "to seven questions"
             Expect.equal wrapped.Asked direct.Asked "each asked once, as it was put"
         }
 
@@ -1424,6 +1443,7 @@ let passThroughTests =
                 [
                     "IDelegatedFactWalks"
                     "IDisclosureTaintAncestrySource"
+                    "IDisclosureTaintFigureSource"
                     "IDisclosureTaintIndexSource"
                     "IFactBucketClassRead"
                     "IFactBucketRowRead"

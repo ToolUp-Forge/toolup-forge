@@ -107,15 +107,7 @@ module internal SeriesHead =
         Value = r.Value
         AsOf = r.Member.AsOf
         Fact = None
-        Row =
-            Disclosure.tryParse r.Disclosure
-            |> Option.map (fun disclosure ->
-                ({
-                    FactId = r.Member.FactId
-                    Metric = metric
-                    Disclosure = disclosure
-                }
-                : HeldFactRow))
+        Row = HeldFactRow.ofSurfaceRow metric r
     }
 
 /// The registered views a series may read in place of its table's metric
@@ -1645,19 +1637,11 @@ module FactBrowseHandler =
                             |> List.filter (fun (metric, _) -> List.contains metric.Value judged)
                             |> List.collect (fun (metric, rows) ->
                                 rows
-                                |> List.collect (fun r -> r.Contributors |> List.map (fun c -> metric.Value, c)))
+                                |> List.collect (fun r ->
+                                    r.Contributors
+                                    |> List.map (fun c -> c.FactId, HeldFactRow.ofContributor metric.Value r c)))
 
-                        let held =
-                            contributors
-                            |> List.choose (fun (metric, c) ->
-                                Disclosure.tryParse c.Disclosure
-                                |> Option.map (fun disclosure -> {
-                                    FactId = c.FactId
-                                    Metric = metric
-                                    Disclosure = disclosure
-                                }))
-
-                        judgeRows gate scope principal (contributors |> List.map (snd >> _.FactId)) held
+                        judgeRows gate scope principal (contributors |> List.map fst) (contributors |> List.choose snd)
 
                     return Ok { Buckets = buckets; Judge = judge }
             | None ->

@@ -6940,14 +6940,10 @@ let private bucketLiveTests (conn: string) =
                                         "u",
                                         FactBrowse,
                                         contributors |> List.map _.FactId |> List.distinct,
-                                        contributors
-                                        |> List.choose (fun c ->
-                                            Disclosure.tryParse c.Disclosure
-                                            |> Option.map (fun d -> {
-                                                FactId = c.FactId
-                                                Metric = "units"
-                                                Disclosure = d
-                                            }))
+                                        groups
+                                        |> List.collect (fun bucket ->
+                                            bucket.Contributors
+                                            |> List.choose (HeldFactRow.ofContributor "units" bucket))
                                     )
 
                                 let! viaStore, storeAudit = audited events scope (judge grouped)
@@ -7443,14 +7439,10 @@ let private delegatedBucketOfflineTests =
                                         "u",
                                         FactBrowse,
                                         contributors |> List.map _.FactId |> List.distinct,
-                                        contributors
-                                        |> List.choose (fun c ->
-                                            Disclosure.tryParse c.Disclosure
-                                            |> Option.map (fun d -> {
-                                                FactId = c.FactId
-                                                Metric = "units"
-                                                Disclosure = d
-                                            }))
+                                        groups
+                                        |> List.collect (fun bucket ->
+                                            bucket.Contributors
+                                            |> List.choose (HeldFactRow.ofContributor "units" bucket))
                                     )
 
                                 let! viaStore, storeAudit = audited events scope (judge grouped)

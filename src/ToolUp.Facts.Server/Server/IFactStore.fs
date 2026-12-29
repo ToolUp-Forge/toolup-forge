@@ -675,6 +675,7 @@ module internal FactStoreDecorator =
         typeof<IFactBucketClassRead>
         typeof<IDisclosureTaintIndexSource>
         typeof<IDisclosureTaintAncestrySource>
+        typeof<IDisclosureTaintFigureSource>
     ]
 
     let private derivedTypes =

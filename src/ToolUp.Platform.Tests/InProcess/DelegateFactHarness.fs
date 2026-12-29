@@ -14,6 +14,7 @@ open ToolUp.Platform.VectorKnowledgeTypes
 open Fuaran.Facts
 open ToolUp.Facts
 open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
+open ToolUp.Platform.Tests.Contracts.IHeldFactRowDisclosureGateContract
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Infra.Metrics
 open ToolUp.Platform.Config
@@ -276,6 +277,65 @@ let held (w: World) (metricId: string) : Fact list =
     |> TestScope.ok
     |> Async.RunSynchronously
     |> List.filter (fun f -> f.Subject.Path.Length = 2)
+
+/// The revenue heads of the whole table, as a read of one branch asks for them.
+let revenueBranch: FactQuery = {
+    FactQuery.all with
+        Metric = Some(MetricRef "revenue")
+        SubjectBranch =
+            Some {
+                Hierarchy = "products"
+                PathPrefix = None
+                Level = None
+            }
+}
+
+/// The rows a door hands the gate for `revenueBranch`: the store's own rows of
+/// a delegated table, and those of its facts from a plain store.
+let revenueRows (w: World) : HeldFactRow list =
+    match w.Delegated with
+    | Some store ->
+        match
+            (store :> IFactSeriesRowRead).QuerySeriesRows(w.Scope, revenueBranch)
+            |> Async.RunSynchronously
+        with
+        | Some rows -> rows |> List.choose (HeldFactRow.ofSurfaceRow "revenue")
+        | None -> failtest "the delegated store answers a series as rows"
+    | None ->
+        w.Store.Query(w.Scope, revenueBranch)
+        |> TestScope.ok
+        |> Async.RunSynchronously
+        |> List.map HeldFactRow.ofFact
+
+/// `world`, over a table whose revenue column is classified as asked, as the
+/// held-row contract's figure laws read it.
+let figureHarness (world: FactTableDefinition -> World) (own: Disclosure) : FigureGateHarness =
+    let revenue =
+        match own with
+        | Disclosure.Surfaceable -> FactTableDisclosure.Surfaceable
+        | Disclosure.Internal -> FactTableDisclosure.Internal
+        | Disclosure.Restricted policy -> FactTableDisclosure.Restricted policy
+
+    let w = world (skuTableUnder revenue FactTableHistoryMode.AppendByRun)
+
+    {
+        Store = w.Inner
+        Events = w.Events
+        Scope = w.Scope
+        Rows = fun config -> FactDisclosureGate(w.Store, w.Events, taint = config) :> IHeldFactRowDisclosureGate
+        Write =
+            fun inputs ->
+                commitUnder
+                    {
+                        FactTableRunOptions.none with
+                            Inputs = inputs
+                    }
+                    w
+                    [ row "acme" "a1" 10m; row "acme" "a2" 20m; row "zeta" "z1" 30m ]
+                |> ignore
+
+                revenueRows w |> List.sortBy _.FactId
+    }
 
 let valueOf (f: Fact) =
     match f.Value with

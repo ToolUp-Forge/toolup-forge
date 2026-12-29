@@ -1231,6 +1231,28 @@ cell's content address, which the contributor carries for the gate. See
 [the bucketed row read](../migrations/1649-bucketed-row-read.md#phase-1650--a-delegated-table-summed-in-one-pass)
 for the measurement.
 
+### A cell is judged as the fact it would be
+
+A cell nothing has quoted is no stored fact, and the disclosure gate judges it as the fact a quote of it
+would mint. Under a policy that walks taint that means what its run was derived from: the cell inherits
+the restrictions of the inputs its run declared (`FactTableRunOptions.withInputs`), and a contributing
+party has an access row for each of its figures shown. The same holds for a quote of a past run, which the
+store reconstructs and records beside its log.
+
+- **Where the derivation comes from.** The gate hands the figures it judges to the store
+  (`IDisclosureTaintFigureSource`), each saying where it was read (`HeldFactRow.Derivation`). The store
+  reads those rows of its table again, once per table whatever the number of metrics, and answers with
+  each cell's evidence. Nothing is stored for a cell, and a policy that does not walk taint causes no read.
+- **A cell is not derived from its own run's records.** A commit leaves one record per delegated column,
+  and each cell of the run names what the record produced. That edge is not followed from a cell, so a
+  column's policy is judged once, as the cell's own. A figure derived from the run as a whole inherits
+  from the records as before.
+- **A cell whose derivation cannot be found is withheld**, under `unknown-derivation`: a later commit
+  replaced the row between the read and the check, for example. A run record that cannot be read fails the
+  check.
+
+See [the migration page](../migrations/1779-delegated-cells-have-taint-nodes.md).
+
 ## Reading a deployment's storage transactions
 
 A deployment that loads a table a day at a time pays for each day in blob storage transactions. Read a

@@ -1008,13 +1008,26 @@ type DisclosureTaintNode = {
 /// Construction and the join of `DisclosureTaintNode`.
 module DisclosureTaintNode =
 
+    let private policiesOf (disclosure: Disclosure) : string list =
+        match disclosure with
+        | Restricted policyRef -> [ policyRef ]
+        | Surfaceable
+        | Internal -> []
+
+    /// The node of a record that is not a fact: its classification and the
+    /// evidence inputs it was derived from, in the form a fact's evidence names
+    /// them. It names no operation, so no routine clears anything at it.
+    let ofInputs (disclosure: Disclosure) (inputs: string list) : DisclosureTaintNode = {
+        Policies = policiesOf disclosure
+        Operations = []
+        Versions = []
+        Inputs = inputs
+        Produces = []
+    }
+
     /// The node a fact is.
     let ofFact (fact: Fact) : DisclosureTaintNode = {
-        Policies =
-            match fact.Disclosure with
-            | Restricted policyRef -> [ policyRef ]
-            | Surfaceable
-            | Internal -> []
+        Policies = policiesOf fact.Disclosure
         Operations =
             match fact.Method with
             | Computed(operationId, _, _) -> [ operationId ]
@@ -1231,3 +1244,61 @@ type IDisclosureTaintAncestrySource =
     abstract ReadTaintAncestry:
         scope: ToolUp.Platform.ResolvedScope * factIds: string list * inputs: string list ->
             Async<DisclosureTaintIndex option>
+
+/// Where a store finds a figure it answered a read with: among its metric's
+/// figures, at `Subject` or beneath it, whose period overlaps
+/// `[PeriodFrom, PeriodTo)`. A figure's own subject and period name it alone;
+/// the subject and window it was summed under name it among others, and its id
+/// says which it is.
+type FigurePlace = {
+    /// The figure's subject, or one above it.
+    Subject: SubjectRef
+    /// The start of the figure's period, or of a window it overlaps
+    /// (inclusive).
+    PeriodFrom: System.DateTime
+    /// The end of it (exclusive).
+    PeriodTo: System.DateTime
+}
+
+/// How the disclosure gate finds what a figure was derived from, as far as the
+/// caller holding the figure can say. The node a store holds under the
+/// figure's id is read in every case.
+[<RequireQualifiedAccess>]
+type FigureDerivation =
+    /// The fact itself, its evidence included.
+    | Fact of Fact
+    /// Where the store that answered with the figure finds it again.
+    | Place of FigurePlace
+    /// What the figure was derived from, for a record a fact store does not
+    /// keep.
+    | Node of DisclosureTaintNode
+    /// Nothing beyond the id. Where no store holds a node under it, a gate that
+    /// walks taint withholds the figure.
+    | Unknown
+
+/// A figure a check judges.
+type JudgedFigure = {
+    /// The figure's content-addressed id.
+    FactId: string
+    /// Its metric's id.
+    Metric: string
+    Derivation: FigureDerivation
+}
+
+/// A fact store that answers reads with figures it holds no fact for, and can
+/// say what each was derived from. The disclosure gate asks it for the nodes of
+/// what it judges, in place of the reads it inherits.
+type IDisclosureTaintFigureSource =
+    inherit IDisclosureTaintAncestrySource
+
+    /// The index a walk from `figures` reads: at least what `ReadTaintAncestry`
+    /// owes for their ids, or the whole index where the store cannot say an
+    /// ancestry is complete, and with it the node and the ancestry of every
+    /// figure the store answers reads with, whether or not it holds a fact for
+    /// it.
+    ///
+    /// A figure whose node the store cannot find has none in the answer, and
+    /// the gate withholds it; a read that fails raises. A figure is never given
+    /// a node that leaves out something it was derived from.
+    abstract ReadFigureTaint:
+        scope: ToolUp.Platform.ResolvedScope * figures: JudgedFigure list -> Async<DisclosureTaintIndex>

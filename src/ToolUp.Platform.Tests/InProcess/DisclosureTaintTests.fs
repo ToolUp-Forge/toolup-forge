@@ -1724,6 +1724,7 @@ let private row (disclosure: Disclosure) : HeldFactRow option =
         FactId = "F"
         Metric = "m"
         Disclosure = disclosure
+        Derivation = FigureDerivation.Unknown
     }
 
 let private outcomeOf (refs: string list) (crossings: TaintCrossing list) (scopes: string list) : TaintOutcome = {
@@ -3987,11 +3988,12 @@ let private populationCheckTests (reads: IFactStore -> IFactStore) =
                 bothForms
                 |> List.map (fun (form, judge) -> form, reportOf (judge gate w.Store w.Scope (asOf committed)))
 
-            for form, outcome in read second do
-                Expect.equal
-                    (Expect.wantOk outcome "the population is answered").Judgement
-                    everyMemberInherits
-                    $"the run that is current, in {form}"
+            for run, committed in [ "the run that is current", second; "a run a later one replaced", first ] do
+                for form, outcome in read committed do
+                    Expect.equal
+                        (Expect.wantOk outcome "the population is answered").Judgement
+                        everyMemberInherits
+                        $"{run}, in {form}"
 
             let unquoted = read first
             quoteAll w (asOf first)

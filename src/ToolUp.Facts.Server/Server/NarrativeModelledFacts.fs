@@ -71,6 +71,8 @@ module ModelledFactDisclosure =
                     FactId = fact.ModelledFactId
                     Metric = fact.Metric.Value
                     Disclosure = fact.Disclosure
+                    Derivation =
+                        FigureDerivation.Node(DisclosureTaintNode.ofInputs fact.Disclosure fact.Evidence.InputHashes)
                 })
             )
         | _, idForm -> idForm.Check(scope, principal, surface, ids)
