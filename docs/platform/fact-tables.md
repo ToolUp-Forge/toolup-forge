@@ -1073,7 +1073,8 @@ daily periods, one chunk and three reads of the writing run's minting (its prove
 imported run keeps, and its record) a period, `4N + 2 + k` operations, and every subject's rows of every
 period. A chunk and a run record are written once, by the commit that delivered them, so the only way to
 read a range in fewer blobs is a copy made after the commit, and a copy made by a commit would raise the
-commit's cost. The copy is made by a maintenance call instead:
+commit's cost. The copy is made by a maintenance call instead, and the composition declares when it is made
+([below](#who-makes-the-call)):
 
 `DelegatedFactStore.Compact scope` (the decorator a composition registers, resolved from the host's
 services) copies each current range of each delegated table of the scope into **blocks**, under
@@ -1116,8 +1117,7 @@ histories, of any tables and scopes. A block heavier than the whole bound is rea
 held, and evicts nothing. A read of one subject's five years, warm, went from re-decoding all 29 blocks
 (about 100 ms) to decoding none (about 45 ms), in memory. There is no setting.
 
-**When it runs, and what it leaves.** A host calls it after a load, or on a schedule; nothing composes it
-by default, and a table it never passed over reads as it always did. A call that stops part-way leaves
+**What it leaves.** A table the call never passed over reads as it always did. A call that stops part-way leaves
 some ranges without blocks, and those ranges read as before; the next call writes the rest. The call
 removes a block whose range has since been rewritten by a commit at or before the head it read, and
 leaves a block written by a call that read a later head. The orphan sweep at a run's end walks staged
@@ -1130,6 +1130,53 @@ indexes it (above), and the call after that copies it. No migration step.
 **Integrity.** A block repeats its range, generation, range digest and bucket, and one that does not match
 the root's reference is read as absent. The call checks each period's rows against the row count its
 index records before it copies a range, and skips a range that does not match.
+
+#### Who makes the call
+
+`FactsComposeOptions.DelegateCompaction` says when a composition's delegated tables are compacted, and the fact tier
+makes the call through the job scheduler:
+
+| Declaration | When the call is made |
+|---|---|
+| `DelegateCompactionSchedule.AfterCommit` | After a delegated table commits, for the commit's scope. |
+| `DelegateCompactionSchedule.OnCadence(cadence, principals)` | On a cron trigger, for the scope each declared principal resolves to. |
+| `DelegateCompactionSchedule.NotScheduled reason` | Never by the composition: the host calls `Compact` itself, or reads no series. |
+| nothing (the default) | Never, and the startup check `fact-delegate-compaction` warns, naming the tables. |
+
+```fsharp skip=fragment
+FactsCompose.withOptions {
+    FactsComposeOptions.defaults with
+        EnableStore = true
+        DelegateFacts = [ "sku-sales" ]
+        DelegateCompaction = Some DelegateCompactionSchedule.AfterCommit
+}
+```
+
+**After a commit.** The commit lands first. A compaction of its scope is then asked for: when the delivery or the
+request in progress completes, or at once outside both. At most one run is pending for a scope. The ask leaves a
+request (`_delegate-tables/compaction/requested.json`), further commits ask for nothing while it is there, and the run
+deletes it before it reads a table, so a commit that found it in place is in what the run copies and a commit after it
+asks again. A request older than an hour is taken as lost and asked for again. An ask costs the scope one read when a
+run is pending; otherwise one read, one write and what the scheduler stores to fire a job. None of it is part of the
+commit, whose result is the writer's own: a scheduler that refuses is logged at Warning. Under daily deliveries a cold
+364-day series read stays at 9 storage operations, against 1,479 for the same table never compacted.
+
+**On a cadence.** A run with nothing new to copy writes nothing. It costs at most three storage operations a table: the
+head, the period index root and one listing.
+
+**When a run fails.** A range it could not copy fails the job's attempt, naming the table, the range and the reason. The
+scheduler retries it under its default policy, and a retry copies only what is missing. The commit that asked is
+unaffected, and the range reads as before. A run that copied, removed or skipped anything writes one
+`DelegateTablesCompacted` event (source module `_facts`) with its `DelegateCompactionReport`.
+
+**Once, by hand.** The task is composed wherever delegated tables are:
+
+```text
+toolup facts migrate --compact-delegate-tables --all-scopes --dry-run   # list the ranges, write nothing
+toolup facts migrate --compact-delegate-tables --all-scopes             # copy them
+```
+
+The migration page is [`docs/migrations/1780-delegated-tables-compacted-on-a-schedule.md`](../migrations/1780-delegated-tables-compacted-on-a-schedule.md).
 
 ### The browse reads a delegated table as rows
 
@@ -1217,6 +1264,8 @@ with the history, read which area of blob names climbs (an area is the leading f
   run, listed by nothing.
 - `_delegate-tables/blocks` is written by the [maintenance call](#blocks-a-series-read-of-a-delegated-table)
   alone, never by a commit; a commit's count there is zero.
+- `_delegate-tables/compaction` is the request that bounds a scope to one pending compaction, under
+  [`AfterCommit`](#who-makes-the-call) alone: one blob a scope, there only while a run is pending.
 - `_facts` and `_factindex` are the blob fact store. Under the default writer it lists both whole on
   each commit, so the names a listing returns grow with every fact the scope holds, and the fact
   surface it rewrites (`_factsurface`) grows with the metric's history.

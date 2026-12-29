@@ -176,6 +176,11 @@ type FactsComposeOptions = {
     /// delegate record per column, and a read of a delegated metric answered
     /// from the table.
     DelegateFacts: string list
+    /// When the delegated tables are compacted, which is what keeps a series
+    /// read of one cheap: after each commit, on a cadence, or not at all with
+    /// its reason. Needs delegated tables. `None` schedules nothing, and a
+    /// composition holding delegated tables is told so by a startup warning.
+    DelegateCompaction: DelegateCompactionSchedule option
     /// The coverage-narrative trigger over the composed store. The options
     /// name the principal the narratives are judged against, which must be a
     /// floor on what the scope may see.
@@ -269,6 +274,7 @@ module FactsComposeOptions =
         DisclosureFanOut = None
         FactTableWriter = false
         DelegateFacts = []
+        DelegateCompaction = None
         CoverageNarratives = None
         DeliveryTrigger = None
         ToleranceTriggers = []
@@ -318,10 +324,12 @@ module FactsComposeOptions =
     ]
 
     /// The refusals of `options` taken as a whole, given whether the app it is
-    /// composed onto already composes a table writer and which tool names it
-    /// already declares; the first is what `FactsCompose.withOptions` raises.
+    /// composed onto already composes a table writer, whether it already holds
+    /// delegated tables and which tool names it already declares; the first is
+    /// what `FactsCompose.withOptions` raises.
     let internal refusalsOver
         (writerComposed: bool)
+        (tablesDelegated: bool)
         (declared: Set<string>)
         (options: FactsComposeOptions)
         : CompositionRefusal list =
@@ -378,6 +386,19 @@ module FactsComposeOptions =
             if not options.ToleranceTriggers.IsEmpty && not hasWriter then
                 needsWriter "ToleranceTriggers"
 
+            match options.DelegateCompaction with
+            | None -> ()
+            | Some _ when options.DelegateFacts.IsEmpty && not tablesDelegated ->
+                CompositionRefusal.MissingDependency(
+                    field "DelegateCompaction",
+                    "DelegateFacts",
+                    "name the delegated tables it compacts in the same record: DelegateFacts = [ ... ]"
+                )
+            | Some schedule ->
+                match DelegateCompactionSchedule.malformed schedule with
+                | Some problem -> CompositionRefusal.InvalidDeclaration(field "DelegateCompaction", problem)
+                | None -> ()
+
             match options.ForecastFacts, options.NarrativeForecasts with
             | true, Some forecasts when not (NarrativeForecasts.isEmpty forecasts) -> ()
             | true, _ ->
@@ -424,8 +445,10 @@ module FactsComposeOptions =
 
     /// The refusals of `options` taken as a whole, composed onto an app that
     /// composes no table writer and declares no tool: a delivery or tolerance
-    /// trigger with no table writer, forecast facts with no forecasts, a
-    /// malformed trigger, period label, visibility declaration, refresh policy
-    /// or model-line allowlist, and a tool declared twice.
+    /// trigger with no table writer, a compaction schedule with no delegated
+    /// table, forecast facts with no forecasts, a malformed trigger, compaction
+    /// schedule, period label, visibility declaration, refresh policy or
+    /// model-line allowlist, and a tool declared twice.
     /// Empty when the options compose.
-    let refusals (options: FactsComposeOptions) : CompositionRefusal list = refusalsOver false Set.empty options
+    let refusals (options: FactsComposeOptions) : CompositionRefusal list =
+        refusalsOver false false Set.empty options

@@ -895,6 +895,9 @@ ToolUp.Facts.DelegateAttributionReport (class)
 ToolUp.Facts.DelegateAttributionReport..ctor(System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DelegateImageAttribution])
 ToolUp.Facts.DelegateAttributionReport.DryRun : System.Boolean { get }
 ToolUp.Facts.DelegateAttributionReport.Images : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DelegateImageAttribution] { get }
+ToolUp.Facts.DelegateCompactionJob (class)
+ToolUp.Facts.DelegateCompactionJob.CompactedType : System.String (literal)
+ToolUp.Facts.DelegateCompactionJob.HandlerName : System.String (literal)
 ToolUp.Facts.DelegateCompactionReport (class)
 ToolUp.Facts.DelegateCompactionReport..ctor(System.Int32, System.Int32, System.Int32, System.Int32, Microsoft.FSharp.Collections.FSharpList`1[System.String])
 ToolUp.Facts.DelegateCompactionReport.Ranges : System.Int32 { get }
@@ -902,6 +905,29 @@ ToolUp.Facts.DelegateCompactionReport.Removed : System.Int32 { get }
 ToolUp.Facts.DelegateCompactionReport.Skipped : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Facts.DelegateCompactionReport.Tables : System.Int32 { get }
 ToolUp.Facts.DelegateCompactionReport.Written : System.Int32 { get }
+ToolUp.Facts.DelegateCompactionRun (class)
+ToolUp.Facts.DelegateCompactionRun.compact(ToolUp.Platform.BlobStorage+IBlobStorage, System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Facts.DelegateCompactionRunReport]
+ToolUp.Facts.DelegateCompactionRun.exitCode(ToolUp.Facts.DelegateCompactionRunReport) : System.Int32
+ToolUp.Facts.DelegateCompactionRun.render(ToolUp.Facts.DelegateCompactionRunReport) : System.String
+ToolUp.Facts.DelegateCompactionRunReport (class)
+ToolUp.Facts.DelegateCompactionRunReport..ctor(System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DelegateTableCompaction])
+ToolUp.Facts.DelegateCompactionRunReport.DryRun : System.Boolean { get }
+ToolUp.Facts.DelegateCompactionRunReport.Tables : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DelegateTableCompaction] { get }
+ToolUp.Facts.DelegateCompactionSchedule (class)
+ToolUp.Facts.DelegateCompactionSchedule.AfterCommit : ToolUp.Facts.DelegateCompactionSchedule { get }
+ToolUp.Facts.DelegateCompactionSchedule.IsAfterCommit : System.Boolean { get }
+ToolUp.Facts.DelegateCompactionSchedule.IsNotScheduled : System.Boolean { get }
+ToolUp.Facts.DelegateCompactionSchedule.IsOnCadence : System.Boolean { get }
+ToolUp.Facts.DelegateCompactionSchedule.Tag : System.Int32 { get }
+ToolUp.Facts.DelegateCompactionSchedule+NotScheduled (class)
+ToolUp.Facts.DelegateCompactionSchedule+NotScheduled.reason : System.String { get }
+ToolUp.Facts.DelegateCompactionSchedule+OnCadence (class)
+ToolUp.Facts.DelegateCompactionSchedule+OnCadence.cadence : ToolUp.Platform.Trigger { get }
+ToolUp.Facts.DelegateCompactionSchedule+OnCadence.principals : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DeclaredPrincipal] { get }
+ToolUp.Facts.DelegateCompactionSchedule+Tags (class)
+ToolUp.Facts.DelegateCompactionSchedule+Tags.AfterCommit : System.Int32 (literal)
+ToolUp.Facts.DelegateCompactionSchedule+Tags.NotScheduled : System.Int32 (literal)
+ToolUp.Facts.DelegateCompactionSchedule+Tags.OnCadence : System.Int32 (literal)
 ToolUp.Facts.DelegateFacts (class)
 ToolUp.Facts.DelegateFacts.resolve(ToolUp.Platform.Grounding.IFactTableRegistry, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DelegateFact], System.String]
 ToolUp.Facts.DelegateImageAttribution (class)
@@ -924,10 +950,22 @@ ToolUp.Facts.DelegateTableCommit (class)
 ToolUp.Facts.DelegateTableCommit..ctor(ToolUp.Facts.DelegateRun, ToolUp.Platform.Grounding.FactTableCommit)
 ToolUp.Facts.DelegateTableCommit.Commit : ToolUp.Platform.Grounding.FactTableCommit { get }
 ToolUp.Facts.DelegateTableCommit.Run : ToolUp.Facts.DelegateRun { get }
+ToolUp.Facts.DelegateTableCompaction (class)
+ToolUp.Facts.DelegateTableCompaction..ctor(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.DateTime], System.Int64, ToolUp.Facts.DelegateCompactionReport)
+ToolUp.Facts.DelegateTableCompaction.Bytes : System.Int64 { get }
+ToolUp.Facts.DelegateTableCompaction.Ranges : Microsoft.FSharp.Collections.FSharpList`1[System.DateTime] { get }
+ToolUp.Facts.DelegateTableCompaction.Report : ToolUp.Facts.DelegateCompactionReport { get }
+ToolUp.Facts.DelegateTableCompaction.Scope : System.String { get }
+ToolUp.Facts.DelegateTableCompaction.TableId : System.String { get }
 ToolUp.Facts.DelegateTableHead (class)
 ToolUp.Facts.DelegateTableHead..ctor(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DelegateTableCommit])
 ToolUp.Facts.DelegateTableHead.Commits : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DelegateTableCommit] { get }
 ToolUp.Facts.DelegateTableWriter (class)
+ToolUp.Facts.DelegateTablesCompactedEvent (class)
+ToolUp.Facts.DelegateTablesCompactedEvent..ctor(System.Guid, System.Int32, ToolUp.Facts.DelegateCompactionReport)
+ToolUp.Facts.DelegateTablesCompactedEvent.Attempt : System.Int32 { get }
+ToolUp.Facts.DelegateTablesCompactedEvent.JobId : System.Guid { get }
+ToolUp.Facts.DelegateTablesCompactedEvent.Report : ToolUp.Facts.DelegateCompactionReport { get }
 ToolUp.Facts.DelegatedFactStore (class)
 ToolUp.Facts.DelegatedFactStore.Compact(ToolUp.Platform.ResolvedScope) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Facts.DelegateCompactionReport]
 ToolUp.Facts.DelegatedFactStore.Current(System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DelegateFact], ToolUp.Facts.DelegateRefusal]]
@@ -1916,11 +1954,12 @@ ToolUp.Facts.FactsCompose.withToleranceTriggers(Microsoft.FSharp.Collections.FSh
 ToolUp.Facts.FactsCompose.withWithholdingSurface(System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.Facts.FactsCompose.withWithholdingSurface(System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp  (obsolete)
 ToolUp.Facts.FactsComposeOptions (class)
-ToolUp.Facts.FactsComposeOptions..ctor(System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactStoreReplacement], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.CompiledQuestion, System.String]]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DisclosurePurposeConfig], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DeclassificationBudgetConfig], Microsoft.FSharp.Core.FSharpOption`1[System.Int32], System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoverageNarrative+CoverageNarrativeOptions], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]]], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ToleranceTrigger], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.TeamOutputVisibilityDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactPublicationConfig], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.PeerTrustAnchor]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoherenceCheckSchedule], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.NarrativeCalculations], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.NarrativeForecasts], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.PeriodLabelForm], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSliceVintageBinding], System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.ModelLineRefreshDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.ModelForecastsDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.RegisteredPipelineProfile], Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.AIToolDefinition, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.MethodProfile], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DatasetModelsDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactTablesOptions], Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.GroundingEnvelopeSealDeclaration])
+ToolUp.Facts.FactsComposeOptions..ctor(System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactStoreReplacement], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.CompiledQuestion, System.String]]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DisclosurePurposeConfig], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DeclassificationBudgetConfig], Microsoft.FSharp.Core.FSharpOption`1[System.Int32], System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DelegateCompactionSchedule], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoverageNarrative+CoverageNarrativeOptions], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]]], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ToleranceTrigger], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.TeamOutputVisibilityDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactPublicationConfig], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.PeerTrustAnchor]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoherenceCheckSchedule], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.NarrativeCalculations], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.NarrativeForecasts], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.PeriodLabelForm], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSliceVintageBinding], System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.ModelLineRefreshDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.ModelForecastsDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.RegisteredPipelineProfile], Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.AIToolDefinition, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.MethodProfile], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DatasetModelsDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactTablesOptions], Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.GroundingEnvelopeSealDeclaration])
 ToolUp.Facts.FactsComposeOptions.CoherenceChecks : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoherenceCheckSchedule] { get }
 ToolUp.Facts.FactsComposeOptions.CoverageNarratives : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoverageNarrative+CoverageNarrativeOptions] { get }
 ToolUp.Facts.FactsComposeOptions.DatasetModels : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DatasetModelsDeclaration] { get }
 ToolUp.Facts.FactsComposeOptions.DeclassificationBudgets : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DeclassificationBudgetConfig] { get }
+ToolUp.Facts.FactsComposeOptions.DelegateCompaction : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DelegateCompactionSchedule] { get }
 ToolUp.Facts.FactsComposeOptions.DelegateFacts : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Facts.FactsComposeOptions.DeliveryTrigger : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]]] { get }
 ToolUp.Facts.FactsComposeOptions.DisclosureFanOut : Microsoft.FSharp.Core.FSharpOption`1[System.Int32] { get }
@@ -1954,6 +1993,7 @@ ToolUp.Facts.FactsOperatorTaskCompose (class)
 ToolUp.Facts.FactsOperatorTaskCompose.withFactsOperatorTasks(ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.Facts.FactsOperatorTasks (class)
 ToolUp.Facts.FactsOperatorTasks.AttributeDelegateRows : System.String (literal)
+ToolUp.Facts.FactsOperatorTasks.CompactDelegateTables : System.String (literal)
 ToolUp.Facts.FactsOperatorTasks.ReissueJobs : System.String (literal)
 ToolUp.Facts.FactsOperatorTasks.attributeDelegateRowsTask : ToolUp.Platform.Compose.StartupModes+OperatorTask { get }
 ToolUp.Facts.FactsOperatorTasks.reissueJobsTask : ToolUp.Platform.Compose.StartupModes+OperatorTask { get }

@@ -2,7 +2,7 @@
 // Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
 module ToolUp.Platform.Tests.InProcess.FactsOperatorTaskTests
 
-// ─── The fact tier's two operator tasks ──────────────────────────────
+// ─── The fact tier's operator tasks ──────────────────────────────────
 //
 //   1. **Row attribution.** Over a delegated table whose stored image
 //      predates attribution, a dry run names every unattributed row and
@@ -14,10 +14,15 @@ module ToolUp.Platform.Tests.InProcess.FactsOperatorTaskTests
 //      deployment's resolver resolves the named principal to — only when
 //      that scope is the key the operator named. Every other job is left as
 //      it was, and a key the grammar does not render is refused.
+//   3. **Compaction.** A dry run names the ranges it would copy into blocks
+//      and writes nothing; the run's report is the dry run's, and is what the
+//      storage then holds and a series read then reads. A second run finds
+//      nothing. Delegated tables carry the task with no further composing.
 
 open System
 open System.Text
 open Expecto
+open Microsoft.Extensions.DependencyInjection
 open ToolUp.Platform
 open ToolUp.Platform.BlobStorage
 open ToolUp.Platform.Grounding
@@ -422,4 +427,182 @@ let private reissueTests =
         }
     ]
 
-let tests = testList "Fact tier operator tasks" [ attributionTests; reissueTests ]
+// ─── 3. Compaction ───────────────────────────────────────────────────
+
+/// Every blob of the scope, with its bytes.
+let private everything (w: DelegatedWorld) : Map<string, byte[]> =
+    w.Storage.List(w.Scope.ScopeId, "")
+    |> Async.RunSynchronously
+    |> List.map (fun name ->
+        match w.Storage.Download(w.Scope.ScopeId, name) |> Async.RunSynchronously with
+        | Ok bytes -> name, bytes
+        | Error e -> failtestf "download '%s': %s" name e)
+    |> Map.ofList
+
+let private blocksIn (blobs: Map<string, byte[]>) =
+    blobs
+    |> Map.filter (fun name _ -> name.StartsWith("_delegate-tables/blocks/", StringComparison.Ordinal))
+
+let private compacting (w: DelegatedWorld) (dryRun: bool) =
+    DelegateCompactionRun.compact w.Storage dryRun [ table.Id ] [ w.Scope.ScopeId ]
+    |> Async.RunSynchronously
+
+/// January to June of two products, one run a month.
+let private halfYear () =
+    let w = delegatedWorld ()
+
+    for m in 1..6 do
+        match run w (sliced m) [ row "a1" m (decimal m); row "a2" m (decimal (10 * m)) ] with
+        | Ok _ -> ()
+        | Error e -> failtestf "month %d: %s" m (FactTableWriteError.describe e)
+
+    w
+
+let private compactionTests =
+    testList "delegate compaction" [
+
+        test "a dry run names what it would copy and writes nothing; the run's report is what a read then finds" {
+            let w = halfYear ()
+            let before = everything w
+
+            let planned = compacting w true
+            Expect.isTrue planned.DryRun "said to be a dry run"
+            Expect.equal (everything w) before "nothing written, nothing removed"
+
+            let plan = List.exactlyOne planned.Tables
+            Expect.isGreaterThan plan.Report.Written 0 "blocks to write"
+            Expect.equal plan.Ranges.Length plan.Report.Ranges "every range named"
+
+            let text = DelegateCompactionRun.render planned
+            Expect.stringContains text "dry run, nothing written" "the report says so"
+            Expect.stringContains text "would copy" "in the conditional"
+
+            for start in plan.Ranges do
+                Expect.stringContains text (start.ToString "yyyy-MM-dd") "and lists each range by its first day"
+
+            // The ranges a half-year of months starts in.
+            Expect.all plan.Ranges (fun s -> s > DateTime(2025, 10, 1) && s < DateTime(2026, 7, 1)) "in the half-year"
+
+            let reads = [ for m in 1..6 -> cell w "a1" m ]
+            let made = compacting w false
+            Expect.equal made.Tables planned.Tables "the run did what the dry run said"
+            Expect.equal (DelegateCompactionRun.exitCode made) 0 "exit 0"
+
+            let blocks = blocksIn (everything w)
+            Expect.equal blocks.Count plan.Report.Written "the blocks the report counts"
+
+            Expect.equal
+                (blocks |> Map.toList |> List.sumBy (fun (_, bytes) -> int64 bytes.Length))
+                plan.Bytes
+                "and their bytes"
+
+            Expect.equal [ for m in 1..6 -> cell w "a1" m ] reads "every read answers as it did"
+
+            let again = compacting w false
+            Expect.equal (List.exactlyOne again.Tables).Report.Written 0 "a second run finds nothing to copy"
+            Expect.isEmpty (List.exactlyOne again.Tables).Ranges "and names nothing"
+        }
+
+        test "a dry run counts the stale blocks it would remove, and leaves them" {
+            let w = halfYear ()
+            compacting w false |> ignore
+
+            match run w (sliced 2) [ row "a1" 2 99m ] with
+            | Ok _ -> ()
+            | Error e -> failtestf "the restatement: %s" (FactTableWriteError.describe e)
+
+            let before = everything w
+            let planned = List.exactlyOne (compacting w true).Tables
+            Expect.isGreaterThan planned.Report.Removed 0 "the restated range's earlier blocks"
+            Expect.equal (everything w) before "left where they are"
+            Expect.equal (List.exactlyOne (compacting w false).Tables) planned "the run removes them"
+            Expect.equal (valueOf' (cell w "a1" 2)) 99m "and the restated month reads"
+        }
+
+        test "a table that cannot be copied is named, and the exit code says so" {
+            let w = halfYear ()
+
+            let report =
+                DelegateCompactionRun.compact (WriteRefusingBlobStorage w.Storage) false [ table.Id ] [
+                    w.Scope.ScopeId
+                ]
+                |> Async.RunSynchronously
+
+            Expect.equal (DelegateCompactionRun.exitCode report) 1 "exit 1"
+
+            Expect.stringContains
+                (DelegateCompactionRun.render report)
+                WriteRefusingBlobStorage.Reason
+                "the reason is in the report"
+        }
+
+        test "a composition with delegated tables carries the task, over the scopes its arguments name" {
+            let w = halfYear ()
+
+            let app =
+                DelegateFactHarness.enabledApp ()
+                |> FactsCompose.withOptions {
+                    FactsComposeOptions.defaults with
+                        DelegateFacts = [ table.Id ]
+                }
+
+            let tables =
+                FactTableRegistry.build [
+                    {
+                        FactTableRegistration.Module = "sales"
+                        Definition = table
+                    }
+                ] [ BindFactTable(table.Id, DelegateFact.Destination) ]
+
+            let services =
+                (ServiceCollection() :> IServiceCollection)
+                    .AddSingleton<IBlobStorage>(w.Storage)
+                    .AddSingleton<IEventStore>(InMemoryEventStore.InMemoryEventStore())
+                    .AddSingleton<IMetricRegistry>(registry)
+                    .AddSingleton<IFactTableRegistry>(tables)
+                    .AddSingleton<ILogger>(silentLogger)
+                    .AddSingleton<IScopeEnumerator>(
+                        { new IScopeEnumerator with
+                            member _.Name = "one team"
+                            member _.ListScopes() = async { return [ w.Scope.ScopeId ] }
+                        }
+                    )
+
+            match ServerApp.serviceConfig app with
+            | Some configure -> configure services |> ignore
+            | None -> failtest "the composition registers nothing"
+
+            use provider = services.BuildServiceProvider()
+
+            let task =
+                provider.GetServices<StartupModes.OperatorTask>()
+                |> Seq.filter (fun t -> t.Name = FactsOperatorTasks.CompactDelegateTables)
+                |> Seq.exactlyOne
+
+            let run (args: string list) =
+                task.Run(provider, args) |> Async.RunSynchronously
+
+            for args in
+                [
+                    []
+                    [ "--scope" ]
+                    [ "--scope"; "a"; "--all-scopes" ]
+                    [ "--force"; "--all-scopes" ]
+                ] do
+                let text, code = run args
+                Expect.equal code 2 (sprintf "%A is a usage error" args)
+                Expect.stringContains text "usage: facts-compact-delegate-tables" "with the usage"
+
+            let planned, code = run [ "--all-scopes"; "--dry-run" ]
+            Expect.equal code 0 "the dry run"
+            Expect.stringContains planned w.Scope.ScopeId "names the scope it enumerated"
+            Expect.isEmpty (blocksIn (everything w)) "and writes nothing"
+
+            let _, code = run [ "--scope"; w.Scope.ScopeId ]
+            Expect.equal code 0 "the run"
+            Expect.isNonEmpty (blocksIn (everything w)) "copies"
+        }
+    ]
+
+let tests =
+    testList "Fact tier operator tasks" [ attributionTests; reissueTests; compactionTests ]
