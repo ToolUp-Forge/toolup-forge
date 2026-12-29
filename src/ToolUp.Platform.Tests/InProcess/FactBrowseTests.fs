@@ -4313,8 +4313,8 @@ module private ViewInputs =
     let unwritten (surface: FactSurfaceOptions) (scope: ResolvedScope) : Written =
         unwrittenOn (InMemoryBlobStorage()) surface scope
 
-    /// `w`, over `storage`, with its cube's rows held by the delegate writer.
-    let delegatingCube (storage: IBlobStorage) (w: Written) : Written =
+    /// `w`, over `storage`, with its tables' rows held by the delegate writer.
+    let delegating (storage: IBlobStorage) (w: Written) : Written =
         let clock = tickingClock ()
 
         let tables =
@@ -4324,13 +4324,10 @@ module private ViewInputs =
                         FactTableRegistration.Module = "sales"
                         Definition = table
                     }
-            ] [
-                BindFactTable(cube.Id, DelegateFact.Destination)
-                BindFactTable(targets.Id, DefaultFactTableWriter.Destination)
-            ]
+            ] [ BindAllFactTables DelegateFact.Destination ]
 
         let delegates =
-            match DelegateFacts.resolve tables (Some registry) [ cube.Id ] with
+            match DelegateFacts.resolve tables (Some registry) [ cube.Id; targets.Id ] with
             | Ok delegates -> delegates
             | Error e -> failtestf "resolve: %s" e
 
@@ -4352,10 +4349,16 @@ module private ViewInputs =
                         clock
         }
 
-    /// `w` with its cube's first run opened with `days`, its day-1 revision
-    /// with `dayOne`, and its targets.
-    let commitRuns (days: FactTableRunOptions) (dayOne: FactTableRunOptions) (w: Written) : Written =
-        let writer, scope = w.Writer, w.Scope
+    /// `unwritten` in `scope`, its cube's first run opened with `days` and its
+    /// day-1 revision with `dayOne`.
+    let writtenIn
+        (surface: FactSurfaceOptions)
+        (scope: ResolvedScope)
+        (days: FactTableRunOptions)
+        (dayOne: FactTableRunOptions)
+        : Written =
+        let w = unwritten surface scope
+        let writer = w.Writer
         commit writer scope cube.Id days (cubeRows [ 0..2 ] (fun _ _ -> 0m))
 
         commit writer scope cube.Id (dayOne |> FactTableRunOptions.forSlice (dayOf 1)) (dayOneRun (fun _ _ -> 5m))
@@ -4375,16 +4378,6 @@ module private ViewInputs =
         ]
 
         w
-
-    /// `unwritten` in `scope`, its cube's first run opened with `days` and its
-    /// day-1 revision with `dayOne`.
-    let writtenIn
-        (surface: FactSurfaceOptions)
-        (scope: ResolvedScope)
-        (days: FactTableRunOptions)
-        (dayOne: FactTableRunOptions)
-        : Written =
-        unwritten surface scope |> commitRuns days dayOne
 
     let written () : Written =
         writtenIn
@@ -7294,16 +7287,26 @@ module private DecidedAlone =
         plantSource w
         w
 
-    /// `derivedWorld` with its cube delegated: the same runs, and no fact
-    /// stored for a row.
-    let derivedCells () : ViewInputs.Written =
+    /// Three days of the cube, the second derived from the restricted source
+    /// and revised whole, by the default writer or (`delegated`) by the
+    /// delegate writer, which stores no fact for a row. Whole, since a row a
+    /// revision leaves out stays a fact of the default writer's.
+    let derivedDays (delegated: bool) : ViewInputs.Written =
         let scope = ClassGate.resolvedAt ("t" + Guid.NewGuid().ToString("N"))
         let storage = InMemoryBlobStorage() :> IBlobStorage
 
         let w =
             ViewInputs.unwrittenOn storage FactSurfaceOptions.always scope
-            |> ViewInputs.delegatingCube storage
-            |> ViewInputs.commitRuns FactTableRunOptions.none derived
+            |> if delegated then ViewInputs.delegating storage else id
+
+        let commit options rows =
+            ViewInputs.commit w.Writer w.Scope ViewInputs.cube.Id options rows
+
+        commit FactTableRunOptions.none (ViewInputs.cubeRows [ 0..2 ] (fun _ _ -> 0m))
+
+        commit
+            (derived |> FactTableRunOptions.forSlice (ViewInputs.dayOf 1))
+            (ViewInputs.cubeRows [ 1 ] (fun _ _ -> 5m))
 
         plantSource w
         w
@@ -7523,8 +7526,8 @@ let private decidedAloneTests =
 
         test "a delegated table's columns are judged in one read, and alone, as the stored facts are" {
             for condition, config, events in DecidedAlone.taints do
-                let stored = DecidedAlone.derivedWorld ()
-                let cells = DecidedAlone.derivedCells ()
+                let stored = DecidedAlone.derivedDays false
+                let cells = DecidedAlone.derivedDays true
 
                 let depsOf (w: ViewInputs.Written) =
                     ViewInputs.depsOver w (FactDisclosureGate(w.Store, w.Events, taint = config))
@@ -7532,11 +7535,33 @@ let private decidedAloneTests =
                 for source, query in DecidedAlone.apart do
                     let label = sprintf "%s, %s" condition source
 
+                    // The table keeps the current run alone, and a figure's id
+                    // there is each writer's own, so an audit row is compared
+                    // without the ids it names.
                     let reading (w: ViewInputs.Written) answer =
                         let columns, rows =
                             DecidedAlone.everyRow w.Events w.Scope (fun () -> answer (depsOf w) w.Scope query)
 
-                        Columns.unstamped columns, rows
+                        Columns.unstamped columns
+                        |> List.map (fun column -> {
+                            column with
+                                Series =
+                                    column.Series
+                                    |> Result.map (fun series -> {
+                                        series with
+                                            Points =
+                                                series.Points
+                                                |> List.map (fun p -> {
+                                                    p with
+                                                        FactId = ""
+                                                        AsOf = DateTime.MinValue
+                                                })
+                                    })
+                        }),
+                        rows
+                        |> List.map (fun (kind, payload) ->
+                            kind, Regex.Replace(payload, "FactId\":\"[0-9a-f]{64}\"", "FactId\":\"\""))
+                        |> List.sort
 
                     let expected, owed = reading stored Columns.served
 
