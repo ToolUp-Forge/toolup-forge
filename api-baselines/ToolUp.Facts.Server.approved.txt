@@ -1036,9 +1036,11 @@ ToolUp.Facts.DisclosureReachFinding (class)
 ToolUp.Facts.DisclosureReachFinding.Code : System.String (literal)
 ToolUp.Facts.DisclosureReachFinding.assess(ToolUp.Facts.DisclosureTaintConfig, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.WithholdingSurface]) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
 ToolUp.Facts.DisclosureStages (class)
+ToolUp.Facts.DisclosureStages.UnknownDerivationRef : System.String (literal)
 ToolUp.Facts.DisclosureStages.auditRows(ToolUp.Facts.DisclosureAuditContext, ToolUp.Facts.GroundedRead) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DisclosureAuditRow]
 ToolUp.Facts.DisclosureStages.budget(ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DeclassificationBudgetOutcome]) : ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict
 ToolUp.Facts.DisclosureStages.crossings(ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.TaintOutcome]) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.TaintCrossing]
+ToolUp.Facts.DisclosureStages.derivation(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DisclosureTaintIndex], System.String, ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict) : ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict
 ToolUp.Facts.DisclosureStages.derivedInput(ToolUp.Facts.DisclosureTaintConfig, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DeclassificationRoutine], System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, ToolUp.Facts.TaintLabel], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1[System.String]], ToolUp.Facts.GroundedRead) : ToolUp.Facts.DerivedInputVerdict
 ToolUp.Facts.DisclosureStages.needsViewer(Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.DisclosureViewer, Microsoft.FSharp.Core.FSharpOption`1[System.Boolean]]]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.HeldFactRow]) : System.Boolean
 ToolUp.Facts.DisclosureStages.purpose(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DisclosurePurposeConfig], Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
@@ -2585,12 +2587,15 @@ ToolUp.Facts.GroundingResolution+Tags.GroundingUnregisteredKind : System.Int32 (
 ToolUp.Facts.GroundingResolution+Tags.GroundingUnresolved : System.Int32 (literal)
 ToolUp.Facts.GroundingResolution+Tags.GroundingWithheld : System.Int32 (literal)
 ToolUp.Facts.HeldFactRow (class)
-ToolUp.Facts.HeldFactRow..ctor(System.String, System.String, Fuaran.Facts.Disclosure)
+ToolUp.Facts.HeldFactRow..ctor(System.String, System.String, Fuaran.Facts.Disclosure, ToolUp.Facts.FigureDerivation)
+ToolUp.Facts.HeldFactRow.Derivation : ToolUp.Facts.FigureDerivation { get }
 ToolUp.Facts.HeldFactRow.Disclosure : Fuaran.Facts.Disclosure { get }
 ToolUp.Facts.HeldFactRow.FactId : System.String { get }
 ToolUp.Facts.HeldFactRow.Metric : System.String { get }
 ToolUp.Facts.HeldFactRowModule (class)
+ToolUp.Facts.HeldFactRowModule.ofContributor(System.String, ToolUp.Facts.FactBucketRow, ToolUp.Facts.FactBucketContributor) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.HeldFactRow]
 ToolUp.Facts.HeldFactRowModule.ofFact(Fuaran.Facts.Fact) : ToolUp.Facts.HeldFactRow
+ToolUp.Facts.HeldFactRowModule.ofSurfaceRow(System.String, ToolUp.Facts.FactSurfaceRow) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.HeldFactRow]
 ToolUp.Facts.IAnswerPlanner (interface)
 ToolUp.Facts.IAnswerPlanner.Plan(ToolUp.Platform.ResolvedScope, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Facts.AnswerPlan]
 ToolUp.Facts.IAnswerPlanner.Record(ToolUp.Platform.ResolvedScope, System.String, ToolUp.Facts.AnswerPlan) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]

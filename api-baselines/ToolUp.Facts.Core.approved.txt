@@ -386,6 +386,7 @@ ToolUp.Facts.DisclosureTaintNodeModule.inferredInputs(ToolUp.Facts.DisclosureTai
 ToolUp.Facts.DisclosureTaintNodeModule.join(ToolUp.Facts.DisclosureTaintNode, ToolUp.Facts.DisclosureTaintNode) : ToolUp.Facts.DisclosureTaintNode
 ToolUp.Facts.DisclosureTaintNodeModule.namedInputs(ToolUp.Facts.DisclosureTaintNode) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.Facts.DisclosureTaintNodeModule.ofFact(Fuaran.Facts.Fact) : ToolUp.Facts.DisclosureTaintNode
+ToolUp.Facts.DisclosureTaintNodeModule.ofInputs(Fuaran.Facts.Disclosure, Microsoft.FSharp.Collections.FSharpList`1[System.String]) : ToolUp.Facts.DisclosureTaintNode
 ToolUp.Facts.DisclosureTaintNodeModule.versionOf(ToolUp.Facts.DisclosureTaintNode) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
 ToolUp.Facts.DisclosureViewer (class)
 ToolUp.Facts.DisclosureViewer..ctor(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.TeamRole], System.Boolean, ToolUp.Platform.TeamVisibilityLevel)
@@ -547,12 +548,37 @@ ToolUp.Facts.FactWriteCollision (class)
 ToolUp.Facts.FactWriteCollision..ctor()
 ToolUp.Facts.FactWriteCollision..ctor(System.String)
 ToolUp.Facts.FactWriteCollision.Data0 : System.String { get }
+ToolUp.Facts.FigureDerivation (class)
+ToolUp.Facts.FigureDerivation.IsFact : System.Boolean { get }
+ToolUp.Facts.FigureDerivation.IsNode : System.Boolean { get }
+ToolUp.Facts.FigureDerivation.IsPlace : System.Boolean { get }
+ToolUp.Facts.FigureDerivation.IsUnknown : System.Boolean { get }
+ToolUp.Facts.FigureDerivation.Tag : System.Int32 { get }
+ToolUp.Facts.FigureDerivation.Unknown : ToolUp.Facts.FigureDerivation { get }
+ToolUp.Facts.FigureDerivation+Fact (class)
+ToolUp.Facts.FigureDerivation+Fact.Item : Fuaran.Facts.Fact { get }
+ToolUp.Facts.FigureDerivation+Node (class)
+ToolUp.Facts.FigureDerivation+Node.Item : ToolUp.Facts.DisclosureTaintNode { get }
+ToolUp.Facts.FigureDerivation+Place (class)
+ToolUp.Facts.FigureDerivation+Place.Item : ToolUp.Facts.FigurePlace { get }
+ToolUp.Facts.FigureDerivation+Tags (class)
+ToolUp.Facts.FigureDerivation+Tags.Fact : System.Int32 (literal)
+ToolUp.Facts.FigureDerivation+Tags.Node : System.Int32 (literal)
+ToolUp.Facts.FigureDerivation+Tags.Place : System.Int32 (literal)
+ToolUp.Facts.FigureDerivation+Tags.Unknown : System.Int32 (literal)
+ToolUp.Facts.FigurePlace (class)
+ToolUp.Facts.FigurePlace..ctor(Fuaran.Facts.SubjectRef, System.DateTime, System.DateTime)
+ToolUp.Facts.FigurePlace.PeriodFrom : System.DateTime { get }
+ToolUp.Facts.FigurePlace.PeriodTo : System.DateTime { get }
+ToolUp.Facts.FigurePlace.Subject : Fuaran.Facts.SubjectRef { get }
 ToolUp.Facts.FreshnessHistogram (class)
 ToolUp.Facts.FreshnessHistogram..ctor(System.Int32, System.Int32)
 ToolUp.Facts.FreshnessHistogram.FreshCount : System.Int32 { get }
 ToolUp.Facts.FreshnessHistogram.StaleCount : System.Int32 { get }
 ToolUp.Facts.IDisclosureTaintAncestrySource (interface)
 ToolUp.Facts.IDisclosureTaintAncestrySource.ReadTaintAncestry(ToolUp.Platform.ResolvedScope, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DisclosureTaintIndex]]
+ToolUp.Facts.IDisclosureTaintFigureSource (interface)
+ToolUp.Facts.IDisclosureTaintFigureSource.ReadFigureTaint(ToolUp.Platform.ResolvedScope, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.JudgedFigure]) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Facts.DisclosureTaintIndex]
 ToolUp.Facts.IDisclosureTaintIndexSource (interface)
 ToolUp.Facts.IDisclosureTaintIndexSource.ReadTaintIndex(ToolUp.Platform.ResolvedScope) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Facts.DisclosureTaintIndex]
 ToolUp.Facts.ISpecRefusal (interface)
@@ -564,6 +590,11 @@ ToolUp.Facts.IndexDelta..ctor(System.String, Microsoft.FSharp.Core.FSharpOption`
 ToolUp.Facts.IndexDelta.Head : System.String { get }
 ToolUp.Facts.IndexDelta.Lineage : System.String { get }
 ToolUp.Facts.IndexDelta.Retires : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Facts.JudgedFigure (class)
+ToolUp.Facts.JudgedFigure..ctor(System.String, System.String, ToolUp.Facts.FigureDerivation)
+ToolUp.Facts.JudgedFigure.Derivation : ToolUp.Facts.FigureDerivation { get }
+ToolUp.Facts.JudgedFigure.FactId : System.String { get }
+ToolUp.Facts.JudgedFigure.Metric : System.String { get }
 ToolUp.Facts.MethodRefusal (class)
 ToolUp.Facts.MethodRefusal.IsArgumentMistyped : System.Boolean { get }
 ToolUp.Facts.MethodRefusal.IsArgumentNotAdmitted : System.Boolean { get }

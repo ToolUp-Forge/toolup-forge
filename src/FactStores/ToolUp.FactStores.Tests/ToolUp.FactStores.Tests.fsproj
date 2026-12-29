@@ -24,6 +24,7 @@
         <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IFactStoreContract.fs" Link="Contracts\IFactStoreContract.fs" />
         <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IFactTableOrphanSweepContract.fs" Link="Contracts\IFactTableOrphanSweepContract.fs" />
         <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IFactTableWriterContract.fs" Link="Contracts\IFactTableWriterContract.fs" />
+        <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IHeldFactRowDisclosureGateContract.fs" Link="Contracts\IHeldFactRowDisclosureGateContract.fs" />
         <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IModelledFactStoreContract.fs" Link="Contracts\IModelledFactStoreContract.fs" />
         <Compile Include="..\..\ToolUp.Platform.Tests\InProcess\DelegateFactHarness.fs" Link="InProcess\DelegateFactHarness.fs" />
         <Compile Include="..\..\ToolUp.Platform.Tests\InProcess\DelegateHistoryHarness.fs" Link="InProcess\DelegateHistoryHarness.fs" />

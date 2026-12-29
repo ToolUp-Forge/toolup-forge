@@ -15,7 +15,7 @@
 # interface (api-baselines) with two or more production implementations.
 # A new seam therefore arrives here on its own rather than being forgotten.
 #
-# At generation: 110 of 201 replaceable seams packed; 106 of 174 bindable packs bound twice or more.
+# At generation: 111 of 203 replaceable seams packed; 107 of 175 bindable packs bound twice or more.
 
 # Replaceable seams carrying no contract pack. Author the pack and drop the row.
 [UNPACKED]

@@ -3693,6 +3693,40 @@ let private cellTaintTests =
                 "and nothing asks where no policy taints"
         }
 
+        test "a policy that does not walk taint costs a check of cells no read and no audit row" {
+            let counting = FactStoreTests.CountingBlobStorage(InMemoryBlobStorage())
+
+            let w =
+                delegatedWorldOver (counting :> IBlobStorage) FactTableHistoryMode.AppendByRun true
+
+            twoMonths w fromLicensed |> ignore
+            let rows = revenueRows w
+
+            // A policy of its own surfaces, which taints nothing.
+            let plain =
+                DisclosureTaintConfig.ofLists [
+                    {
+                        PolicyRef = "licensed"
+                        Mode = Plain
+                        PermitSurfaces = []
+                        ContributorScope = None
+                    }
+                ] []
+
+            for config, reads in [ DisclosureTaintConfig.empty, false; plain, false; partyConfig, true ] do
+                counting.Reset()
+
+                let verdicts, audit =
+                    withAudit w (fun () ->
+                        (gateOver config w :> IHeldFactRowDisclosureGate)
+                            .CheckHeldRows(w.Scope, "reader", FactBrowse, rows |> List.map _.FactId, rows)
+                        |> Async.RunSynchronously)
+
+                Expect.allEqual (verdicts |> Map.values) FactDisclosable "each figure is shown"
+                Expect.equal audit [] "nothing is owed an audit row"
+                Expect.equal (counting.Downloads + counting.Lists > 0) reads "a store is read only to walk taint"
+        }
+
         test "a figure derived from a cell nobody quoted is not recorded as derived from nothing" {
             let w =
                 writtenBy true (skuTableUnder FactTableDisclosure.Surfaceable FactTableHistoryMode.AppendByRun)

@@ -286,7 +286,85 @@ let private liveTests (conn: string) =
         }
         : ToolUp.Platform.Tests.Contracts.IFactBucketClassReadContract.BucketClassHarness)
 
+    // A world of the delegate writer over the PostgreSQL store, which answers a
+    // check with an ancestry and not the whole index; and the default writer's
+    // world its cells are held to, over a store that keeps one blob index.
+    let overPostgres (table: FactTableDefinition) : World =
+        let clock = tickingClock ()
+        let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+        let inner =
+            ToolUp.FactStores.Postgres.PostgresFactStore.createWithDataSource
+                dataSource
+                liveOptions
+                events
+                (Some registry)
+                clock
+            :> IFactStore
+
+        delegatedOf table inner (InMemoryBlobStorage() :> IBlobStorage) events clock (newScope ())
+
+    let overBlobs (table: FactTableDefinition) : World =
+        plainWorldOf (InMemoryBlobStorage() :> IBlobStorage) table
+
     testList "live over PostgreSQL" [
+        ToolUp.Platform.Tests.Contracts.IHeldFactRowDisclosureGateContract.figureTests
+            "FactDisclosureGate over DelegatedFactStore over PostgresFactStore"
+            (figureHarness overBlobs)
+            (figureHarness overPostgres)
+
+        test "a quoted cell is judged over PostgreSQL as it is unquoted, and not for its own run's record" {
+            for own, inputs, expected in
+                [
+                    FactTableDisclosure.Restricted "panel", [], FactDisclosable
+                    FactTableDisclosure.Surfaceable, [ "sha256:" + String('b', 64) ], FactNotDisclosable "licensed"
+                ] do
+                let w = overPostgres (skuTableUnder own FactTableHistoryMode.AppendByRun)
+
+                for input in inputs do
+                    assertedIn w.Inner w.Scope {
+                        visitsDraft "north" 1m with
+                            Value = Series(HostKey input, None)
+                            Disclosure = Restricted "licensed"
+                    }
+                    |> ignore
+
+                commitUnder
+                    {
+                        FactTableRunOptions.none with
+                            Inputs = inputs
+                    }
+                    w
+                    [ row "acme" "a1" 10m; row "acme" "a2" 20m ]
+                |> ignore
+
+                let rows = revenueRows w
+
+                let config =
+                    DisclosureTaintConfig.ofLists [
+                        for name, surfaces in [ "panel", [ FactBrowse ]; "licensed", [] ] do
+                            {
+                                PolicyRef = name
+                                Mode = TaintPropagating
+                                PermitSurfaces = surfaces
+                                ContributorScope = None
+                            }
+                    ] []
+
+                let judged () =
+                    (FactDisclosureGate(w.Store, w.Events, taint = config) :> IHeldFactRowDisclosureGate)
+                        .CheckHeldRows(w.Scope, "reader", FactBrowse, rows |> List.map _.FactId, rows)
+                    |> Async.RunSynchronously
+                    |> Map.values
+                    |> List.ofSeq
+
+                Expect.equal (held w "revenue") [] "nothing is quoted yet"
+                Expect.allEqual (judged ()) expected "unquoted"
+                point w "revenue" [ "acme"; "a1" ] |> ignore
+                Expect.hasLength (held w "revenue") 1 "one cell is a stored fact"
+                Expect.allEqual (judged ()) expected "one of them quoted"
+        }
+
         test "a row off its lineage is not answered as current with delegated tables composed" {
             let clock = tickingClock ()
             let storage = InMemoryBlobStorage() :> IBlobStorage
