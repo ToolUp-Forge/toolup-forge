@@ -134,8 +134,9 @@ the class the row carries, and the class it was committed under is not looked up
 - **Under a configuration that cannot taint, a cell is judged by the class its column has now.** Nothing about its history
   is read there, so a class lowered since a commit does release that commit's cells. A cell quoted before the class was
   lowered and asked for by its id keeps the class it was stored with.
-- **A row of a run a later commit replaced is judged only where something quoted it**, where the gate walks taint: by that
-  stored fact, under its class. The rest are withheld, since the current table no longer holds them.
+- **A row a later commit replaced is judged only where it was quoted while it was current**, where the gate walks taint: by
+  that stored fact, under its class. The rest are withheld, since the current table no longer holds them. A quote of a past
+  run, asked for by id, is judged.
 
 ## What it costs
 

@@ -4002,8 +4002,8 @@ type DelegatedFactStore
             // A figure its caller read as a row and its table no longer holds
             // there, a later commit having replaced it. Its row carries the class
             // declared when it was read, and the index says nothing of `Internal`:
-            // where something quoted it, the stored fact is what is settled, and
-            // where nothing did there is no node for it, and it is withheld.
+            // where it was quoted while it was current, that fact is what is
+            // settled; otherwise there is no node for it, and it is withheld.
             let! replaced =
                 Async.Parallel(
                     elsewhere

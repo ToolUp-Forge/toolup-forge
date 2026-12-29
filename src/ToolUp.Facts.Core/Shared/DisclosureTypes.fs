@@ -1371,8 +1371,8 @@ type IDisclosureTaintFigureSource =
     /// A figure the store cannot find is not settled, and the gate withholds it
     /// where the index holds no node for it either. A row whose run a later
     /// commit replaced is at no place in the current table: it is settled from
-    /// the fact that quoted it, under that fact's class, and withheld where
-    /// nothing did. A read that fails raises.
+    /// the fact a quote stored while it was current, under that fact's class,
+    /// and withheld where none did. A read that fails raises.
     ///
     /// A decorator over a store that offers this offers it too, by handing it
     /// on: behind one that hides it a quoted cell is judged by the class its

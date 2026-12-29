@@ -1253,10 +1253,11 @@ store reconstructs and records beside its log.
   class declared now is read.
 - **A cell committed under an older schema version holds both versions**, its record's and the one declared
   now. A routine limited to either (`DeclassificationRoutine.Versions`) clears nothing at it.
-- **A row a later commit replaced is judged by the fact that quoted it**, under the class that fact is
-  stored with, exactly as its id is. That covers a commit between the read and the check.
+- **A row a later commit replaced is judged by its stored fact**, where it was quoted while it was current:
+  under the class that fact is stored with, exactly as its id is. That covers a commit between the read and
+  the check.
 - **A cell whose derivation cannot be found is withheld**, under `unknown-derivation`: a later commit
-  replaced the row and nothing had quoted it, its column's record is missing, or its run names a fact
+  replaced the row and it was not quoted while it was current, its column's record is missing, or its run names a fact
   (`fact:<id>`) no store holds a node for. A run record that cannot be read fails the check.
 - **A fact the default writer stored before its table was delegated is no cell.** It is judged as it is
   stored. The default writer's record of the run (`_fact-tables/runs/`) is what says so, so keep those
