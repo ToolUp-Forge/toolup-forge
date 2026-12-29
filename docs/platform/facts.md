@@ -997,13 +997,8 @@ a `FactSeriesQuery` naming `Metrics`, a list, in place of `Metric`, and its answ
 `FactSeriesColumn` for each, in the order named: the column and its `FactSeries`, or its
 refusal.
 
-```fsharp
-open ToolUp.Facts
-
-/// Three columns over what `query` reads, in one call.
-let threeColumns (api: IFactBrowseApi) (query: FactSeriesQuery) =
-    api.QuerySeriesColumns(FactSeriesColumnsQuery.ofSingle [ "units"; "revenue"; "returns" ] query)
-```
+`FactSeriesColumnsQuery.ofSingle` makes the request from a single-column one;
+`docs/migrations/1801-a-series-read-answers-several-columns-in-one-read.md` shows a call.
 
 - **Each column is what it answers alone.** Its points and their order, its rendering, its
   withheld marks and its counts by policy are those of `QuerySeries` naming it, over a view

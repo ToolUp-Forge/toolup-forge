@@ -6224,6 +6224,43 @@ let private severalColumnTests =
             Expect.equal store.Asked [ ViewInputs.cubeMetrics ] "from one read of the store"
         }
 
+        test "a presentation request's metrics are asked for together, up to the read's column cap" {
+            let metrics = [ for i in 0 .. FactBrowseApi.MaxSeriesColumns + 1 -> sprintf "m%02d" i ]
+
+            let request: PresentationRequest = {
+                Kind = PresentationKind.Table
+                TableId = ViewInputs.cube.Id
+                Metrics = metrics
+                SubjectPrefix = []
+                SubjectLevel = None
+                Period = PresentationPeriod.Between(ViewInputs.day0, ViewInputs.day0.AddDays 3.0)
+                CompareTo = None
+                Title = None
+                Annotations = []
+                View = None
+            }
+
+            let reads = PresentationRequest.toColumnQueries 2000 request
+
+            Expect.equal
+                (reads |> List.map _.Metrics)
+                [
+                    List.take FactBrowseApi.MaxSeriesColumns metrics
+                    List.skip FactBrowseApi.MaxSeriesColumns metrics
+                ]
+                "one read, and another for the metrics past the cap"
+
+            Expect.isTrue
+                (reads
+                 |> List.forall (fun r -> (FactBrowseApi.seriesColumnsRefusal r.Metrics).IsNone))
+                "each read is one the server takes"
+
+            Expect.equal
+                (PresentationRequest.toQueries 2000 request)
+                (metrics |> List.map (fun m -> FactSeriesColumnsQuery.single m reads.Head))
+                "and the reads of one metric are those, in the same order"
+        }
+
         test "a page read refused as a whole is made again a metric at a time" {
             let deps = ViewInputs.scaleDeps (ViewInputs.CubeStore(2, 3))
             let scope = TestScope.resolved (newScope ())

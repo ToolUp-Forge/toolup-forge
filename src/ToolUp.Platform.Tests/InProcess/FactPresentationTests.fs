@@ -288,32 +288,6 @@ let private codecTests =
             Expect.equal queries.Head.PeriodFrom (day 1) "the range starts rangeDays - 1 days before the day"
             Expect.equal queries.Head.PeriodTo (day 4) "and ends after the day (exclusive)"
         }
-
-        test "the request's metrics are asked for together, up to the read's column cap" {
-            let metrics = [ for i in 0 .. FactBrowseApi.MaxSeriesColumns + 1 -> sprintf "m%02d" i ]
-            let wide = request PresentationKind.Table metrics 3
-
-            let reads = PresentationRequest.toColumnQueries 2000 wide
-
-            Expect.equal
-                (reads |> List.map _.Metrics)
-                [
-                    List.take FactBrowseApi.MaxSeriesColumns metrics
-                    List.skip FactBrowseApi.MaxSeriesColumns metrics
-                ]
-                "one read, and another for the metrics past the cap"
-
-            Expect.isTrue
-                (reads
-                 |> List.forall (fun r -> (FactBrowseApi.seriesColumnsRefusal r.Metrics).IsNone))
-                "each read is one the server takes"
-
-            for query in PresentationRequest.toQueries 2000 wide do
-                Expect.equal
-                    query
-                    (FactSeriesColumnsQuery.single query.Metric reads.Head)
-                    "a metric read alone reads what the read of them all does"
-        }
     ]
 
 let private builderTests =
