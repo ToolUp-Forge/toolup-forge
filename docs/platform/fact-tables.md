@@ -1250,9 +1250,13 @@ store reconstructs and records beside its log.
 - **A cell keeps the class it was committed under.** It is judged under the class in its column's record
   and under the class declared now. Lowering a column's class does not release what was committed under
   the older one; deliver the period again to release it. A cell asked for by its id is also held to the
-  class it was quoted under. Under a policy that does not walk taint only the class declared now is read.
+  class it was quoted under. Under a policy that does not walk taint the class in the column's record is not
+  read: a cell read from its table is judged by the class its column has now, and a quoted cell asked for by
+  its id by the class it was stored with.
 - **A cell committed under an older schema version holds both versions**, its record's and the one declared
-  now. A routine limited to either (`DeclassificationRoutine.Versions`) clears nothing at it.
+  now. A routine limited to either (`DeclassificationRoutine.Versions`) clears nothing at it. That does not
+  cover a stored figure derived from a quoted cell, which is judged by the quote as it is stored, at the
+  version declared when it was quoted.
 - **A row a later commit replaced is judged by its stored fact**, where it was quoted while it was current:
   under the class that fact is stored with, exactly as its id is. That covers a commit between the read and
   the check.

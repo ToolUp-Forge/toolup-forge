@@ -92,7 +92,15 @@ long-term quality of the platform").
      release);
    - a tag whose `X.Y.Z` is not the tree's `<Version>`, and a `<Version>` carrying any suffix;
    - a candidate of a version already released stable, or numbered behind an existing candidate;
-   - a stable **major** that must be promoted (below) when its candidate has not soaked.
+   - a stable **major** that must be promoted (below) when its candidate has not soaked;
+   - a published Fuaran.UI release newer than the one `fuaran-ui-floors.json` names, or a run in which
+     nuget.org does not say which release is the newest (Phase 1771). The remedy for a newer release is to
+     raise the Fuaran pins in `Directory.Packages.props` to it and to the substrate it is built on, run
+     `dotnet run --project Build.fsproj -- RefreshFuaranUiFloors`, and commit both. A landing is not refused
+     for this: the gate probes beside the release the snapshot names and prints `UNVERIFIED`
+     ([Resolving beside the published Fuaran-UI tier](open-core-boundary.md#resolving-beside-the-published-fuaran-ui-tier)).
+     A run that finds nuget.org already serving a package at this version is finishing a release that is
+     out, and does not check this again.
 
    For a candidate it exports `TOOLUP_RELEASE_CORE` / `TOOLUP_RELEASE_PRERELEASE` to the rest of the
    job, and [`Directory.Build.targets`](../../Directory.Build.targets) stamps `-rc.N` onto every
