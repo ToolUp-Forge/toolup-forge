@@ -145,20 +145,21 @@ let private liveTests (conn: string) =
         Text.RegularExpressions.Regex.Replace(text.Replace(scopeId, "<scope>"), ", audit record [0-9a-fA-F-]+", "")
 
     // The class read of a host that delegates some of its tables:
-    // `revenue` is the delegated table's, `units` is held by PostgreSQL
-    // alone, and both add up.
+    // `revenue` is the delegated table's; `units`, `orders` and `visits` are
+    // held by PostgreSQL alone, and `visits` does not add up.
     let classWorld () =
         let additive =
             MetricRegistry.build [
-                for id in [ "revenue"; "units" ] do
+                for id in [ "revenue"; "units"; "orders" ] do
                     {
                         MetricRegistration.Module = "sales"
                         Definition = metric id (Some(Additive(DecimalText.ofDecimal 0.01m)))
                     }
-                {
-                    MetricRegistration.Module = "sales"
-                    Definition = metric "segment" None
-                }
+                for id in [ "segment"; "visits" ] do
+                    {
+                        MetricRegistration.Module = "sales"
+                        Definition = metric id None
+                    }
             ] [
                 {
                     SubjectRegistration.Module = "sales"
@@ -235,6 +236,55 @@ let private liveTests (conn: string) =
         w.Delegated.Value :> IFactBucketRowRead
         |> _.QueryBucketRows(w.Scope, query, metrics, grouping)
         |> Async.RunSynchronously
+
+    // The class read's contract over the PostgreSQL store, and over the
+    // delegated store above it, whose table's metric it declines.
+    let classHarness (storeOf: World -> obj) (elsewhere: MetricRef list) () =
+        let w, query = classWorld ()
+
+        let additive, notAdditive =
+            [ MetricRef "units"; MetricRef "orders" ], [ MetricRef "visits" ]
+
+        commit w [ row "acme" "a1" 10m; row "acme" "a2" 5m ] |> ignore
+
+        for metric in additive @ notAdditive do
+            for i, (brand, sku) in List.indexed [ "acme", "a1"; "acme", "a2"; "zeta", "z1" ] do
+                for d in 0..2 do
+                    let from = t0.AddDays(float d)
+
+                    assertedIn w.Store w.Scope {
+                        visitsDraft "unused" 0m with
+                            Subject = {
+                                Hierarchy = "products"
+                                Path = [ brand; sku ]
+                            }
+                            Metric = metric
+                            Method = query.Method.Value
+                            Period = period from (from.AddDays 1.0) None
+                            Value =
+                                (if i = 1 && d = 1 then
+                                     Absent "not counted"
+                                 else
+                                     scalar (decimal (10 * i + d) + 0.25m))
+                            Disclosure = if i = 0 then Internal else Surfaceable
+                    }
+                    |> ignore
+
+        let store = storeOf w
+
+        ({
+            Rows = store :?> IFactSliceRowRead
+            Buckets = store :?> IFactBucketRowRead
+            Classes = store :?> IFactBucketClassRead
+            Scope = w.Scope
+            Query = query
+            Additive = additive
+            NotAdditive = notAdditive
+            Elsewhere = elsewhere
+            Grain = FactPeriodGrain.CalendarMonth
+            SubjectDepth = 1
+        }
+        : ToolUp.Platform.Tests.Contracts.IFactBucketClassReadContract.BucketClassHarness)
 
     testList "live over PostgreSQL" [
         test "a row off its lineage is not answered as current with delegated tables composed" {
@@ -404,6 +454,14 @@ let private liveTests (conn: string) =
                 (Some [ Some 15m, 2 ])
                 "the rows sum both of the table's"
         }
+
+        ToolUp.Platform.Tests.Contracts.IFactBucketClassReadContract.tests
+            "PostgresFactStore"
+            (classHarness (fun w -> box w.Inner) [])
+
+        ToolUp.Platform.Tests.Contracts.IFactBucketClassReadContract.tests
+            "DelegatedFactStore over PostgresFactStore"
+            (classHarness (fun w -> box w.Store) [ MetricRef "revenue" ])
     ]
 
 let private liveDelegatedTests =

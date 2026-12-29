@@ -2806,18 +2806,135 @@ type private ClassReads
 
         member _.QueryPopulation(scope, q) = inner.QueryPopulation(scope, q)
 
+/// `inner` offering its facts as rows, summed into buckets, and classified,
+/// each read built on the one before: a store with the class read and no
+/// database. Its classes are the groups the contract derives from its
+/// buckets, so it stands under the delegated store and is not itself bound.
+type private SummingStore(inner: IFactStore, registry: IMetricRegistry) =
+    let rowsOf scope (query: FactQuery) (metrics: MetricRef list) =
+        metrics
+        |> List.map (fun m -> async {
+            let! facts = inner.Query(scope, { query with Metric = Some m }) |> TestScope.ok
+            return m, facts |> List.map FactSurfaceRow.ofFact
+        })
+        |> Async.Sequential
+
+    let adds (m: MetricRef) =
+        match registry.TryGetMetric m.Value |> Option.bind _.RollUp with
+        | Some(Additive _) -> true
+        | _ -> false
+
+    let answers (grouping: FactBucketGrouping) metrics =
+        List.contains grouping.Grain FactPeriodGrain.all
+        && (not (FactBucketGrouping.sums grouping) || List.forall adds metrics)
+
+    let bucketOf (grouping: FactBucketGrouping) ((path, from, until), heads: FactSurfaceRow list) : FactBucketRow =
+        let numbers = heads |> List.map _.Member.Magnitude
+
+        {
+            Subject = {
+                heads.Head.Member.Subject with
+                    Path = path
+            }
+            PeriodFrom = from
+            PeriodTo = until
+            Label =
+                if grouping.Grain = FactPeriodGrain.Native then
+                    heads.Head.Label
+                else
+                    FactPeriodGrain.label grouping.Grain from
+            Sum =
+                if List.forall Option.isSome numbers then
+                    Some(numbers |> List.sumBy Option.get)
+                else
+                    None
+            AsOf = heads |> List.map _.Member.AsOf |> List.min
+            Contributors =
+                heads
+                |> List.map (fun r -> {
+                    FactId = r.Member.FactId
+                    Disclosure = r.Disclosure
+                })
+        }
+
+    let bucketsOf (grouping: FactBucketGrouping) (rows: FactSurfaceRow list) =
+        rows
+        |> List.groupBy (fun r ->
+            let from, until =
+                FactPeriodGrain.bucketOf grouping.Grain r.Member.PeriodFrom
+                |> Option.defaultValue (r.Member.PeriodFrom, r.Member.PeriodTo)
+
+            let path = r.Member.Subject.Path
+
+            (grouping.SubjectDepth
+             |> Option.map (fun depth -> List.truncate depth path)
+             |> Option.defaultValue path),
+            from,
+            until)
+        |> List.map (bucketOf grouping)
+        |> List.sortBy (fun b -> b.Subject.Path, b.PeriodFrom)
+
+    interface IFactSliceRowRead with
+        member _.QuerySeriesRows(scope, query) = async {
+            let! rows = rowsOf scope query (Option.toList query.Metric)
+            return rows |> Array.tryHead |> Option.map snd
+        }
+
+        member _.QuerySliceRows(scope, query, metrics) = async {
+            let! rows = rowsOf scope query metrics
+            return Some(List.ofArray rows)
+        }
+
+    interface IFactBucketRowRead with
+        member _.QueryBucketRows(scope, query, metrics, grouping) = async {
+            if answers grouping metrics then
+                let! rows = rowsOf scope query metrics
+                return Some [ for m, rows in rows -> m, bucketsOf grouping rows ]
+            else
+                return None
+        }
+
+    interface IFactBucketClassRead with
+        member _.QueryBucketClasses(scope, query, metrics, grouping) = async {
+            if answers grouping metrics then
+                let! rows = rowsOf scope query metrics
+
+                return
+                    Some [
+                        for m, rows in rows ->
+                            ToolUp.Platform.Tests.Contracts.IFactBucketClassReadContract.groupOf
+                                (rows |> List.map (fun r -> r.Member.FactId, r) |> Map.ofList)
+                                (m, bucketsOf grouping rows)
+                    ]
+            else
+                return None
+        }
+
+    interface IFactStore with
+        member _.Assert(scope, draft) = inner.Assert(scope, draft)
+        member _.AssertBatch(scope, drafts) = inner.AssertBatch(scope, drafts)
+        member _.Get(scope, factId) = inner.Get(scope, factId)
+        member _.Query(scope, q) = inner.Query(scope, q)
+        member _.QueryWithCompetition(scope, q) = inner.QueryWithCompetition(scope, q)
+
+        member _.QuerySupersessionChain(scope, factId) =
+            inner.QuerySupersessionChain(scope, factId)
+
+        member _.QueryPopulation(scope, q) = inner.QueryPopulation(scope, q)
+
 let private classReadTests =
     let units, revenue, visits =
         MetricRef "units", MetricRef "revenue", MetricRef "visits"
 
-    // `units` adds up and is held by no delegate; `visits` is registered and
-    // does not; `revenue` is the delegated table's.
+    // `units` and `orders` add up and are held by no delegate; `visits` is
+    // registered and does not; `revenue` is the delegated table's.
     let metrics =
         MetricRegistry.build [
             for definition in
                 [
                     metric "revenue" (Some(Additive(DecimalText.ofDecimal 0.01m)))
                     metric "units" (Some(Additive(DecimalText.ofDecimal 0.01m)))
+                    metric "orders" (Some(Additive(DecimalText.ofDecimal 0.01m)))
                     metric "visits" None
                     metric "segment" None
                 ] do
@@ -2920,6 +3037,74 @@ let private classReadTests =
     let bucketsOf (store: DelegatedFactStore) query ms grouping =
         (store :> IFactBucketRowRead).QueryBucketRows(scope, query, ms, grouping)
         |> Async.RunSynchronously
+
+    let contractHarness () =
+        let storage = InMemoryBlobStorage() :> IBlobStorage
+        let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+        let clock = tickingClock ()
+        let inner = SummingStore(blob (), metrics)
+        let tables = tablesFor FactTableHistoryMode.AppendByRun DelegateFact.Destination
+        let store = DelegatedFactStore.create inner storage delegates (Some metrics) clock
+
+        let w = {
+            Writer =
+                DelegatedFactStore.writer
+                    None
+                    storage
+                    events
+                    tables
+                    (Some metrics)
+                    delegates
+                    (fun () -> Some(store :> IFactStore))
+                    clock
+            Store = store
+            Inner = inner
+            Delegated = Some store
+            Events = events
+            Storage = storage
+            Scope = TestScope.resolved (newScope ())
+        }
+
+        let query = branch
+        let additive, notAdditive = [ units; MetricRef "orders" ], [ visits ]
+        commit w [ row "acme" "a1" 10m; row "acme" "a2" 5m ] |> ignore
+
+        for metric in additive @ notAdditive do
+            for i, (brand, sku) in List.indexed [ "acme", "a1"; "acme", "a2"; "zeta", "z1" ] do
+                for d in 0..2 do
+                    let from = t0.AddDays(float d)
+
+                    assertedIn w.Store w.Scope {
+                        visitsDraft "unused" 0m with
+                            Subject = {
+                                Hierarchy = "products"
+                                Path = [ brand; sku ]
+                            }
+                            Metric = metric
+                            Method = query.Method.Value
+                            Period = period from (from.AddDays 1.0) None
+                            Value =
+                                (if i = 1 && d = 1 then
+                                     Absent "not counted"
+                                 else
+                                     scalar (decimal (10 * i + d) + 0.25m))
+                            Disclosure = if i = 0 then Internal else Surfaceable
+                    }
+                    |> ignore
+
+        ({
+            Rows = store
+            Buckets = store
+            Classes = store
+            Scope = w.Scope
+            Query = query
+            Additive = additive
+            NotAdditive = notAdditive
+            Elsewhere = [ revenue ]
+            Grain = FactPeriodGrain.CalendarMonth
+            SubjectDepth = 1
+        }
+        : ToolUp.Platform.Tests.Contracts.IFactBucketClassReadContract.BucketClassHarness)
 
     testList "the class read of a table no delegate holds" [
         test "a class read naming no delegated metric is the inner store's answer, asked once as it was put" {
@@ -3058,6 +3243,10 @@ let private classReadTests =
 
             Expect.isNone (classesOf misordered branch [ units; visits ] FactBucketGrouping.none) "and the class read"
         }
+
+        ToolUp.Platform.Tests.Contracts.IFactBucketClassReadContract.tests
+            "DelegatedFactStore over a store that sums in process"
+            contractHarness
     ]
 
 #warnon "44"
