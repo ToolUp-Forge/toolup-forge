@@ -10,6 +10,7 @@ ToolUp.Facts.FactBrowseApi.BulkExtractionNote : System.String (literal)
 ToolUp.Facts.FactBrowseApi.DefaultPageSize : System.Int32 (literal)
 ToolUp.Facts.FactBrowseApi.MaxListingDescriptionLength : System.Int32 (literal)
 ToolUp.Facts.FactBrowseApi.MaxPageSize : System.Int32 (literal)
+ToolUp.Facts.FactBrowseApi.MaxSeriesColumns : System.Int32 (literal)
 ToolUp.Facts.FactBrowseApi.MaxSeriesPoints : System.Int32 (literal)
 ToolUp.Facts.FactBrowseApi.MaxSliceCells : System.Int32 (literal)
 ToolUp.Facts.FactBrowseApi.clampPage(System.Int32) : System.Int32
@@ -23,6 +24,7 @@ ToolUp.Facts.FactBrowseApi.listingDescription(Microsoft.FSharp.Core.FSharpOption
 ToolUp.Facts.FactBrowseApi.periodRangeRefusal(System.DateTime, System.DateTime) : System.String
 ToolUp.Facts.FactBrowseApi.routeBuilder(System.String, System.String) : System.String
 ToolUp.Facts.FactBrowseApi.seriesCapRefusal(System.Int32, System.Int32) : System.String
+ToolUp.Facts.FactBrowseApi.seriesColumnsRefusal(Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
 ToolUp.Facts.FactBrowseSlice (class)
 ToolUp.Facts.FactBrowseSlice.FromColumn : System.String (literal)
 ToolUp.Facts.FactBrowseSlice.LabelColumn : System.String (literal)
@@ -212,6 +214,24 @@ ToolUp.Facts.FactSeries.TableId : System.String { get }
 ToolUp.Facts.FactSeries.View : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactSeriesViewIdentity] { get }
 ToolUp.Facts.FactSeries.Withheld : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactWithheldCount] { get }
 ToolUp.Facts.FactSeries.WithheldCount : System.Int32 { get }
+ToolUp.Facts.FactSeriesColumn (class)
+ToolUp.Facts.FactSeriesColumn..ctor(System.String, Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactSeries, System.String])
+ToolUp.Facts.FactSeriesColumn.Metric : System.String { get }
+ToolUp.Facts.FactSeriesColumn.Series : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactSeries, System.String] { get }
+ToolUp.Facts.FactSeriesColumnsQuery (class)
+ToolUp.Facts.FactSeriesColumnsQuery..ctor(System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], System.DateTime, System.DateTime, System.Int32, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactSeriesViewSource], Microsoft.FSharp.Core.FSharpOption`1[System.String])
+ToolUp.Facts.FactSeriesColumnsQuery.Grain : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Facts.FactSeriesColumnsQuery.MaxPoints : System.Int32 { get }
+ToolUp.Facts.FactSeriesColumnsQuery.Metrics : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Facts.FactSeriesColumnsQuery.PeriodFrom : System.DateTime { get }
+ToolUp.Facts.FactSeriesColumnsQuery.PeriodTo : System.DateTime { get }
+ToolUp.Facts.FactSeriesColumnsQuery.SubjectLevel : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Facts.FactSeriesColumnsQuery.SubjectPrefix : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Facts.FactSeriesColumnsQuery.TableId : System.String { get }
+ToolUp.Facts.FactSeriesColumnsQuery.View : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactSeriesViewSource] { get }
+ToolUp.Facts.FactSeriesColumnsQueryModule (class)
+ToolUp.Facts.FactSeriesColumnsQueryModule.ofSingle(Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Facts.FactSeriesQuery) : ToolUp.Facts.FactSeriesColumnsQuery
+ToolUp.Facts.FactSeriesColumnsQueryModule.single(System.String, ToolUp.Facts.FactSeriesColumnsQuery) : ToolUp.Facts.FactSeriesQuery
 ToolUp.Facts.FactSeriesPoint (class)
 ToolUp.Facts.FactSeriesPoint..ctor(System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], System.DateTime, System.DateTime, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.Decimal], Microsoft.FSharp.Core.FSharpOption`1[System.String], System.String, System.DateTime, System.String, System.Boolean)
 ToolUp.Facts.FactSeriesPoint.AsOf : System.DateTime { get }
@@ -387,7 +407,7 @@ ToolUp.Facts.FactWithheldCount..ctor(System.String, System.Int32)
 ToolUp.Facts.FactWithheldCount.Count : System.Int32 { get }
 ToolUp.Facts.FactWithheldCount.PolicyRef : System.String { get }
 ToolUp.Facts.IFactBrowseApi (class)
-ToolUp.Facts.IFactBrowseApi..ctor(Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactTableListing], System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactTableDetail, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`2[System.String, System.DateTime], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactTableDetail, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`3[System.String, System.Int32, System.Int32], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactRunPage, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`2[System.String, System.String], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactRunMovers, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactRowQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactRowPage, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactDetailView, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSeriesQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactSeries, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSliceQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactSlice, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactRowQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactCoverage, System.String]]])
+ToolUp.Facts.IFactBrowseApi..ctor(Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactTableListing], System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactTableDetail, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`2[System.String, System.DateTime], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactTableDetail, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`3[System.String, System.Int32, System.Int32], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactRunPage, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`2[System.String, System.String], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactRunMovers, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactRowQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactRowPage, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactDetailView, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSeriesQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactSeries, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSeriesColumnsQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSeriesColumn], System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSliceQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactSlice, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactRowQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactCoverage, System.String]]])
 ToolUp.Facts.IFactBrowseApi.GetFact : Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactDetailView, System.String]]] { get }
 ToolUp.Facts.IFactBrowseApi.GetRunMovers : Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`2[System.String, System.String], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactRunMovers, System.String]]] { get }
 ToolUp.Facts.IFactBrowseApi.GetTable : Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactTableDetail, System.String]]] { get }
@@ -397,4 +417,5 @@ ToolUp.Facts.IFactBrowseApi.ListTables : Microsoft.FSharp.Core.FSharpFunc`2[Micr
 ToolUp.Facts.IFactBrowseApi.QueryCoverage : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactRowQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactCoverage, System.String]]] { get }
 ToolUp.Facts.IFactBrowseApi.QueryRows : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactRowQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactRowPage, System.String]]] { get }
 ToolUp.Facts.IFactBrowseApi.QuerySeries : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSeriesQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactSeries, System.String]]] { get }
+ToolUp.Facts.IFactBrowseApi.QuerySeriesColumns : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSeriesColumnsQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSeriesColumn], System.String]]] { get }
 ToolUp.Facts.IFactBrowseApi.QuerySlice : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSliceQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactSlice, System.String]]] { get }

@@ -48,6 +48,7 @@ open ToolUp.AI.AnswerVerifier
 open ToolUp.AI.AIToolRegistry
 open Fuaran.Facts
 open ToolUp.Facts
+open ToolUp.Facts.Presentation
 open ToolUp.Platform.Tests
 open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
 open ToolUp.Platform.Infra
@@ -171,6 +172,9 @@ type private RecordingGate(inner: FactDisclosureGate, denied: Set<string>) =
 
             return overlay verdicts
         }
+
+    interface IBudgetedDisclosureGate with
+        member _.ChargesBudget = (inner :> IBudgetedDisclosureGate).ChargesBudget
 
 /// The same gate offered in its held form only, so a series read through it
 /// reads facts — the fact path the row path must agree with.
@@ -3684,6 +3688,29 @@ module private ViewInputs =
             }
         ]
 
+    /// `registry` with every metric declared to add up but those of
+    /// `nonAdditive`.
+    let summing (nonAdditive: string list) : IMetricRegistry =
+        MetricRegistry.build [
+            for definition in registry.Metrics do
+                {
+                    MetricRegistration.Module = "sales"
+                    Definition = {
+                        definition with
+                            RollUp =
+                                if List.contains definition.Id nonAdditive then
+                                    Some NonAdditive
+                                else
+                                    Some(Additive(DecimalText.ofDecimal 0.01m))
+                    }
+                }
+        ] [
+            {
+                SubjectRegistration.Module = "sales"
+                Definition = products
+            }
+        ]
+
     let private scalarColumns (metrics: string list) =
         metrics
         |> List.map (fun m -> FactTableDefinition.column m FactTableValueShape.Scalar)
@@ -3840,7 +3867,97 @@ module private ViewInputs =
             seriesProjection [ "units"; "revenue"; "unit_revenue" ]
         ]
 
+    /// Units and cost per brand, day and period label: a row's label decides
+    /// which bucket its figures are summed into.
+    let labelledFigures =
+        viewOf "labelled_figures" cube.Id [ "units"; "cost"; FactBrowseSlice.LabelColumn ] [
+            GroupBy(
+                [
+                    "brand"
+                    FactBrowseSlice.FromColumn
+                    FactBrowseSlice.ToColumn
+                    FactBrowseSlice.LabelColumn
+                ],
+                [
+                    for m in [ "units"; "cost" ] do
+                        {
+                            Name = m
+                            Fn = Sum
+                            Of = m
+                            Weight = None
+                        }
+                ]
+            )
+            Derive(FactBrowseSlice.SubjectColumn, Col "brand")
+            Derive(FactBrowseSlice.PathColumn, Col "brand")
+            seriesProjection [ "units"; "cost"; FactBrowseSlice.LabelColumn ]
+        ]
+
+    /// Units and cost per sku and day, each row carrying its period label.
+    let labelledSkus =
+        viewOf "labelled_skus" cube.Id [ "units"; "cost"; FactBrowseSlice.LabelColumn ] [
+            seriesProjection [ "units"; "cost"; FactBrowseSlice.LabelColumn ]
+        ]
+
+    /// The units twice, under two names: two columns reading one metric.
+    let unitsTwice =
+        viewOf "units_twice" cube.Id [ "units"; "sold" ] [
+            Derive("sold", Col "units")
+            seriesProjection [ "units"; "sold" ]
+        ]
+
+    /// Units beside both figures of the brand's day.
+    let bothTargets =
+        viewOf "both_targets" cube.Id [ "units"; "target"; "stretch" ] [
+            Join(Ref targets.Id, on, Left)
+            seriesProjection [ "units"; "target"; "stretch" ]
+        ]
+
+    /// The cube's rows as they stand, with every column of the slice: a view
+    /// that projects nothing, so a walk's result is as wide as what it read.
+    let wideFigures = {
+        viewOf "wide_figures" cube.Id [] [ Filter(Binary(Ne, Col "brand", Lit(Str "none"))) ] with
+            Columns =
+                [
+                    yield! [
+                        FactBrowseSlice.RowColumn
+                        FactBrowseSlice.SubjectColumn
+                        FactBrowseSlice.PathColumn
+                    ]
+                    yield! products.Levels
+
+                    yield! [
+                        FactBrowseSlice.FromColumn
+                        FactBrowseSlice.ToColumn
+                        FactBrowseSlice.LabelColumn
+                    ]
+
+                    for m in cubeMetrics do
+                        for part in
+                            [
+                                ""
+                                "fact_id"
+                                "as_of"
+                                "freshness"
+                                "rendering"
+                                "withheld"
+                                "rank_desc"
+                                "rank_asc"
+                            ] do
+                            FactBrowseSlice.metricColumn m part
+                ]
+                |> List.map (fun name -> {
+                    Name = name
+                    Description = sprintf "The slice's %s." name
+                })
+    }
+
     let allViews = [
+        labelledFigures
+        labelledSkus
+        unitsTwice
+        bothTargets
+        wideFigures
         brandUnits
         skuMargin
         topUnits
@@ -3918,42 +4035,10 @@ module private ViewInputs =
 
     let sku (brand: string) (i: int) = sprintf "%s-s%04d" brand i
 
-    /// A store answering only as rows, holding `skus` skus under each of two
-    /// brands with every cube metric on each of `days` days from `day0`
-    /// (exactly the window the reads below ask for), the units of every sku
-    /// 1, and every brand metric per brand and day. It records the metrics
-    /// each read names, and refuses a fact read.
-    type CubeStore(skus: int, days: int) =
+    /// A store answering only as rows: a metric's heads are `heads` of it. It
+    /// records the metrics each read names, and refuses a fact read.
+    type HeadStore(heads: string -> FactSurfaceRow list) =
         let asked = ResizeArray<string list>()
-
-        let rowsOf (metric: string) : FactSurfaceRow list = [
-            let brandLevel = List.contains metric targetMetrics
-            let table = if brandLevel then targets else cube
-            let methodIdentity = Fact.methodIdentity (FactBrowseHandler.tableMethod table)
-
-            for brand in [ "b0"; "b1" ] do
-                for i in 0 .. (if brandLevel then 0 else skus - 1) do
-                    for d in 0 .. days - 1 do
-                        let value = if metric = "units" then 1m else decimal (i + d)
-
-                        {
-                            Member = {
-                                FactId = sprintf "%s-%s-%03d" metric (sku brand i) d
-                                Subject = {
-                                    Hierarchy = "products"
-                                    Path = if brandLevel then [ brand ] else [ brand; sku brand i ]
-                                }
-                                Magnitude = Some value
-                                PeriodFrom = day0.AddDays(float d)
-                                PeriodTo = day0.AddDays(float (d + 1))
-                                AsOf = t0
-                                MethodIdentity = methodIdentity
-                            }
-                            Disclosure = Disclosure.toString Disclosure.Surfaceable
-                            Label = None
-                            Value = KernelFixtures.scalar value
-                        }
-        ]
 
         let notHere () : Async<'T> = async { return failtest "a view input is read as rows, never as facts" }
 
@@ -3975,14 +4060,115 @@ module private ViewInputs =
                     query.Metric |> Option.map (fun (MetricRef m) -> m) |> Option.defaultValue ""
 
                 lock asked (fun () -> asked.Add [ metric ])
-                return Some(rowsOf metric)
+                return Some(heads metric)
             }
 
         interface IFactSliceRowRead with
             member _.QuerySliceRows(_: ResolvedScope, _: FactQuery, metrics: MetricRef list) = async {
                 let names = metrics |> List.map (fun (MetricRef m) -> m)
                 lock asked (fun () -> asked.Add names)
-                return Some(names |> List.map (fun m -> MetricRef m, rowsOf m))
+                return Some(names |> List.map (fun m -> MetricRef m, heads m))
+            }
+
+    /// `skus` skus under each of two brands with every cube metric on each of
+    /// `days` days from `day0` (exactly the window the reads below ask for),
+    /// the units of every sku 1, and every brand metric per brand and day. A
+    /// metric is held on the days `holds` says.
+    let cubeHeads (skus: int) (days: int) (holds: string -> int -> bool) (metric: string) : FactSurfaceRow list = [
+        let brandLevel = List.contains metric targetMetrics
+        let table = if brandLevel then targets else cube
+        let methodIdentity = Fact.methodIdentity (FactBrowseHandler.tableMethod table)
+
+        for brand in [ "b0"; "b1" ] do
+            for i in 0 .. (if brandLevel then 0 else skus - 1) do
+                for d in List.filter (holds metric) [ 0 .. days - 1 ] do
+                    let value = if metric = "units" then 1m else decimal (i + d)
+
+                    {
+                        Member = {
+                            FactId = sprintf "%s-%s-%03d" metric (sku brand i) d
+                            Subject = {
+                                Hierarchy = "products"
+                                Path = if brandLevel then [ brand ] else [ brand; sku brand i ]
+                            }
+                            Magnitude = Some value
+                            PeriodFrom = day0.AddDays(float d)
+                            PeriodTo = day0.AddDays(float (d + 1))
+                            AsOf = t0
+                            MethodIdentity = methodIdentity
+                        }
+                        Disclosure = Disclosure.toString Disclosure.Surfaceable
+                        Label = None
+                        Value = KernelFixtures.scalar value
+                    }
+    ]
+
+    /// The store of `cubeHeads`.
+    type CubeStore(skus: int, days: int, holds: string -> int -> bool) =
+        inherit HeadStore(cubeHeads skus days holds)
+
+        /// Every metric on every day.
+        new(skus: int, days: int) = CubeStore(skus, days, (fun _ _ -> true))
+
+    /// A head store that also answers the grouped read by classification.
+    type ClassStore(heads: string -> FactSurfaceRow list) =
+        inherit HeadStore(heads)
+
+        let grouped = ResizeArray<string list>()
+
+        /// The metrics each grouped read named, in order.
+        member _.Grouped = List.ofSeq grouped
+
+        interface IFactBucketClassRead with
+            member _.QueryBucketClasses(_, _, metrics, grouping) = async {
+                grouped.Add(metrics |> List.map (fun (MetricRef m) -> m))
+
+                let bucket (r: FactSurfaceRow) =
+                    match FactPeriodGrain.bucketOf grouping.Grain r.Member.PeriodFrom with
+                    | Some b -> b
+                    | None -> r.Member.PeriodFrom, r.Member.PeriodTo
+
+                let subject (r: FactSurfaceRow) =
+                    match grouping.SubjectDepth with
+                    | Some depth -> List.truncate depth r.Member.Subject.Path
+                    | None -> r.Member.Subject.Path
+
+                let groupOf (metric: MetricRef) : FactBucketClassGroup =
+                    let (MetricRef name) = metric
+                    let rows = heads name
+
+                    {
+                        Metric = metric
+                        Buckets =
+                            rows
+                            |> List.groupBy (fun r -> subject r, bucket r)
+                            |> List.sortBy fst
+                            |> List.map (fun ((path, (from, until)), rows) ->
+                                let numbers = rows |> List.choose (fun r -> PopulationValue.comparable r.Value)
+
+                                {
+                                    Subject = { Hierarchy = "products"; Path = path }
+                                    First = rows |> List.map _.Member.Subject |> List.minBy _.Path
+                                    PeriodFrom = from
+                                    PeriodTo = until
+                                    Label = FactPeriodGrain.label grouping.Grain from
+                                    Sum = if numbers.IsEmpty then None else Some(List.sum numbers)
+                                    Heads = rows.Length
+                                    Numbered = numbers.Length
+                                    AsOf = rows |> List.map _.Member.AsOf |> List.min
+                                })
+                        Classes =
+                            rows
+                            |> List.groupBy _.Disclosure
+                            |> List.sortBy fst
+                            |> List.map (fun (disclosure, rows) -> {
+                                Disclosure = disclosure
+                                Representative = rows.Head.Member.FactId
+                                Count = rows.Length
+                            })
+                    }
+
+                return Some(metrics |> List.map groupOf)
             }
 
     /// A gate admitting every id, in its held and row forms.
@@ -3994,10 +4180,12 @@ module private ViewInputs =
             member _.CheckHeld(_, _, _, ids, _) = all ids
           interface IHeldFactRowDisclosureGate with
               member _.CheckHeldRows(_, _, _, ids, _) = all ids
+          interface IBudgetedDisclosureGate with
+              member _.ChargesBudget = false
         }
 
     /// The browse over a cube store, reading the registered views.
-    let scaleDeps (store: CubeStore) : FactBrowseHandler.FactBrowseDeps = {
+    let scaleDeps (store: HeadStore) : FactBrowseHandler.FactBrowseDeps = {
         Tables = tables
         Writer = None
         Store = store
@@ -4104,26 +4292,38 @@ module private ViewInputs =
         Scope: ResolvedScope
     }
 
-    let written () : Written =
+    /// The world's store and writer in `scope`, with nothing written.
+    let unwritten (surface: FactSurfaceOptions) (scope: ResolvedScope) : Written =
         let storage = InMemoryBlobStorage()
         let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
         let clock = tickingClock ()
 
         let store =
-            BlobFactStore.createWithSurface storage events (Some registry) clock FactSurfaceOptions.defaults
+            BlobFactStore.createWithSurface storage events (Some registry) clock surface
 
         let writer =
             DefaultFactTableWriter.createWithClock store storage events tables (Some registry) clock
 
-        let scope = TestScope.resolved (newScope ())
-        commit writer scope cube.Id FactTableRunOptions.none (cubeRows [ 0..2 ] (fun _ _ -> 0m))
+        {
+            Store = store
+            Events = events
+            Writer = writer
+            Scope = scope
+        }
 
-        commit
-            writer
-            scope
-            cube.Id
-            (FactTableRunOptions.none |> FactTableRunOptions.forSlice (dayOf 1))
-            (dayOneRun (fun _ _ -> 5m))
+    /// `unwritten` in `scope`, its cube's first run opened with `days` and its
+    /// day-1 revision with `dayOne`.
+    let writtenIn
+        (surface: FactSurfaceOptions)
+        (scope: ResolvedScope)
+        (days: FactTableRunOptions)
+        (dayOne: FactTableRunOptions)
+        : Written =
+        let w = unwritten surface scope
+        let writer = w.Writer
+        commit writer scope cube.Id days (cubeRows [ 0..2 ] (fun _ _ -> 0m))
+
+        commit writer scope cube.Id (dayOne |> FactTableRunOptions.forSlice (dayOf 1)) (dayOneRun (fun _ _ -> 5m))
 
         commit writer scope targets.Id FactTableRunOptions.none [
             for brand in [ "b0"; "b1" ] do
@@ -4139,12 +4339,14 @@ module private ViewInputs =
                     }
         ]
 
-        {
-            Store = store
-            Events = events
-            Writer = writer
-            Scope = scope
-        }
+        w
+
+    let written () : Written =
+        writtenIn
+            FactSurfaceOptions.defaults
+            (TestScope.resolved (newScope ()))
+            FactTableRunOptions.none
+            FactTableRunOptions.none
 
     /// The browse over the written world through `gate`, its clock still.
     let depsOver (w: Written) (gate: IHeldFactDisclosureGate) : FactBrowseHandler.FactBrowseDeps = {
@@ -5058,8 +5260,8 @@ module private Grain =
         ok "commit" (writer.Commit(scope, opened.RunId)) |> ignore
 
     /// A world with both tables written, the views registered and a gate
-    /// that withholds what a test tells it to.
-    let world () : Rf.World =
+    /// that withholds what a test tells it to, beside the events it writes.
+    let recorded () : Rf.World * IEventStore =
         let storage = InMemoryBlobStorage()
         let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
         let ticks = ref 0
@@ -5099,7 +5301,9 @@ module private Grain =
         write writer w.Scope daily.Id dailyRows
         write writer w.Scope weekly.Id weeklyRows
         write writer w.Scope shoppers.Id shopperRows
-        w
+        w, events
+
+    let world () : Rf.World = fst (recorded ())
 
     /// The view a request reads, with no arguments.
     let source (view: string) : FactSeriesViewSource option =
@@ -5621,6 +5825,802 @@ let private grainTests =
         }
     ]
 
+// ─── Several columns in one read ────────────────────────────────────
+//
+// What this list pins: a read of several columns of one view, or of one
+// table, asks the store once for the union of what the columns need and walks
+// the view's pipeline once, and each column of the answer is what a read
+// naming it alone is answered with: its points and their order, its withheld
+// state and counts by policy, its refusal, and the audit rows its facts are
+// owed. The oracle for every column is `FactBrowseHandler.querySeries`.
+
+module private Columns =
+
+    /// The several-column request over what `query` reads.
+    let request (columns: string list) (query: FactSeriesQuery) : FactSeriesColumnsQuery =
+        FactSeriesColumnsQuery.ofSingle columns query
+
+    /// The several-column request `view` answers over `days` days.
+    let viewQuery (view: FactViewDefinition) (columns: string list) (days: int) : FactSeriesColumnsQuery =
+        request columns (ViewInputs.viewQuery view "" days)
+
+    let read (deps: FactBrowseHandler.FactBrowseDeps) (scope: ResolvedScope) (query: FactSeriesColumnsQuery) =
+        FactBrowseHandler.querySeriesColumns deps scope "u" query
+        |> Async.RunSynchronously
+
+    let served (deps: FactBrowseHandler.FactBrowseDeps) (scope: ResolvedScope) (query: FactSeriesColumnsQuery) =
+        match read deps scope query with
+        | Ok columns -> columns
+        | Error e -> failtestf "the read was refused: %s" e
+
+    let refusal (deps: FactBrowseHandler.FactBrowseDeps) (scope: ResolvedScope) (query: FactSeriesColumnsQuery) =
+        match read deps scope query with
+        | Ok columns -> failtestf "the read was served (%d columns), and should have been refused" columns.Length
+        | Error e -> e
+
+    /// Each column through its own single-column read, in the order named.
+    let alone
+        (deps: FactBrowseHandler.FactBrowseDeps)
+        (scope: ResolvedScope)
+        (query: FactSeriesColumnsQuery)
+        : FactSeriesColumn list =
+        query.Metrics
+        |> List.map (fun metric -> {
+            Metric = metric
+            Series = ViewInputs.served deps scope (FactSeriesColumnsQuery.single metric query)
+        })
+
+    /// A column's answer without the instant a view-sourced point is stamped
+    /// with, which a moving clock moves between two reads.
+    let unstamped (columns: FactSeriesColumn list) : FactSeriesColumn list =
+        columns
+        |> List.map (fun c -> {
+            c with
+                Series =
+                    c.Series
+                    |> Result.map (fun s ->
+                        if s.View.IsNone then
+                            s
+                        else
+                            {
+                                s with
+                                    Points = s.Points |> List.map (fun p -> { p with AsOf = DateTime.MinValue })
+                            })
+        })
+
+    /// The answer of `answer`, and the distinct audit rows it wrote.
+    let audited (events: IEventStore) (scope: ResolvedScope) (answer: unit -> 'T) : 'T * (string * string) list =
+        let rows () =
+            events.ReadBySource(scope.ScopeId, FactEvents.SourceModule)
+            |> Async.RunSynchronously
+
+        let seen = rows () |> List.map _.Id |> Set.ofList
+        let answered = answer ()
+
+        answered,
+        rows ()
+        |> List.filter (fun e -> not (seen.Contains e.Id))
+        |> List.map (fun e -> e.EventType, e.Payload)
+        |> List.distinct
+        |> List.sort
+
+    let seriesOf (metric: string) (columns: FactSeriesColumn list) : FactSeries =
+        match columns |> List.find (fun c -> c.Metric = metric) |> _.Series with
+        | Ok s -> s
+        | Error e -> failtestf "%s was refused: %s" metric e
+
+    let refusedOf (metric: string) (columns: FactSeriesColumn list) : string =
+        match columns |> List.find (fun c -> c.Metric = metric) |> _.Series with
+        | Ok s -> failtestf "%s was served (%d points)" metric s.Points.Length
+        | Error e -> e
+
+    let figures = [ "units"; "revenue"; "cost"; "returns"; "unit_revenue" ]
+
+let private severalColumnTests =
+    testList "several columns in one read answer what each answers alone" [
+
+        test "five columns of one view ask the store once, for the union of what the columns need" {
+            for view, columns, expected in
+                [
+                    ViewInputs.skuFigures, Columns.figures, [ ViewInputs.cubeMetrics ]
+                    ViewInputs.brandFigures, Columns.figures, [ ViewInputs.cubeMetrics ]
+                    ViewInputs.skuFigures, [ "unit_revenue"; "units" ], [ [ "units"; "revenue" ] ]
+                    ViewInputs.skuMargin, [ "margin"; "gap" ], [ [ "revenue"; "cost" ]; [ "target" ] ]
+                ] do
+                let store = ViewInputs.CubeStore(2, 3)
+
+                let columns =
+                    Columns.served
+                        (ViewInputs.scaleDeps store)
+                        (TestScope.resolved (newScope ()))
+                        (Columns.viewQuery view columns 3)
+
+                for c in columns do
+                    Expect.isOk c.Series (sprintf "%s.%s is served" view.Id c.Metric)
+
+                Expect.equal store.Asked expected (sprintf "%s: each table is read once" view.Id)
+        }
+
+        test "several columns of one table ask the store once" {
+            let store = ViewInputs.CubeStore(2, 3)
+
+            let query = {
+                Columns.viewQuery ViewInputs.skuFigures [ "cost"; "units" ] 3 with
+                    View = None
+            }
+
+            let columns =
+                Columns.served (ViewInputs.scaleDeps store) (TestScope.resolved (newScope ())) query
+
+            Expect.equal (columns |> List.map _.Metric) [ "cost"; "units" ] "in the order named"
+            Expect.equal store.Asked [ [ "cost"; "units" ] ] "one read of both columns"
+        }
+
+        test "the columns of one read are drawn from one walk of the view's pipeline" {
+            let walks (skus: int) (days: int) (view: FactViewDefinition) (columns: string list) =
+                let store = ViewInputs.CubeStore(skus, days)
+                let deps = ViewInputs.scaleDeps store
+                let mutable walks = 0
+
+                let counting: ViewRegistry.ViewEvaluation =
+                    fun view pipeline request slice joined readAt ->
+                        walks <- walks + 1
+                        ViewRegistry.evaluateBound view pipeline request slice joined readAt
+
+                let columns =
+                    ViewRegistry.seriesColumnsWith
+                        counting
+                        (ViewInputs.registered ())
+                        (FactBrowseHandler.viewInputs deps (TestScope.resolved (newScope ())) "u")
+                        (deps.Clock())
+                        (Columns.viewQuery view columns days)
+                        (ViewInputs.source view)
+                    |> Async.RunSynchronously
+
+                walks, columns, store.Asked, deps
+
+            for view in [ ViewInputs.skuFigures; ViewInputs.brandFigures ] do
+                let walked, columns, asked, _ = walks 2 3 view Columns.figures
+                Expect.equal walked 1 (sprintf "%s is walked once for its five columns" view.Id)
+                Expect.equal asked.Length 1 (sprintf "%s: and its table read once" view.Id)
+                Expect.isTrue (columns |> List.forall (fun c -> Result.isOk c.Series)) "every column is served"
+
+            // 200 skus under each of two brands, 10 days: 4,000 rows. The five
+            // columns together answer 36,000 cells, past the pipeline's
+            // 25,000-cell result cap, and each alone 20,000.
+            let walked, columns, asked, deps =
+                walks 200 10 ViewInputs.skuFigures Columns.figures
+
+            Expect.equal walked 6 "a result over the cap together is walked again a column at a time"
+            Expect.equal asked [ ViewInputs.cubeMetrics ] "over the slice already read"
+
+            Expect.equal
+                columns
+                (Columns.alone
+                    deps
+                    (TestScope.resolved (newScope ()))
+                    (Columns.viewQuery ViewInputs.skuFigures Columns.figures 10))
+                "and each column is what it answers alone"
+        }
+
+        test "every column of every view and table: the same series, refusals and audit rows, over every gate and form" {
+            let w = ViewInputs.written ()
+            let mutable withheld = 0
+            let mutable audits = 0
+
+            let tables: (string * FactSeriesColumnsQuery) list =
+                [
+                    ViewInputs.cube.Id, ViewInputs.cubeMetrics
+                    ViewInputs.targets.Id, ViewInputs.targetMetrics
+                ]
+                |> List.map (fun (table, metrics) ->
+                    table,
+                    {
+                        Columns.viewQuery ViewInputs.skuFigures metrics 3 with
+                            TableId = table
+                            View = None
+                    })
+
+            let views =
+                ViewInputs.drawn @ ViewInputs.figures
+                |> List.map (fun (view, columns) -> view.Id, Columns.viewQuery view columns 3)
+
+            for gateName, gate in ViewInputs.gatesOf w do
+                let deps = ViewInputs.depsOver w gate
+
+                for source, query in views @ tables do
+                    for named in [ query.Metrics; List.rev query.Metrics ] do
+                        let query = { query with Metrics = named }
+                        let label = sprintf "%s %A through the %s gate" source named gateName
+
+                        let expected, owed =
+                            Columns.audited w.Events w.Scope (fun () -> Columns.alone deps w.Scope query)
+
+                        let together, written =
+                            Columns.audited w.Events w.Scope (fun () -> Columns.served deps w.Scope query)
+
+                        Expect.equal together expected label
+                        Expect.equal written owed (label + ": the same audit rows")
+                        audits <- audits + written.Length
+
+                        for c in together do
+                            match c.Series with
+                            | Ok s ->
+                                Expect.isNonEmpty s.Points (sprintf "%s: %s draws points" label c.Metric)
+                                withheld <- withheld + s.WithheldCount
+                            | Error e -> failtestf "%s: %s was refused: %s" label c.Metric e
+
+            Expect.isGreaterThan withheld 0 "the corpus withholds"
+            Expect.isGreaterThan audits 0 "and owes audit rows"
+        }
+
+        test "a column that reads a withheld metric is withheld and one that does not is served, in one read" {
+            let w = ViewInputs.written ()
+            let gate = snd (ViewInputs.gatesOf w).Head
+
+            for view in [ ViewInputs.skuFigures; ViewInputs.brandFigures ] do
+                let columns =
+                    Columns.served
+                        (ViewInputs.depsOver w gate)
+                        w.Scope
+                        (Columns.viewQuery view [ "returns"; "units" ] 3)
+
+                let returns = Columns.seriesOf "returns" columns
+                let units = Columns.seriesOf "units" columns
+
+                Expect.isTrue (returns.Points |> List.forall _.Withheld) "every returns point is withheld"
+
+                Expect.isTrue
+                    (returns.Points |> List.forall (fun p -> p.Value.IsNone && p.Rendering.IsNone))
+                    "valueless"
+
+                Expect.equal (returns.Withheld |> List.map _.PolicyRef) [ "returns-figures" ] "under its own policy"
+                Expect.equal units.WithheldCount 0 "the units column is not"
+                Expect.isEmpty units.Withheld "and counts nothing withheld"
+                Expect.isTrue (units.Points |> List.exists (fun p -> p.Value.IsSome)) "and its values are served"
+        }
+
+        test "a request naming no column, one twice or more than the cap is refused by name, before anything is read" {
+            let store = ViewInputs.CubeStore(2, 3)
+            let deps = ViewInputs.scaleDeps store
+            let scope = TestScope.resolved (newScope ())
+
+            let refused columns =
+                let view = Columns.viewQuery ViewInputs.skuFigures columns 3
+                let ofView = Columns.refusal deps scope view
+                Expect.equal (Columns.refusal deps scope { view with View = None }) ofView "a table refuses it alike"
+                ofView
+
+            Expect.equal (refused []) "The series read names no column; name at least one." "no column"
+
+            Expect.equal
+                (refused [ "units"; "cost"; "units" ])
+                "The series read names the column 'units' twice; name it once."
+                "one column twice"
+
+            Expect.equal
+                (refused [ for i in 0 .. FactBrowseApi.MaxSeriesColumns -> sprintf "c%d" i ])
+                "The series read names 11 columns, over the cap of 10 (FactBrowseApi.MaxSeriesColumns). Ask for the rest in another read."
+                "one column over the cap"
+
+            Expect.isEmpty store.Asked "nothing was read"
+        }
+
+        test "a column the source does not have is refused alone, in the words it is refused in alone" {
+            let store = ViewInputs.CubeStore(2, 3)
+            let deps = ViewInputs.scaleDeps store
+            let scope = TestScope.resolved (newScope ())
+            let view = Columns.viewQuery ViewInputs.skuFigures [ "units"; "margin"; "cost" ] 3
+
+            for query in [ view; { view with View = None } ] do
+                let columns = Columns.served deps scope query
+                Expect.equal columns (Columns.alone deps scope query) "each column is what it answers alone"
+                Expect.stringContains (Columns.refusedOf "margin" columns) "'margin'" "the missing column is named"
+                Expect.isNonEmpty (Columns.seriesOf "units" columns).Points "and the units column is served"
+                Expect.isNonEmpty (Columns.seriesOf "cost" columns).Points "and the cost column"
+
+                let none = {
+                    query with
+                        Metrics = [ "margin"; "gap" ]
+                }
+
+                Expect.equal
+                    (Columns.served deps scope none)
+                    (Columns.alone deps scope none)
+                    "with every column missing, each is refused by name"
+        }
+
+        test "a column over the point cap is refused by name, and no head of it is judged" {
+            let store =
+                ViewInputs.CubeStore(2, 3, (fun metric day -> metric <> "cost" || day = 0))
+
+            let judged = ResizeArray<string>()
+
+            let gate =
+                { new IHeldFactDisclosureGate with
+                    member _.CheckHeld(scope, principal, surface, ids, held) =
+                        ViewInputs.admitting.CheckHeld(scope, principal, surface, ids, held)
+                  interface IHeldFactRowDisclosureGate with
+                      member _.CheckHeldRows(scope, principal, surface, ids, held) =
+                          judged.AddRange ids
+
+                          (ViewInputs.admitting :?> IHeldFactRowDisclosureGate)
+                              .CheckHeldRows(scope, principal, surface, ids, held)
+                  interface IBudgetedDisclosureGate with
+                      member _.ChargesBudget = false
+                }
+
+            let deps = {
+                ViewInputs.scaleDeps store with
+                    Gate = gate
+            }
+
+            let scope = TestScope.resolved (newScope ())
+
+            // Twelve units points, four cost points.
+            let query = {
+                Columns.viewQuery ViewInputs.skuFigures [ "units"; "cost" ] 3 with
+                    View = None
+                    MaxPoints = 5
+            }
+
+            let columns = Columns.served deps scope query
+
+            Expect.equal
+                (Columns.refusedOf "units" columns)
+                (FactBrowseApi.seriesCapRefusal 12 5)
+                "the column over the cap is refused naming it"
+
+            Expect.equal (Columns.seriesOf "cost" columns).Points.Length 4 "the other is served"
+
+            Expect.isTrue
+                (judged |> Seq.forall (fun id -> id.StartsWith "cost-"))
+                "the refused column's heads were never judged"
+
+            let viewed =
+                Columns.served deps scope {
+                    query with
+                        View = Some(ViewInputs.source ViewInputs.skuFigures)
+                        Metrics = [ "units"; "revenue" ]
+                }
+
+            for metric in [ "units"; "revenue" ] do
+                Expect.equal
+                    (Columns.refusedOf metric viewed)
+                    (FactBrowseApi.seriesCapRefusal 12 5)
+                    "a view's columns share its rows, so each is over it"
+        }
+
+        test "a column is never answered from rows its own read would not hold" {
+            // The cost column begins on day 2: a table that gained a column.
+            let store =
+                ViewInputs.CubeStore(2, 4, (fun metric day -> metric <> "cost" || day >= 2))
+
+            let deps = ViewInputs.scaleDeps store
+            let scope = TestScope.resolved (newScope ())
+
+            for view in [ ViewInputs.skuFigures; ViewInputs.brandFigures ] do
+                let query = Columns.viewQuery view [ "units"; "cost" ] 4
+                let columns = Columns.served deps scope query
+                Expect.equal columns (Columns.alone deps scope query) (sprintf "%s: each as it answers alone" view.Id)
+
+                let days metric =
+                    (Columns.seriesOf metric columns).Points
+                    |> List.map _.PeriodFrom
+                    |> List.distinct
+
+                Expect.equal (days "units").Length 4 "the units column has every day"
+
+                Expect.equal
+                    (days "cost").Length
+                    2
+                    "the cost column has the days it was written for, and no empty others"
+        }
+
+        test "columns together over the input ceiling are each read under it alone" {
+            // 18,000 cells a metric: the three columns together are 54,000.
+            let read ceiling columns =
+                let store = ViewInputs.CubeStore(300, 30)
+                let deps = ViewInputs.scaleDeps store
+
+                let inputs =
+                    FactBrowseHandler.viewInputsWithin ceiling deps (TestScope.resolved (newScope ())) "u"
+
+                let columns =
+                    (ViewRegistry.seriesReader (ViewInputs.registered ()) :?> IFactViewInputSeriesReader)
+                        .ReadSeriesColumnsFrom(
+                            inputs,
+                            deps.Clock(),
+                            Columns.viewQuery ViewInputs.brandFigures columns 30,
+                            ViewInputs.source ViewInputs.brandFigures
+                        )
+                    |> Async.RunSynchronously
+
+                columns, store.Asked
+
+            let two, asked = read 40_000 [ "units"; "revenue" ]
+            Expect.equal (Columns.seriesOf "units" two).Points.Length 60 "two columns are inside the ceiling"
+            Expect.equal asked [ [ "units"; "revenue" ] ] "and are one read"
+
+            let columns = [ "units"; "revenue"; "cost" ]
+            let three, asked = read 40_000 columns
+
+            for metric in columns do
+                Expect.equal (Columns.seriesOf metric three).Points.Length 60 (metric + " is served, as it is alone")
+
+            Expect.equal
+                asked
+                (columns :: List.map List.singleton columns)
+                "the one read is over the ceiling, so each column is read alone"
+
+            let refused, _ = read 10_000 columns
+
+            for metric in columns do
+                Expect.stringContains
+                    (Columns.refusedOf metric refused)
+                    "18000 cells"
+                    "a column over the ceiling alone is refused naming what its own read would hold"
+        }
+
+        test "at a coarser grain a column that does not add up is refused alone and the rest are served" {
+            let w, events = Grain.recorded ()
+
+            // The platform gate itself, whose refusals are audited: a purpose
+            // is required of the browse and none is claimed.
+            let audited = {
+                w.Deps with
+                    Gate =
+                        FactDisclosureGate(
+                            w.Deps.Store,
+                            events,
+                            purpose = {
+                                Taxonomy = {
+                                    Version = "v1"
+                                    Purposes = [
+                                        {
+                                            PurposeId = "analytics"
+                                            Description = "Internal analytical reporting"
+                                        }
+                                    ]
+                                }
+                                AllowedBySurface = Map.ofList [ FactBrowse, [ "analytics" ] ]
+                            }
+                        )
+            }
+
+            let agree label (query: FactSeriesColumnsQuery) =
+                let answers (deps: FactBrowseHandler.FactBrowseDeps) =
+                    let expected, owed =
+                        Columns.audited events w.Scope (fun () -> Columns.alone deps w.Scope query)
+
+                    let columns, written =
+                        Columns.audited events w.Scope (fun () -> Columns.served deps w.Scope query)
+
+                    Expect.equal
+                        (Columns.unstamped columns)
+                        (Columns.unstamped expected)
+                        (label + ": each column is what it answers alone")
+
+                    Expect.equal written owed (label + ": and writes the audit rows it writes alone")
+                    columns, written
+
+                Expect.isNonEmpty (snd (answers audited)) (label + ": a gate that refuses audits it")
+
+                fst (
+                    answers {
+                        w.Deps with
+                            Gate = FactDisclosureGate(w.Deps.Store, events)
+                    }
+                )
+
+            let figures = Columns.request [ "revenue"; "stock"; "orders" ]
+
+            for label, source in [ "the table", None; "the view", Grain.source "site_figures" ] do
+                let columns = agree label (figures (Grain.query "" Grain.weeks source))
+                let stock = Columns.refusedOf "stock" columns
+                Expect.stringContains stock "'stock'" (label + " refuses the stock level by name")
+                Expect.stringContains stock "nonAdditive" "with the declaration that refuses it"
+
+                for metric in [ "revenue"; "orders" ] do
+                    Expect.equal
+                        (Columns.seriesOf metric columns).Points.Length
+                        (2 * Grain.Weeks)
+                        (sprintf "%s serves the weekly %s" label metric)
+
+                agree label (figures (Grain.query "" None source)) |> ignore
+
+            // A joined table whose measure does not add up, read for its rows
+            // by one column and for its value by the other.
+            for grain in [ None; Grain.weeks ] do
+                for view, table in [ "site_shoppers", Grain.daily.Id; "shopper_revenue", Grain.shoppers.Id ] do
+                    agree view {
+                        Columns.request [ "shoppers"; "revenue" ] (Grain.query "" grain (Grain.source view)) with
+                            TableId = table
+                    }
+                    |> ignore
+
+            agree
+                "the ratio"
+                (Columns.request [ "unit_value"; "orders" ] (Grain.query "" Grain.weeks (Grain.source "unit_value")))
+            |> ignore
+
+            Expect.stringContains
+                (Columns.refusal w.Deps w.Scope {
+                    figures (Grain.query "" Grain.weeks None) with
+                        PeriodFrom = Grain.monday.AddDays 1.0
+                })
+                "isoWeek"
+                "a range off the bucket boundaries refuses the request"
+        }
+
+        test "at a coarser grain several columns ask the store once, for the columns that add up" {
+            // Two ISO weeks from Monday 5 January 2026, the fifth day of data.
+            let from = ViewInputs.day0.AddDays 4.0
+            let store = ViewInputs.CubeStore(2, 18, (fun _ day -> day >= 4))
+
+            let deps = {
+                ViewInputs.scaleDeps store with
+                    Registry = Some(ViewInputs.summing [ "returns" ])
+            }
+
+            let scope = TestScope.resolved (newScope ())
+            let columns = [ "units"; "returns"; "revenue"; "cost" ]
+
+            for label, view in
+                [
+                    "the table", None
+                    "the sku view", Some(ViewInputs.source ViewInputs.skuFigures)
+                    "the brand view", Some(ViewInputs.source ViewInputs.brandFigures)
+                ] do
+                let query = {
+                    Columns.viewQuery ViewInputs.skuFigures columns 18 with
+                        PeriodFrom = from
+                        PeriodTo = from.AddDays 14.0
+                        View = view
+                        Grain = Some FactPeriodGrain.IsoWeek
+                }
+
+                let before = store.Asked.Length
+                let answer = Columns.served deps scope query
+
+                Expect.equal
+                    (List.skip before store.Asked)
+                    [ [ "units"; "revenue"; "cost" ] ]
+                    (label + ": one read of the store, for the three columns that add up")
+
+                Expect.stringContains (Columns.refusedOf "returns" answer) "nonAdditive" (label + " refuses returns")
+
+                for metric in [ "units"; "revenue"; "cost" ] do
+                    let weeks =
+                        (Columns.seriesOf metric answer).Points
+                        |> List.map _.PeriodFrom
+                        |> List.distinct
+
+                    Expect.equal weeks [ from; from.AddDays 7.0 ] (sprintf "%s serves the weekly %s" label metric)
+
+                Expect.equal answer (Columns.alone deps scope query) (label + ": each is what it answers alone")
+        }
+
+        test "a request's own fault refuses every column, as the single read words it" {
+            let w = ViewInputs.written ()
+            let deps = ViewInputs.depsOver w (snd (ViewInputs.gatesOf w).Head)
+            let query = Columns.viewQuery ViewInputs.skuFigures [ "units"; "cost" ] 3
+
+            let faults = [
+                "an unknown view",
+                {
+                    query with
+                        View =
+                            Some {
+                                ViewId = "nowhere"
+                                Arguments = Map.empty
+                            }
+                }
+                "an argument the view does not take",
+                {
+                    query with
+                        View =
+                            Some {
+                                ViewId = ViewInputs.skuFigures.Id
+                                Arguments = Map.ofList [ "brand", FactViewArgument.Text "b0" ]
+                            }
+                }
+                "a table the view does not read", { query with TableId = "elsewhere" }
+                "an undeclared table",
+                {
+                    query with
+                        TableId = "elsewhere"
+                        View = None
+                }
+                "an empty range",
+                {
+                    query with
+                        PeriodTo = query.PeriodFrom
+                }
+                "an empty range of a table",
+                {
+                    query with
+                        PeriodTo = query.PeriodFrom
+                        View = None
+                }
+                "a subject level of a view",
+                {
+                    query with
+                        SubjectLevel = Some "brand"
+                }
+                "a level the hierarchy has not",
+                {
+                    query with
+                        SubjectLevel = Some "aisle"
+                        View = None
+                }
+                "a missing column and an empty range",
+                {
+                    query with
+                        Metrics = [ "units"; "nowhere" ]
+                        PeriodTo = query.PeriodFrom
+                        View = None
+                }
+            ]
+
+            for label, fault in faults do
+                let columns = Columns.served deps w.Scope fault
+                Expect.equal columns (Columns.alone deps w.Scope fault) (label + ": each as it is refused alone")
+                Expect.isTrue (columns |> List.forall _.Series.IsError) (label + " refuses every column")
+
+            let offGrain = { query with Grain = Some "fortnight" }
+
+            Expect.equal
+                [ Error(Columns.refusal deps w.Scope offGrain) ]
+                (Columns.alone deps w.Scope offGrain |> List.map _.Series |> List.distinct)
+                "a grain not offered refuses the request, in the single read's words"
+
+            Expect.stringContains
+                (Columns.refusal { deps with Views = None } w.Scope query)
+                "registers no views"
+                "and so does a deployment with no views"
+        }
+
+        test "a reader through the browser slice answers each column in turn" {
+            let w = ViewInputs.written ()
+            let deps = ViewInputs.depsOver w (snd (ViewInputs.gatesOf w).[1])
+            let reader = ViewRegistry.seriesReader (ViewInputs.registered ())
+
+            let slices = {
+                deps with
+                    Views =
+                        Some
+                            { new IFactViewSeriesReader with
+                                member _.ReadSeries(readSlice, readAt, request, source) =
+                                    reader.ReadSeries(readSlice, readAt, request, source)
+                            }
+            }
+
+            let query = Columns.viewQuery ViewInputs.skuFigures Columns.figures 3
+
+            Expect.equal
+                (Columns.served slices w.Scope query)
+                (Columns.served deps w.Scope query)
+                "the columns the view-input read answers"
+        }
+
+        test "a page's table of several metrics is one read of the store" {
+            let request: PresentationRequest = {
+                Kind = PresentationKind.Table
+                TableId = ViewInputs.cube.Id
+                Metrics = Columns.figures
+                SubjectPrefix = []
+                SubjectLevel = None
+                Period = PresentationPeriod.Between(ViewInputs.day0, ViewInputs.day0.AddDays 3.0)
+                CompareTo = None
+                Title = None
+                Annotations = []
+                View = Some(ViewInputs.source ViewInputs.skuFigures)
+            }
+
+            let store = ViewInputs.CubeStore(2, 3)
+            let deps = ViewInputs.scaleDeps store
+            let scope = TestScope.resolved (newScope ())
+
+            let session =
+                (PageResolutionCache None).Session(scope, "u") |> Async.RunSynchronously
+
+            let resolver =
+                PageRequestResolver.create session (fun () -> async.Return "gate") deps scope "u"
+
+            match resolver.ResolvePresentation request |> Async.RunSynchronously with
+            | Ok resolution -> Expect.containsAll resolution.Columns Columns.figures "a column for each metric"
+            | Error e -> failtestf "the page's table was refused: %A" e
+
+            Expect.equal store.Asked [ ViewInputs.cubeMetrics ] "from one read of the store"
+        }
+
+        test "a presentation request's metrics are asked for together, up to the read's column cap" {
+            let metrics = [ for i in 0 .. FactBrowseApi.MaxSeriesColumns + 1 -> sprintf "m%02d" i ]
+
+            let request: PresentationRequest = {
+                Kind = PresentationKind.Table
+                TableId = ViewInputs.cube.Id
+                Metrics = metrics
+                SubjectPrefix = []
+                SubjectLevel = None
+                Period = PresentationPeriod.Between(ViewInputs.day0, ViewInputs.day0.AddDays 3.0)
+                CompareTo = None
+                Title = None
+                Annotations = []
+                View = None
+            }
+
+            let reads = PresentationRequest.toColumnQueries 2000 request
+
+            Expect.equal
+                (reads |> List.map _.Metrics)
+                [
+                    List.take FactBrowseApi.MaxSeriesColumns metrics
+                    List.skip FactBrowseApi.MaxSeriesColumns metrics
+                ]
+                "one read, and another for the metrics past the cap"
+
+            Expect.isTrue
+                (reads
+                 |> List.forall (fun r -> (FactBrowseApi.seriesColumnsRefusal r.Metrics).IsNone))
+                "each read is one the server takes"
+
+            Expect.equal
+                (PresentationRequest.toQueries 2000 request)
+                (metrics |> List.map (fun m -> FactSeriesColumnsQuery.single m reads.Head))
+                "and the reads of one metric are those, in the same order"
+        }
+
+        test "a page read refused as a whole is each metric's refusal" {
+            let deps = ViewInputs.scaleDeps (ViewInputs.CubeStore(2, 3))
+            let scope = TestScope.resolved (newScope ())
+            let api = FactBrowseHandler.api deps scope "u"
+
+            let answers query =
+                PageRequestResolver.seriesAnswers api query |> Async.RunSynchronously
+
+            let query = Columns.viewQuery ViewInputs.skuFigures [ "units"; "margin"; "cost" ] 3
+
+            Expect.equal
+                (answers query)
+                (Columns.alone deps scope query
+                 |> List.map (fun c ->
+                     match c.Series with
+                     | Ok s -> SeriesAnswer.Answered s
+                     | Error e -> SeriesAnswer.Refused(c.Metric, e)))
+                "each metric is answered as by its own read, in the order named"
+
+            let refused = { query with Grain = Some "fortnight" }
+            let reason = Columns.refusal deps scope refused
+
+            Expect.equal
+                (answers refused)
+                (query.Metrics |> List.map (fun metric -> SeriesAnswer.Refused(metric, reason)))
+                "a fault of the whole read is refused of every metric"
+        }
+
+        test "the served contract carries both a column's series and its refusal" {
+            let w = ViewInputs.written ()
+            let deps = ViewInputs.depsOver w (snd (ViewInputs.gatesOf w).[1])
+            let api = FactBrowseHandler.api deps w.Scope "u"
+
+            let answer =
+                api.QuerySeriesColumns(Columns.viewQuery ViewInputs.skuFigures [ "units"; "margin"; "returns" ] 3)
+                |> Async.RunSynchronously
+
+            match answer with
+            | Ok [ { Series = Ok _ }; { Series = Error _ }; { Series = Ok _ } ] -> ()
+            | other -> failtestf "expected a series, a refusal and a series: %A" other
+
+            let text = JsonSerializer.Serialize(answer, jsonOptions)
+
+            Expect.equal
+                (JsonSerializer.Deserialize<Result<FactSeriesColumn list, string>>(text, jsonOptions))
+                answer
+                "it reads back from the remoting wire as it was served"
+        }
+    ]
 
 // ─── A view's leading roll-up ────────────────────────────────────────
 
@@ -6041,6 +7041,804 @@ let private classGateTests =
                     ClassGate.restrictedForViewer
 
             Expect.equal verdict FactClassVerdict.Admitted "the class the admin may read is admitted for the admin"
+        }
+    ]
+
+// ─── Several columns, each decided as its own read decides it ────────
+//
+// The worlds in which a joint read could answer a column from what another
+// column brought: rows headed by another metric's label, a gate asked over
+// rows no answer is taken from, a budget one set of charges is spent of, a
+// result cap met by the union. In each, a column of the joint read is held to
+// its single read: the answer, the audit rows and the charges.
+
+module private DecidedAlone =
+
+    /// A gate that records the ids of every call it judges, and answers what
+    /// `inner` answers. `classes` answers a read by classification.
+    type CountingGate(inner: IHeldFactDisclosureGate, classes: FactBucketClassGroup list -> Async<FactClassVerdict>) =
+        let judged = ResizeArray<string list>()
+
+        /// `inner`, its own reading of classes included.
+        new(inner: FactDisclosureGate, scope: ResolvedScope) =
+            CountingGate(
+                inner,
+                fun groups -> (inner :> IFactClassDisclosureGate).JudgeClasses(scope, "u", FactBrowse, groups)
+            )
+
+        /// `ViewInputs.admitting`, counted.
+        new() = CountingGate(ViewInputs.admitting, (fun _ -> async.Return FactClassVerdict.Admitted))
+
+        /// The ids of each call, in order.
+        member _.Judged = List.ofSeq judged
+
+        interface IHeldFactDisclosureGate with
+            member _.CheckHeld(scope, principal, surface, ids, held) =
+                judged.Add ids
+                inner.CheckHeld(scope, principal, surface, ids, held)
+
+        interface IHeldFactRowDisclosureGate with
+            member _.CheckHeldRows(scope, principal, surface, ids, held) =
+                judged.Add ids
+
+                (inner :?> IHeldFactRowDisclosureGate).CheckHeldRows(scope, principal, surface, ids, held)
+
+        interface IFactClassDisclosureGate with
+            member _.JudgeClasses(_, _, _, groups) = classes groups
+
+        interface IBudgetedDisclosureGate with
+            member _.ChargesBudget = (inner :?> IBudgetedDisclosureGate).ChargesBudget
+
+    /// A deployment's gate made by inheriting the platform's, with no budget
+    /// configured. What it adds of its own the platform cannot see.
+    type InheritingGate(store: IFactStore, events: IEventStore) =
+        inherit FactDisclosureGate(store, events)
+
+    /// A written store that records the metrics each head read names, and
+    /// answers what `inner` answers.
+    type AskedStore(inner: IFactStore) =
+        let asked = ResizeArray<string list>()
+
+        member _.Asked = List.ofSeq asked
+
+        interface IFactStore with
+            member _.Assert(scope, draft) = inner.Assert(scope, draft)
+            member _.AssertBatch(scope, drafts) = inner.AssertBatch(scope, drafts)
+            member _.Get(scope, id) = inner.Get(scope, id)
+
+            member _.Query(scope, query) =
+                asked.Add(query.Metric |> Option.map _.Value |> Option.toList)
+                inner.Query(scope, query)
+
+            member _.QueryWithCompetition(scope, query) =
+                inner.QueryWithCompetition(scope, query)
+
+            member _.QuerySupersessionChain(scope, id) = inner.QuerySupersessionChain(scope, id)
+            member _.QueryPopulation(scope, query) = inner.QueryPopulation(scope, query)
+
+        interface IFactSeriesRowRead with
+            member _.QuerySeriesRows(scope, query) =
+                asked.Add(query.Metric |> Option.map _.Value |> Option.toList)
+                (inner :?> IFactSeriesRowRead).QuerySeriesRows(scope, query)
+
+        interface IFactSliceRowRead with
+            member _.QuerySliceRows(scope, query, metrics) =
+                asked.Add(metrics |> List.map _.Value)
+                (inner :?> IFactSliceRowRead).QuerySliceRows(scope, query, metrics)
+
+    /// Every audit row `answer` wrote, repeats included, beside its answer.
+    let everyRow (events: IEventStore) (scope: ResolvedScope) (answer: unit -> 'T) : 'T * (string * string) list =
+        let rows () =
+            events.ReadBySource(scope.ScopeId, FactEvents.SourceModule)
+            |> Async.RunSynchronously
+
+        let seen = rows () |> List.map _.Id |> Set.ofList
+        let answered = answer ()
+
+        answered,
+        rows ()
+        |> List.filter (fun e -> not (seen.Contains e.Id))
+        |> List.map (fun e -> e.EventType, e.Payload)
+        |> List.sort
+
+    /// The joint read of `query` in both column orders, held to its single
+    /// reads in the answer and the distinct audit rows. The answers.
+    let agree
+        (label: string)
+        (events: IEventStore)
+        (deps: FactBrowseHandler.FactBrowseDeps)
+        (scope: ResolvedScope)
+        (query: FactSeriesColumnsQuery)
+        : FactSeriesColumn list * (string * string) list =
+        let answers =
+            [ query.Metrics; List.rev query.Metrics ]
+            |> List.map (fun named ->
+                let query = { query with Metrics = named }
+
+                let expected, owed =
+                    Columns.audited events scope (fun () -> Columns.alone deps scope query)
+
+                let together, written =
+                    Columns.audited events scope (fun () -> Columns.served deps scope query)
+
+                let label = sprintf "%s, naming %A" label named
+
+                Expect.equal
+                    (Columns.unstamped together)
+                    (Columns.unstamped expected)
+                    (label + ": each column is what it answers alone")
+
+                Expect.equal written owed (label + ": and owes the audit rows it owes alone")
+                together, written)
+
+        answers.Head
+
+    /// A content hash facts are derived from.
+    let source = "sha256:" + String('a', 64)
+
+    /// A restricted source fact holding `source`, which facts naming it among
+    /// their inputs are derived from.
+    let plantSource (w: ViewInputs.Written) =
+        let draft = {
+            ClassGate.draftOf "raw" "uk" (Restricted ClassGate.licensed.PolicyRef) with
+                Value = Series(HostKey source, None)
+        }
+
+        match w.Store.Assert(w.Scope, draft) |> Async.RunSynchronously with
+        | Ok _ -> ()
+        | Error e -> failtestf "assert failed: %s" (FactStoreError.describe e)
+
+    let derived = {
+        FactTableRunOptions.none with
+            Inputs = [ source ]
+    }
+
+    /// The routine every fact of the cube is computed by, clearing the source
+    /// for the parties of `accepting`.
+    let routine (accepting: string list) : DeclassificationRoutine = {
+        OperationId = ViewInputs.cube.ProducingOperation
+        Rationale = "a figure summed over many sales names none of them"
+        AcceptingScopes = accepting
+        Versions = []
+    }
+
+    /// A taint-propagating source of the partner's.
+    let partnerSource = {
+        ClassGate.licensed with
+            ContributorScope = Some "partner-co"
+    }
+
+    /// The restricted column's policy, as one the browse shows and the
+    /// partner's data is carried under.
+    let partnerReturns = {
+        ClassGate.partner with
+            PolicyRef = "returns-figures"
+    }
+
+    /// The taint configurations that can change a verdict or an audit row,
+    /// with what each must be seen to write over the derived world.
+    let taints: (string * DisclosureTaintConfig * string list) list = [
+        "a restricted ancestor",
+        DisclosureTaintConfig.ofLists [ ClassGate.licensed ] [],
+        [ DisclosureEvents.DeniedType ]
+        "a restricted ancestor a routine clears",
+        DisclosureTaintConfig.ofLists [ ClassGate.licensed ] [ routine [] ],
+        [ DisclosureEvents.DeclassifiedType; DisclosureEvents.DeniedType ]
+        "a contributing party", DisclosureTaintConfig.ofLists [ partnerReturns ] [], [ DisclosureEvents.AccessedType ]
+        "a contributing party's ancestor a routine clears",
+        DisclosureTaintConfig.ofLists [ partnerSource ] [ routine [ "partner-co" ] ],
+        [ DisclosureEvents.AccessedType; DisclosureEvents.DeclassifiedType ]
+    ]
+
+    /// Three columns that read a metric each, of a view and of its table: no
+    /// fact is read by two of them, so one read owes every audit row the
+    /// single reads owe, as many times.
+    let apart: (string * FactSeriesColumnsQuery) list =
+        let view = Columns.viewQuery ViewInputs.skuFigures [ "units"; "cost"; "returns" ] 3
+
+        [ "the view", view; "the table", { view with View = None } ]
+
+    /// The written world with the day-1 run derived from the restricted
+    /// source, in a team's scope. Its store answers head reads as rows.
+    let derivedWorld () : ViewInputs.Written =
+        let scope = ClassGate.resolvedAt ("t" + Guid.NewGuid().ToString("N"))
+
+        let w =
+            ViewInputs.writtenIn FactSurfaceOptions.always scope FactTableRunOptions.none derived
+
+        plantSource w
+        w
+
+    /// Every source the corpus reads: the views of several columns and one
+    /// table.
+    let corpus: (string * FactSeriesColumnsQuery) list = [
+        for view, columns in
+            [
+                ViewInputs.skuFigures, Columns.figures
+                ViewInputs.brandFigures, Columns.figures
+                ViewInputs.skuMargin, [ "margin"; "gap" ]
+                ViewInputs.bothTargets, [ "units"; "target"; "stretch" ]
+            ] do
+            view.Id, Columns.viewQuery view columns 3
+
+        ViewInputs.cube.Id,
+        {
+            Columns.viewQuery ViewInputs.skuFigures ViewInputs.cubeMetrics 3 with
+                View = None
+        }
+    ]
+
+    /// The browse over `w` with the clock the budget is charged by.
+    let budgeted
+        (w: ViewInputs.Written)
+        (ceiling: int)
+        : FactBrowseHandler.FactBrowseDeps * InMemoryPrivacyBudgetLedger =
+        let now () =
+            DateTimeOffset(2026, 8, 29, 12, 0, 0, TimeSpan.Zero)
+
+        let ledger = InMemoryPrivacyBudgetLedger now
+
+        let budgets =
+            DeclassificationBudgetConfig.create ledger [
+                DeclassificationBudget.countedCrossings (routine []).OperationId ceiling
+            ]
+            |> DeclassificationBudgetConfig.withClock now
+
+        let gate =
+            FactDisclosureGate.createConfiguredWithBudgets
+                (Some(DisclosureTaintConfig.ofLists [ ClassGate.licensed ] [ routine [] ]))
+                None
+                (Some budgets)
+                w.Store
+                w.Events
+
+        ViewInputs.depsOver w (FactDisclosureGate.held gate), ledger
+
+    /// What a ledger has accounted, per scope.
+    let charges (ledger: InMemoryPrivacyBudgetLedger) (ceiling: int) : (BudgetScope * PrivacyBudget) list =
+        ledger.Scopes
+        |> List.sort
+        |> List.map (fun scope ->
+            scope,
+            (ledger :> IPrivacyBudgetLedger).RemainingBudget(scope, decimal ceiling)
+            |> Async.RunSynchronously)
+
+let private decidedAloneTests =
+    testList "each column of one read is decided as its own read decides it" [
+
+        test "a column's rows are headed by its own label, never by another column's" {
+            let w =
+                ViewInputs.unwritten FactSurfaceOptions.always (TestScope.resolved (newScope ()))
+
+            // Two runs of one day. The second renames the day and changes
+            // every cost but only one sku's units, so the units it left alone
+            // keep the label they were first written with.
+            for label, figures in [ "W1", [ 0, 10m, 5m; 1, 10m, 7m ]; "2026-W01", [ 0, 10m, 6m; 1, 12m, 8m ] ] do
+                ViewInputs.commit w.Writer w.Scope ViewInputs.cube.Id FactTableRunOptions.none [
+                    for i, units, cost in figures do
+                        {
+                            Subject = [ "b0"; ViewInputs.sku "b0" i ]
+                            Period = KernelFixtures.period ViewInputs.day0 (ViewInputs.day0.AddDays 1.0) (Some label)
+                            Values =
+                                Map.ofList [
+                                    "units", KernelFixtures.scalar units
+                                    "cost", KernelFixtures.scalar cost
+                                    "revenue", KernelFixtures.scalar 1m
+                                    "returns", KernelFixtures.scalar 1m
+                                ]
+                        }
+                ]
+
+            let platform () = FactDisclosureGate(w.Store, w.Events)
+            let admitting = ViewInputs.depsOver w (RecordingGate(platform (), Set.empty))
+
+            let unitsIds =
+                match
+                    ViewInputs.served admitting w.Scope {
+                        ViewInputs.viewQuery ViewInputs.skuFigures "units" 1 with
+                            View = None
+                    }
+                with
+                | Ok s -> s.Points |> List.map _.FactId |> Set.ofList
+                | Error e -> failtestf "the units series: %s" e
+
+            for gate, deps in
+                [
+                    "units admitted", admitting
+                    "units withheld", ViewInputs.depsOver w (RecordingGate(platform (), unitsIds))
+                ] do
+                let labels metric columns =
+                    (Columns.seriesOf metric columns).Points |> List.map _.PeriodLabel
+
+                let keyed, _ =
+                    Columns.viewQuery ViewInputs.labelledFigures [ "units"; "cost" ] 1
+                    |> DecidedAlone.agree (gate + ", a view keyed on the label") w.Events deps w.Scope
+
+                Expect.equal
+                    ((Columns.seriesOf "cost" keyed).Points
+                     |> List.map (fun p -> p.PeriodLabel, p.Value))
+                    [ Some "2026-W01", Some 14m ]
+                    (gate + ": the cost is one figure, under the label its own heads carry")
+
+                let rows, _ =
+                    Columns.viewQuery ViewInputs.labelledSkus [ "units"; "cost" ] 1
+                    |> DecidedAlone.agree (gate + ", a view that carries the label") w.Events deps w.Scope
+
+                Expect.equal (labels "units" rows) [ Some "W1"; Some "2026-W01" ] (gate + ": the units' labels")
+                Expect.equal (labels "cost" rows) [ Some "2026-W01"; Some "2026-W01" ] (gate + ": the cost's own")
+
+                {
+                    Columns.viewQuery ViewInputs.skuFigures [ "units"; "cost" ] 1 with
+                        View = None
+                }
+                |> DecidedAlone.agree (gate + ", the table") w.Events deps w.Scope
+                |> ignore
+        }
+
+        test "a joint read spends of a declassification budget what the single reads spend" {
+            // One sku's day, its figures derived from a restricted source
+            // through a routine whose budget has room for one release.
+            let w =
+                ViewInputs.unwritten
+                    FactSurfaceOptions.always
+                    (ClassGate.resolvedAt ("t" + Guid.NewGuid().ToString("N")))
+
+            ViewInputs.commit w.Writer w.Scope ViewInputs.cube.Id DecidedAlone.derived [
+                ViewInputs.cubeRow "b0" 0 1 (fun _ -> 0m)
+            ]
+
+            DecidedAlone.plantSource w
+
+            let ofView = {
+                Columns.viewQuery ViewInputs.unitsTwice [ "units"; "sold" ] 3 with
+                    PeriodFrom = ViewInputs.day0
+            }
+
+            let ofTable = {
+                ofView with
+                    View = None
+                    Metrics = [ "units"; "cost" ]
+            }
+
+            for label, query in [ "a view", ofView; "a table", ofTable ] do
+                for named in [ query.Metrics; List.rev query.Metrics ] do
+                    let query = { query with Metrics = named }
+                    let label = sprintf "%s, naming %A" label named
+
+                    let spending answer =
+                        let deps, ledger = DecidedAlone.budgeted w 1
+                        let columns, rows = DecidedAlone.everyRow w.Events w.Scope (fun () -> answer deps)
+                        columns, rows, DecidedAlone.charges ledger 1
+
+                    let expected, owed, spent = spending (fun deps -> Columns.alone deps w.Scope query)
+
+                    let together, written, charged =
+                        spending (fun deps -> Columns.served deps w.Scope query)
+
+                    Expect.equal
+                        (expected
+                         |> List.map (fun c -> (Columns.seriesOf c.Metric expected).WithheldCount))
+                        [ 0; 1 ]
+                        (label + ": alone, the first is released and the second finds the budget spent")
+
+                    Expect.equal together expected (label + ": and so in one read")
+                    Expect.equal written owed (label + ": with every audit row of the single reads")
+                    Expect.isNonEmpty charged (label + ": the budget is charged")
+                    Expect.equal charged spent (label + ": as the single reads charge it")
+        }
+
+        test "a taint configuration with no budget leaves the columns one read of the store" {
+            for condition, config, events in DecidedAlone.taints do
+                let w = DecidedAlone.derivedWorld ()
+                let store = DecidedAlone.AskedStore w.Store
+
+                let deps = {
+                    ViewInputs.depsOver w (FactDisclosureGate(w.Store, w.Events, taint = config)) with
+                        Store = store
+                }
+
+                for source, query in DecidedAlone.apart do
+                    let label = sprintf "%s, %s" condition source
+
+                    let reading answer =
+                        let before = store.Asked.Length
+
+                        let columns, rows =
+                            DecidedAlone.everyRow w.Events w.Scope (fun () -> answer deps w.Scope query)
+
+                        columns, rows, List.skip before store.Asked
+
+                    let expected, owed, singles = reading Columns.alone
+                    let together, written, asked = reading Columns.served
+
+                    Expect.equal singles (List.map List.singleton query.Metrics) (label + ": alone, a read for each")
+                    Expect.equal asked [ query.Metrics ] (label + ": together, one read of the store")
+
+                    Expect.equal together expected (label + ": the same answers, withheld marks and counts included")
+
+                    Expect.equal written owed (label + ": and every audit row, as often")
+
+                    for event in events do
+                        Expect.contains (List.map fst written) event (sprintf "%s: %s is written" label event)
+        }
+
+        test "a gate that does not say whether it charges a budget is asked a column at a time" {
+            let w = DecidedAlone.derivedWorld ()
+            let platform = FactDisclosureGate(w.Store, w.Events)
+
+            // Everything the platform gate offers a browse, but what it says
+            // of a budget.
+            let silent =
+                { new IHeldFactDisclosureGate with
+                    member _.CheckHeld(scope, principal, surface, ids, held) =
+                        (platform :> IHeldFactDisclosureGate).CheckHeld(scope, principal, surface, ids, held)
+                  interface IHeldFactRowDisclosureGate with
+                      member _.CheckHeldRows(scope, principal, surface, ids, held) =
+                          (platform :> IHeldFactRowDisclosureGate).CheckHeldRows(scope, principal, surface, ids, held)
+                  interface IFactClassDisclosureGate with
+                      member _.JudgeClasses(scope, principal, surface, groups) =
+                          (platform :> IFactClassDisclosureGate).JudgeClasses(scope, principal, surface, groups)
+                }
+
+            for name, gate in
+                [
+                    "a decorator", silent
+                    "the gate fixed at a surface", FactBrowseHandler.atSurface FactBrowse platform
+                    "a gate in its held form", heldOnly platform
+                    "a gate inheriting the platform's", DecidedAlone.InheritingGate(w.Store, w.Events)
+                ] do
+                let store = DecidedAlone.AskedStore w.Store
+
+                let deps = {
+                    ViewInputs.depsOver w gate with
+                        Store = store
+                }
+
+                for source, query in DecidedAlone.apart do
+                    let label = sprintf "%s, %s" name source
+                    let expected = Columns.alone deps w.Scope query
+                    let before = store.Asked.Length
+                    let columns = Columns.served deps w.Scope query
+
+                    Expect.equal
+                        (List.skip before store.Asked)
+                        (List.map List.singleton query.Metrics)
+                        (label + ": a read for each column")
+
+                    Expect.equal columns expected (label + ": each what it answers alone")
+        }
+
+        test "rows no column is answered from are never judged" {
+            // The cost begins on day 2, and the brand's stretch on day 1: the
+            // rows of one read would not be the rows of each column's own.
+            let store =
+                ViewInputs.CubeStore(
+                    2,
+                    4,
+                    fun metric day ->
+                        match metric with
+                        | "cost" -> day >= 2
+                        | "stretch" -> day >= 1
+                        | _ -> true
+                )
+
+            let scope = TestScope.resolved (newScope ())
+
+            for label, view, columns in
+                [
+                    "the view's own table", ViewInputs.skuFigures, [ "units"; "cost" ]
+                    "a joined table", ViewInputs.bothTargets, [ "target"; "stretch" ]
+                ] do
+                let judging answer =
+                    let gate = DecidedAlone.CountingGate()
+
+                    let deps = {
+                        ViewInputs.scaleDeps store with
+                            Gate = gate
+                    }
+
+                    let columns: FactSeriesColumn list = answer deps (Columns.viewQuery view columns 4)
+
+                    columns, gate.Judged
+
+                let expected, owed = judging (fun deps query -> Columns.alone deps scope query)
+
+                let together, judged = judging (fun deps query -> Columns.served deps scope query)
+
+                Expect.equal together expected (label + ": each column is what it answers alone")
+
+                Expect.equal
+                    judged
+                    owed
+                    (label
+                     + ": the gate is asked what the single reads ask it, and never over the rows of both")
+        }
+
+        test "a column refused for a joined table writes the audit rows its own read writes" {
+            let w, events = Grain.recorded ()
+
+            // A purpose is required and none is claimed, so every head judged
+            // is refused, and each refusal is audited.
+            let gate =
+                DecidedAlone.CountingGate(
+                    FactDisclosureGate(w.Deps.Store, events, purpose = ClassGate.purposes),
+                    w.Scope
+                )
+
+            let deps = { w.Deps with Gate = gate }
+
+            for columns in [ [ "shoppers" ]; [ "revenue"; "shoppers" ] ] do
+                let answer, rows =
+                    Columns.request columns (Grain.query "" Grain.weeks (Grain.source "site_shoppers"))
+                    |> DecidedAlone.agree (sprintf "%A" columns) events deps w.Scope
+
+                Expect.stringContains
+                    (Columns.refusedOf "shoppers" answer)
+                    "nonAdditive"
+                    "the shoppers are refused for the table they are joined from"
+
+                Expect.isNonEmpty rows "after the view's own table was judged, and its refusals audited"
+        }
+
+        test "a column inside the result cap alone is served beside columns that together pass it" {
+            // 1,000 rows. The view projects nothing, so its result holds eight
+            // columns for every metric read: 16,000 cells for one metric, and
+            // 40,000 for the four.
+            let store = ViewInputs.CubeStore(50, 10)
+            let deps = ViewInputs.scaleDeps store
+            let scope = TestScope.resolved (newScope ())
+
+            let query = Columns.viewQuery ViewInputs.wideFigures ViewInputs.cubeMetrics 10
+
+            let columns = Columns.served deps scope query
+
+            for metric in ViewInputs.cubeMetrics do
+                Expect.equal (Columns.seriesOf metric columns).Points.Length 1000 (metric + " is served")
+
+            Expect.equal columns (Columns.alone deps scope query) "each as it is alone"
+
+            let request: PresentationRequest = {
+                Kind = PresentationKind.Table
+                TableId = ViewInputs.cube.Id
+                Metrics = ViewInputs.cubeMetrics
+                SubjectPrefix = []
+                SubjectLevel = None
+                Period = PresentationPeriod.Between(ViewInputs.day0, ViewInputs.day0.AddDays 10.0)
+                CompareTo = None
+                Title = None
+                Annotations = []
+                View = Some(ViewInputs.source ViewInputs.wideFigures)
+            }
+
+            let session =
+                (PageResolutionCache None).Session(scope, "u") |> Async.RunSynchronously
+
+            let resolver =
+                PageRequestResolver.create session (fun () -> async.Return "gate") deps scope "u"
+
+            match resolver.ResolvePresentation request |> Async.RunSynchronously with
+            | Ok page ->
+                Expect.containsAll page.Columns ViewInputs.cubeMetrics "and a page draws every one"
+                Expect.isEmpty page.Notes "with nothing refused"
+            | Error e -> failtestf "the page was refused: %A" e
+        }
+
+        test "a read refused for one column's heads is each column's own read" {
+            let from = ViewInputs.day0.AddDays 4.0
+
+            // The cost's heads: one straddles two weeks, which no weekly
+            // bucket holds, or a week of them sums past the decimal range.
+            let straddling (r: FactSurfaceRow) =
+                if r.Member.PeriodFrom = from.AddDays 6.0 then
+                    {
+                        r with
+                            Member = {
+                                r.Member with
+                                    PeriodTo = r.Member.PeriodFrom.AddDays 2.0
+                            }
+                    }
+                else
+                    r
+
+            let enormous (r: FactSurfaceRow) = {
+                r with
+                    Value = KernelFixtures.scalar (Decimal.MaxValue / 2m)
+            }
+
+            for fault, reason in [ straddling, "straddles"; enormous, "outside the decimal range" ] do
+                let heads (metric: string) =
+                    ViewInputs.cubeHeads 2 18 (fun _ day -> day >= 4) metric
+                    |> List.map (if metric = "cost" then fault else id)
+
+                let gate = DecidedAlone.CountingGate()
+
+                let deps = {
+                    ViewInputs.scaleDeps (ViewInputs.HeadStore heads) with
+                        Registry = Some(ViewInputs.summing [])
+                        Gate = gate
+                }
+
+                let scope = TestScope.resolved (newScope ())
+
+                for view in [ None; Some(ViewInputs.source ViewInputs.brandFigures) ] do
+                    let query = {
+                        Columns.viewQuery ViewInputs.skuFigures [ "units"; "cost" ] 18 with
+                            PeriodFrom = from
+                            PeriodTo = from.AddDays 14.0
+                            View = view
+                            Grain = Some FactPeriodGrain.IsoWeek
+                    }
+
+                    let before = gate.Judged.Length
+                    let columns = Columns.served deps scope query
+                    let judged = List.skip before gate.Judged
+                    Expect.equal columns (Columns.alone deps scope query) "each column is what it answers alone"
+                    Expect.isNonEmpty (Columns.seriesOf "units" columns).Points "the units are served"
+                    Expect.stringContains (Columns.refusedOf "cost" columns) reason "and the cost is refused alone"
+
+                    if view.IsSome then
+                        Expect.isFalse
+                            (judged
+                             |> List.exists (fun ids ->
+                                 ids |> List.exists _.StartsWith("units-")
+                                 && ids |> List.exists _.StartsWith("cost-")))
+                            "and the two were never judged as one"
+        }
+
+        testCaseAsync "under each condition the gate decides by, one read decides what the single reads decide"
+        <| async {
+            let anywhere = ClassGate.anywhere
+
+            let purpose (w: ViewInputs.Written) =
+                FactDisclosureGate(w.Store, w.Events, purpose = ClassGate.purposes)
+
+            let viewerAware (w: ViewInputs.Written) =
+                FactDisclosureGate(
+                    w.Store,
+                    w.Events,
+                    taint =
+                        DisclosureTaintConfig.ofLists [
+                            {
+                                ClassGate.sales with
+                                    PolicyRef = "returns-figures"
+                            }
+                        ] []
+                )
+                    .WithViewerAwareness(
+                        {
+                            Resolver = None
+                            Sources = {
+                                OutputVisibility = fun _ -> async.Return(Ok TeamAdmins)
+                                TeamRole =
+                                    fun _ userId ->
+                                        async.Return(Some(if userId = "ada" then TeamRole.Admin else TeamRole.Member))
+                                IsTeam = fun s -> async.Return(String.Equals(s, w.Scope.ScopeId))
+                            }
+                        }
+                    )
+                :?> FactDisclosureGate
+
+            // Each condition: the gate, what the caller claims or is, and the
+            // audit rows it must be seen to write.
+            let conditions = [
+                for condition, config, events in DecidedAlone.taints do
+                    condition,
+                    (fun (w: ViewInputs.Written) -> FactDisclosureGate(w.Store, w.Events, taint = config)),
+                    anywhere,
+                    events
+
+                "a purpose nobody claims", purpose, anywhere, [ DisclosureEvents.DeniedType ]
+                "a purpose the surface does not allow",
+                purpose,
+                (fun _ -> ClassGate.claiming "billing"),
+                [ DisclosureEvents.DeniedType ]
+                "a purpose it allows",
+                purpose,
+                (fun _ -> ClassGate.claiming "analytics"),
+                [ DisclosureEvents.DeniedType ]
+                "a viewer who may see the policy", viewerAware, ClassGate.viewing "ada", []
+                "a viewer who may not", viewerAware, ClassGate.viewing "bob", [ DisclosureEvents.DeniedType ]
+            ]
+
+            for condition, make, within, events in conditions do
+                let w = DecidedAlone.derivedWorld ()
+                let gate = DecidedAlone.CountingGate(make w, w.Scope)
+                let deps = ViewInputs.depsOver w gate
+                let written = ResizeArray<string>()
+
+                do!
+                    within
+                        w.Scope.ScopeId
+                        (async {
+                            for source, query in DecidedAlone.corpus do
+                                let label = sprintf "%s: %s" condition source
+                                let _, rows = DecidedAlone.agree label w.Events deps w.Scope query
+                                written.AddRange(List.map fst rows)
+
+                                let calls answer =
+                                    let before = gate.Judged.Length
+                                    answer deps w.Scope query |> ignore<FactSeriesColumn list>
+                                    gate.Judged.Length - before
+
+                                Expect.isLessThan
+                                    (calls Columns.served)
+                                    (calls Columns.alone)
+                                    (label + ": judged together")
+                        })
+
+                for event in events do
+                    Expect.contains written event (sprintf "%s: the corpus writes %s" condition event)
+        }
+
+        test "over the store's grouped result at a coarser grain, one read answers and audits as the single reads do" {
+            // Two ISO weeks from Monday 5 January 2026, the fifth day of data.
+            let from = ViewInputs.day0.AddDays 4.0
+
+            // The returns are restricted, the cost has no head for the second
+            // sku in the second week, and the revenue none for the first sku
+            // of a brand at all.
+            let heads (metric: string) =
+                ViewInputs.cubeHeads 2 18 (fun _ day -> day >= 4) metric
+                |> List.filter (fun r ->
+                    let sku = r.Member.Subject.Path |> List.last
+
+                    match metric with
+                    | "cost" -> not (sku.EndsWith "1" && r.Member.PeriodFrom >= from.AddDays 7.0)
+                    | "revenue" -> sku <> ViewInputs.sku "b0" 0
+                    | _ -> true)
+                |> List.map (fun r ->
+                    if metric = "returns" then
+                        {
+                            r with
+                                Disclosure = Disclosure.toString (Restricted "returns-figures")
+                        }
+                    else
+                        r)
+
+            let mutable admitted = 0
+            let mutable audits = 0
+
+            for columns in
+                [
+                    [ "units"; "unit_revenue" ]
+                    [ "units"; "cost" ]
+                    [ "units"; "returns" ]
+                    Columns.figures
+                ] do
+                let w =
+                    ViewInputs.unwritten FactSurfaceOptions.always (TestScope.resolved (newScope ()))
+
+                let store = ViewInputs.ClassStore heads
+
+                let gate = DecidedAlone.CountingGate(FactDisclosureGate(w.Store, w.Events), w.Scope)
+
+                let deps = {
+                    ViewInputs.scaleDeps store with
+                        Registry = Some(ViewInputs.summing [])
+                        Gate = gate
+                }
+
+                for view in [ ViewInputs.brandFigures; ViewInputs.skuFigures ] do
+                    let query = {
+                        Columns.viewQuery view columns 18 with
+                            PeriodFrom = from
+                            PeriodTo = from.AddDays 14.0
+                            Grain = Some FactPeriodGrain.IsoWeek
+                    }
+
+                    let _, rows =
+                        DecidedAlone.agree (sprintf "%s %A" view.Id columns) w.Events deps w.Scope query
+
+                    audits <- audits + rows.Length
+
+                    let judged, grouped = gate.Judged.Length, store.Grouped.Length
+                    Columns.served deps w.Scope query |> ignore
+
+                    if store.Grouped.Length > grouped && gate.Judged.Length = judged then
+                        admitted <- admitted + 1
+
+            Expect.isGreaterThan admitted 0 "the grouped result answers some joint reads with no head judged"
+            Expect.isGreaterThan audits 0 "and the restricted column's heads are judged and audited"
         }
     ]
 
@@ -7083,8 +8881,10 @@ let tests =
         viewInputScaleTests
         viewInputParityTests
         grainTests
+        severalColumnTests
         LeadingRollUp.tests
         classGateTests
+        decidedAloneTests
         CoveredDay.tests
         DelegatedClassPath.tests
     ]

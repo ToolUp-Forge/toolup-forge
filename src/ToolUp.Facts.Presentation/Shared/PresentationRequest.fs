@@ -384,19 +384,21 @@ module PresentationRequest =
         | _ -> None
 
     /// The series reads the request asks for, at `maxPoints` (clamped by the
-    /// read itself): one per metric over the period, in the order the
-    /// request names them; then, for a comparison with a day offset, a
-    /// second read of its one metric over the comparison day alone, so the
-    /// comparison delivery is read under the same gate however far outside
-    /// the period it lies. The builders take the answers in this order. A
-    /// request whose period is not yet anchored on a delivery asks for no
-    /// read. A request over a view names it on every read.
-    let toQueries (maxPoints: int) (request: PresentationRequest) : FactSeriesQuery list =
+    /// read itself), its metrics read together: one read of them all over the
+    /// period, in the order the request names them (one more for each
+    /// `FactBrowseApi.MaxSeriesColumns` of them); then, for a comparison with
+    /// a day offset, a second read of its one metric over the comparison day
+    /// alone, so the comparison delivery is read under the same gate however
+    /// far outside the period it lies. The builders take the answers in this
+    /// order, one per metric of each read. A request whose period is not yet
+    /// anchored on a delivery asks for no read. A request over a view names it
+    /// on every read.
+    let toColumnQueries (maxPoints: int) (request: PresentationRequest) : FactSeriesColumnsQuery list =
         let from, until = range request
 
-        let query (metric: string) (from: DateTime) (until: DateTime) : FactSeriesQuery = {
+        let query (metrics: string list) (from: DateTime) (until: DateTime) : FactSeriesColumnsQuery = {
             TableId = request.TableId
-            Metric = metric
+            Metrics = metrics
             SubjectPrefix = request.SubjectPrefix
             SubjectLevel = request.SubjectLevel
             PeriodFrom = from
@@ -410,11 +412,22 @@ module PresentationRequest =
             []
         else
             [
-                yield! request.Metrics |> List.map (fun metric -> query metric from until)
+                yield!
+                    request.Metrics
+                    |> List.chunkBySize FactBrowseApi.MaxSeriesColumns
+                    |> List.map (fun metrics -> query metrics from until)
                 match comparisonDay request, request.Metrics with
-                | Some day, metric :: _ -> query metric day (day.AddDays 1.0)
+                | Some day, metric :: _ -> query [ metric ] day (day.AddDays 1.0)
                 | _ -> ()
             ]
+
+    /// The reads of `toColumnQueries` one metric at a time, in the same order:
+    /// for a caller holding only the single-column read.
+    let toQueries (maxPoints: int) (request: PresentationRequest) : FactSeriesQuery list =
+        toColumnQueries maxPoints request
+        |> List.collect (fun query ->
+            query.Metrics
+            |> List.map (fun metric -> FactSeriesColumnsQuery.single metric query))
 
     // ── The JSON codec ────────────────────────────────────────────────
 

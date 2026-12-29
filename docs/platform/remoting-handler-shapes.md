@@ -1,13 +1,13 @@
 # Remoting handler shapes
 
 Whether each remoting method can be written as plan-then-perform: read, decide, then perform writes it could have
-named before it began. There are 352 methods in 60 contracts, counted from
+named before it began. There are 353 methods in 60 contracts, counted from
 [`composition-baselines/route-census-baseline.json`](../../composition-baselines/route-census-baseline.json)
 (see [the route census](route-census.md)). Read from source at `07728e422`.
 
 | Answer | Methods |
 |---|---:|
-| Fits as it stands | 297 |
+| Fits as it stands | 298 |
 | Fits once its compute is re-expressed or registered as a host function | 41 |
 | Does not fit | 14 |
 | Writes a model may call (marked †) | 63 |
@@ -57,7 +57,7 @@ rule is a list of verb prefixes, so a new method is classed by its name until so
 | `IDeploymentReadinessApi` | 1 | — | GetReadinessReport (readiness checks) | — |
 | `IDeploymentVerificationApi` | 1 | — | GetVerificationReport (verifiers) | — |
 | `IExternalContactApi` | 8 | CreateContact †, DeleteContact, GetContact, ListContacts, RecordInbound †, RecordOptIn †, UpdateContact †, WithdrawOptIn † | — | — |
-| `IFactBrowseApi` | 10 | GetFact, GetTable, GetTableAsOf, ListRuns, ListTables, QueryCoverage, QueryRows, QuerySeries, QuerySlice | GetRunMovers (mover computation) | — |
+| `IFactBrowseApi` | 11 | GetFact, GetTable, GetTableAsOf, ListRuns, ListTables, QueryCoverage, QueryRows, QuerySeries, QuerySeriesColumns, QuerySlice | GetRunMovers (mover computation) | — |
 | `IFeatureFlagApi` | 5 | ClearOverride, GetOverrides, GetResolvedFlags, ListDeclared, SetOverride † | — | — |
 | `IFormApi` | 16 | ApplyTransition, CloseSurvey, DeleteSchema, GetSchema, GetSubmission, IssueTokens, ListPossibleTransitions, ListSchemas, ListSchemasOverview, ListSubmissions, SaveSchema †, Submit †, UpdateDraft † | GetAggregations (analysers), RebuildAnalyserOutputs (analysers) | DispatchInvitationsByEmail (hands each invitation to the mail sink and records each outcome) |
 | `IHealthMonitorApi` | 5 | GetAIDenialRollup, GetDegradedCapabilities, GetJobSchedulerTelemetry, GetPreflightSnapshot | — | GetCurrentHealth (runs the registered health probes, which reach outside systems) |
