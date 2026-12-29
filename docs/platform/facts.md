@@ -1144,6 +1144,28 @@ the store. The plain table series, a coarse-grain read that is not a view's lead
 `view:` citation re-check and the `view_<id>` tools read as before. See
 `docs/migrations/1649-bucketed-row-read.md` and `docs/migrations/1712-the-gate-judges-class-reads.md`.
 
+#### Which compositions have the class path
+
+The store asked is the composed one, so what decorates the store decides whether the read reaches it:
+
+| Composed store | A view over a table no delegate holds | A view over a delegated table |
+|---|---|---|
+| PostgreSQL | the store's groups | (none) |
+| Delegated tables over PostgreSQL | the store's groups | rows |
+| The blob store, alone or under delegated tables | rows | rows |
+
+`DelegatedFactStore` offers `IFactBucketClassRead` over any inner store. It forwards a call to the inner
+store when no metric the call names is held by a delegated table and the inner store offers the read.
+A call naming a delegated metric, alone or beside others, is declined whatever the inner store offers,
+because the inner store holds only what was quoted of that table; the read then sums the table's rows and
+judges each of them, as before. It declines too where its own bucketed row read would: a grain it does not
+offer, a sum of a metric the registry does not declare additive, and a fault, which the read made in its
+place reports. The coverage-narrative store above it offers what it offers.
+
+A read a delegated composition declines names that in a refusal past `MaxViewInputCells`: it ends with
+`because the store declined its grouped read`, also over an inner store with no grouped read, where the
+refusal named no reason before.
+
 ### A presentation request names a view: a stored page draws a view's series (Phase 1353)
 
 A `PresentationRequest` carries the view its series read, `View: FactSeriesViewSource

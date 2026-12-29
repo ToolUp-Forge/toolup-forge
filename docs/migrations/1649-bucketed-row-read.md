@@ -232,6 +232,15 @@ A store without the seam gives the refusal text unchanged. A plain table series,
 that is not a view's leading roll-up, a `view:` citation re-check and the `view_<id>` tools read as
 before.
 
+### Under delegated tables
+
+`DelegatedFactStore` forwards the read (Phase 1782), so a host that delegates some of its tables over
+`PostgresFactStore` has the store's groups for the tables it does not delegate. A call that names a
+delegated metric, alone or beside others, is declined, and that view reads rows as before. Nothing changes
+in a composition's code. Over an inner store without the seam the decorator offers it and declines every
+call, so a refusal past the ceiling there now ends with the reason
+`because the store declined its grouped read`.
+
 ### The ceiling
 
 On the store's path `MaxViewInputCells` counts the groups and the classifications returned, and the
