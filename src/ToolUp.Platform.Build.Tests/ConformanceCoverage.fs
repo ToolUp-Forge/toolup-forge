@@ -815,7 +815,7 @@ let render (root: string) =
     renderFrom (replaceableSeams root) allPacks (bindingCounts root allPacks) (readRegistry root)
 
 /// Rewrite the committed baseline from the tree. Called only under
-/// `TOOLUP_APPROVE_API`.
+/// `TOOLUP_APPROVE=api`.
 let approve (root: string) =
     let path = registryPath root
     Directory.CreateDirectory(Path.GetDirectoryName path) |> ignore

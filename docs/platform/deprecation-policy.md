@@ -136,12 +136,10 @@ A message-policy failure names the member, quotes the offending message, says wh
 and states plainly that nothing is broken and no baseline has drifted — because the reader of a red
 run needs to know they are fixing a sentence, not a surface.
 
-Regenerating after a marking is the ordinary scoped regen — name the assemblies, never `=1`:
+Regenerating after a marking is the ordinary scoped regen — name the assemblies, never the whole stem:
 
 ```powershell
-$env:TOOLUP_APPROVE_API = "ToolUp.Platform.Client"
-dotnet run --project src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj
-$env:TOOLUP_APPROVE_API = $null
+pwsh ./dev-scripts/regen.ps1 api -Name ToolUp.Platform.Client
 ```
 
 ## Deprecating something — the checklist

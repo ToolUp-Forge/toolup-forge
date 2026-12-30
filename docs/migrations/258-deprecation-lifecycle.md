@@ -61,9 +61,7 @@ Read [the policy](../platform/deprecation-policy.md) before marking anything. Th
 then regenerate the affected baseline, scoped:
 
 ```powershell
-$env:TOOLUP_APPROVE_API = "ToolUp.Platform.Client"
-dotnet run --project src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj
-$env:TOOLUP_APPROVE_API = $null
+pwsh ./dev-scripts/regen.ps1 api -Name ToolUp.Platform.Client
 ```
 
 Two failures you may now meet that did not exist before:

@@ -1,7 +1,7 @@
 # Audit event reference
 
 <!-- GENERATED FILE — do not edit by hand. Regenerate with `dev-scripts/generate-audit-event-reference.ps1`
-     (or `TOOLUP_REGEN_AUDIT_EVENT_REFERENCE=1 dotnet run --project src/ToolUp.Platform.Tests`). The
+     (or `TOOLUP_APPROVE=audit-event-reference dotnet run --project src/ToolUp.Platform.Tests`). The
      sources of truth are the platform's `AuditEvent` union in src/ToolUp.Platform.Core/Shared/AuditTypes.fs,
      its codec in src/ToolUp.Platform.Server/Server/AuditLog.fs, and each companion's `AuditEventFamily`. -->
 

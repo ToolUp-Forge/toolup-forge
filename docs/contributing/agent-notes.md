@@ -596,8 +596,9 @@ The rules that matter when a phase touches public surface:
   and `.fantomasignore` is its render (`dotnet run --project Build.fsproj -- Projections --render`).
   The baselines are stem `api`. `TOOLUP_APPROVE` is the one switch (`src/ToolUp.Platform.Tests/Contracts/Approval.fs`),
   and `pwsh ./dev-scripts/regen.ps1 <stem>` runs a stem's regeneration from its rows (`-List` names
-  the stems). The old switches (`TOOLUP_APPROVE_API`, `TOOLUP_REGEN_*`, …) are read until 0.43.0 and
-  print the spelling that replaces them.
+  the stems). The per-artefact switches it replaced were due to stop being read at
+  0.43.0 but still are: each admits its stem and prints the `TOOLUP_APPROVE` spelling that replaces it.
+  Do not set one; `Approve.legacy` in `Approval.fs` maps each old name to its stem.
 - **Scope the regen by NAME.** `TOOLUP_APPROVE=api:ToolUp.Platform.Core,api:ToolUp.Platform.Server`
   (or `regen.ps1 api -Name ToolUp.Platform.Core,ToolUp.Platform.Server`) rewrites exactly those
   baselines and leaves every other one untouched and unconsulted; a name the run does not discover

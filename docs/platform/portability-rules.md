@@ -209,10 +209,10 @@ Three things follow for an author:
 3. **To accept the tree's current shape wholesale**, regenerate with the same switch the api-baselines use:
 
    ```powershell
-   $env:TOOLUP_APPROVE_API = "1"; dotnet run --project Build.fsproj -- VerifyAll; $env:TOOLUP_APPROVE_API = $null
+   pwsh ./dev-scripts/regen.ps1 api
    ```
 
-   Approve mode passes trivially, so re-run without the variable before believing a green.
+   Approve mode passes trivially, so re-run the check without `TOOLUP_APPROVE` before believing a green.
 
 ## How this interacts with companion authoring
 
