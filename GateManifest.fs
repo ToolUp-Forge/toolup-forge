@@ -224,12 +224,15 @@ let private apiKeys =
 /// is ambient toolchain, not an input, and is not here. Harness-wide
 /// variables (`TOOLUP_TEST_LANE`, `TOOLUP_TEST_LISTS`, `TOOLUP_TEST_ARGS`)
 /// belong to the driver, not to a row.
+///
+/// Here and in the rows below, a retired approval switch (`Approve.retired`)
+/// is an input of each pack that reads its stem, though it admits nothing: a
+/// set one fails that stem's tests, so it still decides the verdict.
 let private platformEnv =
     env [
         "TOOLUP_FEDERATION_SPEC_DIR"
         "TOOLUP_FACT_SPEC_DIR"
         "TOOLUP_APPROVE"
-        "TOOLUP_APPROVE_API"
         "TOOLUP_APPROVE_COMPOSITION"
         "TOOLUP_AUTH_MODE"
         "TOOLUP_BUNDLE_FIXTURE_DIR"
@@ -238,6 +241,7 @@ let private platformEnv =
         "TOOLUP_NEUTRALITY_TOKENS"
         "TOOLUP_REGEN_AUDIT_EVENT_REFERENCE"
         "TOOLUP_REGEN_CONFIG_REFERENCE"
+        "TOOLUP_REGEN_TRUST_BOUNDARIES"
         "TOOLUP_REPLICA_COUNT"
         "TOOLUP_SECRETS_MASTER_KEY"
         "TOOLUP_SECRET_STORE"
@@ -510,6 +514,7 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
              "TOOLUP_APPROVE"
              "TOOLUP_APPROVE_BRANDKIT"
              "TOOLUP_REGEN_LOCALIZATION_SKELETON"
+             "TOOLUP_REGEN_PLATFORM_CLIENT_PROXIES"
              "TOOLUP_REGEN_PLATFORM_DECODERS"
              "TOOLUP_REGEN_PLATFORM_JSON_DECODERS"
              "TOOLUP_TEST_AGE_CONNSTRING"
@@ -595,7 +600,10 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
         "DataSources"
         "src/ToolUp.DataSources.Tests/ToolUp.DataSources.Tests.fsproj"
         ([ Input.Tree; Input.Network ] @ dataSourcesEnv)
-    pack "OpenXml" "src/ToolUp.OpenXml.Tests/ToolUp.OpenXml.Tests.fsproj" ([ Input.Tree ] @ env [ "TOOLUP_APPROVE" ])
+    pack
+        "OpenXml"
+        "src/ToolUp.OpenXml.Tests/ToolUp.OpenXml.Tests.fsproj"
+        ([ Input.Tree ] @ env [ "TOOLUP_APPROVE"; "TOOLUP_APPROVE_OPENXML_GOLDENS" ])
     pack "OpenXml.Spreadsheet" "src/ToolUp.OpenXml.Spreadsheet.Tests/ToolUp.OpenXml.Spreadsheet.Tests.fsproj" [
         Input.Tree
     ]
@@ -612,10 +620,7 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
     // The offline self-test pack only; the live replay and judge arms
     // report Pending unless a provider key is set.
     pack "AI.Evaluation" "src/ToolUp.AI.Evaluation/ToolUp.AI.Evaluation.fsproj" ([ Input.Tree ] @ apiKeys)
-    pack
-        "TriageCalibration"
-        "tools/ToolUp.TriageCalibration.Tests/ToolUp.TriageCalibration.Tests.fsproj"
-        ([ Input.Tree ] @ env [ "TOOLUP_APPROVE"; "TOOLUP_APPROVE_API" ])
+    pack "TriageCalibration" "tools/ToolUp.TriageCalibration.Tests/ToolUp.TriageCalibration.Tests.fsproj" [ Input.Tree ]
     pack "Tabular" "src/ToolUp.Tabular.Tests/ToolUp.Tabular.Tests.fsproj" [ Input.Tree ]
     pack
         "Platform.Classification"
