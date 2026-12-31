@@ -300,6 +300,31 @@ let extractTokens (answer: string) : NumericToken list =
                         }
         ]
 
+// A figure in accounting form: a bracket that holds an unsigned number and
+// nothing else but its currency, written as a symbol (`£`, `CA$`) or as a code
+// and a space (`CHF 1,299`). A bracket joined to a word or a number is not one.
+let private accountingRegex =
+    Regex(
+        @"(?<![\p{L}\p{N}])\((?:[A-Z]{0,2}\p{Sc}|[A-Z]{3}[ \u00A0])?\d[\d,]*(?:\.\d+)?%?\)",
+        RegexOptions.Compiled ||| RegexOptions.CultureInvariant
+    )
+
+/// Every bracket in `answer` that is written as an accounting negative. Its
+/// place alone does not say it is one: "a new high (12%)" sets a positive
+/// figure in brackets.
+let private accountingForms (answer: string) : NumericToken list =
+    if String.IsNullOrEmpty answer then
+        []
+    else
+        [
+            for m in accountingRegex.Matches answer do
+                {
+                    Text = m.Value
+                    Index = m.Index
+                    Length = m.Length
+                }
+        ]
+
 // ─── Facts in scope ──────────────────────────────────────────────────
 
 /// A retrieved fact a turn can verify against — projected
@@ -828,6 +853,10 @@ module private NonQuantity =
     let private isWhole (text: string) =
         text <> "" && text |> Seq.forall (fun c -> c >= '0' && c <= '9')
 
+    /// Whether `text` is written as a year is: four digits, 1900 to 2199.
+    let isYear (text: string) =
+        isWhole text && text.Length = 4 && (let y = int text in y >= 1900 && y <= 2199)
+
     /// The answer read once: where its dates and times sit, its words, and the
     /// numbers the grammar reads in it, by where each starts.
     type Reading = {
@@ -859,6 +888,33 @@ module private NonQuantity =
                 |> Map.ofList
         }
 
+    let private wordIndexOf (reading: Reading) (token: NumericToken) =
+        reading.Words
+        |> Array.tryFindIndex (fun (s, e, _) -> token.Index >= s && token.Index < e)
+
+    /// Whether `token` is a year in brackets of its own after a word, counting
+    /// nothing after it: "the annual plan (2025)".
+    let isBracketedYear (reading: Reading) (token: NumericToken) : bool =
+        let answer = reading.Answer
+        let finish = token.Index + token.Length
+
+        let countsNothing () =
+            GroundingGrammar.mentions GroundingGrammar.englishNumberWords (token.Text + answer.Substring(finish + 1))
+            |> List.tryHead
+            |> Option.exists (fun m -> List.isEmpty m.Following)
+
+        isYear token.Text
+        && token.Index > 0
+        && answer[token.Index - 1] = '('
+        && finish < answer.Length
+        && answer[finish] = ')'
+        && (match wordIndexOf reading token with
+            | Some i when i > 0 ->
+                let _, _, previous = reading.Words[i - 1]
+                previous <> "" && Char.IsLetter previous[previous.Length - 1]
+            | _ -> false)
+        && countsNothing ()
+
     /// The form that makes `token` no quantity claim, if one does. The rules
     /// are tried in a fixed order and the first that holds is the form.
     let formOf (reading: Reading) (token: NumericToken) : NonQuantityForm option =
@@ -874,8 +930,7 @@ module private NonQuantity =
             |> List.tryFind (fun (_, s, e) -> start >= s && finish <= e)
             |> Option.map (fun (form, _, _) -> form)
 
-        let wordIndex =
-            reading.Words |> Array.tryFindIndex (fun (s, e, _) -> start >= s && start < e)
+        let wordIndex = wordIndexOf reading token
 
         let previousWord () =
             match wordIndex with
@@ -913,9 +968,7 @@ module private NonQuantity =
                     Some(w.ToLowerInvariant())
                 | _ -> None
 
-            isWhole token.Text
-            && token.Text.Length = 4
-            && (let y = int token.Text in y >= 1900 && y <= 2199)
+            isYear token.Text
             && previousWord () |> Option.exists temporalWords.Contains
             && (nextWord |> Option.exists clauseOpeners.Contains
                 || reading.Mentions
@@ -1119,6 +1172,37 @@ let private numeralMatchesChunk
 
 module NumericFidelity =
 
+    /// One value a token may state: the text that states it, the value, and
+    /// the precision it is stated to.
+    type private Reading = {
+        Text: string
+        Value: decimal
+        Precision: int
+    }
+
+    let private readingOf (text: string) : Reading option =
+        Canonical.parse text
+        |> Option.map (fun (value, precision) -> {
+            Text = text
+            Value = value
+            Precision = precision
+        })
+
+    /// The values `token` may state, in the order they are tried. A figure in
+    /// accounting form is the negative of the figure inside, and where nothing
+    /// bears the negative out, the figure an aside set in brackets. A year in
+    /// brackets is never a negative.
+    let private readingsOf (accounting: NumericToken list) (token: NumericToken) : Reading list =
+        let negative =
+            if NonQuantity.isYear token.Text then
+                None
+            else
+                accounting
+                |> List.tryFind (fun form -> token.Index > form.Index && token.Index < form.Index + form.Length)
+                |> Option.bind (fun form -> readingOf form.Text)
+
+        [ negative; readingOf token.Text ] |> List.choose id
+
     /// Half a unit in the last place a token states: the tolerance a
     /// re-derived comparison is held to. A token agrees with a comparison when
     /// it is the comparison correctly rounded to the token's own precision.
@@ -1131,10 +1215,16 @@ module NumericFidelity =
     /// admits is unverified: `NumberUnmatched` when Facts were in scope,
     /// `NoFactsInScope` when none were.
     ///
+    /// A figure in accounting form, `(£21,240)`, is tried against each of
+    /// classes 2 to 5 and 9 as its negative first and as the bare figure
+    /// second; the verdict records the reading that was admitted. An
+    /// unverified one records the bare figure.
+    ///
     ///  1. **Not a quantity claim** — a date, a time, a period label in a
     ///     calendar or a fiscal form, a year a temporal word introduces, an
     ///     ordinal, a list marker, a heading's or section's number (rules in
-    ///     `NonQuantity`).
+    ///     `NonQuantity`). A year in brackets after a word is one too, tried
+    ///     after classes 2 to 7, so a Fact of that value is still named.
     ///  2. **A grounded value** — a Fact in scope's value, at the token's
     ///     precision.
     ///  3. **An additive derived total** — a total a fact tool computed from
@@ -1301,6 +1391,7 @@ module NumericFidelity =
 
         let hasFacts = not (List.isEmpty facts)
         let reading = NonQuantity.read answer
+        let readings = readingsOf (accountingForms answer)
 
         let asked =
             GroundingGrammar.mentions GroundingGrammar.englishNumberWords turn.Question
@@ -1317,62 +1408,87 @@ module NumericFidelity =
                 AdmittedBy = Some admission
         }
 
+        // `number`, recorded as stating `r`.
+        let stating (r: Reading) (number: VerifiedNumber) = {
+            number with
+                Token = r.Text
+                Canonical = Some((Canonical.round r.Precision r.Value).ToString(CultureInfo.InvariantCulture))
+        }
+
         // Every class but the structural count, which reads what the others
         // matched.
         let firstPass =
             extractTokens answer
             |> List.map (fun tok ->
-                let parsed = Canonical.parse tok.Text
-
                 let unverified = {
                     Token = tok.Text
-                    Canonical =
-                        parsed
-                        |> Option.map (fun (tv, tp) -> (Canonical.round tp tv).ToString(CultureInfo.InvariantCulture))
+                    Canonical = None
                     Verdict = (if hasFacts then NumberUnmatched else NoFactsInScope)
                     MatchedFactId = None
                     DerivedFrom = None
                     AdmittedBy = None
                 }
 
-                let number =
-                    match NonQuantity.formOf reading tok, parsed with
-                    | Some form, _ -> admitted unverified (NotAQuantity form)
-                    | None, None -> unverified
-                    | None, Some(tv, tp) ->
-                        match parsedFacts |> List.tryFind (fun (_, fv) -> Canonical.valuesMatch tp tv fv) with
-                        | Some(f, _) -> {
-                            admitted unverified GroundedValue with
-                                MatchedFactId = (if f.FactId = "" then None else Some f.FactId)
-                          }
-                        | None ->
-                            match derivedMatch tp tv with
-                            | Some(d, _, _) -> {
-                                admitted unverified DerivedTotal with
-                                    DerivedFrom = Some d.Inputs
-                              }
-                            | None ->
-                                match referenceMatch tp tv with
-                                | Some r -> admitted unverified (CitableReference r.Reference)
-                                | None ->
-                                    match comparisonMatch tok tp tv with
-                                    | Some(kind, _, inputs, _) -> {
-                                        admitted unverified (DeclaredComparison kind) with
-                                            DerivedFrom = Some inputs
-                                      }
-                                    | None ->
-                                        let echoes (stated: GroundingGrammar.NumberMention list) =
-                                            wholeOf tok |> Option.isSome
-                                            && reading.Mentions
-                                               |> Map.tryFind tok.Index
-                                               |> Option.exists (GroundingGrammar.echoes stated)
+                let bare =
+                    match readingOf tok.Text with
+                    | Some r -> stating r unverified
+                    | None -> unverified
 
-                                        if echoes asked then
-                                            admitted unverified InstructionEcho
-                                        elif echoes turn.StatedCounts then
-                                            admitted unverified ToolResultCount
-                                        else
-                                            unverified
+                // The first of the token's readings a class admits, recorded
+                // on the verdict.
+                let admittedAs (matching: Reading -> 'm option) (record: 'm -> VerifiedNumber -> VerifiedNumber) =
+                    readings tok
+                    |> List.tryPick (fun r -> matching r |> Option.map (fun m -> record m (stating r unverified)))
+
+                let grounded () =
+                    admittedAs
+                        (fun r ->
+                            parsedFacts
+                            |> List.tryFind (fun (_, fv) -> Canonical.valuesMatch r.Precision r.Value fv))
+                        (fun (f, _) number -> {
+                            admitted number GroundedValue with
+                                MatchedFactId = (if f.FactId = "" then None else Some f.FactId)
+                        })
+
+                let derivedTotal () =
+                    admittedAs (fun r -> derivedMatch r.Precision r.Value) (fun (d, _, _) number -> {
+                        admitted number DerivedTotal with
+                            DerivedFrom = Some d.Inputs
+                    })
+
+                let citableReference () =
+                    admittedAs (fun r -> referenceMatch r.Precision r.Value) (fun r number ->
+                        admitted number (CitableReference r.Reference))
+
+                let comparison () =
+                    admittedAs (fun r -> comparisonMatch tok r.Precision r.Value) (fun (kind, _, inputs, _) number -> {
+                        admitted number (DeclaredComparison kind) with
+                            DerivedFrom = Some inputs
+                    })
+
+                let echoes (stated: GroundingGrammar.NumberMention list) =
+                    wholeOf tok |> Option.isSome
+                    && reading.Mentions
+                       |> Map.tryFind tok.Index
+                       |> Option.exists (GroundingGrammar.echoes stated)
+
+                let number =
+                    match NonQuantity.formOf reading tok with
+                    | Some form -> admitted bare (NotAQuantity form)
+                    | None ->
+                        grounded ()
+                        |> Option.orElseWith derivedTotal
+                        |> Option.orElseWith citableReference
+                        |> Option.orElseWith comparison
+                        |> Option.defaultWith (fun () ->
+                            if echoes asked then
+                                admitted bare InstructionEcho
+                            elif echoes turn.StatedCounts then
+                                admitted bare ToolResultCount
+                            elif NonQuantity.isBracketedYear reading tok then
+                                admitted bare (NotAQuantity NonQuantityForm.YearReference)
+                            else
+                                bare)
 
                 tok, number)
 
@@ -1423,30 +1539,22 @@ module NumericFidelity =
 
                 afterStructural
                 |> List.map (fun (tok, n) ->
-                    match n.Verdict, Canonical.parse tok.Text with
-                    | NumberVerified, _ -> n
-                    | _, None -> n
-                    | _, Some(tv, _) ->
+                    if n.Verdict = NumberVerified then
+                        n
+                    else
                         let start, stop = sentenceBounds answer tok.Index
 
-                        let matchedChunk =
+                        let cited =
                             citations
-                            |> List.tryPick (fun (mIdx, idx) ->
-                                if mIdx >= start && mIdx < stop then
-                                    let chunk = passageArr.[idx - 1]
+                            |> List.filter (fun (mIdx, _) -> mIdx >= start && mIdx < stop)
+                            |> List.map (fun (_, idx) -> passageArr.[idx - 1], chunkValuesArr.[idx - 1])
 
-                                    if
-                                        isDocumentOrNote chunk && numeralMatchesChunk tok tv chunkValuesArr.[idx - 1]
-                                    then
-                                        Some chunk.ChunkId
-                                    else
-                                        None
-                                else
-                                    None)
-
-                        match matchedChunk with
-                        | Some chunkId -> admitted n (DocumentCitation chunkId)
-                        | None -> n)
+                        readings tok
+                        |> List.tryPick (fun r ->
+                            cited
+                            |> List.tryFind (fun (_, values) -> numeralMatchesChunk tok r.Value values)
+                            |> Option.map (fun (chunk, _) -> admitted (stating r n) (DocumentCitation chunk.ChunkId)))
+                        |> Option.defaultValue n)
 
         {
             Verified = numbers |> List.filter (fun n -> n.Verdict = NumberVerified) |> List.length
