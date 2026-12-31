@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 8.25**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 8.26**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -506,6 +506,11 @@ PostgreSQL + `pgvector` alone with zero Redis dependency. Existing blob and spli
 unified companion via `toolup kb migrate` (`--operator-task kb-migrate`). It is additive: a composition valid at 8.24
 keeps its bytes, its verdict, its demands, and its meaning. The migration note is
 [`docs/migrations/1632-toolup-kb-migrate-and-environment-profile.md`](../migrations/1632-toolup-kb-migrate-and-environment-profile.md).
+
+8.26 lets a deployment keep the recipients of one email from reading each other's addresses (§P9.2):
+`TOOLUP_SMTP_RECIPIENTS` is `to`, the default, or `bcc`, read into `SmtpSettings.RecipientLine`. No composition changes.
+The migration note is
+[`docs/migrations/1820-the-smtp-sink-addresses-a-runs-recipients-in-to-or-in-bcc.md`](../migrations/1820-the-smtp-sink-addresses-a-runs-recipients-in-to-or-in-bcc.md).
 
 ## How the check works
 

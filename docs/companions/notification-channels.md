@@ -70,7 +70,10 @@ TOOLUP_SMTP_USERNAME=...
 TOOLUP_SMTP_PASSWORD=...
 TOOLUP_SMTP_FROM=noreply@example.com
 TOOLUP_SMTP_FROM_NAME="My App"
+TOOLUP_SMTP_RECIPIENTS=bcc   # to (the default) or bcc
 ```
+
+**Which line the recipients are on.** One send is one email, whatever the number of recipients. With `TOOLUP_SMTP_RECIPIENTS` unset or `to`, every recipient is on the To line and reads the others' addresses. With `bcc`, the message names no recipient, in To or in any other header: To holds the sender's own address, because some servers refuse or mark down a message with no To, and the recipients are on the SMTP envelope alone. The sender is not sent a copy. Any other value refuses the start, naming the setting. The start-up check names the sink with the line it uses, for example `smtp-notification (smtp.example.com:587, recipients in Bcc)`. The SendGrid sink does not read the setting.
 
 **This is the one shipped sink that does not take an `ISecretStore`.** The SASL password is a field on `SmtpSettings` (`Password: string option`), and `SmtpSettings.fromEnv ()` reads it from `TOOLUP_SMTP_PASSWORD`. A deployment that wants the password out of the environment builds the record itself — read the value from `ISecretStore` at compose time and set `Password`. Unlike the API-keyed sinks below, rotation is therefore not per-call: a rotated SMTP password needs the settings rebuilt.
 
@@ -95,7 +98,7 @@ Use when:
 **A deployment that has not set up mail yet.** `SmtpSettings.fromEnv ()` throws when the host, port or sender is unset, so a host built on it does not start. `SmtpSetup.fromEnv ()` reads the same variables and answers one of three ways:
 
 - **none of the `TOOLUP_SMTP_*` variables set** — `SmtpSetup.Unconfigured`. The host starts. `SmtpNotificationSink.ofSetup` gives a sink that refuses every email as a `PermanentFailure` naming `TOOLUP_SMTP_HOST`, `TOOLUP_SMTP_PORT` and `TOOLUP_SMTP_FROM`, so the dispatcher records each send as `NotificationDeliveryFailed`, never as sent; `SmtpHealth.ofSetup` reports the sink `Degraded` (the host stays ready); `SmtpValidator.ofSetup` is the one start-up line saying mail is not configured, which settings are missing and that every email is refused.
-- **some set, and the host, port or sender missing, or a port that is not an integer in 1-65535** — it raises at start, naming every setting at fault. A partly set sink is a mistake, not a choice, and nothing is defaulted.
+- **some set, and the host, port or sender missing, a port that is not an integer in 1-65535, or an unknown `TOOLUP_SMTP_RECIPIENTS`** — it raises at start, naming every setting at fault. A partly set sink is a mistake, not a choice, and nothing is defaulted.
 - **all set** — `SmtpSetup.Configured`: the sink, probe and check are exactly those `create` builds.
 
 ```fsharp

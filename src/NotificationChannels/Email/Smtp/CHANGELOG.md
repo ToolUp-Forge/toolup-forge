@@ -9,6 +9,21 @@ patch bump stays non-breaking.
 
 ## [Unreleased]
 
+### Added
+
+- `TOOLUP_SMTP_RECIPIENTS`, `to` (the default) or `bcc`: under `bcc` the
+  message names no recipient of the send, its To line holds the sender's
+  own address, and every recipient is on the SMTP envelope alone. Any
+  other value is refused at start, naming the setting.
+- `SmtpRecipientLine`, and the start-up check's name says which line the
+  sink uses.
+
+### Changed
+
+- **Breaking:** `SmtpSettings` gains the field `RecipientLine`. Code that
+  builds the record itself adds `RecipientLine = SmtpRecipientLine.To` to
+  keep the behaviour it had.
+
 ### Fixed
 
 - Vendor exceptions arriving wrapped in `AggregateException` are now

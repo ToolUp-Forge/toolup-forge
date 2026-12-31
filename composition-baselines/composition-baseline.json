@@ -870,6 +870,10 @@
       "Value": "(unset)"
     },
     {
+      "Name": "TOOLUP_SMTP_RECIPIENTS",
+      "Value": "to"
+    },
+    {
       "Name": "TOOLUP_SMTP_TLS",
       "Value": "(unset)"
     },

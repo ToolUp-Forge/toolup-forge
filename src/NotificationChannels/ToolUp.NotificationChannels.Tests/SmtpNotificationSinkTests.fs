@@ -1,5 +1,10 @@
 module ToolUp.NotificationChannels.Tests.SmtpNotificationSinkTests
 
+open System
+open System.IO
+open System.Net
+open System.Net.Sockets
+open System.Text
 open ToolUp.Platform
 open ToolUp.Platform.NotificationChannels.Email.Smtp
 open ToolUp.Platform.Tests.Contracts
@@ -36,6 +41,7 @@ let private contractTests =
             UseTls = false
             DefaultFromAddress = "noreply@example.com"
             DefaultFromDisplayName = None
+            RecipientLine = SmtpRecipientLine.To
         }
 
         SmtpNotificationSink.create addressBook settings None
@@ -190,6 +196,7 @@ let private setupTests =
                     ConfigKeys.Names.smtpPassword, "secret"
                     ConfigKeys.Names.smtpTls, "FALSE"
                     ConfigKeys.Names.smtpFromName, "ExampleCo"
+                    ConfigKeys.Names.smtpRecipients, "bcc"
                 ]
 
             Expect.equal
@@ -203,6 +210,7 @@ let private setupTests =
                         UseTls = false
                         DefaultFromAddress = "noreply@example.com"
                         DefaultFromDisplayName = Some "ExampleCo"
+                        RecipientLine = SmtpRecipientLine.Bcc
                     }
                 ))
                 "every setting read as fromEnv reads it"
@@ -224,6 +232,7 @@ let private setupTests =
                 UseTls = false
                 DefaultFromAddress = "noreply@example.com"
                 DefaultFromDisplayName = None
+                RecipientLine = SmtpRecipientLine.To
             }
 
             let setup = SmtpSetup.Configured settings
@@ -244,4 +253,261 @@ let private setupTests =
         INotificationSinkContract.tests "SmtpNotificationSink (not configured)" unconfiguredSink emailEnvelope
     ]
 
-let tests = testList "Smtp" [ contractTests; setupTests ]
+// ─── Which line the recipients of a send are on ──────────────────
+
+/// What a client handed a mail server over one connection: every line it sent, the address of each `RCPT TO`, and the
+/// message of each `DATA`.
+type private Session = {
+    Bytes: string
+    Envelope: string list
+    Messages: string list
+}
+
+/// The session one send makes with a loopback mail server that accepts everything, and the send's result.
+let private sendTo (settingsAt: int -> SmtpSettings) (addressBook: INotificationAddressBook) (email: EmailEnvelope) = async {
+    let listener = new TcpListener(IPAddress.Loopback, 0)
+    listener.Start()
+
+    try
+        let serve = async {
+            use! client = listener.AcceptTcpClientAsync() |> Async.AwaitTask
+            use stream = client.GetStream()
+            use reader = new StreamReader(stream, Encoding.Latin1)
+
+            use writer =
+                new StreamWriter(stream, Encoding.Latin1, NewLine = "\r\n", AutoFlush = true)
+
+            let bytes = StringBuilder()
+            let envelope = ResizeArray<string>()
+            let messages = ResizeArray<string>()
+
+            let readLine () =
+                match reader.ReadLine() with
+                | null -> None
+                | line ->
+                    bytes.Append(line).Append('\n') |> ignore
+                    Some line
+
+            let rec readMessage (message: StringBuilder) =
+                match readLine () with
+                | None
+                | Some "." -> messages.Add(string message)
+                | Some line -> readMessage (message.Append(line).Append('\n'))
+
+            let rec converse () =
+                match readLine () with
+                | None -> ()
+                | Some line when line.StartsWith("QUIT", StringComparison.OrdinalIgnoreCase) ->
+                    writer.WriteLine "221 bye"
+                | Some line when line.StartsWith("DATA", StringComparison.OrdinalIgnoreCase) ->
+                    writer.WriteLine "354 go on"
+                    readMessage (StringBuilder())
+                    writer.WriteLine "250 accepted"
+                    converse ()
+                | Some line ->
+                    if line.StartsWith("RCPT TO:<", StringComparison.OrdinalIgnoreCase) then
+                        envelope.Add(line.Substring("RCPT TO:<".Length).Split('>')[0])
+
+                    writer.WriteLine "250 ok"
+                    converse ()
+
+            writer.WriteLine "220 loopback"
+            converse ()
+
+            return {
+                Bytes = string bytes
+                Envelope = List.ofSeq envelope
+                Messages = List.ofSeq messages
+            }
+        }
+
+        let! session = Async.StartChild(serve, 30_000)
+        let port = (listener.LocalEndpoint :?> IPEndPoint).Port
+        let sink = SmtpNotificationSink.create addressBook (settingsAt port) None
+        let! result = sink.Send("scope-test", NotificationEnvelope.create "scope-test" (TransactionalEmail email))
+        let! session = session
+        return result, session
+    finally
+        listener.Stop()
+}
+
+let private readers = [ "ann@example.com"; "bob@example.com"; "cy@example.com" ]
+
+/// An address book whose users' ids are their addresses.
+let private addressesAreIds =
+    { new INotificationAddressBook with
+        member _.ResolveEmail(recipient, _) = async {
+            return
+                match recipient with
+                | RecipientId.User(UserId address) ->
+                    Some {
+                        Address = address
+                        DisplayName = None
+                    }
+                | _ -> None
+        }
+
+        member _.ResolvePhone(_, _) = async { return None }
+        member _.ResolvePushTokens(_, _) = async { return [] }
+        member _.ResolveWhatsApp(_, _) = async { return None }
+    }
+
+/// One send to `recipients` with `TOOLUP_SMTP_RECIPIENTS` at `line`, or unset.
+let private sendWith (line: string option) (recipients: string list) =
+    let settingsAt (port: int) =
+        let pairs = [
+            ConfigKeys.Names.smtpHost, "127.0.0.1"
+            ConfigKeys.Names.smtpPort, string port
+            ConfigKeys.Names.smtpFrom, "noreply@example.com"
+            ConfigKeys.Names.smtpTls, "false"
+            for line in Option.toList line do
+                ConfigKeys.Names.smtpRecipients, line
+        ]
+
+        match SmtpSettings.read (lookupOf pairs) with
+        | Ok(SmtpSetup.Configured settings) -> settings
+        | other -> failtestf "%A configures the sink, read as %A" pairs other
+
+    sendTo settingsAt addressesAreIds {
+        Recipients = recipients |> List.map (UserId >> RecipientId.User)
+        Content = InlineEmail("Weekly report", "The report is ready.", Some "<p>The report is ready.</p>")
+        CorrelationId = None
+    }
+
+/// The value of a header of a message on the wire, its continuation lines joined; `None` when it has none.
+let private header (name: string) (message: string) =
+    let head = message.Split("\n\n")[0]
+
+    head.Replace("\n ", " ").Replace("\n\t", " ").Split '\n'
+    |> Array.tryFind _.StartsWith(name + ":", StringComparison.OrdinalIgnoreCase)
+    |> Option.map (fun line -> line.Substring(name.Length + 1).Trim())
+
+let private expectOneMessage (result: SinkResult, session: Session) =
+    match result with
+    | SinkResult.Delivered _ -> ()
+    | other -> failtestf "the server accepted the message, and the send answered %A" other
+
+    Expect.hasLength session.Messages 1 "one send is one message"
+    session.Messages.Head
+
+let private recipientLineTests =
+    testList "recipient line" [
+        for line in [ None; Some "to"; Some "TO"; Some "  " ] do
+            testCaseAsync (sprintf "%A: one message, every recipient on the To line and the envelope" line)
+            <| async {
+                let! result, session = sendWith line readers
+                let message = expectOneMessage (result, session)
+                let toLine = header "To" message |> Option.defaultValue ""
+
+                Expect.equal
+                    (toLine.Split(',') |> Array.map _.Trim() |> List.ofArray)
+                    readers
+                    "To is every recipient, in order"
+
+                Expect.isNone (header "Bcc" message) "and there is no Bcc header"
+                Expect.equal session.Envelope readers "the envelope is every recipient"
+            }
+
+        for line in [ "bcc"; "BCC"; " Bcc " ] do
+            testCaseAsync (sprintf "%A: one message naming no recipient, every recipient on the envelope alone" line)
+            <| async {
+                let! result, session = sendWith (Some line) readers
+                let message = expectOneMessage (result, session)
+
+                Expect.equal (header "To" message) (Some "noreply@example.com") "To is the sender's own address"
+                Expect.isNone (header "Bcc" message) "no Bcc header reaches the server"
+                Expect.isNone (header "Resent-Bcc" message) "nor a resent one"
+                Expect.equal session.Envelope readers "the envelope is every recipient, and not the sender"
+
+                for reader in readers do
+                    Expect.isFalse (message.Contains reader) (sprintf "the message names %s nowhere" reader)
+
+                    Expect.equal
+                        (session.Bytes.Split(reader).Length - 1)
+                        1
+                        (sprintf "%s crosses the wire once, on the envelope" reader)
+            }
+
+        testCaseAsync "bcc: a recipient listed twice is sent one copy, as on the To line"
+        <| async {
+            let twice = readers @ [ readers.Head.ToUpperInvariant() ]
+            let! _, onTo = sendWith None twice
+            let! _, onBcc = sendWith (Some "bcc") twice
+            Expect.equal onTo.Envelope readers "the To line's envelope holds each address once"
+            Expect.equal onBcc.Envelope onTo.Envelope "the Bcc envelope is the same"
+        }
+
+        testCaseAsync "bcc: a sender who is also a recipient is still sent the message"
+        <| async {
+            let withSender = readers @ [ "noreply@example.com" ]
+            let! _, session = sendWith (Some "bcc") withSender
+            Expect.equal session.Envelope withSender "no recipient is dropped"
+        }
+
+        test "an unknown value is refused at start, naming the setting and what it admits" {
+            for value in [ "cc"; "both"; "true"; "to,bcc" ] do
+                expectRefusedAtStart (complete @ [ ConfigKeys.Names.smtpRecipients, value ]) [
+                    ConfigKeys.Names.smtpRecipients
+                    value
+                    "to, bcc"
+                ]
+        }
+
+        test "an unknown value beside a missing setting: the refusal names both" {
+            expectRefusedAtStart (List.tail complete @ [ ConfigKeys.Names.smtpRecipients, "cc" ]) [
+                ConfigKeys.Names.smtpHost
+                ConfigKeys.Names.smtpRecipients
+            ]
+        }
+
+        test "the setting alone is a partly set sink, refused as a lone TLS setting is" {
+            for value in [ "to"; "bcc" ] do
+                expectRefusedAtStart [ ConfigKeys.Names.smtpRecipients, value ] required
+        }
+
+        test "fromEnv reads the setting, and refuses an unknown value by name" {
+            let withEnvironment (pairs: (string * string) list) (body: unit -> unit) =
+                let before =
+                    pairs
+                    |> List.map (fun (name, _) -> name, Environment.GetEnvironmentVariable name)
+
+                try
+                    for name, value in pairs do
+                        Environment.SetEnvironmentVariable(name, value)
+
+                    body ()
+                finally
+                    for name, value in before do
+                        Environment.SetEnvironmentVariable(name, value)
+
+            withEnvironment (complete @ [ ConfigKeys.Names.smtpRecipients, "bcc" ]) (fun () ->
+                Expect.equal (SmtpSettings.fromEnv ()).RecipientLine SmtpRecipientLine.Bcc "bcc is read as Bcc")
+
+            withEnvironment (complete @ [ ConfigKeys.Names.smtpRecipients, "" ]) (fun () ->
+                Expect.equal (SmtpSettings.fromEnv ()).RecipientLine SmtpRecipientLine.To "unset is To")
+
+            withEnvironment (complete @ [ ConfigKeys.Names.smtpRecipients, "cc" ]) (fun () ->
+                Expect.throwsC (fun () -> SmtpSettings.fromEnv () |> ignore) (fun ex ->
+                    Expect.stringContains ex.Message ConfigKeys.Names.smtpRecipients "the refusal names the setting"))
+        }
+
+        test "the start-up check of a configured sink says which line the recipients are on" {
+            let nameWith (pairs: (string * string) list) =
+                match SmtpSettings.read (lookupOf (complete @ pairs)) with
+                | Ok setup -> (SmtpValidator.ofSetup setup).Name
+                | Error refusal -> failtestf "refused: %s" refusal
+
+            Expect.equal
+                (nameWith [])
+                "smtp-notification (smtp.example.com:587, recipients in To)"
+                "the name the start-up log prints says To when the setting is unset"
+
+            Expect.equal
+                (nameWith [ ConfigKeys.Names.smtpRecipients, "bcc" ])
+                "smtp-notification (smtp.example.com:587, recipients in Bcc)"
+                "and Bcc when it is bcc"
+        }
+    ]
+    |> testSequenced
+
+let tests = testList "Smtp" [ contractTests; setupTests; recipientLineTests ]

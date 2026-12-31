@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.25.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.26.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P9 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.25 |
+| Profile version | 8.26 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -922,6 +922,13 @@ multi-replica rule: composing `ToolUp.KnowledgeStores.Postgres` satisfies every 
 startup validator on PostgreSQL + `pgvector` alone, requiring no Redis cache or ingestion queue. No member, composition
 rule, or refusal class is added. It is additive: a composition valid at 8.24 encodes byte for byte as before and is valid
 at 8.25 with the same verdict and meaning.
+
+**8.25 → 8.26 lets a deployment keep the recipients of one email from reading each other's addresses, additively.** Until
+8.26 the `Smtp` sink of §P4.50 put every recipient of a send on the message's To line, with no setting to do otherwise.
+8.26 adds one setting to the environment profile, `TOOLUP_SMTP_RECIPIENTS` (§P9.2), whose rule admits `to` and `bcc`;
+unset, it is `to`, which addresses a message as before. No member, token, composition rule or refusal class is added. It
+is additive: a composition valid at 8.25 encodes byte for byte as before and is valid at 8.26 with the same verdict and
+the same meaning.
 
 ## §P2. Token vocabularies
 
@@ -4933,6 +4940,15 @@ none. The `SendGrid` sink reads the `TOOLUP_SENDGRID_*` settings the same way, `
 send without; its API key is not a setting, and is read from the secret store at each send. The data states this in
 each of those four settings' `whenUnset`.
 
+`TOOLUP_SMTP_RECIPIENTS` (8.26) says where the `Smtp` sink puts the recipients of a send, which is one message either
+way. Under `to` every recipient is on the message's To line, so each reads the others' addresses. Under `bcc` the message
+the host hands the mail server names no recipient of the send, on its To line or in any other header, a Bcc header
+included; its To line holds the sender's own address, the one its From line already shows; and every recipient is on the
+envelope, so none is dropped. The sender is on the envelope only when it is a recipient. A value outside the rule is
+refused at start by name, whether or not a sink is composed, and is read as neither. It counts as one of the
+`TOOLUP_SMTP_*` settings above: set alone, it is a partly set sink. The `SendGrid` sink does not read it. The
+`validate-config` check (§P9.4) names a configured `Smtp` sink with the line its recipients are on.
+
 `TOOLUP_FACT_STORE_SIGN_IN` (8.21) says how the host signs in to the database of a `Postgres` fact store and of a
 `postgres` modelled store: `connection-string` as the connection string the composition root supplies says, or
 `renewed-credential` with a credential the composition root obtains and renews, which is no setting. Under
@@ -4957,8 +4973,9 @@ when a form or a secret differs from the registry's, or when a rule and the host
 own readers over every token a rule admits and over a value it refuses: the server configuration, the auth
 provider in an authenticated deployment, which is the only one that reads the `TOOLUP_OIDC_*` settings, and the
 start's admission of each setting against its rule, which every start runs before either and which is how the host
-refuses `TOOLUP_FACT_STORE_SIGN_IN` (8.21) and `TOOLUP_FACT_STORE_SCHEMA` (8.22), settings a companion reads and the
-server configuration does not. The gate reads that admission for those two settings alone, so every other setting's rule
+refuses `TOOLUP_FACT_STORE_SIGN_IN` (8.21), `TOOLUP_FACT_STORE_SCHEMA` (8.22), `TOOLUP_KNOWLEDGE_STORE_SCHEMA` and
+`TOOLUP_KNOWLEDGE_STORE_EMBEDDING_STORAGE` (8.25) and `TOOLUP_SMTP_RECIPIENTS` (8.26), settings a companion reads and the
+server configuration does not. The gate reads that admission for those settings alone, so every other setting's rule
 is held to the reader that consumes it. Keys the build
 and test tooling read, and a running host does not, are not settings of a host and are not listed.
 
@@ -5158,6 +5175,7 @@ and test tooling read, and a running host does not, are not settings of a host a
 | `TOOLUP_SMTP_HOST` | none | none | SMTP server hostname for the email notification sink. |
 | `TOOLUP_SMTP_PASSWORD` | `toolup-smtp-password` | none | SMTP password. |
 | `TOOLUP_SMTP_PORT` | none | none | SMTP server port. |
+| `TOOLUP_SMTP_RECIPIENTS` | none | `to`, `bcc` | Which line of an SMTP-delivered email holds its recipients. 'to' lists every recipient on the To line, where each reads the others' addresses; 'bcc' names none of them in the message, whose To line holds the sender's own address. One send is one email either way. An unrecognised value refuses startup. |
 | `TOOLUP_SMTP_TLS` | none | none | TLS mode used for the SMTP connection. |
 | `TOOLUP_SMTP_USERNAME` | none | none | SMTP username. |
 | `TOOLUP_SSE_AUTH` | none | none | When set to a cookie value, the OIDC provider also accepts the JWT from the toolup-auth-token cookie so EventSource SSE handshakes authenticate. Unset keeps bearer-header-only. |

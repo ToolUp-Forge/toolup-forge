@@ -1,6 +1,6 @@
 # forge composition profile
 
-This folder publishes **forge's composition profile**, `server-app-host` 8.25: the vocabulary a composition carries when
+This folder publishes **forge's composition profile**, `server-app-host` 8.26: the vocabulary a composition carries when
 forge is the evaluator it reduces to. It is a profile of the
 [App-composition wire specification](https://github.com/Fuaran-Build/fuaran-app-composition-specification), format
 version 1, which registers it in its §8.5 and names this folder as its home. forge is the evaluator Fuaran app
@@ -129,6 +129,8 @@ companion slot (`IKnowledgeCatalogStore`), the `KnowledgeStoreBackend` knob (`Bl
 `relationalStore` demand selected by `knob:KnowledgeStoreBackend=Postgres`, and the Redis-free multi-replica rule
 stating that `ToolUp.KnowledgeStores.Postgres` satisfies `ReplicaCount > 1` RAG and knowledge-base startup validators
 on PostgreSQL alone with zero Redis dependency. Every 8.24 composition is unchanged.
+8.26 lets a deployment address the SMTP sink's recipients in Bcc with `TOOLUP_SMTP_RECIPIENTS`, `to` by default, so no
+recipient of a send reads another's address. No composition changes.
 
 ## Licence
 

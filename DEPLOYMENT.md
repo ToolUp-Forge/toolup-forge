@@ -456,6 +456,7 @@ records them.
 | `TOOLUP_SERVERLESS_HOST` | protective — **stops startup** | kestrel, serverless | `kestrel` |
 | `TOOLUP_SHARE_TOKEN_STORE` | protective — **stops startup** | enabled, on, yes, disabled, no, off | `disabled` |
 | `TOOLUP_SMOKE_TEST` | protective — **stops startup** | enabled, on, yes, disabled, no, off | `disabled` |
+| `TOOLUP_SMTP_RECIPIENTS` | protective — **stops startup** | to, bcc | `to` |
 | `TOOLUP_SSE_AUTH` | permissive — keeps the default | cookie, cookies, cookieonly, fallback, queryparam | `fallback` |
 | `TOOLUP_STATIC_PATH_BEHAVIOUR` | permissive — keeps the default | warn, require, requireexist, require-exist, skip, skipsilent, skip-silent | `warn` |
 | `TOOLUP_TEAM_CREATION_POLICY` | protective — **stops startup** | platformadminonly, platform-admin-only, admin, anyauthenticateduser, any, authenticated | `platformadminonly` |
@@ -464,7 +465,7 @@ records them.
 
 ### Boot seal coverage
 
-199 keys are sealed by value. 8 secrets are sealed by presence only (set or unset), so the credential is never written into the seal: `TOOLUP_ADMIN_TOKEN`, `TOOLUP_AZURE_STORAGE_CONNECTION_STRING`, `TOOLUP_GCS_CREDENTIALS_JSON`, `TOOLUP_MODULE_BINDING_ANCHORS`, `TOOLUP_REDIS_CONNECTION`, `TOOLUP_SECRETS_MASTER_KEY`, `TOOLUP_SMOKE_TOKEN`, `TOOLUP_SMTP_PASSWORD`.
+200 keys are sealed by value. 8 secrets are sealed by presence only (set or unset), so the credential is never written into the seal: `TOOLUP_ADMIN_TOKEN`, `TOOLUP_AZURE_STORAGE_CONNECTION_STRING`, `TOOLUP_GCS_CREDENTIALS_JSON`, `TOOLUP_MODULE_BINDING_ANCHORS`, `TOOLUP_REDIS_CONNECTION`, `TOOLUP_SECRETS_MASTER_KEY`, `TOOLUP_SMOKE_TOKEN`, `TOOLUP_SMTP_PASSWORD`.
 
 The 24 keys in the reference's Build & tooling section are not sealed: they are read by build, test and analyzer tooling, never by a running server. Nor are these, so changing one is not drift:
 

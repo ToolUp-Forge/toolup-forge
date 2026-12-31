@@ -20,6 +20,7 @@ Two paths:
    TOOLUP_SMTP_TLS=true
    TOOLUP_SMTP_FROM=noreply@example.com
    TOOLUP_SMTP_FROM_NAME=ExampleCo
+   TOOLUP_SMTP_RECIPIENTS=to   # or bcc
    ```
 
 2. **Explicit construction** in your composition root:
@@ -33,6 +34,7 @@ Two paths:
        UseTls = true
        DefaultFromAddress = "noreply@example.com"
        DefaultFromDisplayName = Some "ExampleCo"
+       RecipientLine = SmtpRecipientLine.To
    }
 
    let smtpSink = SmtpNotificationSink.create addressBook settings (Some logger)
@@ -42,6 +44,23 @@ Two paths:
    |> ServerApp.withTransactionalSink smtpSink
    |> ServerApp.run
    ```
+
+## Which line the recipients are on
+
+One send is one message, whatever the number of recipients.
+`TOOLUP_SMTP_RECIPIENTS` (`SmtpSettings.RecipientLine`) says where they
+go, in any letter case:
+
+| Value | To line | Who reads a recipient's address |
+|---|---|---|
+| `to`, or unset | every recipient | every recipient |
+| `bcc` | the sender's own address | the mail server alone |
+
+Under `bcc` the message carries no Bcc header: the recipients are on the
+SMTP envelope only, each of them once, and the sender is sent no copy
+unless it is a recipient. Any other value is refused at start, naming the
+setting. `SmtpValidator` names a configured sink with the line it uses,
+so the start-up log says `recipients in To` or `recipients in Bcc`.
 
 ## Starting before mail is set up
 
@@ -54,8 +73,9 @@ A host that may start before its deployment has set up mail reads
   `TOOLUP_SMTP_HOST`, `TOOLUP_SMTP_PORT` and `TOOLUP_SMTP_FROM` (recorded
   as `NotificationDeliveryFailed`, never as sent); the health probe
   reports `Degraded`; and the start-up check is one warning line.
-- **some set, one of those three missing, or an unreadable port** — it
-  raises at start, naming each. Nothing is defaulted.
+- **some set, one of those three missing, an unreadable port or an
+  unknown recipient line** — it raises at start, naming each. Nothing is
+  defaulted.
 - **all set** — `Configured`, exactly as `create` builds.
 
 ```fsharp skip=fragment

@@ -1131,6 +1131,11 @@ module Names =
     [<Literal>]
     let smtpFromName = "TOOLUP_SMTP_FROM_NAME"
 
+    /// Which line of an SMTP-delivered email holds its recipients: To, where
+    /// each reads the others' addresses, or Bcc, where none does.
+    [<Literal>]
+    let smtpRecipients = "TOOLUP_SMTP_RECIPIENTS"
+
     [<Literal>]
     let sendGridFrom = "TOOLUP_SENDGRID_FROM"
 
@@ -3241,6 +3246,15 @@ let keys: ConfigKey list = [
         EnvVar = Names.smtpFromName
         Description = "Default From display name for SMTP-delivered notifications."
         Kind = ConfigKeyKind.StringKey None
+        IsSecret = false
+        Category = "Notification channels"
+        Seal = SealPosture.SealValue
+    }
+    {
+        EnvVar = Names.smtpRecipients
+        Description =
+            "Which line of an SMTP-delivered email holds its recipients. 'to' lists every recipient on the To line, where each reads the others' addresses; 'bcc' names none of them in the message, whose To line holds the sender's own address. One send is one email either way. An unrecognised value refuses startup."
+        Kind = ConfigKeyKind.EnumKey([ "to"; "bcc" ], Direction.Protective, Some "to")
         IsSecret = false
         Category = "Notification channels"
         Seal = SealPosture.SealValue

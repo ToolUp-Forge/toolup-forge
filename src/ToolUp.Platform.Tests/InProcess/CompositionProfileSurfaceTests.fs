@@ -6911,6 +6911,7 @@ let private admittedOnly =
         ConfigKeys.Names.factStoreSchema
         ConfigKeys.Names.knowledgeStoreSchema
         ConfigKeys.Names.knowledgeStoreEmbeddingStorage
+        ConfigKeys.Names.smtpRecipients
     ]
 
 /// Whether the host refuses to start with `name` set to `value`. Three readers resolve the host's settings at start: the

@@ -29,6 +29,15 @@ open ToolUp.Platform.Jobs
 // send for connection setup) against throughput rather than
 // correctness.
 
+/// Which line of the message holds the recipients of one send. A send is one message either way, and every
+/// recipient is on its envelope.
+[<RequireQualifiedAccess>]
+type SmtpRecipientLine =
+    /// Every recipient is on the To line, so each reads the others' addresses.
+    | To
+    /// No recipient is named in the message, so none reads another's address. The To line holds the sender's own.
+    | Bcc
+
 /// Connection settings for the SMTP sink. `fromEnv` builds one from
 /// the documented `TOOLUP_SMTP_*` environment variables. Apps that
 /// load settings from a different source (a config file, a deployment
@@ -54,6 +63,8 @@ type SmtpSettings = {
     DefaultFromAddress: string
     /// Display name attached to the default `From:` address.
     DefaultFromDisplayName: string option
+    /// Which line of the message holds the recipients of one send.
+    RecipientLine: SmtpRecipientLine
 }
 
 /// What a deployment's `TOOLUP_SMTP_*` settings come to at start.
@@ -70,6 +81,16 @@ type SmtpSetup =
         missing: string list
 
 module SmtpSettings =
+    /// The recipient line `raw` names, blank read as unset and unset as To. `Error` names the setting and the values
+    /// it admits, so a value the sink does not know is read as neither.
+    let private recipientLine (raw: string option) : Result<SmtpRecipientLine, string> =
+        let key = ConfigKeys.key ConfigKeys.Names.smtpRecipients
+
+        match ConfigKeys.ConfigKey.ruleViolation key raw, raw with
+        | Some refusal, _ -> Error refusal
+        | None, Some v when v.Trim().Equals("bcc", StringComparison.OrdinalIgnoreCase) -> Ok SmtpRecipientLine.Bcc
+        | None, _ -> Ok SmtpRecipientLine.To
+
     /// Read connection details from the standard env vars:
     ///   TOOLUP_SMTP_HOST       — required
     ///   TOOLUP_SMTP_PORT       — required, parsed as int
@@ -78,8 +99,10 @@ module SmtpSettings =
     ///   TOOLUP_SMTP_TLS        — "true" / "false" (default: true)
     ///   TOOLUP_SMTP_FROM       — required default `From:` address
     ///   TOOLUP_SMTP_FROM_NAME  — optional `From:` display name
+    ///   TOOLUP_SMTP_RECIPIENTS — "to" / "bcc" (default: to)
     ///
-    /// Throws on missing required env vars — a deployment with an
+    /// Throws on missing required env vars, and on a recipient line it
+    /// does not know — a deployment with an
     /// `EnabledSmtp` config but no host / from is misconfigured and
     /// should fail loudly at startup, not silently swallow every send.
     /// A host that may start before its mail is set up reads
@@ -106,6 +129,11 @@ module SmtpSettings =
             | Some v -> v.Equals("false", StringComparison.OrdinalIgnoreCase) |> not
             | None -> true
 
+        let recipients =
+            match recipientLine (read ConfigKeys.Names.smtpRecipients) with
+            | Ok line -> line
+            | Error refusal -> failwithf "Smtp: %s" refusal
+
         {
             Host = readRequired ConfigKeys.Names.smtpHost
             Port = port
@@ -114,12 +142,14 @@ module SmtpSettings =
             UseTls = useTls
             DefaultFromAddress = readRequired ConfigKeys.Names.smtpFrom
             DefaultFromDisplayName = read ConfigKeys.Names.smtpFromName
+            RecipientLine = recipients
         }
 
     /// Read the sink's settings through `lookup`, which gives a setting's value by name, `None` when it is unset.
     /// `Ok Unconfigured` when none of the `TOOLUP_SMTP_*` settings is set; `Ok Configured` when the host, port and
-    /// sender are set and the port is an integer in 1-65535. Anything else, a partly set sink or an unreadable
-    /// port, is `Error` naming every such setting: no host, port or sender is ever defaulted.
+    /// sender are set, the port is an integer in 1-65535 and the recipient line is unset or one the sink knows.
+    /// Anything else, a partly set sink, an unreadable port or an unknown recipient line, is `Error` naming every
+    /// such setting: no host, port or sender is ever defaulted.
     let read (lookup: string -> string option) : Result<SmtpSetup, string> =
         let value name =
             lookup name |> Option.filter (String.IsNullOrWhiteSpace >> not)
@@ -135,6 +165,7 @@ module SmtpSettings =
             ConfigKeys.Names.smtpPassword
             ConfigKeys.Names.smtpTls
             ConfigKeys.Names.smtpFromName
+            ConfigKeys.Names.smtpRecipients
         ]
 
         let port =
@@ -144,11 +175,13 @@ module SmtpSettings =
                 | true, n when n >= 1 && n <= 65535 -> Some n
                 | _ -> None)
 
+        let recipients = recipientLine (value ConfigKeys.Names.smtpRecipients)
+
         if required @ optional |> List.forall (value >> Option.isNone) then
             Ok(SmtpSetup.Unconfigured required)
         else
-            match value ConfigKeys.Names.smtpHost, port, value ConfigKeys.Names.smtpFrom with
-            | Some host, Some(Some port), Some from ->
+            match value ConfigKeys.Names.smtpHost, port, value ConfigKeys.Names.smtpFrom, recipients with
+            | Some host, Some(Some port), Some from, Ok line ->
                 Ok(
                     SmtpSetup.Configured {
                         Host = host
@@ -160,8 +193,11 @@ module SmtpSettings =
                             |> Option.forall (fun v -> not (v.Equals("false", StringComparison.OrdinalIgnoreCase)))
                         DefaultFromAddress = from
                         DefaultFromDisplayName = value ConfigKeys.Names.smtpFromName
+                        RecipientLine = line
                     }
                 )
+            | Some _, Some(Some _), Some _, Error refusal ->
+                Error(sprintf "the SMTP sink cannot be started: %s" refusal)
             | _ ->
                 let faults = [
                     for name in required do
@@ -169,6 +205,10 @@ module SmtpSettings =
                             sprintf "%s is not set" name
                     if port = Some None then
                         sprintf "%s is not an integer in 1-65535" ConfigKeys.Names.smtpPort
+
+                    match recipients with
+                    | Error refusal -> refusal.TrimEnd '.'
+                    | Ok _ -> ()
                 ]
 
                 Error(
@@ -193,7 +233,8 @@ let internal notConfigured (missing: string list) =
 /// Reading the SMTP sink's setup at start.
 module SmtpSetup =
     /// Read the setup from the process environment. Raises, naming every setting at fault, when the sink is
-    /// partly set or its port unreadable, so a host that composes the sink at start is refused there.
+    /// partly set, its port unreadable or its recipient line unknown, so a host that composes the sink at start is
+    /// refused there.
     let fromEnv () : SmtpSetup =
         match SmtpSettings.read (Environment.GetEnvironmentVariable >> Option.ofObj) with
         | Ok setup -> setup
@@ -207,12 +248,17 @@ module SmtpSetup =
 let private ProviderName = "Smtp"
 
 /// Build a MimeKit `MimeMessage` from an `EmailEnvelope`'s
-/// `EmailContent`. `TemplatedEmail` returns `None` because SMTP has no
+/// `EmailContent`, its To line placed by `line`. Under `Bcc` the
+/// message names no recipient at all, not even in a Bcc header, so no
+/// later step has one to strip: the envelope alone carries them, and To
+/// holds the sender, because some servers refuse or mark down a message
+/// with no To. `TemplatedEmail` is an `Error` because SMTP has no
 /// vendor-side template substitution — the sink rejects templated
 /// envelopes with `PermanentFailure` so deployments switching from a
 /// templated provider (SendGrid) to SMTP fail fast rather than
 /// silently dropping the variables map.
 let private buildMessage
+    (line: SmtpRecipientLine)
     (fromAddress: MailboxAddress)
     (toAddresses: MailboxAddress list)
     (content: EmailContent)
@@ -222,8 +268,11 @@ let private buildMessage
         let msg = new MimeMessage()
         msg.From.Add fromAddress
 
-        for addr in toAddresses do
-            msg.To.Add addr
+        match line with
+        | SmtpRecipientLine.To ->
+            for addr in toAddresses do
+                msg.To.Add addr
+        | SmtpRecipientLine.Bcc -> msg.To.Add fromAddress
 
         msg.Subject <- subject
 
@@ -321,7 +370,7 @@ type SmtpNotificationSink(addressBook: INotificationAddressBook, settings: SmtpS
                     match resolveFromAddress settings scopeId with
                     | Error err -> return SinkResult.PermanentFailure err
                     | Ok fromAddr ->
-                        match buildMessage fromAddr recipients email.Content with
+                        match buildMessage settings.RecipientLine fromAddr recipients email.Content with
                         | Error err -> return SinkResult.PermanentFailure err
                         | Ok message ->
                             // Forward the caller's CorrelationId as
@@ -353,7 +402,15 @@ type SmtpNotificationSink(addressBook: INotificationAddressBook, settings: SmtpS
                                 | Some u, Some p -> do! client.AuthenticateAsync(u, p) |> Async.AwaitTask
                                 | _ -> ()
 
-                                let! _ = client.SendAsync message |> Async.AwaitTask
+                                // Under `Bcc` the envelope is given,
+                                // not read off the message, whose To
+                                // line is the sender: the sender is
+                                // sent no copy.
+                                let! _ =
+                                    match settings.RecipientLine with
+                                    | SmtpRecipientLine.To -> client.SendAsync message |> Async.AwaitTask
+                                    | SmtpRecipientLine.Bcc ->
+                                        client.SendAsync(message, fromAddr, recipients) |> Async.AwaitTask
 
                                 do! client.DisconnectAsync(true) |> Async.AwaitTask
 

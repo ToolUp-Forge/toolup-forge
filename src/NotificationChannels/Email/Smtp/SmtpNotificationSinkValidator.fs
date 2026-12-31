@@ -20,9 +20,19 @@ open ToolUp.Platform.NotificationChannels.Email.Smtp
 // validator runs once at compose end while the health probe runs on
 // every `/ready` poll.
 
+// The name says which line the recipients are on, because the start-up
+// log prints every check's name and a passing check carries no message.
+
 type private Impl(settings: SmtpSettings) =
+    let recipients =
+        match settings.RecipientLine with
+        | SmtpRecipientLine.To -> "To"
+        | SmtpRecipientLine.Bcc -> "Bcc"
+
     interface IConfigValidator with
-        member _.Name = sprintf "smtp-notification (%s:%d)" settings.Host settings.Port
+        member _.Name =
+            sprintf "smtp-notification (%s:%d, recipients in %s)" settings.Host settings.Port recipients
+
         member _.Timeout = TimeSpan.FromSeconds 5.0
 
         member _.Validate() = async {
