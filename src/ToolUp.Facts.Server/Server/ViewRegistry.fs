@@ -2699,20 +2699,10 @@ module ViewRegistry =
         | :? 'T as found -> Some found
         | _ -> None
 
-    /// The fact browse's dependencies as the composition holds them.
-    let private composedDeps (sp: IServiceProvider) : FactBrowseHandler.FactBrowseDeps = {
-        Tables =
-            held<IFactTableRegistry> (sp.GetService typeof<IFactTableRegistry>)
-            |> Option.defaultValue FactTableRegistry.empty
-        Writer = held<IFactTableWriter> (sp.GetService typeof<IFactTableWriter>)
-        Store = sp.GetRequiredService<IFactStore>()
-        Gate =
-            match held<IHeldFactDisclosureGate> (sp.GetService typeof<IHeldFactDisclosureGate>) with
-            | Some gate -> gate
-            | None -> FactDisclosureGate.held (sp.GetRequiredService<VectorKnowledgeTypes.IFactDisclosureGate>())
-        Registry = held<IMetricRegistry> (sp.GetService typeof<IMetricRegistry>)
-        Clock = fun () -> DateTime.UtcNow
-        Views = held<IFactViewSeriesReader> (sp.GetService typeof<IFactViewSeriesReader>)
+    /// The fact browse's dependencies as a composition holds them, which the
+    /// services `withCitations` registers share.
+    type private ComposedBrowse = {
+        Deps: FactBrowseHandler.FactBrowseDeps
     }
 
     /// **Adds** the `view:` reference kind over `views` (`registerOrRefuse`'s
@@ -2737,10 +2727,33 @@ module ViewRegistry =
                         )
                     else
                         s
+                            .AddSingleton<ComposedBrowse>(fun (sp: IServiceProvider) -> {
+                                Deps = {
+                                    Tables =
+                                        held<IFactTableRegistry> (sp.GetService typeof<IFactTableRegistry>)
+                                        |> Option.defaultValue FactTableRegistry.empty
+                                    Writer = held<IFactTableWriter> (sp.GetService typeof<IFactTableWriter>)
+                                    Store = sp.GetRequiredService<IFactStore>()
+                                    Gate =
+                                        match
+                                            held<IHeldFactDisclosureGate> (
+                                                sp.GetService typeof<IHeldFactDisclosureGate>
+                                            )
+                                        with
+                                        | Some gate -> gate
+                                        | None ->
+                                            FactDisclosureGate.held (
+                                                sp.GetRequiredService<VectorKnowledgeTypes.IFactDisclosureGate>()
+                                            )
+                                    Registry = held<IMetricRegistry> (sp.GetService typeof<IMetricRegistry>)
+                                    Clock = fun () -> DateTime.UtcNow
+                                    Views = held<IFactViewSeriesReader> (sp.GetService typeof<IFactViewSeriesReader>)
+                                }
+                            })
                             .AddSingleton<IViewCitationKind>(fun (sp: IServiceProvider) ->
-                                citations views (composedDeps sp))
+                                citations views (sp.GetRequiredService<ComposedBrowse>()).Deps)
                             .AddSingleton<IViewBucketCitations>(fun (sp: IServiceProvider) ->
-                                let deps = composedDeps sp
+                                let deps = (sp.GetRequiredService<ComposedBrowse>()).Deps
 
                                 { new IViewBucketCitations with
                                     member _.Cite(scope, principal, surface, request) =
