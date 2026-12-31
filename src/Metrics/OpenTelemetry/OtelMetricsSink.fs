@@ -66,10 +66,12 @@ let private DefaultMeterName = "ToolUp"
 [<Literal>]
 let private DefaultMeterVersion = "1.0.0"
 
-/// Instrument cache. Keyed by metric name; values are typed
-/// instrument objects boxed because BCL doesn't have a common base
-/// type across `Counter<T>` / `Histogram<T>`.
-type private InstrumentCache = ConcurrentDictionary<string, obj>
+let private kindName (kind: MetricKind) : string =
+    match kind with
+    | Counter -> "counter"
+    | Gauge -> "gauge"
+    | Histogram _ -> "histogram"
+    | Summary -> "summary"
 
 /// OTel-native metrics sink. Constructs a single `Meter` (default
 /// name `"ToolUp"`) and creates BCL instruments lazily on first
@@ -77,13 +79,29 @@ type private InstrumentCache = ConcurrentDictionary<string, obj>
 /// instruments exist even before the first emission — this matters
 /// for OTel SDK's `MeterListener` model where the listener picks up
 /// instruments at registration time.
+///
+/// A metric emitted as a kind it is not registered as (`Record` on a
+/// counter, say) is dropped, and logged at `Warn` once per metric name.
 type OtelMetricsSink(registrations: MetricRegistration list, logger: ILogger, ?meterName: string, ?meterVersion: string)
     =
 
     let resolvedName = defaultArg meterName DefaultMeterName
     let resolvedVersion = defaultArg meterVersion DefaultMeterVersion
     let meter = new Meter(resolvedName, resolvedVersion)
-    let instruments: InstrumentCache = ConcurrentDictionary()
+    // One cache per instrument kind, so a cached instrument is never cast.
+    let counters = ConcurrentDictionary<string, Counter<double>>()
+    let histograms = ConcurrentDictionary<string, Histogram<double>>()
+
+    /// Names already reported as emitted under the wrong kind. Bounded by
+    /// the registry: only a registered name is ever added.
+    let misusedNames = ConcurrentDictionary<string, unit>()
+
+    /// Report, once per name, an emission dropped because the metric is
+    /// registered as another kind.
+    let reportMisuse (operation: string) (name: string) (def: MetricDefinition) =
+        if misusedNames.TryAdd(name, ()) then
+            logger.Warn
+                $"[OtelMetricsSink] {operation}({name}) was dropped: the metric is registered as a {kindName def.Kind}. Later mismatched calls for this name are dropped without a log line."
 
     /// Registry-driven map of `metricName → MetricDefinition` so
     /// `Increment` / `Record` / `SetGauge` can decide which
@@ -132,24 +150,16 @@ type OtelMetricsSink(registrations: MetricRegistration list, logger: ILogger, ?m
             |> Array.map (fun (k, v) -> System.Collections.Generic.KeyValuePair<string, obj>(k, box v))
 
     let getCounter (name: string) (def: MetricDefinition) : Counter<double> =
-        match instruments.TryGetValue name with
-        | true, inst -> inst :?> Counter<double>
-        | false, _ ->
-            let c =
-                meter.CreateCounter<double>(name = name, unit = def.Unit, description = def.Description)
-
-            instruments[name] <- box c
-            c
+        counters.GetOrAdd(
+            name,
+            fun _ -> meter.CreateCounter<double>(name = name, unit = def.Unit, description = def.Description)
+        )
 
     let getHistogram (name: string) (def: MetricDefinition) : Histogram<double> =
-        match instruments.TryGetValue name with
-        | true, inst -> inst :?> Histogram<double>
-        | false, _ ->
-            let h =
-                meter.CreateHistogram<double>(name = name, unit = def.Unit, description = def.Description)
-
-            instruments[name] <- box h
-            h
+        histograms.GetOrAdd(
+            name,
+            fun _ -> meter.CreateHistogram<double>(name = name, unit = def.Unit, description = def.Description)
+        )
 
     /// Gauge state — BCL's `ObservableGauge<double>` is callback-based
     /// (the SDK polls a thunk). We hold a mutable `float` cell per
@@ -232,7 +242,7 @@ type OtelMetricsSink(registrations: MetricRegistration list, logger: ILogger, ?m
                         h.Record(value, tagArr)
                     with ex ->
                         logger.Warn(sprintf "[OtelMetricsSink] Record(%s) threw: %s" name ex.Message)
-                | _ -> ()
+                | _ -> reportMisuse "Record" name def
             | false, _ -> ()
 
         member _.Increment(name, tags) =
@@ -246,7 +256,7 @@ type OtelMetricsSink(registrations: MetricRegistration list, logger: ILogger, ?m
                         c.Add(1.0, tagArr)
                     with ex ->
                         logger.Warn(sprintf "[OtelMetricsSink] Increment(%s) threw: %s" name ex.Message)
-                | _ -> ()
+                | _ -> reportMisuse "Increment" name def
             | false, _ -> ()
 
         member _.SetGauge(name, value, tags) =
@@ -263,7 +273,7 @@ type OtelMetricsSink(registrations: MetricRegistration list, logger: ILogger, ?m
                         lock cell (fun () -> cell.Value <- value)
                     with ex ->
                         logger.Warn(sprintf "[OtelMetricsSink] SetGauge(%s) threw: %s" name ex.Message)
-                | _ -> ()
+                | _ -> reportMisuse "SetGauge" name def
             | false, _ -> ()
 
 module OtelMetricsSink =

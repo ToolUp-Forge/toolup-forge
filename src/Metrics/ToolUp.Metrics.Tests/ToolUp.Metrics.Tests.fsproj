@@ -6,11 +6,12 @@
         <IsPackable>false</IsPackable>
     </PropertyGroup>
     <!-- The metrics companions (OpenTelemetry). Hosts IActivitySinkContract over the
-         OpenTelemetry activity sink. The contract is source-linked from
+         OpenTelemetry activity sink, and tests the metrics sink. The contract is source-linked from
          ToolUp.Platform.Tests, so there is one copy of each law. -->
     <ItemGroup>
         <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IActivitySinkContract.fs" Link="Contracts\IActivitySinkContract.fs" />
         <Compile Include="OtelActivitySinkTests.fs" />
+        <Compile Include="OtelMetricsSinkTests.fs" />
         <Compile Include="..\..\ToolUp.Platform.Tests\Support\TestRegistrationGuard.fs" Link="Support\TestRegistrationGuard.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
