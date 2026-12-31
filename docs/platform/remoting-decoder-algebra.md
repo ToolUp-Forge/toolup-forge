@@ -347,7 +347,7 @@ regenerates the file in memory and fails on the first differing byte. Nothing in
 and nothing in it is trusted on sight: the same test runs `PlatformDecoders.verifyAll` over every
 registration against the reflection reader before the committed file is allowed to stand. The rule
 for changing a platform wire type is therefore one line —
-`TOOLUP_REGEN_PLATFORM_DECODERS=1 dotnet <ToolUp.Platform.Tests.dll> --filter-test-list "Phase 801"`
+`pwsh ./dev-scripts/regen.ps1 platform-decoders`
 rewrites the file; commit it with the type.
 
 Until Phase 801 the module covered two hand-written records (`IHealthMonitorApi`,
@@ -533,7 +533,7 @@ under `AllowReadingFromString`, the empty array as an empty map) and threw on th
 shape the generator would eventually emit; **Phase 841 made it generated** —
 `Emit.jsonCompilationUnit` / `Plan.forJsonTypes` walk each API record's argument chain the same way
 the response-side emitter walks its return chain, and the committed file is byte-pinned against that
-emission (regenerate with `TOOLUP_REGEN_PLATFORM_JSON_DECODERS`, never hand-edit it). Registered by
+emission (regenerate with `TOOLUP_APPROVE=platform-json-decoders`, never hand-edit it). Registered by
 `ServerApp.run` beside the MessagePack set, and — since Phase 841 — covering every one of the
 platform's scoped records, not the four Phase 799 hand-wrote. Deliberately NOT in it: `string`,
 `Guid` and the primitive tuples, which are shared with every consumer's own records — a `string`

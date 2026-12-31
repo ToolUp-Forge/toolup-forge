@@ -122,10 +122,10 @@ api-baselines use — this artefact is an approval baseline of exactly their fam
 accepting one usually means both:
 
 ```powershell
-$env:TOOLUP_APPROVE_API = "1"; dotnet run --project Build.fsproj -- VerifyAll; $env:TOOLUP_APPROVE_API = $null
+pwsh ./dev-scripts/regen.ps1 api
 ```
 
-Approve mode passes trivially, so **re-run without the variable before believing a green** — the same
+Approve mode passes trivially, so **re-run the check without `TOOLUP_APPROVE` before believing a green** — the same
 caveat the public-API gate carries, for the same reason.
 
 ## Verification

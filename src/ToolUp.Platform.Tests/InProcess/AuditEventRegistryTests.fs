@@ -243,7 +243,7 @@ let private backtickedIdentifierPattern =
 //
 // So the inventory is generated and the golden test below fails the
 // build when it stops matching the union — the same escape the Phase 214
-// `ConfigReference` pack uses (`TOOLUP_REGEN_*`, byte-equality compare).
+// `ConfigReference` pack uses (a `TOOLUP_APPROVE` stem, byte-equality compare).
 // The renderer lives in the test pack rather than in the SDK because it
 // is a build-time projection with no runtime consumer, and because it
 // needs both `defaultValue` above and the `internal` registry.
@@ -317,7 +317,7 @@ module private AuditEventReference =
                 "<!-- GENERATED FILE — do not edit by hand. Regenerate with `dev-scripts/generate-audit-event-reference.ps1`"
             )
             .AppendLine(
-                "     (or `TOOLUP_REGEN_AUDIT_EVENT_REFERENCE=1 dotnet run --project src/ToolUp.Platform.Tests`). The"
+                "     (or `TOOLUP_APPROVE=audit-event-reference dotnet run --project src/ToolUp.Platform.Tests`). The"
             )
             .AppendLine(
                 "     sources of truth are the platform's `AuditEvent` union in src/ToolUp.Platform.Core/Shared/AuditTypes.fs,"

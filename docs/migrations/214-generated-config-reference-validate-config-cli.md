@@ -35,7 +35,7 @@ If a consumer's own composition root already parses CLI args, the two flags pass
 pwsh ./dev-scripts/generate-config-reference.ps1
 ```
 
-(or `TOOLUP_REGEN_CONFIG_REFERENCE=1 dotnet run --project src/ToolUp.Platform.Tests -- --filter-test-list ConfigReference`). The `ConfigReference` test pack in `ToolUp.Platform.Tests` fails until the committed doc matches the registry.
+(or `TOOLUP_APPROVE=config-reference dotnet run --project src/ToolUp.Platform.Tests -- --filter-test-list ConfigReference`). The `ConfigReference` test pack in `ToolUp.Platform.Tests` fails until the committed doc matches the registry.
 
 ## Verification
 

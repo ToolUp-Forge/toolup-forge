@@ -11,7 +11,7 @@
 /// pack holds three things, in this order:
 ///
 ///   1. **The committed file IS the emission** — the regen switch is
-///      `TOOLUP_REGEN_PLATFORM_DECODERS=1`, the one `PlatformDecoders.fs` uses.
+///      `TOOLUP_APPROVE=platform-decoders`, the one `PlatformDecoders.fs` uses.
 ///   2. **Every encoder it registers writes the System.Text.Json writer's
 ///      bytes** over deterministic draws of its own type, through the shipped
 ///      encoder gate (`JsonEncoders.gateWith FableConverters.decoderOracle`).
@@ -113,7 +113,7 @@ let tests =
                     |> Option.defaultValue (min expectedLines.Length committedLines.Length)
 
                 failtestf
-                    "src/ToolUp.Platform.Core/Shared/Remoting/Json/PlatformJsonEncoders.fs is not what the generator emits (first difference at line %d; %d committed lines vs %d expected). Regenerate and commit it:\n  $env:TOOLUP_REGEN_PLATFORM_DECODERS = \"1\"\n  dotnet run --project src/ToolUp.Platform.Tests.Remoting/ToolUp.Platform.Tests.Remoting.fsproj -- --filter-test-list \"Platform JSON encoders\"\n  $env:TOOLUP_REGEN_PLATFORM_DECODERS = $null\nthen rebuild ToolUp.Platform.Core and re-run WITHOUT the variable."
+                    "src/ToolUp.Platform.Core/Shared/Remoting/Json/PlatformJsonEncoders.fs is not what the generator emits (first difference at line %d; %d committed lines vs %d expected). Regenerate and commit it:\n  pwsh ./dev-scripts/regen.ps1 platform-decoders\nthen rebuild ToolUp.Platform.Core and re-run WITHOUT the variable."
                     (firstDiff + 1)
                     committedLines.Length
                     expectedLines.Length

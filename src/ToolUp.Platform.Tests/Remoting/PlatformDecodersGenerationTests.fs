@@ -32,7 +32,7 @@ open ToolUp.Remoting.Generator
 //      API record, a field added to a wire type — each moves the emission,
 //      and the committed file must move with it or the client is decoding
 //      through a decoder for a record that no longer has that shape. The
-//      regen switch is `TOOLUP_REGEN_PLATFORM_DECODERS=1`; the drift case
+//      regen switch is `TOOLUP_APPROVE=platform-decoders`; the drift case
 //      names it.
 //
 //   2. **Every decoder the file registers agrees with the reflection
@@ -171,7 +171,7 @@ let tests =
                     |> Option.defaultValue (min expectedLines.Length committedLines.Length)
 
                 failtestf
-                    "src/ToolUp.Platform.Core/Shared/Remoting/PlatformDecoders.fs is not what the generator emits (first difference at line %d; %d committed lines vs %d expected). A wire type moved, an API record was added, or the emitter changed. Regenerate and commit the file with your change:\n  $env:TOOLUP_REGEN_PLATFORM_DECODERS = \"1\"\n  dotnet run --project src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj -- --filter-test-list \"Phase 801\"\n  $env:TOOLUP_REGEN_PLATFORM_DECODERS = $null\nthen rebuild ToolUp.Platform.Core and re-run this pack WITHOUT the variable."
+                    "src/ToolUp.Platform.Core/Shared/Remoting/PlatformDecoders.fs is not what the generator emits (first difference at line %d; %d committed lines vs %d expected). A wire type moved, an API record was added, or the emitter changed. Regenerate and commit the file with your change:\n  pwsh ./dev-scripts/regen.ps1 platform-decoders\nthen rebuild ToolUp.Platform.Core and re-run this pack WITHOUT the variable."
                     (firstDiff + 1)
                     committedLines.Length
                     expectedLines.Length
