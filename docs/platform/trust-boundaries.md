@@ -1,6 +1,6 @@
 # Trust boundaries — what the platform does not claim
 
-<!-- GENERATED from `TrustBoundaries.all` (src/ToolUp.Platform.Core/Shared/Types/TrustBoundaryTypes.fs). Do not edit by hand: change the entry, then regenerate with TOOLUP_REGEN_TRUST_BOUNDARIES=1 and the Phase 777 tests. -->
+<!-- GENERATED from `TrustBoundaries.all` (src/ToolUp.Platform.Core/Shared/Types/TrustBoundaryTypes.fs). Do not edit by hand: change the entry, then regenerate with TOOLUP_APPROVE=trust-boundaries and the Phase 777 tests. -->
 
 Every place something untrusted crosses into the platform, in one closed list, each in the same four parts: what crosses, what mediates it, what is claimed, and what is not. Each entry names the mechanism that bounds it by a page in this repository. The deployment verification report carries the same list as its trust-boundaries section on every run, with what is in force in that deployment beside each entry.
 

@@ -71,7 +71,8 @@ dotnet src/ToolUp.Platform.Tests/bin/Debug/net10.0/ToolUp.Platform.Tests.dll \
 Two things specifically must hold, and both did:
 
 - `src/ToolUp.Platform.Tests/Support/brandkit-markup.approved.txt` is **byte-identical** — no
-  baseline was regenerated in this phase, and `TOOLUP_APPROVE_BRANDKIT` was never set. A changed
+  baseline was regenerated in this phase, and its approval switch (spelled
+  `TOOLUP_APPROVE=brandkit` now) was never set. A changed
   baseline here would mean emitted markup moved, which is the one thing this phase must not do.
 - The token/class-hook contract cases and the zero-`var()` case pass as they stood, with no edit to
   the test file.

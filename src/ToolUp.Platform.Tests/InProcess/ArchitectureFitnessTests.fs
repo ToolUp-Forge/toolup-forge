@@ -4,6 +4,7 @@ open System
 open System.Diagnostics
 open System.IO
 open Expecto
+open ToolUp.Platform.Tests.Contracts
 open ToolUp.Platform.Tests.Contracts.ArchitectureFitness
 open ToolUp.Platform.Testing
 
@@ -1707,6 +1708,79 @@ let private viewSourceTests =
         }
     ]
 
+// ─── Phase 1816 — no retired approval switch returns ──────────────────
+
+/// The row of the generated configuration reference for the retired switch
+/// that `stem` replaces.
+let private retiredKeyRow (stem: string) =
+    Approve.retired
+    |> List.find (fun (_, s) -> s = stem)
+    |> fun (name, _) -> sprintf "| `%s` |" name
+
+let private retiredSwitchAllowed: RetiredSwitchAllowance list =
+    let whole file reason = {
+        File = file
+        LinePrefix = None
+        Reason = reason
+    }
+
+    let keyRow stem = {
+        File = "docs/reference/config-reference.md"
+        LinePrefix = Some(retiredKeyRow stem)
+        Reason = "generated from an obsolete public literal that is still declared"
+    }
+
+    [
+        whole "CHANGELOG.md" "history"
+        whole "DRAFT-NOTES.md" "history, and closed to edits"
+        whole "GateManifest.fs" "the refusal reads the retired names, so they are gate inputs"
+        whole "src/ToolUp.Platform.Tests/Contracts/Approval.fs" "the one list the refusal reads"
+        whole
+            "src/ToolUp.Platform.Core/Shared/Types/ConfigKeyDescriptor.fs"
+            "two obsolete public literals and their config keys are still declared"
+        whole
+            "src/ToolUp.Platform.Tests/InProcess/UnknownConfigKeyValidatorTests.fs"
+            "spells two of the names so as not to use the obsolete literals"
+        keyRow "api"
+        keyRow "config-reference"
+    ]
+
+let private retiredSwitchTests =
+    testList "no retired approval switch is spelled outside its allowed places" [
+
+        test "no file of the checkout spells a retired switch" {
+            let files = repoFiles ()
+
+            // Floor: an empty walk would pass vacuously.
+            Expect.isGreaterThan files.Length 1000 "the checkout sweep found almost nothing — the walk is broken"
+
+            let findings =
+                files
+                |> Seq.map (fun path -> relative path, File.ReadLines path)
+                |> retiredSwitchFindings retiredSwitchAllowed
+
+            Expect.isEmpty findings (findings |> List.map formatSourceFinding |> String.concat "\n")
+        }
+
+        test "a planted spelling is found, and an allowed row does not cover the rest of its file" {
+            let name, stem = Approve.retired.Head
+            let page = "docs/reference/config-reference.md"
+
+            let planted = [ retiredKeyRow stem + " row"; "set " + name + "=1" ]
+
+            Expect.equal
+                (retiredSwitchFindings retiredSwitchAllowed [ page, planted ])
+                [
+                    {
+                        File = page
+                        Line = 2
+                        Detail = sprintf "%s is retired: write TOOLUP_APPROVE=%s" name stem
+                    }
+                ]
+                "the prose line, and not the key row"
+        }
+    ]
+
 [<Tests>]
 let tests =
     testList "Phase 174 — architecture-fitness gate" [
@@ -1720,4 +1794,5 @@ let tests =
         phase961Tests
         phase972Tests
         viewSourceTests
+        retiredSwitchTests
     ]

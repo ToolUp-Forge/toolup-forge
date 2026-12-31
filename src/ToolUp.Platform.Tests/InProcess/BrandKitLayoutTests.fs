@@ -124,7 +124,7 @@ let private writeBaseline (cases: (string * string) list) =
         "# ToolUp.BrandKit — golden markup snapshots (Phase 197). GENERATED FILE."
         "# One line per case: <case-id> TAB <rendered markup>."
         "# An intentional markup change is a one-line edit here; regenerate the whole"
-        "# file with TOOLUP_APPROVE_BRANDKIT=1 and review the diff before committing."
+        "# file with TOOLUP_APPROVE=brandkit and review the diff before committing."
     ]
 
     let body =
@@ -155,7 +155,7 @@ let private snapshotDiff (caseId: string) (expected: string) (actual: string) =
             s.Substring(start, len)
 
     sprintf
-        "markup snapshot '%s' diverged at character %d.\n  approved: …%s…\n  rendered: …%s…\nIf the change is intentional, update that one line (or regenerate with TOOLUP_APPROVE_BRANDKIT=1) and review the diff."
+        "markup snapshot '%s' diverged at character %d.\n  approved: …%s…\n  rendered: …%s…\nIf the change is intentional, update that one line (or regenerate with TOOLUP_APPROVE=brandkit) and review the diff."
         caseId
         at
         (window expected)
@@ -974,7 +974,7 @@ let tests =
 
                         Expect.isEmpty
                             (Set.difference declared approved |> Set.toList)
-                            "snapshot cases with no approved baseline line — regenerate with TOOLUP_APPROVE_BRANDKIT=1"
+                            "snapshot cases with no approved baseline line — regenerate with TOOLUP_APPROVE=brandkit"
 
                         Expect.isEmpty
                             (Set.difference approved declared |> Set.toList)
@@ -1003,7 +1003,7 @@ let tests =
                         match baseline.Value |> Map.tryFind caseId with
                         | None ->
                             failtestf
-                                "no approved baseline for '%s'. Regenerate with TOOLUP_APPROVE_BRANDKIT=1. Rendered:\n%s"
+                                "no approved baseline for '%s'. Regenerate with TOOLUP_APPROVE=brandkit. Rendered:\n%s"
                                 caseId
                                 rendered
                         | Some approved ->

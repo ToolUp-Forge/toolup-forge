@@ -214,7 +214,7 @@ let tests =
         // ── The tree itself ───────────────────────────────────────────
 
         test "the committed baseline agrees with the tree" {
-            // Under `TOOLUP_APPROVE_API` this REWRITES rather than
+            // Under `TOOLUP_APPROVE=api` this REWRITES rather than
             // checks, exactly as the api-baselines beside it do. Note
             // the consequence the api-baseline gate learned the hard
             // way: approve mode passes trivially, so a green run with
@@ -223,7 +223,7 @@ let tests =
                 let path = ConformanceCoverage.approve (repoRoot ())
 
                 skiptestf
-                    "TOOLUP_APPROVE_API is set — rewrote %s rather than checking it. Re-run without the variable to verify."
+                    "TOOLUP_APPROVE admits the api stem — rewrote %s rather than checking it. Re-run without the variable to verify."
                     path
 
             match ConformanceCoverage.describe reconciliation.Value with
@@ -234,7 +234,7 @@ let tests =
         test "the baseline file exists and parses" {
             if ConformanceCoverage.approvalRequested () then
                 skiptest
-                    "TOOLUP_APPROVE_API is set — the baseline is being rewritten, so its prior content is not the subject."
+                    "TOOLUP_APPROVE admits the api stem — the baseline is being rewritten, so its prior content is not the subject."
 
             let path = ConformanceCoverage.registryPath (repoRoot ())
 

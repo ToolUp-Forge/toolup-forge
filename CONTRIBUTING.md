@@ -331,13 +331,11 @@ built tree, written by the approval gate itself and never by hand:
 - `api-baselines/doc-coverage.approved.txt` — one row per assembly,
   `<assembly> <documented>/<total>` (Phase 261).
 
-Both are regenerated with `TOOLUP_APPROVE_API`, scoped to the assemblies you
+Both are regenerated with `TOOLUP_APPROVE=api`, scoped to the assemblies you
 actually changed:
 
 ```powershell
-$env:TOOLUP_APPROVE_API = "ToolUp.Platform.Core,ToolUp.Platform.Server"
-dotnet run --project src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj
-$env:TOOLUP_APPROVE_API = $null
+pwsh ./dev-scripts/regen.ps1 api -Name ToolUp.Platform.Core,ToolUp.Platform.Server
 ```
 
 ### Run `Setup` once per clone

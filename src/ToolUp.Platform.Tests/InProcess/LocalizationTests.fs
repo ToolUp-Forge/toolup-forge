@@ -581,7 +581,7 @@ let private sourceGateTests =
 //
 // Same golden-file discipline as the audit-event and config references:
 // the test COMPARES by default and WRITES under
-// `TOOLUP_REGEN_LOCALIZATION_SKELETON=1`, which
+// `TOOLUP_APPROVE=localization-skeleton`, which
 // `dev-scripts/generate-localization-skeleton.ps1` sets. A catalog field
 // added without regenerating fails here, naming the script. The file is
 // also compiled into this test project (see the fsproj), so a skeleton

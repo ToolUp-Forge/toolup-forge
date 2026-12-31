@@ -12,7 +12,7 @@ module ToolUp.Platform.Tests.InProcess.PublicApiApprovalTests
 // baseline (Phase 618; Phase 175 passed additions silently, and the
 // drift that bought is the reason this arm exists).
 //
-// Mechanism, drift policy, the TOOLUP_APPROVE_API regeneration path, and
+// Mechanism, drift policy, the `api` stem's regeneration path, and
 // the decided Phase 258 (`[<Obsolete>]`) interaction are documented in
 // Contracts/PublicApiApproval.fs.
 
@@ -108,7 +108,7 @@ let private assemblyCase (a: PackableAssembly) = test a.Name {
             //     first would be asking for a source fix while the caller
             //     is mid-regen;
             //   * a regeneration run never reaches here, because a policy
-            //     check that can block `TOOLUP_APPROVE_API` turns a
+            //     check that can block `TOOLUP_APPROVE=api` turns a
             //     maintenance operation into a gate.
             // An assembly with both a drift and a bad message therefore
             // reports the drift now and the message on the next run. Both
@@ -198,7 +198,7 @@ let private assemblyCases =
         // than 52 assertion failures that read like a surface break.
         //
         // Scoped to the regeneration scope when one is set: under
-        // `TOOLUP_APPROVE_API=ToolUp.Platform.Core` the untargeted
+        // `TOOLUP_APPROVE=api:ToolUp.Platform.Core` the untargeted
         // baselines are neither rewritten nor consulted, so requiring
         // them built would fail a run for something the operator
         // deliberately excluded. Unscoped — which includes every ordinary
@@ -1009,7 +1009,7 @@ let private docCoverageFixtures =
             Expect.stringContains
                 after
                 "Demo.A 3/4"
-                "a scoped regeneration must not rewrite another session's line — the whole point of TOOLUP_APPROVE_API taking names"
+                "a scoped regeneration must not rewrite another session's line — the whole point of the api stem taking names"
         }
 
         test "a floor for an undiscovered assembly is reported" {

@@ -51,12 +51,10 @@ is advisory and the boot line reports the ratio.
 When a platform wire type or API record changes, the contract test fails and prints the recipe:
 
 ```powershell
-$env:TOOLUP_REGEN_PLATFORM_DECODERS = "1"
-dotnet run --project src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj -- --filter-test-list "Phase 801"
-$env:TOOLUP_REGEN_PLATFORM_DECODERS = $null
+pwsh ./dev-scripts/regen.ps1 platform-decoders
 ```
 
-Rebuild `ToolUp.Platform.Core` and re-run the pack without the variable; commit the file with the
+Rebuild `ToolUp.Platform.Core` and re-run the pack without `TOOLUP_APPROVE`; commit the file with the
 type change.
 
 ## Verification

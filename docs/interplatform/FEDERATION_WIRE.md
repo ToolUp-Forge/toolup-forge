@@ -48,7 +48,7 @@ corpus is missing is indistinguishable from one that passed.
 
 ## Regenerating
 
-`TOOLUP_EMIT_WIRE_FIXTURES=1` still regenerates the corpus from the live emitters — but it now
+`TOOLUP_APPROVE=wire-fixtures` still regenerates the corpus from the live emitters — but it now
 writes into the specification home, which is a **different repository**. A shape change is therefore
 two commits in two repositories, pushed together: the emitter change here, and the regenerated
 corpus there. Leaving the second unpushed is invisible to every other implementation and to CI.

@@ -53,9 +53,7 @@ Accepting a new level deliberately (a batch of surface that genuinely cannot car
 regeneration that locks in an improvement) uses the same switch as the api-baselines:
 
 ```powershell
-$env:TOOLUP_APPROVE_API = "ToolUp.Platform.Core"   # or a comma-separated list, or "1" for all
-dotnet run --project src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj
-$env:TOOLUP_APPROVE_API = $null
+pwsh ./dev-scripts/regen.ps1 api -Name ToolUp.Platform.Core   # or a comma-separated list; omit -Name for all
 ```
 
 then commit `api-baselines/doc-coverage.approved.txt` in the same PR, exactly as you would the

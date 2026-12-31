@@ -1,7 +1,7 @@
 # ToolUp.BrandKit — golden markup snapshots (Phase 197). GENERATED FILE.
 # One line per case: <case-id> TAB <rendered markup>.
 # An intentional markup change is a one-line edit here; regenerate the whole
-# file with TOOLUP_APPROVE_BRANDKIT=1 and review the diff before committing.
+# file with TOOLUP_APPROVE=brandkit and review the diff before committing.
 card	<section class="bk-card">body</section>
 card-deep	<section class="bk-card bk-card-deep">body</section>
 card-outlined	<section class="bk-card bk-card-outlined">body</section>

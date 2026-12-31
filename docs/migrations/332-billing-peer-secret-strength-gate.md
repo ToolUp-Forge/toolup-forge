@@ -78,7 +78,7 @@ follows the existing local precedent — `constantTimeEquals` is already duplica
 this phase shipped, the Phase 175 `PublicApiApproval` gate tolerated additive growth silently (it
 failed only on *removed* tokens), so the build stayed green without a baseline edit and
 `api-baselines/ToolUp.Stripe.Webhook.approved.txt` / `…Stripe.Server.approved.txt` folded the new
-tokens in on a later `TOOLUP_APPROVE_API=1` regeneration.
+tokens in on a later regeneration of every baseline (spelled `TOOLUP_APPROVE=api` now).
 
 > **No longer true — see [Phase 618](175-public-api-approval.md#additive-vs-breaking-policy).** The
 > deferred fold described above is precisely the drift Phase 618 closed: an addition now fails the

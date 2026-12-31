@@ -352,7 +352,7 @@ module TrustBoundaries =
         line ""
 
         line
-            "<!-- GENERATED from `TrustBoundaries.all` (src/ToolUp.Platform.Core/Shared/Types/TrustBoundaryTypes.fs). Do not edit by hand: change the entry, then regenerate with TOOLUP_REGEN_TRUST_BOUNDARIES=1 and the Phase 777 tests. -->"
+            "<!-- GENERATED from `TrustBoundaries.all` (src/ToolUp.Platform.Core/Shared/Types/TrustBoundaryTypes.fs). Do not edit by hand: change the entry, then regenerate with TOOLUP_APPROVE=trust-boundaries and the Phase 777 tests. -->"
 
         line ""
 

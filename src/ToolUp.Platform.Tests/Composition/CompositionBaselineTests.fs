@@ -74,7 +74,7 @@ let private baselinePath () =
 /// breaks its constructor (the reason recorded on `SlotRequirementSet`
 /// and `ClassifiedCompositionRule`), and the two baselines join on the
 /// `ComponentId`s they both key against. Both are approved by the same
-/// `TOOLUP_APPROVE_COMPOSITION` flag, so accepting a composition change
+/// `TOOLUP_APPROVE=composition` stem, so accepting a composition change
 /// accepts its topology consequence in the same act.
 let private topologyBaselinePath () =
     Path.Combine(repoRoot (), "composition-baselines", "event-topology-baseline.json")

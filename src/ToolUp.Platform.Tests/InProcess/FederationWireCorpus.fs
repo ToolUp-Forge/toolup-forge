@@ -19,9 +19,9 @@ module ToolUp.Platform.Tests.InProcess.FederationWireCorpus
 // gate in the same commit — the forward-coupling rule the specification
 // states, enforced rather than asked for. Regenerate with:
 //
-//   $env:TOOLUP_EMIT_WIRE_FIXTURES = "1"
+//   $env:TOOLUP_APPROVE = "wire-fixtures"
 //   dotnet run --project src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj
-//   $env:TOOLUP_EMIT_WIRE_FIXTURES = $null
+//   $env:TOOLUP_APPROVE = $null
 //
 // **Two judgements, recorded here because they shape what the corpus can
 // pin:**
