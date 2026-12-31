@@ -369,23 +369,28 @@ module JsonValue =
             let point = mantissa.IndexOf '.'
             let places = if point < 0 then 0 else mantissa.Length - point - 1
             let written = mantissa.Replace(".", "")
-            let withoutTail = written.TrimEnd '0'
+
+            // Trimmed by hand: Fable's `TrimEnd` is a regular expression that
+            // takes quadratic time over a run of zeros with a digit after it,
+            // and the text is untrusted.
+            let mutable digitsEnd = written.Length
+
+            while digitsEnd > 0 && written.[digitsEnd - 1] = '0' do
+                digitsEnd <- digitsEnd - 1
 
             Some {
                 Negative = negative
-                Digits = withoutTail.TrimStart '0'
-                Power = exponent - int64 places + int64 (written.Length - withoutTail.Length)
+                Digits = written.Substring(0, digitsEnd).TrimStart '0'
+                Power = exponent - int64 places + int64 (written.Length - digitsEnd)
             }
 
-    /// The host's parse of a token already known to be in `decimal`'s range
-    /// or within a digit of it.
+    /// The parse of a token already known to be in `decimal`'s range or
+    /// within a digit of it. A token past 28 characters is parsed as its
+    /// digits alone and a shorter one as written, which keeps its scale.
+    /// Both hosts parse the same token.
     let private parseDecimal (text: string) (number: Denoted) : decimal option =
-#if FABLE_COMPILER
-        // Fable's `decimal` has no range of its own, and its parser never
-        // returns from 29 leading zeros with more digits after them. So a
-        // token long enough to hold those reaches it as its digits alone (a
-        // shorter one as written, which keeps its scale), and the range is
-        // checked here.
+        // Fable's decimal parser never returns from 29 leading zeros with more
+        // digits after them, and 28 characters cannot hold those.
         let token =
             if text.Length <= 28 then
                 text
@@ -397,12 +402,17 @@ module JsonValue =
                 + "e"
                 + string number.Power
 
+        // Always true on .NET. Fable's `decimal` has no range of its own.
         tryParse NumberStyles.Float token
         |> Option.filter (fun d -> abs d <= Decimal.MaxValue)
-#else
-        ignore number
-        tryParse NumberStyles.Float text
-#endif
+        // Fable's parser keeps the zero in front of a small fraction as a digit,
+        // so the number prints without its sign and does not round. Its `abs`
+        // drops that zero and keeps the scale. The same number on .NET. A zero
+        // is left as read: its zeros are its scale.
+        |> Option.map (fun d ->
+            if number.Digits = "" then d
+            elif number.Negative then -(abs d)
+            else abs d)
 
     /// The token as a `decimal`, to the 28 significant digits `decimal`
     /// carries, read from the digits as written. `None` when the token is

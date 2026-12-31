@@ -11,6 +11,7 @@ let tests =
     testList "Dataset decimal" [
         testCase "a value the host decimal holds converts exactly" (fun () ->
             Expect.isTrue (DatasetDecimal.tryToDecimal "-12.5" = Some -12.5m) "a short fraction"
+            Expect.isTrue (DatasetDecimal.tryToDecimal "-0.05" = Some -0.05m) "a small negative amount"
             Expect.isTrue (DatasetDecimal.tryToDecimal "0" = Some 0m) "zero")
 
         testCase "a digit after thirty zeros is refused, and the parse returns" (fun () ->

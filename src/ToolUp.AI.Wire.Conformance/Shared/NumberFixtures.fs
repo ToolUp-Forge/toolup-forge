@@ -124,3 +124,39 @@ let notWhole: (string * string) list = [
     "just under one", "0." + String.replicate 40 "9"
     "just past int64 max", "9223372036854775807." + zeros 30 + "1"
 ]
+
+/// `(name, number token, the decimal as it prints)`. On both hosts: a token of
+/// up to 28 characters keeps the zeros it was written with, and a longer one
+/// prints its digits alone. Each case is also written back and read again, so
+/// a small debit cannot come back as a credit.
+let printedDecimals: (string * string * string) list = [
+    "a short amount", "7.50", "7.50"
+    "a short fraction", "0.050", "0.050"
+    "a short count with an exponent", "1200e-2", "12.00"
+    "a short zero", "0.000", "0.000"
+    "the longest token kept as written", "7." + zeros 26, "7." + zeros 26
+    "the shortest token printed as its digits", "7." + zeros 27, "7"
+    "a long negative amount", "-12.5" + zeros 40, "-12.5"
+    "a long zero", "0." + zeros 40, "0"
+    "a small negative amount", "-0.05", "-0.05"
+    "a small negative amount that ends in a zero", "-0.050", "-0.050"
+    "a small negative amount with an exponent", "-0.5e-1", "-0.05"
+    "a small negative amount as digits and an exponent", "-5e-2", "-0.05"
+    "a long small negative amount", "-0.05" + zeros 40, "-0.05"
+    "negative zero", "-0", "0"
+    "negative zero with a fraction", "-0.0", "0.0"
+]
+
+/// `(name, number token, rounded to 2 places, floor, ceiling)`. A decimal that
+/// was read rounds as the number it is.
+let roundedDecimals: (string * string * decimal * decimal * decimal) list = [
+    "a small amount", "0.055", 0.06m, 0m, 1m
+    "a small amount that ends in a zero", "0.0550", 0.06m, 0m, 1m
+    "a small negative amount", "-0.055", -0.06m, -1m, 0m
+    "an amount below every place", "0.0000004", 0m, 0m, 1m
+    "an amount above one", "1.055", 1.06m, 1m, 2m
+]
+
+/// A nonzero digit after a long run of zeros. A reader whose time is quadratic
+/// in the run takes many seconds over it, and a linear one milliseconds.
+let longRun: string = "0." + String.replicate 250 (zeros 1000) + "1"

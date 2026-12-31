@@ -135,6 +135,34 @@ let suite =
                     Expect.equal (value |> Option.bind JsonValue.asInt) None "asInt"
                     Expect.equal (value |> Option.bind JsonValue.asInt64) None "asInt64")
 
+            for name, text, printed in NumberFixtures.printedDecimals do
+                testCase ("printed decimal: " + name) (fun () ->
+                    let read (text: string) =
+                        JsonHost.parse text |> Option.bind JsonValue.asDecimal
+
+                    let first = read text
+                    Expect.equal (first |> Option.map string) (Some printed) "as read"
+
+                    let written = first |> Option.map (jdecimal >> JsonHost.serialize)
+                    Expect.equal written (Some printed) "as written back"
+                    Expect.equal (written |> Option.bind read |> Option.map string) (Some printed) "as read again")
+
+            for name, text, rounded, floored, ceiled in NumberFixtures.roundedDecimals do
+                testCase ("rounded decimal: " + name) (fun () ->
+                    let read = JsonHost.parse text |> Option.bind JsonValue.asDecimal
+                    let rounds = read |> Option.map (fun d -> System.Math.Round(d, 2))
+                    Expect.isTrue (rounds = Some rounded) "to two places"
+                    Expect.isTrue ((read |> Option.map floor) = Some floored) "floor"
+                    Expect.isTrue ((read |> Option.map ceil) = Some ceiled) "ceiling")
+
+            testCase "a digit after a long run of zeros is read in linear time" (fun () ->
+                let value = JsonHost.parse NumberFixtures.longRun
+                let started = System.DateTime.UtcNow
+                Expect.equal (value |> Option.bind JsonValue.asInt64) None "asInt64"
+                Expect.isTrue ((value |> Option.bind JsonValue.asDecimal) = None) "asDecimal"
+                let seconds = (System.DateTime.UtcNow - started).TotalSeconds
+                Expect.isTrue (seconds < 5.0) "read within five seconds")
+
             testCase "a float below a double's smallest reads as zero" (fun () ->
                 Expect.equal (JsonHost.parse "1e-400" |> Option.bind JsonValue.asFloat) (Some 0.0) "asFloat")
         ]
