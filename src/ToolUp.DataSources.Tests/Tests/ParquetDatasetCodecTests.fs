@@ -226,6 +226,10 @@ let private decimalTests =
                 (DatasetDecimal.tryToDecimal "0.12345678901234567890123456789")
                 "29 fractional digits: System.Decimal would round"
 
+            Expect.isNone
+                (DatasetDecimal.tryToDecimal ("0." + String.replicate 30 "0" + "1"))
+                "a digit after thirty zeros: System.Decimal would read zero"
+
             Expect.equal (DatasetDecimal.ofDecimal 12.50M) "12.5" "a host decimal's trailing zero is not a digit"
         }
 

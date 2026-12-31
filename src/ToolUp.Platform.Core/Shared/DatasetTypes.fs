@@ -240,12 +240,10 @@ module DatasetDecimal =
         match tryParse text with
         | None -> None
         | Some canonical ->
-            try
-                let value = decimal canonical
-
-                if ofDecimal value = canonical then Some value else None
-            with _ ->
-                None
+            // Canonical text is a JSON number token, and this reader returns
+            // on both hosts where a host's own parse may not.
+            ToolUp.Remoting.Json.JsonValue.tryDecimal canonical
+            |> Option.filter (fun value -> ofDecimal value = canonical)
 
 /// A single typed cell value. Positionally aligned to a `DatasetSchema`
 /// column. `[<RequireQualifiedAccess>]` for the same namespace-hygiene reason

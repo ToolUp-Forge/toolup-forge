@@ -324,14 +324,102 @@ module JsonValue =
         else
             None
 
-    /// The token as a `decimal`, exactly — the 28 significant digits
-    /// `decimal` carries, read from the digits as written. `None` when
-    /// the token is not a number or exceeds `decimal`'s range or scale.
-    let tryDecimal (text: string) : decimal option =
-        if isNumberToken text then
-            tryParse NumberStyles.Float text
-        else
+    /// What a number token denotes, whatever its layout: `Digits` scaled by
+    /// ten to the `Power`. `Digits` runs from the first nonzero digit to the
+    /// last, so it is empty for a zero, and `Power` is negative exactly when
+    /// the number is not whole.
+    [<Struct>]
+    type private Denoted = {
+        Negative: bool
+        Digits: string
+        Power: int64
+    }
+
+    /// The size of a token's exponent digits. More than eighteen of them
+    /// outrun any text's own length, so they are held at a bound that decides
+    /// every comparison the same way and cannot overflow one.
+    let private exponentSize (digits: string) : int64 =
+        match digits.TrimStart '0' with
+        | "" -> 0L
+        | size when size.Length > 18 -> 1_000_000_000_000_000_000L
+        | size -> tryParse NumberStyles.None size |> Option.defaultValue 0L
+
+    /// Read a number token's digits, or `None` when `text` is not one. The
+    /// exact readers decide range, zero and wholeness from this, before a
+    /// host's parse can round any of them away.
+    let private tryDenoted (text: string) : Denoted option =
+        if not (isNumberToken text) then
             None
+        else
+            let negative = text.[0] = '-'
+            let exponentAt = text.IndexOfAny [| 'e'; 'E' |]
+            let mantissaEnd = if exponentAt < 0 then text.Length else exponentAt
+            let mantissaStart = if negative then 1 else 0
+            let mantissa = text.Substring(mantissaStart, mantissaEnd - mantissaStart)
+
+            let exponent =
+                if exponentAt < 0 then
+                    0L
+                else
+                    match text.[exponentAt + 1] with
+                    | '-' -> -(exponentSize (text.Substring(exponentAt + 2)))
+                    | '+' -> exponentSize (text.Substring(exponentAt + 2))
+                    | _ -> exponentSize (text.Substring(exponentAt + 1))
+
+            let point = mantissa.IndexOf '.'
+            let places = if point < 0 then 0 else mantissa.Length - point - 1
+            let written = mantissa.Replace(".", "")
+            let withoutTail = written.TrimEnd '0'
+
+            Some {
+                Negative = negative
+                Digits = withoutTail.TrimStart '0'
+                Power = exponent - int64 places + int64 (written.Length - withoutTail.Length)
+            }
+
+    /// The host's parse of a token already known to be in `decimal`'s range
+    /// or within a digit of it.
+    let private parseDecimal (text: string) (number: Denoted) : decimal option =
+#if FABLE_COMPILER
+        // Fable's `decimal` has no range of its own, and its parser never
+        // returns from 29 leading zeros with more digits after them. So a
+        // token long enough to hold those reaches it as its digits alone (a
+        // shorter one as written, which keeps its scale), and the range is
+        // checked here.
+        let token =
+            if text.Length <= 28 then
+                text
+            elif number.Digits = "" then
+                "0"
+            else
+                (if number.Negative then "-" else "")
+                + number.Digits
+                + "e"
+                + string number.Power
+
+        tryParse NumberStyles.Float token
+        |> Option.filter (fun d -> abs d <= Decimal.MaxValue)
+#else
+        ignore number
+        tryParse NumberStyles.Float text
+#endif
+
+    /// The token as a `decimal`, to the 28 significant digits `decimal`
+    /// carries, read from the digits as written. `None` when the token is
+    /// not a number, exceeds `decimal`'s range, or is nonzero and smaller
+    /// than `decimal`'s smallest step, 1e-28: a nonzero number never reads
+    /// as zero.
+    let tryDecimal (text: string) : decimal option =
+        match tryDenoted text with
+        | None -> None
+        | Some number ->
+            // The power of ten the first digit stands at.
+            let highest = number.Power + int64 number.Digits.Length - 1L
+
+            if number.Digits <> "" && (highest < -28L || highest > 28L) then
+                None
+            else
+                parseDecimal text number
 
     /// The token as a `float`. The one convenience that IS a `float`,
     /// for a target that is one; correctly rounded, which is what
@@ -378,9 +466,9 @@ module JsonValue =
         | JsonValue.Number text -> tryFloat text
         | _ -> None
 
-    /// The number as a `decimal`, exactly as written (to `decimal`'s 28
-    /// significant digits), or `None` when the value is not a number or
-    /// does not fit.
+    /// The number as a `decimal`, as written (to `decimal`'s 28 significant
+    /// digits), or `None` when the value is not a number or does not fit, a
+    /// nonzero number below 1e-28 included.
     let asDecimal (value: JsonValue) : decimal option =
         match value with
         | JsonValue.Number text -> tryDecimal text
@@ -388,8 +476,9 @@ module JsonValue =
 
     /// The number as an `int64`, or `None` when the value is not a number,
     /// is not integral in value, or does not fit. Exact past 2^53: an
-    /// integer token is parsed as one, and any other token (`7.0`, `1e3`)
-    /// through `decimal`, never a `float`.
+    /// integer token is parsed as one, and any other token (`7.0`, `1e3`) is
+    /// written out as one when its digits say it is whole, so nothing is
+    /// rounded on the way.
     let asInt64 (value: JsonValue) : int64 option =
         match value with
         | JsonValue.Number text ->
@@ -397,9 +486,12 @@ module JsonValue =
             | Some n -> Some n
             | None when isIntegralToken text -> None
             | None ->
-                match tryDecimal text with
-                | Some d when d = truncate d && d >= decimal Int64.MinValue && d <= decimal Int64.MaxValue ->
-                    Some(int64 d)
+                match tryDenoted text with
+                | Some { Digits = "" } -> Some 0L
+                // An `int64` has at most nineteen digits.
+                | Some number when number.Power >= 0L && int64 number.Digits.Length + number.Power <= 19L ->
+                    let sign = if number.Negative then "-" else ""
+                    tryInt64 (sign + number.Digits + String.replicate (int number.Power) "0")
                 | _ -> None
         | _ -> None
 

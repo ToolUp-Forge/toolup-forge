@@ -14,6 +14,7 @@ let allTests =
         // Boot-degradation surface (Platform.Client tier).
         BootDegradationTests.tests
         DateTextTests.tests
+        DatasetDecimalTests.tests
         // ConsentBanner MVU core (Platform.Client tier).
         ConsentBannerTests.tests
         // Home/Overview landing selection: prepareModules

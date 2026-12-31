@@ -120,6 +120,23 @@ let suite =
 
             testCase "a count written with a fraction reads by value" (fun () ->
                 Expect.equal (JsonHost.parse "7.0" |> Option.bind JsonValue.asInt) (Some 7) "asInt")
+
+            for name, text, int32, int64, decimal' in NumberFixtures.exactReads do
+                testCase ("exact read: " + name) (fun () ->
+                    let value = JsonHost.parse text
+                    Expect.equal (value |> Option.bind JsonValue.asInt) int32 "asInt"
+                    Expect.equal (value |> Option.bind JsonValue.asInt64) int64 "asInt64"
+                    // Compared by value: a decimal's scale is not its value.
+                    Expect.isTrue ((value |> Option.bind JsonValue.asDecimal) = decimal') "asDecimal")
+
+            for name, text in NumberFixtures.notWhole do
+                testCase ("not a whole number: " + name) (fun () ->
+                    let value = JsonHost.parse text
+                    Expect.equal (value |> Option.bind JsonValue.asInt) None "asInt"
+                    Expect.equal (value |> Option.bind JsonValue.asInt64) None "asInt64")
+
+            testCase "a float below a double's smallest reads as zero" (fun () ->
+                Expect.equal (JsonHost.parse "1e-400" |> Option.bind JsonValue.asFloat) (Some 0.0) "asFloat")
         ]
 
         // ── 1d. The one writer's string escaping, run-copied ──

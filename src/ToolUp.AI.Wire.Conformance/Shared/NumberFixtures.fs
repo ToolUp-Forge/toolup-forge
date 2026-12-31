@@ -51,3 +51,76 @@ let roundTrips: (string * string) list = [
     "money in a tool call",
     "{\"amount\":12345678901234567.89,\"id\":9007199254740993,\"rate\":0.100000000000000000000000000000}"
 ]
+
+let private zeros (count: int) : string = String.replicate count "0"
+
+/// `(name, number token, asInt, asInt64, asDecimal)`. What the exact readers
+/// answer, on both hosts. A reader that cannot hold a number says `None`: it
+/// never answers zero for a number that is not zero, and never a whole number
+/// for one that is not whole. The long fractions are also the tokens that a
+/// host's own decimal parser may not return from, so a run that stops here
+/// has found that defect again.
+let exactReads: (string * string * int option * int64 option * decimal option) list = [
+    // Whole numbers, however they are written.
+    "a count", "42", Some 42, Some 42L, Some 42m
+    "past Int32", "2147483648", None, Some 2147483648L, Some 2147483648m
+    "a count written with a fraction", "7.0", Some 7, Some 7L, Some 7m
+    "a count written to forty places", "7." + zeros 40, Some 7, Some 7L, Some 7m
+    "a count written with an exponent", "1e3", Some 1000, Some 1000L, Some 1000m
+    "a count written with a negative exponent", "-1200E-2", Some -12, Some -12L, Some -12m
+    "a count written with a padded exponent", "12e+0001", Some 120, Some 120L, Some 120m
+    "a count whose point the exponent moves", "0." + zeros 30 + "5e31", Some 5, Some 5L, Some 5m
+    "int64 max with a fraction", "9223372036854775807.0", None, Some 9223372036854775807L, Some 9223372036854775807m
+    "int64 min with a fraction", "-9223372036854775808.0", None, Some -9223372036854775808L, Some -9223372036854775808m
+    "one past int64 max", "9223372036854775808.0", None, None, Some 9223372036854775808m
+    "one past int64 min", "-9223372036854775809.0", None, None, Some -9223372036854775809m
+    "the largest power of ten in an int64", "1e18", None, Some 1000000000000000000L, Some 1000000000000000000m
+    "the next power of ten", "1e19", None, None, Some 10000000000000000000m
+
+    // Numbers that are not whole.
+    "a fraction", "0.25", None, None, Some 0.25m
+    "a fraction written with an exponent", "25e-2", None, None, Some 0.25m
+
+    // Past decimal's range.
+    "decimal max", "79228162514264337593543950335", None, None, Some 79228162514264337593543950335m
+    "one past decimal max", "79228162514264337593543950336", None, None, None
+    "one past decimal min", "-79228162514264337593543950336", None, None, None
+    "ten to the 29", "1e29", None, None, None
+    "past a double", "1e400", None, None, None
+    "an exponent no reader can write out", "1e999999999", None, None, None
+    "an exponent past Int64", "1e99999999999999999999", None, None, None
+
+    // Nonzero, and below decimal's smallest step.
+    "the smallest step", "1e-28", None, None, Some 0.0000000000000000000000000001m
+    "the smallest step written out", "0." + zeros 27 + "1", None, None, Some 0.0000000000000000000000000001m
+    "the smallest negative step", "-1e-28", None, None, Some -0.0000000000000000000000000001m
+    "half the smallest step", "5e-29", None, None, None
+    "just under the smallest step", "9.9e-29", None, None, None
+    "a tiny exponent", "1e-400", None, None, None
+    "a tiny negative number", "-1e-400", None, None, None
+    "a tiny exponent past Int64", "1e-99999999999999999999", None, None, None
+    "a digit after 29 zeros", "0." + zeros 29 + "1", None, None, None
+    "a digit after 31 zeros", "0." + zeros 31 + "1", None, None, None
+    "a negative digit after 31 zeros", "-0." + zeros 31 + "1", None, None, None
+    "a digit after a thousand zeros", "0." + zeros 1000 + "1", None, None, None
+
+    // Zero, however it is written.
+    "zero", "0", Some 0, Some 0L, Some 0m
+    "negative zero", "-0", Some 0, Some 0L, Some 0m
+    "zero with a fraction", "0.000", Some 0, Some 0L, Some 0m
+    "negative zero with a fraction", "-0.0", Some 0, Some 0L, Some 0m
+    "zero to forty places", "0." + zeros 40, Some 0, Some 0L, Some 0m
+    "zero with a tiny exponent", "0e-400", Some 0, Some 0L, Some 0m
+    "zero with a large exponent", "0e999999999", Some 0, Some 0L, Some 0m
+    "zero with an exponent past Int64", "0.0e99999999999999999999", Some 0, Some 0L, Some 0m
+]
+
+/// `(name, number token)`. Not whole, but only past the digits a decimal
+/// holds, so a reader that asks a rounded decimal takes each for a whole
+/// number. The integer readers answer `None`.
+let notWhole: (string * string) list = [
+    "just over one", "1." + zeros 31 + "1"
+    "just over nine, at a decimal's last place", "9." + zeros 27 + "1"
+    "just under one", "0." + String.replicate 40 "9"
+    "just past int64 max", "9223372036854775807." + zeros 30 + "1"
+]

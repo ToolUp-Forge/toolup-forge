@@ -339,6 +339,7 @@
         <Compile Include="PresenceMountTests.fs" />
         <!-- The instants the client pages print, as Fable prints them. -->
         <Compile Include="DateTextTests.fs" />
+        <Compile Include="DatasetDecimalTests.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
     <ItemGroup>

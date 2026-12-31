@@ -460,7 +460,11 @@ JSON value model of the tree, declared in the `ToolUp.AI.Wire` package under thi
 measure — and **`Number of lexical: string`**: the token text as written, never parsed to a
 `float` on the way in. `JsonValue.tryInt64` / `tryUInt64` / `tryDecimal` / `tryFloat` read the
 width a decoder needs from the text, exactly. The number grammar is RFC 8259's, checked by hand
-so both hosts run the same code.
+so both hosts run the same code. A reader answers `None` for a number it cannot hold, on both
+hosts: `tryDecimal` and the accessors over it (`asDecimal`, `asInt64`, `asInt`) never read a
+nonzero number as zero, and the integer accessors never read a number that is not whole as one
+that is. `tryDecimal` still rounds a number in range to the significant digits `decimal` carries,
+and `tryFloat` rounds as a `float` does, underflow to zero included.
 
 **`Array` and `Object` carry arrays (Phase 905)**, as `MsgPack.Value.Arr` has since Phase 856:
 `index` reads by position, and on .NET a wide object's member names resolve through an index
