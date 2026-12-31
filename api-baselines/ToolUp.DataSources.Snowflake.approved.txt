@@ -12,6 +12,10 @@ ToolUp.DataSources.Snowflake.SnowflakeAuth.Tag : System.Int32 { get }
 ToolUp.DataSources.Snowflake.SnowflakeAuth+Tags (class)
 ToolUp.DataSources.Snowflake.SnowflakeAuth+Tags.KeyPairAuth : System.Int32 (literal)
 ToolUp.DataSources.Snowflake.SnowflakeAuth+Tags.PasswordAuth : System.Int32 (literal)
+ToolUp.DataSources.Snowflake.SnowflakeBinding (class)
+ToolUp.DataSources.Snowflake.SnowflakeBinding.bindableKinds : Microsoft.FSharp.Collections.FSharpSet`1[ToolUp.Platform.DatasetDType] { get }
+ToolUp.DataSources.Snowflake.SnowflakeBinding.command(ToolUp.Platform.BoundStatement) : Microsoft.FSharp.Core.FSharpResult`2[Snowflake.Data.Client.SnowflakeDbCommand, ToolUp.Platform.Infra.BoundStatementError]
+ToolUp.DataSources.Snowflake.SnowflakeBinding.positional(System.String) : Microsoft.FSharp.Core.FSharpResult`2[System.Tuple`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]], System.String]
 ToolUp.DataSources.Snowflake.SnowflakeCatalogue (class)
 ToolUp.DataSources.Snowflake.SnowflakeCatalogue.columnsSql(System.Boolean, System.String, System.String) : Microsoft.FSharp.Core.FSharpResult`2[System.String, ToolUp.Platform.IngestionError]
 ToolUp.DataSources.Snowflake.SnowflakeCatalogue.foldCase(System.Boolean, System.String) : System.String

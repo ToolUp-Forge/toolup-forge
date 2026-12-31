@@ -16,6 +16,7 @@ let private registeredTests =
         SqlPostureTests.tests
         SqlLeastPrivilegeTests.tests
         SynapseBindingTests.tests
+        SnowflakeBindingTests.tests
         BigQueryDataSourceTests.tests
         AthenaDataSourceTests.tests
         RedshiftDataSourceTests.tests

@@ -88,6 +88,52 @@ values, `DateTime` as ISO-8601 round-trip, `BINARY` as base64, `NULL` as the emp
 
 A failure *after* the connection opened is reported as `SchemaMismatch`, not `SourceUnreachable`.
 
+## Bound statements
+
+The connector declares `ConnectorCapabilities.Binds`: a `BoundStatement` runs through `BoundQuery.run` with
+its values beside the text, bound by `Snowflake.Data` as typed parameters in the request's `bindings`. **No
+value is ever rendered into the statement text**, and nothing falls back to doing so: a statement the
+connector cannot bind is refused by name.
+
+**The marker form.** A statement names each parameter `@name`; Snowflake's own marker is `?`, so
+`SnowflakeBinding.positional` writes each marker as one `?` and keeps every other character. A name used twice
+is two positions carrying the same value. The text is read as Snowflake reads it: a marker inside a string
+literal (`'...'`, where a backslash escapes, or `$$...$$`), a quoted identifier or a comment (`--`, `//`,
+`/* */`) is not a marker. `SnowflakeBinding.command` builds the command before any connection exists.
+
+| Kind | Bound as | Notes |
+|---|---|---|
+| `Float` | `REAL` | |
+| `Int` | `FIXED` | |
+| `Bool` | `BOOLEAN` | |
+| `Text`, `Categorical` | `TEXT` | |
+| `Timestamp` | `TIMESTAMP_TZ` | the offset travels with the instant |
+| `Decimal` | `FIXED` | **exact**: the canonical digits are sent as they are, never through `System.Decimal`; up to `NUMBER(38, 37)` |
+| any kind, absent | a typed `NULL` of that kind | |
+
+Every kind a bound value can carry is bound, so `UnbindableKind` is never this connector's refusal. What it
+refuses, before a connection opens:
+
+- what `BoundStatement.check` refuses (an invalid or repeated name, a decimal that is not canonical text);
+- a marker no parameter supplies (`MissingParameter`) and a parameter the text does not use (`UnusedParameter`);
+- a decimal no `NUMBER` holds (more than 38 digits, or more than 37 after the point), naming the parameter;
+- a text that ends inside a literal, an identifier or a comment, a comment opened inside a comment, and a second
+  statement after a `;`: the bound path runs one statement per call;
+- a `?` or a numbered marker (`:1`) of the text's own, which would take a value meant for another marker. Write
+  `{'a': 1}` with the space, not `{'a':1}`.
+
+**A named stage reads as a marker.** Write `FROM '@my_stage/path'`, in quotes; unquoted, `@my_stage` is refused as a
+parameter nobody supplied.
+
+The statement's `Timeout`, when set, is the command's (rounded up to whole seconds); otherwise
+`command_timeout_seconds` applies.
+
+### Reading an exact decimal back
+
+Binding is exact; **the driver's reading of a result is not**. `Snowflake.Data` 6.0.0 reads a `NUMBER` through
+`System.Decimal`, so a value that needs more than 28 digits comes back **rounded, with no error**, from `Query` and
+from a bound statement alike. Select such a column as text, `TO_VARCHAR(amount)`, and every digit comes back.
+
 ## Schema mapping — Snowflake type → `ColumnType`
 
 `ColumnInfo.DataType` carries the **raw** Snowflake type name; `SnowflakeCatalogue.toColumnType`
@@ -145,3 +191,22 @@ The remote arm binds `RemoteDataSourceContract` against a real account when thes
 | `TOOLUP_SNOWFLAKE_SAMPLE_SQL` | no (defaults to a `LIMIT 5` select) |
 
 With them unset the arm reports one `Pending` case naming what it wanted.
+
+The **binding arm** runs the data source contract pack's binding laws (`IDataSourceContract.bindingLaws`) against a real
+account. It writes: the laws create or replace one table (`"kept"`) and leave it, so point it at a **scratch
+database**. The always-on part of the same file (`SnowflakeBindingTests`) covers the marker reading and every refusal,
+and reads the request the driver sends off a loopback server standing in for Snowflake.
+
+| Variable | Required |
+|---|---|
+| `TOOLUP_SNOWFLAKE_BIND_ACCOUNT` | yes |
+| `TOOLUP_SNOWFLAKE_BIND_USER` | yes |
+| `TOOLUP_SNOWFLAKE_BIND_DATABASE` | yes |
+| `TOOLUP_SNOWFLAKE_BIND_SCHEMA` | no (defaults to `PUBLIC`) |
+| `TOOLUP_SNOWFLAKE_BIND_WAREHOUSE` | no (but see the gotcha above) |
+| `TOOLUP_SNOWFLAKE_BIND_ROLE` | no |
+| `TOOLUP_SNOWFLAKE_BIND_AUTHENTICATOR` | no (defaults to `password`) |
+| `TOOLUP_SNOWFLAKE_BIND_CREDENTIAL` | password or PEM, per the authenticator |
+| `TOOLUP_SNOWFLAKE_BIND_PRIVATE_KEY_FILE` | for key-pair auth |
+
+With the three required ones unset it reports one `Pending` case naming them, never a failure.

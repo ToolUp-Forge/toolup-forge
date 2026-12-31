@@ -6,7 +6,9 @@ namespace ToolUp.DataSources.Snowflake
 open System
 open System.Data
 open System.Data.Common
+open System.Text
 open Snowflake.Data.Client
+open Snowflake.Data.Core
 open ToolUp.Platform
 open ToolUp.Platform.Secrets
 open ToolUp.DataSources.Common
@@ -48,6 +50,11 @@ open ToolUp.Platform.Compose
 // `case_sensitive_identifiers = true`.
 //
 // **Query output is RFC 4180 CSV** with a header row.
+//
+// **It binds what it is given** (`ConnectorCapabilities.Binds`): each
+// `@name` marker of a bound statement becomes the driver's positional `?`
+// and its value travels beside the text as a typed `SnowflakeDbParameter`
+// (`SnowflakeBinding`), never rendered into the text.
 
 /// How the connector authenticates to Snowflake.
 type SnowflakeAuth =
@@ -154,23 +161,231 @@ module SnowflakeCatalogue =
     /// `ColumnType`. The RAW name is stored on `ColumnInfo.DataType`.
     let toColumnType (nativeType: string) : ColumnType = TypeMap.classify overrides nativeType
 
+/// Binding a statement's values through the driver's own parameters. A bound
+/// statement names each parameter `@name`; Snowflake's marker is `?`, so
+/// each marker becomes one `?` and the value it names travels beside the text
+/// in the request's `bindings`, typed and by position: a value never becomes
+/// part of the text. Pure up to the command, so the request the connector
+/// sends is unit-tested without an account.
+module SnowflakeBinding =
+
+    /// The kinds the connector binds: every kind a bound value can carry. A
+    /// decimal binds exactly as `NUMBER(p, s)`, up to 38 digits, 37 of them
+    /// after the point.
+    let bindableKinds: Set<DatasetDType> = Set.ofList BoundValue.kinds
+
+    let private isNameStart (c: char) =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '_'
+
+    let private isDigit (c: char) = c >= '0' && c <= '9'
+
+    let private isNameChar (c: char) = isNameStart c || isDigit c
+
+    /// `text` with each `@name` marker written as Snowflake's positional `?`,
+    /// and the names in marker order, a repeat named again. Everything else is
+    /// kept exactly. The text is read as Snowflake reads it: a marker inside a
+    /// string literal (`'...'`, where a backslash escapes, or `$$...$$`), a
+    /// quoted identifier or a comment (`--`, `//`, `/* */`) is not a marker.
+    /// Refused, naming why: a text that ends inside a literal, an identifier
+    /// or a comment; a comment opened inside a comment; a second statement
+    /// after a `;`; and a positional (`?`) or numbered (`:1`) marker of the
+    /// text's own, which would take a value meant for another.
+    let positional (text: string) : Result<string * string list, string> =
+        let n = text.Length
+        let sql = StringBuilder(n)
+        let found = ResizeArray<string>()
+        let mutable i = 0
+        let mutable separated = false
+        let mutable error: string option = None
+
+        let at k = if k < n then text[k] else ' '
+
+        let runEnd (belongs: char -> bool) start =
+            let mutable j = start
+
+            while j < n && belongs text[j] do
+                j <- j + 1
+
+            j
+
+        let keepTo stop =
+            sql.Append(text, i, stop - i) |> ignore
+            i <- stop
+
+        // A run opened at `i` and closed by `close`; a doubled `close` stands
+        // for itself, and so does whatever a backslash escapes.
+        let quoted (close: char) (escapes: bool) (what: string) =
+            let mutable j = i + 1
+            let mutable stop = -1
+
+            while stop < 0 && j < n do
+                if escapes && text[j] = '\\' then j <- j + 2
+                elif text[j] <> close then j <- j + 1
+                elif at (j + 1) = close then j <- j + 2
+                else stop <- j + 1
+
+            if stop < 0 then
+                error <- Some $"the text ends inside a %s{what}"
+            else
+                keepTo stop
+
+        let closedBy (close: string) (what: string) =
+            match text.IndexOf(close, i + 2, StringComparison.Ordinal) with
+            | -1 -> error <- Some $"the text ends inside a %s{what}"
+            | found -> keepTo (found + close.Length)
+
+        while error.IsNone && i < n do
+            let c = text[i]
+            let next = at (i + 1)
+
+            if Char.IsWhiteSpace c then
+                keepTo (i + 1)
+            elif c = ';' then
+                separated <- true
+                keepTo (i + 1)
+            elif (c = '-' && next = '-') || (c = '/' && next = '/') then
+                let stop = text.IndexOf("\n", i, StringComparison.Ordinal)
+                keepTo (if stop < 0 then n else stop)
+            elif c = '/' && next = '*' then
+                let start = i
+                closedBy "*/" "comment"
+
+                // Whether Snowflake nests comments decides where this one
+                // ends, so a text that depends on the answer is refused.
+                if
+                    error.IsNone
+                    && text.IndexOf("/*", start + 2, i - start - 2, StringComparison.Ordinal) >= 0
+                then
+                    error <- Some "the text opens a comment inside a comment"
+            elif separated then
+                error <- Some "the text holds more than one statement; the bound path runs one statement per call"
+            else
+                match c with
+                | '\'' -> quoted '\'' true "string literal"
+                | '"' -> quoted '"' false "quoted identifier"
+                | '$' when next = '$' -> closedBy "$$" "string literal"
+                | '@' when isNameStart next ->
+                    let stop = runEnd isNameChar (i + 1)
+                    found.Add(text.Substring(i + 1, stop - i - 1))
+                    sql.Append '?' |> ignore
+                    i <- stop
+                | '?' -> error <- Some "the text holds a '?' marker of its own; a bound statement names each parameter"
+                | ':' when next = ':' -> keepTo (i + 2)
+                | ':' when isDigit next ->
+                    error <-
+                        Some
+                            $"the text holds ':%c{next}', which Snowflake reads as a numbered marker; put a space after the colon if it is not one"
+                // `$` continues an identifier, so `a$$b` opens no literal.
+                | c when isNameStart c || Char.IsLetter c ->
+                    keepTo (runEnd (fun c -> isNameChar c || c = '$' || Char.IsLetter c) i)
+                | _ -> keepTo (i + 1)
+
+        match error with
+        | Some reason -> Error reason
+        | None -> Ok(sql.ToString(), List.ofSeq found)
+
+    /// Whether `NUMBER(p, s)` holds a canonical decimal: at most 38 digits, at
+    /// most 37 of them after the point.
+    let private fitsNumber (digits: string) =
+        let body = digits.TrimStart '-'
+
+        let integerDigits, scale =
+            match body.IndexOf '.' with
+            | -1 -> body.Length, 0
+            | 1 when body[0] = '0' -> 0, body.Length - 2
+            | point -> point, body.Length - point - 1
+
+        integerDigits + scale <= 38 && scale <= 37
+
+    /// The driver parameter at `ordinal`: its type set from the value's kind,
+    /// never inferred from a boxed object, and the exact decimal as its digits,
+    /// because `System.Decimal` holds 28 where `NUMBER` holds 38.
+    let private parameter (ordinal: int) (value: BoundValue) : SnowflakeDbParameter =
+        let p = SnowflakeDbParameter()
+        p.ParameterName <- string ordinal
+
+        p.SFDataType <-
+            match BoundValue.kind value with
+            | DatasetDType.Float -> SFDataType.REAL
+            | DatasetDType.Int
+            | DatasetDType.Decimal -> SFDataType.FIXED
+            | DatasetDType.Bool -> SFDataType.BOOLEAN
+            | DatasetDType.Text
+            | DatasetDType.Categorical -> SFDataType.TEXT
+            | DatasetDType.Timestamp -> SFDataType.TIMESTAMP_TZ
+
+        p.Value <-
+            match value with
+            | BoundValue.Float f -> box f
+            | BoundValue.Int i -> box i
+            | BoundValue.Bool b -> box b
+            | BoundValue.Text s
+            | BoundValue.Categorical s
+            | BoundValue.Decimal s -> box s
+            | BoundValue.Timestamp t -> box t
+            | BoundValue.Null _ -> box DBNull.Value
+
+        p
+
+    let private refusedText (reason: string) =
+        BoundStatementError.Failed(SchemaMismatch $"Snowflake refused the bound statement: %s{reason}")
+
+    /// The command `statement` runs as, before any connection: its text with
+    /// each marker written as `?`, one typed parameter per marker in marker
+    /// order, and the statement's timeout. Refused before any request exists:
+    /// what `BoundStatement.check` refuses against `bindableKinds`, a text
+    /// `positional` refuses, a marker no parameter supplies, a parameter the
+    /// text does not use, and a decimal no `NUMBER` holds. The caller disposes
+    /// the command.
+    let command (statement: BoundStatement) : Result<SnowflakeDbCommand, BoundStatementError> =
+        BoundStatement.check bindableKinds statement
+        |> Result.mapError BoundStatementError.Refused
+        |> Result.bind (fun () -> positional statement.Text |> Result.mapError refusedText)
+        |> Result.bind (fun (sql, markers) ->
+            let supplied =
+                statement.Parameters |> List.map (fun p -> p.Name, p.Value) |> Map.ofList
+
+            let beyond =
+                statement.Parameters
+                |> List.tryPick (fun p ->
+                    match p.Value with
+                    | BoundValue.Decimal digits when not (fitsNumber digits) -> Some p.Name
+                    | _ -> None)
+
+            let missing = markers |> List.tryFind (supplied.ContainsKey >> not)
+
+            let unused =
+                statement.Parameters
+                |> List.tryFind (fun p -> not (List.contains p.Name markers))
+
+            match missing, unused, beyond with
+            | Some name, _, _ -> Error(BoundStatementError.Refused(BindingRefusal.MissingParameter name))
+            | None, Some p, _ -> Error(BoundStatementError.Refused(BindingRefusal.UnusedParameter p.Name))
+            | None, None, Some name ->
+                Error(
+                    refusedText
+                        $"parameter '%s{name}' is a decimal no NUMBER holds, at most 38 digits with 37 after the point"
+                )
+            | None, None, None ->
+                let command = new SnowflakeDbCommand()
+                command.CommandText <- sql
+                command.CommandType <- CommandType.Text
+
+                match statement.Timeout with
+                | Some span -> command.CommandTimeout <- max 1 (int (Math.Ceiling span.TotalSeconds))
+                | None -> ()
+
+                markers
+                |> List.iteri (fun index name ->
+                    command.Parameters.Add(parameter (index + 1) supplied[name]) |> ignore)
+
+                Ok command)
+
 module SnowflakeDataSource =
 
     /// The `DataSourceConfig.Kind` this connector answers to.
     [<Literal>]
     let Kind = "Snowflake"
-
-    // Driver exceptions can surface at the query `with` handler
-    // wrapped in `AggregateException`, so a direct `:? DbException`
-    // type test never fires — the class the first armed cloud-parity
-    // run (2026-08-27) proved live in the AWS companions. A wrapped
-    // `DbException` would escape to `Errors.guard` and lose the site's
-    // `SchemaMismatch` classification. Match through the wrapper:
-    // flatten and take the single inner exception a one-Task await
-    // carries; a bare exception passes through unchanged.
-    //
-    // Phase 972: the private `(|Unwrapped|)` this note introduced is now the
-    // shared `ToolUp.Platform.ProviderExceptions` (`ProviderException` / `Unwrapped`).
 
     /// Parse the `authenticator` ConnectionScope value.
     let parseAuth (raw: string option) : Result<SnowflakeAuth, IngestionError> =
@@ -305,16 +520,65 @@ module SnowflakeDataSource =
                         return Error(Errors.classify "Snowflake connect" ex)
         }
 
+        let applyTimeout (settings: SnowflakeSourceSettings) (command: DbCommand) =
+            settings.CommandTimeoutSeconds
+            |> Option.iter (fun seconds -> command.CommandTimeout <- seconds)
+
         let newCommand (settings: SnowflakeSourceSettings) (connection: DbConnection) (sql: string) =
             let command = connection.CreateCommand()
             command.CommandText <- sql
             command.CommandType <- CommandType.Text
-
-            match settings.CommandTimeoutSeconds with
-            | Some seconds -> command.CommandTimeout <- seconds
-            | None -> ()
-
+            applyTimeout settings command
             command
+
+        /// Run `command` and render its result set. The connection is open,
+        /// so the account is reachable: a failure here is the statement or
+        /// the schema. A driver exception can arrive wrapped in an
+        /// `AggregateException`, so it is matched through `ProviderException`.
+        let readCsv (command: DbCommand) : Async<Result<byte[], IngestionError>> = async {
+            let! ct = Async.CancellationToken
+
+            try
+                use! reader = command.ExecuteReaderAsync ct |> Async.AwaitTask
+                let! bytes = Csv.ofReader reader
+                return Ok bytes
+            with ProviderException(ex: DbException) ->
+                return Error(SchemaMismatch $"Snowflake query failed: %s{ex.Message}")
+        }
+
+        /// Run a bound statement. Everything `SnowflakeBinding.command` refuses
+        /// is refused before any connection opens, and the statement's timeout
+        /// wins over the source's.
+        let queryBound (ctx: DataSourceCallContext) (statement: BoundStatement) = async {
+            match readSettings ctx.Config.ConnectionScope with
+            | Error err -> return Error(BoundStatementError.Failed err)
+            | Ok settings ->
+                match SnowflakeBinding.command statement with
+                | Error refusal -> return Error refusal
+                | Ok command ->
+                    use command = command :> DbCommand
+
+                    if statement.Timeout.IsNone then
+                        applyTimeout settings command
+
+                    let! result =
+                        Errors.guard "Snowflake QueryBound" (fun () -> async {
+                            match! openConnection ctx settings with
+                            | Error err -> return Error err
+                            | Ok connection ->
+                                use connection = connection
+                                command.Connection <- connection
+                                return! readCsv command
+                        })
+
+                    return result |> Result.mapError BoundStatementError.Failed
+        }
+
+        let binds =
+            { new IBindsStatements with
+                member _.BindableKinds = SnowflakeBinding.bindableKinds
+                member _.QueryBound(ctx, statement) = queryBound ctx statement
+            }
 
         let readCatalogue
             (ctx: DataSourceCallContext)
@@ -361,10 +625,13 @@ module SnowflakeDataSource =
         interface IDataSource with
             member _.Kind = Kind
 
-            // Phase 1095 — a query against Snowflake has no location a delivery can
-            // watch, and it emits only the CSV it declares: nothing beyond the five
-            // members (what the capability probes answered before the record).
-            member _.Capabilities = ConnectorCapabilities.none
+            // A query against Snowflake has no location a delivery can watch,
+            // and it emits only the CSV it declares; it binds a statement's
+            // values.
+            member _.Capabilities = {
+                ConnectorCapabilities.none with
+                    Binds = Some binds
+            }
 
             member _.Connect(ctx) =
                 Errors.guard "Snowflake Connect" (fun () -> async {
@@ -419,15 +686,8 @@ module SnowflakeDataSource =
                             | Error err -> return Error err
                             | Ok connection ->
                                 use connection = connection
-                                let! ct = Async.CancellationToken
                                 use command = newCommand settings connection statement
-
-                                try
-                                    use! reader = command.ExecuteReaderAsync ct |> Async.AwaitTask
-                                    let! bytes = Csv.ofReader reader
-                                    return Ok bytes
-                                with ProviderException(ex: DbException) ->
-                                    return Error(SchemaMismatch $"Snowflake query failed: %s{ex.Message}")
+                                return! readCsv command
                 })
 
     /// Build the connector with an `ISecretStore`. Under
