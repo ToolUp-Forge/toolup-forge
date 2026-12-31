@@ -1608,7 +1608,7 @@ throughout, because it is a wire and prompt value, never a localised one.
 `renderFor` reads the metric's `DisplayFormat`, and for money its currency too. A metric whose
 `Dimensionality` is `currency`, whose `Unit` is an ISO 4217 code and whose format is a `C` format
 renders with that currency's symbol: `GBP` under `C0` is `£21,240`, `EUR` under `C2` is `€1,299.00`,
-`USD` under `C0` is `$7,729`. The grouping, the decimal separator and the negative form `(£21,240)`
+`USD` under `C0` is `$7,729`. The grouping, the decimal separator and the negative form `-£21,240`
 stay invariant; only the symbol is the currency's. Invariant culture's own currency symbol is the
 generic `¤`, which is what a `C` format rendered before the unit was read.
 
@@ -1627,6 +1627,12 @@ The numeric answer gate reads a quoted `£21,240` as 21240 and matches it agains
 at the precision the rendering states, so a `C0` money metric verifies exactly as an `N0` one does. A
 custom format such as `"£#,##0"` is no longer needed to show the symbol; `C0` / `C2` say the same and
 name the currency in the unit, where every door can read it.
+
+It reads a negative written in accounting form too. `(£21,240)`, `(21,240)`, `(£21,240.50)`, `(CHF 1,299)` and `(12%)`
+are each the negative of the figure inside, and match the Fact that renders `-£21,240` and so on. Brackets also set an
+aside ("a new high (12%)"), so where nothing in the turn bears the negative out, the gate tries the bare figure. The
+verdict records the reading that was admitted: `(£21,240)` and `-21240` for the negative, `12%` and `0.12` for the aside.
+It follows that a positive Fact quoted in brackets verifies, and the gate does not say whether the writer meant a loss.
 
 ### A view's figure renders as its metric's Facts do
 
