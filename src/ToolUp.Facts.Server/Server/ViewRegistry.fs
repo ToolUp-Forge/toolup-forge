@@ -1433,18 +1433,9 @@ module ViewRegistry =
         (request: FactSeriesQuery)
         (source: FactSeriesViewSource)
         : Result<string list, string> =
-        match views |> List.tryFind (fun v -> v.Definition.Id = source.ViewId) with
-        | None ->
-            Error(
-                sprintf
-                    "No view '%s' is registered; the registered views are %s."
-                    source.ViewId
-                    (quoted (views |> List.map _.Definition.Id))
-            )
-        | Some view ->
-            seriesShape view request
-            |> Result.bind (fun () -> seriesArguments view source.Arguments)
-            |> Result.map (fun _ -> view.Definition.Table :: view.Joins)
+        bindView views None (fun view -> seriesShape view request) source
+        |> Result.map _.Tables
+        |> Result.mapError seriesRefusal
 
     /// The reader the fact browse resolves view-sourced series through, over
     /// the registered views. It answers `IFactViewReads` too, and reads each

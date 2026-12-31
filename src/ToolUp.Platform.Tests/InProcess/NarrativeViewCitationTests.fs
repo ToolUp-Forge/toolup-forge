@@ -1503,11 +1503,6 @@ module private Weekly =
     let private project (columns: string list) =
         Project((ViewRegistry.seriesColumns @ columns) |> List.map (fun c -> c, c))
 
-    let private sixPlaces: Rounding = {
-        Scale = Slot.Lit 6
-        Mode = RoundingMode.HalfEven
-    }
-
     /// Revenue per order, the quotient of the two summed measures, beside
     /// revenue itself.
     let unitValue =
