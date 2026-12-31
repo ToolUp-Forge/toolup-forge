@@ -1058,3 +1058,49 @@ let formatEdge (e: ReferenceEdge) : string = sprintf "  %s → %s" e.From e.To
 
 let formatSourceFinding (f: SourceFinding) : string =
     sprintf "  %s:%d — %s" f.File f.Line f.Detail
+
+// ─── Typed RequestItems gate ──────────────────────────────────────────
+
+let private requestItemsRawAccessPattern =
+    Regex(@"\.Items(?:\.?\[|\.(?:TryGetValue|Add|TryAdd|Remove|ContainsKey)\b)", RegexOptions.Compiled)
+
+/// Line numbers (1-based) where non-comment F# source performs raw
+/// `HttpContext.Items` indexing or dictionary calls outside `RequestItems.fs`.
+let requestItemsRawAccessSites (source: string) : int list = [
+    let lines = source.Split([| "\r\n"; "\n" |], StringSplitOptions.None)
+
+    for i = 0 to lines.Length - 1 do
+        let line = lines[i]
+
+        if not (isCommentLine line) && requestItemsRawAccessPattern.IsMatch line then
+            yield i + 1
+]
+
+/// Every non-test SDK server `.fs` file the `RequestItems` rule scans,
+/// repo-relative. Excludes `RequestItems.fs` itself, Fable-shared
+/// `ToolUp.Platform.Core` (which does not reference `HttpContext`),
+/// `ToolUp.Platform.Build` (codemod/build tooling), and test projects.
+let requestItemsFiles () : string list =
+    let root = repoRoot ()
+
+    fsFilesUnder (Path.Combine(root, "src"))
+    |> List.map relative
+    |> List.filter (fun rel ->
+        not (rel.Contains ".Tests/" || rel.Contains "/Tests/")
+        && rel <> "src/ToolUp.Platform.Server/Server/RequestItems.fs"
+        && not (rel.StartsWith("src/ToolUp.Platform.Core/", StringComparison.Ordinal))
+        && not (rel.StartsWith("src/ToolUp.Platform.Build/", StringComparison.Ordinal)))
+
+/// Pure detector over `(repoRelativePath, source)` pairs: flags any raw
+/// `.Items[...]` / `.Items.Add` / `.Items.TryGetValue` / `.Items.Remove` /
+/// `.Items.ContainsKey` call outside `RequestItems.fs`. Empty is a pass.
+let requestItemsFindings (sources: (string * string) list) : string list = [
+    for file, source in sources do
+        if file <> "src/ToolUp.Platform.Server/Server/RequestItems.fs" then
+            for line in requestItemsRawAccessSites source do
+                yield
+                    sprintf
+                        "%s:%d — raw HttpContext.Items access; use a typed RequestItemKey<'T> with RequestItems.set / tryGet / remove instead."
+                        file
+                        line
+]

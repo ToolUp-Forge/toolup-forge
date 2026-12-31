@@ -444,16 +444,19 @@ module ConsentSigning =
 [<Literal>]
 let ModuleGrantConsentsItemsKey = "ToolUp.ModuleGrantConsents"
 
+/// Typed request-item key for the per-request counterparty consent verdicts.
+let ModuleGrantConsentsKey: RequestItemKey<Map<string, Result<unit, ConsentDenial>>> =
+    RequestItems.create<Map<string, Result<unit, ConsentDenial>>> ModuleGrantConsentsItemsKey
+
 /// The consent verdicts stamped for this request, module-keyed. Empty
 /// when nothing was stamped — which is the whole of a deployment with no
 /// counterparty policy, and which is safe because the dispatch guard then
-/// falls through to the Phase 551 refusal rather than to an admission.
+/// falls through to the grant-policy refusal rather than to an admission.
 let consentVerdictsFromItems
     (items: System.Collections.Generic.IDictionary<obj, obj>)
     : Map<string, Result<unit, ConsentDenial>> =
-    match items.TryGetValue(box ModuleGrantConsentsItemsKey) with
-    | true, (:? Map<string, Result<unit, ConsentDenial>> as verdicts) -> verdicts
-    | _ -> Map.empty
+    RequestItems.tryGetFrom items ModuleGrantConsentsKey
+    |> Option.defaultValue Map.empty
 
 /// Emit one audit row, detached and best-effort. The row starts on the
 /// caller's thread, so a synchronous log has recorded it before the

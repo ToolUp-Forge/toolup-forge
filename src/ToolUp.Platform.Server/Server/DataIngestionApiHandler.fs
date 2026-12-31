@@ -101,15 +101,11 @@ let dataIngestionApi (ctx: HttpContext) : IDataIngestionApi =
     let scopeOpt = AccessContext.configScope accessContext
 
     // The scope the middleware resolved and recorded for this
-    // request (the same read as `JobApiHandler`'s: `ScopeResolution.forRequest`
-    // compiles after this file). A queued refresh scheduled under it runs
+    // request. A queued refresh scheduled under it runs
     // under it, so the refresh's delivery reaches a delivery-completed hook
-    // under the scope the platform resolved. A type test, never a
-    // construction.
+    // under the scope the platform resolved.
     let requestScope =
-        match ctx.Items.TryGetValue "ToolUp.ResolvedScope" with
-        | true, (:? ResolvedScope as scope) -> Some scope
-        | _ -> None
+        ToolUp.Platform.Scope.StorageScopeResolver.ScopeResolution.tryForRequest ctx
 
     let ensureWriteAllowed () : Async<Result<unit, string>> =
         WriteGate.requireDescribed

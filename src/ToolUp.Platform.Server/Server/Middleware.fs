@@ -56,9 +56,7 @@ module SubjectRequestExtractor =
         |> Map.ofSeq
 
     let private claimFrom (ctx: HttpContext) : ShareTokenClaim option =
-        match ctx.Items.TryGetValue ShareTokenClaimItemsKey with
-        | true, (:? ShareTokenClaim as c) -> Some c
-        | _ -> None
+        RequestItems.tryGet ctx ShareTokenClaimKey
 
     /// Build a `SubjectResolutionRequest` from the current
     /// `HttpContext`. Uses `IAuthProvider.GetUser` (lenient — returns
@@ -413,9 +411,9 @@ let internal principalOf
     (publicationGrants: PublicationReaderGrant list)
     : AccessContext =
     let permissions =
-        match ctx.Items.TryGetValue ServiceAccountTokenHandler.ServiceAccountPrincipalItemsKey with
-        | true, (:? ServiceAccountPrincipal as account) -> ModulePermissions.Restricted account.Permissions
-        | _ -> permissions
+        match RequestItems.tryGet ctx ServiceAccountTokenHandler.ServiceAccountPrincipalKey with
+        | Some account -> ModulePermissions.Restricted account.Permissions
+        | None -> permissions
 
     {
         AccessContext.ofSubject permissions subject with
@@ -846,7 +844,7 @@ type ScopeResolutionMiddleware(next: RequestDelegate, config: ServerConfig) =
 
                                         let subjectGrants = TeamPermissions.grantsFor user.UserId.Value doc
 
-                                        ctx.Items[GrantPolicyGuard.ModuleGrantsItemsKey] <- box subjectGrants
+                                        RequestItems.set ctx GrantPolicyGuard.ModuleGrantsKey subjectGrants
 
                                         // Phase 552 — resolve the consent
                                         // verdict for each module the
@@ -926,7 +924,7 @@ type ScopeResolutionMiddleware(next: RequestDelegate, config: ServerConfig) =
                                                 verdicts <-
                                                     verdicts |> Map.add moduleName (resolved |> Result.map ignore)
 
-                                            ctx.Items[GrantConsentStore.ModuleGrantConsentsItemsKey] <- box verdicts
+                                            RequestItems.set ctx GrantConsentStore.ModuleGrantConsentsKey verdicts
                                     | _ -> ()
                                 with ex ->
                                     refusal.Value <-
@@ -1046,6 +1044,7 @@ type RequestIdMiddleware(next: RequestDelegate) =
     static let RequestIdHeader = "X-Request-Id"
     static let CorrelationIdHeader = "x-correlation-id"
     static let ContextItemKey = "ToolUp.RequestId"
+    static let requestIdKey = RequestItems.create<string> ContextItemKey
 
     static let isValidClientId (id: string) =
         id.Length >= 8
@@ -1079,7 +1078,7 @@ type RequestIdMiddleware(next: RequestDelegate) =
                     | Some id -> id
                     | None -> Guid.NewGuid().ToString("N")
 
-            ctx.Items[ContextItemKey] <- box requestId
+            RequestItems.set ctx requestIdKey requestId
 
             // The route's class, computed once from the one prefix table and
             // read by every later middleware instead of a list of its own.

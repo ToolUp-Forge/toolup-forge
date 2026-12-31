@@ -33,7 +33,7 @@ type IAuditLog =
 
 The `AuditLogHealthCheck` probe (sentinel write + read) surfaces store degradation on the health endpoint and in `HealthMonitorUI` regardless of policy.
 
-**Emission sites** (handler-layer, where the actor's `userId` is available via `ctx.Items["ToolUp.UserId"]`):
+**Emission sites** (handler-layer, where the actor's `userId` is available via `AccessContext.callerIdOf ctx.Items`):
 
 | Event | Emitted from |
 |---|---|

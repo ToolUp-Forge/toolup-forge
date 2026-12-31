@@ -109,6 +109,7 @@
         <Compile Include="..\ToolUp.Platform.Server\Server\Remoting\Stages\RequestContext.fs" />
         <Compile Include="..\ToolUp.Platform.Server\Server\Remoting\Stages\Correlate.fs" />
         <Compile Include="..\ToolUp.Platform.Server\Server\Remoting\Stages\Negotiate.fs" />
+        <Compile Include="..\ToolUp.Platform.Server\Server\RequestItems.fs" />
         <Compile Include="..\ToolUp.Platform.Server\Server\Remoting\Stages\BatchBackstop.fs" />
         <Compile Include="..\ToolUp.Platform.Server\Server\Remoting\Stages\Authorize.fs" />
         <Compile Include="..\ToolUp.Platform.Server\Server\Remoting\Stages\Validate.fs" />

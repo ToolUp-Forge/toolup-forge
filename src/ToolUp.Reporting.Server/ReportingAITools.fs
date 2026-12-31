@@ -127,6 +127,9 @@ module ItemsKeys =
     [<Literal>]
     let ActiveModule = "ToolUp.AI.ActiveModule"
 
+let private conversationIdKey = RequestItems.create<Guid> ItemsKeys.ConversationId
+let private activeModuleKey = RequestItems.create<string> ItemsKeys.ActiveModule
+
 // ─── Configuration ───────────────────────────────────────────────────
 
 /// When a render leaves the chat turn for a background job.
@@ -257,14 +260,10 @@ let private callerOf (ctx: HttpContext) : Caller =
     // without one is served under `AccessContext.unresolved` (anonymous,
     // granting nothing).
     let access =
-        match ctx.Items.TryGetValue AccessContext.ItemsKey with
-        | true, (:? AccessContext as access) -> access
-        | _ -> AccessContext.unresolved "ReportingAITools"
+        AccessContext.ofItems ctx.Items
+        |> Option.defaultWith (fun () -> AccessContext.unresolved "ReportingAITools")
 
-    let conversationId =
-        match ctx.Items.TryGetValue ItemsKeys.ConversationId with
-        | true, (:? Guid as id) -> Some id
-        | _ -> None
+    let conversationId = RequestItems.tryGet ctx conversationIdKey
 
     let resolvedUser = userId |> Option.defaultValue "anonymous"
 
@@ -768,9 +767,8 @@ let private resolveNarrative
                         Error $"No narrative '{idText}' is visible to this scope. Call list_narratives for valid ids."
         | None ->
             let activeModule =
-                match ctx.Items.TryGetValue ItemsKeys.ActiveModule with
-                | true, (:? string as m) when not (String.IsNullOrWhiteSpace m) -> Some m
-                | _ -> None
+                RequestItems.tryGet ctx activeModuleKey
+                |> Option.filter (String.IsNullOrWhiteSpace >> not)
 
             match activeModule with
             | None ->
