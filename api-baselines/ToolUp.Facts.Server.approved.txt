@@ -4125,6 +4125,7 @@ ToolUp.Facts.ViewRegistry.argument(ToolUp.Platform.Grounding.FactViewParameter, 
 ToolUp.Facts.ViewRegistry.argumentCell(ToolUp.Platform.Grounding.FactViewParameter, System.Text.Json.JsonElement) : Microsoft.FSharp.Core.FSharpResult`2[Fuaran.Core.Cell, System.String]
 ToolUp.Facts.ViewRegistry.bindings(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.RegisteredView]) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.MethodBinding]
 ToolUp.Facts.ViewRegistry.bucketCitation(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.RegisteredView], ToolUp.Facts.FactBrowseHandler+FactBrowseDeps, ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, ToolUp.Facts.FactSeriesQuery, Microsoft.FSharp.Collections.FSharpList`1[System.String], System.DateTime) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[System.String, System.String]]
+ToolUp.Facts.ViewRegistry.bucketCitations(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.RegisteredView], ToolUp.Facts.FactBrowseHandler+FactBrowseDeps, ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, ToolUp.Facts.FactSeriesQuery) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.ViewRegistry+BucketCitations, System.String]]
 ToolUp.Facts.ViewRegistry.card(ToolUp.Facts.RegisteredView) : Fuaran.MethodCards.Card
 ToolUp.Facts.ViewRegistry.check(ToolUp.Facts.DatasetModelRegistry, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Grounding.FactViewRegistration]) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.RegisteredView], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ViewRefusal]]
 ToolUp.Facts.ViewRegistry.checkView(ToolUp.Facts.RegisteredDatasetModel, ToolUp.Platform.Grounding.FactViewDefinition) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.RegisteredView, ToolUp.Facts.ViewRefusal]
@@ -4145,8 +4146,18 @@ ToolUp.Facts.ViewRegistry.summary(ToolUp.Facts.ViewResult) : System.String
 ToolUp.Facts.ViewRegistry.tablesRead(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.RegisteredView], ToolUp.Facts.FactSeriesQuery, ToolUp.Facts.FactSeriesViewSource) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String]
 ToolUp.Facts.ViewRegistry.withCitations(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.RegisteredView], ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.Facts.ViewRegistry.withSeries(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.RegisteredView], ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
+ToolUp.Facts.ViewRegistry+BucketCitations (class)
+ToolUp.Facts.ViewRegistry+BucketCitations..ctor(ToolUp.Facts.FactSeries, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ViewRegistry+BucketPointCitation])
+ToolUp.Facts.ViewRegistry+BucketCitations.Points : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ViewRegistry+BucketPointCitation] { get }
+ToolUp.Facts.ViewRegistry+BucketCitations.Series : ToolUp.Facts.FactSeries { get }
+ToolUp.Facts.ViewRegistry+BucketPointCitation (class)
+ToolUp.Facts.ViewRegistry+BucketPointCitation..ctor(ToolUp.Facts.FactSeriesPoint, Microsoft.FSharp.Core.FSharpResult`2[System.String, System.String])
+ToolUp.Facts.ViewRegistry+BucketPointCitation.Point : ToolUp.Facts.FactSeriesPoint { get }
+ToolUp.Facts.ViewRegistry+BucketPointCitation.Reference : Microsoft.FSharp.Core.FSharpResult`2[System.String, System.String] { get }
 ToolUp.Facts.ViewRegistry+IFactViewReads (interface)
 ToolUp.Facts.ViewRegistry+IFactViewReads.TablesRead(ToolUp.Facts.FactSeriesQuery, ToolUp.Facts.FactSeriesViewSource) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String]
+ToolUp.Facts.ViewRegistry+IViewBucketCitations (interface)
+ToolUp.Facts.ViewRegistry+IViewBucketCitations.Cite(ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, ToolUp.Facts.FactSeriesQuery) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.ViewRegistry+BucketCitations, System.String]]
 ToolUp.Facts.ViewResult (class)
 ToolUp.Facts.ViewResult..ctor(System.String, System.String, System.String, System.String, ToolUp.Facts.PipelineToolResult)
 ToolUp.Facts.ViewResult.ModelHash : System.String { get }

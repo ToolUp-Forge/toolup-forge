@@ -738,7 +738,34 @@ narrative's reader and admits the figure only when:
   period that differs;
 - no period it sums is withheld from the reader. A withheld day withholds the week.
 
-A metric whose registry declaration does not say it adds up is refused by the mint, in the words
+A report that cites a whole column of buckets asks for them in one call.
+`ViewRegistry.bucketCitations` takes the same reader and series request, with no subject and no
+bucket, and returns the series with a reference for each of its points or the reason a point has
+none:
+
+```fsharp skip=fragment
+let! column =
+    ViewRegistry.bucketCitations views deps scope "reporter" FactNarrativePublication weeklyQuery
+// Ok { Series = …; Points = [ { Point = …; Reference = Ok "view:…" }; { Point = …; Reference = Error "…" } ] }
+```
+
+- **The same references.** Each is the text `bucketCitation` returns for that subject and bucket,
+  and each refusal is the one it gives. A refused point refuses no other.
+- **Two view reads, whatever the number of subjects and buckets:** the series at its grain, and the
+  buckets' periods at the table's own grain, from the first bucket's start to the last one's end.
+  `bucketCitation` makes two for every call. The gate is asked, and writes its audit rows, for two
+  reads and not for two per point.
+- **A refusal of a read is answered once, for the column.** The second read holds every bucket's
+  periods together, so it can pass the server's ceiling on what a view's read holds
+  (`FactBrowseHandler.MaxViewInputCells`) where one bucket's would not. The call is then refused,
+  naming the ceiling, and does not go back to reading a bucket at a time: narrow the range or the
+  subject prefix. The cap on a view's result (`FactBrowseApi.MaxSliceCells`) is held to one bucket at
+  a time, so a long column is not refused for its length in days.
+- **Without a view list.** An app composed with `ViewRegistry.withCitations` holds the mint as the
+  service `ViewRegistry.IViewBucketCitations`, whose `Cite(scope, principal, surface, request)`
+  reads the views that call registered.
+
+A metric whose registry declaration does not say it adds up is refused by either mint, in the words
 the coarser-grain read uses. A reference at the table's own periods is unchanged. See
 `docs/migrations/1768-bucket-citation.md`.
 

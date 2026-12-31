@@ -26,6 +26,10 @@ module ToolUp.Platform.Tests.InProcess.NarrativeViewCitationTests
 //   6. **Composition**: `ViewRegistry.withCitations` registers the kind the
 //      gate is built with, composes nothing without a fact store or a view,
 //      and refuses a second kind.
+//   7. **A bucket of a coarser grain** is cited by a reference naming the
+//      periods it summed, one at a time (`ViewRegistry.bucketCitation`) or
+//      every point of a series from two view reads
+//      (`ViewRegistry.bucketCitations`), with the same references.
 
 open System
 open System.Text.Json
@@ -590,7 +594,7 @@ let servicesOf (vw: ViewWorld) (app: ServerApp) : IServiceCollection =
         .AddSingleton<IFactStore>(deps.Store)
         .AddSingleton<IHeldFactDisclosureGate>(deps.Gate)
         .AddSingleton<IFactTableRegistry>(deps.Tables)
-        .AddSingleton<IMetricRegistry>(Rf.registry)
+        .AddSingleton<IMetricRegistry>(Option.get deps.Registry)
         .AddSingleton<IFactViewSeriesReader>(ViewRegistry.seriesReader vw.Views)
     |> ignore
 
@@ -1383,6 +1387,7 @@ module private Weekly =
                 [
                     additive "revenue"
                     additive "orders"
+                    additive "visits"
                     {
                         additive "stock" with
                             RollUp = Some NonAdditive
@@ -1421,6 +1426,14 @@ module private Weekly =
         Requirement = FactTableRequirement.Optional
     }
 
+    /// Daily visits per site, which the joined view reads beside the orders.
+    let visits: FactTableDefinition = {
+        daily with
+            Id = "daily-visits"
+            Columns = [ FactTableDefinition.column "visits" FactTableValueShape.Scalar ]
+            ProducingOperation = "visit-load"
+    }
+
     /// Monday 5 October 2026, the first day of ISO week 41.
     let monday = DateTime(2026, 10, 5, 0, 0, 0, DateTimeKind.Utc)
 
@@ -1439,20 +1452,37 @@ module private Weekly =
 
     let dayOf (i: int) = monday.AddDays(float i)
 
-    let private rows: FactTableRow list = [
-        for i in 0 .. 7 * Weeks - 1 do
-            for site in [ "s1"; "s2" ] do
+    /// `sites` over `weeks` weeks, a day at a time, with s2's missing day,
+    /// and no number for the revenue of each site and day in `unloaded`.
+    let private rowsOver (sites: string list) (weeks: int) (unloaded: (string * int) list) : FactTableRow list = [
+        for i in 0 .. 7 * weeks - 1 do
+            for site in sites do
                 if not (site = "s2" && i = MissingDay) then
                     {
                         Subject = [ "north"; site ]
                         Period = KernelFixtures.period (dayOf i) (dayOf (i + 1)) None
                         Values =
                             Map.ofList [
-                                "revenue", KernelFixtures.scalar (revenueOn i site)
+                                "revenue",
+                                (if List.contains (site, i) unloaded then
+                                     Absent "not loaded"
+                                 else
+                                     KernelFixtures.scalar (revenueOn i site))
                                 "orders", KernelFixtures.scalar (ordersOn i site)
                                 "stock", KernelFixtures.scalar (decimal (500 - i))
                             ]
                     }
+    ]
+
+    /// Every site's visits on every day.
+    let private visitsOver (sites: string list) (weeks: int) : FactTableRow list = [
+        for i in 0 .. 7 * weeks - 1 do
+            for site in sites do
+                {
+                    Subject = [ "north"; site ]
+                    Period = KernelFixtures.period (dayOf i) (dayOf (i + 1)) None
+                    Values = Map.ofList [ "visits", KernelFixtures.scalar (decimal (20 + i)) ]
+                }
     ]
 
     let private viewOf (id: string) (columns: string list) (pipeline: Transform list) : FactViewDefinition = {
@@ -1489,13 +1519,36 @@ module private Weekly =
     /// The stock level, as a view: it does not add up over days.
     let stockLevel = viewOf "stock_level" [ "stock" ] [ project [ "stock" ] ]
 
-    let private composition: FactTableComposition = {
-        Tables = [
-            {
-                FactTableRegistration.Module = "shop"
-                Definition = daily
+    /// Revenue beside each row's place in its period by revenue. A window
+    /// reads other rows, so a result row is no one point's image and every
+    /// row of the read stands behind it.
+    let placed =
+        viewOf "placed" [ "revenue"; "place" ] [
+            project [ "revenue" ]
+            Window {
+                PartitionBy = [ FactBrowseSlice.FromColumn ]
+                OrderBy = [ "revenue", Desc ]
+                Fn = RowNumber
+                Of = "revenue"
+                As = "place"
             }
         ]
+
+    /// Revenue per visit, over the orders joined to the visits.
+    let conversion =
+        viewOf "conversion" [ "revenue"; "visits"; "per_visit" ] [
+            Join(Ref visits.Id, Dm.keys, JoinKind.Left)
+            project [ "revenue"; "visits" ]
+            Derive("per_visit", Quotient(Col "revenue", Col "visits", sixPlaces))
+        ]
+
+    let private composition: FactTableComposition = {
+        Tables =
+            [ daily; visits ]
+            |> List.map (fun table -> {
+                FactTableRegistration.Module = "shop"
+                Definition = table
+            })
         Metrics =
             registry.Metrics
             |> List.map (fun d -> {
@@ -1504,30 +1557,37 @@ module private Weekly =
             })
         Subjects = []
         Bindings = []
-        Descriptions = [
-            {
+        Descriptions =
+            [ daily, "What a site sold each day."; visits, "Who visited a site each day." ]
+            |> List.map (fun (table, description) -> {
                 Module = "shop"
                 Description = {
-                    TableId = daily.Id
-                    Description = "What a site sold each day."
+                    TableId = table.Id
+                    Description = description
                     Columns =
-                        FactTableDefinition.metrics daily
+                        FactTableDefinition.metrics table
                         |> List.map (fun m -> m, sprintf "The %s of a site on a day." m)
                 }
-            }
-        ]
+            })
         DatasetModels = [
             {
                 Module = "shop"
                 Model = {
-                    Tables = [ daily.Id ]
-                    Relations = []
+                    Tables = [ daily.Id; visits.Id ]
+                    Relations = [
+                        {
+                            Name = "orders-visits"
+                            Left = daily.Id
+                            Right = visits.Id
+                            On = Dm.keys
+                        }
+                    ]
                     Measures = []
                 }
             }
         ]
         Views =
-            [ unitValue; stockLevel ]
+            [ unitValue; stockLevel; placed; conversion ]
             |> List.map (fun v -> {
                 FactViewRegistration.Module = "shop"
                 View = v
@@ -1544,9 +1604,11 @@ module private Weekly =
         | Ok v -> v
         | Error e -> failtestf "%s: %A" label e
 
-    /// The world: the daily table written, the views registered, a gate that
-    /// withholds what a test tells it to, and the narrative gate's issuer.
-    let world () : ViewWorld =
+    /// The world of `sites` over `weeks` weeks, with no number for the revenue
+    /// of each site and day in `unloaded`: both tables written, the views
+    /// registered, a gate that withholds what a test tells it to, and the
+    /// narrative gate's issuer.
+    let worldOver (sites: string list) (weeks: int) (unloaded: (string * int) list) : ViewWorld =
         let storage = InMemoryBlobStorage()
         let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
         let ticks = ref 0
@@ -1585,9 +1647,10 @@ module private Weekly =
                 }
         }
 
-        let opened = ok "open" (writer.OpenRun(w.Scope, daily.Id))
-        ok "write" (writer.WriteRows(w.Scope, opened.RunId, rows)) |> ignore
-        ok "commit" (writer.Commit(w.Scope, opened.RunId)) |> ignore
+        for table, rows in [ daily, rowsOver sites weeks unloaded; visits, visitsOver sites weeks ] do
+            let opened = ok "open" (writer.OpenRun(w.Scope, table.Id))
+            ok "write" (writer.WriteRows(w.Scope, opened.RunId, rows)) |> ignore
+            ok "commit" (writer.Commit(w.Scope, opened.RunId)) |> ignore
 
         let lineage = LineageStore.EventStoreLineageStore(events) :> ILineageStore
 
@@ -1606,6 +1669,9 @@ module private Weekly =
             Issuer = GroundingCertificate.createIssuer graph store inner events (Some signer)
             Secrets = secrets
         }
+
+    /// The world of two sites over `Weeks` weeks.
+    let world () : ViewWorld = worldOver [ "s1"; "s2" ] Weeks []
 
     /// `view`'s column `metric` over the weeks written, at `grain`.
     let query (view: string) (metric: string) (grain: string option) : FactSeriesQuery = {
@@ -1652,6 +1718,48 @@ module private Weekly =
         match mint vw q site week with
         | Ok reference -> reference
         | Error reason -> failtestf "the bucket must be citable: %s" reason
+
+    /// What the column mint answers for `q`.
+    let column (vw: ViewWorld) (q: FactSeriesQuery) : Result<ViewRegistry.BucketCitations, string> =
+        ViewRegistry.bucketCitations vw.Views vw.World.Deps vw.World.Scope "reader" FactNarrativePublication q
+        |> Async.RunSynchronously
+
+    let cited (vw: ViewWorld) (q: FactSeriesQuery) : ViewRegistry.BucketCitations =
+        match column vw q with
+        | Ok cited -> cited
+        | Error reason -> failtestf "the column must be citable: %s" reason
+
+    /// Each point of `cited` with its reference or refusal, held to what the
+    /// one-bucket mint answers for its subject and bucket.
+    let agreesWithEach (vw: ViewWorld) (q: FactSeriesQuery) (cited: ViewRegistry.BucketCitations) =
+        for point in cited.Points do
+            Expect.equal
+                point.Reference
+                (ViewRegistry.bucketCitation
+                    vw.Views
+                    vw.World.Deps
+                    vw.World.Scope
+                    "reader"
+                    FactNarrativePublication
+                    q
+                    point.Point.SubjectPath
+                    point.Point.PeriodFrom
+                 |> Async.RunSynchronously)
+                (sprintf "%s from %O" point.Point.Subject point.Point.PeriodFrom)
+
+    /// `answer`, and how many times it asked the disclosure gate: once for
+    /// each table a view read reads, which is one but for `conversion`.
+    let counted (vw: ViewWorld) (answer: unit -> 'T) : 'T * int =
+        let before = vw.World.Gate.Surfaces.Length
+        let answered = answer ()
+        answered, vw.World.Gate.Surfaces.Length - before
+
+    /// `q` over the weeks from day `from` to day `until`.
+    let over (from: int) (until: int) (q: FactSeriesQuery) : FactSeriesQuery = {
+        q with
+            PeriodFrom = dayOf from
+            PeriodTo = dayOf until
+    }
 
     /// The id of `site`'s `metric` fact on day `i`, read at the table's grain.
     let factOf (vw: ViewWorld) (metric: string) (site: string) (i: int) : string =
@@ -1883,9 +1991,281 @@ let private bucketTests =
         }
     ]
 
+// ─── Every bucket of a column ───────────────────────────────────────
+//
+// `ViewRegistry.bucketCitations` cites every point of a coarser-grain series
+// from one read of the series and one of its periods, where
+// `ViewRegistry.bucketCitation` makes both for each bucket. Each reference and
+// each refusal is that call's own, so it is the oracle here.
+
+let private columnTests =
+    testList "every bucket of a column, from one pair of reads" [
+
+        test "every subject and week is cited as the one-bucket mint cites it, and the gate admits each" {
+            let vw = Weekly.worldOver [ "s1"; "s2"; "s3" ] 3 []
+
+            for metric in [ "revenue"; "unit_value" ] do
+                let q = Weekly.query "unit_value" metric Weekly.weeks |> Weekly.over 0 21
+                let cited = Weekly.cited vw q
+
+                Expect.hasLength cited.Points 9 "three sites over three weeks"
+                Expect.equal (cited.Points |> List.map _.Point) cited.Series.Points "each point of the series, in order"
+                Expect.isTrue (cited.Points |> List.forall _.Reference.IsOk) "a reference for every point"
+                Weekly.agreesWithEach vw q cited
+
+                Expect.equal
+                    (cited.Series.Points
+                     |> List.map (fun p -> p.Subject, p.PeriodFrom, p.Value, p.Rendering))
+                    ((Weekly.series vw q).Points
+                     |> List.map (fun p -> p.Subject, p.PeriodFrom, p.Value, p.Rendering))
+                    "the series the page draws"
+
+                for point in cited.Points do
+                    let reference = point.Reference |> Result.toOption
+
+                    match check vw (Weekly.gate vw) (stating (Option.get point.Point.Rendering) reference) with
+                    | Grounded _ -> ()
+                    | other -> failtestf "%s must be admitted, got %A" (Option.get reference) other
+        }
+
+        test "a column costs two reads, whatever its subjects and weeks" {
+            let sites n = [ for i in 1..n -> sprintf "s%d" i ]
+
+            for n, weeks in [ 3, 3; 6, 3; 3, 6 ] do
+                let vw = Weekly.worldOver (sites n) weeks []
+
+                let q =
+                    Weekly.query "unit_value" "revenue" Weekly.weeks |> Weekly.over 0 (7 * weeks)
+
+                let cited, reads = Weekly.counted vw (fun () -> Weekly.cited vw q)
+
+                Expect.hasLength cited.Points (n * weeks) "every point"
+                Expect.isTrue (cited.Points |> List.forall _.Reference.IsOk) "each cited"
+                Expect.equal reads 2 (sprintf "two reads for %d sites over %d weeks" n weeks)
+
+                let (), each = Weekly.counted vw (fun () -> Weekly.agreesWithEach vw q cited)
+                Expect.equal each (2 * n * weeks) "the one-bucket mint makes two for each"
+        }
+
+        test "a withheld bucket and one with no number are refused in their places, and the good one is cited" {
+            // The range opens on the first week's Wednesday, and the reader may
+            // not see its Monday: the series holds nothing withheld, and the
+            // week the reference would name does.
+            let vw = Weekly.worldOver [ "s1"; "s2" ] 3 [ "s1", 9 ]
+            vw.World.Gate.Deny [ Weekly.factOf vw "revenue" "s1" 0 ]
+
+            let q = {
+                (Weekly.query "unit_value" "revenue" Weekly.weeks |> Weekly.over 2 21) with
+                    SubjectPrefix = [ "north"; "s1" ]
+            }
+
+            let cited, reads = Weekly.counted vw (fun () -> Weekly.cited vw q)
+
+            match cited.Points |> List.map _.Reference with
+            | [ Error withheld; Error numberless; Ok _ ] ->
+                Expect.stringContains withheld "withheld under 'trade-figures'" "the withheld day's policy"
+                Expect.stringContains numberless "holds no number" "the week with a day not loaded"
+            | other -> failtestf "two reasons and one reference, got %A" other
+
+            Expect.equal reads 2 "from two reads"
+            Weekly.agreesWithEach vw q cited
+        }
+
+        test "a withheld period the series reads withholds every point, as the one-bucket mint answers" {
+            let vw = Weekly.world ()
+            let q = Weekly.query "unit_value" "revenue" Weekly.weeks
+            vw.World.Gate.Deny [ Weekly.factOf vw "revenue" "s1" 9 ]
+            let cited, reads = Weekly.counted vw (fun () -> Weekly.cited vw q)
+
+            Expect.hasLength cited.Points 4 "every point drawn"
+            Expect.isTrue (cited.Points |> List.forall _.Reference.IsError) "and none cited"
+            Expect.equal reads 1 "with none left to cite, the periods are not read"
+            Weekly.agreesWithEach vw q cited
+        }
+
+        test "a range that starts and ends inside a week names each week's periods whole" {
+            let vw = Weekly.worldOver [ "s1"; "s2" ] 3 []
+            let q = Weekly.query "unit_value" "revenue" Weekly.weeks |> Weekly.over 2 17
+            let cited, reads = Weekly.counted vw (fun () -> Weekly.cited vw q)
+
+            Expect.hasLength cited.Points 6 "three weeks of two sites"
+            Expect.equal reads 2 "from two reads"
+            Weekly.agreesWithEach vw q cited
+
+            let referenceOf (site: string) (week: int) =
+                cited.Points
+                |> List.find (fun p ->
+                    List.last p.Point.SubjectPath = site
+                    && p.Point.PeriodFrom = Weekly.dayOf (7 * week))
+                |> _.Reference
+
+            Expect.equal
+                (referenceOf "s2" 0)
+                (Ok
+                    "view:unit_value@1.0.0/revenue//2026-10-07/2026-10-22/north%3Es2/2026-10-05/2026-10-12/@isoWeek/2026-10-05..2026-10-06,2026-10-06..2026-10-07,2026-10-07..2026-10-08,2026-10-09..2026-10-10,2026-10-10..2026-10-11,2026-10-11..2026-10-12")
+                "from the first week's Monday, before the range, without the day that wrote nothing"
+
+            Expect.isTrue
+                (referenceOf "s1" 2 |> Result.exists _.EndsWith(",2026-10-25..2026-10-26"))
+                "to the last week's Sunday, after it"
+        }
+
+        test "a view that combines rows names every period of the week, as the one-bucket mint does" {
+            let vw = Weekly.world ()
+            let q = Weekly.query "placed" "place" Weekly.weeks
+            let cited, reads = Weekly.counted vw (fun () -> Weekly.cited vw q)
+            Expect.isTrue (cited.Points |> List.forall _.Reference.IsOk) "each cited"
+            Expect.equal reads 2 "from two reads"
+            Weekly.agreesWithEach vw q cited
+
+            let missing = ViewCitation.instant (Weekly.dayOf Weekly.MissingDay) + ".."
+
+            let s2 =
+                cited.Points
+                |> List.find (fun p -> List.last p.Point.SubjectPath = "s2" && p.Point.PeriodFrom = Weekly.monday)
+
+            Expect.isTrue
+                (s2.Reference |> Result.exists _.Contains(missing))
+                "the day s2 wrote nothing, which another site's row holds"
+
+            for point in cited.Points do
+                match point.Reference with
+                | Error reason -> failtestf "refused: %s" reason
+                | Ok reference ->
+                    match Weekly.recheck vw reference with
+                    | ViewCitationHolds record -> Expect.isFalse record.PointLocal "every fact the read holds"
+                    | other -> failtestf "%s must hold, got %A" reference other
+        }
+
+        test "a view that joins a table is read twice, both tables each time" {
+            let vw = Weekly.worldOver [ "s1"; "s2" ] 3 []
+            let q = Weekly.query "conversion" "per_visit" Weekly.weeks |> Weekly.over 0 21
+            let cited, asks = Weekly.counted vw (fun () -> Weekly.cited vw q)
+            Expect.hasLength cited.Points 6 "every point"
+            Expect.isTrue (cited.Points |> List.forall _.Reference.IsOk) "each cited"
+            Expect.equal asks 4 "two reads of two tables"
+            Weekly.agreesWithEach vw q cited
+        }
+
+        test "a calendar month is cited as a week is" {
+            let vw = Weekly.worldOver [ "s1"; "s2" ] 9 []
+
+            let q = {
+                Weekly.query "unit_value" "revenue" (Some FactPeriodGrain.CalendarMonth) with
+                    PeriodTo = DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc)
+            }
+
+            let cited, reads = Weekly.counted vw (fun () -> Weekly.cited vw q)
+            Expect.hasLength cited.Points 4 "October and November of two sites"
+            Expect.isTrue (cited.Points |> List.forall _.Reference.IsOk) "each cited"
+            Expect.equal reads 2 "from two reads"
+            Weekly.agreesWithEach vw q cited
+        }
+
+        test "what refuses the whole read is answered once, in the one-bucket mint's words" {
+            let vw = Weekly.world ()
+            let revenue = Weekly.query "unit_value" "revenue" Weekly.weeks
+
+            let refusals = [
+                "a metric that does not add up",
+                Weekly.query "stock_level" "stock" Weekly.weeks,
+                "does not say it adds up"
+                "the table's own grain", Weekly.query "unit_value" "revenue" None, "ViewRegistry.citationOf"
+                "a grain with no buckets",
+                {
+                    revenue with
+                        Grain = Some "fortnight"
+                },
+                "sums no buckets"
+                "no view", { revenue with View = None }, "not a view"
+                "an undeclared view", Weekly.query "nowhere" "revenue" Weekly.weeks, "no view 'nowhere' is declared"
+                "a series over its cap", { revenue with MaxPoints = 3 }, "over the cap of 3"
+            ]
+
+            for name, q, words in refusals do
+                match Weekly.column vw q, Weekly.mint vw q "s1" 0 with
+                | Error column, Error each ->
+                    Expect.equal column each (name + ": the same words")
+                    Expect.stringContains column words name
+                | column, each -> failtestf "%s must be refused, got %A and %A" name column each
+        }
+
+        test "a second read over the ceiling is refused once, and never made a bucket at a time" {
+            let vw = Weekly.worldOver [ "s1"; "s2" ] 3 []
+            let q = Weekly.query "unit_value" "revenue" Weekly.weeks |> Weekly.over 2 17
+
+            let deps = {
+                vw.World.Deps with
+                    Gate = FactBrowseHandler.atSurface FactNarrativePublication vw.World.Deps.Gate
+            }
+
+            // The series sums 29 days; the weeks they fall in hold 41.
+            let within ceiling =
+                ViewRegistry.bucketCitationsWith
+                    vw.Views
+                    (FactBrowseHandler.viewInputsWithin ceiling deps vw.World.Scope "reader")
+                    (vw.World.Deps.Clock())
+                    q
+                |> Async.RunSynchronously
+
+            match Weekly.counted vw (fun () -> within 40) with
+            | Ok _, _ -> failtest "the second read holds more than the ceiling"
+            | Error reason, reads ->
+                Expect.stringContains reason "would hold 41 cells" "what it would hold"
+                Expect.stringContains reason "ceiling of 40" "the ceiling"
+                Expect.equal reads 1 "only the series reached the gate"
+
+            // Two reads stamp a point at two instants, so the references are compared.
+            let references =
+                Result.map (fun (cited: ViewRegistry.BucketCitations) -> cited.Points |> List.map _.Reference)
+
+            Expect.equal (references (within 41)) (references (Weekly.column vw q)) "inside it, the column"
+        }
+
+        test "a column whose periods together pass the result cap is cited, each week being inside it" {
+            // 5,320 days of five drawn columns are 26,600 cells, over the cap one
+            // walk's result is held to; a week of them is 1,400.
+            let sites = [ for i in 1..40 -> sprintf "s%02d" i ]
+            let vw = Weekly.worldOver sites 19 []
+            let q = Weekly.query "unit_value" "revenue" Weekly.weeks |> Weekly.over 0 133
+
+            match
+                FactBrowseHandler.querySeries vw.World.Deps vw.World.Scope "reader" { q with Grain = None }
+                |> Async.RunSynchronously
+            with
+            | Ok _ -> failtest "the days alone must pass the cap for this test to say anything"
+            | Error reason -> Expect.stringContains reason (string FactBrowseApi.MaxSliceCells) "over the result cap"
+
+            let cited, reads = Weekly.counted vw (fun () -> Weekly.cited vw q)
+            Expect.hasLength cited.Points 760 "every point"
+            Expect.isTrue (cited.Points |> List.forall _.Reference.IsOk) "each cited"
+            Expect.equal reads 2 "from two reads"
+        }
+
+        test "a composed app cites a column with no view list of the caller's" {
+            let vw = Weekly.world ()
+            let q = Weekly.query "unit_value" "revenue" Weekly.weeks
+
+            use provider =
+                (servicesOf vw (ViewRegistry.withCitations vw.Views (enabledApp ()))).BuildServiceProvider()
+
+            let mint = provider.GetRequiredService<ViewRegistry.IViewBucketCitations>()
+
+            match
+                mint.Cite(vw.World.Scope, "reader", FactNarrativePublication, q)
+                |> Async.RunSynchronously
+            with
+            | Error reason -> failtestf "the composed mint refused: %s" reason
+            | Ok cited ->
+                Expect.hasLength cited.Points 4 "every point"
+                Weekly.agreesWithEach vw q cited
+        }
+    ]
+
 let tests =
     testList "A grounded narrative cites a figure read through a declared view" [
         bucketTests
+        columnTests
         blockTests
         doorTests
         contractTests

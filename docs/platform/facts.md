@@ -1174,7 +1174,9 @@ it was read at (`FactSeries.Grain`).
   for: a day with no row is left out, so a reader can see it is absent. A metric that does not add
   up, a bucket holding a withheld day and a point at the table's own periods are refused by name.
   The grounding gate reads both again and refuses a reference whose periods differ, naming each
-  one (see `grounded-narratives.md`). A table series' bucket stays uncited: cite its days by id. See
+  one (see `grounded-narratives.md`). `ViewRegistry.bucketCitations` cites every point of the series
+  at once, from two view reads in all, and an app composed with `ViewRegistry.withCitations` holds it
+  as the service `ViewRegistry.IViewBucketCitations`. A table series' bucket stays uncited: cite its days by id. See
   `docs/migrations/1768-bucket-citation.md`.
 - **Server only.** `FactBrowseSlice.coversSeries` is false and `FactBrowseSlice.series` refuses a
   coarser grain, as `ViewRegistry.series` does; what the server holds for one table's read is
