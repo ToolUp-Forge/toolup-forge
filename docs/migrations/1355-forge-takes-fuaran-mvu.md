@@ -142,7 +142,7 @@ composer's. An app with no shell mounts a component directly: `Live.elements "el
 | forge's `ModelStore` and store bindings | `Fuaran.MVU.React.ModelStore` and `ModelStore.useSelector` |
 | `ToolUp.Elmish.HMR` | nothing to write: every mount carries a hot-reload key |
 | `ErrorContext.ofUpstreamShape`, `ErrorPhase.Termination` | read `ctx.Message` / `ctx.Exception` in your reporter; nothing reports termination |
-| the `TOOLUP_REGEN_ELMISH_PROOF_CORPUS` switch, the `elmish-proof-corpus` regeneration stem | none: the runtime's evidence ships with `Fuaran.MVU` |
+| the `elmish-proof-corpus` regeneration stem and the switch of its own that it had | none: the runtime's evidence ships with `Fuaran.MVU` |
 
 ## Verification
 

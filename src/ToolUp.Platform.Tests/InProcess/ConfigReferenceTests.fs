@@ -17,8 +17,8 @@ open ToolUp.Platform.ConfigKeys
 //      Phase 697, `docs/reference/toolup.config.schema.json` beside it —
 //      is exactly what the generator produces from `ConfigKeys.all`, so
 //      both are regenerable and never hand-maintained. Set
-//      `TOOLUP_REGEN_CONFIG_REFERENCE=1` to rewrite them instead of
-//      comparing (mirrors the `TOOLUP_APPROVE_API` idiom). One flag
+//      `TOOLUP_APPROVE=config-reference` to rewrite them instead of
+//      comparing (mirrors the API baselines' idiom). One flag
 //      covers both projections: they read one registry, so a regen that
 //      refreshed only one would leave the other lying.
 //   2. Every `TOOLUP_*` string literal in shipped (non-test) source

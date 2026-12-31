@@ -1052,6 +1052,43 @@ let viewSourceFindings (exceptions: ViewSourceException list) (sources: (string 
         | Some _ -> ()
 ]
 
+// ─── Retired approval switches ────────────────────────────────────────
+
+/// A place a retired switch spelling may still stand: a whole file, or only
+/// its lines that begin with `LinePrefix`.
+type RetiredSwitchAllowance = {
+    File: string
+    LinePrefix: string option
+    Reason: string
+}
+
+/// Every retired switch spelling in `sources` (repo-relative file, lines)
+/// that no allowance covers, naming the spelling that replaces it. The
+/// switches are `Approve.retired`.
+let retiredSwitchFindings
+    (allowed: RetiredSwitchAllowance list)
+    (sources: (string * string seq) seq)
+    : SourceFinding list =
+    [
+        for file, lines in sources do
+            let allowances = allowed |> List.filter (fun a -> a.File = file)
+
+            if not (allowances |> List.exists (fun a -> a.LinePrefix.IsNone)) then
+                for index, line in Seq.indexed lines do
+                    let lineAllowed =
+                        allowances
+                        |> List.exists (fun a -> a.LinePrefix |> Option.exists line.StartsWith)
+
+                    if not lineAllowed then
+                        for name, stem in Approve.retired do
+                            if line.Contains(name, StringComparison.Ordinal) then
+                                yield {
+                                    File = file
+                                    Line = index + 1
+                                    Detail = sprintf "%s is retired: write %s=%s" name Approve.Variable stem
+                                }
+    ]
+
 // ─── Formatting ───────────────────────────────────────────────────────
 
 let formatEdge (e: ReferenceEdge) : string = sprintf "  %s → %s" e.From e.To

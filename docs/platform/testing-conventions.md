@@ -1338,7 +1338,7 @@ dotnet run --project Build.fsproj -- GenerateConfigReference
 
 (`pwsh dev-scripts/generate-config-reference.ps1` is the same target under a shorter name.) It
 builds the Platform pack and runs its `ConfigReference` test list with
-`TOOLUP_REGEN_CONFIG_REFERENCE=1`, which flips those four arms from *comparing* to *writing*. Without
+`TOOLUP_APPROVE=config-reference`, which flips those four arms from *comparing* to *writing*. Without
 the variable they compare, and `VerifyAll` is red whenever a committed artefact disagrees with the
 registry — so **a registry edit and its regenerated artefacts land in the same commit**, or the gate
 says so.

@@ -185,6 +185,7 @@
         "release-notes/**"
       ],
       "units": [
+        "Platform/ToolUp.Platform.Tests.InProcess.ArchitectureFitnessTests.tests",
         "Platform/ToolUp.Platform.Tests.InProcess.AuditEventRegistryTests.tests",
         "Platform/ToolUp.Platform.Tests.InProcess.ConfigReferenceTests.tests",
         "Platform/ToolUp.Platform.Tests.InProcess.CrossRuntimeFederationConformanceTests.tests",

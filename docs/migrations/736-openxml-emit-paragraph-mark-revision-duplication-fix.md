@@ -53,7 +53,7 @@ The invariant is now stated on the type itself, on `ParagraphModel.RawProperties
 
 ### The goldens that moved, and why each move is legitimate
 
-Regenerated under `TOOLUP_APPROVE_OPENXML_GOLDENS` and re-verified without it. Nothing else in the corpus moved — the other five fixtures' nine goldens are byte-identical.
+Regenerated under the goldens' own approval switch (spelled `TOOLUP_APPROVE=openxml-goldens` now) and re-verified without it. Nothing else in the corpus moved — the other five fixtures' nine goldens are byte-identical.
 
 | Golden | Move |
 |---|---|

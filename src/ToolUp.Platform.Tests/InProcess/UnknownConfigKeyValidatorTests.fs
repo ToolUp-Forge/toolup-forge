@@ -127,10 +127,10 @@ let tests =
                 Names.externalComputeHttpPrefix + "BASE_URL"
                 // Tooling: read by the build / test run / analyzer, never
                 // by a running server. A developer box carries these.
-                Names.approveApi
+                "TOOLUP_APPROVE_API"
                 Names.emitSbom
                 Names.testArgs
-                Names.regenConfigReference
+                "TOOLUP_REGEN_CONFIG_REFERENCE"
                 // Not a config key at all.
                 "PATH"
                 "HOME"

@@ -42,7 +42,7 @@ open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 
 // Regeneration runs once at module load, before any assertion reads the
-// corpus — so `TOOLUP_EMIT_WIRE_FIXTURES=1` rewrites the committed files
+// corpus — so `TOOLUP_APPROVE=wire-fixtures` rewrites the committed files
 // and the same run then certifies against what it just wrote, whatever
 // order Expecto executes the cases in.
 do
@@ -501,14 +501,14 @@ let private forwardCouplingTests =
                 Expect.equal
                     (readCommitted v.File)
                     v.Document
-                    $"the emitter and the committed fixture '{v.File}' have drifted apart. A shape change lands with its regenerated corpus in the SAME commit: set TOOLUP_EMIT_WIRE_FIXTURES=1 and re-run this pack, then commit the regenerated corpus IN THE SPECIFICATION HOME alongside the source change — it is a separate repository, so that is a second commit and a second push, not a file this one tracks."
+                    $"the emitter and the committed fixture '{v.File}' have drifted apart. A shape change lands with its regenerated corpus in the SAME commit: set TOOLUP_APPROVE=wire-fixtures and re-run this pack, then commit the regenerated corpus IN THE SPECIFICATION HOME alongside the source change — it is a separate repository, so that is a second commit and a second push, not a file this one tracks."
         }
 
         test "re-rendering the manifest reproduces the committed manifest" {
             Expect.equal
                 (readCommitted "manifest.json")
                 (renderManifest (vectors ()))
-                "the manifest is generated from the same vector list the fixtures are; regenerate with TOOLUP_EMIT_WIRE_FIXTURES=1"
+                "the manifest is generated from the same vector list the fixtures are; regenerate with TOOLUP_APPROVE=wire-fixtures"
         }
     ]
 

@@ -1140,7 +1140,7 @@ let tests =
                         |> Option.defaultValue (min expectedLines.Length committedLines.Length)
 
                     failtestf
-                        "src/ToolUp.Platform.Core/Shared/Remoting/Json/PlatformJsonDecoders.fs is not what the generator emits (first difference at line %d; %d committed lines vs %d expected). An argument type moved, an API record was added, or the emitter changed. Regenerate and commit the file with your change:\n  $env:TOOLUP_REGEN_PLATFORM_JSON_DECODERS = \"1\"\n  dotnet run --project src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj -- --filter-test-case \"841.C\"\n  $env:TOOLUP_REGEN_PLATFORM_JSON_DECODERS = $null\nthen rebuild ToolUp.Platform.Core and re-run this pack WITHOUT the variable."
+                        "src/ToolUp.Platform.Core/Shared/Remoting/Json/PlatformJsonDecoders.fs is not what the generator emits (first difference at line %d; %d committed lines vs %d expected). An argument type moved, an API record was added, or the emitter changed. Regenerate and commit the file with your change:\n  pwsh ./dev-scripts/regen.ps1 platform-json-decoders\nthen rebuild ToolUp.Platform.Core and re-run this pack WITHOUT the variable."
                         (firstDiff + 1)
                         committedLines.Length
                         expectedLines.Length

@@ -1227,9 +1227,11 @@ module Names =
     let remotingAnalyzerAudit = "TOOLUP_REMOTING_ANALYZER_AUDIT"
 
     [<Literal>]
+    [<System.Obsolete("Use TOOLUP_APPROVE=api instead: a test run refuses this switch. Removed in a future major.")>]
     let approveApi = "TOOLUP_APPROVE_API"
 
     [<Literal>]
+    [<System.Obsolete("Use TOOLUP_APPROVE=config-reference instead: a test run refuses this switch. Removed in a future major.")>]
     let regenConfigReference = "TOOLUP_REGEN_CONFIG_REFERENCE"
 
     // The Core-Web-Vitals budget gate's three inputs. Build-time
@@ -3460,18 +3462,18 @@ let keys: ConfigKey list = [
         Seal = SealPosture.Unsealed "read by build, test and analyzer tooling, never by a running server"
     }
     {
-        EnvVar = Names.approveApi
+        EnvVar = "TOOLUP_APPROVE_API"
         Description =
-            "Test-time, retired: the old spelling of TOOLUP_APPROVE=api, read until 0.43.0. Rewrites the public-API approval baselines it names instead of comparing against them. Never set on a running deployment."
+            "Test-time, retired: set, it is refused, and the public-API approval tests fail naming TOOLUP_APPROVE=api, the spelling that replaces it. Never set on a running deployment."
         Kind = ConfigKeyKind.BoolKey(Direction.Protective, Some false)
         IsSecret = false
         Category = ToolingCategory
         Seal = SealPosture.Unsealed "read by build, test and analyzer tooling, never by a running server"
     }
     {
-        EnvVar = Names.regenConfigReference
+        EnvVar = "TOOLUP_REGEN_CONFIG_REFERENCE"
         Description =
-            "Test-time, retired: the old spelling of TOOLUP_APPROVE=config-reference, read until 0.43.0. Rewrites the generated configuration reference instead of comparing against the committed copy. Never set on a running deployment."
+            "Test-time, retired: set, it is refused, and the configuration-reference tests fail naming TOOLUP_APPROVE=config-reference, the spelling that replaces it. Never set on a running deployment."
         Kind = ConfigKeyKind.BoolKey(Direction.Permissive, Some false)
         IsSecret = false
         Category = ToolingCategory
@@ -4278,10 +4280,7 @@ module ReferenceDoc =
 
         sb
             .AppendLine(
-                "<!-- GENERATED FILE — do not edit by hand. Regenerate with `dev-scripts/generate-config-reference.ps1`"
-            )
-            .AppendLine(
-                "     (or `TOOLUP_REGEN_CONFIG_REFERENCE=1 dotnet run --project src/ToolUp.Platform.Tests`). The source"
+                "<!-- GENERATED FILE — do not edit by hand. Regenerate with `pwsh ./dev-scripts/regen.ps1 config-reference`. The source"
             )
             .AppendLine(
                 "     of truth is `ConfigKeys.all` in src/ToolUp.Platform.Core/Shared/Types/ConfigKeyDescriptor.fs. -->"
