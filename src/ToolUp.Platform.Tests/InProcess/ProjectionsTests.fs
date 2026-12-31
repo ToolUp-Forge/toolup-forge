@@ -72,10 +72,11 @@ let private testTree (root: string) =
         |> List.ofSeq)
     |> List.distinct
 
-/// The switches a test site may read only through `Approve`: any
-/// `TOOLUP_APPROVE*`, `TOOLUP_REGEN_*` or `TOOLUP_EMIT_*` name. `TOOLUP_EMIT_SBOM`
-/// is not a projection switch: it is the Publish target's opt-in, and its
-/// tests name it.
+/// The switches no test site reads directly: any `TOOLUP_APPROVE*`,
+/// `TOOLUP_REGEN_*` or `TOOLUP_EMIT_*` name. `TOOLUP_APPROVE` is read through
+/// `Approve`, which refuses the retired ones; a site reading one itself would
+/// honour it again. `TOOLUP_EMIT_SBOM` is not a projection switch: it is the
+/// Publish target's opt-in, and its tests name it.
 let private switchRead =
     Regex(@"GetEnvironmentVariable\s*\(?\s*""(TOOLUP_(?:APPROVE|REGEN|EMIT)[A-Z_]*)""")
 
@@ -136,7 +137,7 @@ let tests =
             let stems = registry.Value.Rows |> List.map _.Stem |> Set.ofList
 
             let orphans =
-                Approve.legacy |> List.filter (fun (_, stem) -> not (stems.Contains stem))
+                Approve.retired |> List.filter (fun (_, stem) -> not (stems.Contains stem))
 
             Expect.isEmpty orphans "a retired switch must map to a row's stem"
         }
@@ -216,13 +217,38 @@ let tests =
                 (Approve.read "api" "api:ToolUp.Platform.Core; api:ToolUp.AI.Core.approved.txt")
                 (Approve.Admission.Names(set [ "ToolUp.Platform.Core"; "ToolUp.AI.Core" ]))
                 "names within a stem, the pasted suffix tolerated"
+        }
 
-            Expect.equal
-                (Approve.readLegacy "ToolUp.Platform.Core")
-                (Approve.Admission.Names(set [ "ToolUp.Platform.Core" ]))
-                "the old API switch's names"
+        // The environment is a function here, never the process's own: a
+        // variable set in this process would reach every pack list running
+        // beside this one.
+        test "a retired switch admits nothing and is refused, naming the spelling that replaces it" {
+            let admissionWith (set: (string * string) list) stem =
+                let variables = Map.ofList set
 
-            Expect.equal (Approve.readLegacy "1") Approve.Admission.Everything "the old switches' 1"
-            Expect.equal (Approve.readLegacy "0") Approve.Admission.Nothing "the old switches' 0"
+                try
+                    Ok(Approve.admissionIn (fun name -> variables |> Map.tryFind name |> Option.toObj) stem)
+                with e ->
+                    Error e.Message
+
+            for name, stem in Approve.retired do
+                for value in [ "1"; "0"; "ToolUp.Platform.Core" ] do
+                    for beside in [ []; [ Approve.Variable, stem ] ] do
+                        match admissionWith ((name, value) :: beside) stem with
+                        | Ok admitted -> failtestf "%s=%s was read, and gave %A" name value admitted
+                        | Error refusal ->
+                            Expect.stringContains refusal (name + "=" + value) "the refusal names the switch as set"
+
+                            Expect.stringContains
+                                refusal
+                                (sprintf "%s=%s" Approve.Variable stem)
+                                "the refusal names the spelling that replaces it"
+
+                Expect.equal (admissionWith [ name, "" ] stem) (Ok Approve.Admission.Nothing) "set empty is unset"
+
+                Expect.equal
+                    (admissionWith [ name, "1" ] "another-stem")
+                    (Ok Approve.Admission.Nothing)
+                    "the refusal belongs to the switch's own stem"
         }
     ]

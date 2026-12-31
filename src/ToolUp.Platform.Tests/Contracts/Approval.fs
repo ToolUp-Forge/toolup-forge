@@ -20,10 +20,9 @@
 /// `.approved.txt` tolerated so a name pasted from a failure works). An
 /// unset or empty variable admits nothing.
 ///
-/// The switches this replaces (`TOOLUP_APPROVE_API`, `TOOLUP_REGEN_*`,
-/// `TOOLUP_EMIT_WIRE_FIXTURES`, …) are each still read, under the same
-/// truthiness, until 0.43.0; reading one prints which stem it admitted and
-/// how to spell it (GP 11).
+/// The switches this replaces (`Approve.retired`) admit nothing. One that is
+/// set fails each test that reads its stem, naming the spelling that replaces
+/// it.
 ///
 /// BCL-only, so it is source-linked into every pack that holds a projection
 /// and into the build driver, which renders `.fantomasignore` from the
@@ -49,8 +48,9 @@ module Approve =
     [<Literal>]
     let Variable = "TOOLUP_APPROVE"
 
-    /// The retired switches, by the stem each now spells. Accepted until 0.43.0.
-    let legacy: (string * string) list = [
+    /// The retired switches, by the stem each now spells. The one list of their
+    /// names: `refusal` reads it, and nothing honours them.
+    let retired: (string * string) list = [
         "TOOLUP_APPROVE_API", "api"
         "TOOLUP_APPROVE_COMPOSITION", "composition"
         "TOOLUP_APPROVE_BRANDKIT", "brandkit"
@@ -106,50 +106,39 @@ module Approve =
                     | _ -> Admission.Nothing)
             |> List.fold combine Admission.Nothing
 
-    /// What a retired switch's value admits: `1` / `true` is everything, `0` /
-    /// `false` nothing, any other value a list of names (the API switch's
-    /// assembly scope).
-    let readLegacy (value: string) : Admission =
-        match value with
-        | null
-        | "" -> Admission.Nothing
-        | v when isEverything (v.Trim()) -> Admission.Everything
-        | v when v.Trim() = "0" || v.Trim().Equals("false", StringComparison.OrdinalIgnoreCase) -> Admission.Nothing
-        | v ->
-            match entries v |> List.map bareName with
-            | [] -> Admission.Nothing
-            | names -> Admission.Names(Set.ofList names)
-
-    let private announced = Collections.Concurrent.ConcurrentDictionary<string, unit>()
-
-    /// What the environment admits for `stem`: `TOOLUP_APPROVE`, joined with the
-    /// retired switch for the stem when one is set (which prints, once per
-    /// process, what it admitted and how to spell it now).
-    let admission (stem: string) : Admission =
-        let current = read stem (Environment.GetEnvironmentVariable Variable)
-
-        legacy
+    /// The refusal a retired switch of `stem` earns when `variable` reads one as
+    /// set, naming the spelling that replaces it. Any value counts, `0`
+    /// included: the switch means nothing now, so no value of it is obeyed.
+    let refusal (variable: string -> string) (stem: string) : string option =
+        retired
         |> List.filter (fun (_, s) -> s = stem)
-        |> List.map (fun (name, _) ->
-            let value = Environment.GetEnvironmentVariable name
-            let admitted = readLegacy value
+        |> List.tryPick (fun (name, _) ->
+            match variable name with
+            | value when not (String.IsNullOrWhiteSpace value) ->
+                Some(
+                    sprintf
+                        "%s=%s is set, and that switch is retired: nothing was regenerated or compared. Unset it; to regenerate, set %s=%s (or %s=%s:<name> for one name within the stem)."
+                        name
+                        value
+                        Variable
+                        stem
+                        Variable
+                        stem
+                )
+            | _ -> None)
 
-            if admitted <> Admission.Nothing && announced.TryAdd(name, ()) then
-                let spelled =
-                    match admitted with
-                    | Admission.Names names -> names |> Seq.map (sprintf "%s:%s" stem) |> String.concat ","
-                    | _ -> stem
+    /// What the environment `variable` reads admits for `stem`. A retired switch
+    /// of the stem raises its refusal instead, whatever `TOOLUP_APPROVE` says, so
+    /// the test that would have regenerated fails: a run that ignored the switch
+    /// would read as one with nothing to regenerate.
+    let admissionIn (variable: string -> string) (stem: string) : Admission =
+        match refusal variable stem with
+        | Some message -> failwith message
+        | None -> read stem (variable Variable)
 
-                eprintfn
-                    "%s=%s admitted stem `%s`; spell it %s=%s (the old name is read until 0.43.0)."
-                    name
-                    value
-                    stem
-                    Variable
-                    spelled
-
-            admitted)
-        |> List.fold combine current
+    /// What this process's environment admits for `stem`.
+    let admission (stem: string) : Admission =
+        admissionIn Environment.GetEnvironmentVariable stem
 
     /// Whether anything of `stem` is to be regenerated on this run.
     let admit (stem: string) : bool = admission stem <> Admission.Nothing
