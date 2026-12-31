@@ -2300,10 +2300,8 @@ let private declaredSurfaceTests =
 
 // These two opens are declared HERE rather than at the top of the file
 // because they are needed only by this section, and an `open` at the
-// head would put a second `Component` / `RenderView` in scope for 1,600
-// lines of cases that have no use for either.
-open System.Text
-open Giraffe.ViewEngine
+// head would put a second `Component` in scope for 1,600 lines of cases
+// that have no use for it.
 open ToolUp.Platform.Narrative
 open ToolUp.PublicRendering
 
@@ -2345,24 +2343,13 @@ let private readSeries: PeerViewSeries list = [
     }
 ]
 
-/// The deployment's OWN chart grammar, wired the way a composition wires
-/// it: the shipped deterministic renderer, reached through the prop bag
-/// this substrate builds. Not a stand-in — the point of the case is that
-/// a federated view and a published page come out of one renderer.
-let private grammarRenderer: PeerViewRenderer = {
-    MediaType = "image/svg+xml"
-    Render =
-        fun bags ->
-            bags
-            |> List.map (NarrativeCharts.renderChart >> RenderView.AsString.htmlNode)
-            |> String.concat ""
-            |> Encoding.UTF8.GetBytes
-}
-
 let private viewDepsWith (now: unit -> DateTimeOffset) (declarations: PeerViewDeclaration list) : PeerViewDeps = {
     Declarations = fun _ -> async { return declarations }
     ReadSeries = fun _ _ -> async { return readSeries }
-    Renderer = grammarRenderer
+    // The deployment's OWN chart grammar, wired the way a composition wires
+    // it. Not a stand-in: the point of the cases is that a federated view and
+    // a published page come out of one renderer.
+    Renderer = DeckExportSeamTests.peerSvgRenderer
     Rate = PeerViewRateGuard.inProcess now
 }
 
@@ -2652,27 +2639,36 @@ let private viewGrammarTests =
                 "a view renders a dataset series, not a governed result — an empty artifact key would claim a binding that does not exist"
         }
 
-        testCaseAsync "the artifact's bytes ARE that renderer's output, and the hash is over them"
-        <| async {
-            let instance = dataHostRendering viewOnly None (Some(viewDeps ())) boundOnly
-            let! artifact = renderThrough instance renderRequest
+        for names in [ [ "promo-spend" ]; [ "promo-spend"; "search-clicks" ] ] do
+            testCaseAsync (
+                sprintf "a view of %d series IS one SVG document of the grammar's charts, hashed as sent" names.Length
+            )
+            <| async {
+                let instance = dataHostRendering viewOnly None (Some(viewDeps ())) boundOnly
+                let! artifact = renderThrough instance { renderRequest with Series = names }
 
-            let bytes = Convert.FromBase64String artifact.Content
-            let markup = Encoding.UTF8.GetString bytes
+                let bytes = Convert.FromBase64String artifact.Content
+                let root = DeckExportSeamTests.svgRoot bytes
+                let svg name = DeckExportSeamTests.svgNs + name
+                let charts = root.Descendants(svg "svg") |> List.ofSeq
 
-            Expect.stringContains markup "<svg" "the artifact is the grammar's inline SVG, not a re-implementation"
+                Expect.equal
+                    (charts |> List.map (fun chart -> chart.Element(svg "title").Value))
+                    names
+                    "one chart for each series, in request order"
 
-            Expect.stringContains
-                markup
-                "tu-chart__svg--line"
-                "rendered at the kind the DECLARATION names — the host decides how its data is drawn"
+                for chart in charts do
+                    Expect.hasLength
+                        (chart.Elements(svg "polyline"))
+                        1
+                        "rendered at the kind the DECLARATION names — the host decides how its data is drawn"
 
-            let expected =
-                "sha256:"
-                + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData bytes).ToLowerInvariant()
+                let expected =
+                    "sha256:"
+                    + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData bytes).ToLowerInvariant()
 
-            Expect.equal artifact.ContentHash expected "the hash pins the bytes a modeller was shown"
-        }
+                Expect.equal artifact.ContentHash expected "the hash pins the bytes a modeller was shown"
+            }
     ]
 
 let private viewBoundsTests =

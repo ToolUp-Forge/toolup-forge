@@ -57,12 +57,23 @@ open ToolUp.Platform.Infra
 //     MediaType = "image/svg+xml"
 //     Render =
 //         fun bags ->
-//             bags
-//             |> List.map (NarrativeCharts.renderChart >> RenderView.AsString.htmlNode)
-//             |> String.concat ""
+//             let rows =
+//                 bags
+//                 |> List.mapi (fun row bag ->
+//                     let chart = NarrativeCharts.renderSvgDocument bag
+//                     let name = WebUtility.HtmlEncode bag[PeerView.TitleProp]
+//                     $"<g transform=\"translate(0 {180 * row})\">{chart}<text x=\"12\" y=\"172\" font-size=\"12\">{name}</text></g>")
+//                 |> String.concat ""
+//
+//             $"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 320 {180 * bags.Length}\">{rows}</svg>"
 //             |> Encoding.UTF8.GetBytes
 // }
 // ```
+//
+// The media type names a FILE, so the answer is one SVG document whatever
+// the number of series: here each series is a chart of 320 by 160 units
+// with its name under it, one below the other. The name is drawn because a
+// chart's own `title` is read out by a viewer's software and not drawn.
 //
 // What keeps that wiring from drifting into a parallel grammar is
 // `PeerView.chartProps` / `chartPropsAt`: they emit the SAME prop keys

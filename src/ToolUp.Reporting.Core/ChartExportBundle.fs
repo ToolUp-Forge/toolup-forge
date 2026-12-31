@@ -145,7 +145,8 @@ module ChartExportBundle =
     let keyFor (ordinal: int) : ChartBlockKey = KeyPrefix + ordinal.ToString(inv)
 
     /// Decode the grammar's point encoding — `"label=value;…"`, values
-    /// under `InvariantCulture`, malformed segments SKIPPED.
+    /// under `InvariantCulture`, malformed segments, and values that
+    /// are not finite, SKIPPED.
     ///
     /// Reproduced rather than referenced, for the companion-isolation
     /// reason in [`ChartArtifact`](ChartArtifact.fs)'s header, and
@@ -171,7 +172,7 @@ module ChartExportBundle =
                     let valueText = segment.Substring(eq + 1).Trim()
 
                     match Double.TryParse(valueText, NumberStyles.Float, inv) with
-                    | true, value -> Some { Label = label; Value = value }
+                    | true, value when Double.IsFinite value -> Some { Label = label; Value = value }
                     | _ -> None)
 
     /// Reconstruct the artifact spec a chart block declares.

@@ -9,9 +9,12 @@ module ToolUp.Platform.Tests.InProcess.DeckExportSeamTests
 // failed, determinism with its falsifier, and the pin that the
 // bundle runs the one `FactExport` door rather than a second one.
 
+open System.IO
+open System.Net
 open System.Text
+open System.Xml.Linq
 open Expecto
-open Giraffe.ViewEngine
+open ToolUp.InterPlatform
 open ToolUp.PublicRendering
 open ToolUp.Reporting
 open ToolUp.Reporting.IReportTemplateStore
@@ -46,8 +49,8 @@ module CitationGates = ToolUp.Platform.Tests.CitationGates
 //
 // **The handoff half** is a promise of determinism, and a determinism
 // test that renders through a stub proves the stub. So the artifact tests
-// drive the REAL chart grammar — the same `NarrativeCharts.renderChart`
-// published pages draw through — and the conformance case pins
+// drive the REAL chart grammar — `NarrativeCharts.renderSvgDocument`, the
+// file form of the marks published pages draw — and the conformance case pins
 // `ChartArtifact.props` against the grammar's OWN projector
 // (`NarrativeFromData.chart`), which is what keeps the reproduced prop
 // encoding a shared surface rather than a second grammar that agrees
@@ -58,14 +61,38 @@ module CitationGates = ToolUp.Platform.Tests.CitationGates
 /// The composition-supplied bridge from the handoff contract to the
 /// deployment's own deterministic chart renderer. Verbatim the shape the
 /// `ChartArtifact` module header documents.
-let private svgRenderer: ChartArtifactRenderer = {
+let svgRenderer: ChartArtifactRenderer = {
+    MediaType = "image/svg+xml"
+    Render = NarrativeCharts.renderSvgDocument >> Encoding.UTF8.GetBytes
+}
+
+/// The wiring the header of `PeerViewContract.fs` documents: every requested
+/// series in one artefact.
+let peerSvgRenderer: PeerViewRenderer = {
     MediaType = "image/svg+xml"
     Render =
-        fun props ->
-            NarrativeCharts.renderChart props
-            |> RenderView.AsString.htmlNode
+        fun bags ->
+            let rows =
+                bags
+                |> List.mapi (fun row bag ->
+                    let chart = NarrativeCharts.renderSvgDocument bag
+                    let name = WebUtility.HtmlEncode bag[PeerView.TitleProp]
+                    $"<g transform=\"translate(0 {180 * row})\">{chart}<text x=\"12\" y=\"172\" font-size=\"12\">{name}</text></g>")
+                |> String.concat ""
+
+            $"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 320 {180 * bags.Length}\">{rows}</svg>"
             |> Encoding.UTF8.GetBytes
 }
+
+let svgNs = XNamespace.Get "http://www.w3.org/2000/svg"
+
+/// The bytes read as a standalone file: well-formed XML whose root is an
+/// `svg` element in the SVG namespace, or the test fails.
+let svgRoot (bytes: byte[]) : XElement =
+    use stream = new MemoryStream(bytes)
+    let root = XDocument.Load(stream).Root
+    Expect.equal root.Name (svgNs + "svg") "the root is svg in the SVG namespace"
+    root
 
 let private series = [
     { Label = "Jan"; Value = 10.0 }
@@ -710,6 +737,28 @@ let bundleTests =
 
             Expect.isFalse (ChartExportBundle.isComplete bundle) "an incomplete bundle says so"
             Expect.equal bundle.Document document "and still carries the whole document"
+        }
+
+        test "a block's points that are not finite are skipped, and a block of nothing else has no series" {
+            let chartOf points =
+                Component("chart", Map [ "chart.kind", "bar"; "chart.points", points ])
+
+            let document =
+                documentOf [
+                    sectionOf "intro" [ chartOf "Jan=10;Feb=NaN;Mar=Infinity"; chartOf "Jan=NaN;Feb=-Infinity" ]
+                ]
+
+            Expect.equal
+                (ChartExportBundle.blocks document
+                 |> List.map (fun block -> (ChartExportBundle.specOf block.Props).Points))
+                [ [ { Label = "Jan"; Value = 10.0 } ]; [] ]
+                "only the points the grammar draws"
+
+            Expect.equal
+                ((ChartExportBundle.ofDocument svgRenderer document).Gaps
+                 |> List.map (fun gap -> gap.Key, gap.Refusal))
+                [ "chart:1", ChartBlockHasNoSeries ]
+                "a block the grammar draws as empty is a named gap"
         }
 
         test "a renderer that raises on one block does not lose the others" {

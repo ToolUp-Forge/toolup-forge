@@ -11,12 +11,17 @@
 // module would carry; they are out of band only so the snippet a reader
 // copies is the handler and not the file header around it.
 //
+// The chart-artifact block is an excerpt of a composition root: the two
+// identifiers its binding names are declared here for the same reason.
+//
 // Nothing here redeclares an SDK name: `reportApi`, `templateId`,
-// `pageNarrative`, `saveToDisk`, `openStoredReport` and `toast` are the
-// page's own bindings, each given the SDK type where it has one so the
-// type is still checked.
+// `pageNarrative`, `saveToDisk`, `openStoredReport`, `toast`, `resultId` and
+// `datasetVersion` are the page's own bindings, each given the SDK type
+// where it has one so the type is still checked.
 
+open System.Text
 open ToolUp.Platform.Narrative
+open ToolUp.PublicRendering
 open ToolUp.Reporting
 open ToolUp.Platform.Infra
 
@@ -37,6 +42,12 @@ module PageAmbient =
 
     /// The deployment's own "open a stored data object" affordance.
     let openStoredReport (dataObjectKey: string) (version: int) : unit = failwith "ambient"
+
+    /// The stored result the chart's series came from.
+    let resultId: string = failwith "ambient"
+
+    /// The vintage of the dataset underneath it.
+    let datasetVersion: string = failwith "ambient"
 
     /// The deployment's own transient-notification affordance.
     let toast (message: string) : unit = failwith "ambient"
