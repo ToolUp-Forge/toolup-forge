@@ -888,33 +888,6 @@ module private NonQuantity =
                 |> Map.ofList
         }
 
-    let private wordIndexOf (reading: Reading) (token: NumericToken) =
-        reading.Words
-        |> Array.tryFindIndex (fun (s, e, _) -> token.Index >= s && token.Index < e)
-
-    /// Whether `token` is a year in brackets of its own after a word, counting
-    /// nothing after it: "the annual plan (2025)".
-    let isBracketedYear (reading: Reading) (token: NumericToken) : bool =
-        let answer = reading.Answer
-        let finish = token.Index + token.Length
-
-        let countsNothing () =
-            GroundingGrammar.mentions GroundingGrammar.englishNumberWords (token.Text + answer.Substring(finish + 1))
-            |> List.tryHead
-            |> Option.exists (fun m -> List.isEmpty m.Following)
-
-        isYear token.Text
-        && token.Index > 0
-        && answer[token.Index - 1] = '('
-        && finish < answer.Length
-        && answer[finish] = ')'
-        && (match wordIndexOf reading token with
-            | Some i when i > 0 ->
-                let _, _, previous = reading.Words[i - 1]
-                previous <> "" && Char.IsLetter previous[previous.Length - 1]
-            | _ -> false)
-        && countsNothing ()
-
     /// The form that makes `token` no quantity claim, if one does. The rules
     /// are tried in a fixed order and the first that holds is the form.
     let formOf (reading: Reading) (token: NumericToken) : NonQuantityForm option =
@@ -930,7 +903,8 @@ module private NonQuantity =
             |> List.tryFind (fun (_, s, e) -> start >= s && finish <= e)
             |> Option.map (fun (form, _, _) -> form)
 
-        let wordIndex = wordIndexOf reading token
+        let wordIndex =
+            reading.Words |> Array.tryFindIndex (fun (s, e, _) -> start >= s && start < e)
 
         let previousWord () =
             match wordIndex with
@@ -1223,8 +1197,7 @@ module NumericFidelity =
     ///  1. **Not a quantity claim** — a date, a time, a period label in a
     ///     calendar or a fiscal form, a year a temporal word introduces, an
     ///     ordinal, a list marker, a heading's or section's number (rules in
-    ///     `NonQuantity`). A year in brackets after a word is one too, tried
-    ///     after classes 2 to 7, so a Fact of that value is still named.
+    ///     `NonQuantity`).
     ///  2. **A grounded value** — a Fact in scope's value, at the token's
     ///     precision.
     ///  3. **An additive derived total** — a total a fact tool computed from
@@ -1485,8 +1458,6 @@ module NumericFidelity =
                                 admitted bare InstructionEcho
                             elif echoes turn.StatedCounts then
                                 admitted bare ToolResultCount
-                            elif NonQuantity.isBracketedYear reading tok then
-                                admitted bare (NotAQuantity NonQuantityForm.YearReference)
                             else
                                 bare)
 

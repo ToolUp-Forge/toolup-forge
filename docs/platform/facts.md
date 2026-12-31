@@ -2321,8 +2321,7 @@ The chat answer gate admits a number by one of a closed list of classes, tried i
 verdict, the stream event and the audit row. Facts are the evidence the classes are measured against:
 
 1. **Not a quantity claim** — a date, a time of day, a year a temporal word introduces, a period label, an ordinal, a
-   list marker, a heading's or section's number. The same digits counting a noun are a figure. A year in brackets after
-   a word ("the annual plan (2025)") is a year as well, unless a Fact in scope has that value.
+   list marker, a heading's or section's number. The same digits counting a noun are a figure.
 2. **A grounded value** — a Fact in scope's value, at the precision the number states.
 3. **An additive derived total** — a total a fact tool computed from Facts all in scope, for a metric whose `RollUp` is
    `Additive`, within the declared tolerance.

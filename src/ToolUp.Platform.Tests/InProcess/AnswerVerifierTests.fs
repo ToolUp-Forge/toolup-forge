@@ -1143,13 +1143,19 @@ let tests =
                 Expect.equal (only cited).Canonical (Some "-310") "negative"
             }
 
-            test "a year in brackets after a noun is a year, and never a negative figure" {
-                for facts in [ []; [ scoped "n" "-2025" "" ]; [ scoped "n" "£5" "" ] ] do
+            test "a year in brackets is never read as a negative figure, and stays unverified" {
+                for facts, verdict in
+                    [
+                        [], NoFactsInScope
+                        [ scoped "n" "-2025" "" ], NumberUnmatched
+                        [ scoped "n" "£5" "" ], NumberUnmatched
+                    ] do
                     for answer in [ "The annual plan (2025) was approved."; "It follows the plan (2025)." ] do
-                        Expect.equal
-                            (only (strict answer facts)).AdmittedBy
-                            (Some(NotAQuantity NonQuantityForm.YearReference))
-                            answer
+                        let number = only (strict answer facts)
+                        Expect.equal number.Verdict verdict $"{answer} is not admitted"
+                        Expect.equal number.AdmittedBy None $"{answer} has no class"
+                        Expect.equal number.MatchedFactId None $"{answer} names no fact"
+                        Expect.equal number.Canonical (Some "2025") $"{answer} is not negative"
             }
 
             test "a bracketed number that is no year after a noun is still a figure" {
