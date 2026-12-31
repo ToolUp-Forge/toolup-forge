@@ -90,6 +90,36 @@ The Data API returns each cell as a tagged value with one populated arm. The con
 populated arm — string, long, double, boolean, or base64 for a blob — and an explicitly-null cell as
 the empty field, invariant-culture throughout.
 
+## Bound statements are refused by name
+
+The connector does not declare `ConnectorCapabilities.Binds`. `BoundQuery.run` over a Redshift source answers
+`NotDeclared`, naming `Redshift` and `Binds`, before a credential is read or a request is built. **Nothing falls back to
+writing a value into the statement text.**
+
+**Why.** The Data API does take parameters: `ExecuteStatementRequest.Parameters`, named `:name` in the text. But a
+`SqlParameter` is a name and a value, the value is required text of at least one character, and Redshift infers the
+type. Two things a bound statement carries therefore cannot be sent:
+
+- **an absent value.** A connector that binds a kind must also bind a typed null of it, for every kind it declares, so
+  no kind can be declared here;
+- **an empty text**, which is a value and not an absence.
+
+Writing `NULL` or `''` into the text in their place is the rendering a bound statement exists to rule out. Refusing only
+those two values would declare a capability that fails on ordinary data. Encoding them into a non-empty value, and
+rewriting each marker into an expression that decodes it, changes the statement the caller wrote and has not been shown
+to work on Redshift.
+
+**What would change it.** A Data API `SqlParameter` that carries a null, an empty text and preferably a type. A test
+reads the shape of the SDK's `SqlParameter` and goes red when an upgrade changes it. Declaring `Binds` then is additive;
+withdrawing it later would break callers, which is why it is not declared early.
+
+**Until then,** where the cluster is reachable on the wire, `ToolUp.DataSources.Sql` with `backend = redshift-wire`
+declares `Binds` and reads `statement_policy`. Its binding laws run against PostgreSQL, not Redshift, so check the
+statements you bind against your cluster, decimals first: Redshift reads `numeric` with no precision as `NUMERIC(18, 0)`.
+
+This connector does not read `statement_policy`, so setting `bound-only` on its source does not make `Query` refuse
+statement text.
+
 ## Schema mapping — Redshift type → `ColumnType`
 
 `ColumnInfo.DataType` carries the **raw** Redshift type name; `RedshiftDataSource.toColumnType`
@@ -125,6 +155,8 @@ nullable modelling does not silently invert it.
 The always-on arm of `src/ToolUp.DataSources.Tests` covers the cluster-vs-workgroup exclusivity rule,
 the provisioned-cluster credential requirement, both poll-knob refusals, the AWS credential-blob
 parser and the type map — no AWS account needed.
+
+`RedshiftBindingTests` covers the refusal of a bound statement, for every kind of value, and the SDK shape it rests on.
 
 The remote arm binds `RemoteDataSourceContract` against a real cluster or workgroup when these are
 set. It is **read-only**:

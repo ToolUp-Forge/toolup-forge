@@ -425,9 +425,10 @@ type private RedshiftDataSourceImpl(secretStore: ISecretStore option, mayUseAmbi
     interface IDataSource with
         member _.Kind = Kind
 
-        // A query against Redshift has no location a delivery can
-        // watch, and it emits only the CSV it declares: nothing beyond the five
-        // members (what the capability probes answered before the record).
+        // `Binds` is undeclared on purpose: a Data API `SqlParameter` cannot
+        // carry a null or an empty text, and working around that would mean
+        // writing it into the statement. `BoundQuery.run` refuses by name; the
+        // README holds the decision and what would change it.
         member _.Capabilities = ConnectorCapabilities.none
 
         member _.Connect(ctx) =
