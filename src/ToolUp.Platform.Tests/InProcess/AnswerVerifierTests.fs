@@ -1026,6 +1026,175 @@ let tests =
                 Expect.equal custom.Verified 1 "the same verdict as the C0 rendering"
         ]
 
+        // ── Accounting negatives ──────────────────────────────────────
+        testList "accounting negatives" [
+            let strict answer facts =
+                NumericFidelity.verify answer facts (Some derivedRegistry) "Strict"
+
+            let only (v: AnswerVerification) = List.exactlyOne v.Numbers
+
+            test "a figure in accounting form matches the negative fact, and its record states the sign" {
+                for quoted, rendering, canonical in
+                    [
+                        "(£21,240)", "-£21,240", "-21240"
+                        "(21,240)", "-21,240", "-21240"
+                        "(£21,240.50)", "-£21,240.50", "-21240.50"
+                        "(12%)", "-12%", "-0.12"
+                        "(£21,240)", "(£21,240)", "-21240"
+                        "(CHF 1,299)", "-CHF 1,299", "-1299"
+                        "(CA$1,299)", "-CA$1,299", "-1299"
+                        "(¥1,299)", "-¥1,299", "-1299"
+                    ] do
+                    let number =
+                        only (strict $"The result was {quoted} overall." [ scoped "loss" rendering "" ])
+
+                    Expect.equal number.AdmittedBy (Some GroundedValue) $"{quoted} is grounded"
+                    Expect.equal number.MatchedFactId (Some "loss") $"{quoted} names the fact"
+                    Expect.equal number.Canonical (Some canonical) $"{quoted} is negative"
+                    Expect.equal number.Token quoted "the token is as the answer wrote it"
+            }
+
+            test "the same figure without parentheses matches the positive fact and not the negative one" {
+                for plain, negative in
+                    [
+                        "£21,240", "-£21,240"
+                        "21,240", "-21,240"
+                        "£21,240.50", "-£21,240.50"
+                        "12%", "-12%"
+                    ] do
+                    let positive = only (strict $"The result was {plain}." [ scoped "gain" plain "" ])
+                    Expect.equal positive.MatchedFactId (Some "gain") $"{plain} is grounded"
+                    Expect.equal positive.Token plain "as written"
+
+                    let wrongSign = strict $"The result was {plain}." [ scoped "loss" negative "" ]
+                    Expect.equal wrongSign.Unmatched 1 $"{plain} is not {negative}"
+            }
+
+            test "with both signs in scope, the parentheses choose the negative fact" {
+                let facts = [ scoped "gain" "£21,240" ""; scoped "loss" "-£21,240" "" ]
+
+                let v = strict "North made £21,240 and South (£21,240)." facts
+
+                Expect.equal (v.Numbers |> List.map _.MatchedFactId) [ Some "gain"; Some "loss" ] "each by its sign"
+            }
+
+            test "a figure set in brackets as an aside still matches the positive fact" {
+                let number =
+                    only (strict "Its share reached a new high (12%)." [ scoped "share" "12%" "" ])
+
+                Expect.equal number.MatchedFactId (Some "share") "the aside is grounded"
+                Expect.equal number.Canonical (Some "0.12") "with the value it stated"
+            }
+
+            test "a figure in accounting form no fact bears out is withheld" {
+                let facts = [ scoped "loss" "-£21,240" "" ]
+
+                let v = strict "South made (£21,241)." facts
+                Expect.equal v.Unmatched 1 "a different figure"
+
+                let text, _ =
+                    Corpus.stage strictGate (AnswerTurn.ofFacts facts) "South made (£21,241). North held."
+
+                Expect.isFalse (text.Contains "21,241") "the sentence is withheld"
+                Expect.stringContains text "North held." "and only that sentence"
+            }
+
+            test "a derived total, a comparison and a cited passage are read by the same sign" {
+                let total = [
+                    scoped "a" "-1,200" "revenue"
+                    scoped "b" "-800" "revenue"
+                    derivedTotal "-2,000" "revenue" [ "a"; "b" ]
+                ]
+
+                let summed = only (strict "Together: (2,000)." total)
+                Expect.equal summed.AdmittedBy (Some DerivedTotal) "the total"
+                Expect.equal summed.Canonical (Some "-2000") "negative"
+
+                let change =
+                    only (
+                        strict "The move was (£2,400)." [
+                            scoped "a" "£10,000" "revenue"
+                            scoped "b" "£12,400" "revenue"
+                        ]
+                    )
+
+                Expect.equal change.AdmittedBy (Some(DeclaredComparison ComparisonKind.Difference)) "the difference"
+                Expect.equal change.Canonical (Some "-2400") "as a fall"
+                Expect.equal change.DerivedFrom (Some [ "a"; "b" ]) "from the pair that falls"
+
+                let passages = [
+                    {
+                        ChunkId = "p1"
+                        Text = "The unit lost -£310 in May."
+                        Origin = Some Document
+                        GatePassed = true
+                    }
+                ]
+
+                let cited =
+                    NumericFidelity.verifyTurnWithPassages
+                        "The unit made (£310) [1]."
+                        (AnswerTurn.ofFacts [])
+                        passages
+                        None
+                        "Strict"
+
+                Expect.equal (only cited).AdmittedBy (Some(DocumentCitation "p1")) "the passage"
+                Expect.equal (only cited).Canonical (Some "-310") "negative"
+            }
+
+            test "a year in brackets is never read as a negative figure, and stays unverified" {
+                for facts, verdict in
+                    [
+                        [], NoFactsInScope
+                        [ scoped "n" "-2025" "" ], NumberUnmatched
+                        [ scoped "n" "£5" "" ], NumberUnmatched
+                    ] do
+                    for answer in [ "The annual plan (2025) was approved."; "It follows the plan (2025)." ] do
+                        let number = only (strict answer facts)
+                        Expect.equal number.Verdict verdict $"{answer} is not admitted"
+                        Expect.equal number.AdmittedBy None $"{answer} has no class"
+                        Expect.equal number.MatchedFactId None $"{answer} names no fact"
+                        Expect.equal number.Canonical (Some "2025") $"{answer} is not negative"
+            }
+
+            test "a bracketed number that is no year after a noun is still a figure" {
+                let facts = [ scoped "f1" "£5" "" ]
+
+                for answer in
+                    [
+                        "North sold (2025) units."
+                        "North sold units (£2025)."
+                        "North sold units (2,025)."
+                        "North sold units (3025)."
+                        "| (2025) |"
+                    ] do
+                    Expect.equal (strict answer facts).Unmatched 1 answer
+            }
+
+            test "a fact a bracketed year-like number matched before still matches it" {
+                let number =
+                    only (strict "Units reached a high (2025)." [ scoped "units" "2,025" "" ])
+
+                Expect.equal number.MatchedFactId (Some "units") "the fact is on the record"
+            }
+
+            test "brackets that hold no accounting figure are left alone" {
+                Expect.isEmpty (strict "The result held (see note)." [ scoped "f1" "-£5" "" ]).Numbers "no figure"
+
+                // Each bracket holds the digits of a negative fact and is not
+                // that figure: a paper size, a figure with its unit, a call.
+                for answer, rendering in
+                    [
+                        "See drawing (A3).", "-3"
+                        "It sold less (5 units).", "-5"
+                        "See note(5).", "-5"
+                    ] do
+                    let v = strict answer [ scoped "f1" rendering "" ]
+                    Expect.equal v.Unmatched 1 answer
+            }
+        ]
+
         // ── Gate-mode parse round-trip ────────────────────────────────
         testList "AnswerGateMode.parse" [
             testCase "recognised modes"
