@@ -1326,9 +1326,17 @@ let rowReads: (string * string list) list = [
     [
         ".gitignore"
         "**/.gitignore"
+        "CHANGELOG.md"
+        "CLAUDE.md"
+        "CONTRIBUTING.md"
+        "DRAFT-NOTES.md"
+        "README.md"
+        "SECURITY.md"
         "api-baselines/**"
         "composition-baselines/**"
         "dev-scripts/merge-baselines.ps1"
+        "docs/**"
+        "release-notes/**"
         "docs/interplatform/cross-runtime/**"
         "docs/operations/env-vars.md"
         "docs/platform/events.md"
@@ -1691,6 +1699,18 @@ let proseCovers = [
 /// `rowReads`. A Platform-family pack runs only these lists in the lane, so
 /// its other reads are outside the lane.
 let proseListReads: (string * string list) list = [
+    // The retired-switch sweep opens every file of the checkout.
+    "Platform/ToolUp.Platform.Tests.InProcess.ArchitectureFitnessTests.tests",
+    [
+        "CHANGELOG.md"
+        "CLAUDE.md"
+        "CONTRIBUTING.md"
+        "DRAFT-NOTES.md"
+        "README.md"
+        "SECURITY.md"
+        "docs/**"
+        "release-notes/**"
+    ]
     "Platform/ToolUp.Platform.Tests.InProcess.AuditEventRegistryTests.tests",
     [ "docs/platform/events.md"; "docs/reference/audit-event-reference.md" ]
     "Platform/ToolUp.Platform.Tests.InProcess.ConfigReferenceTests.tests",

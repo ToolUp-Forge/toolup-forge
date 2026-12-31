@@ -296,6 +296,7 @@ module Lists =
     /// family's sources to that), and `GateManifest.proseUnits` records what
     /// each of these opens.
     let proseNames = [
+        "Platform/ToolUp.Platform.Tests.InProcess.ArchitectureFitnessTests.tests"
         "Platform/ToolUp.Platform.Tests.InProcess.AuditEventRegistryTests.tests"
         "Platform/ToolUp.Platform.Tests.InProcess.ConfigReferenceTests.tests"
         "Platform/ToolUp.Platform.Tests.InProcess.CrossRuntimeFederationConformanceTests.tests"
