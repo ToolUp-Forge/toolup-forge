@@ -765,6 +765,32 @@ let! column =
   service `ViewRegistry.IViewBucketCitations`, whose `Cite(scope, principal, surface, request)`
   reads the views that call registered.
 
+#### What a pass of the gate reads
+
+Checking a draft, certifying it, disclosing a stored narrative's citations to a reader and inspecting
+them for restatement are each one pass over a document's references. References in one pass that name
+the same series, meaning the same view, arguments, column, subject prefix, range and grain, are
+re-checked from the same view reads:
+
+| A narrative citing, of one series | View reads, each reference alone | View reads in one pass | Asks of the disclosure gate |
+|---|---|---|---|
+| N subjects by W weeks | 2 × N × W | 2 | 2 × N × W |
+| N subjects by D days, at the table's own periods | N × D | 1 | N × D |
+
+- **Only the store reads are shared.** The disclosure gate is still asked for each reference, about
+  the facts that reference's own read holds. Every verdict, withheld figure, audit row and charge to a
+  declassification budget is the one the reference gets alone, in the same order.
+- **The weeks' days are one read**, from the first cited week's start to the last one's end. Where
+  that read is refused, as when it would pass `FactBrowseHandler.MaxViewInputCells`, each week reads
+  its own days instead, so a week that grounds alone grounds in any document.
+- **A shared read is one moment.** Its rows, and a refusal of it, stand for every reference that
+  shares it, so a run that commits during a pass is not seen by some of a series' references and
+  missed by others. The next pass reads again.
+- **Nothing outlives the pass.** What was read is held in memory until the pass ends, for one reader,
+  scope and surface, and no other pass sees it.
+- **A view kind of your own is asked a reference at a time**, through `IViewCitationKind.Recheck`. That
+  includes one that wraps the kind `ViewRegistry.citations` returns.
+
 A metric whose registry declaration does not say it adds up is refused by either mint, in the words
 the coarser-grain read uses. A reference at the table's own periods is unchanged. See
 `docs/migrations/1768-bucket-citation.md`.

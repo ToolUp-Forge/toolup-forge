@@ -2465,6 +2465,136 @@ module ViewRegistry =
             scope
             principal
 
+    /// What two references must both name for one read of a table to serve
+    /// them: the view and its arguments, and the drawn column, subject prefix,
+    /// range and period grain of the series. A view is only ever read at the
+    /// version it is registered at (`recheckWith`), so the version a reference
+    /// names is no part of it.
+    let private seriesNamed (cited: CitedPoint) : FactSeriesViewSource * FactSeriesQuery = cited.Source, cited.Request
+
+    /// The days from the first bucket `cited` names of one series to the last
+    /// one's end, or `None` when it names none: only buckets that series draws,
+    /// each a bucket of its grain that overlaps its range, so a reference that
+    /// names another widens nobody's read.
+    let private daysCited (cited: CitedPoint list) : (DateTime * DateTime) option =
+        let buckets =
+            cited
+            |> List.choose (fun c ->
+                match c.Bucket with
+                | Some bucket when c.PeriodFrom < c.Request.PeriodTo && c.Request.PeriodFrom < c.PeriodTo ->
+                    match bucketEnd c.View bucket.Grain c.PeriodFrom with
+                    | Ok until when until = c.PeriodTo -> Some(c.PeriodFrom, until)
+                    | _ -> None
+                | _ -> None)
+
+        if buckets.IsEmpty then
+            None
+        else
+            Some(buckets |> List.map fst |> List.min, buckets |> List.map snd |> List.max)
+
+    /// The table reads of the references `referenceIds`, for one pass: the read
+    /// `recheckWith` makes each of them by. References of one series
+    /// (`seriesNamed`) hold a table's rows once and are each judged over the
+    /// rows their own read would hold, so the disclosure gate is asked, charged
+    /// and audited for each as if it had read alone.
+    ///
+    /// A bucket's own read, of its days, is taken from one read of the days
+    /// every cited bucket of the series spans (`daysCited`). Where that read is
+    /// refused, as by the ceiling on what a view's read may hold, the bucket
+    /// reads its own days, so no answer turns on what else a pass cites. A
+    /// refused read is held as a held one is: it refuses each reference making
+    /// it in the same words.
+    ///
+    /// What is held is this pass's, for the reader, scope and surface `inputs`
+    /// reads for. It is asked a reference at a time.
+    let private sharedReads
+        (inputs: FactViewInputs)
+        (referenceIds: string list)
+        : string -> FactViewTableRead -> Async<Result<FactSlice, string>> =
+        let days =
+            referenceIds
+            |> List.choose parseReference
+            |> List.groupBy seriesNamed
+            |> List.choose (fun (series, cited) -> daysCited cited |> Option.map (fun days -> series, days))
+            |> Map.ofList
+
+        let held =
+            System.Collections.Generic.Dictionary<
+                (FactSeriesViewSource * FactSeriesQuery) * FactViewTableRead,
+                Result<FactViewHeldSlice, string>
+             >()
+
+        let holdOnce key (hold: Async<Result<FactViewHeldSlice, string>>) = async {
+            match held.TryGetValue key with
+            | true, read -> return read
+            | _ ->
+                let! read = hold
+                held[key] <- read
+                return read
+        }
+
+        let judged (hold: Async<Result<FactViewHeldSlice, string>>) = async {
+            match! hold with
+            | Error reason -> return Error reason
+            | Ok read -> return! read.Judge()
+        }
+
+        fun referenceId ->
+            match parseReference referenceId with
+            | None -> inputs.Read
+            | Some cited ->
+                let series = seriesNamed cited
+
+                let whole read =
+                    holdOnce (series, read) (inputs.ReadTogether read None)
+
+                let bucket = cited.PeriodFrom, cited.PeriodTo
+
+                fun read ->
+                    match days.TryFind series with
+                    | Some(from, until) when
+                        cited.Bucket.IsSome
+                        && read.Grain = FactPeriodGrain.Native
+                        && (read.Slice.PeriodFrom, read.Slice.PeriodTo) = bucket
+                        && (from, until) <> bucket
+                        && from <= fst bucket
+                        && snd bucket <= until
+                        ->
+                        let spanning = {
+                            read with
+                                Slice = {
+                                    read.Slice with
+                                        PeriodFrom = from
+                                        PeriodTo = until
+                                }
+                        }
+
+                        holdOnce
+                            (series, read)
+                            (async {
+                                let! held = whole spanning
+
+                                match held |> Result.map (fun held -> held.Within bucket) with
+                                | Ok(Some days) -> return Ok days
+                                | Ok None
+                                | Error _ -> return! inputs.ReadTogether read None
+                            })
+                        |> judged
+                    | _ -> whole read |> judged
+
+    /// The re-read of the `view:` references `referenceIds` over `views` for
+    /// one pass, by reference id: `recheckWith`'s answer for each as it is
+    /// asked, from reads the references share (`sharedReads`).
+    let internal recheckPass
+        (views: RegisteredView list)
+        (inputs: FactViewInputs)
+        (clock: unit -> DateTime)
+        (referenceIds: string list)
+        : string -> Async<ViewCitationCheck> =
+        let read = sharedReads inputs referenceIds
+
+        fun referenceId -> recheckWith views inputs.Metric (Some inputs.Shape) (read referenceId) (clock ()) referenceId
+
     /// The `view:` reference kind over `views`, reading through `deps` for the
     /// narrative's reader: every table read by the fact browse's view-input
     /// read (`FactBrowseHandler.viewInputs`), naming only what the view reads,
@@ -2490,6 +2620,9 @@ module ViewRegistry =
                   let! check = recheckFor scope principal surface referenceId
                   return resolution check
               }
+          interface IViewCitationPassKind with
+              member _.Pass(scope, principal, surface, referenceIds) =
+                  recheckPass views (inputsAt deps scope principal surface) deps.Clock referenceIds
         }
 
     /// The view a series at a coarser period grain reads and that grain, or

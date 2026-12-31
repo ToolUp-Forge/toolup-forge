@@ -30,6 +30,9 @@ module ToolUp.Platform.Tests.InProcess.NarrativeViewCitationTests
 //      periods it summed, one at a time (`ViewRegistry.bucketCitation`) or
 //      every point of a series from two view reads
 //      (`ViewRegistry.bucketCitations`), with the same references.
+//   8. **One pass of the gate reads each series once**: the store is read as
+//      often for a table of many references as for two, and every verdict,
+//      gate ask and audit row is the one each reference gets alone.
 
 open System
 open System.Text.Json
@@ -1448,6 +1451,22 @@ module private Weekly =
             Disclosure = FactTableDisclosure.Restricted partner.PolicyRef
     }
 
+    /// What a figure computed from it inherits, unless the table's load, which
+    /// `loading` declares a declassifier, computed it.
+    let private rawOrders: DisclosurePolicy = {
+        PolicyRef = "raw-orders"
+        Mode = TaintPropagating
+        PermitSurfaces = []
+        ContributorScope = None
+    }
+
+    let private loading: DeclassificationRoutine = {
+        OperationId = daily.ProducingOperation
+        Rationale = "a day's total names no order"
+        AcceptingScopes = []
+        Versions = []
+    }
+
     /// Monday 5 October 2026, the first day of ISO week 41.
     let monday = DateTime(2026, 10, 5, 0, 0, 0, DateTimeKind.Utc)
 
@@ -1617,7 +1636,12 @@ module private Weekly =
     /// of each site and day in `unloaded`: both tables written, the views
     /// registered, a gate that withholds what a test tells it to, and the
     /// narrative gate's issuer.
-    let worldOver (sites: string list) (weeks: int) (unloaded: (string * int) list) : ViewWorld =
+    let worldStored
+        (surface: FactSurfaceOptions)
+        (sites: string list)
+        (weeks: int)
+        (unloaded: (string * int) list)
+        : ViewWorld =
         let storage = InMemoryBlobStorage()
         let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
         let ticks = ref 0
@@ -1627,13 +1651,18 @@ module private Weekly =
             monday.AddDays(30.0).AddSeconds(float ticks.Value)
 
         let store =
-            BlobFactStore.createWithRegistryAndClock storage events (Some registry) clock
+            BlobFactStore.createWithSurface storage events (Some registry) clock surface
 
         let writer =
             DefaultFactTableWriter.createWithClock store storage events tables (Some registry) clock
 
+        // One read at a time, so the audit rows are written in the order the
+        // facts were judged.
         let inner =
-            FactDisclosureGate(store, events, taint = DisclosureTaintConfig.ofLists [ partner ] [])
+            FactDisclosureGate(store, events, taint = DisclosureTaintConfig.ofLists [ partner; rawOrders ] [ loading ])
+                .WithFanOut
+                { MaxConcurrentReads = 1 }
+            :?> FactDisclosureGate
 
         let gate = Rf.OverlayGate inner
         let scopeId = "team-" + Guid.NewGuid().ToString "N"
@@ -1681,6 +1710,10 @@ module private Weekly =
             Secrets = secrets
             Events = events
         }
+
+    /// `worldStored` at the store's own policy, under which a world this small
+    /// is read as facts.
+    let worldOver = worldStored FactSurfaceOptions.defaults
 
     /// The world of two sites over `Weeks` weeks.
     let world () : ViewWorld = worldOver [ "s1"; "s2" ] Weeks []
@@ -1789,13 +1822,64 @@ module private Weekly =
 
         (pointOf (series vw table) site (dayOf i)).FactId
 
+    let gateWith (vw: ViewWorld) (kind: IViewCitationKind) : INarrativeGroundingGate =
+        FactNarrativeGroundingGate.create vw.World.Deps.Store vw.Disclosure (Some registry) [ kind ] vw.Issuer
+
     let gate (vw: ViewWorld) : INarrativeGroundingGate =
-        FactNarrativeGroundingGate.create
-            vw.World.Deps.Store
-            vw.Disclosure
-            (Some registry)
-            [ ViewRegistry.citations vw.Views vw.World.Deps ]
-            vw.Issuer
+        gateWith vw (ViewRegistry.citations vw.Views vw.World.Deps)
+
+    /// Write `site`'s `metric` fact of day `i` again as `change` makes it.
+    let restate (vw: ViewWorld) (metric: string) (site: string) (i: int) (change: FactDraft -> FactDraft) =
+        let store = vw.World.Deps.Store
+
+        let head =
+            ok "the fact" (store.Get(vw.World.Scope, factOf vw metric site i)) |> Option.get
+
+        let draft: FactDraft = {
+            Subject = head.Subject
+            Metric = head.Metric
+            Value = head.Value
+            Period = head.Period
+            Method = head.Method
+            Evidence = head.Evidence
+            Confidence = head.Confidence
+            Disclosure = head.Disclosure
+        }
+
+        ok "the restatement" (store.Assert(vw.World.Scope, change draft)) |> ignore
+
+    /// Write `site`'s `metric` fact of day `i` again as computed from a fact
+    /// held under `rawOrders`, so the load that computed it declassifies it.
+    let deriveFromRaw (vw: ViewWorld) (metric: string) (site: string) (i: int) =
+        let source = "sha256:" + String('a', 64)
+
+        let raw: FactDraft = {
+            Subject = {
+                Hierarchy = "sites"
+                Path = [ "north" ]
+            }
+            Metric = MetricRef "raw"
+            Value = Series(HostKey source, None)
+            Period = KernelFixtures.period monday (monday.AddDays 1.0) None
+            Method = Computed("order-import", "v1", "")
+            Evidence = {
+                ResultRef = None
+                InputHashes = []
+                TriggerRef = None
+            }
+            Confidence = None
+            Disclosure = Restricted rawOrders.PolicyRef
+        }
+
+        ok "the raw orders" (vw.World.Deps.Store.Assert(vw.World.Scope, raw)) |> ignore
+
+        restate vw metric site i (fun draft -> {
+            draft with
+                Evidence = {
+                    draft.Evidence with
+                        InputHashes = [ source ]
+                }
+        })
 
     let recheck (vw: ViewWorld) (reference: string) : ViewCitationCheck =
         (ViewRegistry.citations vw.Views vw.World.Deps)
@@ -2294,10 +2378,495 @@ let private columnTests =
         }
     ]
 
+// ─── One pass of the gate reads each series once ────────────────────
+//
+// The oracle is the re-check of each reference alone, through a view kind
+// that offers no more than `IViewCitationKind`: what it answers, what it asks
+// the disclosure gate and what that writes are what one pass must.
+
+module private OnePass =
+
+    /// `inner`, recording each read of a table's heads it is asked.
+    type ReadStore(inner: IFactStore) =
+        let mutable reads = 0
+        let read () = reads <- reads + 1
+
+        member _.Reads = reads
+
+        interface IFactStore with
+            member _.Assert(scope, draft) = inner.Assert(scope, draft)
+            member _.AssertBatch(scope, drafts) = inner.AssertBatch(scope, drafts)
+            member _.Get(scope, id) = inner.Get(scope, id)
+
+            member _.Query(scope, query) =
+                read ()
+                inner.Query(scope, query)
+
+            member _.QueryWithCompetition(scope, query) =
+                read ()
+                inner.QueryWithCompetition(scope, query)
+
+            member _.QuerySupersessionChain(scope, id) = inner.QuerySupersessionChain(scope, id)
+
+            member _.QueryPopulation(scope, query) =
+                read ()
+                inner.QueryPopulation(scope, query)
+
+        interface IFactSliceRowRead with
+            member _.QuerySeriesRows(scope, query) =
+                read ()
+                (inner :?> IFactSeriesRowRead).QuerySeriesRows(scope, query)
+
+            member _.QuerySliceRows(scope, query, metrics) =
+                read ()
+                (inner :?> IFactSliceRowRead).QuerySliceRows(scope, query, metrics)
+
+    /// `inner` offering the re-read of one reference and nothing else.
+    let alone (inner: IViewCitationKind) : IViewCitationKind =
+        { new IViewCitationKind with
+            member _.Recheck(scope, principal, surface, referenceId) =
+                inner.Recheck(scope, principal, surface, referenceId)
+          interface ICitableReferenceKind with
+              member _.Kind = inner.Kind
+              member _.Resolve(scopeId, principal, id) = inner.Resolve(scopeId, principal, id)
+        }
+
+    /// What a pass did beside its answer: the reads of the store, the asks of
+    /// the disclosure gate, and each audit row the asks wrote, in order.
+    type Did = {
+        Reads: int
+        Asks: int
+        Rows: (string * string) list
+    }
+
+    /// The store that answers a table's heads as facts in a world this small,
+    /// and the one that answers them as rows.
+    let stores = [ FactSurfaceOptions.defaults; FactSurfaceOptions.always ]
+
+    let private rows (vw: ViewWorld) =
+        vw.Events.ReadBySource(vw.World.Scope.ScopeId, FactEvents.SourceModule)
+        |> Async.RunSynchronously
+
+    /// `pass` over `vw`'s view kind reading through a counted store, and what
+    /// it did.
+    let watched (vw: ViewWorld) (pass: IViewCitationKind -> Async<'T>) : 'T * Did =
+        let store = ReadStore vw.World.Deps.Store
+        let kind = ViewRegistry.citations vw.Views { vw.World.Deps with Store = store }
+        let seen = rows vw |> List.map _.Id |> Set.ofList
+        let asked = vw.World.Gate.Surfaces.Length
+        let answer = pass kind |> Async.RunSynchronously
+
+        answer,
+        {
+            Reads = store.Reads
+            Asks = vw.World.Gate.Surfaces.Length - asked
+            Rows =
+                rows vw
+                |> List.filter (fun e -> not (seen.Contains e.Id))
+                |> List.map (fun e -> e.EventType, e.Payload)
+        }
+
+    /// `pass` over the kind as composed and over it asked a reference at a
+    /// time, held to one answer, one count of asks and one list of audit rows,
+    /// row for row. The answer, and what each did: together, then alone.
+    let agreed (vw: ViewWorld) (label: string) (pass: IViewCitationKind -> Async<'T>) : 'T * Did * Did =
+        let expected, each = watched vw (alone >> pass)
+        let answer, together = watched vw pass
+        Expect.equal answer expected (label + ": the answer each reference gets alone")
+        Expect.equal together.Asks each.Asks (label + ": the gate is asked as often")
+        Expect.equal together.Rows each.Rows (label + ": the same audit rows, in order")
+        answer, together, each
+
+    let idOf (reference: string) =
+        snd (NarrativeGrounding.referenceKind reference)
+
+    /// Each reference re-read for `principal`: in one pass where `kind` offers
+    /// one, and otherwise alone.
+    let rechecked (vw: ViewWorld) (principal: string) (references: string list) (kind: IViewCitationKind) = async {
+        let ids = references |> List.map idOf
+
+        let recheck =
+            match box kind with
+            | :? IViewCitationPassKind as kind -> kind.Pass(vw.World.Scope, principal, FactNarrativePublication, ids)
+            | _ -> fun id -> kind.Recheck(vw.World.Scope, principal, FactNarrativePublication, id)
+
+        let! checks = ids |> List.map recheck |> Async.Sequential
+        return List.ofArray checks
+    }
+
+    /// Every citable point of `q`'s series: its rendering and its reference.
+    let cited (vw: ViewWorld) (q: FactSeriesQuery) : (string * string) list =
+        let points =
+            match q.Grain with
+            | Some _ -> (Weekly.cited vw q).Points |> List.map (fun p -> p.Point, p.Reference)
+            | None ->
+                let series = Weekly.series vw q
+
+                series.Points
+                |> List.map (fun p -> p, ViewRegistry.citationOf series q.View.Value p)
+
+        points
+        |> List.choose (fun (point, reference) ->
+            match point.Rendering, reference with
+            | Some rendering, Ok reference -> Some(rendering, reference)
+            | _ -> None)
+
+    /// A narrative stating each figure with its reference.
+    let citing (figures: (string * string) list) : NarrativeDocument =
+        docOf [
+            for rendering, reference in figures do
+                InlineSpan.Metric("revenue", rendering, Some reference)
+                InlineSpan.Text ", "
+        ]
+
+    let sites n = [ for i in 1..n -> sprintf "s%d" i ]
+
+    let holds (label: string) (check: ViewCitationCheck) =
+        match check with
+        | ViewCitationHolds record -> record
+        | other -> failtestf "%s must hold, got %A" label other
+
+let private onePassTests =
+    testList "one pass of the gate reads each series once" [
+
+        test "the reads of a pass do not grow with the subjects and weeks a narrative cites" {
+            for surface in OnePass.stores do
+                for grain, referencesOf, tableReads in
+                    [
+                        // A bucket's series, and its days.
+                        Weekly.weeks, (fun n weeks -> n * weeks), 2
+                        // A day is a reference; s2 wrote nothing on one.
+                        None, (fun n weeks -> 7 * n * weeks - 1), 1
+                    ] do
+                    for n, weeks in [ 2, 2; 4, 4 ] do
+                        let label = sprintf "%A over %d by %d" grain n weeks
+                        let vw = Weekly.worldStored surface (OnePass.sites n) weeks []
+
+                        let figures =
+                            Weekly.query "unit_value" "revenue" grain
+                            |> Weekly.over 0 (7 * weeks)
+                            |> OnePass.cited vw
+
+                        let references = referencesOf n weeks
+                        Expect.hasLength figures references (label + ": a reference for every point")
+
+                        let _, one = OnePass.watched vw (OnePass.rechecked vw "reader" [ snd figures.Head ])
+
+                        let verdict, together, each =
+                            OnePass.agreed vw label (fun kind ->
+                                (Weekly.gateWith vw kind)
+                                    .Check(vw.World.Scope, "reader", FactNarrativePublication, OnePass.citing figures))
+
+                        match verdict with
+                        | Grounded _ -> ()
+                        | other -> failtestf "%s: every figure must be admitted, got %A" label other
+
+                        Expect.equal
+                            together.Asks
+                            (tableReads * references)
+                            (label + ": each reference asks for itself")
+
+                        Expect.equal together.Reads one.Reads (label + ": what one reference reads")
+                        Expect.equal each.Reads (references * one.Reads) (label + ": where each alone reads for itself")
+
+                        // The store answering rows reads a table in one call.
+                        if surface = FactSurfaceOptions.always then
+                            Expect.equal together.Reads tableReads (label + ": a call for each table read")
+        }
+
+        test "a stored narrative's citations are disclosed from one read of each series" {
+            let vw = Weekly.worldOver (OnePass.sites 3) 3 []
+            let weeks = Weekly.query "unit_value" "revenue" Weekly.weeks |> Weekly.over 0 21
+
+            let citations =
+                OnePass.cited vw weeks
+                |> List.choose (snd >> NarrativeFacts.CitationRef.tryParse)
+
+            let verdicts, together, each =
+                OnePass.agreed vw "disclosed" (fun kind ->
+                    (Weekly.gateWith vw kind :?> ICitationDisclosureGate)
+                        .Disclose(vw.World.Scope, "reader", FactNarrativePublication, citations))
+
+            Expect.hasLength (Map.toList verdicts) 9 "every citation"
+            Expect.isTrue (verdicts |> Map.forall (fun _ v -> v = CitationVerdict.Disclosable)) "each served"
+            Expect.equal (each.Reads, together.Reads * 9) (each.Reads, each.Reads) "nine references, one's reads"
+        }
+
+        test "showable, withheld, moved and refused references get the answers and audit rows each gets alone" {
+            for surface in OnePass.stores do
+                let vw = Weekly.worldStored surface [ "s1"; "s2" ] 3 []
+
+                // A day the reader may not see withholds every point of a series that
+                // reads it, so the sites are cited apart as well as together.
+                let read prefix from view metric grain =
+                    {
+                        (Weekly.query view metric grain |> Weekly.over from 21) with
+                            SubjectPrefix = prefix
+                    }
+                    |> OnePass.cited vw
+
+                let figures = read [] 0
+                let weekly = figures "unit_value" "unit_value" Weekly.weeks
+
+                let good =
+                    weekly
+                    @ read [ "north"; "s2" ] 0 "unit_value" "unit_value" Weekly.weeks
+                    @ read [ "north"; "s2" ] 0 "unit_value" "revenue" None
+                    @ read [ "north"; "s2" ] 0 "conversion" "per_visit" Weekly.weeks
+                    @ read [ "north"; "s2" ] 0 "placed" "place" None
+                    // It opens on a Wednesday, so the Monday withheld below is read
+                    // for the first week alone.
+                    @ read [ "north"; "s1" ] 2 "unit_value" "revenue" Weekly.weeks
+                    @ figures "unit_value" "revenue" None
+                    // A window reads other rows, so every row of the read stands
+                    // behind a point.
+                    @ figures "placed" "revenue" Weekly.weeks
+                    @ figures "placed" "place" None
+                    // Joined to a contributing party's table, whose facts are audited.
+                    @ figures "conversion" "per_visit" Weekly.weeks
+                    @ figures "conversion" "per_visit" None
+
+                let mangled =
+                    weekly
+                    |> List.collect (fun (rendering, reference) -> [
+                        rendering, reference.Replace("unit_value@1.0.0", "unit_value@0.9.0")
+                        rendering, Weekly.withoutDay 8 reference
+                        rendering, reference.Replace("unit_value@", "nowhere@")
+                        rendering, reference.Replace("unit_value@1.0.0/unit_value", "stock_level@1.0.0/stock")
+                        rendering, reference.Replace("/@isoWeek/", "/@fortnight/")
+                        rendering, reference + "/min=i%3A0"
+                    ])
+
+                let figures = good @ mangled
+
+                // One fact the platform's gate denies, and one its load declassifies.
+                // A classification is no part of a fact's address, so the evidence
+                // moves with it.
+                Weekly.restate vw "revenue" "s1" 0 (fun draft -> {
+                    draft with
+                        Disclosure = Internal
+                        Evidence = {
+                            draft.Evidence with
+                                InputHashes = [ "sha256:" + String('b', 64) ]
+                        }
+                })
+
+                Weekly.deriveFromRaw vw "orders" "s2" 9
+
+                let checks, together, each =
+                    OnePass.agreed vw "re-read" (OnePass.rechecked vw "reader" (List.map snd figures))
+
+                let count kind =
+                    checks |> List.filter kind |> List.length
+
+                for name, kind in
+                    [
+                        "holds",
+                        (function
+                        | ViewCitationHolds _ -> true
+                        | _ -> false)
+                        "withheld", _.IsViewCitationWithheld
+                        "moved", _.IsViewCitationMoved
+                        "refused", _.IsViewCitationRefused
+                    ] do
+                    Expect.isGreaterThan (count kind) 1 (name + ": more than one reference")
+
+                let written = together.Rows |> List.map fst |> List.distinct |> List.sort
+
+                Expect.equal
+                    written
+                    (List.sort [
+                        DisclosureEvents.DeniedType
+                        DisclosureEvents.DeclassifiedType
+                        DisclosureEvents.AccessedType
+                    ])
+                    "a row of each kind"
+
+                Expect.isLessThan (10 * together.Reads) each.Reads "and an order of magnitude fewer reads"
+
+                OnePass.agreed vw "checked" (fun kind ->
+                    (Weekly.gateWith vw kind)
+                        .Check(vw.World.Scope, "reader", FactNarrativePublication, OnePass.citing figures))
+                |> ignore
+        }
+
+        test "a moved view's references are asked again under its version from the pass's reads" {
+            let vw = Weekly.worldOver (OnePass.sites 3) 3 []
+            let q = Weekly.query "unit_value" "revenue" Weekly.weeks |> Weekly.over 0 21
+
+            let citations =
+                OnePass.cited vw q
+                |> List.map (fun (_, reference) -> reference.Replace("unit_value@1.0.0", "unit_value@0.9.0"))
+                |> List.choose NarrativeFacts.CitationRef.tryParse
+
+            let inspection, together, each =
+                OnePass.agreed vw "inspected" (fun kind ->
+                    (Weekly.gateWith vw kind :?> NarrativeSupersession.IBitemporalCitationInspector)
+                        .Inspect(vw.World.Scope, "reader", FactNarrativePublication, None, citations))
+
+            Expect.hasLength (Map.toList inspection.Snapshot.MovedViews) 9 "every view moved"
+            Expect.hasLength (Map.toList inspection.Snapshot.DerivedInputs) 9 "each with the facts behind it now"
+            Expect.equal each.Reads (9 * together.Reads) "nine references, one's reads"
+        }
+
+        test "two readers share nothing: a period one may not see is withheld from that reader alone" {
+            let vw = Weekly.worldOver [ "s1"; "s2" ] 2 []
+
+            // The series of every site opens on the first week's Wednesday, and
+            // the hidden day is its Monday.
+            let references =
+                [
+                    Weekly.query "unit_value" "revenue" Weekly.weeks |> Weekly.over 2 14
+                    for grain in [ Weekly.weeks; None ] do
+                        {
+                            Weekly.query "unit_value" "revenue" grain with
+                                SubjectPrefix = [ "north"; "s1" ]
+                        }
+                ]
+                |> List.collect (OnePass.cited vw)
+                |> List.map snd
+
+            Expect.hasLength references 20 "four weeks, and one site's two weeks and fourteen days"
+            let hidden = Weekly.factOf vw "revenue" "s1" 0
+            let inner = vw.World.Gate :> IHeldFactRowDisclosureGate
+
+            let forGuest principal verdicts =
+                verdicts
+                |> Map.map (fun id verdict ->
+                    if principal = "guest" && id = hidden then
+                        FactNotDisclosable "staff-only"
+                    else
+                        verdict)
+
+            let gate =
+                { new IHeldFactDisclosureGate with
+                    member _.CheckHeld(scope, principal, surface, ids, held) = async {
+                        let! verdicts = vw.World.Deps.Gate.CheckHeld(scope, principal, surface, ids, held)
+                        return forGuest principal verdicts
+                    }
+                  interface IHeldFactRowDisclosureGate with
+                      member _.CheckHeldRows(scope, principal, surface, ids, held) = async {
+                          let! verdicts = inner.CheckHeldRows(scope, principal, surface, ids, held)
+                          return forGuest principal verdicts
+                      }
+                }
+
+            let vw = {
+                vw with
+                    World = {
+                        vw.World with
+                            Deps = { vw.World.Deps with Gate = gate }
+                    }
+            }
+
+            let readers = [ "staff"; "guest"; "staff" ]
+
+            // One kind, asked for each reader in turn.
+            let answers, together, _ =
+                OnePass.agreed vw "each reader" (fun kind ->
+                    readers
+                    |> List.map (fun reader -> OnePass.rechecked vw reader references kind)
+                    |> Async.Sequential)
+
+            let withheld =
+                answers
+                |> Array.map (fun checks ->
+                    List.zip references checks
+                    |> List.filter (snd >> _.IsViewCitationWithheld)
+                    |> List.length)
+
+            Expect.equal
+                withheld
+                [| 0; 17; 0 |]
+                "the guest's week that sums the hidden day, and the site's series that read it"
+
+            let apart =
+                readers
+                |> List.sumBy (fun reader -> (OnePass.watched vw (OnePass.rechecked vw reader references) |> snd).Reads)
+
+            Expect.equal together.Reads apart "each pass reads for itself"
+        }
+
+        test "days that together pass the read ceiling are read a week at a time, and no answer changes" {
+            let vw = Weekly.worldOver [ "s1"; "s2" ] 3 []
+
+            // The series sums 29 days; the weeks they fall in hold 41, and one
+            // week 14 at most.
+            let references =
+                Weekly.query "unit_value" "revenue" Weekly.weeks
+                |> Weekly.over 2 17
+                |> OnePass.cited vw
+                |> List.map (snd >> OnePass.idOf)
+
+            Expect.hasLength references 6 "three weeks of two sites"
+
+            let within ceiling (passes: string list list) =
+                let store = OnePass.ReadStore vw.World.Deps.Store
+
+                let deps = {
+                    vw.World.Deps with
+                        Store = store
+                        Gate = FactBrowseHandler.atSurface FactNarrativePublication vw.World.Deps.Gate
+                }
+
+                let inputs = FactBrowseHandler.viewInputsWithin ceiling deps vw.World.Scope "reader"
+
+                let answers =
+                    passes
+                    |> List.collect (fun ids ->
+                        let recheck = ViewRegistry.recheckPass vw.Views inputs vw.World.Deps.Clock ids
+                        ids |> List.map (recheck >> Async.RunSynchronously))
+
+                answers, store.Reads
+
+            let one = snd (within 1000 [ references[..0] ]) / 2
+
+            for ceiling, reads, answer in
+                [
+                    41, 2, "the days of the three weeks fit the ceiling, and are one read"
+                    40, 5, "they do not: the series, the read refused, and the three weeks"
+                    28, 1, "nor does the series: each reference is refused as it is alone"
+                ] do
+                let together, read = within ceiling [ references ]
+                Expect.equal together (within ceiling (references |> List.map List.singleton) |> fst) answer
+                Expect.equal read (reads * one) answer
+
+                for check in together do
+                    match check with
+                    | ViewCitationHolds _ when ceiling > 28 -> ()
+                    | ViewCitationRefused(ViewCitationRefusal.ReadRefused(_, reason)) when ceiling = 28 ->
+                        Expect.stringContains reason "would hold 29 cells" "in its own read's words"
+                    | other -> failtestf "at a ceiling of %d: %A" ceiling other
+        }
+
+        test "days that together pass the result cap ground each week, which is inside it" {
+            // 40 sites over 19 weeks are 26,600 cells at the table's own periods.
+            let vw = Weekly.worldOver [ for i in 1..40 -> sprintf "s%02d" i ] 19 []
+            let q = Weekly.query "unit_value" "revenue" Weekly.weeks |> Weekly.over 0 133
+
+            let ends =
+                Weekly.cited vw q
+                |> _.Points
+                |> List.filter (fun p ->
+                    List.last p.Point.SubjectPath = "s01"
+                    && List.contains p.Point.PeriodFrom [ Weekly.monday; Weekly.dayOf 126 ])
+                |> List.choose (_.Reference >> Result.toOption)
+
+            let checks, together, each =
+                OnePass.agreed vw "the first week and the last" (OnePass.rechecked vw "reader" ends)
+
+            for check in checks do
+                Expect.hasLength (OnePass.holds "a week" check).Inputs 7 "its own seven days"
+
+            Expect.equal each.Reads (2 * together.Reads) "two references, one's reads"
+        }
+    ]
+
 let tests =
     testList "A grounded narrative cites a figure read through a declared view" [
         bucketTests
         columnTests
+        onePassTests
         blockTests
         doorTests
         contractTests

@@ -548,6 +548,21 @@ type IViewCitationKind =
         scope: ResolvedScope * principal: string * surface: FactEgressSurface * referenceId: string ->
             Async<ViewCitationCheck>
 
+/// A view kind that reads what one pass of the gate cites together. A kind
+/// that does not offer it, a decorator over one included, is asked each
+/// reference alone through `IViewCitationKind.Recheck`.
+type internal IViewCitationPassKind =
+
+    /// The re-read of each reference of one pass, for `principal` in `scope`
+    /// at `surface`: `Recheck`'s answer, and its asks of the disclosure gate,
+    /// for each reference as it is asked. `referenceIds` are the references the
+    /// pass is about to ask. The function answered holds what the pass has
+    /// read, so it is one pass's own: ask it a reference at a time, and let it
+    /// go with the pass.
+    abstract Pass:
+        scope: ResolvedScope * principal: string * surface: FactEgressSurface * referenceIds: string list ->
+            (string -> Async<ViewCitationCheck>)
+
 /// The `view:` reference kind: its name, its certificate admission and the
 /// wording of its refusals.
 [<RequireQualifiedAccess>]
@@ -1624,15 +1639,37 @@ type FactNarrativeGroundingGate
                 | ModelForecastRefused _ -> return reference, GroundingUnresolved, None
         }
 
-    /// A `view:` reference, read again for `principal` at `surface`, and its
-    /// record when it holds. A view whose version moved is superseded; a
-    /// refusal is unresolved, its reason the view kind's (`ViewCitation.describe`).
-    let resolveView (scope: ResolvedScope) (principal: string) (surface: FactEgressSurface) (reference: string) = async {
-        match viewKind with
+    /// The re-read of the `view:` references of one pass, for `principal` at
+    /// `surface`, by reference id: the references are `references`, and what
+    /// two of them both read is read once where the kind offers it
+    /// (`IViewCitationPassKind`). One pass's own; `None` with no view kind.
+    let recheckingViews
+        (scope: ResolvedScope)
+        (principal: string)
+        (surface: FactEgressSurface)
+        (references: string list)
+        : (string -> Async<ViewCitationCheck>) option =
+        viewKind
+        |> Option.map (function
+            | :? IViewCitationPassKind as views ->
+                let ids =
+                    references
+                    |> List.filter isView
+                    |> List.map (NarrativeGrounding.referenceKind >> snd)
+
+                views.Pass(scope, principal, surface, ids)
+            | views -> fun id -> views.Recheck(scope, principal, surface, id))
+
+    /// A `view:` reference, read again by its pass's `recheck`
+    /// (`recheckingViews`), and its record when it holds. A view whose version
+    /// moved is superseded; a refusal is unresolved, its reason the view
+    /// kind's (`ViewCitation.describe`).
+    let resolveView (recheck: (string -> Async<ViewCitationCheck>) option) (reference: string) = async {
+        match recheck with
         | None -> return reference, GroundingUnregisteredKind ViewCitation.ReferenceKind, None
-        | Some views ->
+        | Some recheck ->
             let _, id = NarrativeGrounding.referenceKind reference
-            let! check = views.Recheck(scope, principal, surface, id)
+            let! check = recheck id
 
             match check with
             | ViewCitationHolds record ->
@@ -1722,7 +1759,8 @@ type FactNarrativeGroundingGate
                 |> List.map (resolveModelForecast scope principal surface)
                 |> Async.Sequential
 
-            let! read = viewed |> List.map (resolveView scope principal surface) |> Async.Sequential
+            let recheck = recheckingViews scope principal surface viewed
+            let! read = viewed |> List.map (resolveView recheck) |> Async.Sequential
 
             let! reread =
                 published
@@ -1804,6 +1842,11 @@ type FactNarrativeGroundingGate
                 | [] -> async.Return Map.empty
                 | cited -> (CitationDisclosure.ofFactGate disclosure).Disclose(scope, principal, surface, cited)
 
+            let recheck =
+                citations
+                |> List.map NarrativeFacts.CitationRef.render
+                |> recheckingViews scope principal surface
+
             let reread (citation: NarrativeFacts.CitationRef) resolve = async {
                 let! (_, resolution, _) = resolve scope principal surface (NarrativeFacts.CitationRef.render citation)
                 return verdictOf resolution
@@ -1826,7 +1869,8 @@ type FactNarrativeGroundingGate
                             reread citation resolveForecast
                         | NarrativeFacts.CitationRef.ModelledFact _ when isModelledFact reference ->
                             reread citation resolveModelledFact
-                        | NarrativeFacts.CitationRef.View _ when isView reference -> reread citation resolveView
+                        | NarrativeFacts.CitationRef.View _ when isView reference ->
+                            reread citation (fun _ _ _ -> resolveView recheck)
                         | NarrativeFacts.CitationRef.Knowledge _ when
                             kindsByName.ContainsKey NarrativeFacts.CitationRef.KnowledgeKind
                               ->
@@ -1916,6 +1960,13 @@ type FactNarrativeGroundingGate
                         )
                     else
                         None
+
+            // A reference whose view moved is asked again under the version the
+            // view is at, so it shares the pass's reads.
+            let recheck =
+                nonFactRefs
+                |> List.map NarrativeFacts.CitationRef.render
+                |> recheckingViews scope principal surface
 
             let! nonFactOutcomes =
                 nonFactRefs
@@ -2109,8 +2160,8 @@ type FactNarrativeGroundingGate
                                 None
 
                     | NarrativeFacts.CitationRef.View viewRefId when isView rendered ->
-                        let views = viewKind.Value
-                        let! check = views.Recheck(scope, principal, surface, viewRefId)
+                        let recheck = recheck.Value
+                        let! check = recheck viewRefId
 
                         match check with
                         | ViewCitationWithheld policyRef ->
@@ -2138,7 +2189,7 @@ type FactNarrativeGroundingGate
                             let! withheldAtNew, movedInputs =
                                 match rewriteViewVersion viewRefId newVer with
                                 | Some candidateId -> async {
-                                    let! rechecked = views.Recheck(scope, principal, surface, candidateId)
+                                    let! rechecked = recheck candidateId
 
                                     match rechecked with
                                     | ViewCitationWithheld policyRef -> return Some policyRef, []

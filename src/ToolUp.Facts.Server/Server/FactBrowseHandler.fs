@@ -152,8 +152,15 @@ type internal FactViewHeldSlice = {
     /// holds other rows than the slice, or heads them by another label, so a
     /// column reading it is not answered from the slice.
     SameRows: Lazy<bool>
-    /// The gate over the read's heads, and the slice they are encoded as.
+    /// The gate over the read's heads, and the slice they are encoded as. Each
+    /// call asks the gate again, which charges and audits it as a new read.
     Judge: unit -> Async<Result<FactSlice, string>>
+    /// The held read of [`from`, `until`), a range inside this one's, taken
+    /// from the heads held here: the same heads in the same order as a read
+    /// of that range alone holds, so its `Judge` asks the gate what that
+    /// read's would. `None` for a read that holds sums, whose heads the
+    /// narrower range would sum again.
+    Within: DateTime * DateTime -> FactViewHeldSlice option
 }
 
 /// The reads a view's evaluation makes on the server, for one caller.
@@ -1770,6 +1777,9 @@ module FactBrowseHandler =
         /// The gate over the heads. A read answered from the store's grouped
         /// result has none left to judge.
         Judge: unit -> Async<Result<JudgedHeads, string>>
+        /// The heads whose period overlaps a range inside the read's, held
+        /// alone (`FactViewHeldSlice.Within`).
+        Within: DateTime * DateTime -> HeldRead option
     }
 
     /// Whether each metric has the same row headings as the others: subject
@@ -1821,7 +1831,45 @@ module FactBrowseHandler =
                             |> allOk (fun (metric, buckets) ->
                                 summed grain verdictFor buckets |> Result.map (fun j -> metric, j))
                     }
+                Within = fun _ -> None
             }
+
+        // The heads at the table's own periods. A range inside the read's keeps
+        // those the head query's own test of a period keeps (`headQuery`), and
+        // two heads are made one only where they share a period
+        // (`distinctHeads`), so it holds what a read of that range alone would.
+        let rec heldHeads (perMetric: (string * SeriesHead list) list) : HeldRead = {
+            SameRows =
+                lazy
+                    (perMetric
+                     |> List.map (
+                         snd
+                         >> Seq.map (fun h -> struct (h.Subject.Path, h.PeriodFrom, h.PeriodTo, h.Label))
+                     )
+                     |> sameHeadings)
+            Judge =
+                fun () -> async {
+                    let! verdictFor = judgeHeads deps scope principal (perMetric |> List.collect snd)
+
+                    return
+                        perMetric
+                        |> List.map (fun (metric, heads) ->
+                            metric, heads |> List.map (fun h -> h, policyOf verdictFor h.FactId))
+                        |> Ok
+                }
+            Within =
+                fun (from, until) ->
+                    let from, until = Instant.ofDateTime from, Instant.ofDateTime until
+
+                    perMetric
+                    |> List.map (fun (metric, heads) ->
+                        metric,
+                        heads
+                        |> List.filter (fun h ->
+                            from < Instant.ofDateTime h.PeriodTo && Instant.ofDateTime h.PeriodFrom < until))
+                    |> heldHeads
+                    |> Some
+        }
 
         let rows (reason: string option) = async {
             let overCeiling held what =
@@ -1833,29 +1881,7 @@ module FactBrowseHandler =
 
                 match overCeiling held (sprintf "hold %d heads" held) with
                 | Some refusal -> return Error refusal
-                | None ->
-                    return
-                        Ok {
-                            SameRows =
-                                lazy
-                                    (perMetric
-                                     |> List.map (
-                                         snd
-                                         >> Seq.map (fun h ->
-                                             struct (h.Subject.Path, h.PeriodFrom, h.PeriodTo, h.Label))
-                                     )
-                                     |> sameHeadings)
-                            Judge =
-                                fun () -> async {
-                                    let! verdictFor = judgeHeads deps scope principal (perMetric |> List.collect snd)
-
-                                    return
-                                        perMetric
-                                        |> List.map (fun (metric, heads) ->
-                                            metric, heads |> List.map (fun h -> h, policyOf verdictFor h.FactId))
-                                        |> Ok
-                                }
-                        }
+                | None -> return Ok(heldHeads perMetric)
             else
                 let! read = coarseRead deps scope principal grain queryOf metrics heads overCeiling
 
@@ -2258,7 +2284,7 @@ module FactBrowseHandler =
                             (fun () -> readSliceHeads deps scope queryOf metrics)
                             (fun held _ -> overCap held)
 
-                    let encoded (judged: JudgedHeads) : Result<FactSlice, string> =
+                    let encoded (request: FactSliceQuery) (judged: JudgedHeads) : Result<FactSlice, string> =
                         let judged =
                             if rowsOnly && grain <> FactPeriodGrain.Native then
                                 judged
@@ -2344,16 +2370,26 @@ module FactBrowseHandler =
                             Withheld = withheldCounts withheld
                         })
 
-                    return
-                        held
-                        |> Result.map (fun held -> {
-                            SameRows = held.SameRows
-                            Judge =
-                                fun () -> async {
-                                    let! judged = held.Judge()
-                                    return judged |> Result.bind encoded
-                                }
-                        })
+                    let rec slice (request: FactSliceQuery) (held: HeldRead) : FactViewHeldSlice = {
+                        SameRows = held.SameRows
+                        Judge =
+                            fun () -> async {
+                                let! judged = held.Judge()
+                                return judged |> Result.bind (encoded request)
+                            }
+                        Within =
+                            fun (from, until) ->
+                                held.Within(from, until)
+                                |> Option.map (
+                                    slice {
+                                        request with
+                                            PeriodFrom = from
+                                            PeriodTo = until
+                                    }
+                                )
+                    }
+
+                    return held |> Result.map (slice request)
         }
 
     /// A held slice judged as soon as it is read: the read of one caller's
