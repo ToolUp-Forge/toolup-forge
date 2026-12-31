@@ -1176,8 +1176,8 @@ it was read at (`FactSeries.Grain`).
   The grounding gate reads both again and refuses a reference whose periods differ, naming each
   one (see `grounded-narratives.md`). `ViewRegistry.bucketCitations` cites every point of the series
   at once, from two view reads in all, and an app composed with `ViewRegistry.withCitations` holds it
-  as the service `ViewRegistry.IViewBucketCitations`. A table series' bucket stays uncited: cite its days by id. See
-  `docs/migrations/1768-bucket-citation.md`.
+  as the service `ViewRegistry.IViewBucketCitations`. A table series' bucket stays uncited: cite its
+  days by id. See `docs/migrations/1768-bucket-citation.md`.
 - **Server only.** `FactBrowseSlice.coversSeries` is false and `FactBrowseSlice.series` refuses a
   coarser grain, as `ViewRegistry.series` does; what the server holds for one table's read is
   bounded by `FactBrowseHandler.MaxViewInputCells`: the heads it sums, or the buckets a store that

@@ -119,6 +119,8 @@ type ViewWorld = {
     Disclosure: IFactDisclosureGate
     Issuer: IGroundingCertificateIssuer
     Secrets: ISecretStore
+    /// The facts' events, the disclosure gate's audit rows among them.
+    Events: IEventStore
 }
 
 /// The world over the metric registry `registry` and the views `views`.
@@ -179,6 +181,7 @@ let private viewWorldOver (registry: IMetricRegistry) (views: RegisteredView lis
         Disclosure = inner
         Issuer = GroundingCertificate.createIssuer graph store inner events (Some signer)
         Secrets = secrets
+        Events = events
     }
 
 let viewWorld () : ViewWorld =
@@ -1426,12 +1429,23 @@ module private Weekly =
         Requirement = FactTableRequirement.Optional
     }
 
-    /// Daily visits per site, which the joined view reads beside the orders.
+    /// A partner's figures: the browse and a narrative may show them, and each
+    /// one shown is audited as an access to the partner's data.
+    let private partner: DisclosurePolicy = {
+        PolicyRef = "partner-visits"
+        Mode = Plain
+        PermitSurfaces = [ FactBrowse; FactNarrativePublication ]
+        ContributorScope = Some "partner-co"
+    }
+
+    /// Daily visits per site, a partner's, which the joined view reads beside
+    /// the orders.
     let visits: FactTableDefinition = {
         daily with
             Id = "daily-visits"
             Columns = [ FactTableDefinition.column "visits" FactTableValueShape.Scalar ]
             ProducingOperation = "visit-load"
+            Disclosure = FactTableDisclosure.Restricted partner.PolicyRef
     }
 
     /// Monday 5 October 2026, the first day of ISO week 41.
@@ -1618,7 +1632,9 @@ module private Weekly =
         let writer =
             DefaultFactTableWriter.createWithClock store storage events tables (Some registry) clock
 
-        let inner = FactDisclosureGate(store, events)
+        let inner =
+            FactDisclosureGate(store, events, taint = DisclosureTaintConfig.ofLists [ partner ] [])
+
         let gate = Rf.OverlayGate inner
         let scopeId = "team-" + Guid.NewGuid().ToString "N"
         let views = views ()
@@ -1663,6 +1679,7 @@ module private Weekly =
             Disclosure = inner
             Issuer = GroundingCertificate.createIssuer graph store inner events (Some signer)
             Secrets = secrets
+            Events = events
         }
 
     /// The world of two sites over `Weeks` weeks.
@@ -1748,6 +1765,13 @@ module private Weekly =
         let before = vw.World.Gate.Surfaces.Length
         let answered = answer ()
         answered, vw.World.Gate.Surfaces.Length - before
+
+    /// The fact each access row the gate has written names, in order.
+    let accesses (vw: ViewWorld) : string list =
+        vw.Events.ReadBySource(vw.World.Scope.ScopeId, FactEvents.SourceModule)
+        |> Async.RunSynchronously
+        |> List.filter (fun row -> row.EventType = DisclosureEvents.AccessedType)
+        |> List.map (fun row -> JsonDocument.Parse(row.Payload).RootElement.GetProperty("FactId").GetString())
 
     /// `q` over the weeks from day `from` to day `until`.
     let over (from: int) (until: int) (q: FactSeriesQuery) : FactSeriesQuery = {
@@ -2132,14 +2156,27 @@ let private columnTests =
                     | other -> failtestf "%s must hold, got %A" reference other
         }
 
-        test "a view that joins a table is read twice, both tables each time" {
+        test "the gate audits the facts of two reads, over a view that joins a partner's table" {
             let vw = Weekly.worldOver [ "s1"; "s2" ] 3 []
             let q = Weekly.query "conversion" "per_visit" Weekly.weeks |> Weekly.over 0 21
             let cited, asks = Weekly.counted vw (fun () -> Weekly.cited vw q)
             Expect.hasLength cited.Points 6 "every point"
             Expect.isTrue (cited.Points |> List.forall _.Reference.IsOk) "each cited"
             Expect.equal asks 4 "two reads of two tables"
+
+            // Two sites over 21 days are 42 visits, each shown by each read.
+            let shown = Weekly.accesses vw
+            Expect.hasLength shown 84 "an access row for each visit each read shows"
+
+            Expect.equal
+                (shown |> List.countBy id |> List.map snd |> List.distinct)
+                [ 2 ]
+                "each visit twice, whatever the number of points"
+
+            // The one-bucket mint reads the 42 again for each of the six points,
+            // and the seven of the bucket's days for both sites.
             Weekly.agreesWithEach vw q cited
+            Expect.hasLength (Weekly.accesses vw) (84 + 6 * (42 + 14)) "and its two reads for each point"
         }
 
         test "a calendar month is cited as a week is" {
