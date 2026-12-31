@@ -707,6 +707,28 @@ let bundleTests =
             Expect.equal bundle.Document document "and still carries the whole document"
         }
 
+        test "a block's points that are not finite are skipped, and a block of nothing else has no series" {
+            let chartOf points =
+                Component("chart", Map [ "chart.kind", "bar"; "chart.points", points ])
+
+            let document =
+                documentOf [
+                    sectionOf "intro" [ chartOf "Jan=10;Feb=NaN;Mar=Infinity"; chartOf "Jan=NaN;Feb=-Infinity" ]
+                ]
+
+            Expect.equal
+                (ChartExportBundle.blocks document
+                 |> List.map (fun block -> (ChartExportBundle.specOf block.Props).Points))
+                [ [ { Label = "Jan"; Value = 10.0 } ]; [] ]
+                "only the points the grammar draws"
+
+            Expect.equal
+                ((ChartExportBundle.ofDocument svgRenderer document).Gaps
+                 |> List.map (fun gap -> gap.Key, gap.Refusal))
+                [ "chart:1", ChartBlockHasNoSeries ]
+                "a block the grammar draws as empty is a named gap"
+        }
+
         test "a renderer that raises on one block does not lose the others" {
             // The load-bearing partiality case: the renderer belongs to
             // the deployment, so one failing chart must not deny an export

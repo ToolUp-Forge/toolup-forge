@@ -29,8 +29,9 @@
 ///   - `"chart.kind"`   — `"line"` | `"bar"` | `"area"` (default `"line"`)
 ///   - `"chart.title"`  — optional visible caption
 ///   - `"chart.points"` — `"label=value;label=value;…"`, value parsed as
-///                        an `InvariantCulture` float; malformed points
-///                        are skipped. Labels must not contain `;` or `=`.
+///                        an `InvariantCulture` float; malformed points,
+///                        and values that are not finite, are skipped.
+///                        Labels must not contain `;` or `=`.
 ///
 /// A block may declare further props — the optional binding props
 /// (`"chart.artifactKey"` / `"chart.datasetVintage"`, Phase 649) are the
@@ -63,7 +64,8 @@ module NarrativeCharts =
     let private KeyPoints = "chart.points"
 
     /// Decode `"label=value;…"` into ordered `(label, value)` points,
-    /// skipping malformed entries. Deterministic; no culture-sensitive
+    /// skipping malformed entries and values that are not finite, which have
+    /// no place on the canvas. Deterministic; no culture-sensitive
     /// parsing.
     let private decodePoints (raw: string) : (string * float) list =
         if String.IsNullOrWhiteSpace raw then
@@ -81,7 +83,7 @@ module NarrativeCharts =
                     let valueText = seg.Substring(eq + 1).Trim()
 
                     match Double.TryParse(valueText, NumberStyles.Float, inv) with
-                    | true, v -> Some(label, v)
+                    | true, v when Double.IsFinite v -> Some(label, v)
                     | _ -> None)
 
     // Fixed canvas — a stable viewBox keeps the SVG responsive (the

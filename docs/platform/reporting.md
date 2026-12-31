@@ -149,8 +149,9 @@ Both draw the same marks.
 - **Title.** It is the document's `title` element, which names the chart and
   is not drawn. A tier that wants a visible caption sets it from
   `Metadata.Title`.
-- **No data.** An empty or malformed series gives an SVG document that says
-  "No chart data.", so the bytes always match the media type.
+- **No data.** An empty or malformed series, or one with no finite value,
+  gives an SVG document that says "No chart data.", so the bytes always match
+  the media type.
 
 A composition that wires `renderChart` keeps its bytes and its hashes until
 it changes its own wiring. Changing it changes the hash of every chart

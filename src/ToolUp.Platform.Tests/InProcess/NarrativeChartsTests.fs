@@ -525,6 +525,46 @@ let tests =
                 Expect.equal (childrenOf "text" root |> List.map _.Value) [ "No chart data." ] (case + ": says so")
         }
 
+        // ─── Values that are not finite ──────────────────────────────
+
+        for kind, mark, drawn in [ "line", "<polyline", 1; "area", "<polygon", 1; "bar", "<rect", 3 ] do
+            test (sprintf "a chart of kind %s drops the points that are not finite and draws the rest" kind) {
+                let forms points =
+                    let props = Map [ "chart.kind", kind; "chart.points", points ]
+
+                    [
+                        "page", RenderView.AsString.htmlNode (NarrativeCharts.renderChart props)
+                        "document", NarrativeCharts.renderSvgDocument props
+                    ]
+
+                // 1e999 is a well-formed number too large for a float, so it
+                // parses to an infinity.
+                let mixed = forms "A=10;B=NaN;C=20;D=Infinity;E=-Infinity;F=1e999;G=15"
+
+                for form, markup in mixed do
+                    Expect.isFalse (markup.Contains "NaN") (form + ": no NaN reaches the markup")
+                    Expect.isFalse (markup.Contains "Infinity") (form + ": no infinity reaches the markup")
+                    Expect.equal (Regex.Matches(markup, mark).Count) drawn (form + ": the finite points still draw")
+
+                Expect.equal mixed (forms "A=10;C=20;G=15") "exactly the chart of the finite points"
+            }
+
+            test (sprintf "a chart of kind %s with only points that are not finite is drawn as an empty one" kind) {
+                let props points =
+                    Map [ "chart.kind", kind; "chart.title", "Revenue"; "chart.points", points ]
+
+                let nonFinite, empty = props "A=NaN;B=Infinity;C=-Infinity", props ""
+
+                Expect.equal
+                    (RenderView.AsString.htmlNode (NarrativeCharts.renderChart nonFinite))
+                    (RenderView.AsString.htmlNode (NarrativeCharts.renderChart empty))
+                    "the page form of empty data"
+
+                let document = NarrativeCharts.renderSvgDocument nonFinite
+                Expect.equal document (NarrativeCharts.renderSvgDocument empty) "the document form of empty data"
+                Expect.stringContains document "No chart data." "which says so"
+            }
+
         test "a title no XML file may carry as written still gives an SVG document" {
             let loneSurrogate = System.String(char 0xD800, 1)
             let title = "A < B & \"C\" \u0001\uFFFF é \U0001F600" + loneSurrogate
