@@ -388,6 +388,12 @@ let tests =
                 | _ -> ()
         }
 
+        test "Platform.Build is in the preflight lane" {
+            let platformBuild = rows |> List.find (fun r -> r.Name = "Platform.Build")
+
+            Expect.isTrue (Set.contains Lane.Preflight platformBuild.Lanes) "Platform.Build is in Lane.Preflight"
+        }
+
         test "the parallel VerifyAll subsets partition the full lane, and checks.yml declares every floor" {
             let localNames = GateManifest.localRows rows |> List.map _.Name
             let subsets = GateManifest.verifyAllSubsets rows
