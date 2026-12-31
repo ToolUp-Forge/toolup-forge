@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
 
-/// Phase 94 — deterministic server-side inline-SVG chart renderer.
+/// Deterministic server-side inline-SVG chart renderer.
 ///
 /// The render half of the chart projector: a pure `props -> XmlNode`
 /// renderer for the `Component("chart", …)` blocks that
@@ -92,21 +92,22 @@ module NarrativeCharts =
     [<Literal>]
     let private Pad = 12.0
 
+    let private plotW = W - 2.0 * Pad
+    let private plotH = H - 2.0 * Pad
+
     let private fmt (n: float) : string =
         // One-decimal, InvariantCulture — byte-stable coordinates.
         Math.Round(n, 1).ToString("0.0", inv)
 
-    /// Map values to plot coordinates. x is evenly spaced across the plot
-    /// width; y inverts the value range into the plot height (a flat
-    /// series renders at the vertical midpoint).
+    /// Map values to the plot coordinates of a line or an area. x is evenly
+    /// spaced from edge to edge of the plot; y inverts the value range into
+    /// the plot height (a flat series renders at the vertical midpoint).
     let private project (points: (string * float) list) : (float * float) list =
         let n = List.length points
         let values = points |> List.map snd
         let lo = List.min values
         let hi = List.max values
         let span = hi - lo
-        let plotW = W - 2.0 * Pad
-        let plotH = H - 2.0 * Pad
 
         points
         |> List.mapi (fun i (_, v) ->
@@ -124,13 +125,13 @@ module NarrativeCharts =
 
             x, y)
 
-    let private axis () =
+    let private axis (y: float) =
         tag "line" [
             _class "tu-chart__axis"
             attr "x1" (fmt Pad)
-            attr "y1" (fmt (H - Pad))
+            attr "y1" (fmt y)
             attr "x2" (fmt (W - Pad))
-            attr "y2" (fmt (H - Pad))
+            attr "y2" (fmt y)
             attr "stroke" "currentColor"
         ] []
 
@@ -154,22 +155,56 @@ module NarrativeCharts =
                 attr "stroke" "currentColor"
             ] []
 
-    let private renderBars (coords: (float * float) list) =
-        let n = List.length coords
-        let plotW = W - 2.0 * Pad
-        let barW = if n = 0 then 0.0 else (plotW / float n) * 0.6
-        let baseline = H - Pad
+    /// The axis at zero, and one bar per value measured from it. The plot is
+    /// split into one equal band per value, with the bar centred in its band.
+    /// The scale always includes zero: zero is the bottom of the plot when no
+    /// value is negative, the top when none is positive, and otherwise lies
+    /// between, with the negative bars hanging below it. A zero value draws a
+    /// bar of no height; any other value draws at least the smallest height a
+    /// coordinate can state.
+    let private renderBars (values: float list) : XmlNode list =
+        let hi = max 0.0 (List.max values)
+        let span = hi - min 0.0 (List.min values)
+        let bandW = plotW / float (List.length values)
+        let barW = bandW * 0.6
 
-        coords
-        |> List.map (fun (x, y) ->
-            tag "rect" [
-                _class "tu-chart__bar"
-                attr "x" (fmt (x - barW / 2.0))
-                attr "y" (fmt y)
-                attr "width" (fmt barW)
-                attr "height" (fmt (max 0.0 (baseline - y)))
-                attr "fill" "currentColor"
-            ] [])
+        // Rounded before the bars are placed, so that a bar's drawn edge
+        // meets the drawn axis exactly.
+        let zero =
+            if span = 0.0 then
+                H - Pad
+            else
+                Math.Round(Pad + plotH * hi / span, 1)
+
+        let bars =
+            values
+            |> List.mapi (fun i v ->
+                let height =
+                    if v = 0.0 then
+                        0.0
+                    else
+                        max 0.1 (Math.Round(plotH * abs v / span, 1))
+
+                tag "rect" [
+                    _class "tu-chart__bar"
+                    attr "x" (fmt (Pad + bandW * (float i + 0.5) - barW / 2.0))
+                    attr "y" (fmt (if v > 0.0 then zero - height else zero))
+                    attr "width" (fmt barW)
+                    attr "height" (fmt height)
+                    attr "fill" "currentColor"
+                ] [])
+
+        axis zero :: bars
+
+    /// Everything drawn on the canvas for a non-empty series: the axis, then
+    /// the marks of the chart kind.
+    let private renderMarks (kind: string) (points: (string * float) list) : XmlNode list =
+        match kind with
+        | "bar" -> points |> List.map snd |> renderBars
+        | "area" ->
+            let coords = project points
+            [ axis (H - Pad); renderLine true coords; renderLine false coords ]
+        | _ -> [ axis (H - Pad); renderLine false (project points) ]
 
     /// The pure `props -> XmlNode` renderer registered for the `"chart"`
     /// component. Empty / malformed data degrades to a labelled
@@ -187,14 +222,6 @@ module NarrativeCharts =
         if List.isEmpty points then
             figure [ _class "tu-chart tu-chart--empty" ] (titleNode @ [ encodedText "No chart data." ])
         else
-            let coords = project points
-
-            let marks =
-                match kind with
-                | "bar" -> renderBars coords
-                | "area" -> [ renderLine true coords; renderLine false coords ]
-                | _ -> [ renderLine false coords ]
-
             let svg =
                 tag
                     "svg"
@@ -204,7 +231,7 @@ module NarrativeCharts =
                         attr "role" "img"
                         attr "preserveAspectRatio" "none"
                     ]
-                    (axis () :: marks)
+                    (renderMarks kind points)
 
             figure [ _class (sprintf "tu-chart tu-chart--%s" kind) ] (svg :: titleNode)
 

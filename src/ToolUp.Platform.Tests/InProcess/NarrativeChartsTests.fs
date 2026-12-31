@@ -3,7 +3,9 @@
 
 module ToolUp.Platform.Tests.InProcess.NarrativeChartsTests
 
+open System.Globalization
 open System.Text.Json
+open System.Text.RegularExpressions
 open Expecto
 open Giraffe.ViewEngine
 open ToolUp.Platform.Narrative
@@ -67,6 +69,68 @@ let private renderProps (el: NarrativeElement) =
     match el with
     | Component("chart", props) -> RenderView.AsString.htmlNode (NarrativeCharts.renderChart props)
     | other -> failtestf "expected a chart Component, got %A" other
+
+type private Bar = {
+    X: float
+    Y: float
+    Width: float
+    Height: float
+} with
+
+    member bar.Right = bar.X + bar.Width
+    member bar.Bottom = bar.Y + bar.Height
+
+let private bar x y width height = {
+    X = x
+    Y = y
+    Width = width
+    Height = height
+}
+
+let private number (s: string) =
+    System.Double.Parse(s, CultureInfo.InvariantCulture)
+
+let private renderValues kind (values: float list) =
+    values
+    |> List.mapi (fun i v -> sprintf "P%d" i, v)
+    |> NarrativeFromData.chart kind None
+    |> renderProps
+
+/// The drawn bars, read back from the rendered bytes in document order.
+let private barsOf (values: float list) : Bar list =
+    let html = renderValues NarrativeFromData.Bar values
+
+    let bars =
+        Regex.Matches(
+            html,
+            "<rect class=\"tu-chart__bar\" x=\"([^\"]+)\" y=\"([^\"]+)\" width=\"([^\"]+)\" height=\"([^\"]+)\""
+        )
+        |> Seq.map (fun m ->
+            bar
+                (number m.Groups[1].Value)
+                (number m.Groups[2].Value)
+                (number m.Groups[3].Value)
+                (number m.Groups[4].Value))
+        |> List.ofSeq
+
+    Expect.equal (List.length bars) (List.length values) "one bar per point"
+    bars
+
+/// The y of the axis line, which a bar chart draws at its zero.
+let private axisOf (values: float list) : float =
+    let html = renderValues NarrativeFromData.Bar values
+    let m = Regex.Match(html, "tu-chart__axis\" x1=\"[^\"]+\" y1=\"([^\"]+)\"")
+    Expect.isTrue m.Success "the axis line is drawn"
+    number m.Groups[1].Value
+
+let private close (actual: float) (expected: float) message =
+    Expect.floatClose { absolute = 0.001; relative = 0.0 } actual expected message
+
+let private expectInsideCanvas (bars: Bar list) =
+    for b in bars do
+        Expect.isTrue
+            (b.X >= 0.0 && b.Y >= 0.0 && b.Right <= 320.0 && b.Bottom <= 160.0)
+            (sprintf "%A lies wholly inside the 320 by 160 view box" b)
 
 let tests =
     testList "Phase 94 Narrative charts" [
@@ -241,5 +305,103 @@ let tests =
                 renderProps (NarrativeFromData.chartWith binding NarrativeFromData.Bar (Some "Revenue") series)
 
             Expect.equal (norm bound) (norm unbound) "the SVG is unchanged by the declaration"
+        }
+
+        // ─── Bars: whole, in a band each, measured from zero ─────────
+
+        for values in [ [ 10.0; 20.0 ]; [ 1.0; 2.0; 3.0; 4.0; 5.0 ] ] do
+            test (sprintf "every one of %d bars lies wholly inside the view box, clear of the next" values.Length) {
+                let bars = barsOf values
+                expectInsideCanvas bars
+
+                for left, right in List.pairwise bars do
+                    Expect.isLessThan left.Right right.X "neighbouring bars do not touch"
+            }
+
+            test (sprintf "every one of %d non-zero values has a bar with a height" values.Length) {
+                for b in barsOf values do
+                    Expect.isGreaterThan b.Height 0.0 "a non-zero value is drawn"
+            }
+
+        test "two values in the ratio two to one have heights in that ratio" {
+            let bars = barsOf [ 10.0; 20.0 ]
+            close bars[1].Height (2.0 * bars[0].Height) "20 is drawn twice as high as 10"
+        }
+
+        test "a value too small for the scale still draws the smallest height" {
+            let bars = barsOf [ 1.0; -1.0; 1_000_000.0 ]
+            expectInsideCanvas bars
+            close bars[0].Height 0.1 "the smallest height a coordinate can state"
+            close bars[1].Height 0.1 "below zero too"
+        }
+
+        test "a single bar is centred and takes the whole plot height" {
+            Expect.equal (barsOf [ 5.0 ]) [ bar 71.2 12.0 177.6 136.0 ] "one band, full height"
+        }
+
+        test "mixed signs share a zero inside the plot: positives stand on it, negatives hang below it" {
+            let values = [ 10.0; -5.0; 0.0 ]
+            let zero = axisOf values
+            let bars = barsOf values
+            expectInsideCanvas bars
+            close zero 102.7 "two thirds of the way down the plot"
+            close bars[0].Bottom zero "the positive bar stands on zero"
+            close bars[1].Y zero "the negative bar hangs from zero"
+            Expect.isGreaterThan bars[1].Height 0.0 "the negative bar has a height"
+            // Each height is rounded to one decimal on its own.
+            Expect.floatClose
+                { absolute = 0.11; relative = 0.0 }
+                bars[0].Height
+                (2.0 * bars[1].Height)
+                "10 is drawn twice as long as -5"
+
+            close bars[2].Height 0.0 "zero has no height"
+        }
+
+        test "all-negative values hang from a zero at the top of the plot" {
+            let values = [ -10.0; -20.0 ]
+            let bars = barsOf values
+            expectInsideCanvas bars
+            close (axisOf values) 12.0 "zero is the top of the plot"
+
+            for b in bars do
+                close b.Y 12.0 "every bar starts at zero"
+
+            close bars[0].Height 68.0 "-10"
+            close bars[1].Height 136.0 "-20 reaches the bottom of the plot"
+        }
+
+        test "all-zero values draw bars of no height on an axis at the bottom of the plot" {
+            let values = [ 0.0; 0.0 ]
+            close (axisOf values) 148.0 "zero is the bottom of the plot"
+
+            for b in barsOf values do
+                close b.Height 0.0 "nothing to show"
+                close b.Y 148.0 "on the axis"
+        }
+
+        test "line and area charts keep their exact bytes" {
+            let expected kind marks =
+                sprintf
+                    "<figure class=\"tu-chart tu-chart--%s\"><svg class=\"tu-chart__svg tu-chart__svg--%s\" viewBox=\"0 0 320.0 160.0\" role=\"img\" preserveAspectRatio=\"none\"><line class=\"tu-chart__axis\" x1=\"12.0\" y1=\"148.0\" x2=\"308.0\" y2=\"148.0\" stroke=\"currentColor\"></line>%s</svg><figcaption class=\"tu-chart__caption\">Revenue</figcaption></figure>"
+                    kind
+                    kind
+                    marks
+
+            let polyline =
+                "<polyline class=\"tu-chart__line\" points=\"12.0,148.0 160.0,12.0 308.0,80.0\" fill=\"none\" stroke=\"currentColor\"></polyline>"
+
+            let polygon =
+                "<polygon class=\"tu-chart__area\" points=\"12.0,148.0 160.0,12.0 308.0,80.0 308.0,148.0 12.0,148.0\" fill=\"currentColor\"></polygon>"
+
+            Expect.equal
+                (renderProps (NarrativeFromData.chart NarrativeFromData.Line (Some "Revenue") series))
+                (expected "line" polyline)
+                "line bytes"
+
+            Expect.equal
+                (renderProps (NarrativeFromData.chart NarrativeFromData.Area (Some "Revenue") series))
+                (expected "area" (polygon + polyline))
+                "area bytes"
         }
     ]
