@@ -4,8 +4,6 @@
 module ToolUp.Platform.Tests.InProcess.NarrativeChartsTests
 
 open System.Globalization
-open System.IO
-open System.Net
 open System.Text
 open System.Text.Json
 open System.Text.RegularExpressions
@@ -18,6 +16,7 @@ open ToolUp.Platform.Narrative
 open ToolUp.PublicRendering
 open ToolUp.Remoting.Json.SystemTextJson
 open ToolUp.Platform.Infra
+open ToolUp.Platform.Tests.InProcess.DeckExportSeamTests
 
 // ─── Phase 94 — Narrative chart projector + inline-SVG renderer ──────
 //
@@ -138,23 +137,13 @@ let private expectInsideCanvas (bars: Bar list) =
             (b.X >= 0.0 && b.Y >= 0.0 && b.Right <= 320.0 && b.Bottom <= 160.0)
             (sprintf "%A lies wholly inside the 320 by 160 view box" b)
 
-let private svgNs = XNamespace.Get "http://www.w3.org/2000/svg"
-
-/// The bytes read as a standalone file: well-formed XML whose root is an
-/// `svg` element in the SVG namespace, or the test fails.
-let private svgRoot (bytes: byte[]) : XElement =
-    use stream = new MemoryStream(bytes)
-    let root = XDocument.Load(stream).Root
-    Expect.equal root.Name (svgNs + "svg") "the root is svg in the SVG namespace"
-    root
-
 /// The SVG children of an element with one local name.
 let private childrenOf (name: string) (parent: XElement) =
     parent.Elements(svgNs + name) |> List.ofSeq
 
 /// A chart artefact made by the wiring the reporting guide documents.
 let private artifactBytes (kind: string) (title: string option) (points: (string * float) list) : byte[] =
-    (ChartArtifact.render DeckExportSeamTests.svgRenderer {
+    (ChartArtifact.render svgRenderer {
         Kind = kind
         Title = title
         Points = points |> List.map (fun (label, value) -> { Label = label; Value = value })
@@ -164,24 +153,6 @@ let private artifactBytes (kind: string) (title: string option) (points: (string
         }
     })
         .Content
-
-/// The wiring the header of `PeerViewContract.fs` documents: every requested
-/// series in one artefact.
-let private peerRenderer: PeerViewRenderer = {
-    MediaType = "image/svg+xml"
-    Render =
-        fun bags ->
-            let rows =
-                bags
-                |> List.mapi (fun row bag ->
-                    let chart = NarrativeCharts.renderSvgDocument bag
-                    let name = WebUtility.HtmlEncode bag[PeerView.TitleProp]
-                    $"<g transform=\"translate(0 {180 * row})\">{chart}<text x=\"12\" y=\"172\" font-size=\"12\">{name}</text></g>")
-                |> String.concat ""
-
-            $"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 320 {180 * bags.Length}\">{rows}</svg>"
-            |> Encoding.UTF8.GetBytes
-}
 
 let tests =
     testList "Phase 94 Narrative charts" [
@@ -509,14 +480,14 @@ let tests =
             let empty = [
                 "no points", artifactBytes "bar" (Some "Revenue") []
                 "malformed points",
-                DeckExportSeamTests.svgRenderer.Render(
+                svgRenderer.Render(
                     Map [
                         "chart.kind", "bar"
                         "chart.title", "Revenue"
                         "chart.points", "=1;Jan;Feb=x"
                     ]
                 )
-                "no points prop", DeckExportSeamTests.svgRenderer.Render(Map [ "chart.title", "Revenue" ])
+                "no points prop", svgRenderer.Render(Map [ "chart.title", "Revenue" ])
             ]
 
             for case, bytes in empty do
@@ -585,7 +556,7 @@ let tests =
             let root =
                 [ bag "spend"; bag "clicks" ]
                 |> List.map (PeerView.chartProps "line")
-                |> peerRenderer.Render
+                |> peerSvgRenderer.Render
                 |> svgRoot
 
             let charts = root.Descendants(svgNs + "svg") |> List.ofSeq

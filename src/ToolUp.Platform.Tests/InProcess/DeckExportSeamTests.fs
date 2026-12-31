@@ -9,8 +9,12 @@ module ToolUp.Platform.Tests.InProcess.DeckExportSeamTests
 // failed, determinism with its falsifier, and the pin that the
 // bundle runs the one `FactExport` door rather than a second one.
 
+open System.IO
+open System.Net
 open System.Text
+open System.Xml.Linq
 open Expecto
+open ToolUp.InterPlatform
 open ToolUp.PublicRendering
 open ToolUp.Reporting
 open ToolUp.Reporting.IReportTemplateStore
@@ -61,6 +65,34 @@ let svgRenderer: ChartArtifactRenderer = {
     MediaType = "image/svg+xml"
     Render = NarrativeCharts.renderSvgDocument >> Encoding.UTF8.GetBytes
 }
+
+/// The wiring the header of `PeerViewContract.fs` documents: every requested
+/// series in one artefact.
+let peerSvgRenderer: PeerViewRenderer = {
+    MediaType = "image/svg+xml"
+    Render =
+        fun bags ->
+            let rows =
+                bags
+                |> List.mapi (fun row bag ->
+                    let chart = NarrativeCharts.renderSvgDocument bag
+                    let name = WebUtility.HtmlEncode bag[PeerView.TitleProp]
+                    $"<g transform=\"translate(0 {180 * row})\">{chart}<text x=\"12\" y=\"172\" font-size=\"12\">{name}</text></g>")
+                |> String.concat ""
+
+            $"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 320 {180 * bags.Length}\">{rows}</svg>"
+            |> Encoding.UTF8.GetBytes
+}
+
+let svgNs = XNamespace.Get "http://www.w3.org/2000/svg"
+
+/// The bytes read as a standalone file: well-formed XML whose root is an
+/// `svg` element in the SVG namespace, or the test fails.
+let svgRoot (bytes: byte[]) : XElement =
+    use stream = new MemoryStream(bytes)
+    let root = XDocument.Load(stream).Root
+    Expect.equal root.Name (svgNs + "svg") "the root is svg in the SVG namespace"
+    root
 
 let private series = [
     { Label = "Jan"; Value = 10.0 }
